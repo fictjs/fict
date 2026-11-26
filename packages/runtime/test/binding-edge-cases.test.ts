@@ -2035,6 +2035,21 @@ describe('Binding Edge Cases', () => {
   })
 
   describe('assign', () => {
+    it('preserves explicit empty option values and restores label fallback on removal', () => {
+      const option = document.createElement('option')
+      const previous = {}
+      assign(option, { value: '' }, false, false, previous)
+      option.textContent = 'Choose a reviewer'
+      expect(option.getAttribute('value')).toBe('')
+      expect(option.value).toBe('')
+
+      assign(option, { value: 'reviewer' }, false, false, previous)
+      expect(option.value).toBe('reviewer')
+      assign(option, {}, false, false, previous)
+      expect(option.hasAttribute('value')).toBe(false)
+      expect(option.value).toBe('Choose a reviewer')
+    })
+
     it('removes props that are no longer present', () => {
       const el = document.createElement('div')
       const prevProps: Record<string, unknown> = { 'data-old': 'value' }

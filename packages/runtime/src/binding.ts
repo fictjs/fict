@@ -699,6 +699,11 @@ export function bindBooleanAttribute(el: Element, key: string, getValue: () => u
   return createRenderBinding(getValue, next => setBooleanAttribute(el, key, next))
 }
 
+export function syncFormAttribute(el: Element, key: string): void {
+  syncInputValue(el, key)
+  if (key === 'value' && el.localName === 'option') syncSelectValue(el)
+}
+
 /**
  * Patch an explicitly boolean attribute, independent of normal attribute stringification rules.
  */
@@ -748,7 +753,7 @@ export function setAttr(el: Element, key: string, value: unknown): void {
     el.setAttribute(key, String(value))
   }
   if (key === 'value' || key === 'selected') syncSelectValue(el)
-  syncInputValue(el, key)
+  syncFormAttribute(el, key)
 }
 
 function isAttributeCurrent(
@@ -3268,7 +3273,7 @@ function assignProp(
     assertValidDOMAttributeName(attributeName)
     if (value == null) node.removeAttribute(attributeName)
     else node.setAttribute(attributeName, String(value))
-    syncInputValue(node, attributeName)
+    syncFormAttribute(node, attributeName)
     return value
   }
 
@@ -3294,8 +3299,9 @@ function assignProp(
   // Check if custom element
   const isCE = !isForeign && (node.nodeName.includes('-') || 'is' in props)
 
-  // Property handling is only valid in the HTML namespace.
-  if (!isForeign) {
+  // An option without a value attribute inherits its text, even when both
+  // values are initially empty. Preserve attribute presence across updates.
+  if (!isForeign && !(prop === 'value' && node.localName === 'option')) {
     const propAlias = isDev ? getPropAlias(prop, node.tagName) : undefined
     const isProperty = isDev
       ? Properties.has(prop)
@@ -3350,7 +3356,7 @@ function assignProp(
     const next = String(value)
     if (node.getAttribute(attrName) !== next) node.setAttribute(attrName, next)
   }
-  syncInputValue(node, attrName)
+  syncFormAttribute(node, attrName)
   return value
 }
 

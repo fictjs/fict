@@ -29,6 +29,7 @@ import {
   registerCreateElement,
   setElementProperty,
   setCustomElementProp,
+  syncFormAttribute,
   type MaybeReactive,
   type AttributeSetter,
   type BindingHandle,
@@ -62,7 +63,6 @@ import {
   withHydrationRange,
   type HydrationIssueHandler,
 } from './hydration'
-import { syncInputValue } from './input-value'
 import { Fragment } from './jsx'
 import {
   createRootContext,
@@ -1400,7 +1400,7 @@ function applyProps(
       : false
 
     // Handle properties and element-specific attributes
-    if (propAlias || isProperty || isCE) {
+    if ((propAlias || isProperty || isCE) && !(key === 'value' && tagName === 'OPTION')) {
       const propName = propAlias || key
       // Custom setters and rich values use properties; ordinary attributes
       // keep their authored names, including data-* and tabindex.
@@ -1439,7 +1439,7 @@ function shouldStringifyBooleanAttribute(key: string): boolean {
 
 const setAttribute: AttributeSetter = (el: Element, key: string, value: unknown): void => {
   applyAttribute(el, key, value)
-  syncInputValue(el, key)
+  syncFormAttribute(el, key)
 }
 
 const applyAttribute: AttributeSetter = (el: Element, key: string, value: unknown): void => {

@@ -13,6 +13,7 @@
   and Suspense updates. The compiler preserves logical and fragment rendering semantics,
   reactive event dispatch, and immutable array provenance, and tightens hook and escape
   diagnostics. See `docs/bug-review-2026-11-10.md` for the itemized regressions.
+  An option with an explicit empty value keeps that value when its label is rendered.
 
 ### Patch Changes
 
