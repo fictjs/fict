@@ -18,7 +18,11 @@
       "@fictjs/eslint-plugin"
     ],
     "previewBlocksRelease": false,
-    "stablePromiseExcludesPreview": true
+    "stablePromiseExcludesPreview": true,
+    "compilerMacros": {
+      "entrypoints": ["fict", "fict/slim"],
+      "exports": ["$state", "$effect", "$async"]
+    }
   },
   "satellitePackages": [
     "@fictjs/router",

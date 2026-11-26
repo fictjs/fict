@@ -35,6 +35,7 @@ separate surfaces:
 | Surface                                                              | Owner / Audience                | Stability                                         |
 | -------------------------------------------------------------------- | ------------------------------- | ------------------------------------------------- |
 | `fict`                                                               | Application authors             | Tier 1 public API                                 |
+| `fict/slim`                                                          | Application authors             | Tier 1 macros only                                |
 | `fict/plus`                                                          | Application authors             | Tier 1 extended API                               |
 | `fict/advanced`                                                      | Power users and library authors | Tier 3 advanced API                               |
 | `fict/experimental/loader`                                           | SSR/resume Preview adopters     | Tier 4 Preview; excluded from the v1 freeze       |
@@ -47,7 +48,7 @@ separate surfaces:
 
 Rules:
 
-1. `$state` and `$effect` are compiler macros owned by `fict` and `fict/slim`.
+1. `$state`, `$effect`, and `$async` are compiler macros owned by `fict` and `fict/slim`.
    They are not exported from `@fictjs/runtime`.
 2. Manual getter markers such as `reactive`, `nonReactive`, `isReactive`, and
    `unwrap` live in `fict/advanced` and `@fictjs/runtime/advanced`; they are not
@@ -70,6 +71,18 @@ Rules:
 These APIs are core interfaces used directly by users and must remain fully backward compatible across v1.x.
 
 ### 1.1 Reactivity Core
+
+The named macro imports from `fict` and `fict/slim` have the same Tier 1 signatures.
+The compiler erases them. An explicit `$async` declaration exposes the resolved
+value from its synchronous producer. See the [async declaration contract](./async-declarations.md).
+
+```typescript
+export function $state<T>(initial: T): T
+export function $effect(fn: () => void | (() => void)): void
+export function $async<T>(
+  produce: (context: AsyncContext<T>) => T | PromiseLike<T> | AsyncIterable<T>,
+): T
+```
 
 ```typescript
 // Source: @fictjs/runtime
@@ -166,7 +179,7 @@ export function ErrorBoundary(props: {
 // Suspense
 export function Suspense(props: { fallback?: FictNode; children: FictNode }): FictNode
 
-export function createSuspenseToken(): SuspenseToken
+export function createSuspenseToken(): SuspenseHandle
 ```
 
 ### 1.5 Ref
@@ -290,7 +303,7 @@ source changes on any minor version.
 // ============================================================================
 
 export function __fictUseContext(): HookContext
-export function __fictPushContext(): void
+export function __fictPushContext(): HookContext
 export function __fictPopContext(): void
 export function __fictResetContext(): void
 
@@ -298,23 +311,47 @@ export function __fictResetContext(): void
 // Hook primitives (compiler emits these for hooks)
 // ============================================================================
 
-export function __fictUseSignal<T>(slot: number, initialValue: T): Signal<T>
-export function __fictUseMemo<T>(slot: number, fn: () => T): Memo<T>
-export function __fictUseEffect(slot: number, fn: () => void | Cleanup): void
+export function __fictUseSignal<T>(
+  ctx: HookContext,
+  initial: T,
+  optionsOrSlot?: number | SignalOptions<T>,
+  slot?: number,
+): SignalAccessor<T>
+export function __fictUseMemo<T>(
+  ctx: HookContext,
+  fn: () => T,
+  optionsOrSlot?: number | MemoOptions<T>,
+  slot?: number,
+): ComputedAccessor<T>
+export function __fictUseAsyncMemo<T>(
+  ctx: HookContext,
+  produce: (context: AsyncContext<T>) => T | PromiseLike<T> | AsyncIterable<T>,
+  optionsOrSlot?: number | AsyncMemoOptions,
+  slot?: number,
+): AsyncMemo<T>
+export function __fictUseEffect(
+  ctx: HookContext,
+  fn: () => void,
+  optionsOrSlot?: number | EffectOptions,
+  slot?: number,
+): void
 
 // ============================================================================
 // Rendering helpers
 // ============================================================================
 
-export function __fictRender<T>(fn: () => T): T
+export function __fictRender<T>(ctx: HookContext, fn: () => T): T
 
 // ============================================================================
 // Props access (keep props destructuring reactive)
 // ============================================================================
 
-export function __fictProp<T, K extends keyof T>(obj: T, key: K, defaultValue?: T[K]): () => T[K]
+export function __fictProp<T>(getter: () => T, initialize?: boolean): () => T[K]
 
-export function __fictPropsRest<T extends object, K extends keyof T>(obj: T, keys: K[]): Omit<T, K>
+export function __fictPropsRest<T extends Record<string, unknown>>(
+  props: T,
+  exclude: (string | number | symbol)[],
+): Record<string, unknown>
 ```
 
 ### 2.2 DOM Binding Functions
@@ -740,6 +777,12 @@ export interface ErrorInfo {
 ### 5.5 Suspense
 
 ```typescript
+interface SuspenseHandle {
+  token: SuspenseToken
+  resolve: () => void
+  reject: (error: unknown) => void
+}
+
 export interface SuspenseToken {
   then: Promise<unknown>['then']
 }

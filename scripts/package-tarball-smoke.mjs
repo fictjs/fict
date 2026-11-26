@@ -637,6 +637,10 @@ async function main() {
       'esm',
       nonNodeImports.map(entry => installedTargetUrl(consumerDir, entry)),
     )
+    writeFileSync(
+      path.join(consumerDir, 'frozen-api.mts'),
+      readFileSync(path.join(repoRoot, 'scripts/fixtures/frozen-api.mts')),
+    )
     writeTypeConsumer(esmTypesPath, 'esm', entries.esmTypes)
     writeTypeConsumer(cjsTypesPath, 'cjs', entries.cjsTypes)
     writeViteRustIsolationConsumer(viteRustIsolationPath)
@@ -664,6 +668,7 @@ async function main() {
         'NodeNext',
         '--moduleResolution',
         'NodeNext',
+        path.join(consumerDir, 'frozen-api.mts'),
         esmTypesPath,
         cjsTypesPath,
       ],

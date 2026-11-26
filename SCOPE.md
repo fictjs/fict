@@ -39,21 +39,21 @@ Fail any of the three → it is **not Core**. It is demoted, not deleted.
 
 ## The map
 
-| Package                    | Tier          | Notes                                                                                                                                     |
-| -------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `fict`                     | **Core**      | Public API surface. Only `.`, `/jsx-runtime`, `/jsx-dev-runtime`, `/plus`, `/advanced` are guaranteed; `/experimental/loader` is Preview. |
-| `@fictjs/runtime`          | **Core**      | Reactive graph + fine-grained DOM.                                                                                                        |
-| `@fictjs/compiler`         | **Core**      | OXC/Rust analysis and lowering plus the eight lockstep native platform packages. The thesis lives here.                                   |
-| `@fictjs/vite-plugin`      | **Core**      | The delivery mechanism. Without it nobody can use Fict.                                                                                   |
-| `@fictjs/eslint-plugin`    | **Core**      | Mirrors compiler diagnostics — part of the fail-closed DX, not an add-on.                                                                 |
-| `@fictjs/ssr`              | **Satellite** | `renderToString`/`renderToStream`/`renderToPipeableStream` are supported. Snapshot/resume/PPR behavior is **Preview** (see below).        |
-| `@fictjs/router`           | **Satellite** | A router may lag Core. Best candidate to invite a second maintainer (reduces truck factor).                                               |
-| `@fictjs/testing-library`  | **Satellite** | Adoption-enabling; frozen API, downstream of runtime stability.                                                                           |
-| `@fictjs/webpack-plugin`   | **Satellite** | Official Webpack 5 compiler adapter; independently versioned so it does not expand the Core lockstep train.                               |
-| `@fictjs/devtools`         | **Internal**  | Browser extension / Vite auto-inject — a **private distribution artifact**, not an npm library. Feature-frozen.                           |
-| `@fictjs/vscode-extension` | **Internal**  | Private editor extension distributed through the VS Code Marketplace, not npm. Feature-frozen.                                            |
-| `@fictjs/playground`       | **Internal**  | Private dev/demo tool.                                                                                                                    |
-| `fict-docs-site`           | **Internal**  | Already private.                                                                                                                          |
+| Package                    | Tier          | Notes                                                                                                                                                                                        |
+| -------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fict`                     | **Core**      | Public API surface. `.`, `/slim` (the `$state`, `$effect`, and `$async` macros), `/jsx-runtime`, `/jsx-dev-runtime`, `/plus`, `/advanced` are guaranteed; `/experimental/loader` is Preview. |
+| `@fictjs/runtime`          | **Core**      | Reactive graph + fine-grained DOM.                                                                                                                                                           |
+| `@fictjs/compiler`         | **Core**      | OXC/Rust analysis and lowering plus the eight lockstep native platform packages. The thesis lives here.                                                                                      |
+| `@fictjs/vite-plugin`      | **Core**      | The delivery mechanism. Without it nobody can use Fict.                                                                                                                                      |
+| `@fictjs/eslint-plugin`    | **Core**      | Mirrors compiler diagnostics — part of the fail-closed DX, not an add-on.                                                                                                                    |
+| `@fictjs/ssr`              | **Satellite** | `renderToString`/`renderToStream`/`renderToPipeableStream` are supported. Snapshot/resume/PPR behavior is **Preview** (see below).                                                           |
+| `@fictjs/router`           | **Satellite** | A router may lag Core. Best candidate to invite a second maintainer (reduces truck factor).                                                                                                  |
+| `@fictjs/testing-library`  | **Satellite** | Adoption-enabling; frozen API, downstream of runtime stability.                                                                                                                              |
+| `@fictjs/webpack-plugin`   | **Satellite** | Official Webpack 5 compiler adapter; independently versioned so it does not expand the Core lockstep train.                                                                                  |
+| `@fictjs/devtools`         | **Internal**  | Browser extension / Vite auto-inject — a **private distribution artifact**, not an npm library. Feature-frozen.                                                                              |
+| `@fictjs/vscode-extension` | **Internal**  | Private editor extension distributed through the VS Code Marketplace, not npm. Feature-frozen.                                                                                               |
+| `@fictjs/playground`       | **Internal**  | Private dev/demo tool.                                                                                                                                                                       |
+| `fict-docs-site`           | **Internal**  | Already private.                                                                                                                                                                             |
 
 Fict 0.31 is Rust-only. The final legacy preset release is `0.30.1`; it is not a
 workspace package, Core member, publish target, or supported 0.31 rollback path.
