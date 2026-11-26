@@ -160,16 +160,6 @@ impl Verifier<'_> {
                     Some(binding.origin),
                 ),
                 (BindingKind::Import, Some(import)) => {
-                    if import.source.is_empty() {
-                        self.error(
-                            "FICT-HIR-BINDING",
-                            format!(
-                                "import binding{} has an empty source specifier",
-                                binding.id.index()
-                            ),
-                            Some(binding.origin),
-                        );
-                    }
                     if import.kind == ImportKind::TypeOnly {
                         self.error(
                             "FICT-HIR-BINDING",

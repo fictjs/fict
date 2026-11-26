@@ -44,6 +44,20 @@ fn warnings_as_errors_options() -> CompilerOptions {
 }
 
 #[test]
+fn empty_module_specifiers_are_left_to_the_module_loader() {
+    let result = compile_source_with_options(
+        r#"import { value } from ""; export const retained = value;"#,
+        CompilerOptions::default(),
+    );
+    assert!(!result.has_errors(), "{:#?}", result.diagnostics);
+    assert!(
+        result.code.contains("from \"\"") || result.code.contains("from ''"),
+        "{}",
+        result.code
+    );
+}
+
+#[test]
 fn region_backed_effect_reads_do_not_produce_e001_or_fail_warnings_as_errors() {
     let result = compile_source_with_options(
         r#"
