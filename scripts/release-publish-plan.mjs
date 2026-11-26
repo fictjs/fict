@@ -14,7 +14,7 @@ const compilerCapabilityManifestPath = path.join(
   repoRoot,
   'packages/compiler/compiler-capabilities.json',
 )
-const compilerSemanticOracleSpecifications = [
+export const compilerSemanticOracleSpecifications = [
   {
     path: 'crates/fict-compiler/tests/babel_0_28_cross_module_semantic_oracle.json',
     packageFields: { sharedRuntimePackage: '@fictjs/runtime' },

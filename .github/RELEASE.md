@@ -14,23 +14,22 @@ This document describes the release process for the Fict monorepo.
 - Commit and push to a feature branch
 - Create a Pull Request
 
-### 2. Version Management (Automated)
+### 2. Version management
 
-When you merge PRs to `main` with changesets:
-
-- GitHub Actions will automatically create a "Version Packages" PR
-- This PR updates package versions and CHANGELOG files
-- Review the version changes in this PR
+A maintainer runs `pnpm run version` on the release branch with its pending
+changesets. This updates package versions, changelogs, the lockfile, compiler
+capability bindings and the release identities used for corpus replay. It then
+runs the frozen Rust corpus and the native runtime and semantic oracles. Keep
+the recorded historical source revisions, audit digests, and expected outputs.
+Review and commit the generated changes together after verification passes.
 
 ### 3. Release Phase (Manual)
 
-To release packages to NPM:
+#### Step 1: Verify the release unit
 
-#### Step 1: Merge the Version Packages PR
-
-```bash
-# Merge the "Version Packages" PR created by changesets
-```
+Use the exact compiler package version as the tag in the verification steps.
+The fixed Core group and independently versioned satellites can have different
+versions in the same release.
 
 #### Step 2: Run Release Verification
 
@@ -263,8 +262,8 @@ pnpm changeset
 # Preview version bumps
 pnpm changeset status
 
-# Manually update versions (usually done by GitHub Actions)
-pnpm changeset version
+# Apply pending changesets and verify the resulting release unit
+pnpm run version
 ```
 
 ## Security
