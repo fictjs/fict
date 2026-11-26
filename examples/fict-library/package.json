@@ -27,7 +27,7 @@
     "pack:dry": "pnpm build && npm pack --dry-run"
   },
   "peerDependencies": {
-    "fict": ">=0.19.0"
+    "fict": ">=0.19.0 || ^1.0.0-0"
   },
   "devDependencies": {
     "@fictjs/vite-plugin": "workspace:*",
