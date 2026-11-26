@@ -168,7 +168,7 @@ export function createElement(node: FictNode): Node
 
 ```typescript
 // Fragment
-export const Fragment: unique symbol
+export const Fragment: typeof import('fict/jsx-runtime').Fragment
 
 // Error boundary
 export function ErrorBoundary(props: {
@@ -712,11 +712,20 @@ interface RootContext {
 export interface FictVNode {
   type: string | symbol | Component
   props: Record<string, unknown> | null
-  key?: string | undefined
+  key?: string | number | undefined
 }
 
 // Renderable node
-export type FictNode = FictVNode | FictNode[] | Node | string | number | boolean | null | undefined
+export type FictNode =
+  | FictVNode
+  | FictNode[]
+  | Node
+  | string
+  | number
+  | bigint
+  | boolean
+  | null
+  | undefined
 
 // DOM element
 export type DOMElement = Node
@@ -995,6 +1004,11 @@ from source that imports `fict`.
 | `UnitlessStyles`    | Constants  | 2    | Unitless style list                                 |
 
 ### `fict/jsx-runtime`
+
+JSX elements and components accept string and number keys. A component can use
+its own props type without declaring `key`. The automatic JSX factories accept
+the same key types in their third argument. To key a fragment, pass the shared
+`Fragment` symbol and a key to `jsxs(Fragment, { children }, key)`.
 
 | Export     | Category | Tier |
 | ---------- | -------- | ---- |

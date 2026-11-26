@@ -690,6 +690,10 @@ async function main() {
       path.join(consumerDir, 'frozen-api.mts'),
       readFileSync(path.join(repoRoot, 'scripts/fixtures/frozen-api.mts')),
     )
+    writeFileSync(
+      path.join(consumerDir, 'keyed-jsx.tsx'),
+      readFileSync(path.join(repoRoot, 'scripts/fixtures/keyed-jsx.tsx')),
+    )
     writeTypeConsumer(esmTypesPath, 'esm', entries.esmTypes)
     writeTypeConsumer(cjsTypesPath, 'cjs', entries.cjsTypes)
     writeViteRustIsolationConsumer(viteRustIsolationPath)
@@ -710,25 +714,32 @@ async function main() {
       '.bin',
       process.platform === 'win32' ? 'tsc.cmd' : 'tsc',
     )
-    run(
-      typeScriptBin,
-      [
-        '--noEmit',
-        '--strict',
-        '--skipLibCheck',
-        'false',
-        '--target',
-        'ES2022',
-        '--module',
-        'NodeNext',
-        '--moduleResolution',
-        'NodeNext',
-        path.join(consumerDir, 'frozen-api.mts'),
-        esmTypesPath,
-        cjsTypesPath,
-      ],
-      { cwd: consumerDir },
-    )
+    for (const jsxMode of ['react-jsx', 'react-jsxdev']) {
+      run(
+        typeScriptBin,
+        [
+          '--noEmit',
+          '--strict',
+          '--skipLibCheck',
+          'false',
+          '--target',
+          'ES2022',
+          '--module',
+          'NodeNext',
+          '--moduleResolution',
+          'NodeNext',
+          '--jsx',
+          jsxMode,
+          '--jsxImportSource',
+          'fict',
+          path.join(consumerDir, 'frozen-api.mts'),
+          path.join(consumerDir, 'keyed-jsx.tsx'),
+          esmTypesPath,
+          cjsTypesPath,
+        ],
+        { cwd: consumerDir },
+      )
+    }
 
     console.log(
       `[package-tarball-smoke] Verified ${packedPackages.length} package tarballs across Node ESM, ${nonNodeImports.length} generic ESM targets shadowed by node conditions, CJS, and TypeScript consumers.`,

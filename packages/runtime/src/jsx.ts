@@ -1,4 +1,4 @@
-import type { FictNode } from './types'
+import type { FictNode, FictVNode } from './types'
 
 type FictFragmentSymbol = symbol & { readonly __fictFragmentBrand: 'fict:fragment' }
 
@@ -7,7 +7,7 @@ export const Fragment = Symbol.for('fict:fragment') as FictFragmentSymbol
 export function jsx(
   type: string | typeof Fragment | ((props: Record<string, unknown>) => FictNode),
   props: Record<string, unknown>,
-  key?: string,
+  key?: FictVNode['key'],
 ): FictNode {
   return { type, props, key }
 }
@@ -18,6 +18,10 @@ export const jsxDEV = jsx
 // eslint-disable-next-line @typescript-eslint/no-namespace
 export namespace JSX {
   export type Element = FictNode
+
+  export interface IntrinsicAttributes {
+    key?: FictVNode['key']
+  }
 
   export interface IntrinsicElements {
     // Document structure

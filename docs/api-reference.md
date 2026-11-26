@@ -803,21 +803,9 @@ for pending inputs, request isolation and the Preview serialization boundary.
 
 ### Fragment
 
-Return multiple elements without creating an extra DOM node.
+Use fragment shorthand in TSX to return multiple elements under the same parent.
 
 ```tsx
-import { Fragment } from 'fict'
-
-function MultipleElements() {
-  return (
-    <Fragment>
-      <h1>Title</h1>
-      <p>Paragraph</p>
-    </Fragment>
-  )
-}
-
-// Or shorthand
 function MultipleElements() {
   return (
     <>

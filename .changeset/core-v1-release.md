@@ -23,3 +23,4 @@ Links retain their navigation destination when their click handler removes the o
 Removing an HTML link destination clears its href attribute in production builds.
 A once event handler stays consumed across unrelated prop updates. Replacing handlers
 reuses their disposal registrations.
+TypeScript accepts string and number keys on components with application-defined props.
