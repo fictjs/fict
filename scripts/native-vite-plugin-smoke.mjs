@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict'
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import ts from 'typescript'
 
 import fict from '../packages/vite-plugin/dist/index.js'
 
@@ -98,23 +99,44 @@ try {
 
   const runtimeImport = /import\s*\{[^}]*\}\s*from\s*["']fict\/internal["'];?/
   assert.match(code, runtimeImport)
-  const executableCode = code.replace(
-    runtimeImport,
+  const baseline = JSON.parse(
+    await readFile(path.join(repositoryRoot, 'scripts/fixtures/runtime-abi-v1.json'), 'utf8'),
+  )
+  const generated = ts.createSourceFile(
+    'compiled.mjs',
+    code,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.JS,
+  )
+  for (const statement of generated.statements.filter(ts.isImportDeclaration)) {
+    if (statement.moduleSpecifier.text !== baseline.families.fict.internal) continue
+    const names = statement.importClause?.namedBindings
+    assert.ok(names && ts.isNamedImports(names), 'expected named Core ABI imports')
+    for (const name of names.elements)
+      assert.ok(baseline.coreImports.includes(`internal/${(name.propertyName ?? name.name).text}`))
+  }
+  const modules = path.join(root, 'node_modules')
+  await mkdir(modules, { recursive: true })
+  await symlink(path.join(repositoryRoot, 'packages/fict'), path.join(modules, 'fict'), 'junction')
+  await writeFile(path.join(root, 'compiled.mjs'), code)
+  const runner = path.join(root, 'evaluate.mjs')
+  await writeFile(
+    runner,
     `
-      const __fictUseContext = () => ({})
-      const __fictUseSignal = (_context, initial) => {
-        let value = initial
-        return function signal(next) {
-          if (arguments.length > 0) value = next
-          return value
-        }
+    import { App } from './compiled.mjs'
+    import { __fictPushContext, __fictPopContext, __fictRender, unwrap } from 'fict/internal'
+    export function evaluate() {
+      const ctx = __fictPushContext()
+      try {
+        return __fictRender(ctx, () => unwrap(App()))
+      } finally {
+        __fictPopContext()
       }
-    `,
+    }
+  `,
   )
-  const compiledModule = await import(
-    `data:text/javascript;base64,${Buffer.from(executableCode).toString('base64')}`
-  )
-  assert.equal(compiledModule.App(), 1)
+  assert.equal((await import(pathToFileURL(runner).href)).evaluate(), 1)
 
   const previewResult = await build({
     root,
