@@ -592,7 +592,7 @@ retains the earlier 0.34.0 results and optimization experiments.
 
 ## Status & Roadmap
 
-> ⚠️ **Alpha** — Fict is feature-complete for core compiler and runtime. API is stable, but edge cases may be refined. **Don't use it in production yet.**
+Core is preparing its first 1.0 release candidate. The [API freeze](./docs/api-freeze-v1.md) lists the public APIs and compiler/runtime compatibility guarantees. SSR and Router have their own version lines. Use the [release guide](./.github/RELEASE.md) to verify the candidate and its published-package consumer evidence before promoting it to stable.
 
 ### ✅ Completed
 

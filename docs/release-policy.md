@@ -6,14 +6,19 @@ engineering quality of the compiler/runtime.
 
 ## Versioning
 
-Fict is currently `0.x` alpha. Until `1.0.0`, minor releases may include
-breaking changes, but every breaking change must be called out in the package
-changelog and release notes.
+Core 1.0 is in release-candidate preparation. The manifests and Changesets
+prerelease state identify the version under test. Certified candidates publish
+on npm's `next` channel. Stable releases publish on `latest` after the checks
+in the [release guide](../.github/RELEASE.md). Satellite packages keep the
+independent version lines defined in [SCOPE.md](../SCOPE.md).
+
+On a `0.x` line, a minor release may include breaking changes. Document each
+breaking change in the package changelog and release notes.
 
 The Rust-only compiler removal ships as the explicitly breaking `0.31.0`
 minor after the completed `0.30.0` compatibility minor and final legacy
-`0.30.1` patch. This does not declare the v1 API freeze; the future `1.0.0`
-release remains governed by the API freeze and SemVer rules below.
+`0.30.1` patch. The [API freeze](./api-freeze-v1.md) defines the public surface
+and compiler/runtime compatibility guarantees for Core 1.x.
 
 Starting with `1.0.0`, Fict follows SemVer:
 
