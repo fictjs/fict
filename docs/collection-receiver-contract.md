@@ -155,6 +155,30 @@ export function Example(props: { items: string[]; prefix: string }) {
 }
 ```
 
+When the component accepts a built-in array, bind the collection to a directly
+annotated local before calling `map`. This preserves the prop-derived prefix
+and lets the compiler verify which method receives the callback. The annotation
+also works for a read-only array and does not copy the input.
+
+<!-- receiver-proof: prop-array-callback guaranteed -->
+
+```tsx
+export function Example(props: { items: readonly string[]; prefix: string }) {
+  const items: readonly string[] = props.items
+  const prefix = props.prefix
+  return (
+    <ul>
+      {items.map(item => (
+        <li key={item}>
+          {prefix}
+          {item}
+        </li>
+      ))}
+    </ul>
+  )
+}
+```
+
 ## Map and Set copies
 
 Intact built-in `Map` and `Set` constructors synchronously copy their input into a

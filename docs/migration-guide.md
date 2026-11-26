@@ -492,6 +492,11 @@ escape hatches. In application components, prefer `$state` and `$store`.
 | Component definitions inside render  | Move components to module scope or a stable factory         |
 | List rendering without keys          | Add stable keys from data, not array indexes                |
 
+If `FICT-R005` flags a list callback that reads another prop, bind the source
+array to a local with a direct `readonly Item[]` annotation and call `map` on
+that binding. The [collection receiver examples](./collection-receiver-contract.md#prop-aliases-in-callbacks)
+show both the diagnostic and the supported rewrite.
+
 ## Migration Exit Criteria
 
 - No production build opts out of `strictGuarantee`.

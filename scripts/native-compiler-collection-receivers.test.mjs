@@ -242,6 +242,7 @@ test('normative receiver proof examples match every compiler profile', async () 
       'parameter-through-state',
       'unknown-parameter',
       'prop-alias-callback',
+      'prop-array-callback',
       'map-set-copies',
     ],
   )
