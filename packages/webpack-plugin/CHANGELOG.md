@@ -4,7 +4,7 @@
 
 ### Minor Changes
 
-- 3079ec3: Freeze the Core 1.x public API and compiler ABI. Upgrade the Core packages together.
+- 824b9c1: Freeze the Core 1.x public API and compiler ABI. Upgrade the Core packages together.
   Applications using SSR, the router, or the webpack adapter should upgrade those
   companions to the 0.37 line in the same install.
 
@@ -20,7 +20,7 @@
   reuses their disposal registrations.
   TypeScript accepts string and number keys on components with application-defined props.
 
-- 0296200: Require a shared Core 1 runtime for SSR and the router. Both expose the application
+- 91410b4: Require a shared Core 1 runtime for SSR and the router. Both expose the application
   runtime as a peer and accept standalone runtime consumers. The webpack adapter
   moves its compiler dependency to Core 1 in the new companion line. The testing
   library retains its existing supported range and also accepts Core 1 candidates.
@@ -28,8 +28,8 @@
 ### Patch Changes
 
 - Updated dependencies [1fef9db]
-- Updated dependencies [f82f0f0]
-- Updated dependencies [3079ec3]
+- Updated dependencies [9f65aa1]
+- Updated dependencies [824b9c1]
   - @fictjs/compiler@1.0.0-rc.0
 
 ## 0.36.0

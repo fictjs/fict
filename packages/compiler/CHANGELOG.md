@@ -4,7 +4,7 @@
 
 ### Major Changes
 
-- 3079ec3: Freeze the Core 1.x public API and compiler ABI. Upgrade the Core packages together.
+- 824b9c1: Freeze the Core 1.x public API and compiler ABI. Upgrade the Core packages together.
   Applications using SSR, the router, or the webpack adapter should upgrade those
   companions to the 0.37 line in the same install.
 
@@ -23,7 +23,7 @@
 ### Patch Changes
 
 - 1fef9db: Preserve empty module specifiers for the module loader when compiling valid ECMAScript imports.
-- f82f0f0: Bound recursive property projections during callable and storage analysis. The compiler keeps explicit deep property reads and abandons incomplete execution proofs.
+- 9f65aa1: Bound recursive property projections during callable and storage analysis. The compiler keeps explicit deep property reads and abandons incomplete execution proofs.
 
 ## 0.36.0
 

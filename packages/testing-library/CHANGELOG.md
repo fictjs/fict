@@ -4,7 +4,7 @@
 
 ### Patch Changes
 
-- 0296200: Require a shared Core 1 runtime for SSR and the router. Both expose the application
+- 91410b4: Require a shared Core 1 runtime for SSR and the router. Both expose the application
   runtime as a peer and accept standalone runtime consumers. The webpack adapter
   moves its compiler dependency to Core 1 in the new companion line. The testing
   library retains its existing supported range and also accepts Core 1 candidates.

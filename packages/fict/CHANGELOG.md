@@ -4,7 +4,7 @@
 
 ### Major Changes
 
-- 3079ec3: Freeze the Core 1.x public API and compiler ABI. Upgrade the Core packages together.
+- 824b9c1: Freeze the Core 1.x public API and compiler ABI. Upgrade the Core packages together.
   Applications using SSR, the router, or the webpack adapter should upgrade those
   companions to the 0.37 line in the same install.
 
@@ -22,7 +22,7 @@
 
 ### Patch Changes
 
-- Updated dependencies [3079ec3]
+- Updated dependencies [824b9c1]
   - @fictjs/runtime@1.0.0-rc.0
 
 ## 0.36.0
