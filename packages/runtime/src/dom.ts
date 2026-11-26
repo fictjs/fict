@@ -21,7 +21,7 @@ import {
   createClassListBinding,
   createChildBinding,
   reactive,
-  spread,
+  assign,
   bindEvent,
   bindRef,
   isReactive,
@@ -45,6 +45,7 @@ import {
 import { getSafeDevtoolsHook as getDevtoolsHook } from './devtools'
 import { isDocumentFragmentLike, isHTMLElementLike, isNodeLike } from './dom-guards'
 import { assertValidDOMAttributeName, assertValidDOMElementName } from './dom-names'
+import { createRenderBinding } from './effect'
 import { __fictPushContext, __fictPopContext, __fictGetCurrentComponentId } from './hooks'
 import {
   claimNodes,
@@ -905,11 +906,13 @@ function createElementWithContext(
   const applyElement = () => {
     const source = vnodePropSource(vnode.props)
     if (source) {
-      spread(
-        el,
+      const previous = Object.create(null) as Record<string, unknown>
+      const ns = resolvedNamespace === 'mathml' ? 'mathml' : resolvedNamespace === 'svg'
+      // The VNode owns this element. Its listeners and refs have root cleanups,
+      // but its attributes still serve browser default actions after removal.
+      createRenderBinding(
         () => resolveVNodeDOMProps(el, source(), resolvedNamespace),
-        resolvedNamespace === 'mathml' ? 'mathml' : resolvedNamespace === 'svg',
-        true,
+        next => assign(el, next, ns, true, previous),
       )
     } else applyProps(el, vnode.props ?? {}, resolvedNamespace)
     appendChildren(
@@ -1207,26 +1210,16 @@ function resolveVNodeDOMProps(
   props: Record<string, unknown>,
   namespace: ElementNamespaceContext,
 ): Record<string, unknown> {
-  // Snapshot spread values with the same getter/boolean rules as individual JSX
-  // attributes. An empty proxy target also supports frozen authored prop sets.
-  return new Proxy(Object.create(null) as Record<string, unknown>, {
-    ownKeys: () => Reflect.ownKeys(props),
-    getOwnPropertyDescriptor: (_, key) => {
-      const descriptor = Object.getOwnPropertyDescriptor(props, key)
-      return descriptor ? { ...descriptor, configurable: true } : undefined
-    },
-    get(_, key) {
-      const raw = Reflect.get(props, key)
-      if (
-        typeof key !== 'string' ||
-        key === 'children' ||
-        isEventKey(key) ||
-        key.startsWith('on:') ||
-        key.startsWith('oncapture:')
-      )
-        return raw
-      const value = isReactive(raw) ? raw() : raw
-      if (typeof value !== 'boolean') return value
+  const snapshot = Object.create(null) as Record<string, unknown>
+  for (const key of Object.keys(props)) {
+    if (key === 'children') continue
+    const raw = props[key]
+    if (isEventKey(key) || key.startsWith('on:') || key.startsWith('oncapture:')) {
+      snapshot[key] = raw
+      continue
+    }
+    let value = isReactive(raw) ? raw() : raw
+    if (typeof value === 'boolean') {
       const attribute = key.startsWith('attr:') ? key.slice(5) : key
       const property =
         key.startsWith('prop:') ||
@@ -1240,11 +1233,16 @@ function resolveVNodeDOMProps(
           (el.tagName.includes('-') ||
             'is' in props ||
             (isDev ? Properties.has(key) || getPropAlias(key, el.tagName) : key in el)))
-      if (property || resolveNamespacedAttribute(key) || shouldStringifyBooleanAttribute(attribute))
-        return value
-      return value ? '' : null
-    },
-  })
+      if (
+        !property &&
+        !resolveNamespacedAttribute(key) &&
+        !shouldStringifyBooleanAttribute(attribute)
+      )
+        value = value ? '' : null
+    }
+    snapshot[key] = value
+  }
+  return snapshot
 }
 
 /**

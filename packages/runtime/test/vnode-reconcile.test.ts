@@ -9,6 +9,44 @@ import type { FictNode, FictVNode } from '../src/types'
 const dynamic = (read: () => FictNode) => reactive(read) as unknown as FictNode
 
 describe('VNode reconciliation', () => {
+  it('preserves the anchor destination when its click unmounts the owning VNode', () => {
+    const host = document.createElement('div')
+    const visible = createSignal(true)
+    let clicks = 0
+    const stop = render(
+      () =>
+        dynamic(() =>
+          visible()
+            ? {
+                type: 'a',
+                props: {
+                  href: '#installation',
+                  onClick() {
+                    clicks++
+                    batch(() => visible(false))
+                  },
+                  children: 'Installation',
+                },
+              }
+            : null,
+        ),
+      host,
+    )
+    document.body.append(host)
+    try {
+      const link = host.querySelector('a')!
+      link.click()
+      expect(host.contains(link)).toBe(false)
+      expect(link.getAttribute('href')).toBe('#installation')
+      host.append(link)
+      link.click()
+      expect(clicks).toBe(1)
+    } finally {
+      stop()
+      host.remove()
+    }
+  })
+
   it('moves the current multi-root contents and cleans only removed instances', () => {
     const host = document.createElement('div')
     const rows = createSignal([1, 2])
