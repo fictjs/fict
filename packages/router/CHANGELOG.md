@@ -1,5 +1,29 @@
 # @fictjs/router
 
+## 0.37.0-rc.0
+
+### Minor Changes
+
+- 3079ec3: Freeze the Core 1.x public API and compiler ABI. Upgrade the Core packages together.
+  Applications using SSR, the router, or the webpack adapter should upgrade those
+  companions to the 0.37 line in the same install.
+
+  This release includes the fixes reviewed since 0.36.0. The runtime preserves list
+  mount ordering, conditional scope identity, controlled form state, hydration ranges,
+  and Suspense updates. The compiler preserves logical and fragment rendering semantics,
+  reactive event dispatch, and immutable array provenance, and tightens hook and escape
+  diagnostics. See `docs/bug-review-2026-11-10.md` for the itemized regressions.
+
+- 0296200: Require a shared Core 1 runtime for SSR and the router. Both expose the application
+  runtime as a peer and accept standalone runtime consumers. The webpack adapter
+  moves its compiler dependency to Core 1 in the new companion line. The testing
+  library retains its existing supported range and also accepts Core 1 candidates.
+
+### Patch Changes
+
+- Updated dependencies [3079ec3]
+  - @fictjs/runtime@1.0.0-rc.0
+
 ## 0.36.0
 
 ### Minor Changes

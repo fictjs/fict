@@ -1,5 +1,24 @@
 # fict
 
+## 1.0.0-rc.0
+
+### Major Changes
+
+- 3079ec3: Freeze the Core 1.x public API and compiler ABI. Upgrade the Core packages together.
+  Applications using SSR, the router, or the webpack adapter should upgrade those
+  companions to the 0.37 line in the same install.
+
+  This release includes the fixes reviewed since 0.36.0. The runtime preserves list
+  mount ordering, conditional scope identity, controlled form state, hydration ranges,
+  and Suspense updates. The compiler preserves logical and fragment rendering semantics,
+  reactive event dispatch, and immutable array provenance, and tightens hook and escape
+  diagnostics. See `docs/bug-review-2026-11-10.md` for the itemized regressions.
+
+### Patch Changes
+
+- Updated dependencies [3079ec3]
+  - @fictjs/runtime@1.0.0-rc.0
+
 ## 0.36.0
 
 ### Minor Changes

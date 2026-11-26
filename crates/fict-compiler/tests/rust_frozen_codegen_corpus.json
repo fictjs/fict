@@ -14,7 +14,7 @@
       "@babel/core": "7.29.7",
       "@babel/plugin-transform-typescript": "7.28.5"
     },
-    "rustAuditRelease": "0.36.0",
+    "rustAuditRelease": "1.0.0-rc.0",
     "rustAuditRevision": "6fe74032a031ffa507ddc1fc5b51336e3344f60a",
     "auditInputSha256": "676b022516c01b525d7e2a316e5b072eae2ee1532b2bb103573543900f13b67f",
     "requestPolicySha256": "6b459d227b9b70c163861d31104547f8e1569526ae5fb78c36cb7a11f313bec8",

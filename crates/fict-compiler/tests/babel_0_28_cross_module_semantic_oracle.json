@@ -17,7 +17,7 @@
     "bundlerHarnessSha256": "a49fa804fc2c2f4c2eb52803bf76c0bc4399e2665d6150948e5330871e773cfa",
     "runtimeExecutionModel": "frozen-babel-and-live-rust-graphs-share-synthetic-runtime",
     "bundlerPackage": "webpack@5.105.2",
-    "sharedRuntimePackage": "@fictjs/runtime@0.36.0",
+    "sharedRuntimePackage": "@fictjs/runtime@1.0.0-rc.0",
     "bundledRuntimeExecutionModel": "frozen-babel-and-live-rust-commonjs-graphs-are-bundled-with-webpack-and-invoke-the-current-runtime-inside-the-bundle"
   },
   "fixtures": [

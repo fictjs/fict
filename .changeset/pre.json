@@ -1,0 +1,42 @@
+{
+  "mode": "pre",
+  "tag": "rc",
+  "initialVersions": {
+    "fict-example-async-data": "0.0.1",
+    "fict-example-counter-basic": "0.0.1",
+    "fict-example-counter-webpack": "0.0.1",
+    "fict-example-hook-library": "0.0.0",
+    "fict-example-forms": "0.0.1",
+    "fict-example-real-apps": "0.0.1",
+    "fict-example-ssr-basic": "0.0.1",
+    "fict-example-ssr-streaming": "0.0.1",
+    "fict-example-todos": "0.0.1",
+    "@fictjs/compiler": "0.36.0",
+    "@fictjs/compiler-darwin-arm64": "0.36.0",
+    "@fictjs/compiler-darwin-x64": "0.36.0",
+    "@fictjs/compiler-linux-arm64-gnu": "0.36.0",
+    "@fictjs/compiler-linux-arm64-musl": "0.36.0",
+    "@fictjs/compiler-linux-x64-gnu": "0.36.0",
+    "@fictjs/compiler-linux-x64-musl": "0.36.0",
+    "@fictjs/compiler-win32-arm64-msvc": "0.36.0",
+    "@fictjs/compiler-win32-x64-msvc": "0.36.0",
+    "@fictjs/devtools": "0.3.0",
+    "fict-docs-site": "0.0.3",
+    "@fictjs/eslint-plugin": "0.36.0",
+    "fict": "0.36.0",
+    "@fictjs/playground": "0.9.0",
+    "@fictjs/router": "0.36.0",
+    "@fictjs/runtime": "0.36.0",
+    "@fictjs/ssr": "0.36.0",
+    "@fictjs/testing-library": "0.36.0",
+    "@fictjs/vite-plugin": "0.36.0",
+    "@fictjs/vscode-extension": "0.21.1",
+    "@fictjs/webpack-plugin": "0.36.0"
+  },
+  "changesets": [
+    "compiler-module-specifiers",
+    "compiler-projected-aliases",
+    "core-v1-release",
+    "satellite-runtime-peers"
+  ]
+}
