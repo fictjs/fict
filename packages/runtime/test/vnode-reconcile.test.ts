@@ -9,6 +9,40 @@ import type { FictNode, FictVNode } from '../src/types'
 const dynamic = (read: () => FictNode) => reactive(read) as unknown as FictNode
 
 describe('VNode reconciliation', () => {
+  it('retains event ownership when a live VNode updates its props', () => {
+    const host = document.createElement('div')
+    const version = createSignal(0)
+    let first = 0
+    let replacement = 0
+    const initialHandler = () => first++
+    const nextHandler = () => replacement++
+    const stop = render(
+      () =>
+        dynamic(() => ({
+          type: 'button',
+          props: {
+            onClickOnce: version() < 2 ? initialHandler : nextHandler,
+            onFocus: version() === 2 ? nextHandler : undefined,
+            title: String(version()),
+          },
+        })),
+      host,
+    )
+    const button = host.querySelector('button')!
+    button.click()
+    batch(() => version(1))
+    button.click()
+    expect(first).toBe(1)
+    batch(() => version(2))
+    expect(host.firstElementChild).toBe(button)
+    button.dispatchEvent(new Event('focus'))
+    expect(replacement).toBe(1)
+    stop()
+    button.click()
+    button.dispatchEvent(new Event('focus'))
+    expect(replacement).toBe(1)
+  })
+
   it('preserves the anchor destination when its click unmounts the owning VNode', () => {
     const host = document.createElement('div')
     const visible = createSignal(true)

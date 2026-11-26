@@ -16,6 +16,8 @@
   An option with an explicit empty value keeps that value when its label is rendered.
   Links retain their navigation destination when their click handler removes the owning VNode.
   Removing an HTML link destination clears its href attribute in production builds.
+  A once event handler stays consumed across unrelated prop updates. Replacing handlers
+  reuses their disposal registrations.
 
 - 0296200: Require a shared Core 1 runtime for SSR and the router. Both expose the application
   runtime as a peer and accept standalone runtime consumers. The webpack adapter

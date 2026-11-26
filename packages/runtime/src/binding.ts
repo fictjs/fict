@@ -92,6 +92,7 @@ const REF_ASSIGN_CACHE = Symbol('fict:ref-assign-cache')
 const CHILDREN_BINDING_CACHE = Symbol('fict:children-binding-cache')
 const SPREAD_STATE_CACHE = Symbol('fict:spread-state-cache')
 const EVENT_ERROR_ROOTS = new WeakMap<EventTarget, RootContext>()
+const eventCleanups = new WeakMap<RootContext, WeakMap<Element, Map<string, Cleanup>>>()
 const NON_REACTIVE_FN_MARKER = Symbol.for('fict:non-reactive-fn')
 const REACTIVE_FN_MARKER = Symbol.for('fict:reactive-fn')
 const NON_REACTIVE_FN_REGISTRY_KEY = Symbol.for('fict:non-reactive-fn-registry')
@@ -133,6 +134,8 @@ type NonReactiveRegistryHost = typeof globalThis & {
 
 interface StoredEventListener {
   listener: EventListener
+  handler: EventListenerOrEventListenerObject | EventHandlerTuple
+  owner: RootContext | undefined
   options: boolean | AddEventListenerOptions | undefined
 }
 
@@ -2278,7 +2281,7 @@ export function addEventListener(
     const wrapped = createEventInvoker(name, handler, node, rootRef)
     host[key] = wrapped
     host[dataKey] = undefined
-    registerRootCleanup(() => {
+    ownEventCleanup(rootRef, node, key, () => {
       if (host[key] !== wrapped) return
       host[key] = undefined
       host[dataKey] = undefined
@@ -2286,17 +2289,65 @@ export function addEventListener(
     return
   }
 
-  removeStoredEventListener(node, name, options)
-  if (handler == null) return
-
   const rootRef = getCurrentRoot()
+  if (handler == null) {
+    removeStoredEventListener(node, name, options)
+    return
+  }
+  const key = getEventListenerStoreKey(name, options)
+  removeStoredEventListener(node, name, options)
   const wrapped = createEventInvoker(name, handler, node, rootRef)
   node.addEventListener(name, wrapped, options)
-  getStoredEventListenerStore(node).set(getEventListenerStoreKey(name, options), {
+  getStoredEventListenerStore(node).set(key, {
     listener: wrapped,
+    handler,
+    owner: rootRef,
     options,
   })
-  registerRootCleanup(() => removeStoredEventListener(node, name, options, wrapped))
+  ownEventCleanup(rootRef, node, key, () => removeStoredEventListener(node, name, options, wrapped))
+}
+
+function ownEventCleanup(
+  owner: RootContext | undefined,
+  node: Element,
+  key: string,
+  cleanup: Cleanup,
+): void {
+  if (!owner) return
+  let nodes = eventCleanups.get(owner)
+  if (!nodes) {
+    nodes = new WeakMap()
+    eventCleanups.set(owner, nodes)
+  }
+  let listeners = nodes.get(node)
+  if (!listeners) {
+    listeners = new Map()
+    nodes.set(node, listeners)
+  }
+  const registered = listeners.has(key)
+  listeners.set(key, cleanup)
+  if (!registered) {
+    registerRootCleanup(() => {
+      const release = listeners.get(key)
+      listeners.delete(key)
+      release?.()
+    })
+  }
+}
+
+function assignEventListener(
+  node: Element,
+  name: string,
+  handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
+  delegate: boolean,
+  options?: boolean | AddEventListenerOptions,
+): void {
+  if (!delegate && handler != null) {
+    const current = getStoredEventListenerStore(node).get(getEventListenerStoreKey(name, options))
+    // A declarative once listener stays consumed until its handler or owner changes.
+    if (current?.handler === handler && current.owner === getCurrentRoot()) return
+  }
+  addEventListener(node, name, handler, delegate, options)
 }
 
 function resolveDelegationDocument(node: Element, rootRef: RootContext | undefined): Document {
@@ -3218,7 +3269,7 @@ function assignProp(
     }
     assertValidDOMAttributeName(prop)
     node.removeAttribute(prop)
-    addEventListener(
+    assignEventListener(
       node,
       eventName,
       value as EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
@@ -3230,8 +3281,7 @@ function assignProp(
   // Capture event handling: oncapture:eventname
   if (prop.slice(0, 10) === 'oncapture:') {
     const eventName = prop.slice(10)
-    if (prev) removeStoredEventListener(node, eventName, true)
-    addEventListener(
+    assignEventListener(
       node,
       eventName,
       value as EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
@@ -3253,18 +3303,13 @@ function assignProp(
       if (parsedEvent.once) options.once = true
     }
     const shouldDelegate = DelegatedEvents.has(eventName) && !hasEventOptions
-    if (!shouldDelegate && prev) {
-      removeStoredEventListener(node, eventName, options)
-    }
-    if (shouldDelegate || value) {
-      addEventListener(
-        node,
-        eventName,
-        value as EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
-        shouldDelegate,
-        options,
-      )
-    }
+    assignEventListener(
+      node,
+      eventName,
+      value as EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
+      shouldDelegate,
+      options,
+    )
     return value
   }
 

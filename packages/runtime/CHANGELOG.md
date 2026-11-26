@@ -16,6 +16,8 @@
   An option with an explicit empty value keeps that value when its label is rendered.
   Links retain their navigation destination when their click handler removes the owning VNode.
   Removing an HTML link destination clears its href attribute in production builds.
+  A once event handler stays consumed across unrelated prop updates. Replacing handlers
+  reuses their disposal registrations.
 
 ## 0.36.0
 

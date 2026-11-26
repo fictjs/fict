@@ -2430,6 +2430,59 @@ describe('Binding Edge Cases', () => {
       expect(handler).not.toHaveBeenCalled()
     })
 
+    it('keeps once listeners consumed across unrelated prop updates and accepts a new handler', () => {
+      const button = document.createElement('button')
+      const previous = {}
+      const first = vi.fn()
+      const second = vi.fn()
+      assign(button, { onClickOnce: first }, false, false, previous)
+      button.click()
+      assign(button, { onClickOnce: first, title: 'updated' }, false, false, previous)
+      button.click()
+      expect(first).toHaveBeenCalledTimes(1)
+      assign(button, { onClickOnce: second }, false, false, previous)
+      button.click()
+      button.click()
+      expect(second).toHaveBeenCalledTimes(1)
+    })
+
+    it('reuses event cleanups across prop changes and honors the new owner', () => {
+      const button = document.createElement('button')
+      container.appendChild(button)
+      const previous = {}
+      const replacement = vi.fn()
+      const first = createRoot(() => {
+        const root = getCurrentRoot()!
+        assign(button, { onClick: vi.fn(), onFocus: vi.fn() }, false, false, previous)
+        const registered = root.cleanups.length
+        assign(button, {}, false, false, previous)
+        assign(button, { onClick: vi.fn(), onFocus: vi.fn() }, false, false, previous)
+        expect(root.cleanups.length).toBe(registered)
+      })
+      const second = createRoot(() => {
+        assign(button, { onClick: replacement, onFocus: replacement }, false, false, previous)
+      })
+      first.dispose()
+      button.click()
+      button.dispatchEvent(new Event('focus'))
+      expect(replacement).toHaveBeenCalledTimes(2)
+      second.dispose()
+      button.click()
+      button.dispatchEvent(new Event('focus'))
+      expect(replacement).toHaveBeenCalledTimes(2)
+    })
+
+    it('allows an explicit registration to rearm a consumed native once listener', () => {
+      const button = document.createElement('button')
+      const handler = vi.fn()
+      for (let registration = 0; registration < 2; registration++) {
+        addEventListener(button, 'click', handler, false, { once: true })
+        button.click()
+        button.click()
+      }
+      expect(handler).toHaveBeenCalledTimes(2)
+    })
+
     it('handles attr: prefix for forced attributes', () => {
       const el = document.createElement('div')
 
