@@ -498,8 +498,20 @@ test('release aggregates and certifies all revision-bound native runtime evidenc
     certificationSource,
     new RegExp(`uses: pnpm/action-setup@${pnpmPin.sha}[^\\n]*[\\s\\S]*?version: 9\\.1\\.1`),
   )
-  assert.match(releaseSource, /needs: native-certification/)
+  assert.match(releaseSource, /needs: \[native-certification, verify-clean\]/)
   assert.doesNotMatch(releaseSource, /Download all native runtime evidence/)
+})
+
+test('manual and tagged releases run the clean Chromium gate on the supported image', () => {
+  const start = releaseWorkflow.indexOf('\n  verify-clean:')
+  const end = releaseWorkflow.indexOf('\n  native-matrix:', start)
+  assert.ok(start >= 0 && end > start)
+  const gate = releaseWorkflow.slice(start, end)
+  assert.match(gate, /runs-on: ubuntu-24\.04/)
+  assert.match(gate, /permissions:\n\s+contents: read/)
+  assert.doesNotMatch(gate, /github\.event_name|id-token: write/)
+  assert.match(gate, /pnpm install --frozen-lockfile/)
+  assert.match(gate, /playwright install --with-deps chromium[\s\S]*pnpm release:verify:clean/)
 })
 
 test('native certification hashes one byte-identical frozen corpus on every runner', () => {

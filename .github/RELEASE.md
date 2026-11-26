@@ -58,6 +58,9 @@ checkout is always removed. The inner gate runs with `CI=true`, so Playwright
 starts fresh fixture servers instead of reusing local listeners, forbids focused
 tests, and uses the same retry and worker behavior as CI.
 
+Manual dispatches and tag pushes both run the clean gate on Ubuntu 24.04 with Chromium.
+The tag publisher requires this job and the native certification job to pass.
+
 Do not export `FICT_STRICT_GUARANTEE` around either verification command. The
 root release scripts scope it to the compiler contract, build, and bundler gates
 so behavior-first test suites keep their documented non-strict configuration.
