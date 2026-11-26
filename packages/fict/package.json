@@ -92,5 +92,17 @@
     "vite": "^7.3.6"
   },
   "author": "unadlib",
-  "license": "MIT"
+  "license": "MIT",
+  "peerDependencies": {
+    "@fictjs/router": "workspace:>=0.37.0-0",
+    "@fictjs/ssr": "workspace:>=0.37.0-0"
+  },
+  "peerDependenciesMeta": {
+    "@fictjs/router": {
+      "optional": true
+    },
+    "@fictjs/ssr": {
+      "optional": true
+    }
+  }
 }

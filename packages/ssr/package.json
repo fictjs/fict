@@ -60,10 +60,10 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@fictjs/runtime": "workspace:^",
     "linkedom": "^0.18.12"
   },
   "devDependencies": {
+    "@fictjs/runtime": "workspace:*",
     "fict": "workspace:*",
     "tsdown": "^0.22.3"
   },
@@ -75,5 +75,14 @@
     "reactive"
   ],
   "author": "unadlib",
-  "license": "MIT"
+  "license": "MIT",
+  "peerDependencies": {
+    "@fictjs/runtime": "workspace:^1.0.0-0",
+    "fict": "workspace:^1.0.0-0"
+  },
+  "peerDependenciesMeta": {
+    "fict": {
+      "optional": true
+    }
+  }
 }

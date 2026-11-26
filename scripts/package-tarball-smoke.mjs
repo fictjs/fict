@@ -252,6 +252,19 @@ function validateArchive(expected, packed, entries, tarballPath) {
     )
   }
 
+  if (['@fictjs/ssr', '@fictjs/router'].includes(packed.name)) {
+    if (
+      packed.dependencies?.['@fictjs/runtime'] ||
+      !packed.peerDependencies?.['@fictjs/runtime'] ||
+      !packed.peerDependencies?.fict ||
+      packed.peerDependenciesMeta?.fict?.optional !== true
+    ) {
+      throw new Error(
+        `${packed.name} must share its runtime with the application and declare its optional Fict host`,
+      )
+    }
+  }
+
   const nativeVersionMismatches = findNativeCompilerVersionMismatches(packed)
   if (nativeVersionMismatches.length > 0) {
     throw new Error(
@@ -532,6 +545,41 @@ export function buildConsumerPnpmConfig(
   }
 }
 
+async function verifyCompanionRanges(manifests) {
+  const { default: semver } = await import('semver')
+  const packages = new Map(manifests.map(pkg => [pkg.name, pkg]))
+  const host = packages.get('fict')
+  const runtime = packages.get('@fictjs/runtime')
+  const legacy = '0.36.0'
+  for (const name of ['@fictjs/ssr', '@fictjs/router']) {
+    const companion = packages.get(name)
+    for (const [consumer, dependency] of [
+      [companion, runtime],
+      [companion, host],
+      [host, companion],
+    ]) {
+      const range = consumer.peerDependencies?.[dependency.name]
+      if (
+        !range ||
+        !semver.satisfies(dependency.version, range) ||
+        semver.satisfies(legacy, range)
+      ) {
+        throw new Error(
+          `${consumer.name} peer ${dependency.name}@${range} must accept ${dependency.version} and exclude ${legacy}`,
+        )
+      }
+    }
+    if (!host.peerDependenciesMeta?.[name]?.optional)
+      throw new Error(`${name} must be optional for Core-only installs`)
+  }
+  for (const name of ['@fictjs/ssr', '@fictjs/router', '@fictjs/webpack-plugin']) {
+    // The stable target of a candidate must also stay out of the old application's range.
+    const stable = semver.coerce(packages.get(name).version)
+    if (semver.satisfies(stable, '^0.36.0'))
+      throw new Error(`${name}@${stable} enters the legacy upgrade range`)
+  }
+}
+
 async function main() {
   const config = readJson(path.join(repoRoot, '.github/npm-publish-packages.json'))
   const packages = packageByName(repoRoot)
@@ -556,6 +604,7 @@ async function main() {
   try {
     const archives = selected.map(packageInfo => packPackage(packageInfo, packsDir))
     const packedPackages = archives.map(archive => archive.manifest)
+    await verifyCompanionRanges(packedPackages)
     const tarballPaths = archives.map(archive => archive.tarballPath)
     const rootManifest = readJson(path.join(repoRoot, 'package.json'))
     const resolutions = resolvedWorkspaceDependencies(repoRoot)
@@ -645,6 +694,12 @@ async function main() {
     writeTypeConsumer(cjsTypesPath, 'cjs', entries.cjsTypes)
     writeViteRustIsolationConsumer(viteRustIsolationPath)
 
+    const ssrLifecycle = path.join(consumerDir, 'ssr-lifecycle.mjs')
+    writeFileSync(
+      ssrLifecycle,
+      readFileSync(path.join(repoRoot, 'scripts/fixtures/ssr-lifecycle.mjs')),
+    )
+    run(process.execPath, [ssrLifecycle], { cwd: consumerDir })
     run(process.execPath, [esmPath], { cwd: consumerDir })
     run(process.execPath, [cjsPath], { cwd: consumerDir })
     run(process.execPath, [viteRustIsolationPath], { cwd: consumerDir })

@@ -61,6 +61,18 @@ Applications that still require it must pin their complete Fict dependency set
 to `0.30.1`, as recorded by
 [ADR-0003](./docs/adr/0003-retire-babel-preset.md).
 
+### Using Core with Satellites
+
+Upgrade `fict`, the runtime, and any installed SSR or router package together.
+Core 1.x requires the 0.37 or newer companion line. SSR and the router share the
+application runtime through a peer dependency. This keeps cleanup, context, and
+the SSR session on the same runtime instance. Applications on Core 0.36 can
+stay on the 0.36 companion line. For a release candidate, install exact matching
+candidate versions and enable strict peer checking with pnpm. Default pnpm can
+finish an explicitly incompatible install after a peer warning. With Core 1 and
+SSR 0.36, that combination can run cleanup before rendering returns. Upgrade the
+SSR package in the same command as Core.
+
 ### Preview surface (lives inside Core/Satellite packages, but NOT guaranteed)
 
 These are explicitly **not** under semver and **not** under the guarantee bar.

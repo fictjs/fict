@@ -445,9 +445,15 @@ importers:
 
   packages/fict:
     dependencies:
+      '@fictjs/router':
+        specifier: workspace:>=0.37.0-0
+        version: link:../router
       '@fictjs/runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@fictjs/ssr':
+        specifier: workspace:>=0.37.0-0
+        version: link:../ssr
     devDependencies:
       '@fictjs/vite-plugin':
         specifier: workspace:*
@@ -485,11 +491,10 @@ importers:
         version: 4.0.18(@types/node@25.3.0)(jiti@2.6.1)(jsdom@28.1.0)(terser@5.46.0)(yaml@2.8.4)
 
   packages/router:
-    dependencies:
-      '@fictjs/runtime':
-        specifier: workspace:^
-        version: link:../runtime
     devDependencies:
+      '@fictjs/runtime':
+        specifier: workspace:*
+        version: link:../runtime
       '@fictjs/testing-library':
         specifier: workspace:*
         version: link:../testing-library
@@ -517,13 +522,13 @@ importers:
 
   packages/ssr:
     dependencies:
-      '@fictjs/runtime':
-        specifier: workspace:^
-        version: link:../runtime
       linkedom:
         specifier: ^0.18.12
         version: 0.18.12
     devDependencies:
+      '@fictjs/runtime':
+        specifier: workspace:*
+        version: link:../runtime
       fict:
         specifier: workspace:*
         version: link:../fict
