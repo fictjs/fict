@@ -33,7 +33,7 @@ import {
   waitForPublishedVersion,
 } from './publish-native-compiler-packages.mjs'
 
-import { validatePublishChannels } from './release-publish-plan.mjs'
+import { releaseDependencies, validatePublishChannels } from './release-publish-plan.mjs'
 
 const packageManager = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
 
@@ -116,10 +116,7 @@ export function validateReleasePublishPlan(plan, manifests) {
   const positions = new Map(order.map((name, index) => [name, index]))
   for (const [packageName, manifest] of manifests) {
     const packageIndex = positions.get(packageName)
-    for (const dependencyName of [
-      ...Object.keys(manifest.dependencies ?? {}),
-      ...Object.keys(manifest.optionalDependencies ?? {}),
-    ]) {
+    for (const dependencyName of releaseDependencies(manifest)) {
       if (!packageNames.has(dependencyName)) continue
       const dependencyIndex = positions.get(dependencyName)
       if (dependencyIndex >= packageIndex) {

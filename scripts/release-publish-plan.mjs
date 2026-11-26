@@ -92,6 +92,16 @@ export function buildPublishPlan(packages, registryDocuments) {
   })
 }
 
+export function releaseDependencies(manifest) {
+  return [
+    ...Object.keys(manifest?.dependencies ?? {}),
+    ...Object.keys(manifest?.optionalDependencies ?? {}),
+    ...Object.keys(manifest?.peerDependencies ?? {}).filter(
+      name => !manifest.peerDependenciesMeta?.[name]?.optional,
+    ),
+  ]
+}
+
 export function buildAtomicPublishOrder(plan, packages = []) {
   const nativeNames = new Set(NATIVE_COMPILER_TARGETS.map(target => target.packageName))
   const native = plan
@@ -108,11 +118,9 @@ export function buildAtomicPublishOrder(plan, packages = []) {
     const ready = [...remaining.values()]
       .filter(entry => {
         const manifest = manifests.get(entry.name)
-        const dependencies = [
-          ...Object.keys(manifest?.dependencies ?? {}),
-          ...Object.keys(manifest?.optionalDependencies ?? {}),
-        ]
-        return dependencies.every(name => !remaining.has(name) || published.has(name))
+        return releaseDependencies(manifest).every(
+          name => !remaining.has(name) || published.has(name),
+        )
       })
       .sort((left, right) => left.name.localeCompare(right.name))
     if (ready.length === 0) {

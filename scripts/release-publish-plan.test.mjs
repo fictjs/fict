@@ -97,6 +97,21 @@ test('orders workspace dependencies before their publishable consumers', () => {
   assert.ok(ordered.indexOf('@fictjs/compiler') < ordered.indexOf('@fictjs/plugin'))
 })
 
+test('a required runtime peer publishes first and optional host peers can point back', () => {
+  const manifests = [
+    { name: 'adapter', peerDependencies: { runtime: '^1' } },
+    {
+      name: 'runtime',
+      peerDependencies: { adapter: '^1' },
+      peerDependenciesMeta: { adapter: { optional: true } },
+    },
+  ]
+  assert.deepEqual(
+    buildAtomicPublishOrder(manifests, manifests).map(entry => entry.name),
+    ['runtime', 'adapter'],
+  )
+})
+
 test('requires native packages, facade dependencies, and capability versions to be atomic', () => {
   const compiler = {
     name: '@fictjs/compiler',
