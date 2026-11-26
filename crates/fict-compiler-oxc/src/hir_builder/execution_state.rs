@@ -20,7 +20,7 @@ pub(super) fn analyze_execution_state<'ast>(
     known_arrays: &BTreeSet<SymbolId>,
     exclusive_json_replacer_arrays: &BTreeSet<SymbolId>,
     program: &Program<'ast>,
-) -> ExecutionStateFacts {
+) -> Option<ExecutionStateFacts> {
     let mut collector = ExecutionStateCollector::new(
         scoping,
         known_arrays,
@@ -671,6 +671,7 @@ enum RetainedCallableReadKind {
 type GeneratorBodySpan = (u32, u32);
 type InstanceGeneratorBodies = BTreeMap<String, BTreeSet<GeneratorBodySpan>>;
 struct ExecutionStateCollector<'semantic> {
+    incomplete_callable_proof: std::cell::Cell<bool>,
     scoping: &'semantic Scoping,
     known_arrays: &'semantic BTreeSet<SymbolId>,
     exclusive_json_replacer_arrays: &'semantic BTreeSet<SymbolId>,
@@ -733,6 +734,7 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
         strict_program: bool,
     ) -> Self {
         Self {
+            incomplete_callable_proof: Default::default(),
             scoping,
             known_arrays,
             exclusive_json_replacer_arrays,
@@ -984,6 +986,21 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
                     .insert(*span);
             }
         }
+        let initial_depth = spans_by_target
+            .keys()
+            .chain(
+                self.returned_callable_result_forwardings
+                    .iter()
+                    .map(|(target, _)| target),
+            )
+            .map(|path| path.properties.len())
+            .max()
+            .unwrap_or_default();
+        let limit = self.callable_projection_limit(initial_depth);
+        let state_limit = spans_by_target
+            .len()
+            .saturating_add(self.forwarded_callable_reads.len())
+            .saturating_add(super::MAX_SYNTHESIZED_ALIAS_STATES);
         let mut returned_spans_by_callable = BTreeMap::<_, BTreeSet<_>>::new();
         loop {
             let mut changed = false;
@@ -1003,6 +1020,10 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
                     })
                     .collect::<Vec<_>>();
                 for (target, spans) in forwardings {
+                    if target.properties.len() > limit || spans_by_target.len() > state_limit {
+                        self.incomplete_callable_proof.set(true);
+                        return Default::default();
+                    }
                     let target_spans = spans_by_target.entry(target).or_default();
                     let before = target_spans.len();
                     target_spans.extend(spans);
@@ -8546,39 +8567,51 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
         }
     }
 
-    fn related_callable_paths(&self, initial: &StaticAliasPath) -> BTreeSet<StaticAliasPath> {
-        fn replace_prefix(
-            path: &StaticAliasPath,
-            from: &StaticAliasPath,
-            to: &StaticAliasPath,
-        ) -> Option<StaticAliasPath> {
-            if !path.starts_with(from) {
-                return None;
-            }
-            let mut related = to.clone();
-            related
-                .properties
-                .extend_from_slice(&path.properties[from.properties.len()..]);
-            related.element_wildcard |= path.element_wildcard;
-            Some(related.canonicalized())
-        }
+    // Applying each forwarding once can grow a path by at most the total difference in
+    // operand depths. Beyond that, collecting more concrete paths would unfold a cycle.
+    fn callable_projection_limit(&self, depth: usize) -> usize {
+        self.forwarded_callable_reads
+            .iter()
+            .fold(depth, |limit, edge| {
+                limit.saturating_add(
+                    edge.source
+                        .properties
+                        .len()
+                        .abs_diff(edge.target.properties.len()),
+                )
+            })
+    }
 
+    fn related_callable_paths(&self, initial: &StaticAliasPath) -> BTreeSet<StaticAliasPath> {
         let mut related = BTreeSet::new();
+        if self.incomplete_callable_proof.get() {
+            return related;
+        }
+        let limit = self.callable_projection_limit(initial.properties.len());
+        let state_limit = self
+            .forwarded_callable_reads
+            .len()
+            .saturating_add(super::MAX_SYNTHESIZED_ALIAS_STATES);
+        related.insert(initial.clone());
         let mut pending = VecDeque::from([initial.clone()]);
         while let Some(path) = pending.pop_front() {
-            if !related.insert(path.clone()) {
-                continue;
+            if path.properties.len() > limit || related.len() > state_limit {
+                self.incomplete_callable_proof.set(true);
+                break;
             }
             for forwarding in &self.forwarded_callable_reads {
                 if forwarding.method_guard.is_some() {
                     continue;
                 }
-                if let Some(alias) = replace_prefix(&path, &forwarding.source, &forwarding.target) {
-                    pending.push_back(alias);
-                }
-                if let Some(source) = replace_prefix(&path, &forwarding.target, &forwarding.source)
-                {
-                    pending.push_back(source);
+                for (from, to) in [
+                    (&forwarding.source, &forwarding.target),
+                    (&forwarding.target, &forwarding.source),
+                ] {
+                    if let Some(other) = Self::replace_callable_path_prefix(&path, from, to)
+                        && related.insert(other.clone())
+                    {
+                        pending.push_back(other);
+                    }
                 }
             }
         }
@@ -8654,7 +8687,10 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
             .all(|aliases| self.sole_forwarded_callable_source(&aliases[0]) == Some(&aliases[1]))
     }
 
-    fn finish(mut self) -> ExecutionStateFacts {
+    fn finish(mut self) -> Option<ExecutionStateFacts> {
+        if self.incomplete_callable_proof.get() {
+            return None;
+        }
         for candidate in std::mem::take(&mut self.guarded_local_non_consuming_parameters) {
             if candidate
                 .method_guards
@@ -9216,7 +9252,11 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
                 .all(|target| unexecuted.contains(target))
                 .then_some(span)
         }));
-        ExecutionStateFacts {
+        // Partial reachability cannot prove that any callback or generator remains unexecuted.
+        if self.incomplete_callable_proof.get() {
+            return None;
+        }
+        Some(ExecutionStateFacts {
             discarded_invocation_spans: self.discarded_invocation_spans,
             unexecuted_body_spans,
             unexecuted_callable_spans: self.directly_unexecuted_callable_spans,
@@ -9225,7 +9265,7 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
             returned_callable_spans,
             precisely_advanced_generator_paths,
             precise_generator_advance_indices,
-        }
+        })
     }
 }
 

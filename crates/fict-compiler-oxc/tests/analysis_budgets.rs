@@ -129,3 +129,38 @@ fn storage_origin_analysis_fails_closed_when_its_budget_is_exhausted() {
         output.diagnostics
     );
 }
+
+#[test]
+fn recursive_object_identities_preserve_ordinary_cursor_traversal() {
+    let source = r#"
+        export function visitParents(node, visit) {
+            const seen = new Set();
+            let cursor = node;
+            while (cursor && !seen.has(cursor)) {
+                seen.add(cursor);
+                visit(cursor.label);
+                cursor = cursor.parent;
+            }
+        }
+    "#;
+    let output = build_hir(source, options(), &HirBuildOptions::default());
+    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+}
+
+#[test]
+fn explicitly_deep_member_paths_keep_their_full_precision() {
+    let fields = ".child".repeat(48);
+    let source = format!(
+        "export function read(tree) {{ const branch = tree{fields}; return branch.value; }}"
+    );
+    let output = build_hir(&source, options(), &HirBuildOptions::default());
+    let hir = output
+        .hir
+        .unwrap_or_else(|| panic!("{:?}", output.diagnostics));
+    assert!(hir.functions.iter().flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.instructions).any(|instruction| {
+            matches!(&instruction.kind, fict_hir::HirInstructionKind::Read { place }
+                if place.projections.len() == 48 && place.projections.iter().all(|projection|
+                    matches!(projection, fict_hir::Projection::StaticProperty { name, optional: false } if name == "child")))
+        }), "the emitted read must retain all 48 authored projections");
+}

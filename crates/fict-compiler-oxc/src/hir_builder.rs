@@ -1,6 +1,9 @@
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use fict_diagnostics::{
@@ -107,6 +110,10 @@ mod factory_exposure;
 mod function_abi;
 mod function_partition;
 mod historical_aliases;
+mod projection_budget;
+use projection_budget::{
+    MAX_SYNTHESIZED_ALIAS_STATES, alias_projection_diagnostic, resolve_storage_alias_paths,
+};
 mod inline_jsx_functions;
 mod jsx_spread_children;
 mod macro_policy;
@@ -2204,12 +2211,17 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             .difference(&unstable_json_replacer_arrays)
             .copied()
             .collect();
-        let generator_execution = analyze_execution_state(
+        let Some(generator_execution) = analyze_execution_state(
             self.semantic.scoping(),
             &known_arrays.symbols,
             &exclusive_json_replacer_arrays,
             program,
-        );
+        ) else {
+            self.diagnostics
+                .push(alias_projection_diagnostic("callable"));
+            return;
+        };
+
         let mut unexecuted_expression_spans = BTreeSet::new();
         let mut unexecuted_read_counts = BTreeMap::new();
         let mut deferred_accessor_spans = BTreeSet::new();
@@ -2242,6 +2254,13 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 .executed_setter_spans
                 .clone_from(&executed_setter_spans);
             collector.visit_program(program);
+            if collector
+                .external_storage_flow
+                .incomplete_projection
+                .load(Ordering::Relaxed)
+            {
+                break collector;
+            }
             if collector.unexecuted_expression_spans == unexecuted_expression_spans
                 && collector.unexecuted_read_counts == unexecuted_read_counts
                 && collector.deferred_accessor_spans == deferred_accessor_spans
@@ -2278,7 +2297,16 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 .clone_from(&collector.executed_descriptor_callable_spans);
             executed_setter_spans.clone_from(&collector.executed_setter_spans);
         };
+        let incomplete_projection = static_hook_aliases
+            .external_storage_flow
+            .incomplete_projection
+            .clone();
         let mut static_hook_aliases = static_hook_aliases.finish(&mutable_alias_symbols);
+        if incomplete_projection.load(Ordering::Relaxed) {
+            self.diagnostics
+                .push(alias_projection_diagnostic("storage"));
+            return;
+        }
         static_hook_aliases
             .exclusive_json_replacer_arrays
             .clone_from(&exclusive_json_replacer_arrays);
@@ -8659,7 +8687,7 @@ fn resolve_historical_alias_paths_with_mode(
     allow_exact_alias: bool,
 ) -> BTreeSet<StaticAliasPath> {
     historical_aliases::resolve_roots(aliases, original, allow_exact_alias).unwrap_or_else(|| {
-        resolve_historical_alias_paths_general(aliases, original, allow_exact_alias)
+        resolve_historical_alias_paths_general(aliases, original, allow_exact_alias, None)
     })
 }
 
@@ -8667,6 +8695,7 @@ fn resolve_historical_alias_paths_general(
     aliases: &BTreeMap<StaticAliasPath, BTreeSet<StaticAliasPath>>,
     original: &StaticAliasPath,
     allow_exact_alias: bool,
+    exhausted: Option<&AtomicBool>,
 ) -> BTreeSet<StaticAliasPath> {
     let has_element_wildcard_aliases = aliases.keys().any(|target| target.element_wildcard);
     let has_dynamic_property_aliases = aliases
@@ -8675,6 +8704,13 @@ fn resolve_historical_alias_paths_general(
     let (mut resolved, mut visited) = (BTreeSet::new(), BTreeSet::new());
     let mut pending = VecDeque::from([(original.clone().canonicalized(), BTreeSet::new())]);
     while let Some((current, traversed)) = pending.pop_front() {
+        if let Some(exhausted) = exhausted
+            && visited.len().saturating_add(pending.len())
+                > aliases.len().saturating_add(MAX_SYNTHESIZED_ALIAS_STATES)
+        {
+            exhausted.store(true, Ordering::Relaxed);
+            break;
+        }
         if !visited.insert((current.clone(), traversed.clone())) {
             continue;
         }
@@ -11167,6 +11203,7 @@ struct ConstructorReplacementResultCollector<'collector, 'semantic> {
 
 #[derive(Debug, Clone, Default)]
 struct ExternalStorageFlowState {
+    incomplete_projection: Arc<AtomicBool>,
     aliases: BTreeMap<StaticAliasPath, BTreeSet<StaticAliasPath>>,
     retained_identity_origins: BTreeMap<StaticAliasPath, BTreeSet<StaticAliasPath>>,
     attached_alias_roots: BTreeMap<StaticAliasPath, BTreeSet<SymbolId>>,
@@ -11572,6 +11609,9 @@ impl ExternalStorageFlowState {
 
     fn merge(left: Self, right: Self) -> Self {
         let mut merged = left;
+        if right.incomplete_projection.load(Ordering::Relaxed) {
+            merged.incomplete_projection.store(true, Ordering::Relaxed);
+        }
         for (target, sources) in right.aliases {
             merged.aliases.entry(target).or_default().extend(sources);
         }
@@ -11607,9 +11647,23 @@ impl ExternalStorageFlowState {
         if let Some(resolved) = self.flat_root_alias_candidates(path) {
             return resolved;
         }
+        let growth = std::cell::OnceCell::new();
+        let state_limit = self
+            .aliases
+            .len()
+            .saturating_add(self.retained_identity_origins.len())
+            .saturating_add(self.shallow_copies.len())
+            .saturating_add(MAX_SYNTHESIZED_ALIAS_STATES);
         let mut resolved = BTreeSet::new();
         let mut pending = VecDeque::from([path.clone()]);
         while let Some(current) = pending.pop_front() {
+            if resolved.len().saturating_add(pending.len()) > state_limit {
+                self.incomplete_projection.store(true, Ordering::Relaxed);
+                break;
+            }
+            if self.projection_exhausted(&current, path, &growth, || 0) {
+                break;
+            }
             if !resolved.insert(current.clone()) {
                 continue;
             }
@@ -11636,13 +11690,18 @@ impl ExternalStorageFlowState {
                 }
                 continue;
             }
-            for alias in resolve_historical_alias_paths(&self.aliases, &current) {
+            for alias in
+                resolve_storage_alias_paths(&self.aliases, &current, &self.incomplete_projection)
+            {
                 if !resolved.contains(&alias) {
                     pending.push_back(alias);
                 }
             }
-            for origin in resolve_historical_alias_paths(&self.retained_identity_origins, &current)
-            {
+            for origin in resolve_storage_alias_paths(
+                &self.retained_identity_origins,
+                &current,
+                &self.incomplete_projection,
+            ) {
                 if !resolved.contains(&origin) {
                     pending.push_back(origin);
                 }
@@ -13646,9 +13705,26 @@ impl StaticHookAliasCollector<'_> {
         path: &StaticAliasPath,
         bind_returned_structures: bool,
     ) -> BTreeSet<StaticAliasPath> {
+        let growth = std::cell::OnceCell::new();
         let mut candidates = BTreeSet::new();
         let mut pending = VecDeque::from([path.clone()]);
         while let Some(current) = pending.pop_front() {
+            if flow.projection_exhausted(&current, path, &growth, || {
+                let direct: usize = aliases.values().map(|source| source.properties.len()).sum();
+                if bind_returned_structures {
+                    direct.saturating_add(
+                        self.returned_structured_value_instances
+                            .values()
+                            .flatten()
+                            .map(|instance| instance.source.properties.len())
+                            .sum(),
+                    )
+                } else {
+                    direct
+                }
+            }) {
+                break;
+            }
             if !candidates.insert(current.clone()) {
                 continue;
             }

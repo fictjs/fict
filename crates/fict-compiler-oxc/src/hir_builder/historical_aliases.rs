@@ -77,7 +77,7 @@ mod tests {
                 for exact in [false, true] {
                     assert_eq!(
                         resolve_roots(&aliases, &original, exact).unwrap(),
-                        resolve_historical_alias_paths_general(&aliases, &original, exact)
+                        resolve_historical_alias_paths_general(&aliases, &original, exact, None)
                     );
                 }
             }
@@ -108,7 +108,7 @@ mod tests {
         let original = root(0).with_property("Array".into());
         assert!(resolve_roots(&aliases, &original, true).is_none());
         assert_eq!(
-            resolve_historical_alias_paths_general(&aliases, &original, true),
+            resolve_historical_alias_paths_general(&aliases, &original, true, None),
             BTreeSet::from([original, global_array, root(1)])
         );
     }
