@@ -346,7 +346,7 @@ export function __fictRender<T>(ctx: HookContext, fn: () => T): T
 // Props access (keep props destructuring reactive)
 // ============================================================================
 
-export function __fictProp<T>(getter: () => T, initialize?: boolean): () => T[K]
+export function __fictProp<T>(getter: () => T, initialize?: boolean): () => T
 
 export function __fictPropsRest<T extends Record<string, unknown>>(
   props: T,
@@ -801,9 +801,13 @@ export interface SuspenseToken {
 
 ### Compiler Output Compatibility
 
-- Code emitted by the v1.x compiler **must** run on all v1.x runtimes
-- Newer runtimes may support older compiler output
-- Compiler and runtime versions should match for best performance
+Every 1.x compiler must emit Core code that runs on the 1.0 runtime and every later
+1.x runtime. Every 1.x runtime must continue to execute earlier 1.x Core output.
+This covers emitted imports, helper call signatures, and observable behavior.
+A compiler minor that needs new functionality must emit a fallback using the
+1.0 ABI. The release gate checks the Core import set against the frozen 1.0 list,
+type-checks compiler helper calls from packed declarations, and replays the frozen
+compiler and runtime fixtures. Preview output follows its own maturity contract.
 
 ### Internal DevTools Protocol Compatibility
 
