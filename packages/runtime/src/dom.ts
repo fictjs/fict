@@ -38,6 +38,7 @@ import {
   Properties,
   ChildProperties,
   getPropAlias,
+  requiresAttributePresence,
   SVGElements,
   normalizeSVGAttributeName,
   resolveNamespacedAttribute,
@@ -1398,7 +1399,10 @@ function applyProps(
       : false
 
     // Handle properties and element-specific attributes
-    if ((propAlias || isProperty || isCE) && !(key === 'value' && tagName === 'OPTION')) {
+    if (
+      (propAlias || isProperty || isCE) &&
+      !(isHTML && requiresAttributePresence(el.localName, key))
+    ) {
       const propName = propAlias || key
       // Custom setters and rich values use properties; ordinary attributes
       // keep their authored names, including data-* and tabindex.

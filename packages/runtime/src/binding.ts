@@ -18,6 +18,7 @@ import {
   Properties,
   ChildProperties,
   getPropAlias,
+  requiresAttributePresence,
   normalizeSVGAttributeName,
   resolveNamespacedAttribute,
 } from './constants'
@@ -3299,9 +3300,11 @@ function assignProp(
   // Check if custom element
   const isCE = !isForeign && (node.nodeName.includes('-') || 'is' in props)
 
-  // An option without a value attribute inherits its text, even when both
-  // values are initially empty. Preserve attribute presence across updates.
-  if (!isForeign && !(prop === 'value' && node.localName === 'option')) {
+  if (!isForeign) {
+    if (requiresAttributePresence(node.localName, prop)) {
+      setAttr(node, prop, value)
+      return value
+    }
     const propAlias = isDev ? getPropAlias(prop, node.tagName) : undefined
     const isProperty = isDev
       ? Properties.has(prop)

@@ -272,6 +272,14 @@ export function getPropAlias(prop: string, tagName: string): string | undefined 
   return a
 }
 
+/** These HTML properties distinguish an omitted attribute from an explicit empty string. */
+export function requiresAttributePresence(tag: string, prop: string): boolean {
+  return (
+    (prop === 'value' && tag === 'option') ||
+    (prop === 'href' && (tag === 'a' || tag === 'area' || tag === 'base' || tag === 'link'))
+  )
+}
+
 // ============================================================================
 // Event Delegation
 // ============================================================================

@@ -118,23 +118,54 @@ const productionCycleSmoke = spawnSync(
   [
     '--input-type=module',
     '--eval',
-    `import { createRequire } from 'node:module'
+    `import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
+const { JSDOM } = createRequire(${JSON.stringify(path.join(runtimeDir, 'package.json'))})('jsdom')
+const document = new JSDOM('', { url: 'http://localhost/' }).window.document
+globalThis.document = document
 const variants = [
   [
     'ESM',
     await import(${JSON.stringify(pathToFileURL(path.join(runtimeDist, 'index.js')).href)}),
     await import(${JSON.stringify(pathToFileURL(path.join(runtimeDist, 'advanced.js')).href)}),
+    await import(${JSON.stringify(pathToFileURL(path.join(runtimeDist, 'internal.js')).href)}),
   ],
   [
     'CJS',
     require(${JSON.stringify(path.join(runtimeDist, 'index.cjs'))}),
     require(${JSON.stringify(path.join(runtimeDist, 'advanced.cjs'))}),
+    require(${JSON.stringify(path.join(runtimeDist, 'internal.cjs'))}),
   ],
 ]
 
-for (const [label, runtime, advanced] of variants) {
+for (const [label, runtime, advanced, internal] of variants) {
+  for (const tag of ['a', 'area', 'base', 'link']) {
+    const node = document.createElement(tag)
+    const previous = {}
+    internal.assign(node, { href: '' }, false, false, previous)
+    assert.equal(node.getAttribute('href'), '', label + ' explicit empty ' + tag + ' URL')
+    internal.assign(node, { href: '/docs' }, false, false, previous)
+    internal.assign(node, {}, false, false, previous)
+    assert.equal(node.getAttribute('href'), null, label + ' omitted ' + tag + ' URL')
+    internal.assign(node, { href: '/docs' }, false, false, previous)
+    internal.assign(node, { href: null }, false, false, previous)
+    assert.equal(node.getAttribute('href'), null, label + ' null ' + tag + ' URL')
+  }
+  for (const [tag, key] of [['a', 'href'], ['option', 'value']]) {
+    const host = document.createElement('div')
+    const enabled = advanced.createSignal(true)
+    const stop = runtime.render(() => advanced.reactive(() => ({
+      type: tag,
+      props: { [key]: enabled() },
+    })), host)
+    const node = host.firstElementChild
+    assert.equal(node.getAttribute(key), '', label + ' true ' + tag + ' attribute')
+    runtime.batch(() => enabled(false))
+    assert.equal(node.getAttribute(key), null, label + ' false ' + tag + ' attribute')
+    stop()
+  }
   const warnings = []
   console.warn = (message, detail) => warnings.push({ message, detail })
   const value = advanced.createSignal(0)
