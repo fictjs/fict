@@ -33,6 +33,8 @@ import {
   waitForPublishedVersion,
 } from './publish-native-compiler-packages.mjs'
 
+import { validatePublishChannels } from './release-publish-plan.mjs'
+
 const packageManager = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
 
 function readJson(filePath) {
@@ -186,6 +188,7 @@ function planFingerprint(plan) {
     .update(
       JSON.stringify({
         registry: plan.registry,
+        tag: plan.tag,
         packages: plan.packages,
         publishOrder: plan.publishOrder,
       }),
@@ -291,10 +294,12 @@ function verifyPreparedArtifacts(plan, outputDirectory) {
 }
 
 async function publishPreparedArtifacts(plan, outputDirectory) {
+  const failures = validatePublishChannels(plan.tag, plan.packages)
+  if (failures.length) throw new Error(failures.join('\n'))
   const prepared = verifyPreparedArtifacts(plan, outputDirectory)
   for (const artifact of prepared.artifacts) {
     if (artifact.status === 'already-published') continue
-    publishTarball(path.join(outputDirectory, artifact.tarball))
+    publishTarball(path.join(outputDirectory, artifact.tarball), artifact.version)
     await waitForPublishedVersion(plan.registry, artifact.name, artifact.version)
   }
   return prepared

@@ -530,9 +530,17 @@ jobs:
             test -f "${release_asset}"
           done
 
+          channel="$(node --input-type=module -e 'import { releaseChannel } from "./scripts/release-publish-plan.mjs"; console.log(releaseChannel(process.argv[1].slice(1)))' "${GITHUB_REF_NAME}")"
+          prerelease=false
+          release_flags=()
+          if [[ "${channel}" = next ]]; then
+            prerelease=true
+            release_flags+=(--prerelease --latest=false)
+          fi
+
           if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             test "$(gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --json isDraft --jq .isDraft)" = "false"
-            test "$(gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --json isPrerelease --jq .isPrerelease)" = "false"
+            test "$(gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --json isPrerelease --jq .isPrerelease)" = "${prerelease}"
             gh release upload "${GITHUB_REF_NAME}" "${release_assets[@]}" \
               --repo "${GITHUB_REPOSITORY}" \
               --clobber
@@ -541,5 +549,5 @@ jobs:
               --repo "${GITHUB_REPOSITORY}" \
               --verify-tag \
               --title "${GITHUB_REF_NAME}" \
-              --generate-notes
+              --generate-notes "${release_flags[@]}"
           fi

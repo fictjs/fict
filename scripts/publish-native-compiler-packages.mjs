@@ -10,7 +10,12 @@ import {
   nativeArtifactName,
   verifyNativeBundle,
 } from './native-compiler-packages.mjs'
-import { fetchRegistryDocument, getPublishedVersions } from './release-publish-plan.mjs'
+import {
+  fetchRegistryDocument,
+  getPublishedVersions,
+  releaseChannel,
+  validatePublishChannels,
+} from './release-publish-plan.mjs'
 
 export function validateNativePublishPlan(plan) {
   const failures = []
@@ -75,8 +80,20 @@ function parseArguments(args) {
   return options
 }
 
-export function publishTarball(tarballPath) {
-  const result = spawnSync('npm', ['publish', tarballPath, '--access', 'public', '--provenance'], {
+export function npmPublishArguments(tarballPath, version) {
+  return [
+    'publish',
+    tarballPath,
+    '--access',
+    'public',
+    '--provenance',
+    '--tag',
+    releaseChannel(version),
+  ]
+}
+
+export function publishTarball(tarballPath, version) {
+  const result = spawnSync('npm', npmPublishArguments(tarballPath, version), {
     encoding: 'utf8',
     env: { ...process.env, NPM_CONFIG_PROVENANCE: 'true' },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -176,7 +193,10 @@ export async function waitForPublishedVersion(
 async function main() {
   const options = parseArguments(process.argv.slice(2))
   const plan = JSON.parse(readFileSync(options.planPath, 'utf8'))
-  const failures = validateNativePublishPlan(plan)
+  const failures = [
+    ...validateNativePublishPlan(plan),
+    ...validatePublishChannels(plan.tag, plan.packages),
+  ]
   if (failures.length > 0) {
     throw new Error(`Invalid atomic native publish plan:\n- ${failures.join('\n- ')}`)
   }
@@ -213,7 +233,7 @@ async function main() {
 
   for (const action of actions) {
     const bundle = bundles.get(action.target)
-    publishTarball(bundle.tarballPath)
+    publishTarball(bundle.tarballPath, action.version)
     await waitForPublishedVersion(plan.registry, action.packageName, action.version)
   }
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`)

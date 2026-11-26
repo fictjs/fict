@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { npmPublishArguments } from './publish-native-compiler-packages.mjs'
 
 import {
   buildAtomicPublishOrder,
@@ -11,6 +12,7 @@ import {
   validateCompilerSemanticOracleProvenance,
   validateReleaseConfiguration,
   validateReleaseTag,
+  validatePublishChannels,
 } from './release-publish-plan.mjs'
 import { NATIVE_COMPILER_TARGETS } from './native-compiler-packages.mjs'
 
@@ -275,11 +277,38 @@ test('binds a stable release tag to the compiler package version', () => {
   ])
 })
 
-test('keeps development compiler prereleases out of the stable tag workflow', () => {
-  assert.deepEqual(
-    validateReleaseTag('v0.32.0-next.0', [{ name: '@fictjs/compiler', version: '0.32.0-next.0' }]),
-    [
-      'compiler 0.32.0-next.0 is a development prerelease; finalize a stable version before tagging',
-    ],
+test('public candidates use next and validate the entire pending release before publishing', () => {
+  for (const suffix of ['rc.0', 'next.10']) {
+    const version = `1.0.0-${suffix}`
+    const compiler = { name: '@fictjs/compiler', version, status: 'pending' }
+    const tag = `v${version}`
+    const satellite = { name: '@fictjs/ssr', version: '0.37.0', status: 'already-published' }
+    assert.deepEqual(validatePublishChannels(tag, [compiler, satellite]), [])
+    assert.equal(
+      validatePublishChannels(tag, [compiler, { ...satellite, status: 'pending' }]).length,
+      1,
+    )
+    assert.deepEqual(npmPublishArguments('pkg.tgz', version).slice(-2), ['--tag', 'next'])
+  }
+  for (const version of ['1.0.0-dev.0', '1.0.0-rc.01', '01.0.0', '1.0.0-rc']) {
+    assert.throws(() => npmPublishArguments('pkg.tgz', version), /unsupported release version/)
+    assert.equal(
+      validateReleaseTag(`v${version}`, [{ name: '@fictjs/compiler', version }]).length,
+      1,
+    )
+  }
+  assert.deepEqual(npmPublishArguments('pkg.tgz', '1.0.0').slice(-2), ['--tag', 'latest'])
+  const stable = { name: '@fictjs/compiler', version: '1.0.0', status: 'pending' }
+  assert.match(
+    validatePublishChannels('v1.0.0', [{ ...stable, distTags: { latest: '1.1.0' } }])[0],
+    /refusing to move latest/,
   )
+  assert.equal(
+    validatePublishChannels('v1.0.0', [
+      stable,
+      { name: 'ssr', version: '0.37.0-rc.0', status: 'already-published' },
+    ]).length,
+    1,
+  )
+  assert.equal(validatePublishChannels(null, []).length, 1)
 })

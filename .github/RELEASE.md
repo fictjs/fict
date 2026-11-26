@@ -65,6 +65,17 @@ Do not export `FICT_STRICT_GUARANTEE` around either verification command. The
 root release scripts scope it to the compiler contract, build, and bundler gates
 so behavior-first test suites keep their documented non-strict configuration.
 
+### Public release candidates
+
+Before consuming the pending changesets, run `pnpm changeset pre enter rc` and
+`pnpm run version` on a release branch. Commit the resulting versions and
+check the exact tag with `pnpm release:plan --offline --tag v1.0.0-rc.0`.
+A candidate tag runs the same verification and native certification as a stable
+release. Every pending package must have a candidate version. The publisher uses
+the npm `next` dist-tag and creates a GitHub prerelease. Stable companions already
+available in npm are reused. In the candidate branch run `pnpm changeset pre exit`
+and `pnpm run version` to prepare the corresponding stable versions.
+
 ### Rust compiler rollout evidence
 
 The `compiler-rollout` CI job first uploads raw privacy-safe shadow,

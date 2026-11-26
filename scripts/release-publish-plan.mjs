@@ -2,10 +2,12 @@
 
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
 import { NATIVE_COMPILER_TARGETS } from './native-compiler-packages.mjs'
 
+const require = createRequire(import.meta.url)
 const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const defaultConfigPath = path.join(repoRoot, '.github/npm-publish-packages.json')
 const compilerCapabilityManifestPath = path.join(
@@ -70,12 +72,17 @@ export function buildPublishPlan(packages, registryDocuments) {
   return packages.map(pkg => {
     const document = registryDocuments.get(pkg.name) ?? null
     const publishedVersions = getPublishedVersions(document)
-    const packageExists = normalizeRegistryDocument(document) !== null
+    const record = normalizeRegistryDocument(document)
+    const packageExists = record !== null
+    const distTags = record?.['dist-tags']
 
     return {
       name: pkg.name,
       path: pkg.path,
       version: pkg.version,
+      ...(distTags
+        ? { distTags: { latest: distTags.latest ?? null, next: distTags.next ?? null } }
+        : {}),
       status: publishedVersions.includes(pkg.version)
         ? 'already-published'
         : packageExists
@@ -266,6 +273,42 @@ export function validateReleaseConfiguration({
   return failures
 }
 
+// A release channel is derived from its exact version at every publishing entry point.
+export function releaseChannel(version) {
+  const numeric = '(?:0|[1-9][0-9]*)'
+  const base = `${numeric}\\.${numeric}\\.${numeric}`
+  if (new RegExp(`^${base}$`).test(version)) return 'latest'
+  if (new RegExp(`^${base}-(?:rc|next)\\.${numeric}$`).test(version)) return 'next'
+  throw new Error(`unsupported release version ${version}. Use a stable version, rc.N, or next.N`)
+}
+
+export function validatePublishChannels(tag, entries) {
+  const failures = validateReleaseTag(tag, entries)
+  if (!tag || failures.length) return tag ? failures : ['publishing requires a release tag']
+  const channel = releaseChannel(tag.slice(1))
+  for (const entry of entries) {
+    try {
+      const packageChannel = releaseChannel(entry.version)
+      if (channel === 'next' && packageChannel === 'latest' && entry.status === 'already-published')
+        continue
+      if (packageChannel !== channel) {
+        failures.push(`${entry.name}@${entry.version} must use the ${channel} channel for ${tag}`)
+      } else if (
+        entry.status !== 'already-published' &&
+        entry.distTags?.[channel] &&
+        require('semver').gt(entry.distTags[channel], entry.version)
+      ) {
+        failures.push(
+          `${entry.name}: refusing to move ${channel} from ${entry.distTags[channel]} back to ${entry.version}`,
+        )
+      }
+    } catch (error) {
+      failures.push(error.message)
+    }
+  }
+  return failures
+}
+
 export function validateReleaseTag(tag, packages) {
   if (tag == null) return []
   const compiler = packages.find(pkg => pkg.name === '@fictjs/compiler')
@@ -277,10 +320,10 @@ export function validateReleaseTag(tag, packages) {
   if (tag !== expectedTag) {
     failures.push(`release tag ${tag} must equal compiler package tag ${expectedTag}`)
   }
-  if (compiler.version.includes('-')) {
-    failures.push(
-      `compiler ${compiler.version} is a development prerelease; finalize a stable version before tagging`,
-    )
+  try {
+    releaseChannel(compiler.version)
+  } catch (error) {
+    failures.push(error.message)
   }
   return failures
 }
@@ -450,6 +493,10 @@ async function main() {
   )
 
   if (options.offline) {
+    if (options.tag && releaseChannel(options.tag.slice(1)) === 'latest') {
+      const failures = validatePublishChannels(options.tag, publicPackages)
+      if (failures.length) throw new Error(failures.join('\n'))
+    }
     console.log(`NPM release configuration passed for ${config.packages.length} public packages.`)
     return
   }
@@ -463,6 +510,10 @@ async function main() {
     ),
   )
   const plan = buildPublishPlan(publicPackages, registryDocuments)
+  if (options.tag) {
+    const channelFailures = validatePublishChannels(options.tag, plan)
+    if (channelFailures.length) throw new Error(channelFailures.join('\n'))
+  }
   const output = {
     generatedAt: new Date().toISOString(),
     registry: config.registry,
