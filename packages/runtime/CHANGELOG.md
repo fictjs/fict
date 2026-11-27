@@ -20,7 +20,7 @@
   reuses their disposal registrations.
   TypeScript accepts string and number keys on components with application-defined props.
 - Live VNodes respect later spread overrides, restore the underlying props on disposal, and call customized built-in setters. Controlled selects synchronize once per option update. Falsy event handlers release listeners. Direct JSX factory calls infer the component props.
-- Independent spreads retain shared refs and detached link destinations. Consumed once handlers stay inactive after a temporary override. Imperatively created customized built-ins receive reflected values through their setters. Repeated boolean attribute writes restore external DOM changes.
+- Independent spreads retain shared refs, detached link destinations, and label associations. Consumed once handlers stay inactive after a temporary override. Imperatively created customized built-ins receive reflected values through their setters. Repeated boolean attribute writes restore external DOM changes.
 
 ## 0.36.0
 

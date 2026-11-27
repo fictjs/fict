@@ -25,7 +25,7 @@
 - Updated dependencies [824b9c1]
   - @fictjs/runtime@1.0.0-rc.0
 - The application shares one compatible runtime with SSR and the router when npm has multiple Core candidates to choose from. Direct JSX factory calls infer required component props.
-- Independent spreads retain shared refs and detached link destinations. Consumed once handlers stay inactive after a temporary override. Imperatively created customized built-ins receive reflected values through their setters. Repeated boolean attribute writes restore external DOM changes.
+- Independent spreads retain shared refs, detached link destinations, and label associations. Consumed once handlers stay inactive after a temporary override. Imperatively created customized built-ins receive reflected values through their setters. Repeated boolean attribute writes restore external DOM changes.
 
 ## 0.36.0
 

@@ -2162,33 +2162,9 @@ function globalEventHandler(e: Event): void {
       // Wrap event handler calls in batch for synchronous flush & reduced microtasks
       batch(() => {
         if (typeof handler === 'function') {
-          callEventHandler(
-            handler,
-            e,
-            node,
-            hasData ? resolvedNodeData : undefined,
-            false,
-            false,
-            hasData,
-          )
+          callEventHandler(handler, e, node, resolvedNodeData, false, false, hasData)
         } else if (Array.isArray(handler)) {
-          const tuple = handler as EventHandlerTuple
-          const tupleHandler = resolveEventHandlerValue(
-            tuple[0] as EventListenerOrEventListenerObject | null | undefined,
-          )
-          const tupleHasData = tuple.length > 1
-          const tupleData = tupleHasData ? resolveEventData(tuple[1], e) : undefined
-          const tupleMarker = tuple[2]
-          callEventHandler(
-            tupleHandler,
-            e,
-            node,
-            tupleData,
-            tupleMarker === DELEGATED_DATA_ONLY_MARKER ||
-              tupleMarker === DELEGATED_DATA_PLAIN_MARKER,
-            tupleMarker === DELEGATED_DATA_PLAIN_MARKER,
-            tupleHasData,
-          )
+          invokeEventTuple(handler as EventHandlerTuple, e, node)
         }
       })
       if (e.cancelBubble) return false
@@ -2431,13 +2407,24 @@ function resolveEventData(value: unknown, event: Event): unknown {
   }
 }
 
-function resolveEventHandlerValue(
-  value: EventListenerOrEventListenerObject | null | undefined,
-): EventListenerOrEventListenerObject | null | undefined {
-  if (isStrictlyReactive(value)) {
-    return (value as () => EventListenerOrEventListenerObject | null | undefined)()
-  }
-  return value
+function resolveEventHandlerValue<T>(value: T): T {
+  return isStrictlyReactive(value) ? (value() as T) : value
+}
+
+function invokeEventTuple(tuple: EventHandlerTuple, event: Event, node: EventTarget | null): void {
+  const handler = resolveEventHandlerValue(tuple[0] as EventListenerOrEventListenerObject)
+  const hasData = tuple.length > 1
+  const data = hasData ? resolveEventData(tuple[1], event) : undefined
+  const plain = tuple[2] === DELEGATED_DATA_PLAIN_MARKER
+  callEventHandler(
+    handler,
+    event,
+    node,
+    data,
+    plain || tuple[2] === DELEGATED_DATA_ONLY_MARKER,
+    plain,
+    hasData,
+  )
 }
 
 function createEventInvoker(
@@ -2452,34 +2439,11 @@ function createEventInvoker(
         try {
           // A reactive handler can select either a callback or a data tuple.
           // Resolve it at dispatch time before deciding how to invoke it.
-          const current = isStrictlyReactive(handler)
-            ? (
-                handler as () =>
-                  | EventListenerOrEventListenerObject
-                  | EventHandlerTuple
-                  | null
-                  | undefined
-              )()
-            : handler
+          const current = resolveEventHandlerValue(handler)
           if (Array.isArray(current)) {
-            const resolvedHandler = resolveEventHandlerValue(
-              current[0] as EventListenerOrEventListenerObject | null | undefined,
-            )
-            const hasData = current.length > 1
-            const data = hasData ? resolveEventData(current[1], event) : undefined
-            callEventHandler(
-              resolvedHandler,
-              event,
-              node,
-              data,
-              current[2] === DELEGATED_DATA_ONLY_MARKER ||
-                current[2] === DELEGATED_DATA_PLAIN_MARKER,
-              current[2] === DELEGATED_DATA_PLAIN_MARKER,
-              hasData,
-            )
+            invokeEventTuple(current as EventHandlerTuple, event, node)
             return
           }
-
           callEventHandler(current, event, node)
         } catch (err) {
           if (
@@ -3036,12 +3000,19 @@ function registerSpreadLayer(
   })
   state.layers.push(layer)
   registerRootCleanup(() => {
-    state.layers.splice(state.layers.indexOf(layer), 1)
+    const index = state.layers.indexOf(layer)
+    if (index < 0) return
+    state.layers.splice(index, 1)
     // A detached VNode's attributes still participate in browser default actions.
     if (retainAttributes) {
-      state.retained = Object.keys(layer.props).filter(key =>
-        node.hasAttribute(key.startsWith('attr:') ? key.slice(5) : key),
-      )
+      state.retained = Object.keys(layer.props).filter(key => {
+        if (key.startsWith('attr:') || key.startsWith('bool:'))
+          return node.hasAttribute(key.slice(5))
+        if (key.startsWith('prop:')) key = key.slice(5)
+        if (key === 'className' || key === 'classList') key = 'class'
+        if (key === 'htmlFor') key = 'for'
+        return node.hasAttribute(layer.namespace === true ? normalizeSVGAttributeName(key) : key)
+      })
     } else applySpreadLayers(node, state)
     if (!state.layers.length) delete host[SPREAD_STATE_CACHE]
   })

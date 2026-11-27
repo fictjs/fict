@@ -31,6 +31,6 @@ selects synchronize once per option update, and falsy handlers release listeners
 Direct JSX factory calls check required and unknown component props.
 Independent spreads preserve shared refs until their last owner releases them,
 keep consumed once handlers inactive when an override is removed, and preserve
-detached link destinations. Imperatively created customized built-ins receive
+detached link destinations and label associations. Imperatively created customized built-ins receive
 reflected values through their setters. Repeated boolean attribute writes repair
 external DOM changes.

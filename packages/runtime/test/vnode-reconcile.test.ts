@@ -144,6 +144,25 @@ describe('VNode reconciliation', () => {
     expect(replacement).toBe(1)
   })
 
+  it('retains reflected and prefixed attributes on detached labels through spread disposal', () => {
+    const host = document.createElement('div')
+    const stop = render(
+      () =>
+        dynamic(() => ({
+          type: 'label',
+          props: { htmlFor: 'email', className: 'field', 'bool:hidden': true },
+        })),
+      host,
+    )
+    const label = host.querySelector('label')!
+    const overlay = createRoot(() => spread(label, { title: 'help' }))
+    stop()
+    overlay.dispose()
+    expect(label.htmlFor).toBe('email')
+    expect(label.className).toBe('field')
+    expect(label.hidden).toBe(true)
+  })
+
   it('preserves a detached link destination when a later spread changes and disposes', () => {
     const host = document.createElement('div')
     const busy = createSignal(true)
