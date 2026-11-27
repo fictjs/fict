@@ -24,3 +24,13 @@ Removing an HTML link destination clears its href attribute in production builds
 A once event handler stays consumed across unrelated prop updates. Replacing handlers
 reuses their disposal registrations.
 TypeScript accepts string and number keys on components with application-defined props.
+Live VNodes respect later spread overrides and restore the latest underlying value
+when an override is disposed. Customized built-in elements retain their setters.
+Reactive option values fall back to the option label when removed. Controlled
+selects synchronize once per option update, and falsy handlers release listeners.
+Direct JSX factory calls check required and unknown component props.
+Independent spreads preserve shared refs until their last owner releases them,
+keep consumed once handlers inactive when an override is removed, and preserve
+detached link destinations. Imperatively created customized built-ins receive
+reflected values through their setters. Repeated boolean attribute writes repair
+external DOM changes.

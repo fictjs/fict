@@ -24,6 +24,8 @@
 
 - 1fef9db: Preserve empty module specifiers for the module loader when compiling valid ECMAScript imports.
 - 9f65aa1: Bound recursive property projections during callable and storage analysis. The compiler keeps explicit deep property reads and abandons incomplete execution proofs.
+- Bundler metadata accepts empty module specifiers. Immutable undo histories retain callback effects in both compilation modes. DOM templates preserve the option label fallback when a bound value is removed.
+
 
 ## 0.36.0
 

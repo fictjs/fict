@@ -29,6 +29,8 @@
 
 - Updated dependencies [824b9c1]
   - @fictjs/runtime@1.0.0-rc.0
+- The router and application share their runtime when multiple compatible Core candidates are available.
+
 
 ## 0.36.0
 

@@ -29,6 +29,8 @@
 
 - Updated dependencies [824b9c1]
   - @fictjs/runtime@1.0.0-rc.0
+- npm consumers share render ownership and cleanup with the application when multiple compatible runtime candidates are available.
+
 
 ## 0.36.0
 
