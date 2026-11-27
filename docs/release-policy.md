@@ -12,6 +12,13 @@ on npm's `next` channel. Stable releases publish on `latest` after the checks
 in the [release guide](../.github/RELEASE.md). Satellite packages keep the
 independent version lines defined in [SCOPE.md](../SCOPE.md).
 
+The `fict` runtime dependency and the SSR and router runtime peers share the
+same compatibility range. This lets npm and pnpm select one runtime for render
+ownership and cleanup. For a candidate on a new patch or minor line, include
+that prerelease triplet in the applicable host and companion ranges and version
+the affected packages together. For example, npm's `^1.0.0-0` admits
+`1.0.0-rc.1` and stable `1.0.1`; `1.0.1-rc.0` needs a separate comparator.
+
 On a `0.x` line, a minor release may include breaking changes. Document each
 breaking change in the package changelog and release notes.
 

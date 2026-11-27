@@ -84,7 +84,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@fictjs/runtime": "workspace:*"
+    "@fictjs/runtime": "workspace:^1.0.0-0"
   },
   "devDependencies": {
     "@fictjs/vite-plugin": "workspace:*",

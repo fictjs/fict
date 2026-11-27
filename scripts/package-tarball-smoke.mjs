@@ -14,6 +14,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { verifyNpmRuntimeIdentity } from './lib/npm-runtime-identity.mjs'
+
 const scriptPath = fileURLToPath(import.meta.url)
 const repoRoot = path.resolve(path.dirname(scriptPath), '..')
 const packageManager = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
@@ -553,6 +555,8 @@ async function verifyCompanionRanges(manifests) {
   const legacy = '0.36.0'
   for (const name of ['@fictjs/ssr', '@fictjs/router']) {
     const companion = packages.get(name)
+    if (host.dependencies?.[runtime.name] !== companion.peerDependencies?.[runtime.name])
+      throw new Error(`${host.name} and ${name} must accept the same runtime versions`)
     for (const [consumer, dependency] of [
       [companion, runtime],
       [companion, host],
@@ -605,6 +609,7 @@ async function main() {
     const archives = selected.map(packageInfo => packPackage(packageInfo, packsDir))
     const packedPackages = archives.map(archive => archive.manifest)
     await verifyCompanionRanges(packedPackages)
+    await verifyNpmRuntimeIdentity(archives, tempRoot)
     const tarballPaths = archives.map(archive => archive.tarballPath)
     const rootManifest = readJson(path.join(repoRoot, 'package.json'))
     const resolutions = resolvedWorkspaceDependencies(repoRoot)
