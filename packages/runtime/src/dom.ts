@@ -30,6 +30,12 @@ import {
   setElementProperty,
   setCustomElementProp,
   reflectedAttributeSetter,
+  isStandardEventKey,
+  shouldStringifyBooleanAttribute,
+  attributeValue,
+  writeDOMAttribute,
+  setBooleanAttribute,
+  setAttr,
   syncFormAttribute,
   type MaybeReactive,
   type AttributeSetter,
@@ -1211,7 +1217,7 @@ function resolveVNodeDOMProps(
   for (const key of Object.keys(props)) {
     if (key === 'children') continue
     const raw = props[key]
-    if (isEventKey(key) || key.startsWith('on:') || key.startsWith('oncapture:')) {
+    if (isStandardEventKey(key) || key.startsWith('on:') || key.startsWith('oncapture:')) {
       snapshot[key] = raw
       continue
     }
@@ -1269,36 +1275,17 @@ function applyProps(
       continue
     }
 
-    // Event handling with delegation support
-    if (isEventKey(key)) {
-      const { name, options } = parseDOMEvent(key)
+    const capture = key.startsWith('oncapture:')
+    if (capture || key.startsWith('on:') || isStandardEventKey(key)) {
+      const { name, options } =
+        capture || key.startsWith('on:')
+          ? { name: key.slice(capture ? 10 : 3), options: capture }
+          : parseDOMEvent(key)
       bindEvent(
         el,
         name,
         value as MaybeReactive<EventListenerOrEventListenerObject | null | undefined>,
         options,
-      )
-      continue
-    }
-
-    // Explicit on: namespace for non-delegated events
-    if (key.slice(0, 3) === 'on:') {
-      bindEvent(
-        el,
-        key.slice(3),
-        value as MaybeReactive<EventListenerOrEventListenerObject | null | undefined>,
-        false, // Non-delegated
-      )
-      continue
-    }
-
-    // Capture events
-    if (key.slice(0, 10) === 'oncapture:') {
-      bindEvent(
-        el,
-        key.slice(10),
-        value as MaybeReactive<EventListenerOrEventListenerObject | null | undefined>,
-        true, // Capture
       )
       continue
     }
@@ -1361,7 +1348,7 @@ function applyProps(
 
     // Forced boolean attribute via bool: prefix
     if (key.slice(0, 5) === 'bool:') {
-      createAttributeBinding(el, key.slice(5), value as MaybeReactive<unknown>, setBoolAttribute)
+      createAttributeBinding(el, key.slice(5), value as MaybeReactive<unknown>, setBooleanAttribute)
       continue
     }
 
@@ -1371,11 +1358,8 @@ function applyProps(
       continue
     }
 
-    const namespaced = resolveNamespacedAttribute(key)
-    if (namespaced) {
-      createAttributeBinding(el, key, value as MaybeReactive<unknown>, (el, _key, val) =>
-        setAttributeNS(el, namespaced, val),
-      )
+    if (resolveNamespacedAttribute(key)) {
+      createAttributeBinding(el, key, value as MaybeReactive<unknown>, setAttr)
       continue
     }
 
@@ -1420,56 +1404,15 @@ function applyProps(
 /**
  * Set an attribute on an element, handling various value types.
  */
-function shouldStringifyBooleanAttribute(key: string): boolean {
-  const normalized = key.toLowerCase()
-  return (
-    normalized === 'draggable' ||
-    normalized === 'contenteditable' ||
-    normalized === 'spellcheck' ||
-    normalized.startsWith('aria-') ||
-    normalized.startsWith('data-')
-  )
-}
-
 const setAttribute: AttributeSetter = (el: Element, key: string, value: unknown): void => {
-  applyAttribute(el, key, value)
-  syncFormAttribute(el, key)
-}
-
-const applyAttribute: AttributeSetter = (el: Element, key: string, value: unknown): void => {
-  assertValidDOMAttributeName(key)
-  if (typeof value === 'boolean' && shouldStringifyBooleanAttribute(key)) {
-    el.setAttribute(key, String(value))
-    return
-  }
-
-  // Remove attribute for nullish/false values
-  if (value === undefined || value === null || value === false) {
-    el.removeAttribute(key)
-    return
-  }
-
-  // Boolean true -> empty string attribute
-  if (value === true) {
-    el.setAttribute(key, '')
-    return
-  }
-
-  // Primitive values
-  const valueType = typeof value
-  if (valueType === 'string' || valueType === 'number') {
-    el.setAttribute(key, String(value))
-    return
-  }
-
-  // DOM property (for cases like `value`, `checked`, etc.)
-  if (key in el) {
+  const type = typeof value
+  if (value != null && type !== 'boolean' && type !== 'string' && type !== 'number' && key in el) {
+    assertValidDOMAttributeName(key)
     ;(el as unknown as Record<string, unknown>)[key] = value
-    return
+  } else {
+    writeDOMAttribute(el, key, attributeValue(key, value), false)
   }
-
-  // Fallback: set as attribute
-  el.setAttribute(key, String(value))
+  syncFormAttribute(el, key)
 }
 
 /**
@@ -1504,50 +1447,6 @@ const setInnerHTML: AttributeSetter = (el: Element, _key: string, value: unknown
   const node = el as HTMLElement
   if (node.innerHTML === next) return
   node.innerHTML = next
-}
-
-/**
- * Set a boolean attribute on an element (empty string when true, removed when false)
- */
-const setBoolAttribute: AttributeSetter = (el: Element, key: string, value: unknown): void => {
-  assertValidDOMAttributeName(key)
-  if (value) {
-    el.setAttribute(key, '')
-  } else {
-    el.removeAttribute(key)
-  }
-}
-
-/**
- * Set an attribute with a namespace (for SVG xlink:href, etc.)
- */
-function setAttributeNS(
-  el: Element,
-  namespaced: NonNullable<ReturnType<typeof resolveNamespacedAttribute>>,
-  value: unknown,
-): void {
-  assertValidDOMAttributeName(namespaced.qualifiedName, true, namespaced.namespace)
-  if (value === undefined || value === null || value === false) {
-    el.removeAttributeNS(namespaced.namespace, namespaced.localName)
-  } else if (value === true) {
-    el.setAttributeNS(namespaced.namespace, namespaced.qualifiedName, '')
-  } else {
-    el.setAttributeNS(namespaced.namespace, namespaced.qualifiedName, String(value))
-  }
-}
-
-// ============================================================================
-// Event Handling Utilities
-// ============================================================================
-
-/**
- * Check if a prop key is an event handler (starts with "on")
- */
-function isEventKey(key: string): boolean {
-  const marker = key[2]
-  return (
-    key.startsWith('on') && key.length > 2 && marker !== undefined && marker >= 'A' && marker <= 'Z'
-  )
 }
 
 // ============================================================================

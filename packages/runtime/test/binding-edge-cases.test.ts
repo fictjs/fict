@@ -2051,6 +2051,19 @@ describe('Binding Edge Cases', () => {
       expect(handler).toHaveBeenCalledTimes(1)
     })
 
+    it('restores stringified boolean attributes and skips identical live writes', () => {
+      const el = document.createElement('div')
+      const write = vi.spyOn(el, 'setAttribute')
+      for (const value of [false, true]) {
+        setAttr(el, 'aria-pressed', value)
+        setAttr(el, 'aria-pressed', value)
+        el.removeAttribute('aria-pressed')
+        setAttr(el, 'aria-pressed', value)
+        expect(el.getAttribute('aria-pressed')).toBe(String(value))
+      }
+      expect(write).toHaveBeenCalledTimes(4)
+    })
+
     it('synchronizes a controlled select once per option value change', () => {
       const select = document.createElement('select')
       const option = document.createElement('option')

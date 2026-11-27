@@ -145,10 +145,9 @@ interface ChildrenBindingState {
 }
 
 interface AssignedRefState {
-  cleanup: Cleanup | undefined
+  cleanup: Cleanup
   owner: RootContext | undefined
-  registeredCleanup: boolean
-  value: ((next?: unknown) => unknown | void) | undefined
+  value: (next: unknown) => void
 }
 
 interface SpreadLayer {
@@ -196,7 +195,7 @@ const PROPERTY_BINDING_KEYS = new Set([
   'muted',
 ])
 
-function isStandardEventKey(prop: string): boolean {
+export function isStandardEventKey(prop: string): boolean {
   const marker = prop[2]
   return (
     prop.startsWith('on') &&
@@ -586,7 +585,7 @@ function materializeTextValue(value: unknown): unknown {
 /** Attribute setter function type */
 export type AttributeSetter = (el: Element, key: string, value: unknown) => void
 
-function shouldStringifyBooleanAttribute(key: string): boolean {
+export function shouldStringifyBooleanAttribute(key: string): boolean {
   const normalized = key.toLowerCase()
   return (
     normalized === 'draggable' ||
@@ -733,66 +732,44 @@ export function setBooleanAttribute(el: Element, key: string, value: unknown): v
  * Patch attribute value with per-node, per-attribute cache.
  */
 export function setAttr(el: Element, key: string, value: unknown): void {
-  assertValidDOMAttributeName(key)
   const namespaced = resolveNamespacedAttribute(key)
-  if (namespaced) {
-    assertValidDOMAttributeName(namespaced.qualifiedName, true, namespaced.namespace)
-  }
   const cacheTarget = el as unknown as Record<PropertyKey, unknown>
   const attrCache =
     (cacheTarget[ATTR_CACHE] as Record<string, unknown> | undefined) ??
     (cacheTarget[ATTR_CACHE] = Object.create(null))
-  if (attrCache[key] === value && isAttributeCurrent(el, key, value, namespaced)) return
+  const next = attributeValue(key, value, !!namespaced)
+  const written = writeDOMAttribute(el, key, next, attrCache[key] === value, namespaced)
   attrCache[key] = value
-
-  if (namespaced) {
-    if (value === undefined || value === null || value === false) {
-      el.removeAttributeNS(namespaced.namespace, namespaced.localName)
-    } else if (value === true) {
-      el.setAttributeNS(namespaced.namespace, namespaced.qualifiedName, '')
-    } else {
-      el.setAttributeNS(namespaced.namespace, namespaced.qualifiedName, String(value))
-    }
-    return
-  }
-
-  if (typeof value === 'boolean' && shouldStringifyBooleanAttribute(key)) {
-    el.setAttribute(key, String(value))
-    return
-  }
-
-  if (value === undefined || value === null || value === false) {
-    el.removeAttribute(key)
-  } else if (value === true) {
-    el.setAttribute(key, '')
-  } else {
-    el.setAttribute(key, String(value))
-  }
-  syncFormAttribute(el, key)
+  if (written && !namespaced) syncFormAttribute(el, key)
 }
 
-function isAttributeCurrent(
+export function attributeValue(key: string, value: unknown, namespaced = false): string | null {
+  if (typeof value === 'boolean' && (namespaced || !shouldStringifyBooleanAttribute(key))) {
+    return value ? '' : null
+  }
+  return value == null ? null : String(value)
+}
+
+export function writeDOMAttribute(
   el: Element,
   key: string,
-  value: unknown,
-  namespaced: ReturnType<typeof resolveNamespacedAttribute>,
+  value: string | null,
+  checkCurrent: boolean,
+  namespaced?: ReturnType<typeof resolveNamespacedAttribute>,
 ): boolean {
-  if (value === undefined || value === null || value === false) {
-    return namespaced
-      ? !el.hasAttributeNS(namespaced.namespace, namespaced.localName)
-      : !el.hasAttribute(key)
+  if (namespaced) {
+    const { namespace, qualifiedName, localName } = namespaced
+    assertValidDOMAttributeName(qualifiedName, true, namespace)
+    if (checkCurrent && el.getAttributeNS(namespace, localName) === value) return false
+    if (value === null) el.removeAttributeNS(namespace, localName)
+    else el.setAttributeNS(namespace, qualifiedName, value)
+  } else {
+    assertValidDOMAttributeName(key)
+    if (checkCurrent && el.getAttribute(key) === value) return false
+    if (value === null) el.removeAttribute(key)
+    else el.setAttribute(key, value)
   }
-
-  const expected =
-    value === true
-      ? ''
-      : !namespaced && typeof value === 'boolean' && shouldStringifyBooleanAttribute(key)
-        ? String(value)
-        : String(value)
-
-  return namespaced
-    ? el.getAttributeNS(namespaced.namespace, namespaced.localName) === expected
-    : el.getAttribute(key) === expected
+  return true
 }
 
 /**
@@ -2599,6 +2576,36 @@ function applyRefValue(refValue: unknown, el: Element, attached: boolean): void 
   })
 }
 
+function createRefAssignment(el: Element) {
+  let currentRef: unknown
+  let currentRefApplied = false
+
+  const clearCurrentRef = () => {
+    if (currentRef == null) return
+    if (currentRefApplied) {
+      applyRefValue(currentRef, el, false)
+    }
+    currentRef = undefined
+    currentRefApplied = false
+  }
+
+  const syncRef = (nextRef: unknown) => {
+    if (nextRef === currentRef) return
+    clearCurrentRef()
+    currentRef = nextRef
+    const applyCurrentRef = () => {
+      if (currentRef !== nextRef || currentRefApplied) return
+      applyRefValue(nextRef, el, true)
+      currentRefApplied = true
+    }
+    if (!queueDeferredRefAssignment(applyCurrentRef)) {
+      applyCurrentRef()
+    }
+  }
+
+  return { clearCurrentRef, syncRef }
+}
+
 /**
  * Bind a ref to an element.
  * Supports both callback refs and ref objects.
@@ -2624,32 +2631,7 @@ export function bindRef(el: Element, ref: unknown, registerCleanup = true): Clea
   if (ref == null) return () => {}
 
   const getRef = isReactive(ref) ? (ref as () => unknown) : () => ref
-  let currentRef: unknown
-
-  const clearCurrentRef = () => {
-    if (currentRef == null) return
-    if (currentRefApplied) {
-      applyRefValue(currentRef, el, false)
-    }
-    currentRef = undefined
-    currentRefApplied = false
-  }
-
-  let currentRefApplied = false
-
-  const syncRef = (nextRef: unknown) => {
-    if (nextRef === currentRef) return
-    clearCurrentRef()
-    currentRef = nextRef
-    const applyCurrentRef = () => {
-      if (currentRef !== nextRef || currentRefApplied) return
-      applyRefValue(nextRef, el, true)
-      currentRefApplied = true
-    }
-    if (!queueDeferredRefAssignment(applyCurrentRef)) {
-      applyCurrentRef()
-    }
-  }
+  const { clearCurrentRef, syncRef } = createRefAssignment(el)
 
   let disposeTracking: Cleanup | undefined
   if (isReactive(ref)) {
@@ -2688,21 +2670,7 @@ function createAssignedRefState(
   initialValue: unknown,
 ): AssignedRefState {
   const valueSignal = signal<unknown>(initialValue)
-  let currentRef: unknown
-
-  const clearCurrentRef = () => {
-    if (currentRef == null) return
-    applyRefValue(currentRef, node, false)
-    currentRef = undefined
-  }
-
-  const syncRef = (nextRef: unknown) => {
-    if (nextRef === currentRef) return
-    clearCurrentRef()
-    currentRef = nextRef
-    applyRefValue(currentRef, node, true)
-  }
-
+  const { clearCurrentRef, syncRef } = createRefAssignment(node)
   const disposeTracking = createRenderBinding(
     () => resolveAssignedRefValue(valueSignal() as unknown),
     syncRef,
@@ -2714,7 +2682,6 @@ function createAssignedRefState(
       clearCurrentRef()
     },
     owner,
-    registeredCleanup: false,
     value: (next?: unknown) => {
       valueSignal(next)
       syncRef(resolveAssignedRefValue(next))
@@ -3034,44 +3001,24 @@ function updateAssignedRefBinding(node: Element, value: unknown): void {
   const owner = getCurrentRoot()
   let state = host[REF_ASSIGN_CACHE]
 
-  if (state && state.owner !== owner) {
-    state.cleanup?.()
-    state.cleanup = undefined
+  if (state && (state.owner !== owner || (!owner && value == null))) {
     delete host[REF_ASSIGN_CACHE]
+    state.cleanup()
     state = undefined
   }
-
-  if (!state && value == null) {
+  if (state) {
+    state.value(value)
     return
   }
-
-  if (!state) {
-    state = createAssignedRefState(node, owner, value)
-    host[REF_ASSIGN_CACHE] = state
-  }
-
-  state.value?.(value)
-
-  if (value == null) {
-    if (!state.registeredCleanup) {
-      state.cleanup?.()
-      state.cleanup = undefined
+  if (value == null) return
+  const binding = createAssignedRefState(node, owner, value)
+  host[REF_ASSIGN_CACHE] = binding
+  registerRootCleanup(() => {
+    if (host[REF_ASSIGN_CACHE] === binding) {
       delete host[REF_ASSIGN_CACHE]
+      binding.cleanup()
     }
-    return
-  }
-
-  if (!state.registeredCleanup && getCurrentRoot()) {
-    state.registeredCleanup = true
-    registerRootCleanup(() => {
-      state.cleanup?.()
-      state.cleanup = undefined
-      state.value = undefined
-      if (host[REF_ASSIGN_CACHE] === state) {
-        delete host[REF_ASSIGN_CACHE]
-      }
-    })
-  }
+  })
 }
 
 function registerSpreadLayer(
@@ -3310,13 +3257,7 @@ function assignProp(
   }
 
   if (prop === 'dangerouslySetInnerHTML') {
-    const htmlValue = readDangerouslySetInnerHTML(value)
-    if (htmlValue.found) {
-      const nextHtml = isReactive(htmlValue.html) ? htmlValue.html() : htmlValue.html
-      setProp(node, 'innerHTML', nextHtml)
-    } else if (value == null && prev !== undefined) {
-      setProp(node, 'innerHTML', '')
-    }
+    if (value != null || prev !== undefined) setProp(node, prop, value)
     return value
   }
 
@@ -3332,26 +3273,17 @@ function assignProp(
   // Event handling: on:eventname
   if (prop.slice(0, 3) === 'on:') {
     const eventName = prop.slice(3)
-    if (value == null) {
-      removeStoredEventListener(node, eventName)
-      assertValidDOMAttributeName(prop)
-      node.removeAttribute(prop)
-      return value
+    const listener = value != null && typeof value !== 'string'
+    if (!listener) removeStoredEventListener(node, eventName)
+    writeDOMAttribute(node, prop, typeof value === 'string' ? value : null, false)
+    if (listener) {
+      assignEventListener(
+        node,
+        eventName,
+        value as EventListenerOrEventListenerObject | EventHandlerTuple,
+        false,
+      )
     }
-    if (typeof value === 'string') {
-      removeStoredEventListener(node, eventName)
-      assertValidDOMAttributeName(prop)
-      node.setAttribute(prop, value)
-      return value
-    }
-    assertValidDOMAttributeName(prop)
-    node.removeAttribute(prop)
-    assignEventListener(
-      node,
-      eventName,
-      value as EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
-      false,
-    )
     return value
   }
 
@@ -3384,19 +3316,14 @@ function assignProp(
   // Explicit attribute: attr:name
   if (prop.slice(0, 5) === 'attr:') {
     const attributeName = prop.slice(5)
-    assertValidDOMAttributeName(attributeName)
-    if (value == null) node.removeAttribute(attributeName)
-    else node.setAttribute(attributeName, String(value))
+    writeDOMAttribute(node, attributeName, value == null ? null : String(value), false)
     syncFormAttribute(node, attributeName)
     return value
   }
 
   // Explicit boolean attribute: bool:name
   if (prop.slice(0, 5) === 'bool:') {
-    const attributeName = prop.slice(5)
-    assertValidDOMAttributeName(attributeName)
-    if (value) node.setAttribute(attributeName, '')
-    else node.removeAttribute(attributeName)
+    setBooleanAttribute(node, prop.slice(5), value)
     return value
   }
 
@@ -3448,32 +3375,10 @@ function assignProp(
     }
   }
 
-  const namespaced = resolveNamespacedAttribute(prop)
-  if (namespaced) {
-    assertValidDOMAttributeName(namespaced.qualifiedName, true, namespaced.namespace)
-    if (value == null) {
-      if (node.hasAttributeNS(namespaced.namespace, namespaced.localName)) {
-        node.removeAttributeNS(namespaced.namespace, namespaced.localName)
-      }
-    } else {
-      const next = String(value)
-      if (node.getAttributeNS(namespaced.namespace, namespaced.localName) !== next) {
-        node.setAttributeNS(namespaced.namespace, namespaced.qualifiedName, next)
-      }
-    }
-    return value
-  }
-
-  // Default: set as attribute
   const attrName = prop === 'htmlFor' ? 'for' : prop
-  assertValidDOMAttributeName(attrName)
-  if (value == null) {
-    if (node.hasAttribute(attrName)) node.removeAttribute(attrName)
-  } else {
-    const next = String(value)
-    if (node.getAttribute(attrName) !== next) node.setAttribute(attrName, next)
-  }
-  syncFormAttribute(node, attrName)
+  const namespaced = resolveNamespacedAttribute(attrName)
+  writeDOMAttribute(node, attrName, value == null ? null : String(value), true, namespaced)
+  if (!namespaced) syncFormAttribute(node, attrName)
   return value
 }
 
