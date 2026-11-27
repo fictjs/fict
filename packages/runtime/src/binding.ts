@@ -18,7 +18,6 @@ import {
   Properties,
   ChildProperties,
   getPropAlias,
-  requiresAttributePresence,
   normalizeSVGAttributeName,
   resolveNamespacedAttribute,
 } from './constants'
@@ -815,15 +814,42 @@ export function bindProperty(el: Element, key: string, getValue: () => unknown):
   return createRenderBinding(getValue, next => setProp(el, key, next))
 }
 
+const linkPrototypes = {
+  a: 'HTMLAnchorElement',
+  area: 'HTMLAreaElement',
+  base: 'HTMLBaseElement',
+  link: 'HTMLLinkElement',
+} as const
+
+/** Native reflected attributes preserve absence, while customized setters own their property. */
+export function reflectedAttributeSetter(el: Element, prop: string): AttributeSetter | undefined {
+  const tag = el.localName
+  const name =
+    prop === 'value' && tag === 'option'
+      ? 'HTMLOptionElement'
+      : prop === 'href' && hasOwn.call(linkPrototypes, tag)
+        ? linkPrototypes[tag as keyof typeof linkPrototypes]
+        : undefined
+  if (!name) return undefined
+  const builtin =
+    el.ownerDocument.defaultView?.[name]?.prototype ??
+    Object.getPrototypeOf(el.ownerDocument.createElement(tag))
+  for (
+    let proto: object | null = el;
+    proto && proto !== builtin;
+    proto = Object.getPrototypeOf(proto)
+  ) {
+    if (Object.getOwnPropertyDescriptor(proto, prop)?.set) return setProp
+  }
+  return setAttr
+}
+
 /** Dispatch a custom-element value without inventing properties for HTML attributes. */
 export function setCustomElementProp(el: Element, key: string, value: unknown): void {
+  const setter = reflectedAttributeSetter(el, key)
+  if (setter) return setter(el, key, value)
   if (key === 'htmlFor') key = 'for'
-  if (
-    key === 'is' ||
-    key.startsWith('data-') ||
-    key.startsWith('aria-') ||
-    requiresAttributePresence(el, key, true)
-  ) {
+  if (key === 'is' || key.startsWith('data-') || key.startsWith('aria-')) {
     setAttr(el, key, value)
     return
   }
@@ -3357,8 +3383,9 @@ function assignProp(
   const isCE = !isForeign && (node.nodeName.includes('-') || 'is' in props)
 
   if (!isForeign) {
-    if (requiresAttributePresence(node, prop, isCE)) {
-      setAttr(node, prop, value)
+    const setter = reflectedAttributeSetter(node, prop)
+    if (setter) {
+      setter(node, prop, value)
       return value
     }
     const propAlias = isDev ? getPropAlias(prop, node.tagName) : undefined

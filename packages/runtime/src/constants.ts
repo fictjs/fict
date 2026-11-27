@@ -272,27 +272,6 @@ export function getPropAlias(prop: string, tagName: string): string | undefined 
   return a
 }
 
-/** These HTML properties distinguish an omitted attribute from an explicit empty string. */
-export function requiresAttributePresence(el: Element, prop: string, customized: boolean): boolean {
-  const tag = el.localName
-  if (
-    !(prop === 'value' && tag === 'option') &&
-    !(prop === 'href' && (tag === 'a' || tag === 'area' || tag === 'base' || tag === 'link'))
-  )
-    return false
-  if (customized || el.hasAttribute('is')) {
-    const builtin = Object.getPrototypeOf(el.ownerDocument.createElement(tag))
-    for (
-      let proto: object | null = el;
-      proto && proto !== builtin;
-      proto = Object.getPrototypeOf(proto)
-    ) {
-      if (Object.getOwnPropertyDescriptor(proto, prop)?.set) return false
-    }
-  }
-  return true
-}
-
 // ============================================================================
 // Event Delegation
 // ============================================================================

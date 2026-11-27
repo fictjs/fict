@@ -29,6 +29,7 @@ import {
   registerCreateElement,
   setElementProperty,
   setCustomElementProp,
+  reflectedAttributeSetter,
   syncFormAttribute,
   type MaybeReactive,
   type AttributeSetter,
@@ -38,7 +39,6 @@ import {
   Properties,
   ChildProperties,
   getPropAlias,
-  requiresAttributePresence,
   SVGElements,
   normalizeSVGAttributeName,
   resolveNamespacedAttribute,
@@ -1379,6 +1379,12 @@ function applyProps(
       continue
     }
 
+    const reflected = isHTML && reflectedAttributeSetter(el, key)
+    if (reflected) {
+      createAttributeBinding(el, key, value as MaybeReactive<unknown>, reflected)
+      continue
+    }
+
     // Check for property alias (element-specific mappings)
     const propAlias = isHTML && isDev ? getPropAlias(key, tagName) : undefined
     const isProperty = isHTML
@@ -1388,10 +1394,7 @@ function applyProps(
       : false
 
     // Handle properties and element-specific attributes
-    if (
-      (propAlias || isProperty || isCE) &&
-      !(isHTML && requiresAttributePresence(el, key, isCE))
-    ) {
+    if (propAlias || isProperty || isCE) {
       const propName = propAlias || key
       // Custom setters and rich values use properties; ordinary attributes
       // keep their authored names, including data-* and tabindex.

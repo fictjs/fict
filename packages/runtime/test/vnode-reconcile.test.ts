@@ -22,6 +22,10 @@ describe('VNode reconciliation', () => {
     customElements.define('inherited-route-anchor', class extends HTMLAnchorElement {}, {
       extends: 'a',
     })
+    const manual = document.createElement('a', { is: 'manual-route-anchor' })
+    const owner = createRoot(() => spread(manual, { href: 'api' }))
+    expect(manual.getAttribute('href')).toBe('/manual/api')
+    owner.dispose()
     for (const live of [false, true]) {
       const host = document.createElement('div')
       const href = createSignal<string | undefined>('intro')
