@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import { createSignal, reactive } from '../src/advanced'
-import { createChildBinding } from '../src/binding'
+import { createChildBinding, spread } from '../src/binding'
 import { createElement, hydrateComponent } from '../src/dom'
-import { batch, createEffect, onCleanup, onMount, render } from '../src/index'
+import { batch, createRoot, createEffect, onCleanup, onMount, render } from '../src/index'
 import type { FictNode, FictVNode } from '../src/types'
 
 const dynamic = (read: () => FictNode) => reactive(read) as unknown as FictNode
@@ -41,6 +41,41 @@ describe('VNode reconciliation', () => {
       }
       stop()
     }
+  })
+
+  it('restores the latest VNode props and event owner after an independent spread is disposed', () => {
+    const host = document.createElement('div')
+    const title = createSignal('first')
+    let clicks = 0
+    const handler = () => clicks++
+    const stop = render(
+      () =>
+        dynamic(() => ({
+          type: 'button',
+          props: { title: title(), disabled: false, onClickOnce: handler },
+        })),
+      host,
+    )
+    const button = host.querySelector('button')!
+    const overlay = createRoot(() => spread(button, { title: 'busy', disabled: true }))
+    batch(() => title('second'))
+    expect(button.title).toBe('busy')
+    expect(button.disabled).toBe(true)
+    button.click()
+    expect(clicks).toBe(0)
+    overlay.dispose()
+    expect(button.title).toBe('second')
+    expect(button.disabled).toBe(false)
+    button.click()
+    const nextOverlay = createRoot(() => spread(button, { title: 'working' }))
+    nextOverlay.dispose()
+    button.click()
+    expect(clicks).toBe(1)
+    const replacement = createRoot(() => spread(button, { onClickOnce: () => (clicks += 10) }))
+    replacement.dispose()
+    stop()
+    button.click()
+    expect(clicks).toBe(1)
   })
 
   it('retains event ownership when a live VNode updates its props', () => {

@@ -153,6 +153,7 @@ interface AssignedRefState {
 }
 
 interface SpreadLayer {
+  owner: RootContext | undefined
   props: Record<string, unknown>
   excludedProps?: ReadonlySet<string> | undefined
   namespace: boolean | 'mathml'
@@ -660,6 +661,17 @@ export function parseEventNameWithModifiers(eventName: string): {
   }
 
   return { eventName: baseEventName, ...modifiers }
+}
+
+export function parseDOMEvent(key: string): { name: string; options?: AddEventListenerOptions } {
+  const { eventName, capture, passive, once } = parseEventNameWithModifiers(key.slice(2))
+  const name = eventName.toLowerCase()
+  if (!capture && !passive && !once) return { name }
+  const options: AddEventListenerOptions = {}
+  if (capture) options.capture = true
+  if (passive) options.passive = true
+  if (once) options.once = true
+  return { name, options }
 }
 
 /**
@@ -3019,54 +3031,54 @@ function updateAssignedRefBinding(node: Element, value: unknown): void {
   }
 }
 
-function getSpreadState(node: Element): SpreadState {
-  const host = node as {
-    [SPREAD_STATE_CACHE]?: SpreadState
-  }
-  const existing = host[SPREAD_STATE_CACHE]
-  if (existing) return existing
-
-  const state: SpreadState = {
+function registerSpreadLayer(
+  node: Element,
+  layer: SpreadLayer,
+  retainAttributes = false,
+): SpreadState {
+  const host = node as { [SPREAD_STATE_CACHE]?: SpreadState }
+  const state: SpreadState = (host[SPREAD_STATE_CACHE] ??= {
     layers: [],
-    prevProps: {},
-  }
-  host[SPREAD_STATE_CACHE] = state
+    prevProps: Object.create(null),
+  })
+  state.layers.push(layer)
+  registerRootCleanup(() => {
+    state.layers.splice(state.layers.indexOf(layer), 1)
+    // A detached VNode's attributes still participate in browser default actions.
+    if (!retainAttributes) applySpreadLayers(node, state)
+    if (!state.layers.length) delete host[SPREAD_STATE_CACHE]
+  })
   return state
 }
 
-function clearSpreadStateIfEmpty(node: Element, state: SpreadState): void {
-  if (state.layers.length > 0) return
-  const host = node as {
-    [SPREAD_STATE_CACHE]?: SpreadState
-  }
-  if (host[SPREAD_STATE_CACHE] === state) {
-    delete host[SPREAD_STATE_CACHE]
-  }
-}
-
-function mergeSpreadLayers(state: SpreadState): {
-  props: Record<string, unknown>
-  namespace: boolean | 'mathml'
-} {
-  const merged: Record<string, unknown> = {}
+function applySpreadLayers(node: Element, state: SpreadState): void {
+  const props = Object.create(null) as Record<string, unknown>
+  const owners = Object.create(null) as Record<string, RootContext | undefined>
   let namespace: boolean | 'mathml' = false
-
   for (const layer of state.layers) {
     if (layer.namespace === true) namespace = true
     else if (layer.namespace === 'mathml' && namespace === false) namespace = 'mathml'
     for (const prop of Object.keys(layer.props)) {
-      if (layer.excludedProps?.has(prop)) continue
-      if (prop === 'children' && layer.skipChildren) continue
-      merged[prop] = layer.props[prop]
+      if (layer.excludedProps?.has(prop) || (prop === 'children' && layer.skipChildren)) continue
+      props[prop] = layer.props[prop]
+      owners[prop] = layer.owner
     }
   }
-
-  return { props: merged, namespace }
+  assign(node, props, namespace, false, state.prevProps, true, undefined, owners)
 }
 
-function applySpreadLayers(node: Element, state: SpreadState): void {
-  const { props, namespace } = mergeSpreadLayers(state)
-  assign(node, props, namespace, false, state.prevProps, true)
+export function bindVNodeProps(
+  node: Element,
+  read: () => Record<string, unknown>,
+  namespace: boolean | 'mathml',
+): void {
+  const layer: SpreadLayer = { props: {}, owner: getCurrentRoot(), namespace, skipChildren: true }
+  const state = registerSpreadLayer(node, layer, true)
+  createRenderBinding(read, next => {
+    layer.props = next
+    updateAssignedRefBinding(node, next.ref)
+    applySpreadLayers(node, state)
+  })
 }
 
 // ============================================================================
@@ -3097,22 +3109,14 @@ export function spread(
   exclude: readonly string[] = [],
 ): Record<string, unknown> {
   const excludedProps = exclude.length > 0 ? new Set(exclude) : undefined
-  const spreadState = getSpreadState(node)
   const layer: SpreadLayer = {
     props: {},
+    owner: getCurrentRoot(),
     excludedProps,
     namespace,
     skipChildren,
   }
-  spreadState.layers.push(layer)
-  registerRootCleanup(() => {
-    const index = spreadState.layers.indexOf(layer)
-    if (index >= 0) {
-      spreadState.layers.splice(index, 1)
-      applySpreadLayers(node, spreadState)
-      clearSpreadStateIfEmpty(node, spreadState)
-    }
-  })
+  const spreadState = registerSpreadLayer(node, layer)
   const resolveProps = (): Record<string, unknown> => {
     const next = typeof props === 'function' ? (props as () => Record<string, unknown>)() : props
     if (!next || typeof next !== 'object') return {}
@@ -3164,37 +3168,26 @@ export function assign(
   prevProps: Record<string, unknown> = {},
   skipRef = false,
   excludedProps?: ReadonlySet<string>,
+  owners?: Record<string, RootContext | undefined>,
 ): void {
   props = props || {}
-  const propKeys = Object.keys(props)
-
-  // Remove props that are no longer present
-  for (const prop of Object.keys(prevProps)) {
-    if (excludedProps?.has(prop)) continue
-    if (!propertyIsEnumerable.call(props, prop)) {
-      if (prop === 'children') {
-        if (!skipChildren) {
-          updateChildrenBinding(node, undefined)
-          prevProps.children = undefined
-        }
-        continue
-      }
-      prevProps[prop] = assignProp(node, prop, null, prevProps[prop], namespace, skipRef, props)
-    }
-  }
-
-  // Set or update props
-  for (const prop of propKeys) {
-    if (excludedProps?.has(prop)) continue
-    const value = props[prop]
+  const write = (prop: string, value: unknown) => {
+    if (excludedProps?.has(prop)) return
     if (prop === 'children') {
       if (!skipChildren) {
         updateChildrenBinding(node, value as FictNode | undefined)
-        prevProps.children = props.children
+        prevProps.children = value
       }
-      continue
+    } else {
+      prevProps[prop] = assignProp(node, prop, value, prevProps[prop], namespace, skipRef, props)
     }
-    prevProps[prop] = assignProp(node, prop, value, prevProps[prop], namespace, skipRef, props)
+  }
+  for (const prop of Object.keys(prevProps)) {
+    if (!propertyIsEnumerable.call(props, prop)) write(prop, prop === 'children' ? undefined : null)
+  }
+  for (const prop of Object.keys(props)) {
+    if (owners) withRootContext(owners[prop], () => write(prop, props[prop]))
+    else write(prop, props[prop])
   }
 }
 
@@ -3294,21 +3287,12 @@ function assignProp(
 
   // Standard event handling: onClick, onInput, etc.
   if (isStandardEventKey(prop)) {
-    const parsedEvent = parseEventNameWithModifiers(prop.slice(2))
-    const eventName = parsedEvent.eventName.toLowerCase()
-    const hasEventOptions = parsedEvent.capture || parsedEvent.passive || parsedEvent.once
-    const options: boolean | AddEventListenerOptions = hasEventOptions ? {} : false
-    if (hasEventOptions && typeof options === 'object') {
-      if (parsedEvent.capture) options.capture = true
-      if (parsedEvent.passive) options.passive = true
-      if (parsedEvent.once) options.once = true
-    }
-    const shouldDelegate = DelegatedEvents.has(eventName) && !hasEventOptions
+    const { name: eventName, options } = parseDOMEvent(prop)
     assignEventListener(
       node,
       eventName,
       value as EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
-      shouldDelegate,
+      !options && DelegatedEvents.has(eventName),
       options,
     )
     return value

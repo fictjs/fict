@@ -21,11 +21,11 @@ import {
   createClassListBinding,
   createChildBinding,
   reactive,
-  assign,
+  bindVNodeProps,
   bindEvent,
   bindRef,
   isReactive,
-  parseEventNameWithModifiers,
+  parseDOMEvent,
   registerCreateElement,
   setElementProperty,
   setCustomElementProp,
@@ -46,7 +46,6 @@ import {
 import { getSafeDevtoolsHook as getDevtoolsHook } from './devtools'
 import { isDocumentFragmentLike, isHTMLElementLike, isNodeLike } from './dom-guards'
 import { assertValidDOMAttributeName, assertValidDOMElementName } from './dom-names'
-import { createRenderBinding } from './effect'
 import { __fictPushContext, __fictPopContext, __fictGetCurrentComponentId } from './hooks'
 import {
   claimNodes,
@@ -907,13 +906,10 @@ function createElementWithContext(
   const applyElement = () => {
     const source = vnodePropSource(vnode.props)
     if (source) {
-      const previous = Object.create(null) as Record<string, unknown>
-      const ns = resolvedNamespace === 'mathml' ? 'mathml' : resolvedNamespace === 'svg'
-      // The VNode owns this element. Its listeners and refs have root cleanups,
-      // but its attributes still serve browser default actions after removal.
-      createRenderBinding(
+      bindVNodeProps(
+        el,
         () => resolveVNodeDOMProps(el, source(), resolvedNamespace),
-        next => assign(el, next, ns, true, previous),
+        resolvedNamespace === 'mathml' ? 'mathml' : resolvedNamespace === 'svg',
       )
     } else applyProps(el, vnode.props ?? {}, resolvedNamespace)
     appendChildren(
@@ -1275,17 +1271,10 @@ function applyProps(
 
     // Event handling with delegation support
     if (isEventKey(key)) {
-      const parsedEvent = parseEventNameWithModifiers(key.slice(2))
-      const hasEventOptions = parsedEvent.capture || parsedEvent.passive || parsedEvent.once
-      const options: AddEventListenerOptions | undefined = hasEventOptions ? {} : undefined
-      if (options) {
-        if (parsedEvent.capture) options.capture = true
-        if (parsedEvent.passive) options.passive = true
-        if (parsedEvent.once) options.once = true
-      }
+      const { name, options } = parseDOMEvent(key)
       bindEvent(
         el,
-        parsedEvent.eventName.toLowerCase(),
+        name,
         value as MaybeReactive<EventListenerOrEventListenerObject | null | undefined>,
         options,
       )
