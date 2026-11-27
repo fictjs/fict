@@ -9,6 +9,40 @@ import type { FictNode, FictVNode } from '../src/types'
 const dynamic = (read: () => FictNode) => reactive(read) as unknown as FictNode
 
 describe('VNode reconciliation', () => {
+  it('uses customized built-in setters and preserves native presence for inherited properties', () => {
+    class ManualAnchor extends HTMLAnchorElement {
+      override set href(value: string) {
+        super.href = '/manual/' + value
+      }
+      override get href() {
+        return super.href
+      }
+    }
+    customElements.define('manual-route-anchor', ManualAnchor, { extends: 'a' })
+    customElements.define('inherited-route-anchor', class extends HTMLAnchorElement {}, {
+      extends: 'a',
+    })
+    for (const live of [false, true]) {
+      const host = document.createElement('div')
+      const href = createSignal<string | undefined>('intro')
+      const make = (): FictNode => [
+        { type: 'a', props: { is: 'manual-route-anchor', href: href() } },
+        { type: 'a', props: { is: 'inherited-route-anchor', href: href() } },
+      ]
+      const stop = render(() => (live ? dynamic(make) : make()), host)
+      const [manual, inherited] = host.querySelectorAll('a')
+      expect(manual!.getAttribute('href')).toBe('/manual/intro')
+      expect(inherited!.getAttribute('href')).toBe('intro')
+      if (live) {
+        batch(() => href('advanced'))
+        expect(manual!.getAttribute('href')).toBe('/manual/advanced')
+        batch(() => href(undefined))
+        expect(inherited!.hasAttribute('href')).toBe(false)
+      }
+      stop()
+    }
+  })
+
   it('retains event ownership when a live VNode updates its props', () => {
     const host = document.createElement('div')
     const version = createSignal(0)

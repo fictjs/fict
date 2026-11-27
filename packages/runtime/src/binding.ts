@@ -805,7 +805,12 @@ export function bindProperty(el: Element, key: string, getValue: () => unknown):
 /** Dispatch a custom-element value without inventing properties for HTML attributes. */
 export function setCustomElementProp(el: Element, key: string, value: unknown): void {
   if (key === 'htmlFor') key = 'for'
-  if (key === 'is' || key.startsWith('data-') || key.startsWith('aria-')) {
+  if (
+    key === 'is' ||
+    key.startsWith('data-') ||
+    key.startsWith('aria-') ||
+    requiresAttributePresence(el, key, true)
+  ) {
     setAttr(el, key, value)
     return
   }
@@ -3342,7 +3347,7 @@ function assignProp(
   const isCE = !isForeign && (node.nodeName.includes('-') || 'is' in props)
 
   if (!isForeign) {
-    if (requiresAttributePresence(node.localName, prop)) {
+    if (requiresAttributePresence(node, prop, isCE)) {
       setAttr(node, prop, value)
       return value
     }

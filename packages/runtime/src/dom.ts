@@ -1401,7 +1401,7 @@ function applyProps(
     // Handle properties and element-specific attributes
     if (
       (propAlias || isProperty || isCE) &&
-      !(isHTML && requiresAttributePresence(el.localName, key))
+      !(isHTML && requiresAttributePresence(el, key, isCE))
     ) {
       const propName = propAlias || key
       // Custom setters and rich values use properties; ordinary attributes
