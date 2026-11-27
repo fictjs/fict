@@ -22,6 +22,60 @@ function compile(code, options = {}) {
   return result.code
 }
 
+for (const fineGrainedDom of [true, false]) {
+  test(`option value preserves the label fallback (fineGrainedDom=${fineGrainedDom})`, async () => {
+    const code = compile(
+      `
+      import { $state, render } from 'fict'
+      let root
+      function App() {
+        let value = $state('initial')
+        return <div><select><option value={value}>Label</option><option prop:value={value}>Forced</option></select>
+          <button id="remove" onClick={() => value = undefined}>remove</button>
+          <button id="empty" onClick={() => value = ''}>empty</button></div>
+      }
+      export function mount(host) { root = host; return render(() => <App />, host) }
+      export function observe() { return [...root.querySelectorAll('option')].map(o => [o.getAttribute('value'), o.value]) }
+    `,
+      { fineGrainedDom },
+    )
+    const result = await executeDomCommonJs(code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'initial' },
+        { kind: 'click', selector: '#remove' },
+        { kind: 'record', label: 'missing' },
+        { kind: 'click', selector: '#empty' },
+        { kind: 'record', label: 'empty' },
+      ],
+    })
+    assert.deepEqual(result, [
+      {
+        label: 'initial',
+        value: [
+          ['initial', 'initial'],
+          ['initial', 'initial'],
+        ],
+      },
+      {
+        label: 'missing',
+        value: [
+          [null, 'Label'],
+          ['', ''],
+        ],
+      },
+      {
+        label: 'empty',
+        value: [
+          ['', ''],
+          ['', ''],
+        ],
+      },
+    ])
+  })
+}
+
 for (const detached of [false, true]) {
   test(`bug 1: keyed rows and refs exist synchronously at mount (detached=${detached})`, async () => {
     const code = compile(`

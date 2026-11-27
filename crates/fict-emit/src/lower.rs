@@ -3423,7 +3423,8 @@ fn serialize_node(
                                 GuaranteeClass::Unsupported,
                             )]));
                         }
-                        let binding = dom_binding_plan(&name, custom_element);
+                        let binding =
+                            dom_binding_plan(&name, tag, element_namespace, custom_element);
                         match value {
                             JsxAttributeValue::ImplicitTrue => {
                                 if seen_spread || binding.force {
@@ -4227,7 +4228,12 @@ fn parse_forced_binding_name(name: &str) -> Option<(ForcedBindingPrefix, &str)> 
     .into_iter()
     .find_map(|(prefix, kind)| name.strip_prefix(prefix).map(|name| (kind, name)))
 }
-fn dom_binding_plan(name: &str, custom_element: bool) -> DomBindingPlan {
+fn dom_binding_plan(
+    name: &str,
+    tag: &str,
+    namespace: DomNamespace,
+    custom_element: bool,
+) -> DomBindingPlan {
     if let Some((prefix, name)) = parse_forced_binding_name(name) {
         let kind = match prefix {
             ForcedBindingPrefix::Attribute => DomBindingKind::Attribute(name.to_owned()),
@@ -4239,6 +4245,13 @@ fn dom_binding_plan(name: &str, custom_element: bool) -> DomBindingPlan {
     let kind = match name {
         "class" | "className" | "classList" => DomBindingKind::Class,
         "style" => DomBindingKind::Style,
+        "value" if namespace == DomNamespace::Html && tag.eq_ignore_ascii_case("option") => {
+            if custom_element {
+                DomBindingKind::CustomElement(name.to_owned())
+            } else {
+                DomBindingKind::Attribute(name.to_owned())
+            }
+        }
         _ if is_dom_property(name) => DomBindingKind::Property(name.to_owned()),
         _ if custom_element_property_name(name, custom_element).is_some() => {
             DomBindingKind::CustomElement(name.to_owned())
