@@ -355,17 +355,23 @@ test('rechecks the live release channel before a publish or retry', async () => 
     publish: (...args) => writes.push(args),
     wait: (...args) => waits.push(args),
   }
-  await assert.rejects(publishIfPending(plan, entry, file, io), /refusing to move next/)
+  await assert.rejects(publishIfPending(plan, entry.name, file, io), /refusing to move next/)
   document.versions[version] = { dist: { integrity: 'different' } }
-  await assert.rejects(publishIfPending(plan, entry, file, io), /Published contents differ/)
+  await assert.rejects(publishIfPending(plan, entry.name, file, io), /Published contents differ/)
   document.versions[version].dist.integrity =
     'sha512-' + createHash('sha512').update(readFileSync(file)).digest('base64')
-  await publishIfPending(plan, entry, file, io)
+  await publishIfPending(plan, entry.name, file, io)
   assert.deepEqual(writes, [])
   assert.deepEqual(waits, [])
+  const refreshed = await refreshPublishPlan(plan, io.lookup)
   delete document.versions[version]
   document['dist-tags'].next = '1.0.0-rc.0'
-  await publishIfPending(plan, entry, file, io)
+  await assert.rejects(
+    publishIfPending(refreshed, entry.name, file, io),
+    /Previously published version is missing/,
+  )
+  assert.deepEqual(writes, [])
+  await publishIfPending(plan, entry.name, file, io)
   assert.deepEqual(writes, [[file, version, plan.registry]])
   assert.deepEqual(waits, [[plan.registry, entry.name, version]])
 })

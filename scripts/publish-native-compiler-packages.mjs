@@ -133,10 +133,12 @@ export async function refreshPublishPlan(plan, lookup = fetchRegistryDocument) {
 
 export async function publishIfPending(
   plan,
-  entry,
+  packageName,
   tarballPath,
   { lookup = fetchRegistryDocument, publish = publishTarball, wait = waitForPublishedVersion } = {},
 ) {
+  const entry = plan.packages.find(pkg => pkg.name === packageName)
+  if (!entry) throw new Error(`Package is missing from publish plan: ${packageName}`)
   const { live, document } = await livePackage(plan.registry, entry, lookup)
   const failures = validatePublishChannels(
     plan.tag,
@@ -283,8 +285,7 @@ async function main() {
   const livePlan = await refreshPublishPlan(plan)
   for (const action of actions) {
     const bundle = bundles.get(action.target)
-    const entry = plan.packages.find(pkg => pkg.name === action.packageName)
-    await publishIfPending(livePlan, entry, bundle.tarballPath)
+    await publishIfPending(livePlan, action.packageName, bundle.tarballPath)
   }
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`)
 }

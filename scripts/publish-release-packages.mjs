@@ -297,7 +297,7 @@ async function publishPreparedArtifacts(plan, outputDirectory) {
   const livePlan = await refreshPublishPlan(plan)
   for (const artifact of prepared.artifacts) {
     if (artifact.status === 'already-published') continue
-    await publishIfPending(livePlan, artifact, path.join(outputDirectory, artifact.tarball))
+    await publishIfPending(livePlan, artifact.name, path.join(outputDirectory, artifact.tarball))
   }
   return prepared
 }
