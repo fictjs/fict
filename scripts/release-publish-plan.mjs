@@ -375,6 +375,7 @@ export async function fetchRegistryDocument(
   packageName,
   {
     fetchImpl = fetch,
+    fresh = false,
     now = Date.now,
     onRetry = message => console.warn(message),
     retryDelaysMs = registryRetryDelaysMs,
@@ -385,14 +386,14 @@ export async function fetchRegistryDocument(
   let lastError
 
   for (let attempt = 1; attempt <= retryDelaysMs.length + 1; attempt += 1) {
-    const isRetry = attempt > 1
-    const url = isRetry ? `${baseUrl}?fict-release-check=${now()}-${attempt}` : baseUrl
+    const bypassCache = fresh || attempt > 1
+    const url = bypassCache ? `${baseUrl}?fict-release-check=${now()}-${attempt}` : baseUrl
 
     try {
       const response = await fetchImpl(url, {
         headers: {
           accept: 'application/vnd.npm.install-v1+json',
-          ...(isRetry ? { 'cache-control': 'no-cache' } : {}),
+          ...(bypassCache ? { 'cache-control': 'no-cache' } : {}),
         },
       })
       if (response.status === 404) {

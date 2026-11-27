@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { npmPublishArguments } from './publish-native-compiler-packages.mjs'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { npmPublishArguments, publishIfPending } from './publish-native-compiler-packages.mjs'
 
 import {
   buildAtomicPublishOrder,
@@ -326,4 +328,40 @@ test('public candidates use next and validate the entire pending release before 
     1,
   )
   assert.equal(validatePublishChannels(null, []).length, 1)
+})
+
+test('rechecks the live release channel before a publish or retry', async () => {
+  const version = '1.0.0-rc.1'
+  const entry = {
+    name: '@fictjs/compiler',
+    version,
+    status: 'pending',
+    distTags: { next: '1.0.0-rc.0' },
+  }
+  const plan = { packages: [entry], tag: 'v' + version, registry: 'https://example.test' }
+  const file = new URL(import.meta.url)
+  const writes = []
+  const waits = []
+  const document = { versions: {}, 'dist-tags': { next: '1.0.0-rc.2' } }
+  const io = {
+    lookup: async (registry, name, options) => {
+      assert.deepEqual([registry, name, options], [plan.registry, entry.name, { fresh: true }])
+      return document
+    },
+    publish: (...args) => writes.push(args),
+    wait: (...args) => waits.push(args),
+  }
+  await assert.rejects(publishIfPending(plan, entry, file, io), /refusing to move next/)
+  document.versions[version] = { dist: { integrity: 'different' } }
+  await assert.rejects(publishIfPending(plan, entry, file, io), /Published contents differ/)
+  document.versions[version].dist.integrity =
+    'sha512-' + createHash('sha512').update(readFileSync(file)).digest('base64')
+  await publishIfPending(plan, entry, file, io)
+  assert.deepEqual(writes, [])
+  assert.deepEqual(waits, [])
+  delete document.versions[version]
+  document['dist-tags'].next = '1.0.0-rc.0'
+  await publishIfPending(plan, entry, file, io)
+  assert.deepEqual(writes, [[file, version, plan.registry]])
+  assert.deepEqual(waits, [[plan.registry, entry.name, version]])
 })

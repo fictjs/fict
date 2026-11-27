@@ -398,6 +398,9 @@ jobs:
           retention-days: 90
 
   release:
+    concurrency:
+      group: npm-release-publish
+      queue: max
     name: Release
     if: github.event_name == 'push'
     needs: [native-certification, verify-clean]

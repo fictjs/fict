@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,6 +12,7 @@ import {
   verifyNativeBundle,
 } from './native-compiler-packages.mjs'
 import {
+  buildPublishPlan,
   fetchRegistryDocument,
   getPublishedVersions,
   releaseChannel,
@@ -80,20 +82,21 @@ function parseArguments(args) {
   return options
 }
 
-export function npmPublishArguments(tarballPath, version) {
+export function npmPublishArguments(tarballPath, version, registry) {
   return [
     'publish',
     tarballPath,
     '--access',
     'public',
     '--provenance',
+    ...(registry ? ['--registry', registry] : []),
     '--tag',
     releaseChannel(version),
   ]
 }
 
-export function publishTarball(tarballPath, version) {
-  const result = spawnSync('npm', npmPublishArguments(tarballPath, version), {
+function publishTarball(tarballPath, version, registry) {
+  const result = spawnSync('npm', npmPublishArguments(tarballPath, version, registry), {
     encoding: 'utf8',
     env: { ...process.env, NPM_CONFIG_PROVENANCE: 'true' },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -104,6 +107,34 @@ export function publishTarball(tarballPath, version) {
   }
   process.stdout.write(result.stdout)
   process.stderr.write(result.stderr)
+}
+
+export async function publishIfPending(
+  plan,
+  entry,
+  tarballPath,
+  { lookup = fetchRegistryDocument, publish = publishTarball, wait = waitForPublishedVersion } = {},
+) {
+  const document = await lookup(plan.registry, entry.name, { fresh: true })
+  if (document ? !document.versions || !document['dist-tags'] : entry.status !== 'new-package') {
+    throw new Error(`Missing live registry metadata for ${entry.name}`)
+  }
+  const [live] = buildPublishPlan([entry], new Map([[entry.name, document]]))
+  const failures = validatePublishChannels(
+    plan.tag,
+    plan.packages.map(pkg => (pkg.name === entry.name ? live : pkg)),
+  )
+  if (failures.length) throw new Error(failures.join('\n'))
+  if (live.status === 'already-published') {
+    const integrity =
+      'sha512-' + createHash('sha512').update(readFileSync(tarballPath)).digest('base64')
+    if (document.versions[entry.version]?.dist?.integrity !== integrity) {
+      throw new Error(`Published contents differ for ${entry.name}@${entry.version}`)
+    }
+    return
+  }
+  await publish(tarballPath, entry.version, plan.registry)
+  await wait(plan.registry, entry.name, entry.version)
 }
 
 export const NATIVE_PUBLISH_VISIBILITY_DELAYS_MS = Object.freeze([
@@ -233,8 +264,8 @@ async function main() {
 
   for (const action of actions) {
     const bundle = bundles.get(action.target)
-    publishTarball(bundle.tarballPath, action.version)
-    await waitForPublishedVersion(plan.registry, action.packageName, action.version)
+    const entry = plan.packages.find(pkg => pkg.name === action.packageName)
+    await publishIfPending(plan, entry, bundle.tarballPath)
   }
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`)
 }
