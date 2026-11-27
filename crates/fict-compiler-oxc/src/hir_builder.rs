@@ -2211,16 +2211,12 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             .difference(&unstable_json_replacer_arrays)
             .copied()
             .collect();
-        let Some(generator_execution) = analyze_execution_state(
+        let generator_execution = analyze_execution_state(
             self.semantic.scoping(),
             &known_arrays.symbols,
             &exclusive_json_replacer_arrays,
             program,
-        ) else {
-            self.diagnostics
-                .push(alias_projection_diagnostic("callable"));
-            return;
-        };
+        );
 
         let mut unexecuted_expression_spans = BTreeSet::new();
         let mut unexecuted_read_counts = BTreeMap::new();

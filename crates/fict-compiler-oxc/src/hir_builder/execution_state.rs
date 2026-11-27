@@ -5,6 +5,7 @@ use super::{PlannedPlaceBase, StaticAliasPath, class_guaranteed_returned_object,
 mod path_conditions;
 use path_conditions::{PathRead, PathRules, solve_paths};
 
+#[derive(Default)]
 pub(super) struct ExecutionStateFacts {
     pub(super) discarded_invocation_spans: BTreeSet<(u32, u32)>,
     pub(super) unexecuted_body_spans: BTreeSet<(u32, u32)>,
@@ -20,7 +21,7 @@ pub(super) fn analyze_execution_state<'ast>(
     known_arrays: &BTreeSet<SymbolId>,
     exclusive_json_replacer_arrays: &BTreeSet<SymbolId>,
     program: &Program<'ast>,
-) -> Option<ExecutionStateFacts> {
+) -> ExecutionStateFacts {
     let mut collector = ExecutionStateCollector::new(
         scoping,
         known_arrays,
@@ -8687,9 +8688,11 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
             .all(|aliases| self.sole_forwarded_callable_source(&aliases[0]) == Some(&aliases[1]))
     }
 
-    fn finish(mut self) -> Option<ExecutionStateFacts> {
+    fn finish(mut self) -> ExecutionStateFacts {
+        // A reassigned aggregate can induce a cycle in this flow-insensitive graph.
+        // Without a complete proof, analyze every callback body and generator conservatively.
         if self.incomplete_callable_proof.get() {
-            return None;
+            return ExecutionStateFacts::default();
         }
         for candidate in std::mem::take(&mut self.guarded_local_non_consuming_parameters) {
             if candidate
@@ -9254,9 +9257,9 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
         }));
         // Partial reachability cannot prove that any callback or generator remains unexecuted.
         if self.incomplete_callable_proof.get() {
-            return None;
+            return ExecutionStateFacts::default();
         }
-        Some(ExecutionStateFacts {
+        ExecutionStateFacts {
             discarded_invocation_spans: self.discarded_invocation_spans,
             unexecuted_body_spans,
             unexecuted_callable_spans: self.directly_unexecuted_callable_spans,
@@ -9265,7 +9268,7 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
             returned_callable_spans,
             precisely_advanced_generator_paths,
             precise_generator_advance_indices,
-        })
+        }
     }
 }
 

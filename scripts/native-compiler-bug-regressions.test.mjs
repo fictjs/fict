@@ -22,6 +22,83 @@ function compile(code, options = {}) {
   return result.code
 }
 
+test('incomplete callable reachability does not hide an escaping reactive closure', () => {
+  const result = native.transformSync({
+    filename: '/history.tsx',
+    options: { strictGuarantee: true },
+    code: `import { $state } from 'fict'
+      export function App(holder) {
+        const count = $state(0)
+        let current = { action: () => count }
+        const previous = current
+        current = { previous }
+        holder.callback = current.previous.action
+        return count
+      }`,
+  })
+  assert.ok(!result.code)
+  assert.ok(result.diagnostics.some(d => d.code === 'FICT-R002' && d.severity === 'error'))
+})
+
+test('returned callback diagnostics survive an unrelated immutable history', () => {
+  for (const history of [
+    '',
+    'let step = { index: 0 }; const previous = step; step = { previous }',
+  ]) {
+    const result = native.transformSync({
+      filename: '/returned.tsx',
+      options: { strictGuarantee: true },
+      code: `import { $state } from 'fict'
+        export function App(values) {
+          let count = $state(0)
+          ${history}
+          function make() { return () => values.forEach(() => { count++ }) }
+          const callback = make()
+          callback()
+          return count
+        }`,
+    })
+    assert.ok(!result.code)
+    const errors = result.diagnostics.filter(d => d.severity === 'error').map(d => d.code)
+    assert.ok(errors.includes('FICT-R002'))
+    assert.ok(errors.includes('FICT-R005'))
+  }
+})
+
+for (const strictGuarantee of [false, true]) {
+  test(`immutable history preserves callback effects (strictGuarantee=${strictGuarantee})`, async () => {
+    const code = compile(
+      `
+      import { $state, render } from 'fict'
+      let root
+      function App() {
+        let count = $state(0)
+        let current = { action: () => count++ }
+        const previous = current
+        current = { label: 'Undo', previous }
+        return <button onClick={() => current.previous.action()}>{current.label}:{count}</button>
+      }
+      export function mount(host) { root = host; return render(() => <App />, host) }
+      export function observe() { return root.textContent }
+    `,
+      { strictGuarantee },
+    )
+    const observations = await executeDomCommonJs(code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'initial' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'clicked' },
+      ],
+    })
+    assert.deepEqual(observations, [
+      { label: 'initial', value: 'Undo:0' },
+      { label: 'clicked', value: 'Undo:1' },
+    ])
+  })
+}
+
 for (const fineGrainedDom of [true, false]) {
   test(`option value preserves the label fallback (fineGrainedDom=${fineGrainedDom})`, async () => {
     const code = compile(
