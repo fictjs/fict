@@ -2267,16 +2267,13 @@ export function addEventListener(
     const dataKey = `${key}Data`
     const host = node as unknown as Record<string, unknown>
     const rootRef = getCurrentRoot()
-    const delegationDocument = resolveDelegationDocument(node, rootRef)
-
-    delegateEvents([name], delegationDocument)
-
-    if (handler == null) {
+    if (!handler) {
       host[key] = undefined
       host[dataKey] = undefined
       return
     }
 
+    delegateEvents([name], resolveDelegationDocument(node, rootRef))
     const wrapped = createEventInvoker(name, handler, node, rootRef)
     host[key] = wrapped
     host[dataKey] = undefined
@@ -2289,7 +2286,7 @@ export function addEventListener(
   }
 
   const rootRef = getCurrentRoot()
-  if (handler == null) {
+  if (!handler) {
     removeStoredEventListener(node, name, options)
     return
   }
@@ -2341,7 +2338,7 @@ function assignEventListener(
   delegate: boolean,
   options?: boolean | AddEventListenerOptions,
 ): void {
-  if (!delegate && handler != null) {
+  if (!delegate && handler) {
     const current = getStoredEventListenerStore(node).get(getEventListenerStoreKey(name, options))
     // A declarative once listener stays consumed until its handler or owner changes.
     if (current?.handler === handler && current.owner === getCurrentRoot()) return
@@ -2501,7 +2498,7 @@ export function bindEvent(
   handler: EventListenerOrEventListenerObject | null | undefined,
   options?: boolean | AddEventListenerOptions,
 ): Cleanup {
-  if (handler == null) return () => {}
+  if (!handler) return () => {}
 
   // Optimization: Global Event Delegation
   // If the event is delegatable and no options were provided,

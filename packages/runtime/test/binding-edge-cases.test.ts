@@ -2036,6 +2036,21 @@ describe('Binding Edge Cases', () => {
   })
 
   describe('assign', () => {
+    it('leaves disabled native listeners unregistered and removes a previous handler', () => {
+      const el = document.createElement('div')
+      const listen = vi.spyOn(el, 'addEventListener')
+      const handler = vi.fn()
+      const previous = {}
+      assign(el, { onWheel: false }, false, false, previous)
+      expect(listen).toHaveBeenCalledTimes(0)
+      assign(el, { onWheel: handler }, false, false, previous)
+      el.dispatchEvent(new Event('wheel'))
+      assign(el, { onWheel: false }, false, false, previous)
+      el.dispatchEvent(new Event('wheel'))
+      expect(listen).toHaveBeenCalledTimes(1)
+      expect(handler).toHaveBeenCalledTimes(1)
+    })
+
     it('synchronizes a controlled select once per option value change', () => {
       const select = document.createElement('select')
       const option = document.createElement('option')
