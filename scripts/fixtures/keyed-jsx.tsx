@@ -5,6 +5,13 @@ function Row(props: { name: string }) {
   return <li>{props.name}</li>
 }
 
+function Card(props: { title: string } = { title: 'Default' }) {
+  return props.title
+}
+
+export const defaultedFactory = jsx(Card, { title: 'Card' })
+// @ts-expect-error The component also checks supplied props when it has a default parameter.
+export const invalidDefaultedFactory = jsx(Card, { typo: true })
 export const rows = [<Row key="header" name="Header" />, <Row key={1} name="First row" />]
 export const automatic = [jsx('li', {}, 1), jsxs('ul', {}, 'list'), jsxDEV('li', {}, 2)]
 export const componentCalls = [
