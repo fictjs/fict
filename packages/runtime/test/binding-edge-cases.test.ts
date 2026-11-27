@@ -189,6 +189,24 @@ describe('Binding Edge Cases', () => {
       expect(ref).toHaveBeenLastCalledWith(null)
     })
 
+    it('releases its ownership before a throwing detach callback can be retried', () => {
+      const el = document.createElement('button')
+      let fail = true
+      const ref = vi.fn((value: Element | null) => {
+        if (value === null && fail) {
+          fail = false
+          throw new Error('detach failed')
+        }
+      })
+      const first = bindRef(el, ref, false)
+      expect(first).toThrow('detach failed')
+      const second = bindRef(el, ref, false)
+      first()
+      expect(ref.mock.calls).toEqual([[el], [null], [el]])
+      second()
+      expect(ref.mock.calls).toEqual([[el], [null], [el], [null]])
+    })
+
     it('sets ref object current property', () => {
       const el = document.createElement('div')
       const ref = { current: null as Element | null }

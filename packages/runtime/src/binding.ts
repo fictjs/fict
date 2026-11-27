@@ -2584,12 +2584,12 @@ function createRefAssignment(el: Element) {
   let currentRefApplied = false
 
   const clearCurrentRef = () => {
-    if (currentRef == null) return
-    if (currentRefApplied) {
-      applyRefValue(currentRef, el, false)
-    }
+    const ref = currentRef
     currentRef = undefined
-    currentRefApplied = false
+    if (currentRefApplied) {
+      currentRefApplied = false
+      applyRefValue(ref, el, false)
+    }
   }
 
   const syncRef = (nextRef: unknown) => {
