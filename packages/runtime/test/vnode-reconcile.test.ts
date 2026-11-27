@@ -78,6 +78,30 @@ describe('VNode reconciliation', () => {
     expect(clicks).toBe(1)
   })
 
+  it('keeps independent refs and clears a shared ref only after its last owner releases it', () => {
+    const host = document.createElement('div')
+    const title = createSignal('first')
+    const base = { current: null as Element | null }
+    const upper = { current: null as Element | null }
+    const stop = render(
+      () => dynamic(() => ({ type: 'button', props: { ref: base, title: title() } })),
+      host,
+    )
+    const button = host.querySelector('button')!
+    const independent = createRoot(() => spread(button, { ref: upper }))
+    const shared = createRoot(() => spread(button, { ref: base }))
+    batch(() => title('updated'))
+    expect(base.current).toBe(button)
+    expect(upper.current).toBe(button)
+    shared.dispose()
+    expect(base.current).toBe(button)
+    stop()
+    expect(base.current).toBe(null)
+    expect(upper.current).toBe(button)
+    independent.dispose()
+    expect(upper.current).toBe(null)
+  })
+
   it('retains event ownership when a live VNode updates its props', () => {
     const host = document.createElement('div')
     const version = createSignal(0)

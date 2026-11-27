@@ -2546,8 +2546,24 @@ export function bindEvent(
 // Ref Binding
 // ============================================================================
 
-function applyRefValue(refValue: unknown, value: Element | null): void {
+const refCounts = new WeakMap<Element, Map<unknown, number>>()
+
+function applyRefValue(refValue: unknown, el: Element, attached: boolean): void {
   if (refValue == null) return
+  let refs = refCounts.get(el)
+  if (!refs) refCounts.set(el, (refs = new Map()))
+  const count = refs.get(refValue) ?? 0
+  if (attached) {
+    refs.set(refValue, count + 1)
+    if (count) return
+  } else {
+    if (count > 1) {
+      refs.set(refValue, count - 1)
+      return
+    }
+    refs.delete(refValue)
+  }
+  const value = attached ? el : null
   runOutsideComponentRender(() => {
     if (typeof refValue === 'function') {
       ;(refValue as (el: Element | null) => void)(value)
@@ -2587,7 +2603,7 @@ export function bindRef(el: Element, ref: unknown, registerCleanup = true): Clea
   const clearCurrentRef = () => {
     if (currentRef == null) return
     if (currentRefApplied) {
-      applyRefValue(currentRef, null)
+      applyRefValue(currentRef, el, false)
     }
     currentRef = undefined
     currentRefApplied = false
@@ -2601,7 +2617,7 @@ export function bindRef(el: Element, ref: unknown, registerCleanup = true): Clea
     currentRef = nextRef
     const applyCurrentRef = () => {
       if (currentRef !== nextRef || currentRefApplied) return
-      applyRefValue(nextRef, el)
+      applyRefValue(nextRef, el, true)
       currentRefApplied = true
     }
     if (!queueDeferredRefAssignment(applyCurrentRef)) {
@@ -2650,7 +2666,7 @@ function createAssignedRefState(
 
   const clearCurrentRef = () => {
     if (currentRef == null) return
-    applyRefValue(currentRef, null)
+    applyRefValue(currentRef, node, false)
     currentRef = undefined
   }
 
@@ -2658,7 +2674,7 @@ function createAssignedRefState(
     if (nextRef === currentRef) return
     clearCurrentRef()
     currentRef = nextRef
-    applyRefValue(currentRef, node)
+    applyRefValue(currentRef, node, true)
   }
 
   const disposeTracking = createRenderBinding(
