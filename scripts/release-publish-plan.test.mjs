@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { npmPublishArguments, publishIfPending } from './publish-native-compiler-packages.mjs'
+import {
+  npmPublishArguments,
+  publishIfPending,
+  refreshPublishPlan,
+} from './publish-native-compiler-packages.mjs'
 
 import {
   buildAtomicPublishOrder,
@@ -364,4 +368,25 @@ test('rechecks the live release channel before a publish or retry', async () => 
   await publishIfPending(plan, entry, file, io)
   assert.deepEqual(writes, [[file, version, plan.registry]])
   assert.deepEqual(waits, [[plan.registry, entry.name, version]])
+})
+
+test('blocks a partial release retry when a different package has already advanced the channel', async () => {
+  const version = '1.0.0-rc.1'
+  const compiler = { name: '@fictjs/compiler', version, status: 'already-published' }
+  const runtime = { name: '@fictjs/runtime', version, status: 'pending' }
+  const plan = {
+    tag: 'v' + version,
+    registry: 'https://registry.example',
+    packages: [compiler, runtime],
+  }
+  const document = { versions: { [version]: {} }, 'dist-tags': { next: '1.0.0-rc.2' } }
+  const lookup = async (_, name) =>
+    name === compiler.name ? document : { versions: {}, 'dist-tags': {} }
+  await assert.rejects(refreshPublishPlan(plan, lookup), /compiler: refusing to move next/)
+  await assert.rejects(
+    refreshPublishPlan(plan, async () => ({ versions: {}, 'dist-tags': {} })),
+    /Previously published version is missing for @fictjs\/compiler/,
+  )
+  const completed = await refreshPublishPlan(plan, async () => document)
+  assert.ok(completed.packages.every(entry => entry.status === 'already-published'))
 })

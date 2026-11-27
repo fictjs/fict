@@ -109,17 +109,35 @@ function publishTarball(tarballPath, version, registry) {
   process.stderr.write(result.stderr)
 }
 
+async function livePackage(registry, entry, lookup) {
+  const document = await lookup(registry, entry.name, { fresh: true })
+  if (document ? !document.versions || !document['dist-tags'] : entry.status !== 'new-package') {
+    throw new Error(`Missing live registry metadata for ${entry.name}`)
+  }
+  const [live] = buildPublishPlan([entry], new Map([[entry.name, document]]))
+  if (entry.status === 'already-published' && live.status !== 'already-published') {
+    throw new Error(`Previously published version is missing for ${entry.name}@${entry.version}`)
+  }
+  return { live, document }
+}
+
+export async function refreshPublishPlan(plan, lookup = fetchRegistryDocument) {
+  const entries = await Promise.all(
+    plan.packages.map(entry => livePackage(plan.registry, entry, lookup)),
+  )
+  const packages = entries.map(({ live }) => live)
+  const failures = validatePublishChannels(plan.tag, packages)
+  if (failures.length) throw new Error(failures.join('\n'))
+  return { ...plan, packages }
+}
+
 export async function publishIfPending(
   plan,
   entry,
   tarballPath,
   { lookup = fetchRegistryDocument, publish = publishTarball, wait = waitForPublishedVersion } = {},
 ) {
-  const document = await lookup(plan.registry, entry.name, { fresh: true })
-  if (document ? !document.versions || !document['dist-tags'] : entry.status !== 'new-package') {
-    throw new Error(`Missing live registry metadata for ${entry.name}`)
-  }
-  const [live] = buildPublishPlan([entry], new Map([[entry.name, document]]))
+  const { live, document } = await livePackage(plan.registry, entry, lookup)
   const failures = validatePublishChannels(
     plan.tag,
     plan.packages.map(pkg => (pkg.name === entry.name ? live : pkg)),
@@ -262,10 +280,11 @@ async function main() {
     return
   }
 
+  const livePlan = await refreshPublishPlan(plan)
   for (const action of actions) {
     const bundle = bundles.get(action.target)
     const entry = plan.packages.find(pkg => pkg.name === action.packageName)
-    await publishIfPending(plan, entry, bundle.tarballPath)
+    await publishIfPending(livePlan, entry, bundle.tarballPath)
   }
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`)
 }

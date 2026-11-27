@@ -294,6 +294,7 @@ export function validatePublishChannels(tag, entries) {
   const failures = validateReleaseTag(tag, entries)
   if (!tag || failures.length) return tag ? failures : ['publishing requires a release tag']
   const channel = releaseChannel(tag.slice(1))
+  const hasPending = entries.some(entry => entry.status !== 'already-published')
   for (const entry of entries) {
     try {
       const packageChannel = releaseChannel(entry.version)
@@ -302,7 +303,7 @@ export function validatePublishChannels(tag, entries) {
       if (packageChannel !== channel) {
         failures.push(`${entry.name}@${entry.version} must use the ${channel} channel for ${tag}`)
       } else if (
-        entry.status !== 'already-published' &&
+        hasPending &&
         entry.distTags?.[channel] &&
         require('semver').gt(entry.distTags[channel], entry.version)
       ) {

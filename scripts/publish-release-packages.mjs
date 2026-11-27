@@ -27,7 +27,11 @@ import {
   findNativeCompilerVersionMismatches,
   findWorkspaceProtocols,
 } from './package-tarball-smoke.mjs'
-import { publishIfPending, validateNativePublishPlan } from './publish-native-compiler-packages.mjs'
+import {
+  publishIfPending,
+  refreshPublishPlan,
+  validateNativePublishPlan,
+} from './publish-native-compiler-packages.mjs'
 
 import { releaseDependencies, validatePublishChannels } from './release-publish-plan.mjs'
 
@@ -290,9 +294,10 @@ async function publishPreparedArtifacts(plan, outputDirectory) {
   const failures = validatePublishChannels(plan.tag, plan.packages)
   if (failures.length) throw new Error(failures.join('\n'))
   const prepared = verifyPreparedArtifacts(plan, outputDirectory)
+  const livePlan = await refreshPublishPlan(plan)
   for (const artifact of prepared.artifacts) {
     if (artifact.status === 'already-published') continue
-    await publishIfPending(plan, artifact, path.join(outputDirectory, artifact.tarball))
+    await publishIfPending(livePlan, artifact, path.join(outputDirectory, artifact.tarball))
   }
   return prepared
 }
