@@ -161,6 +161,7 @@ interface SpreadLayer {
 }
 
 interface SpreadState {
+  retained?: string[]
   layers: SpreadLayer[]
   prevProps: Record<string, unknown>
 }
@@ -3045,7 +3046,11 @@ function registerSpreadLayer(
   registerRootCleanup(() => {
     state.layers.splice(state.layers.indexOf(layer), 1)
     // A detached VNode's attributes still participate in browser default actions.
-    if (!retainAttributes) applySpreadLayers(node, state)
+    if (retainAttributes) {
+      state.retained = Object.keys(layer.props).filter(key =>
+        node.hasAttribute(key.startsWith('attr:') ? key.slice(5) : key),
+      )
+    } else applySpreadLayers(node, state)
     if (!state.layers.length) delete host[SPREAD_STATE_CACHE]
   })
   return state
@@ -3063,6 +3068,11 @@ function applySpreadLayers(node: Element, state: SpreadState): void {
       props[prop] = layer.props[prop]
       owners[prop] = layer.owner
     }
+  }
+  // After its VNode detaches, releasing an independent layer must leave the
+  // effective navigation attributes available for the pending default action.
+  for (const key of state.retained ?? []) {
+    if (!(key in props)) delete state.prevProps[key]
   }
   assign(node, props, namespace, false, state.prevProps, true, undefined, owners)
 }

@@ -112,6 +112,19 @@ describe('VNode reconciliation', () => {
     expect(replacement).toBe(1)
   })
 
+  it('preserves a detached link destination when a later spread changes and disposes', () => {
+    const host = document.createElement('div')
+    const busy = createSignal(true)
+    const stop = render(() => dynamic(() => ({ type: 'a', props: { href: '#setup' } })), host)
+    const link = host.querySelector('a')!
+    const overlay = createRoot(() => spread(link, () => ({ title: busy() ? 'busy' : 'ready' })))
+    stop()
+    batch(() => busy(false))
+    expect(link.getAttribute('href')).toBe('#setup')
+    overlay.dispose()
+    expect(link.getAttribute('href')).toBe('#setup')
+  })
+
   it('preserves the anchor destination when its click unmounts the owning VNode', () => {
     const host = document.createElement('div')
     const visible = createSignal(true)
