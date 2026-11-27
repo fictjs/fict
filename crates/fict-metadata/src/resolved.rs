@@ -45,9 +45,6 @@ where
 impl ResolvedMetadataInput {
     /// Validate status-dependent fields and nested metadata.
     pub fn validate(&self) -> Result<(), MetadataValidationError> {
-        if self.request.trim().is_empty() {
-            return Err(MetadataValidationError::EmptyRequest);
-        }
         if self.fingerprint.trim().is_empty() {
             return Err(MetadataValidationError::EmptyFingerprint {
                 request: self.request.clone(),
@@ -148,6 +145,27 @@ mod tests {
                 "fingerprint": "sha256:counter"
             })
         );
+    }
+
+    #[test]
+    fn preserves_literal_module_requests_in_every_resolution_state() {
+        for request in ["", " "] {
+            for status in [
+                MetadataResolutionStatus::Resolved,
+                MetadataResolutionStatus::Opaque,
+                MetadataResolutionStatus::Missing,
+                MetadataResolutionStatus::IncompleteCycle,
+            ] {
+                let mut entry = input(status);
+                entry.request = request.to_owned();
+                entry.metadata = (status == MetadataResolutionStatus::Resolved)
+                    .then(ModuleReactiveMetadata::new);
+                if status == MetadataResolutionStatus::Missing {
+                    entry.resolved_id = None;
+                }
+                assert_eq!(entry.validate(), Ok(()));
+            }
+        }
     }
 
     #[test]

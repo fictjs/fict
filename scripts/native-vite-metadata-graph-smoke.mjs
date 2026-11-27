@@ -159,6 +159,15 @@ try {
   assert.match(linkedClientCode, /api\.value\(\)/)
   assert.match(linkedSsrCode, /api\.value\(\)/)
 
+  const emptyEntry = path.join(linkedAppSource, 'empty.ts')
+  await writeFile(
+    emptyEntry,
+    "import { useLinked } from ''; export function App() { const api = useLinked(); return api.value }",
+  )
+  const emptyResolve = { alias: [{ find: /^$/, replacement: path.join(linkedSource, 'hooks.ts') }] }
+  const emptyCode = outputCode(await buildLibrary(linkedApp, emptyEntry, emptyResolve))
+  assert.match(emptyCode, /api\.value\(\)/)
+
   process.stdout.write(
     `${JSON.stringify({
       backend: 'rust',
