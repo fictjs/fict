@@ -4,6 +4,14 @@ type FictFragmentSymbol = symbol & { readonly __fictFragmentBrand: 'fict:fragmen
 
 export const Fragment = Symbol.for('fict:fragment') as FictFragmentSymbol
 
+// Defer inference from the props argument so the component defines its accepted props.
+type FactoryProps<Props extends object> = [Props][Props extends object ? 0 : never]
+
+export function jsx<Props extends object>(
+  type: string | typeof Fragment | ((props: Props) => FictNode),
+  props: FactoryProps<Props>,
+  key?: FictVNode['key'],
+): FictNode
 export function jsx(
   type: string | typeof Fragment | ((props: Record<string, unknown>) => FictNode),
   props: Record<string, unknown>,
