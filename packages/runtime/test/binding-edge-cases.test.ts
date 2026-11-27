@@ -177,6 +177,18 @@ describe('Binding Edge Cases', () => {
       dispose()
     })
 
+    it('can attach the same ref after its first callback throws', () => {
+      const el = document.createElement('button')
+      const ref = vi.fn().mockImplementationOnce(() => {
+        throw new Error('attach failed')
+      })
+      expect(() => bindRef(el, ref, false)).toThrow('attach failed')
+      const release = bindRef(el, ref, false)
+      expect(ref.mock.calls).toEqual([[el], [el]])
+      release()
+      expect(ref).toHaveBeenLastCalledWith(null)
+    })
+
     it('sets ref object current property', () => {
       const el = document.createElement('div')
       const ref = { current: null as Element | null }

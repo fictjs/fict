@@ -2551,29 +2551,32 @@ export function bindEvent(
 
 const refCounts = new WeakMap<Element, Map<unknown, number>>()
 
+function changeRefCount(refs: Map<unknown, number>, ref: unknown, delta: number): number {
+  const count = (refs.get(ref) ?? 0) + delta
+  if (count > 0) refs.set(ref, count)
+  else refs.delete(ref)
+  return count
+}
+
 function applyRefValue(refValue: unknown, el: Element, attached: boolean): void {
   if (refValue == null) return
   let refs = refCounts.get(el)
   if (!refs) refCounts.set(el, (refs = new Map()))
-  const count = refs.get(refValue) ?? 0
-  if (attached) {
-    refs.set(refValue, count + 1)
-    if (count) return
-  } else {
-    if (count > 1) {
-      refs.set(refValue, count - 1)
-      return
-    }
-    refs.delete(refValue)
-  }
+  const count = changeRefCount(refs, refValue, attached ? 1 : -1)
+  if (count !== (attached ? 1 : 0)) return
   const value = attached ? el : null
-  runOutsideComponentRender(() => {
-    if (typeof refValue === 'function') {
-      ;(refValue as (el: Element | null) => void)(value)
-    } else if (typeof refValue === 'object' && 'current' in refValue) {
-      ;(refValue as { current: Element | null }).current = value
-    }
-  })
+  try {
+    runOutsideComponentRender(() => {
+      if (typeof refValue === 'function') {
+        ;(refValue as (el: Element | null) => void)(value)
+      } else if (typeof refValue === 'object' && 'current' in refValue) {
+        ;(refValue as { current: Element | null }).current = value
+      }
+    })
+  } catch (error) {
+    if (attached) changeRefCount(refs, refValue, -1)
+    throw error
+  }
 }
 
 function createRefAssignment(el: Element) {
