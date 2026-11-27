@@ -705,7 +705,7 @@ export function bindBooleanAttribute(el: Element, key: string, getValue: () => u
 
 export function syncFormAttribute(el: Element, key: string): void {
   syncInputValue(el, key)
-  if (key === 'value' && el.localName === 'option') syncSelectValue(el)
+  if (key === 'value' || key === 'selected') syncSelectValue(el)
 }
 
 /**
@@ -756,7 +756,6 @@ export function setAttr(el: Element, key: string, value: unknown): void {
   } else {
     el.setAttribute(key, String(value))
   }
-  if (key === 'value' || key === 'selected') syncSelectValue(el)
   syncFormAttribute(el, key)
 }
 

@@ -20,6 +20,7 @@ import {
   bindBooleanAttribute,
   bindProperty,
   setBooleanAttribute,
+  setAttr,
   setProp,
   bindStyle,
   setStyle,
@@ -2035,6 +2036,17 @@ describe('Binding Edge Cases', () => {
   })
 
   describe('assign', () => {
+    it('synchronizes a controlled select once per option value change', () => {
+      const select = document.createElement('select')
+      const option = document.createElement('option')
+      select.append(option)
+      setProp(select, 'value', 'one')
+      const setter = vi.spyOn(select, 'value', 'set')
+      setAttr(option, 'value', 'one')
+      expect(select.value).toBe('one')
+      expect(setter).toHaveBeenCalledTimes(1)
+    })
+
     it('preserves explicit empty option values and restores label fallback on removal', () => {
       const option = document.createElement('option')
       const previous = {}
