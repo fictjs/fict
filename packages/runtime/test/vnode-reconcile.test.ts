@@ -76,10 +76,14 @@ describe('VNode reconciliation', () => {
     button.click()
     expect(clicks).toBe(1)
     const replacement = createRoot(() => spread(button, { onClickOnce: () => (clicks += 10) }))
+    button.click()
+    expect(clicks).toBe(11)
     replacement.dispose()
+    button.click()
+    expect(clicks).toBe(11)
     stop()
     button.click()
-    expect(clicks).toBe(1)
+    expect(clicks).toBe(11)
   })
 
   it('keeps independent refs and clears a shared ref only after its last owner releases it', () => {

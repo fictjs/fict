@@ -3119,6 +3119,41 @@ function applySpreadLayers(node: Element, state: SpreadState): void {
   assign(node, props, namespace, false, state.prevProps, true, undefined, owners)
 }
 
+function updateSpreadLayer(
+  node: Element,
+  state: SpreadState,
+  layer: SpreadLayer,
+  props: Record<string, unknown>,
+): void {
+  for (const prop of Object.keys(props)) {
+    const source = props[prop]
+    if (!source || !prop.includes('Once') || !isStandardEventKey(prop)) continue
+    const { name, options } = parseDOMEvent(prop)
+    if (!options?.once) continue
+    const previous = layer.props[prop] as (EventListener & { source: unknown }) | undefined
+    if (previous?.source === source) {
+      props[prop] = previous
+    } else {
+      let invoke: EventListener | undefined = createEventInvoker(
+        name,
+        source as EventListener,
+        node,
+        layer.owner,
+      )
+      props[prop] = Object.assign(
+        (event: Event) => {
+          const listener = invoke
+          invoke = undefined
+          listener?.(event)
+        },
+        { source },
+      )
+    }
+  }
+  layer.props = props
+  applySpreadLayers(node, state)
+}
+
 export function bindVNodeProps(
   node: Element,
   read: () => Record<string, unknown>,
@@ -3127,9 +3162,8 @@ export function bindVNodeProps(
   const layer: SpreadLayer = { props: {}, owner: getCurrentRoot(), namespace, skipChildren: true }
   const state = registerSpreadLayer(node, layer, true)
   createRenderBinding(read, next => {
-    layer.props = next
     updateAssignedRefBinding(node, next.ref)
-    applySpreadLayers(node, state)
+    updateSpreadLayer(node, state, layer, next)
   })
 }
 
@@ -3192,10 +3226,7 @@ export function spread(
       for (const key of Object.keys(props)) snapshot[key] = props[key]
       return snapshot
     },
-    next => {
-      layer.props = next
-      applySpreadLayers(node, spreadState)
-    },
+    next => updateSpreadLayer(node, spreadState, layer, next),
   )
 
   return spreadState.prevProps
