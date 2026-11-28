@@ -67,6 +67,10 @@ those APIs were removed or relocated rather than silently aliased.
 verification. Normal consumers must let the facade select one of the eight
 published platform packages.
 
+CommonJS output supplies the Node file module's `import.meta.url`, `filename`, and
+`dirname`. Use ES module output for `import.meta.resolve` so Node applies ESM export
+conditions. Direct access in CommonJS output produces `FICT-CJS-IMPORT-META-RESOLVE`.
+
 ## Host boundary
 
 Callbacks, filesystem resolution, and bundler graph objects do not cross the

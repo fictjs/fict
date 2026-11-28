@@ -694,6 +694,13 @@ abrupt scope exit. Fict rejects them until those lifetime edges are represented
 in HIR; otherwise reactive rewriting could silently omit or reorder disposal.
 Use explicit `try`/`finally` cleanup outside compiler-owned reactive lowering.
 
+### FICT-CJS-IMPORT-META-RESOLVE / Node ESM resolution in CommonJS output
+
+CommonJS compilation reports an error for direct access to `import.meta.resolve`.
+Node resolves `import` and `require` package conditions separately. Choose module
+output to use the native ESM resolver. CommonJS file modules support
+`import.meta.url`, `import.meta.filename`, and `import.meta.dirname`.
+
 ---
 
 ## Misc (Legacy / Generic)

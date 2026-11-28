@@ -39,6 +39,7 @@
         "FICT-TS-DECORATOR-STANDARD",
         "FICT-TS-NAMESPACE-REFERENCE",
         "FICT-USING-UNSUPPORTED",
+        "FICT-CJS-IMPORT-META-RESOLVE",
         "FICT-M",
         "FICT-H",
         "FICT-H002",

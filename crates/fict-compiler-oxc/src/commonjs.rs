@@ -24,7 +24,7 @@ const RUNNER_EXPORTS: &str = "__vite_ssr_exports__";
 const RUNNER_EXPORT_ALL: &str = "__vite_ssr_exportAll__";
 const RUNNER_DYNAMIC_IMPORT: &str = "__vite_ssr_dynamic_import__";
 const RUNNER_IMPORT_META: &str = "__vite_ssr_import_meta__";
-const COMMONJS_GENERATED_GLOBAL_BINDINGS: [&str; 11] = [
+const COMMONJS_GENERATED_GLOBAL_BINDINGS: [&str; 12] = [
     "arguments",
     "exports",
     "module",
@@ -36,6 +36,7 @@ const COMMONJS_GENERATED_GLOBAL_BINDINGS: [&str; 11] = [
     "Map",
     "Set",
     "Symbol",
+    "TypeError",
 ];
 
 /// Lower standard ESM declarations in a CommonJS/CTS request after ordinary OXC transforms.
@@ -63,13 +64,26 @@ pub(crate) fn lower_standard_esm_to_commonjs<'a>(
         .flatten()
         .map(|reference_id| reference_id.index())
         .collect();
-    let scoping = traverse_mut(
-        &mut ModuleSemantics { authored_module },
-        allocator,
-        program,
-        scoping,
-        (),
-    );
+    let mut semantics = ModuleSemantics {
+        authored_module,
+        unsupported_resolve: None,
+    };
+    let scoping = traverse_mut(&mut semantics, allocator, program, scoping, ());
+    if let Some(span) = semantics.unsupported_resolve {
+        return Err(Box::new(
+            Diagnostic::new(
+                DiagnosticCode::new("FICT-CJS-IMPORT-META-RESOLVE").expect("diagnostic literal"),
+                DiagnosticSeverity::Error,
+                "import.meta.resolve requires Node ESM resolution",
+            )
+            .with_primary_span(
+                fict_diagnostics::SourceSpan::new(span.start, span.end)
+                    .expect("ordered member span"),
+            )
+            .with_help("use module output to retain the native import resolver")
+            .with_guarantee_class(GuaranteeClass::Unsupported),
+        ));
+    }
     let mut runner = ModuleRunnerTransform::new();
     let scoping = traverse_mut(&mut runner, allocator, program, scoping, ());
 
@@ -148,10 +162,17 @@ pub(crate) fn lower_standard_esm_to_commonjs<'a>(
 
 struct ModuleSemantics {
     authored_module: bool,
+    unsupported_resolve: Option<Span>,
 }
 
 impl<'a> Traverse<'a, ()> for ModuleSemantics {
     fn enter_expression(&mut self, expression: &mut Expression<'a>, ctx: &mut TraverseCtx<'a, ()>) {
+        if let Some(member) = expression.get_member_expr()
+            && matches!(member.object().get_inner_expression(), Expression::MetaProperty(meta) if meta.meta.name == "import" && meta.property.name == "meta")
+            && member.static_property_name() == Some("resolve")
+        {
+            self.unsupported_resolve.get_or_insert(expression.span());
+        }
         if self.authored_module
             && matches!(expression, Expression::ThisExpression(_))
             && !ctx.ancestors().any(|ancestor| {
@@ -605,7 +626,7 @@ fn inject_commonjs_prelude<'a>(
     }
     if adapter.uses_import_meta {
         sources.push(format!(
-            "const {} = {{ url: {}(\"node:url\").pathToFileURL(__filename).href }};",
+            "const {} = {{ __proto__: null, url: {}(\"node:url\").pathToFileURL(__filename).href, filename: __filename, dirname: __dirname, resolve() {{ throw new TypeError(\"FICT-CJS-IMPORT-META-RESOLVE: use module output for Node ESM resolution\"); }} }};",
             adapter.import_meta_local, adapter.require_local
         ));
     }

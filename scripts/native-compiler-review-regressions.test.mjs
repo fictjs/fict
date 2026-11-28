@@ -538,3 +538,15 @@ test('C12 CommonJS stars omit ambiguous exports and retain diamonds and explicit
   assert.equal(star(fromRaw('export * from "a"'), fromRaw('export {x} from "a"')).x, 3)
   assert.equal(make('export * from "a";export * from "b";export {x} from "a"', { a, b }).x, 2)
 })
+
+test('C15 CommonJS exposes Node file locations and reports the ESM resolver boundary', () => {
+  const r = loadCommonJs(
+    transform('export const f=import.meta.filename,d=import.meta.dirname,u=import.meta.url'),
+  )
+  assert.deepEqual([r.f, r.d, r.u], [import.meta.filename, import.meta.dirname, import.meta.url])
+  const unsupported = transform('export const entry=import.meta.resolve("package")')
+  assert.ok(!unsupported.code)
+  assert.ok(unsupported.diagnostics.some(d => d.code === 'FICT-CJS-IMPORT-META-RESOLVE'))
+  const alias = loadCommonJs(transform('const m=import.meta;export const resolver=m["res"+"olve"]'))
+  assert.throws(() => alias.resolver('./x'), /FICT-CJS-IMPORT-META-RESOLVE/)
+})
