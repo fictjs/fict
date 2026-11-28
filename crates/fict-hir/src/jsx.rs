@@ -251,9 +251,9 @@ pub struct JsxTemplate {
 }
 
 impl HirFile {
-    /// Collect semantic bindings used as the item parameter of JSX list callbacks.
+    /// Collect item and index bindings supplied to JSX list callbacks.
     #[must_use]
-    pub fn jsx_list_item_bindings(&self) -> BTreeSet<BindingId> {
+    pub fn jsx_list_parameter_bindings(&self) -> BTreeSet<BindingId> {
         enum Item<'a> {
             Node(&'a JsxNode),
             Child(&'a JsxChild),
@@ -285,13 +285,15 @@ impl HirFile {
                         ..
                     }) => {
                         if let Some(list) = list
-                            && let Some(binding) = self
-                                .functions
-                                .get(list.callback.as_usize())
-                                .and_then(|function| function.parameters.first())
-                                .and_then(|parameter| parameter.binding)
+                            && let Some(function) = self.functions.get(list.callback.as_usize())
                         {
-                            bindings.insert(binding);
+                            bindings.extend(
+                                function
+                                    .parameters
+                                    .iter()
+                                    .take(2)
+                                    .filter_map(|parameter| parameter.binding),
+                            );
                         }
                         stack.extend(embedded_nodes.iter().map(Item::Node));
                     }

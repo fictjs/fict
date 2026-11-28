@@ -18,7 +18,7 @@
     "legacyLockfileSha256": "2b385eb419b90cf4f512a80ae925c2e2899bdb0e8d8c202cba8e09a9343b5af6",
     "legacyTestSourceSha256": "65e6c3961af46d92d88d40d4ee0bb50901538ea15b4468dc8c79c73eef9da8bb",
     "assertionInventorySha256": "96ad04d4812624987fec46895ca7a54c5cc6b8de3f5552252cba4362051eb186",
-    "rustCodegenCorpusSha256": "dd420d14887b64bc7888a69527a54abd2590fdacdb3f24ca026a050d9dbc934a",
+    "rustCodegenCorpusSha256": "f49ef1ce7d6ba909c37063a9fdb46f495b07b2e197f4a364dbf92c8d5d1e83aa",
     "generatorSha256": "12d376268e6eae433141ae11faccfc378bca0b01b033055917dc3477e3cdd68d",
     "captureConfigSha256": "5b383415eefeff180428cf22bad269597133a0d190ce35a57b4567434113bc65",
     "selectedTestFiles": 29,
@@ -17540,8 +17540,8 @@
             "guaranteeClass": "fallback"
           }
         ],
-        "codeSha256": "b6e44b2af64b248cc7175453096181db49cec77d6917969f91ee54de03832c47",
-        "deterministicResultSha256": "f49eaec29087a8b40d3efb97a3fe5e5c5054d6bd90bd37642f1ab23390e744ca"
+        "codeSha256": "0b6eaefe937294d0165942cde051f0b45e40afa1ba71de55144ec5b689ae2f18",
+        "deterministicResultSha256": "49610efe86bad69ae44a4a5d00ca8de6edf2a07ce1451bf91e404968f62a2f08"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -29052,8 +29052,8 @@
             "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "497444a3b96c648c0815878a0e280fc902f34763df65003b207f9710f59ddcc6",
-        "deterministicResultSha256": "becadcde7fac3071c52c6bbd04c4e5bf8fa9d01bde92f759066980c0cd5e62c4"
+        "codeSha256": "a55f5365620aad40b998e63cf2a2d065582e68a37f2b21ebaea0d6b3389af56e",
+        "deterministicResultSha256": "14e5a6f1dcc665881d98110ea585bd6fa664989c478915425cf3aa26d4bea92c"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -29970,8 +29970,8 @@
             "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "b65df8008e0a8f54e0b6a0d956192827fbccb69dbb13eb9bab9e33fbaf259e7d",
-        "deterministicResultSha256": "475e1f6db33bbf2b18de63a5a70f3068a052e598727f9d7e042a824b7f4c0db3"
+        "codeSha256": "456c545d915894158cf43585f1cf20daaee607634e9e7e12179921b9567f34e1",
+        "deterministicResultSha256": "4a159eda295b2d6c04496e2585f2197f280385591d42ba292d70629fc14ebddc"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -32046,8 +32046,8 @@
       "expected": {
         "status": "ok",
         "diagnostics": [],
-        "codeSha256": "ae587b17fb0e56e9f0abfa01c7f583562f82dadd8ceaef551667ee19a9a65d27",
-        "deterministicResultSha256": "67b385a3b7365cf8c5de1631870912a1d17d2e187041ae2ae0898977124fa741"
+        "codeSha256": "52b93618b73417a5306257aa00a9f4416f310a35c9484f442be309ad822726a9",
+        "deterministicResultSha256": "0a7cbf46b3be6e954ef0dc385f58cde1a4e49300d127b4237d0af7689983aa39"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -33053,8 +33053,8 @@
             "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "13bb84917c2a21f3149ad7db8662ffb2e4a136752fe1442353af594b21020a82",
-        "deterministicResultSha256": "8b1d6df98d88f64fd933310439db092abc43ea52cf0af7fe80af22841144b3b6"
+        "codeSha256": "955709ef16057361097340dd404888eb58e63ce19307dc0e32b8dbb496310421",
+        "deterministicResultSha256": "534395fab6fd59148075463a46377e188c2f7b0d0b0fefcd1e86273278ad55f1"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -49308,8 +49308,8 @@
             "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "87eede591d07253fc99e1691ed810b7bf4d1624a6dd3357401b68187cd4ba281",
-        "deterministicResultSha256": "4e52dfdcd9bec6e3aa8a57e7d512c3467c47f88a542a1558d9eccb8db6207bc9"
+        "codeSha256": "30ff9368dbd282839287449e30362a7fccc999d58c1ed89c4db3b7d58ded05ae",
+        "deterministicResultSha256": "51dc65f18c32601a7114064302e6f2350f1b7101159dbcc16d5934bf1edce08b"
       },
       "statusTransition": null,
       "transitionPolicy": null

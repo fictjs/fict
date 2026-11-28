@@ -196,3 +196,18 @@ test('C33 keyed callback locals observe immutable row replacements', async () =>
       ],
     )
 })
+
+test('C34 component props observe the current keyed row index', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations: 'function Item({r,i}){return <i>{r.x}:{i}</i>}',
+          body: `let rows=$state([{id:1,x:'A'},{id:2,x:'B'}]);return <div><button onClick={()=>rows=[{id:2,x:'C'},{id:1,x:'D'}]}/>{rows.map((r,i)=><Item key={r.id} r={r} i={i}/>)}</div>`,
+          steps: [record, click, record],
+        },
+        fine,
+      ),
+      ['A:0B:1', 'C:0D:1'],
+    )
+})
