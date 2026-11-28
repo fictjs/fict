@@ -25,6 +25,7 @@ const HOOK_RETURN_KEYS = new Set(['objectProps', 'arrayProps', 'directAccessor']
 interface FictPackageConfig {
   metadata?: string
   exports?: Record<string, string>
+  exportsV2?: Record<string, string>
 }
 
 type PackageConfigReadResult =
@@ -77,65 +78,67 @@ function hasOnlyKeys(value: Record<string, unknown>, allowed: ReadonlySet<string
   return Object.keys(value).every(key => allowed.has(key))
 }
 
-function isReactiveExportKind(value: unknown): value is ModuleReactiveMetadata['exports'][string] {
+const legacyKinds = new Set<unknown>(['signal', 'memo', 'store', 'async', 'asyncAccessor'])
+
+function isReactiveExportKind(value: unknown, version: number): boolean {
+  return legacyKinds.has(value) || (version >= 2 && value === 'resource')
+}
+
+function isKindRecord(value: unknown, version: number): value is Record<string, unknown> {
   return (
-    value === 'signal' ||
-    value === 'memo' ||
-    value === 'store' ||
-    value === 'async' ||
-    value === 'resource' ||
-    value === 'asyncAccessor'
+    isPlainObject(value) && Object.values(value).every(kind => isReactiveExportKind(kind, version))
   )
 }
 
-function isHookReturnInfo(value: unknown): boolean {
+function isHookReturnInfo(value: unknown, version: number): boolean {
   if (!isPlainObject(value) || !hasOnlyKeys(value, HOOK_RETURN_KEYS)) return false
-
-  if ('directAccessor' in value && !isReactiveExportKind(value.directAccessor)) return false
-
-  if ('objectProps' in value) {
-    if (!isPlainObject(value.objectProps)) return false
-    if (!Object.values(value.objectProps).every(isReactiveExportKind)) return false
-  }
-
-  if ('arrayProps' in value) {
-    if (!isPlainObject(value.arrayProps)) return false
-    if (!Object.keys(value.arrayProps).every(isCanonicalArrayPropIndex)) return false
-    if (!Object.values(value.arrayProps).every(isReactiveExportKind)) return false
-  }
-
-  return true
+  return (
+    (!('directAccessor' in value) || isReactiveExportKind(value.directAccessor, version)) &&
+    (!('objectProps' in value) || isKindRecord(value.objectProps, version)) &&
+    (!('arrayProps' in value) ||
+      (isKindRecord(value.arrayProps, version) &&
+        Object.keys(value.arrayProps).every(isCanonicalArrayPropIndex)))
+  )
 }
 
-function isModuleReactiveMetadata(value: unknown, depth = 0): value is ModuleReactiveMetadata {
+function isModuleReactiveMetadata(
+  value: unknown,
+  depth = 0,
+  maxVersion: number = MODULE_REACTIVE_METADATA_VERSION,
+): value is ModuleReactiveMetadata {
   if (
     depth > MAX_METADATA_NAMESPACE_DEPTH ||
     !isPlainObject(value) ||
     !hasOnlyKeys(value, MODULE_METADATA_KEYS) ||
-    value.version !== MODULE_REACTIVE_METADATA_VERSION ||
-    !isPlainObject(value.exports) ||
-    !Object.values(value.exports).every(isReactiveExportKind)
+    (value.version !== 1 && value.version !== MODULE_REACTIVE_METADATA_VERSION) ||
+    value.version > maxVersion ||
+    !isKindRecord(value.exports, value.version)
   ) {
     return false
   }
 
+  const version = value.version
   if ('hooks' in value) {
     if (!isPlainObject(value.hooks)) return false
-    if (!Object.values(value.hooks).every(isHookReturnInfo)) return false
+    if (!Object.values(value.hooks).every(hook => isHookReturnInfo(hook, version))) return false
   }
 
-  if ('namespaces' in value) {
-    if (!isPlainObject(value.namespaces)) return false
-    if (
-      !Object.values(value.namespaces).every(namespace =>
-        isModuleReactiveMetadata(namespace, depth + 1),
-      )
-    ) {
-      return false
-    }
-  }
+  if (!('namespaces' in value)) return true
+  const children = value.namespaces
+  return (
+    isPlainObject(children) &&
+    Object.values(children).every(child => isModuleReactiveMetadata(child, depth + 1, version))
+  )
+}
 
-  return true
+/** Serialize a package entry for readers of the original v1 ABI. */
+export function serializeModuleReactiveMetadataV1(metadata: ModuleReactiveMetadata): string {
+  // The only numbers in metadata are namespace envelope versions. All string
+  // values are reactive kinds, including hook returns and tuple/object fields.
+  return JSON.stringify(metadata, (key, value: unknown) => {
+    if (key === 'version' && typeof value === 'number') return 1
+    return value === 'resource' ? undefined : value
+  })
 }
 
 /** Parse the versioned Rust metadata protocol. Unversioned and unknown-schema payloads fail closed. */
@@ -323,15 +326,16 @@ function readPackageConfig(packageJsonPath: string): PackageConfigReadResult {
       if (typeof pkg.fict.metadata !== 'string') return { kind: 'invalid' }
       config.metadata = pkg.fict.metadata
     }
-    if (Object.prototype.hasOwnProperty.call(pkg.fict, 'exports')) {
-      if (!isPlainObject(pkg.fict.exports)) return { kind: 'invalid' }
+    for (const field of ['exports', 'exportsV2'] as const) {
+      if (!Object.prototype.hasOwnProperty.call(pkg.fict, field)) continue
+      if (!isPlainObject(pkg.fict[field])) return { kind: 'invalid' }
       const exportsConfig: Record<string, string> = {}
-      for (const [key, value] of Object.entries(pkg.fict.exports)) {
+      for (const [key, value] of Object.entries(pkg.fict[field])) {
         hasDeclaration = true
         if (!isCanonicalPublicSubpath(key) || typeof value !== 'string') return { kind: 'invalid' }
         exportsConfig[key] = value
       }
-      if (Object.keys(exportsConfig).length > 0) config.exports = exportsConfig
+      if (Object.keys(exportsConfig).length > 0) config[field] = exportsConfig
     }
     return hasDeclaration ? { kind: 'configured', config } : { kind: 'invalid' }
   } catch {
@@ -455,6 +459,8 @@ export function resolvePackageModuleMetadataState(
 
   const packageDir = path.dirname(packageJsonPath)
   const declaredPath =
+    packageConfig.exportsV2?.[rawPublicSubpath] ??
+    packageConfig.exportsV2?.[publicSubpath] ??
     packageConfig.exports?.[rawPublicSubpath] ??
     packageConfig.exports?.[publicSubpath] ??
     (publicSubpath === '.' ? packageConfig.metadata : undefined)

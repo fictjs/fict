@@ -60,46 +60,25 @@ impl ResolvedMetadataInput {
             });
         }
 
-        match self.status {
-            MetadataResolutionStatus::Resolved => {
-                self.require_resolved_id()?;
-                let metadata = self.metadata.as_ref().ok_or_else(|| {
-                    MetadataValidationError::MissingMetadata {
-                        request: self.request.clone(),
-                        status: self.status,
-                    }
-                })?;
-                metadata.validate()?;
-            }
-            MetadataResolutionStatus::Opaque | MetadataResolutionStatus::Missing => {
-                if self.status == MetadataResolutionStatus::Opaque {
-                    self.require_resolved_id()?;
-                }
-                if self.metadata.is_some() {
-                    return Err(MetadataValidationError::UnexpectedMetadata {
-                        request: self.request.clone(),
-                        status: self.status,
-                    });
-                }
-            }
-            MetadataResolutionStatus::IncompleteCycle => {
-                self.require_resolved_id()?;
-                if let Some(metadata) = &self.metadata {
-                    metadata.validate()?;
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    fn require_resolved_id(&self) -> Result<&str, MetadataValidationError> {
-        self.resolved_id
-            .as_deref()
-            .ok_or_else(|| MetadataValidationError::MissingResolvedId {
+        use MetadataResolutionStatus::{IncompleteCycle, Missing, Opaque, Resolved};
+        if self.status != Missing && self.resolved_id.is_none() {
+            return Err(MetadataValidationError::MissingResolvedId {
                 request: self.request.clone(),
                 status: self.status,
-            })
+            });
+        }
+        match (self.status, &self.metadata) {
+            (Resolved | IncompleteCycle, Some(metadata)) => metadata.validate(),
+            (Resolved, None) => Err(MetadataValidationError::MissingMetadata {
+                request: self.request.clone(),
+                status: self.status,
+            }),
+            (Opaque | Missing, Some(_)) => Err(MetadataValidationError::UnexpectedMetadata {
+                request: self.request.clone(),
+                status: self.status,
+            }),
+            (_, None) => Ok(()),
+        }
     }
 }
 

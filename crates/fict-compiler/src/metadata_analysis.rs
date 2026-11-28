@@ -385,7 +385,8 @@ impl<'snapshot> MetadataBuilder<'snapshot> {
         }
     }
 
-    fn finish(self) -> MetadataGeneration {
+    fn finish(mut self) -> MetadataGeneration {
+        self.metadata.select_output_version();
         MetadataGeneration {
             metadata: self.metadata,
             local_hook_returns: BTreeMap::new(),

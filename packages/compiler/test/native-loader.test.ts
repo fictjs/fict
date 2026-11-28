@@ -46,7 +46,7 @@ function createCompileResult(): CompileResult {
     explain: null,
     artifacts: [],
     stats: null,
-    compilerBuildId: `fict-rust-p1-oxc0.139.0-m1-${'0'.repeat(64)}`,
+    compilerBuildId: `fict-rust-p1-oxc0.139.0-m2-${'0'.repeat(64)}`,
   }
 }
 
@@ -56,7 +56,7 @@ function createScanResult(): ScanResult {
     moduleRequests: [],
     hasModuleSyntax: false,
     diagnostics: [],
-    compilerBuildId: `fict-rust-p1-oxc0.139.0-m1-${'0'.repeat(64)}`,
+    compilerBuildId: `fict-rust-p1-oxc0.139.0-m2-${'0'.repeat(64)}`,
   }
 }
 
@@ -79,10 +79,10 @@ function createBinding(nativeTarget = 'aarch64-apple-darwin'): NativeCompilerBin
       nativeTarget,
       oxcVersion: '0.139.0',
       nodeApiVersion: 10,
-      compilerBuildId: `fict-rust-p1-oxc0.139.0-m1-${'0'.repeat(64)}`,
+      compilerBuildId: `fict-rust-p1-oxc0.139.0-m2-${'0'.repeat(64)}`,
       compilerBuildRevision: null,
       compilerProtocolVersion: 1,
-      metadataSchemaVersion: 1,
+      metadataSchemaVersion: 2,
       compilerCapabilityManifestVersion: COMPILER_CAPABILITY_MANIFEST.schemaVersion,
       compilerCapabilityManifestDigest: COMPILER_CAPABILITY_MANIFEST_DIGEST,
       compilerCapabilityPackageVersion: COMPILER_CAPABILITY_MANIFEST.packageVersion,

@@ -169,7 +169,8 @@ import {
 ```
 
 The graph host accepts only the versioned Rust metadata schema and package
-declarations under `package.json#fict.metadata` or `package.json#fict.exports`.
+declarations under `package.json#fict`. It prefers `exportsV2` for entries with
+resource metadata and reads the original `exports` or `metadata` mappings for other entries.
 Unversioned payloads, unknown schema fields, paths outside the package, and the
 retired root `fictMetadata` declaration fail closed. It does not read or write
 source-adjacent Babel sidecars or `.fict-cache/metadata`.

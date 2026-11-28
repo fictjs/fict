@@ -59,11 +59,37 @@ impl ModuleReactiveMetadata {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            version: MODULE_REACTIVE_METADATA_VERSION,
+            version: 1,
             exports: BTreeMap::new(),
             hooks: BTreeMap::new(),
             namespaces: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn has_resource_kind(&self) -> bool {
+        self.exports
+            .values()
+            .chain(self.hooks.values().flat_map(|hook| {
+                hook.direct_accessor
+                    .iter()
+                    .chain(hook.object_props.values())
+                    .chain(hook.array_props.values())
+            }))
+            .any(|kind| *kind == ReactiveExportKind::Resource)
+    }
+
+    /// Stamp each generated namespace with the earliest wire schema that can represent it.
+    pub fn select_output_version(&mut self) {
+        for child in self.namespaces.values_mut() {
+            child.select_output_version();
+        }
+        self.version = if self.has_resource_kind()
+            || self.namespaces.values().any(|child| child.version > 1)
+        {
+            MODULE_REACTIVE_METADATA_VERSION
+        } else {
+            1
+        };
     }
 
     /// Validate version, depth, and hook array-index invariants.

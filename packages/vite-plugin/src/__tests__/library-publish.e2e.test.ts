@@ -110,6 +110,8 @@ describe('vite-plugin library publishing e2e', () => {
         path.join(libraryRoot, 'src', 'index.ts'),
         `
           import { $state } from 'fict'
+          import { resource } from 'fict/plus'
+          export const records = resource({ fetch: async (_ctx, key) => key })
 
           /** @fictReturn { directAccessor: "signal" } */
           export function useCounter() {
@@ -119,26 +121,45 @@ describe('vite-plugin library publishing e2e', () => {
         `,
       )
 
-      await build({
-        root: libraryRoot,
-        logLevel: 'silent',
-        plugins: [fict({ library: true, useTypeScriptProject: false, cache: false })],
-        build: {
-          emptyOutDir: true,
-          outDir: 'dist',
-          lib: {
-            entry: path.join(libraryRoot, 'src', 'index.ts'),
-            formats: ['es', 'cjs'],
-            fileName: format => (format === 'es' ? 'index.js' : 'index.cjs'),
+      const buildLibrary = () =>
+        build({
+          root: libraryRoot,
+          logLevel: 'silent',
+          plugins: [fict({ library: true, useTypeScriptProject: false, cache: false })],
+          build: {
+            emptyOutDir: true,
+            outDir: 'dist',
+            lib: {
+              entry: path.join(libraryRoot, 'src', 'index.ts'),
+              formats: ['es', 'cjs'],
+              fileName: format => (format === 'es' ? 'index.js' : 'index.cjs'),
+            },
+            rollupOptions: {
+              external: id => id === 'fict' || id.startsWith('fict/'),
+            },
           },
-          rollupOptions: {
-            external: id => id === 'fict' || id.startsWith('fict/'),
-          },
-        },
-      })
+        })
 
+      await buildLibrary()
       const libraryPkg = JSON.parse(await readFile(path.join(libraryRoot, 'package.json'), 'utf8'))
-      expect(libraryPkg.fict).toEqual({ metadata: './dist/index.fict.meta.json' })
+      expect(libraryPkg.fict).toEqual({
+        metadata: './dist/index.fict.meta.json',
+        exportsV2: { '.': './dist/index.fict.meta.v2.json' },
+      })
+      const legacy = JSON.parse(
+        await readFile(path.join(libraryRoot, libraryPkg.fict.metadata), 'utf8'),
+      )
+      const current = JSON.parse(
+        await readFile(path.join(libraryRoot, libraryPkg.fict.exportsV2['.']), 'utf8'),
+      )
+      expect(legacy.version).toBe(1)
+      expect(legacy.exports).not.toHaveProperty('records')
+      expect(legacy.hooks.useCounter).toEqual({ directAccessor: 'signal' })
+      expect(current).toMatchObject({
+        version: 2,
+        exports: { records: 'resource' },
+        hooks: legacy.hooks,
+      })
 
       const packResult = await execFileAsync(
         'npm',
@@ -152,6 +173,7 @@ describe('vite-plugin library publishing e2e', () => {
         expect.arrayContaining([
           'dist/index.cjs',
           'dist/index.fict.meta.json',
+          'dist/index.fict.meta.v2.json',
           'dist/index.js',
           'package.json',
         ]),
@@ -190,12 +212,13 @@ describe('vite-plugin library publishing e2e', () => {
       if (!transform) throw new Error('Expected transform hook')
 
       const appSource = `
-        import { useCounter } from 'fict-hook-lib'
+        import { useCounter, records } from 'fict-hook-lib'
 
-        export function App() {
+        export function App(props) {
+          const row = records.read(props.id)
           const count = useCounter()
           const doubled = count * 2
-          return <div>{doubled}</div>
+          return <div>{doubled}{row.data}</div>
         }
       `
       const context = {
@@ -218,10 +241,23 @@ describe('vite-plugin library publishing e2e', () => {
               path.join(consumerRoot, 'src', 'App.tsx'),
             )
 
+      expect(result?.code).toContain('__fictReadLive')
       expect(result && typeof result === 'object').toBe(true)
       expect(result && typeof result === 'object' && 'code' in result ? result.code : '').toMatch(
         /count\(\) \* 2/,
       )
+
+      // Removing the resource must clear the versioned mapping on the next build.
+      await writeFile(path.join(libraryRoot, 'src', 'index.ts'), 'export const records = 1')
+      await buildLibrary()
+      const rebuilt = JSON.parse(await readFile(path.join(libraryRoot, 'package.json'), 'utf8'))
+      expect(rebuilt.fict).toEqual({ metadata: './dist/index.fict.meta.json' })
+      expect(
+        JSON.parse(await readFile(path.join(libraryRoot, rebuilt.fict.metadata), 'utf8')),
+      ).toEqual({
+        version: 1,
+        exports: {},
+      })
     } finally {
       await rm(root, { recursive: true, force: true })
     }

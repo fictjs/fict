@@ -17,6 +17,11 @@ pub enum MetadataValidationError {
         /// Rejected version.
         version: u32,
     },
+    /// Resource facts or a v2 namespace appeared in a v1 envelope.
+    IncompatibleContent {
+        /// Object path in the metadata tree.
+        path: String,
+    },
     /// Namespace nesting exceeded the compiler resource budget.
     NamespaceDepthExceeded {
         /// Object path at the budget boundary.
@@ -71,8 +76,11 @@ impl fmt::Display for MetadataValidationError {
         match self {
             Self::UnsupportedVersion { path, version } => write!(
                 formatter,
-                "metadata at {path} uses unsupported version {version}; expected {MODULE_REACTIVE_METADATA_VERSION}"
+                "metadata at {path} uses unsupported version {version}; expected 1 through {MODULE_REACTIVE_METADATA_VERSION}"
             ),
+            Self::IncompatibleContent { path } => {
+                write!(formatter, "metadata at {path} requires schema version 2")
+            }
             Self::NamespaceDepthExceeded { path, maximum } => write!(
                 formatter,
                 "metadata namespace depth at {path} exceeds maximum {maximum}"
@@ -120,11 +128,18 @@ pub(crate) fn validate_module_metadata(
     let mut stack = vec![("$".to_owned(), root, 0_usize)];
 
     while let Some((path, metadata, depth)) = stack.pop() {
-        if metadata.version != MODULE_REACTIVE_METADATA_VERSION {
+        if !(1..=MODULE_REACTIVE_METADATA_VERSION).contains(&metadata.version) {
             return Err(MetadataValidationError::UnsupportedVersion {
                 path,
                 version: metadata.version,
             });
+        }
+
+        if metadata.version == 1
+            && (metadata.has_resource_kind()
+                || metadata.namespaces.values().any(|child| child.version > 1))
+        {
+            return Err(MetadataValidationError::IncompatibleContent { path });
         }
 
         for (hook_name, hook) in &metadata.hooks {
@@ -216,20 +231,9 @@ mod tests {
 
         for invalid in [
             json!({ "exports": {} }),
-            json!({
-                "version": null,
-                "exports": {}
-            }),
-            json!({
-                "version": 1,
-                "exports": {},
-                "legacy": true
-            }),
-            json!({
-                "version": 1,
-                "exports": {},
-                "hooks": { "useValue": { "unknown": true } }
-            }),
+            json!({ "version": null, "exports": {} }),
+            json!({ "version": 1, "exports": {}, "legacy": true }),
+            json!({ "version": 1, "exports": {}, "hooks": { "useValue": { "unknown": true } } }),
         ] {
             assert!(serde_json::from_value::<ModuleReactiveMetadata>(invalid).is_err());
         }

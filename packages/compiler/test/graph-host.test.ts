@@ -40,7 +40,7 @@ describe('@fictjs/compiler/graph-host', () => {
     const { parseModuleReactiveMetadata } = await import('../src/graph-host')
 
     expect(parseModuleReactiveMetadata('{"exports":{}}')).toBeNull()
-    expect(parseModuleReactiveMetadata('{"version":2,"exports":{}}')).toBeNull()
+    expect(parseModuleReactiveMetadata('{"version":3,"exports":{}}')).toBeNull()
     expect(parseModuleReactiveMetadata('{"version":1,"exports":{},"legacy":true}')).toBeNull()
   })
 
@@ -387,7 +387,7 @@ describe('@fictjs/compiler/graph-host', () => {
   it.each([
     {},
     { exports: {} },
-    { version: 2, exports: {} },
+    { version: 3, exports: {} },
     { version: 1, exports: {}, unknown: true },
     { version: 1, exports: { count: 'unknown' } },
     { version: 1, exports: {}, hooks: { useCount: { arrayProps: { '01': 'signal' } } } },

@@ -199,7 +199,8 @@ export async function assertHostMetadataContract(compiler, graphHost, recipe) {
     assert.doesNotMatch(changed.code, /model\.count\(\)/)
 
     for (const invalid of [
-      { version: 2, exports: {} },
+      { version: 3, exports: {} },
+      { version: 1, exports: { records: 'resource' } },
       { version: 1, exports: {}, unknown: true },
     ]) {
       writeFileSync(metadataPath, JSON.stringify(invalid))

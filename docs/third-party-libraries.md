@@ -40,9 +40,8 @@ Publish a JSON metadata file containing the same shape used by the compiler:
 }
 ```
 
-`version: 1` is required. Fict 0.31 rejects unversioned payloads, unsupported
-future versions, unknown schema fields, and malformed hook shapes instead of
-guessing compatibility.
+Use `version: 1` for the asset read by Fict 0.31 through 0.36. These versions
+reject unversioned payloads, future schema versions, unknown kinds and malformed hook shapes.
 
 Then point to it from `package.json`:
 
@@ -80,6 +79,14 @@ For packages with subpath exports or separate ESM/CJS entrypoints, use `fict.exp
   }
 }
 ```
+
+A library exporting a resource publishes two assets for that entry. The usual
+`fict.metadata` or `fict.exports` asset uses schema 1 and retains every hook and
+export kind understood by older compilers. `fict.exportsV2` maps the same public
+subpath (including `.` for the root) to the schema 2 asset with resource facts.
+The Vite library plugin writes both assets and their mappings. Custom publishers
+can create the schema 1 asset with `serializeModuleReactiveMetadataV1` from
+`@fictjs/compiler/graph-host`.
 
 The retired root `fictMetadata` shorthand is not read by Fict 0.31. Publish the
 versioned asset under `fict.metadata` or `fict.exports` before upgrading

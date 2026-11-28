@@ -155,10 +155,11 @@ a valid `RequestLimits` object. The example omits absent top-level fields explic
 ## Resolving packages and local modules
 
 Compile local dependencies first and pass their `result.moduleMetadata` to the
-consumer. Publish that generated schema through `package.json#fict.metadata` or
-`fict.exports`. A hook returning `{ count }` can describe `count` as a signal;
-the consumer then emits an accessor read. No module-global metadata cache exists
-in the compiler.
+consumer. When publishing a package, write the schema 1 projection from
+`serializeModuleReactiveMetadataV1` to the asset declared by `fict.metadata` or
+`fict.exports`. For a schema 2 result, also publish the complete metadata and map
+its public subpath under `fict.exportsV2`. A hook returning `{ count }` can describe
+`count` as a signal so consumers emit an accessor read.
 
 Use `resolvePackageModuleMetadataState()` from `@fictjs/compiler/graph-host` for
 package declarations. Its states map to the request protocol as follows:

@@ -3,7 +3,6 @@ import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 
 import {
-  MODULE_REACTIVE_METADATA_VERSION,
   resolveStrictGuarantee,
   type CompileRequest,
   type FictDiagnostic,
@@ -353,7 +352,7 @@ export default function fictWebpackLoader(
   binding.state.incompleteModuleMetadata.delete(moduleIdentifier)
   if (!binding.state.moduleMetadata.has(moduleIdentifier)) {
     binding.state.moduleMetadata.set(moduleIdentifier, {
-      version: MODULE_REACTIVE_METADATA_VERSION,
+      version: 1,
       exports: {},
     })
   }

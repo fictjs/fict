@@ -18,10 +18,10 @@ const native = vi.hoisted(() => {
     nativeTarget: 'aarch64-apple-darwin',
     oxcVersion: '0.139.0',
     nodeApiVersion: 10,
-    compilerBuildId: `fict-rust-p1-oxc0.139.0-m1-${'1'.repeat(64)}`,
+    compilerBuildId: `fict-rust-p1-oxc0.139.0-m2-${'1'.repeat(64)}`,
     compilerBuildRevision: null,
     compilerProtocolVersion: 1,
-    metadataSchemaVersion: 1,
+    metadataSchemaVersion: 2,
     compilerCapabilityManifestVersion: 2,
     compilerCapabilityManifestDigest: `sha256:${'0'.repeat(64)}`,
     compilerCapabilityPackageVersion: 'test-capability-package',
@@ -198,6 +198,7 @@ describe('Vite package metadata mapping', () => {
     const pkg: Record<string, unknown> = {
       fict: {
         metadata: 42,
+        exportsV2: { './invalid-value': false, './preserved': './preserved.v2.json' },
         exports: {
           hooks: './invalid-key.fict.meta.json',
           './invalid-value': 42,
@@ -213,9 +214,11 @@ describe('Vite package metadata mapping', () => {
           ['.', './index.fict.meta.json'],
           ['./hooks', './hooks.fict.meta.json'],
         ]),
+        new Map([['./hooks.fict.meta.json', './hooks.fict.meta.v2.json']]),
       ),
     ).toBe(true)
     expect(pkg.fict).toEqual({
+      exportsV2: { './hooks': './hooks.fict.meta.v2.json', './preserved': './preserved.v2.json' },
       exports: {
         '.': './index.fict.meta.json',
         './hooks': './hooks.fict.meta.json',

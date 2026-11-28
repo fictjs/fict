@@ -25,7 +25,7 @@ it('imports and runs the Rust compiler without evaluating Babel', async () => {
     })
   }
 
-  const compilerBuildId = `fict-rust-p1-oxc0.139.0-m1-${'7'.repeat(64)}`
+  const compilerBuildId = `fict-rust-p1-oxc0.139.0-m2-${'7'.repeat(64)}`
   const scanResult = {
     protocolVersion: 1 as const,
     moduleRequests: [],
@@ -75,7 +75,7 @@ it('imports and runs the Rust compiler without evaluating Babel', async () => {
         compilerBuildId,
         compilerBuildRevision: null,
         compilerProtocolVersion: 1,
-        metadataSchemaVersion: 1,
+        metadataSchemaVersion: 2,
         compilerCapabilityManifestVersion: 2,
         compilerCapabilityManifestDigest: `sha256:${'0'.repeat(64)}`,
         compilerCapabilityPackageVersion: 'test-capability-package',

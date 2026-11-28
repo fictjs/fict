@@ -5,7 +5,11 @@ import { pathToFileURL } from 'node:url'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { parseModuleReactiveMetadata, resolvePackageModuleMetadata } from '../src/graph-host'
+import {
+  parseModuleReactiveMetadata,
+  resolvePackageModuleMetadata,
+  serializeModuleReactiveMetadataV1,
+} from '../src/graph-host'
 
 const tempRoots: string[] = []
 const metadata = (kind: 'signal' | 'memo' | 'store' = 'signal') => ({
@@ -81,6 +85,34 @@ describe('native module metadata safety', () => {
     }
   })
 
+  it('projects only resource facts out of v1 namespaces, hook fields and tuple slots', () => {
+    const facts = {
+      version: 2,
+      exports: { resource: 'signal', api: 'resource', ['__proto__']: 'memo' },
+      hooks: {
+        useTuple: { arrayProps: { 0: 'resource', 1: 'store' } },
+        useObject: { objectProps: { version: 'async', api: 'resource' } },
+        useApi: { directAccessor: 'resource' },
+      },
+    } as const
+    const full = { ...facts, namespaces: { library: facts } }
+    const legacy = {
+      version: 1,
+      exports: { resource: 'signal', ['__proto__']: 'memo' },
+      hooks: {
+        useTuple: { arrayProps: { 1: 'store' } },
+        useObject: { objectProps: { version: 'async' } },
+        useApi: {},
+      },
+    }
+    expect(parseModuleReactiveMetadata(JSON.stringify(full))).toEqual(full)
+    expect(parseModuleReactiveMetadata(serializeModuleReactiveMetadataV1(full))).toEqual({
+      ...legacy,
+      namespaces: { library: legacy },
+    })
+    expect(parseModuleReactiveMetadata(JSON.stringify({ ...facts, version: 1 }))).toBeNull()
+  })
+
   it('fails closed for malformed, non-canonical, unknown, and over-deep schemas', () => {
     const invalid = [
       '{',
@@ -88,7 +120,7 @@ describe('native module metadata safety', () => {
       '[]',
       JSON.stringify({ exports: {} }),
       JSON.stringify({ version: null, exports: {} }),
-      JSON.stringify({ version: 2, exports: {} }),
+      JSON.stringify({ version: 3, exports: {} }),
       JSON.stringify({ version: 1, exports: {}, legacy: true }),
       JSON.stringify({ version: 1, exports: null }),
       JSON.stringify({ version: 1, exports: { value: 'effect' } }),
@@ -192,7 +224,7 @@ describe('native module metadata safety', () => {
 
     for (const payload of [
       { version: 1, exports: null },
-      { version: 2, exports: {} },
+      { version: 3, exports: {} },
       { version: 1, exports: { value: 'effect' } },
       {
         version: 1,

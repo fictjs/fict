@@ -22,6 +22,7 @@ import {
 } from '@fictjs/compiler'
 import {
   resolvePackageModuleMetadataState,
+  serializeModuleReactiveMetadataV1,
   type PackageModuleMetadataResolution,
 } from '@fictjs/compiler/graph-host'
 import {
@@ -337,6 +338,7 @@ interface NormalizedLibraryOptions {
 interface LibraryMetadataAsset {
   chunkFileName: string
   metadataFileName: string
+  metadataV2FileName?: string
 }
 
 interface FictPackageMappingResult {
@@ -3499,7 +3501,7 @@ function buildEntryChunkMetadata(
 
   const allowedExports = chunk.exports ? new Set(chunk.exports) : null
   const metadata: ModuleReactiveMetadata = {
-    version: LIBRARY_METADATA_VERSION,
+    version: stored.version,
     exports: {},
   }
 
@@ -3532,14 +3534,23 @@ function emitLibraryMetadataAssets(
     const fileName = metadataFileNameForChunk(chunk.fileName, options.metadataDir)
     if (emitted.has(fileName)) continue
     emitted.add(fileName)
-    assets.push({
+    const asset: LibraryMetadataAsset = {
       chunkFileName: chunk.fileName,
       metadataFileName: fileName,
-    })
+    }
+    if (metadata.version === 2) {
+      asset.metadataV2FileName = fileName.replace(/\.json$/, '.v2.json')
+      emitFile({
+        type: 'asset',
+        fileName: asset.metadataV2FileName,
+        source: JSON.stringify(metadata),
+      })
+    }
+    assets.push(asset)
     emitFile({
       type: 'asset',
       fileName,
-      source: JSON.stringify(metadata),
+      source: serializeModuleReactiveMetadataV1(metadata),
     })
   }
   return assets
@@ -3928,6 +3939,7 @@ function buildFictPackageMappingResult(
 function applyFictPackageMappings(
   pkg: Record<string, unknown>,
   mappings: Map<string, string>,
+  versionedPaths: Map<string, string>,
 ): boolean {
   if (mappings.size === 0) return false
 
@@ -3938,17 +3950,16 @@ function applyFictPackageMappings(
   if ('metadata' in existingFict && typeof existingFict.metadata !== 'string') {
     delete existingFict.metadata
   }
-  const existingExports =
-    existingFict.exports &&
-    typeof existingFict.exports === 'object' &&
-    !Array.isArray(existingFict.exports)
+  const publicMappings = (value: unknown): Record<string, string> =>
+    value && typeof value === 'object' && !Array.isArray(value)
       ? Object.fromEntries(
-          Object.entries(existingFict.exports as Record<string, unknown>).filter(
-            ([subpath, metadataPath]) =>
-              isCanonicalPackagePublicSubpath(subpath) && typeof metadataPath === 'string',
+          Object.entries(value).filter(
+            (entry): entry is [string, string] =>
+              isCanonicalPackagePublicSubpath(entry[0]) && typeof entry[1] === 'string',
           ),
         )
       : {}
+  const existingExports = publicMappings(existingFict.exports)
   const sortedExports = (exports: Record<string, unknown>): Record<string, unknown> =>
     Object.fromEntries(Object.entries(exports).sort(([a], [b]) => a.localeCompare(b)))
 
@@ -3968,6 +3979,16 @@ function applyFictPackageMappings(
     }
     existingFict.exports = sortedExports(existingExports)
   }
+
+  // Remove a stale versioned entry when a rebuild no longer exports resources.
+  const versioned = new Map(Object.entries(publicMappings(existingFict.exportsV2)))
+  for (const [subpath, legacyPath] of mappings) {
+    const next = versionedPaths.get(legacyPath)
+    if (next) versioned.set(subpath, next)
+    else versioned.delete(subpath)
+  }
+  if (versioned.size) existingFict.exportsV2 = sortedExports(Object.fromEntries(versioned))
+  else delete existingFict.exportsV2
 
   pkg.fict = existingFict
   delete pkg.fictMetadata
@@ -4019,7 +4040,14 @@ async function writeLibraryPackageJson(
     if (options.onError) options.onError(message)
     throw new Error(message)
   }
-  if (!applyFictPackageMappings(pkg, mappings)) return
+  const versionedPaths = new Map<string, string>()
+  const packagePath = (file: string) =>
+    toPackageJsonRelativePath(path.dirname(packageJsonPath), path.resolve(options.outDir, file))
+  for (const asset of assets.values()) {
+    if (asset.metadataV2FileName)
+      versionedPaths.set(packagePath(asset.metadataFileName), packagePath(asset.metadataV2FileName))
+  }
+  if (!applyFictPackageMappings(pkg, mappings, versionedPaths)) return
 
   await fs.writeFile(packageJsonPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8')
 }
