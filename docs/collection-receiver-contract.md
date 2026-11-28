@@ -132,12 +132,12 @@ export function Example(rows: any) {
 
 ## Prop aliases in callbacks
 
-A prop-derived alias remains reactive when captured by a callback. Extracting or
-renaming a prop does not certify that an unknown collection method owns that
-callback. Direct prop reads and their aliases both require `FICT-R005`; `FICT-R002`
-may accompany it. Ordinary value arguments keep their existing snapshot boundary.
+The parameter's declared array property supplies the receiver contract, including
+when the callback captures a second prop through an alias. A Vite TypeScript
+project also resolves imported prop types and the element type of a resource
+result. An untyped or custom method still needs its own lifetime contract.
 
-<!-- receiver-proof: prop-alias-callback FICT-R005 -->
+<!-- receiver-proof: prop-alias-callback guaranteed -->
 
 ```tsx
 export function Example(props: { items: string[]; prefix: string }) {
@@ -155,10 +155,8 @@ export function Example(props: { items: string[]; prefix: string }) {
 }
 ```
 
-When the component accepts a built-in array, bind the collection to a directly
-annotated local before calling `map`. This preserves the prop-derived prefix
-and lets the compiler verify which method receives the callback. The annotation
-also works for a read-only array and does not copy the input.
+An explicitly typed local is also supported. It can declare a read-only array
+without copying the input.
 
 <!-- receiver-proof: prop-array-callback guaranteed -->
 

@@ -170,6 +170,9 @@ pub struct CompilerOptions {
     pub warning_levels: BTreeMap<String, WarningLevel>,
     /// Direct identifier or static-member hosts whose first callback is a reactive scope.
     pub reactive_scopes: Vec<String>,
+    /// UTF-8 receiver spans certified as standard arrays by the host TypeScript project.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub array_receiver_spans: Vec<[u32; 2]>,
     /// TypeScript lowering compatibility controls.
     pub typescript: CompilerTypeScriptOptions,
     /// Optional Preview configuration, kept out of the stable pass graph by feature gating.
@@ -193,6 +196,7 @@ impl Default for CompilerOptions {
             warnings_as_errors: WarningsAsErrors::default(),
             warning_levels: BTreeMap::new(),
             reactive_scopes: Vec::new(),
+            array_receiver_spans: Vec::new(),
             typescript: CompilerTypeScriptOptions::default(),
             preview: None,
         }

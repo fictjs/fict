@@ -31,6 +31,7 @@ import {
 } from '@fictjs/compiler/native'
 import remapping, { type SourceMapInput as RemappingSourceMapInput } from '@jridgewell/remapping'
 import MagicString from 'magic-string'
+import type * as TS from 'typescript'
 import {
   createFilter,
   transformWithEsbuild,
@@ -39,6 +40,7 @@ import {
   type TransformResult,
 } from 'vite'
 
+import { arrayReceiverSpans } from './array-receiver-spans'
 import { createVitePluginCacheFingerprint } from './cache-fingerprint'
 
 const requireFromVitePlugin = createRequire(import.meta.url)
@@ -100,7 +102,9 @@ interface FictPluginCompilerOptions extends Omit<
     importer?: string,
   ) => ModuleReactiveMetadata | null | undefined
   onModuleMetadataDependency?: (filename: string) => void
-  /** TypeScript project state used only by Vite's import-elision integration. @internal */
+  /** Receiver facts for this exact source snapshot. @internal */
+  arrayReceiverSpans?: [number, number][]
+  /** TypeScript project state used by the Vite integration. @internal */
   typescript?: {
     program?: unknown
     checker?: unknown
@@ -350,6 +354,7 @@ interface TypeScriptProject {
   configHash: string
   readonly projectVersion: number
   updateFile: (fileName: string, code: string) => void
+  arrayReceivers: (filename: string, code: string) => [number, number][]
   getProgram: () => TypeScriptProgram | null
   resolveModuleName: (specifier: string, containingFile: string) => string | null
   dispose: () => void
@@ -1052,7 +1057,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         addTypeScriptConfigWatchFiles,
       )
       state.tsProjectInit = (async () => {
-        const ts = await loadTypeScript()
+        const ts = loadTypeScript(rootDir)
         if (!ts) return null
         const resolvedConfigPath = resolveTsconfigPath(ts, rootDir, tsconfigPath)
         for (const candidate of collectTsconfigSearchCandidates(
@@ -1438,6 +1443,8 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         program && typeof program.getTypeChecker === 'function'
           ? program.getTypeChecker()
           : undefined
+      const spans = project.arrayReceivers(normalizedFilename, code)
+      if (spans.length) fictOptions.arrayReceiverSpans = spans
       fictOptions.typescript = {
         program: program ?? undefined,
         checker,
@@ -4652,6 +4659,9 @@ function nativeCompilerOptions(
     warningsAsErrors: options.warningsAsErrors ?? false,
     warningLevels: options.warningLevels ?? {},
     reactiveScopes: options.reactiveScopes ?? [],
+    ...(options.arrayReceiverSpans?.length
+      ? { arrayReceiverSpans: options.arrayReceiverSpans }
+      : {}),
     typescript: {
       allowNamespaces: typescript?.allowNamespaces ?? true,
       onlyRemoveTypeImports: typescript?.onlyRemoveTypeImports ?? tsImportElision !== 'remove',
@@ -5052,9 +5062,8 @@ function buildMetadataPreparationKey(
   const normalizedOptions = normalizeOptionsForCache(options)
   const typescript = normalizedOptions.typescript
   if (typescript && typeof typescript === 'object') {
-    // The compiler does not currently consume the Program. A global project version
-    // would make the same module miss this per-module cache whenever an unrelated file
-    // is discovered, so the source/dependency graph and tsconfig hash are the stable key.
+    // The exact receiver spans are already in the key. Discovering an unrelated
+    // file increments the project version without changing this module's proof.
     delete (typescript as Record<string, unknown>).projectVersion
   }
   return hashString(
@@ -5144,14 +5153,18 @@ function safeDebugString(value: unknown): string {
   }
 }
 
-async function loadTypeScript(): Promise<TypeScriptApi | null> {
-  try {
-    const mod = await import('typescript')
-    const candidate = (mod as { default?: unknown }).default ?? mod
-    return isTypeScriptApi(candidate) ? candidate : null
-  } catch {
-    return null
+function loadTypeScript(rootDir: string): TypeScriptApi | null {
+  // TypeScript locates lib.d.ts relative to its own installed entry point.
+  // A bundled copy would classify ordinary Array methods as unknown.
+  for (const load of [createRequire(path.join(rootDir, 'package.json')), requireFromVitePlugin]) {
+    try {
+      const ts: unknown = load('typescript')
+      if (isTypeScriptApi(ts)) return ts
+    } catch {
+      // A JavaScript-only consumer may omit this optional project service.
+    }
   }
+  return null
 }
 
 function resolveTsconfigPath(
@@ -5321,6 +5334,12 @@ async function createTypeScriptProject(
       return projectVersion
     },
     updateFile,
+    arrayReceivers: (filename, code) => {
+      const program = service.getProgram?.() as TS.Program | undefined
+      return program?.getSourceFile
+        ? arrayReceiverSpans(ts as unknown as typeof TS, program, filename, code)
+        : []
+    },
     getProgram: () => service.getProgram?.() ?? null,
     resolveModuleName: (specifier: string, containingFile: string) => {
       try {

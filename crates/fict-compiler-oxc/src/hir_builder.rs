@@ -111,6 +111,7 @@ mod function_abi;
 mod function_partition;
 mod historical_aliases;
 mod projection_budget;
+mod prop_receivers;
 use projection_budget::{
     MAX_SYNTHESIZED_ALIAS_STATES, alias_projection_diagnostic, resolve_storage_alias_paths,
 };
@@ -143,6 +144,8 @@ pub struct HirBuildOptions {
     pub strict_guarantee: bool,
     /// Effective severity for runtime reactive creation in non-JSX control flow.
     pub reactive_creation_control_flow_severity: DiagnosticSeverity,
+    /// UTF-8 spans of receivers verified against the host TypeScript project.
+    pub array_receiver_spans: Vec<[u32; 2]>,
     /// Bundler-authoritative metadata snapshot used to annotate imported runtime bindings.
     pub resolved_metadata: Vec<ResolvedMetadataInput>,
     /// Hard resource limits for request-local frontend analyses.
@@ -155,6 +158,7 @@ impl Default for HirBuildOptions {
             reactive_scopes: Vec::new(),
             strict_guarantee: true,
             reactive_creation_control_flow_severity: DiagnosticSeverity::Error,
+            array_receiver_spans: Vec::new(),
             resolved_metadata: Vec::new(),
             analysis_budgets: HirAnalysisBudgets::default(),
         }
@@ -1831,6 +1835,7 @@ struct Builder<'source, 'semantic> {
     class_self_reference_spans: BTreeSet<(u32, u32)>,
     reactive_functions: BTreeMap<FunctionId, ReactiveScopeKind>,
     state_receivers: BTreeMap<SymbolId, StateReceiverKind>,
+    array_receiver_spans: BTreeSet<[u32; 2]>,
     alias_receiver_calls: BTreeMap<(u32, u32), StateReceiverKind>,
     transformed_list_calls: BTreeSet<(u32, u32)>,
     control_flow_plans: BTreeMap<FunctionId, structured_control_flow::FunctionControlFlowPlan>,
@@ -2094,6 +2099,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             class_self_reference_spans: BTreeSet::new(),
             reactive_functions: BTreeMap::new(),
             state_receivers: BTreeMap::new(),
+            array_receiver_spans: options.array_receiver_spans.iter().copied().collect(),
             alias_receiver_calls: BTreeMap::new(),
             transformed_list_calls: BTreeSet::new(),
             control_flow_plans: BTreeMap::new(),
@@ -3610,6 +3616,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             known_arrays,
             state_symbols: &reactive.state,
             proven_receivers: &proven_receivers,
+            prop_arrays: prop_receivers::PropArrays::new(self.semantic, &self.array_receiver_spans),
             reactive_symbols: &reactive.escape_reactive,
             hook_return_shapes: &reactive.hook_return_shapes,
             capturing_functions: &capturing_functions,
@@ -42498,6 +42505,7 @@ struct ReactiveEscapeCollector<'facts, 'semantic, 'reactive> {
     known_arrays: &'facts BTreeSet<SymbolId>,
     state_symbols: &'reactive BTreeSet<SymbolId>,
     proven_receivers: &'reactive BTreeMap<SymbolId, StateReceiverKind>,
+    prop_arrays: prop_receivers::PropArrays<'semantic, 'reactive>,
     reactive_symbols: &'reactive BTreeSet<SymbolId>,
     hook_return_shapes: &'reactive BTreeMap<SymbolId, LocalHookReturnShape>,
     capturing_functions: &'facts [(SourceSpan, BTreeSet<SymbolId>)],
@@ -43870,7 +43878,10 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
                 receiver,
             );
         }
-        if receiver_kind == StateReceiverKind::Unknown && self.is_known_array_receiver(receiver) {
+        if receiver_kind == StateReceiverKind::Unknown
+            && (self.is_known_array_receiver(receiver)
+                || self.prop_arrays.certifies(receiver, self.callback_aliases))
+        {
             receiver_kind = StateReceiverKind::Array;
         }
         if !self.builtin_method_is_intact(receiver, receiver_kind, method) {
@@ -44139,7 +44150,10 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         };
         let mut receiver_kind =
             classify_state_receiver_assignment(self.scoping, receiver, self.proven_receivers);
-        if receiver_kind == StateReceiverKind::Unknown && self.is_known_array_receiver(receiver) {
+        if receiver_kind == StateReceiverKind::Unknown
+            && (self.is_known_array_receiver(receiver)
+                || self.prop_arrays.certifies(receiver, self.callback_aliases))
+        {
             receiver_kind = StateReceiverKind::Array;
         }
         if !self.builtin_method_is_intact(receiver, receiver_kind, method) {

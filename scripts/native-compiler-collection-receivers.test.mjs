@@ -7,7 +7,10 @@ import { pathToFileURL } from 'node:url'
 
 const root = path.resolve(import.meta.dirname, '..')
 const require = createRequire(import.meta.url)
-const binding = require(path.join(root, 'target/release/fict_compiler_napi.node'))
+const binding = require(
+  process.env.FICT_COMPILER_NATIVE_PATH ??
+    path.join(root, 'target/release/fict_compiler_napi.node'),
+)
 const { JSDOM } = require('../packages/runtime/node_modules/jsdom')
 let dom
 const files = []
@@ -318,5 +321,23 @@ test('collection proofs retain nested mutation, unknown receiver and escape boun
       `${setup}\n${JSON.stringify(result.diagnostics)}`,
     )
     assert.equal(result.code, '')
+  }
+})
+
+test('destructured props resolve local array aliases without certifying retained callbacks', () => {
+  const prefix = 'type Rows = readonly string[]; type Props = { rows: Rows, prefix: string };'
+  const component =
+    'export function View({rows: items, prefix}: Props) { return <ul>{items.map(item => <li key={item}>{prefix}{item}</li>)}</ul> }'
+  for (const profile of profiles) {
+    assert.deepEqual(compile(prefix + component, profile).diagnostics, [])
+    for (const source of [
+      prefix.replace('readonly string[]', '{map(cb: Function): unknown}') + component,
+      prefix + component.replace('return <ul>', 'items.map = globalThis.other; return <ul>'),
+      prefix + component.replace('item =>', 'async item =>'),
+    ])
+      assert.ok(
+        compile(source, profile).diagnostics.some(d => d.code === 'FICT-R005'),
+        source,
+      )
   }
 })

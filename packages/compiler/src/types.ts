@@ -169,6 +169,8 @@ export interface NativeCompilerOptions {
    * Computed and aliased calls are intentionally not matched.
    */
   reactiveScopes?: string[]
+  /** UTF-8 receiver spans with a standard array contract from the host TypeScript project. */
+  arrayReceiverSpans?: [number, number][]
   typescript?: NativeTypeScriptOptions
   preview?: CompilerPreviewOptions | null
 }

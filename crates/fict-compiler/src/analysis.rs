@@ -302,6 +302,7 @@ fn analyze_normalized_inner(request: NormalizedAnalyzeRequest) -> AnalyzeResult 
                 DiagnosticSeverity::Error,
                 GuaranteeClass::Fallback,
             ),
+            array_receiver_spans: request.compiler_options.array_receiver_spans.clone(),
             resolved_metadata: request.metadata.clone(),
             analysis_budgets: request.limits.hir_analysis_budgets(),
         },

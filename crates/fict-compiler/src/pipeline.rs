@@ -151,6 +151,7 @@ fn compile_normalized_inner(request: NormalizedCompileRequest) -> CompileResult 
                 DiagnosticSeverity::Error,
                 GuaranteeClass::Fallback,
             ),
+            array_receiver_spans: request.options.array_receiver_spans.clone(),
             resolved_metadata: request.metadata.clone(),
             analysis_budgets: request.limits.hir_analysis_budgets(),
         },
