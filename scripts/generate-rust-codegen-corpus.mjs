@@ -248,6 +248,17 @@ const observedRustAcceptanceReviewIds = new Set()
 
 function deviationPolicy(id, babelStatus, currentStatus, currentErrorCodes, requestVariant) {
   if (babelStatus === currentStatus) return null
+  if (babelStatus === 'error' && currentStatus === 'ok') {
+    const review = rustAcceptanceReviewsById.get(id)
+    if (!review) throw new Error(`Unreviewed Rust acceptance: ${id}`)
+    assert.ok(rustAcceptanceReview.policies[review.policy], `${id}: unknown acceptance policy`)
+    for (const field of ['owner', 'reason', 'finalPlan', 'removalCondition']) {
+      assert.equal(typeof review[field], 'string', `${id}: missing ${field}`)
+      assert.notEqual(review[field].trim(), '', `${id}: empty ${field}`)
+    }
+    observedRustAcceptanceReviewIds.add(id)
+    return review.policy
+  }
   if (requestVariant === 'strict-guarantee') {
     if (
       babelStatus === 'ok' &&
@@ -260,17 +271,6 @@ function deviationPolicy(id, babelStatus, currentStatus, currentErrorCodes, requ
     throw new Error(
       `strictGuarantee status mismatch: Babel=${babelStatus}, Rust=${currentStatus}; restore the missing guarantee instead of policying the request`,
     )
-  }
-  if (babelStatus === 'error' && currentStatus === 'ok') {
-    const review = rustAcceptanceReviewsById.get(id)
-    if (!review) throw new Error(`Unreviewed Rust acceptance: ${id}`)
-    assert.ok(rustAcceptanceReview.policies[review.policy], `${id}: unknown acceptance policy`)
-    for (const field of ['owner', 'reason', 'finalPlan', 'removalCondition']) {
-      assert.equal(typeof review[field], 'string', `${id}: missing ${field}`)
-      assert.notEqual(review[field].trim(), '', `${id}: empty ${field}`)
-    }
-    observedRustAcceptanceReviewIds.add(id)
-    return review.policy
   }
   const codes = currentErrorCodes.join(',')
   if (codes === 'FICT-PLACEMENT-STATE-OWNER') return 'narrow-component-role'

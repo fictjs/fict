@@ -326,7 +326,11 @@ fn replays_the_frozen_rust_codegen_corpus() {
         if fixture.origin.request_variant == RequestVariant::StrictGuarantee && status_changed {
             assert_eq!(
                 fixture.deviation_policy.as_deref(),
-                Some("strict-reactivity-fail-closed"),
+                Some(if fixture.expected.status == OutcomeStatus::Ok {
+                    "genuine-capability-expansion"
+                } else {
+                    "strict-reactivity-fail-closed"
+                }),
                 "{} strict status deviation",
                 fixture.id
             );

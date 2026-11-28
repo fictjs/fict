@@ -24,6 +24,9 @@ const rustDeviationPolicies = new Map(
 )
 const sha256Pattern = /^[0-9a-f]{64}$/
 const transitionPolicies = new Map([
+  ['legacy-unrepresented-dbc30f8ee530ce6f2090', 'genuine-capability-expansion'],
+  ['legacy-unrepresented-c36a27df7666939c89e3', 'genuine-capability-expansion'],
+  ['legacy-unrepresented-47a46cf8dadcce6306e5', 'genuine-capability-expansion'],
   ['legacy-unrepresented-2aa7b182a33eb4d0e0d8', 'hook-placement-fail-closed'],
   ['legacy-unrepresented-eca9abd414e1b7eb1a45', 'structured-hook-return'],
   ['legacy-unrepresented-0c0dd70cc25cf882e0de', 'genuine-capability-expansion'],
@@ -202,5 +205,5 @@ test('the unrepresented legacy callsite replay is complete and policy reviewed',
   }
   assert.equal(missingMetadataInputs, 44)
   assert.deepEqual(observedTransitions, transitionPolicies)
-  assert.deepEqual(replay.transitionCounts, { 'ok-to-error': 5, 'error-to-ok': 2 })
+  assert.deepEqual(replay.transitionCounts, { 'ok-to-error': 5, 'error-to-ok': 5 })
 })

@@ -232,9 +232,20 @@ fn bless_replay_corpus(corpus_text: &str, corpus: &ReplayCorpus) {
             &serde_json::to_string(&deterministic_result(&result))
                 .expect("serialize deterministic result"),
         );
-        for (old, new) in [
-            (&fixture.expected.code_sha256, &code_sha256),
+        let id = format!("\"id\": \"{}\"", fixture.id);
+        let start = text.find(&id).expect("serialized fixture id");
+        let start = start
+            + text[start..]
+                .find("\"expected\":")
+                .expect("expected outcome");
+        let end = start
+            + text[start..]
+                .find("\"statusTransition\":")
+                .expect("end of expected outcome");
+        for (field, old, new) in [
+            ("codeSha256", &fixture.expected.code_sha256, &code_sha256),
             (
+                "deterministicResultSha256",
                 &fixture.expected.deterministic_result_sha256,
                 &deterministic_sha256,
             ),
@@ -242,15 +253,12 @@ fn bless_replay_corpus(corpus_text: &str, corpus: &ReplayCorpus) {
             if old == new {
                 continue;
             }
-            // Digests are unique per fixture, so a single textual replacement
-            // keeps the surrounding formatting byte-for-byte intact.
-            assert_eq!(
-                text.matches(old.as_str()).count(),
-                1,
-                "{} digest is not unique",
-                fixture.id
-            );
-            text = text.replace(old.as_str(), new.as_str());
+            // Distinct rejected inputs legitimately have the same empty-code digest.
+            let prefix = format!("\"{field}\": \"");
+            let field_offset = text[start..end].find(&prefix).expect("digest field");
+            let offset = start + field_offset + prefix.len();
+            assert_eq!(&text[offset..offset + old.len()], old);
+            text.replace_range(offset..offset + old.len(), new);
             updated += 1;
         }
     }
@@ -367,7 +375,7 @@ fn replays_every_legacy_unrepresented_compiler_callsite_variant() {
     );
     assert_eq!(
         corpus.transition_counts,
-        BTreeMap::from([("error-to-ok".into(), 2), ("ok-to-error".into(), 5)])
+        BTreeMap::from([("error-to-ok".into(), 5), ("ok-to-error".into(), 5)])
     );
 
     assert_eq!(corpus.callsites.len(), EXPECTED_CALLSITES);
@@ -565,7 +573,7 @@ fn replays_every_legacy_unrepresented_compiler_callsite_variant() {
     assert_eq!(
         transition_policy_counts,
         BTreeMap::from([
-            ("genuine-capability-expansion".into(), 1),
+            ("genuine-capability-expansion".into(), 4),
             ("hook-placement-fail-closed".into(), 1),
             ("intentional-runtime-error".into(), 1),
             ("strict-reactivity-fail-closed".into(), 2),

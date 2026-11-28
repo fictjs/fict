@@ -33,7 +33,7 @@
     }
   },
   "policyCounts": {
-    "genuine-capability-expansion": 5,
+    "genuine-capability-expansion": 9,
     "intentional-runtime-error": 1,
     "validation-regression": 0,
     "fallback-only": 3,
@@ -114,12 +114,44 @@
       "removalCondition": "Remove only if the lowering is retired or Babel accepts the request."
     },
     {
+      "id": "packages/compiler/test/reactivity-torture.test.ts:191:transformWithCompilerDefaults:strictGuarantee=true",
+      "policy": "genuine-capability-expansion",
+      "owner": "compiler-reactivity",
+      "reason": "A read-only computed field in a JSX child is evaluated by its live consumer.",
+      "finalPlan": "Run the audited component and change the field prop in the native acceptance suite.",
+      "removalCondition": "Review again if the supported consumer contract or the frozen Babel baseline changes."
+    },
+    {
+      "id": "packages/compiler/test/semantic-validation.test.ts:1623:transform:strictGuarantee=true",
+      "policy": "genuine-capability-expansion",
+      "owner": "compiler-reactivity",
+      "reason": "The locally defined identity function receives a primitive and returns it synchronously.",
+      "finalPlan": "Execute the original component and independently verify that an opaque consumer is diagnosed.",
+      "removalCondition": "Review again if the supported consumer contract or the frozen Babel baseline changes."
+    },
+    {
+      "id": "packages/compiler/test/semantic-validation.test.ts:1638:transform:strictGuarantee=true",
+      "policy": "genuine-capability-expansion",
+      "owner": "compiler-reactivity",
+      "reason": "The locally defined identity function receives a primitive and returns it synchronously.",
+      "finalPlan": "Execute the original component and independently verify that an opaque consumer is diagnosed.",
+      "removalCondition": "Review again if the supported consumer contract or the frozen Babel baseline changes."
+    },
+    {
       "id": "packages/compiler/test/warnings-as-errors.test.ts:156:transform",
       "policy": "intentional-breaking-policy",
       "owner": "compiler-diagnostics",
       "reason": "Rust intentionally does not reproduce Babel's FICT-R003 warning, so strictReactivity no longer escalates this input.",
       "finalPlan": "Document the removed warning family and retain a runtime oracle for the supported behavior.",
       "removalCondition": "Remove if FICT-R003 is restored or the legacy compatibility baseline is retired."
+    },
+    {
+      "id": "packages/compiler/test/warnings-as-errors.test.ts:224:transform:strictGuarantee=true",
+      "policy": "genuine-capability-expansion",
+      "owner": "compiler-reactivity",
+      "reason": "A read-only computed field in a JSX child is evaluated by its live consumer.",
+      "finalPlan": "Run the audited component and change the field prop in the native acceptance suite.",
+      "removalCondition": "Review again if the supported consumer contract or the frozen Babel baseline changes."
     }
   ]
 }

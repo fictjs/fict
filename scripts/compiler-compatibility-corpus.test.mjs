@@ -1011,17 +1011,17 @@ test('requires an exact review for every Babel-to-Rust diagnostic deviation', ()
   })
   assert.deepEqual(reviewed, observed)
   assert.equal(reviewed.schemaVersion, 1)
-  assert.equal(reviewed.deviationCount, 362)
-  assert.equal(new Set(reviewed.deviations.map(deviation => deviation.id)).size, 362)
+  assert.equal(reviewed.deviationCount, 367)
+  assert.equal(new Set(reviewed.deviations.map(deviation => deviation.id)).size, 367)
   assert.equal(
     reviewed.deviations.filter(deviation => deviation.babelStatus === deviation.rustStatus).length,
-    323,
+    328,
   )
   assert.deepEqual(reviewed.policyCounts, {
-    'rust-structured-rejection-diagnostics': 183,
+    'rust-structured-rejection-diagnostics': 179,
     'diagnostic-severity-reclassification': 22,
-    'rust-warning-addition': 102,
-    'rust-warning-removal': 47,
+    'rust-warning-addition': 101,
+    'rust-warning-removal': 57,
     'rust-warning-set-change': 8,
   })
   assert.ok(
@@ -1207,7 +1207,9 @@ test('retains the exact Babel 0.28 frozen codegen corpus and reviewed deviations
     if (fixture.origin.requestVariant === 'strict-guarantee' && statusChanged) {
       assert.equal(
         fixture.deviationPolicy,
-        'strict-reactivity-fail-closed',
+        fixture.expected.status === 'ok'
+          ? 'genuine-capability-expansion'
+          : 'strict-reactivity-fail-closed',
         `${fixture.id} strict status deviation`,
       )
     }
@@ -1231,7 +1233,7 @@ test('retains the exact Babel 0.28 frozen codegen corpus and reviewed deviations
   )
   assert.deepEqual(policyCounts, corpus.deviationPolicyCounts)
   assert.deepEqual(corpus.deviationPolicyCounts, {
-    'genuine-capability-expansion': 5,
+    'genuine-capability-expansion': 9,
     'intentional-runtime-error': 1,
     'validation-regression': 0,
     'fallback-only': 3,
@@ -1547,10 +1549,10 @@ test('classifies every Babel-rejected Rust acceptance before runtime and release
   const runtime = read('scripts/native-compiler-capability-expansions.test.mjs')
   const review = readJson(rustAcceptanceReviewPath)
   assert.equal(review.schemaVersion, 1)
-  assert.equal(review.reviews.length, 10)
-  assert.equal(new Set(review.reviews.map(entry => entry.id)).size, 10)
+  assert.equal(review.reviews.length, 14)
+  assert.equal(new Set(review.reviews.map(entry => entry.id)).size, 14)
   assert.deepEqual(review.policyCounts, {
-    'genuine-capability-expansion': 5,
+    'genuine-capability-expansion': 9,
     'intentional-runtime-error': 1,
     'validation-regression': 0,
     'fallback-only': 3,
@@ -1568,7 +1570,7 @@ test('classifies every Babel-rejected Rust acceptance before runtime and release
   )
   assert.equal(
     review.reviews.filter(entry => review.policies[entry.policy].capabilityClaim).length,
-    5,
+    9,
   )
   assert.equal(
     review.reviews.filter(entry => review.policies[entry.policy].releaseDisposition === 'block')
@@ -1576,7 +1578,7 @@ test('classifies every Babel-rejected Rust acceptance before runtime and release
     0,
   )
   assert.match(runtime, /acceptancePolicies\.has\(fixture\.deviationPolicy\)/)
-  assert.match(runtime, /assert\.equal\(probes\.length, 10\)/)
+  assert.match(runtime, /assert\.equal\(probes\.length, 14\)/)
   assert.match(runtime, /runtime\.__fictRender/)
   assert.match(runtime, /acceptanceFixtures\.map\(fixture => fixture\.id\)\.sort\(\)/)
   const releaseGate = read('scripts/native-compiler-capability-release-gate.mjs')
@@ -1846,7 +1848,7 @@ test('documents every reviewed Babel status and request-identity deviation', () 
     new RegExp(`${statusDifferenceCount} reviewed success/error status differences`),
   )
   assert.match(migrationGuide, new RegExp(`${rustRejectionCount} inputs accepted by Babel`))
-  assert.match(migrationGuide, /5 are capability claims/)
+  assert.match(migrationGuide, /9 are capability claims/)
   assert.match(migrationGuide, /no release-blocking regression remains/)
   assert.match(migrationGuide, /language: "jsx"/)
 })

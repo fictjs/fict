@@ -164,10 +164,10 @@ does not graduate it or make it a Core default.
 ### Audited Babel 0.28 behavior differences
 
 The Rust compiler is not a byte-for-byte Babel emitter. The reviewed 1,950-case
-compile corpus currently has 47 reviewed success/error status differences:
-37 inputs accepted by Babel are rejected by Rust, and 10 inputs rejected by
-Babel are accepted by Rust. The 10 Rust acceptances are individually reviewed:
-5 are capability claims, and no release-blocking regression remains. A
+compile corpus currently has 51 reviewed success/error status differences:
+37 inputs accepted by Babel are rejected by Rust, and 14 inputs rejected by
+Babel are accepted by Rust. The 14 Rust acceptances are individually reviewed:
+9 are capability claims, and no release-blocking regression remains. A
 successful code emission is never by itself evidence of compatible runtime
 behavior.
 
@@ -177,7 +177,7 @@ behavior.
 | `structured-hook-return`         |     6 | Structured same-module hook results enforce readonly and setter rules. Keep mutation inside the hook, or expose an explicit supported setter instead of writing through a returned readonly accessor.      |
 | `standard-decorator-fail-closed` |     3 | Standard decorators must be lowered by a target-compatible transform before native Fict compilation, or removed; raw decorator syntax is never emitted as successful JavaScript.                           |
 | `strict-reactivity-fail-closed`  |     4 | `strictGuarantee` rejects statement control flow that needs an R006 region fallback. Refactor the branch into guaranteed JSX expressions, or explicitly use non-strict compilation and review the warning. |
-| `genuine-capability-expansion`   |     5 | Executable runtime oracles prove the newly supported enum or control-flow behavior, including live re-execution of hook loop outputs.                                                                      |
+| `genuine-capability-expansion`   |     9 | Executable runtime oracles prove the supported enum and control-flow behavior, local primitive consumers and live computed field reads.                                                                    |
 | `intentional-runtime-error`      |     1 | Rust preserves ordinary JavaScript TDZ failure. This is runtime-semantics evidence, not a compiler capability claim.                                                                                       |
 | `validation-regression`          |     0 | Rust again rejects writes through reactive aliases and compiler-managed derived values; no reviewed validation regression remains.                                                                         |
 | `fallback-only`                  |     3 | Rust emits a structured `FICT-R006` fallback diagnostic. Do not rely on this as guaranteed fine-grained lowering.                                                                                          |
@@ -206,7 +206,7 @@ machine-readable source of truth is
 every Babel-success/Rust-error corpus row to one of these four decisions and
 enforce the 24/6/3/4 counts.
 
-The source of truth for all 10 remaining reviews is
+The source of truth for all 14 Rust acceptance reviews is
 `scripts/fixtures/compiler_rust_acceptance_reviews.json`. Every row records its
 owner, rationale, final plan, removal condition, and release disposition. The
 compiler release verifier rejects any remaining `validation-regression` or
@@ -218,8 +218,8 @@ all 29 affected Babel 0.28 test files unchanged (147 suites, 1,917 tests),
 associates 1,444 executions with 212 callsites, and records explicit reasons for
 the two sites that cannot enter the compiler. Their 1,222 deduplicated native
 requests are replayed in CI with status, diagnostic, output-hash, and
-determinism checks. All seven remaining status transitions are policy reviewed:
-five are fail-closed Rust rejections (including hook placement and nested accessor returns), and two are the reviewed
+determinism checks. All ten remaining status transitions are policy reviewed:
+five are fail-closed Rust rejections (including hook placement and nested accessor returns), and five are the reviewed
 `genuine-capability-expansion` and `intentional-runtime-error` acceptances.
 
 This closes the compiler-invocation regression gap without overstating the

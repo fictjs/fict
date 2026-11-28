@@ -270,7 +270,7 @@
           "assertionLevel": "native-runtime",
           "path": "scripts/native-compiler-capability-expansions.test.mjs",
           "markers": [
-            "assert.equal(probes.length, 10)",
+            "assert.equal(probes.length, 14)",
             "runtime probes cover every explicitly classified Rust acceptance exactly once",
             "executes reviewed Rust acceptance"
           ]

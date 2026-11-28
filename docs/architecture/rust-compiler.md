@@ -266,9 +266,11 @@ The strict variants are not inferred from the normalized audit rows. The
 [request-policy manifest](../../scripts/fixtures/compiler_corpus_request_policy.json)
 parses all 107 original 0.28.0 compiler test files with the pinned Babel parser,
 matches every one of the 1,892 extracted calls, and records 46 explicit strict
-requests plus 12 calls whose compiler-default helper enabled strict mode. Corpus
-generation fails instead of assigning a deviation policy if any of those 58
-requests has different Babel and Rust success/error status.
+requests plus 12 calls whose compiler-default helper enabled strict mode.
+Of those 58 requests, four now compile under Rust with executable evidence
+for primitive function arguments and computed JSX fields. Four others reject
+an R006 fallback under strict mode. Generation checks the recorded review
+for each acceptance and fails on an unrecognized strict mismatch.
 
 The 73 source files containing at least one audit row are not described as 73
 covered files. The source-grounded
@@ -312,10 +314,10 @@ the native request.
 CI compiles every replay fixture twice and checks status, structured diagnostic
 summary, output hash, and a deterministic full-result hash with timing and build
 identity removed. A Node guard independently checks callsite/fixture linkage,
-the two zero-invocation reviews, metadata snapshots, and all policy rows. The
-only status differences are five already-reviewed migration policies: three
-Babel-success/Rust-error fail-closed cases and two Babel-error/Rust-success
-cases. This is complete compiler-invocation regression coverage for the 214
+the two zero-invocation reviews, metadata snapshots, and all policy rows.
+Five requests now fail closed under Rust. Five requests rejected by Babel
+compile under Rust, including four reviewed capabilities and one preserved
+JavaScript runtime error. This is complete compiler-invocation regression coverage for the 214
 sites; it does not compare generated Babel output or prove that every legacy
 assertion has a semantically equivalent native assertion.
 
@@ -433,7 +435,7 @@ layouts.
 The machine-readable [E-07 semantic coverage
 matrix](../../scripts/fixtures/compiler_semantic_coverage_matrix.json) binds the
 remaining reviewed categories to their actual evidence strength. Browser
-DOM/delegation, reviewed CommonJS host semantics, and all 10 remaining classified Rust
+DOM/delegation, reviewed CommonJS host semantics, and all 14 classified Rust
 acceptances use native runtime evidence; module identity uses the request
 contract; rejected component roles and decorators use diagnostic contracts;
 and complex lowerings combine sampled Babel/Rust source-position traces with

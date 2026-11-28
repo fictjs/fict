@@ -60,7 +60,7 @@ const expectedCounts = {
   matchedCallsiteExecutions: 1444,
   replayFixtures: 1222,
   okToErrorTransitions: 5,
-  errorToOkTransitions: 2,
+  errorToOkTransitions: 5,
 }
 const zeroInvocationReviews = new Map([
   [
@@ -81,6 +81,38 @@ const zeroInvocationReviews = new Map([
   ],
 ])
 const transitionReviews = new Map([
+  [
+    'legacy-unrepresented-dbc30f8ee530ce6f2090',
+    {
+      policy: 'genuine-capability-expansion',
+      releaseDisposition: 'allow',
+      evidence: 'The JSX child tracks the state object and its computed key.',
+      reviewReference:
+        'packages/compiler/test/warnings-as-errors.test.ts:224:transform:strictGuarantee=true',
+    },
+  ],
+  [
+    'legacy-unrepresented-c36a27df7666939c89e3',
+    {
+      policy: 'genuine-capability-expansion',
+      releaseDisposition: 'allow',
+      evidence:
+        'A source-visible identity function accepts a primitive without exposing reactive state.',
+      reviewReference:
+        'packages/compiler/test/semantic-validation.test.ts:1638:transform:strictGuarantee=true',
+    },
+  ],
+  [
+    'legacy-unrepresented-47a46cf8dadcce6306e5',
+    {
+      policy: 'genuine-capability-expansion',
+      releaseDisposition: 'allow',
+      evidence:
+        'A source-visible identity function accepts a primitive without exposing reactive state.',
+      reviewReference:
+        'packages/compiler/test/semantic-validation.test.ts:1623:transform:strictGuarantee=true',
+    },
+  ],
   [
     'legacy-unrepresented-2aa7b182a33eb4d0e0d8',
     {

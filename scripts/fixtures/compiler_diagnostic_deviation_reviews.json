@@ -10,13 +10,13 @@
     "rust-warning-set-change": "Rust intentionally replaces part of the Babel non-error diagnostic set instead of only adding or removing diagnostics."
   },
   "policyCounts": {
-    "rust-structured-rejection-diagnostics": 183,
+    "rust-structured-rejection-diagnostics": 179,
     "diagnostic-severity-reclassification": 22,
-    "rust-warning-addition": 102,
-    "rust-warning-removal": 47,
+    "rust-warning-addition": 101,
+    "rust-warning-removal": 57,
     "rust-warning-set-change": 8
   },
-  "deviationCount": 362,
+  "deviationCount": 367,
   "deviations": [
     {
       "id": "packages/compiler/test/alias-reactivity.test.ts:70:transform",
@@ -1974,6 +1974,19 @@
       "policy": "rust-structured-rejection-diagnostics"
     },
     {
+      "id": "packages/compiler/test/default-options.test.ts:272:transformWithCompilerDefaults",
+      "babelStatus": "ok",
+      "rustStatus": "ok",
+      "babelDiagnostics": [
+        {
+          "code": "FICT-S002",
+          "severity": "warning"
+        }
+      ],
+      "rustDiagnostics": [],
+      "policy": "rust-warning-removal"
+    },
+    {
       "id": "packages/compiler/test/diagnostic-suppression.test.ts:139:transform:strictGuarantee=true",
       "babelStatus": "error",
       "rustStatus": "error",
@@ -2042,6 +2055,19 @@
         }
       ],
       "policy": "rust-warning-addition"
+    },
+    {
+      "id": "packages/compiler/test/explain-artifact.test.ts:12:transform",
+      "babelStatus": "ok",
+      "rustStatus": "ok",
+      "babelDiagnostics": [
+        {
+          "code": "FICT-H",
+          "severity": "warning"
+        }
+      ],
+      "rustDiagnostics": [],
+      "policy": "rust-warning-removal"
     },
     {
       "id": "packages/compiler/test/explain-artifact.test.ts:181:transform",
@@ -2321,18 +2347,17 @@
       "policy": "rust-structured-rejection-diagnostics"
     },
     {
-      "id": "packages/compiler/test/reactivity-torture.test.ts:191:transformWithCompilerDefaults:strictGuarantee=true",
-      "babelStatus": "error",
-      "rustStatus": "error",
-      "babelDiagnostics": [],
-      "rustDiagnostics": [
+      "id": "packages/compiler/test/reactivity-torture.test.ts:191:transformWithCompilerDefaults",
+      "babelStatus": "ok",
+      "rustStatus": "ok",
+      "babelDiagnostics": [
         {
           "code": "FICT-H",
-          "severity": "error",
-          "guaranteeClass": "fallback"
+          "severity": "warning"
         }
       ],
-      "policy": "rust-structured-rejection-diagnostics"
+      "rustDiagnostics": [],
+      "policy": "rust-warning-removal"
     },
     {
       "id": "packages/compiler/test/region-output-runtime.test.ts:102:transformCommonJS",
@@ -3060,32 +3085,56 @@
       "policy": "rust-warning-addition"
     },
     {
-      "id": "packages/compiler/test/semantic-validation.test.ts:1623:transform:strictGuarantee=true",
-      "babelStatus": "error",
-      "rustStatus": "error",
-      "babelDiagnostics": [],
-      "rustDiagnostics": [
+      "id": "packages/compiler/test/semantic-validation.test.ts:1588:transform",
+      "babelStatus": "ok",
+      "rustStatus": "ok",
+      "babelDiagnostics": [
         {
           "code": "FICT-S002",
-          "severity": "error",
-          "guaranteeClass": "fallback"
+          "severity": "warning"
         }
       ],
-      "policy": "rust-structured-rejection-diagnostics"
+      "rustDiagnostics": [],
+      "policy": "rust-warning-removal"
     },
     {
-      "id": "packages/compiler/test/semantic-validation.test.ts:1638:transform:strictGuarantee=true",
-      "babelStatus": "error",
-      "rustStatus": "error",
-      "babelDiagnostics": [],
-      "rustDiagnostics": [
+      "id": "packages/compiler/test/semantic-validation.test.ts:1606:transform",
+      "babelStatus": "ok",
+      "rustStatus": "ok",
+      "babelDiagnostics": [
         {
           "code": "FICT-S002",
-          "severity": "error",
-          "guaranteeClass": "fallback"
+          "severity": "warning"
         }
       ],
-      "policy": "rust-structured-rejection-diagnostics"
+      "rustDiagnostics": [],
+      "policy": "rust-warning-removal"
+    },
+    {
+      "id": "packages/compiler/test/semantic-validation.test.ts:1623:transform",
+      "babelStatus": "ok",
+      "rustStatus": "ok",
+      "babelDiagnostics": [
+        {
+          "code": "FICT-S002",
+          "severity": "warning"
+        }
+      ],
+      "rustDiagnostics": [],
+      "policy": "rust-warning-removal"
+    },
+    {
+      "id": "packages/compiler/test/semantic-validation.test.ts:1638:transform",
+      "babelStatus": "ok",
+      "rustStatus": "ok",
+      "babelDiagnostics": [
+        {
+          "code": "FICT-S002",
+          "severity": "warning"
+        }
+      ],
+      "rustDiagnostics": [],
+      "policy": "rust-warning-removal"
     },
     {
       "id": "packages/compiler/test/semantic-validation.test.ts:1933:transform",
@@ -3506,18 +3555,7 @@
           "severity": "warning"
         }
       ],
-      "rustDiagnostics": [
-        {
-          "code": "FICT-R002",
-          "severity": "warning",
-          "guaranteeClass": "fallback"
-        },
-        {
-          "code": "FICT-R005",
-          "severity": "warning",
-          "guaranteeClass": "fallback"
-        }
-      ],
+      "rustDiagnostics": [],
       "policy": "rust-warning-removal"
     },
     {
@@ -3717,13 +3755,21 @@
           "code": "FICT-R006",
           "severity": "warning",
           "guaranteeClass": "fallback"
-        },
-        {
-          "code": "FICT-X003",
-          "severity": "warning",
-          "guaranteeClass": "advisory"
         }
       ],
+      "policy": "rust-warning-removal"
+    },
+    {
+      "id": "packages/compiler/test/spec-advanced.test.ts:337:transform",
+      "babelStatus": "ok",
+      "rustStatus": "ok",
+      "babelDiagnostics": [
+        {
+          "code": "FICT-X003",
+          "severity": "warning"
+        }
+      ],
+      "rustDiagnostics": [],
       "policy": "rust-warning-removal"
     },
     {
@@ -5511,6 +5557,19 @@
       "policy": "rust-structured-rejection-diagnostics"
     },
     {
+      "id": "packages/compiler/test/template-integration.test.ts:6606:compileAndLoad",
+      "babelStatus": "ok",
+      "rustStatus": "ok",
+      "babelDiagnostics": [
+        {
+          "code": "FICT-H",
+          "severity": "warning"
+        }
+      ],
+      "rustDiagnostics": [],
+      "policy": "rust-warning-removal"
+    },
+    {
       "id": "packages/compiler/test/template-integration.test.ts:7114:compileAndLoad",
       "babelStatus": "ok",
       "rustStatus": "ok",
@@ -5594,40 +5653,6 @@
           "code": "FICT-H",
           "severity": "warning",
           "guaranteeClass": "fallback"
-        },
-        {
-          "code": "FICT-H",
-          "severity": "warning",
-          "guaranteeClass": "fallback"
-        },
-        {
-          "code": "FICT-H",
-          "severity": "warning",
-          "guaranteeClass": "fallback"
-        }
-      ],
-      "policy": "rust-warning-addition"
-    },
-    {
-      "id": "packages/compiler/test/template-integration.test.ts:8408:compileAndLoad",
-      "babelStatus": "ok",
-      "rustStatus": "ok",
-      "babelDiagnostics": [],
-      "rustDiagnostics": [
-        {
-          "code": "FICT-H",
-          "severity": "warning",
-          "guaranteeClass": "fallback"
-        },
-        {
-          "code": "FICT-H",
-          "severity": "warning",
-          "guaranteeClass": "fallback"
-        },
-        {
-          "code": "FICT-H",
-          "severity": "warning",
-          "guaranteeClass": "fallback"
         }
       ],
       "policy": "rust-warning-addition"
@@ -5638,16 +5663,6 @@
       "rustStatus": "ok",
       "babelDiagnostics": [],
       "rustDiagnostics": [
-        {
-          "code": "FICT-H",
-          "severity": "warning",
-          "guaranteeClass": "fallback"
-        },
-        {
-          "code": "FICT-H",
-          "severity": "warning",
-          "guaranteeClass": "fallback"
-        },
         {
           "code": "FICT-H",
           "severity": "warning",
@@ -6131,18 +6146,17 @@
       "policy": "rust-structured-rejection-diagnostics"
     },
     {
-      "id": "packages/compiler/test/warnings-as-errors.test.ts:224:transform:strictGuarantee=true",
-      "babelStatus": "error",
-      "rustStatus": "error",
-      "babelDiagnostics": [],
-      "rustDiagnostics": [
+      "id": "packages/compiler/test/warnings-as-errors.test.ts:224:transform",
+      "babelStatus": "ok",
+      "rustStatus": "ok",
+      "babelDiagnostics": [
         {
           "code": "FICT-H",
-          "severity": "error",
-          "guaranteeClass": "fallback"
+          "severity": "warning"
         }
       ],
-      "policy": "rust-structured-rejection-diagnostics"
+      "rustDiagnostics": [],
+      "policy": "rust-warning-removal"
     },
     {
       "id": "packages/compiler/test/warnings-as-errors.test.ts:230:transform:strictGuarantee=true",

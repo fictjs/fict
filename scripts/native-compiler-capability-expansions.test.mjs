@@ -62,6 +62,42 @@ after(() => {
 })
 
 const probes = [
+  ...[1623, 1638].map(line => ({
+    id: `packages/compiler/test/semantic-validation.test.ts:${line}:transform:strictGuarantee=true`,
+    suffix: 'export function probe() { return <App /> }',
+    renderToDom: true,
+    expected: ['div', ''],
+  })),
+  ...[
+    [
+      'packages/compiler/test/reactivity-torture.test.ts:191:transformWithCompilerDefaults',
+      'field',
+      'name',
+      'city',
+      'Ada',
+      'London',
+    ],
+    [
+      'packages/compiler/test/warnings-as-errors.test.ts:224:transform',
+      'key',
+      'count',
+      'missing',
+      '0',
+      '',
+    ],
+  ].map(([id, prop, start, end, first, next]) => ({
+    id: id + ':strictGuarantee=true',
+    suffix: `import {createSignal} from 'fict/advanced'
+      const picked=createSignal('${start}')
+      export function update(v){picked(v)}
+      export function probe(){return <App ${prop}={picked()}/>}`,
+    renderToDom: true,
+    updates: [end],
+    expected: [
+      ['div', first],
+      ['div', next],
+    ],
+  })),
   {
     id: 'packages/compiler/test/base-transform.test.ts:586:transformRawTypeScript',
     suffix: 'export function probe() { return [Color.Red, Color[1]] }',
@@ -167,7 +203,7 @@ const fixturesById = new Map(acceptanceFixtures.map(fixture => [fixture.id, fixt
 const reviewsById = new Map(acceptanceReview.reviews.map(review => [review.id, review]))
 
 test('runtime probes cover every explicitly classified Rust acceptance exactly once', () => {
-  assert.equal(probes.length, 10)
+  assert.equal(probes.length, 14)
   assert.deepEqual(
     probes.map(probe => probe.id).sort(),
     acceptanceFixtures.map(fixture => fixture.id).sort(),
@@ -180,7 +216,7 @@ test('runtime probes cover every explicitly classified Rust acceptance exactly o
     acceptanceReview.reviews.filter(
       review => acceptanceReview.policies[review.policy].capabilityClaim,
     ).length,
-    5,
+    9,
   )
 })
 
@@ -206,6 +242,8 @@ function compileProbe(probe) {
 function loadProbe(code) {
   const module = { exports: {} }
   const requireRuntime = request => {
+    if (request === 'fict/advanced')
+      return require(path.join(root, 'packages/runtime/dist/advanced.cjs'))
     if (request === 'fict/internal' || request === '@fictjs/runtime/internal') return runtime
     throw new Error(`Unexpected capability-expansion import ${JSON.stringify(request)}`)
   }
