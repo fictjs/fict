@@ -11,6 +11,7 @@ export default defineConfig({
 
     nav: [
       { text: 'Guide', link: '/guide/' },
+      { text: 'Versions', link: '/guide/versions' },
       { text: 'API', link: '/api/' },
       { text: 'Examples', link: '/examples/' },
       {
@@ -28,6 +29,7 @@ export default defineConfig({
           text: 'Introduction',
           items: [
             { text: 'What is Fict?', link: '/guide/' },
+            { text: 'Versions and support', link: '/guide/versions' },
             { text: 'Getting Started', link: '/guide/getting-started' },
             { text: 'Fiction UI Philosophy', link: '/guide/fiction-ui' },
           ],

@@ -619,6 +619,8 @@ Core is preparing its first 1.0 release candidate. The [API freeze](./docs/api-f
 
 ## Documentation
 
+Match the guide to the packages in your lockfile. See [documentation versions](./packages/docs-site/docs/guide/versions.md) for the published 0.36 snapshot and the current release candidate.
+
 | Doc                                                                      | Description                                                    |
 | :----------------------------------------------------------------------- | :------------------------------------------------------------- |
 | [Architecture](./docs/architecture.md)                                   | How the compiler and runtime work                              |

@@ -11,6 +11,8 @@ tags: [guide, vite, setup]
 
 This guide adds Fict to a minimal Vite TypeScript project. Fict macros require a compiler integration, so installing `fict` without the Vite plugin is not sufficient.
 
+The [versions guide](./versions) identifies the source and package versions for these examples.
+
 ## Install
 
 ```bash
