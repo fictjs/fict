@@ -710,7 +710,17 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
         if creator.is_none() && async_locals.contains(&local.id) {
             continue;
         }
-        if let Some(kind) = creator.or_else(|| classify_local(analysis, local.id)) {
+        if let Some(kind) = creator.or_else(|| {
+            local
+                .binding
+                .and_then(|binding| {
+                    core.hir.bindings[binding.as_usize()]
+                        .import
+                        .as_ref()?
+                        .reactive
+                })
+                .map(imported_reactive_export_kind)
+        }) {
             local_kinds.insert(local.id, kind);
         }
     }
@@ -723,11 +733,16 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
             {
                 continue;
             }
-            if previous
-                .get(&edge.source.local)
-                .is_some_and(|kind| *kind != ReactiveExportKind::Async)
+            // A local alias of a manual factory retains its actual accessor. A read
+            // of an imported reactive binding is emitted as an ordinary snapshot.
+            let imported = root.locals[edge.source.local.as_usize()]
+                .binding
+                .is_some_and(|binding| core.hir.bindings[binding.as_usize()].import.is_some());
+            if !imported
+                && let Some(&kind) = previous.get(&edge.source.local)
+                && kind != ReactiveExportKind::Async
             {
-                local_kinds.insert(edge.alias.local, ReactiveExportKind::Memo);
+                local_kinds.insert(edge.alias.local, kind);
             }
         }
         if local_kinds == previous {
@@ -884,33 +899,6 @@ fn build_local_namespace(
 
 fn metadata_has_content(metadata: &ModuleReactiveMetadata) -> bool {
     !metadata.exports.is_empty() || !metadata.hooks.is_empty() || !metadata.namespaces.is_empty()
-}
-
-fn classify_local(
-    analysis: &FunctionPassAnalysis,
-    local: fict_hir::LocalId,
-) -> Option<ReactiveExportKind> {
-    let kinds: BTreeSet<_> = analysis
-        .scopes
-        .bindings
-        .iter()
-        .filter(|fact| fact.name.local == local)
-        .map(|fact| fact.kind)
-        .collect();
-    if kinds.contains(&ReactiveBindingKind::State) {
-        Some(ReactiveExportKind::Signal)
-    } else if kinds.contains(&ReactiveBindingKind::Store) {
-        Some(ReactiveExportKind::Store)
-    } else if kinds.iter().any(|kind| {
-        matches!(
-            kind,
-            ReactiveBindingKind::Memo | ReactiveBindingKind::Alias | ReactiveBindingKind::Derived
-        )
-    }) {
-        Some(ReactiveExportKind::Memo)
-    } else {
-        None
-    }
 }
 
 fn classify_default_expression(

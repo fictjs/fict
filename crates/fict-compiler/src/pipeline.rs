@@ -1641,7 +1641,7 @@ mod tests {
             result.module_metadata.exports,
             BTreeMap::from([
                 ("__proto__".into(), ReactiveExportKind::Signal),
-                ("alias".into(), ReactiveExportKind::Memo),
+                ("alias".into(), ReactiveExportKind::Signal),
                 ("default".into(), ReactiveExportKind::Signal),
                 ("doubled".into(), ReactiveExportKind::Memo),
                 ("runtimeDoubled".into(), ReactiveExportKind::Memo),

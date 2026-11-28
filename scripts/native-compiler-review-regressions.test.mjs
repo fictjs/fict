@@ -456,3 +456,29 @@ test('C06 component arguments share reactive props across lexical arrows', async
       ['0:0', '1:1'],
     )
 })
+
+function upstream(request, metadata, resolvedId = request) {
+  return { request, resolvedId, fingerprint: resolvedId, status: 'resolved', metadata }
+}
+test('C32 module metadata describes actual snapshots and preserves manual accessor aliases', () => {
+  const a = transform(
+    'import {createSignal} from "fict/advanced";export const n=createSignal(2),alias=n',
+  )
+  const b = transform(
+    'import {n} from "a";export const v=n, next=n+1;export {n}',
+    {},
+    { metadata: [upstream('a', a.moduleMetadata)] },
+  )
+  assert.equal(a.moduleMetadata.exports.alias, 'signal')
+  assert.deepEqual(b.moduleMetadata.exports, { n: 'signal' })
+  const aModule = loadCommonJs(a, {
+    'fict/advanced': require('../packages/runtime/dist/advanced.cjs'),
+  })
+  const bModule = loadCommonJs(b, { a: aModule })
+  const consumer = transform(
+    'import {v,next} from "b";export const sum=v+next',
+    {},
+    { metadata: [upstream('b', b.moduleMetadata)] },
+  )
+  assert.equal(loadCommonJs(consumer, { b: bModule }).sum, 5)
+})
