@@ -441,3 +441,18 @@ test('C26 migration-mode children follow explicit and spread source order', asyn
       ['BCY'],
     )
 })
+
+test('C06 component arguments share reactive props across lexical arrows', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations: 'function Child(p){return <i>{arguments[0].value}:{p.value}</i>}',
+          body: 'let n=$state(0);return <div><button onClick={()=>n++}/><Child value={n}/></div>',
+          steps: [record, click, record],
+        },
+        fine,
+      ),
+      ['0:0', '1:1'],
+    )
+})

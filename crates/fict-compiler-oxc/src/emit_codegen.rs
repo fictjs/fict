@@ -191,8 +191,17 @@ pub fn emit_program_with_trace(
         Ok(declarations) => declarations,
         Err(findings) => return failed_output(findings),
     };
-    let mut jsx_getter_reads =
-        identities.binding_reference_spans(&program, &emit.jsx_getter_bindings);
+    let component_functions = emit
+        .functions
+        .iter()
+        .filter(|f| f.kind == FunctionKind::Component)
+        .filter_map(|f| f.origin.primary_span.map(|s| (s.start(), s.end())))
+        .collect();
+    let mut jsx_getter_reads = identities.binding_reference_spans(
+        &program,
+        &emit.jsx_getter_bindings,
+        &component_functions,
+    );
     jsx_getter_reads.extend(
         emit.jsx_getter_calls
             .iter()

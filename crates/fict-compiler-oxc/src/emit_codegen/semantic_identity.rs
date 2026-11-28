@@ -105,18 +105,36 @@ impl SemanticIdentities {
         &self,
         program: &Program<'_>,
         bindings: &[BindingId],
+        components: &BTreeSet<(u32, u32)>,
     ) -> BTreeSet<(u32, u32)> {
         struct Reads<'s> {
             identities: &'s SemanticIdentities,
             bindings: &'s [BindingId],
+            components: &'s BTreeSet<(u32, u32)>,
+            component_arguments: bool,
             spans: BTreeSet<(u32, u32)>,
         }
         impl<'a> Visit<'a> for Reads<'_> {
+            fn visit_function(
+                &mut self,
+                function: &oxc::ast::ast::Function<'a>,
+                flags: oxc::syntax::scope::ScopeFlags,
+            ) {
+                let previous = self.component_arguments;
+                self.component_arguments = self
+                    .components
+                    .contains(&(function.span.start, function.span.end));
+                oxc::ast_visit::walk::walk_function(self, function, flags);
+                self.component_arguments = previous;
+            }
             fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
                 if self
                     .identities
                     .binding_for_reference(identifier)
-                    .is_some_and(|binding| self.bindings.binary_search(&binding).is_ok())
+                    .map_or_else(
+                        || self.component_arguments && identifier.name == "arguments",
+                        |binding| self.bindings.binary_search(&binding).is_ok(),
+                    )
                 {
                     self.spans
                         .insert((identifier.span.start, identifier.span.end));
@@ -126,6 +144,8 @@ impl SemanticIdentities {
         let mut reads = Reads {
             identities: self,
             bindings,
+            components,
+            component_arguments: false,
             spans: BTreeSet::new(),
         };
         reads.visit_program(program);
