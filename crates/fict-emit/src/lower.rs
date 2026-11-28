@@ -3466,6 +3466,15 @@ fn serialize_node(
                                 } else {
                                     html.push(' ');
                                     html.push_str(&name);
+                                    let lower = name.to_ascii_lowercase();
+                                    if matches!(
+                                        lower.as_str(),
+                                        "draggable" | "contenteditable" | "spellcheck"
+                                    ) || lower.starts_with("aria-")
+                                        || lower.starts_with("data-")
+                                    {
+                                        html.push_str("=\"true\"");
+                                    }
                                 }
                             }
                             JsxAttributeValue::Text(value) => {

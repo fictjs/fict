@@ -128,3 +128,18 @@ test('C35 wrapped effects run with the same write policy as direct effects', asy
     )
   }
 })
+
+test('C04 boolean shorthand matches explicit booleans on string-valued attributes', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          body: 'return <div><i aria-hidden data-selected draggable/><b aria-hidden={true}/><input disabled/></div>',
+          observe:
+            '[root.querySelector("i").getAttribute("aria-hidden"),root.querySelector("i").dataset.selected,root.querySelector("i").draggable,root.querySelector("b").getAttribute("aria-hidden"),root.querySelector("input").disabled]',
+        },
+        fine,
+      ),
+      [['true', 'true', true, 'true', true]],
+    )
+})
