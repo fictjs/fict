@@ -312,6 +312,8 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       - name: Qualify strict application corpus and captured browser assets
         run: pnpm test:strict-applications
+      - name: Qualify the external admin with installed tarballs
+        run: pnpm test:external-admin
       - name: Upload strict application evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -319,6 +321,7 @@ jobs:
           name: strict-application-evidence
           path: |
             test-results/strict-application-corpus.json
+            test-results/external-admin.json
             test-results/strict-application-corpus/
           retention-days: 14
 
