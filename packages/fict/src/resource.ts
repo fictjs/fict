@@ -393,8 +393,7 @@ export function resource<T, Args = void>(
 
   const hasCustomKey = typeof optionsOrFetcher === 'object' && optionsOrFetcher.key !== undefined
 
-  const computeKey = (argsAccessor: (() => Args) | Args): unknown => {
-    const argsValue = readArgs(argsAccessor)
+  const computeKey = (argsValue: Args): unknown => {
     if (hasCustomKey) {
       const key = (optionsOrFetcher as ResourceOptions<T, Args>).key
       return structuralArgsKey(
@@ -670,12 +669,12 @@ export function resource<T, Args = void>(
       const entryRef = createSignal<ResourceEntry<T, Args> | null>(null)
 
       createEffect(() => {
-        const key = computeKey(argsAccessor)
+        const args = readArgs(argsAccessor)
+        const key = computeKey(args)
         const entry = ensureEntry(cache, key)
         const release = entry.retain?.()
         if (release) onCleanup(release)
         entryRef(entry)
-        const args = readArgs(argsAccessor)
         const currentVersion = entry.version()
         // Legacy setup retries keep their resolved request values until the
         // whole boundary commits, including waterfalls of pending reads.

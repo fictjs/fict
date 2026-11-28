@@ -21,6 +21,35 @@ describe('resource', () => {
     vi.useFakeTimers()
   })
 
+  it('uses the same argument snapshot for the cache key and the request', async () => {
+    const revision = createSignal(1)
+    const keys: object[] = []
+    const requests: object[] = []
+    const args = vi.fn(() => ({ revision: revision() }))
+    const query = resource({
+      key: (value: { revision: number }) => {
+        keys.push(value)
+        return value.revision
+      },
+      fetch: async (_, value) => {
+        requests.push(value)
+        return value.revision
+      },
+    })
+    const root = createRoot(() => query.read(reactive(args)))
+    try {
+      await vi.runAllTimersAsync()
+      revision(2)
+      await vi.runAllTimersAsync()
+      expect(args).toHaveBeenCalledTimes(2)
+      expect(keys).toEqual([{ revision: 1 }, { revision: 2 }])
+      expect(requests[0]).toBe(keys[0])
+      expect(requests[1]).toBe(keys[1])
+    } finally {
+      root.dispose()
+    }
+  })
+
   it('resets and refetches when reset token changes', async () => {
     const fetcher = vi.fn().mockResolvedValueOnce('a').mockResolvedValueOnce('b')
     const resetKey = createSignal(0)
