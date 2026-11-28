@@ -1922,6 +1922,7 @@ const fn imported_reactive_kind(kind: &ReactiveExportKind) -> ImportedReactiveKi
         ReactiveExportKind::Memo => ImportedReactiveKind::Memo,
         ReactiveExportKind::Async => ImportedReactiveKind::Async,
         ReactiveExportKind::AsyncAccessor => ImportedReactiveKind::AsyncAccessor,
+        ReactiveExportKind::Resource => ImportedReactiveKind::Resource,
         ReactiveExportKind::Store => ImportedReactiveKind::Store,
     }
 }
@@ -2601,10 +2602,12 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                     | ImportedReactiveKind::AsyncAccessor => {
                         unsafe_member_operations.push((mutation.target_span, name, "mutating"));
                     }
-                    ImportedReactiveKind::Store if exact_target => {
+                    ImportedReactiveKind::Store | ImportedReactiveKind::Resource
+                        if exact_target =>
+                    {
                         readonly_targets.push((name, resolved.kind, mutation.target_span));
                     }
-                    ImportedReactiveKind::Store => {}
+                    ImportedReactiveKind::Store | ImportedReactiveKind::Resource => {}
                 }
                 continue;
             }
@@ -2669,10 +2672,12 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                     | ImportedReactiveKind::AsyncAccessor => {
                         unsafe_member_operations.push((target.span, name, "mutating"));
                     }
-                    ImportedReactiveKind::Store if exact_target => {
+                    ImportedReactiveKind::Store | ImportedReactiveKind::Resource
+                        if exact_target =>
+                    {
                         readonly_targets.push((name, resolved.kind, target.span));
                     }
-                    ImportedReactiveKind::Store => {}
+                    ImportedReactiveKind::Store | ImportedReactiveKind::Resource => {}
                 }
             }
         }
@@ -2709,6 +2714,10 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 ImportedReactiveKind::Memo => (
                     "memo",
                     "derive a new local value instead of assigning to the imported memo accessor",
+                ),
+                ImportedReactiveKind::Resource => (
+                    "resource handle",
+                    "update the request arguments or call its invalidate method",
                 ),
                 ImportedReactiveKind::Store => (
                     "store",
@@ -9561,7 +9570,13 @@ impl<'a> Visit<'a> for CallCollector<'_, '_> {
             .or_else(|| {
                 (factory_host == Some(runtime_callbacks::RuntimeCallbackHost::ResourceRead))
                     .then_some(RuntimeReactiveClassification {
-                        reactive_kind: Some(ReactiveCallKind::Resource),
+                        reactive_kind: Some(
+                            if self.factory_callbacks.needs_live_resource_read(call) {
+                                ReactiveCallKind::ResourceRead
+                            } else {
+                                ReactiveCallKind::Resource
+                            },
+                        ),
                         creation_kind: None,
                     })
             });
@@ -42853,7 +42868,8 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
                     | runtime_callbacks::RuntimeCallbackHost::AsyncComputation
             )
         });
-        let state_arguments_allowed = stateful_hook
+        let state_arguments_allowed = fact.reactive_kind == Some(ReactiveCallKind::ResourceRead)
+            || stateful_hook
             || store
             || local_hook
             || state_argument_import

@@ -21,13 +21,24 @@ impl FactoryCallbacks {
         imports: &RuntimeImports,
         exports: &[ModuleExport],
     ) -> Self {
+        let (exposed, external) = factory_exposure::collect(program, scoping, aliases, exports);
         let mut declarations = FactoryDeclarations {
             scoping,
             aliases,
             imports,
-            exposed: factory_exposure::collect(program, scoping, aliases, exports),
+            exposed,
+            external,
             facts: Self::default(),
         };
+        for root in imports.resource_handles() {
+            let path = root.with_property("read".to_owned());
+            if aliases.path_is_intact(&path) {
+                declarations
+                    .facts
+                    .hosts
+                    .insert(path, RuntimeCallbackHost::ResourceRead);
+            }
+        }
         declarations.visit_program(program);
         let mut writes = SignalWrites {
             scoping,
@@ -117,6 +128,7 @@ struct FactoryDeclarations<'a> {
     aliases: &'a StaticHookAliases,
     imports: &'a RuntimeImports,
     exposed: BTreeSet<StaticAliasPath>,
+    external: BTreeSet<StaticAliasPath>,
     facts: FactoryCallbacks,
 }
 
@@ -211,6 +223,17 @@ impl<'a> Visit<'a> for FactoryDeclarations<'_> {
                         Some("read"),
                         RuntimeCallbackHost::ResourceRead,
                     );
+                    if let Some(root) = self.path(&declarator.id, None) {
+                        let read = root.clone().with_property("read".to_owned());
+                        if self.aliases.path_is_intact(&read) && !self.external.contains(&root) {
+                            self.facts
+                                .runtime_paths
+                                .insert(root.clone(), RuntimeBindingKind::ResourceHandle);
+                            self.facts
+                                .hosts
+                                .insert(read, RuntimeCallbackHost::ResourceRead);
+                        }
+                    }
                 } else if name == "createSelector"
                     && matches!(
                         source,
@@ -338,6 +361,45 @@ impl<'a> Visit<'a> for ResourceGetters<'_> {
     }
 }
 
+// Inferring a live input can repeat a read, so leave effectful calls, computed
+// keys, spreads, writes and user getters on object literals at their authored site.
+pub(super) fn data_input(value: &Expression<'_>) -> bool {
+    match value.get_inner_expression() {
+        Expression::Identifier(_) | Expression::StringLiteral(_) | Expression::NullLiteral(_)
+        | Expression::BooleanLiteral(_) | Expression::NumericLiteral(_) | Expression::BigIntLiteral(_) => true,
+        Expression::StaticMemberExpression(member) => data_input(&member.object),
+        Expression::ObjectExpression(object) => object.properties.iter().all(|entry| {
+            matches!(entry, OxcObjectPropertyKind::ObjectProperty(property) if !property.computed
+                && !property.method && property.kind == PropertyKind::Init && data_input(&property.value))
+        }),
+        _ => false,
+    }
+}
+
+impl FactoryCallbacks {
+    pub(super) fn needs_live_resource_read(&self, call: &CallExpression<'_>) -> bool {
+        if call.optional
+            || call.arguments.len() != 1
+            || !matches!(call.callee.get_inner_expression(),
+            Expression::StaticMemberExpression(member) if !member.optional && member.property.name == "read")
+        {
+            return false;
+        }
+        let Some(value) = call.arguments[0]
+            .as_expression()
+            .map(Expression::get_inner_expression)
+        else {
+            return false;
+        };
+        match value {
+            Expression::ObjectExpression(_)
+            | Expression::Identifier(_)
+            | Expression::StaticMemberExpression(_) => data_input(value),
+            _ => false,
+        }
+    }
+}
+
 impl ReactiveEscapeCollector<'_, '_, '_> {
     pub(super) fn resource_getter_is_owned(&self, arguments: &[EscapeArgument<'_, '_>]) -> bool {
         let [argument] = arguments else {
@@ -345,6 +407,9 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         };
         if argument.spread {
             return false;
+        }
+        if data_input(argument.expression) && self.callback_captures(*argument).is_empty() {
+            return true;
         }
         let Expression::CallExpression(getter) = argument.expression.get_inner_expression() else {
             return false;

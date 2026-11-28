@@ -9,7 +9,7 @@
  */
 
 import { createEffect, onCleanup, untrack } from '@fictjs/runtime'
-import { createSignal, isReactive } from '@fictjs/runtime/advanced'
+import { createSignal, isReactive, reactive } from '@fictjs/runtime/advanced'
 import {
   __fictGetCurrentSSRSession,
   __fictIsSSRSessionActive,
@@ -660,7 +660,7 @@ export function resource<T, Args = void>(
     }
   }
 
-  return {
+  const api: Resource<T, Args> = {
     read(argsAccessor: (() => Args) | Args): ResourceResult<T> {
       // Capture the active request cache once. Reactive re-runs may happen
       // after the synchronous SSR session stack has unwound, but they still
@@ -782,4 +782,18 @@ export function resource<T, Args = void>(
     prefetch,
     mutate,
   }
+  // A compiler-generated getter belongs to the original read implementation.
+  // A replacement method still receives the authored value and receiver.
+  const originalRead = api.read
+  Object.defineProperty(api, '__fictReadLive', {
+    value(evaluate: () => Args) {
+      const method = api.read
+      if (method !== originalRead) return method.call(api, evaluate())
+      return originalRead.call(
+        api,
+        reactive(() => readArgs(evaluate())),
+      )
+    },
+  })
+  return api
 }

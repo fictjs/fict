@@ -102,6 +102,8 @@ pub enum ImportKind {
 /// Reactive value semantics recovered from authoritative module metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ImportedReactiveKind {
+    /// An official resource handle with a runtime-dispatched read method.
+    Resource,
     /// Imported signal accessor.
     Signal,
     /// Imported memo accessor.
@@ -259,6 +261,8 @@ pub enum RuntimeBindingKind {
     Stable,
     /// A manual accessor; authored calls and function identity are preserved.
     Accessor,
+    /// An official resource factory result, preserved as an ordinary object.
+    ResourceHandle,
     /// An intact selector using the runtime identity comparator.
     Selector,
     /// A stable container whose members can carry reactive reads.
@@ -940,6 +944,8 @@ pub enum ReactiveCallKind {
     Store,
     /// Resource container returned by `resource` or a proven factory's `read` method.
     Resource,
+    /// A certified method call with a live request argument.
+    ResourceRead,
     /// Keyed boolean accessor factory returned by `createSelector`.
     Selector,
 }

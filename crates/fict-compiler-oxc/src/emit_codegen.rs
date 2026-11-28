@@ -69,6 +69,7 @@ mod pure_optimizer;
 mod reactive_graph;
 mod reactive_graph_output;
 mod reactive_mutations;
+mod resource_read;
 mod semantic_identity;
 
 use named_evaluation::preserve_assignment_name;
@@ -219,7 +220,24 @@ pub fn emit_program_with_trace(
             _ => None,
         })
         .collect();
+    let resource_reads = emit
+        .functions
+        .iter()
+        .flat_map(|function| &function.operations)
+        .filter_map(|operation| match operation {
+            EmitOperation::ReadResource { origin } => {
+                origin.primary_span.map(|span| (span.start(), span.end()))
+            }
+            _ => None,
+        })
+        .collect();
     let mut rewriter = AstRewriter {
+        resource_reads,
+        resource_read_helper: emit
+            .imports
+            .iter()
+            .find(|intent| intent.helper == RuntimeHelper::ReactiveGetter)
+            .map(|intent| intent.local.as_str()),
         allocator: &allocator,
         creations: &creations.expressions,
         derived_creations: &creations.derived_bindings,
@@ -3749,6 +3767,8 @@ fn render_preview_module_statements(
     Ok(source)
 }
 struct AstRewriter<'a, 'emit> {
+    resource_reads: BTreeSet<(u32, u32)>,
+    resource_read_helper: Option<&'emit str>,
     jsx_getter_reads: &'emit BTreeSet<(u32, u32)>,
     vnode_prop_helper: Option<&'emit str>,
     jsx_getter_calls: &'emit [SourceSpan],
@@ -4510,6 +4530,19 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
             self.matched_reads.insert(callee_location);
         }
         walk_mut::walk_call_expression(self, call);
+        if self.resource_reads.contains(&location)
+            && let Some(helper) = self.resource_read_helper
+            && let Expression::StaticMemberExpression(member) =
+                call.callee.get_inner_expression_mut()
+            && let Some(argument) = call.arguments.pop()
+        {
+            let receiver = member.object.take_in(&self.allocator);
+            let value = argument.into_expression();
+            let getter = zero_parameter_expression_arrow(self.allocator, value, call.span);
+            call.callee = resource_read::dispatch(self.allocator, helper, call.span);
+            call.arguments.push(Argument::from(receiver));
+            call.arguments.push(Argument::from(getter));
+        }
     }
 }
 impl<'a> AstRewriter<'a, '_> {

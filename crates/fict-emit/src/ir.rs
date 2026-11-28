@@ -284,6 +284,8 @@ pub enum ReactiveExecutionCapability {
 /// Verified operation between HIR analysis and output AST construction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EmitOperation {
+    /// Dispatch a live argument through the certified resource read method.
+    ReadResource { origin: Origin },
     PreserveHir {
         block: BlockId,
         instruction: u32,
@@ -603,6 +605,7 @@ impl EmitOperation {
     #[must_use]
     pub const fn helper(&self) -> Option<RuntimeHelper> {
         match self {
+            Self::ReadResource { .. } => Some(RuntimeHelper::ReactiveGetter),
             Self::CreateReactive { helper, .. }
             | Self::RegisterEffect { helper, .. }
             | Self::RegisterReactiveStatementEffect { helper, .. }
@@ -839,7 +842,8 @@ impl EmitOperation {
                 }
             }
             Self::Return { value, .. } => value.iter().for_each(visit),
-            Self::PreserveHir { .. }
+            Self::ReadResource { .. }
+            | Self::PreserveHir { .. }
             | Self::RegisterReactiveStatementEffect { .. }
             | Self::CreateDerived { .. }
             | Self::TrackRuntimeReactive { .. }

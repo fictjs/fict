@@ -17,6 +17,8 @@ pub enum ReactiveExportKind {
     /// Manual accessor: preserve authored calls and readiness/lifetime methods.
     #[serde(rename = "asyncAccessor")]
     AsyncAccessor,
+    /// A handle created by the official resource factory.
+    Resource,
     /// Deep reactive store.
     Store,
 }

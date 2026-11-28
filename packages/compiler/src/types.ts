@@ -67,7 +67,13 @@ export type CompilerExplainEventKind =
   | 'runtime-helper'
   | 'diagnostic'
 
-export type ReactiveExportKind = 'signal' | 'memo' | 'store' | 'async' | 'asyncAccessor'
+export type ReactiveExportKind =
+  | 'signal'
+  | 'memo'
+  | 'store'
+  | 'async'
+  | 'asyncAccessor'
+  | 'resource'
 
 export type ModuleReactiveMetadataVersion = typeof MODULE_REACTIVE_METADATA_VERSION
 

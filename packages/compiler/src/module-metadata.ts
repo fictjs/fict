@@ -83,6 +83,7 @@ function isReactiveExportKind(value: unknown): value is ModuleReactiveMetadata['
     value === 'memo' ||
     value === 'store' ||
     value === 'async' ||
+    value === 'resource' ||
     value === 'asyncAccessor'
   )
 }

@@ -630,6 +630,7 @@ const fn imported_reactive_kind(kind: &ReactiveExportKind) -> ImportedReactiveKi
         ReactiveExportKind::Memo => ImportedReactiveKind::Memo,
         ReactiveExportKind::Async => ImportedReactiveKind::Async,
         ReactiveExportKind::AsyncAccessor => ImportedReactiveKind::AsyncAccessor,
+        ReactiveExportKind::Resource => ImportedReactiveKind::Resource,
         ReactiveExportKind::Store => ImportedReactiveKind::Store,
     }
 }
@@ -691,6 +692,18 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
                 continue;
             }
             _ => {}
+        }
+        if local.binding.is_some_and(|binding| {
+            core.hir
+                .runtime_bindings
+                .binary_search_by_key(&binding, |fact| fact.binding)
+                .is_ok_and(|index| {
+                    core.hir.runtime_bindings[index].kind
+                        == fict_hir::RuntimeBindingKind::ResourceHandle
+                })
+        }) {
+            local_kinds.insert(local.id, ReactiveExportKind::Resource);
+            continue;
         }
         let creator = classify_local_initializer(&core.hir, root, local.id, &mut BTreeSet::new());
         if creator.is_none() && async_locals.contains(&local.id) {
@@ -1019,6 +1032,7 @@ const fn imported_reactive_export_kind(kind: ImportedReactiveKind) -> ReactiveEx
         ImportedReactiveKind::Memo => ReactiveExportKind::Memo,
         ImportedReactiveKind::Async => ReactiveExportKind::Async,
         ImportedReactiveKind::AsyncAccessor => ReactiveExportKind::AsyncAccessor,
+        ImportedReactiveKind::Resource => ReactiveExportKind::Resource,
         ImportedReactiveKind::Store => ReactiveExportKind::Store,
     }
 }

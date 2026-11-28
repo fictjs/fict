@@ -22,6 +22,24 @@ impl RuntimeImports {
         )
     }
 
+    pub(super) fn resource_handles(&self) -> impl Iterator<Item = StaticAliasPath> + '_ {
+        self.0.iter().flat_map(|(symbol, import)| {
+            let root = StaticAliasPath::root(*symbol);
+            let direct =
+                (import.reactive == Some(ImportedReactiveKind::Resource)).then(|| root.clone());
+            direct
+                .into_iter()
+                .chain(import.reactive_members.iter().filter_map(move |member| {
+                    if member.kind != ImportedReactiveKind::Resource {
+                        return None;
+                    }
+                    let mut path = root.clone();
+                    path.properties.extend(member.path.iter().cloned());
+                    Some(path)
+                }))
+        })
+    }
+
     pub(super) fn resolve(
         &self,
         scoping: &Scoping,

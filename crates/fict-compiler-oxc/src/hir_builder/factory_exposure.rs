@@ -7,30 +7,32 @@ pub(super) fn collect(
     scoping: &Scoping,
     aliases: &StaticHookAliases,
     exports: &[ModuleExport],
-) -> BTreeSet<StaticAliasPath> {
+) -> (BTreeSet<StaticAliasPath>, BTreeSet<StaticAliasPath>) {
     let mut collector = Exposures {
         scoping,
         paths: aliases.externally_stored_value_paths.clone(),
-        exported: exports
-            .iter()
-            .filter_map(|export| match export {
-                ModuleExport::Local {
-                    target: ModuleLocalExport::Binding(binding),
-                    ..
-                } => Some(SymbolId::from_usize(binding.as_usize())),
-                _ => None,
-            })
-            .collect(),
     };
-    collector.paths.extend(
-        collector
-            .exported
-            .iter()
-            .copied()
-            .map(StaticAliasPath::root),
-    );
+    let exported: BTreeSet<_> = exports
+        .iter()
+        .filter_map(|export| match export {
+            ModuleExport::Local {
+                target: ModuleLocalExport::Binding(binding),
+                ..
+            } => Some(SymbolId::from_usize(binding.as_usize())),
+            _ => None,
+        })
+        .collect();
     collector.visit_program(program);
-    let mut exposed = collector.paths;
+    let external = expand_paths(aliases, collector.paths);
+    let mut any = external.clone();
+    any.extend(exported.into_iter().map(StaticAliasPath::root));
+    (expand_paths(aliases, any), external)
+}
+
+fn expand_paths(
+    aliases: &StaticHookAliases,
+    mut exposed: BTreeSet<StaticAliasPath>,
+) -> BTreeSet<StaticAliasPath> {
     let mut pending = VecDeque::from_iter(exposed.iter().cloned());
     while let Some(path) = pending.pop_front() {
         let resolved = aliases.resolve(&path);
@@ -49,7 +51,6 @@ pub(super) fn collect(
 struct Exposures<'a> {
     scoping: &'a Scoping,
     paths: BTreeSet<StaticAliasPath>,
-    exported: BTreeSet<SymbolId>,
 }
 
 impl Exposures<'_> {
@@ -128,9 +129,10 @@ impl<'a> Visit<'a> for Exposures<'_> {
 
     fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
         if let BindingPattern::BindingIdentifier(binding) = &declarator.id
-            && binding.symbol_id.get().is_some_and(|symbol| {
-                self.exported.contains(&symbol) || self.scoping.symbol_is_mutated(symbol)
-            })
+            && binding
+                .symbol_id
+                .get()
+                .is_some_and(|symbol| self.scoping.symbol_is_mutated(symbol))
             && let Some(value) = &declarator.init
         {
             self.value(value);

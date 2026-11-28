@@ -58,8 +58,9 @@ reassigned function with the same name does not inherit a Fict runtime contract.
 ### Resource Getters And Transition Handles
 
 `resource.read` distinguishes ordinary function data from reactive argument
-getters. Mark a live getter explicitly and create the resource view once in its
-owning component:
+getters. A compiled call such as `users.read(id)` or `posts.read({ resource: props.name })`
+tracks changes to that input. Create the resource view once in its owning
+component. Use an explicit getter for inputs that call functions:
 
 <!-- strict-example: resource-getter -->
 
@@ -86,16 +87,12 @@ export function ResourceExample() {
 
 <!-- /strict-example -->
 
-The compiler recognizes intact results of the official local `resource` and
-`useTransition` factories. It preserves the marker call and the Resource view's
-reactive result shape. It does not convert `users.read(() => id)` into a getter:
-that ordinary function is data, and a live reactive capture still crosses a
-boundary. A marked getter passed to an unknown `read` implementation also remains
-a boundary. Exported mutable resource objects and overwritten methods cannot
-certify the local method contract. This proof accepts direct immutable aliases and
-extracted methods. Storing a mutable factory object inside another object, array
-or class, returning or throwing it, and passing it across an external boundary
-conservatively end the proof; they require stronger lifetime/borrowing analysis.
+An immutable export of a resource carries its factory contract through named imports
+and re-exports. Local method aliases accept explicit getters. Uncompiled JavaScript
+can use the same `reactive(() => id)` form. Passing a plain function as the
+argument delivers that function to the fetcher. An opaque or overwritten method,
+or a factory object exposed to arbitrary code, requires an explicit ownership
+decision before passing a closure that captures component state.
 
 The compiler preserves the `pending` accessor and stable `start` method as distinct
 runtime bindings. Direct pending reads and derived labels update in both DOM

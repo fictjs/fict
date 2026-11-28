@@ -162,9 +162,13 @@ pub fn analyze_reactive_scopes(
             ShapeSource::RuntimeReactive(ReactiveCallKind::Store) => {
                 Some(ReactiveBindingKind::Store)
             }
-            ShapeSource::RuntimeReactive(ReactiveCallKind::Resource) => {
-                Some(ReactiveBindingKind::Resource)
-            }
+            ShapeSource::RuntimeBinding(fict_hir::RuntimeBindingKind::HookBinding(
+                ImportedReactiveKind::Resource,
+            ))
+            | ShapeSource::ImportedReactive(ImportedReactiveKind::Resource)
+            | ShapeSource::RuntimeReactive(
+                ReactiveCallKind::Resource | ReactiveCallKind::ResourceRead,
+            ) => Some(ReactiveBindingKind::Resource),
             ShapeSource::RuntimeReactive(ReactiveCallKind::Selector)
             | ShapeSource::RuntimeBinding(fict_hir::RuntimeBindingKind::Selector) => {
                 Some(ReactiveBindingKind::Selector)
@@ -172,9 +176,10 @@ pub fn analyze_reactive_scopes(
             ShapeSource::RuntimeBinding(fict_hir::RuntimeBindingKind::Accessor) => {
                 Some(ReactiveBindingKind::Memo)
             }
-            ShapeSource::RuntimeBinding(fict_hir::RuntimeBindingKind::Container) => {
-                Some(ReactiveBindingKind::Resource)
-            }
+            ShapeSource::RuntimeBinding(
+                fict_hir::RuntimeBindingKind::Container
+                | fict_hir::RuntimeBindingKind::ResourceHandle,
+            ) => Some(ReactiveBindingKind::Resource),
             ShapeSource::RuntimeBinding(
                 fict_hir::RuntimeBindingKind::Stable | fict_hir::RuntimeBindingKind::SetupValue,
             ) => None,

@@ -86,6 +86,81 @@ test('intact runtime factory results own explicitly marked getters and transitio
   }
 })
 
+test('direct resource exports retain their factory contract across aliases', () => {
+  for (const declaration of [
+    'export const api = resource(async (_, id) => id)',
+    'const api = resource(async (_, id) => id); export { api }',
+    'const api = resource(async (_, id) => id); const alias = api; export { alias }',
+  ]) {
+    for (const profile of profiles) {
+      const result = compile(
+        `${imports} ${declaration};
+        export function App(){ let id=$state(0); const value=api.read(reactive(()=>id)); return <p>{value.data}</p> }`,
+        profile,
+      )
+      assert.deepEqual(result.diagnostics, [])
+      assert.ok(result.code)
+    }
+  }
+})
+
+test('resource metadata travels through re-exports and keeps replaced methods call-by-value', () => {
+  const build = (code, filename, metadata = []) =>
+    binding.transformSync({
+      code,
+      filename,
+      moduleKind: 'commonjs',
+      metadata,
+      options: { dev: false, strictGuarantee: true },
+    })
+  const input = (request, result) => ({
+    request,
+    resolvedId: request + '.ts',
+    status: 'resolved',
+    metadata: result.moduleMetadata,
+    fingerprint: 'resource-' + request,
+  })
+  const provider = build(
+    "import {resource} from 'fict/plus'; export const users = resource(async (_, id) => id)",
+    '/provider.ts',
+  )
+  const barrel = build("export {users as records} from './provider'", '/barrel.ts', [
+    input('./provider', provider),
+  ])
+  assert.equal(provider.moduleMetadata.exports.users, 'resource')
+  assert.equal(barrel.moduleMetadata.exports.records, 'resource')
+  const consumer = build(
+    "import * as service from './barrel'; export function read(name){return service.records.read({name})}",
+    '/consumer.ts',
+    [input('./barrel', barrel)],
+  )
+  assert.deepEqual(consumer.diagnostics, [])
+  const api = require('../packages/fict/dist/plus.cjs').resource(async (_, args) => args)
+  const { isReactive } = require('../packages/fict/dist/advanced.cjs')
+  const load = records => {
+    const mod = { exports: {} }
+    new Function('require', 'module', 'exports', consumer.code)(
+      id =>
+        id === './barrel'
+          ? { records }
+          : createRequire(path.join(root, 'packages/fict/package.json'))(id),
+      mod,
+      mod.exports,
+    )
+    return mod.exports.read
+  }
+  api.read = function (value) {
+    return [this === api, value, isReactive(value)]
+  }
+  assert.deepEqual(load(api)('posts'), [true, { name: 'posts' }, false])
+  const legacy = {
+    read(value) {
+      return [this === legacy, isReactive(value), value()]
+    },
+  }
+  assert.deepEqual(load(legacy)('users'), [true, true, { name: 'users' }])
+})
+
 test('unknown, overwritten, escaped and asynchronous factory contracts remain boundaries', () => {
   const cases = [
     `${imports} const api = resource(async (_, id) => id); export function App() { let id=$state(0); api.read(() => id); return <p>{id}</p> }`,
@@ -94,10 +169,8 @@ test('unknown, overwritten, escaped and asynchronous factory contracts remain bo
     `${imports} const api = resource(async (_, id) => id); const other=api; other.read=fn=>fn; export function App(){let id=$state(0);api.read(reactive(()=>id));return <p>{id}</p>}`,
     `${imports} const api = resource(async (_, id) => id); Object.assign(api, {read: fn=>fn}); export function App(){let id=$state(0);api.read(reactive(()=>id));return <p>{id}</p>}`,
     `${imports} import { replace } from 'external'; const api = resource(async (_, id) => id); replace(api); export function App(){let id=$state(0);api.read(reactive(()=>id));return <p>{id}</p>}`,
-    `${imports} export const api = resource(async (_, id) => id); export function App(){let id=$state(0);api.read(reactive(()=>id));return <p>{id}</p>}`,
+    `${imports} import { replace } from 'external'; export const api = resource(async (_, id) => id); replace(api); export function App(){let id=$state(0);api.read(reactive(()=>id));return <p>{id}</p>}`,
     ...[
-      'export { api }',
-      'const alias = api; export { alias }',
       'export const holder = { api }',
       'export const holder = [{ nested: api }]',
       'globalThis.holder = { api }',
@@ -208,7 +281,7 @@ for (const [index, profile] of profiles.entries()) {
           identities.push(typeof pending, alias === pending, typeof start);
           const pendingLabel=${pendingRead} ? 'pending' : 'settled';
           const read=api.read;
-          const view=read(reactive(()=>id));
+          const view=${['read(reactive(()=>id))', 'api.read(id)', 'api.read(reactive(()=>id))'][Math.floor(index / 2)]};
           return <section><button onClick={()=>start(()=>id='two')}>Next</button>
             <button onClick={()=>start(()=>id='three')}>Supersede</button>
             <p data-testid="pending">{${pendingRead} ? 'pending' : 'settled'}</p>

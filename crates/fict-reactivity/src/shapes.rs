@@ -425,6 +425,7 @@ pub fn analyze_shapes(
                     fict_hir::RuntimeBindingKind::HookBinding(_)
                     | fict_hir::RuntimeBindingKind::Accessor
                     | fict_hir::RuntimeBindingKind::Selector
+                    | fict_hir::RuntimeBindingKind::ResourceHandle
                     | fict_hir::RuntimeBindingKind::Container => ShapeKind::Reactive,
                 };
                 Some(shape)

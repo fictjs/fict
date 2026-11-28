@@ -757,7 +757,9 @@ fn collect_reactive_binding_sites(
                 (None, Some(ReactiveCallKind::Memo)) => ReactiveSlotKind::Memo,
                 (None, Some(ReactiveCallKind::AsyncMemo)) => ReactiveSlotKind::AsyncAccessor,
                 (None, Some(ReactiveCallKind::Store)) => ReactiveSlotKind::Store,
-                (None, Some(ReactiveCallKind::Resource)) => ReactiveSlotKind::Resource,
+                (None, Some(ReactiveCallKind::Resource | ReactiveCallKind::ResourceRead)) => {
+                    ReactiveSlotKind::Resource
+                }
                 (None, Some(ReactiveCallKind::Selector)) => ReactiveSlotKind::Selector,
                 (None, None) => {
                     match hook_direct(hir, local_hook_returns, call).map(|(_, kind)| kind) {
@@ -767,7 +769,8 @@ fn collect_reactive_binding_sites(
                         Some(ImportedReactiveKind::AsyncAccessor) => {
                             ReactiveSlotKind::AsyncAccessor
                         }
-                        Some(ImportedReactiveKind::Store) | None => continue,
+                        Some(ImportedReactiveKind::Store | ImportedReactiveKind::Resource)
+                        | None => continue,
                     }
                 }
             };
@@ -1067,7 +1070,7 @@ fn lower_function(
                 ImportedReactiveKind::Memo => ReactiveSlotKind::Memo,
                 ImportedReactiveKind::Async => ReactiveSlotKind::Async,
                 ImportedReactiveKind::AsyncAccessor => ReactiveSlotKind::AsyncAccessor,
-                ImportedReactiveKind::Store => return None,
+                ImportedReactiveKind::Store | ImportedReactiveKind::Resource => return None,
             };
             Some((
                 result,
@@ -1138,7 +1141,9 @@ fn lower_function(
                 ImportedReactiveKind::Memo => ReactiveSlotKind::Memo,
                 ImportedReactiveKind::Async => ReactiveSlotKind::Async,
                 ImportedReactiveKind::AsyncAccessor => ReactiveSlotKind::AsyncAccessor,
-                ImportedReactiveKind::Store => unreachable!("stores are not accessor slots"),
+                ImportedReactiveKind::Resource | ImportedReactiveKind::Store => {
+                    unreachable!("stores are not accessor slots")
+                }
             },
             origin,
             slot: allocate_slot(),
@@ -1194,7 +1199,7 @@ fn lower_function(
                     ImportedReactiveKind::Memo => ReactiveSlotKind::Memo,
                     ImportedReactiveKind::Async => ReactiveSlotKind::Async,
                     ImportedReactiveKind::AsyncAccessor => ReactiveSlotKind::AsyncAccessor,
-                    ImportedReactiveKind::Store => {
+                    ImportedReactiveKind::Resource | ImportedReactiveKind::Store => {
                         unreachable!("stores are not captured accessor slots")
                     }
                 },
@@ -1238,6 +1243,7 @@ fn lower_function(
                     ImportedReactiveKind::Memo => ReactiveSlotKind::Memo,
                     ImportedReactiveKind::Async => ReactiveSlotKind::Async,
                     ImportedReactiveKind::AsyncAccessor => ReactiveSlotKind::AsyncAccessor,
+                    ImportedReactiveKind::Resource => ReactiveSlotKind::Resource,
                     ImportedReactiveKind::Store => ReactiveSlotKind::Store,
                 },
                 local.origin,
@@ -1263,6 +1269,7 @@ fn lower_function(
                     ImportedReactiveKind::Memo => ReactiveSlotKind::Memo,
                     ImportedReactiveKind::Async => ReactiveSlotKind::Async,
                     ImportedReactiveKind::AsyncAccessor => ReactiveSlotKind::AsyncAccessor,
+                    ImportedReactiveKind::Resource => ReactiveSlotKind::Resource,
                     ImportedReactiveKind::Store => ReactiveSlotKind::Store,
                 },
                 resolved.accessor_depth,
@@ -1408,7 +1415,9 @@ fn lower_function(
                     ReactiveSlotKind::AsyncAccessor
                 }
                 ReactiveSiteKind::Runtime(ReactiveCallKind::Store) => ReactiveSlotKind::Store,
-                ReactiveSiteKind::Runtime(ReactiveCallKind::Resource) => ReactiveSlotKind::Resource,
+                ReactiveSiteKind::Runtime(
+                    ReactiveCallKind::Resource | ReactiveCallKind::ResourceRead,
+                ) => ReactiveSlotKind::Resource,
                 ReactiveSiteKind::Runtime(ReactiveCallKind::Selector) => ReactiveSlotKind::Selector,
             },
             storage: ReactiveSlotStorage::Owned,
@@ -1565,6 +1574,12 @@ fn lower_function(
         .map_or(CleanupOwner::Function, CleanupOwner::Region);
     for block in &function.blocks {
         for (instruction_index, instruction) in block.instructions.iter().enumerate() {
+            if matches!(&instruction.kind, HirInstructionKind::Call(call) if call.reactive_kind == Some(ReactiveCallKind::ResourceRead))
+            {
+                operations.push(EmitOperation::ReadResource {
+                    origin: instruction.origin,
+                });
+            }
             if let Some(site) = instruction
                 .result
                 .and_then(|result| hook_return_by_result.get(&result).copied())
@@ -4697,6 +4712,7 @@ fn reject_hook_property_mutation(
     place: &fict_hir::Place,
 ) -> Result<(), DiagnosticBundle> {
     match property.kind {
+        ImportedReactiveKind::Resource => Ok(()),
         ImportedReactiveKind::Store if place.projections.len() > 1 => Ok(()),
         ImportedReactiveKind::Store => Err(DiagnosticBundle::new(vec![
             lower_error(

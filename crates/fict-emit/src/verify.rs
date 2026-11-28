@@ -218,6 +218,8 @@ pub fn verify_emit_program(
                         .map(|member| member.kind),
                 };
                 let kind_matches = accessor_kind_matches(imported_kind, slot.kind)
+                    || (imported_kind == Some(fict_hir::ImportedReactiveKind::Resource)
+                        && slot.kind == crate::ReactiveSlotKind::Resource)
                     || (imported_kind == Some(fict_hir::ImportedReactiveKind::Store)
                         && slot.kind == crate::ReactiveSlotKind::Store);
                 let local_exists = slot.binding.is_some_and(|binding| {
@@ -926,6 +928,14 @@ fn verify_operations(
             ));
         }
         match operation {
+            EmitOperation::ReadResource { origin } => {
+                if origin.primary_span.is_none() {
+                    diagnostics.push(emit_error(
+                        "FICT-EMIT-RESOURCE-READ",
+                        "resource read requires a source call",
+                    ));
+                }
+            }
             EmitOperation::PreserveHir {
                 block, instruction, ..
             } => {
@@ -1646,7 +1656,8 @@ fn verify_helper_semantics(
                 && *vnode_reactive_helper == Some(RuntimeHelper::ReactiveGetter)
                 && fragment_helper.is_none_or(|helper| helper == RuntimeHelper::Fragment)
         }
-        EmitOperation::PreserveHir { .. }
+        EmitOperation::ReadResource { .. }
+        | EmitOperation::PreserveHir { .. }
         | EmitOperation::TrackRuntimeReactive { .. }
         | EmitOperation::WriteReactive { .. }
         | EmitOperation::WriteReactivePattern { .. }
@@ -1686,7 +1697,9 @@ fn verify_runtime_reactive_site(
         Some(fict_hir::ReactiveCallKind::Memo) => crate::ReactiveSlotKind::Memo,
         Some(fict_hir::ReactiveCallKind::AsyncMemo) => crate::ReactiveSlotKind::AsyncAccessor,
         Some(fict_hir::ReactiveCallKind::Store) => crate::ReactiveSlotKind::Store,
-        Some(fict_hir::ReactiveCallKind::Resource) => crate::ReactiveSlotKind::Resource,
+        Some(fict_hir::ReactiveCallKind::Resource | fict_hir::ReactiveCallKind::ResourceRead) => {
+            crate::ReactiveSlotKind::Resource
+        }
         Some(fict_hir::ReactiveCallKind::Selector) => crate::ReactiveSlotKind::Selector,
         None => {
             diagnostics.push(emit_error(
