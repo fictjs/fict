@@ -62,7 +62,11 @@ import { toNodeArray, removeNodes, insertNodesBefore, takeHydratedInsertStart } 
 import { runOutsideComponentRender } from './render-phase'
 import { __fictIsHydrating, __fictIsSSR } from './resume'
 import { batch } from './scheduler'
-import { registerSelectValueSetter, syncSelectValue } from './select-value'
+import {
+  registerSelectDefaultSetter,
+  registerSelectValueSetter,
+  syncSelectValue,
+} from './select-value'
 import {
   computed,
   signal,
@@ -802,6 +806,7 @@ const linkPrototypes = {
 /** Native reflected attributes preserve absence, while customized setters own their property. */
 export function reflectedAttributeSetter(el: Element, prop: string): AttributeSetter | undefined {
   const tag = el.localName
+  if (tag === 'select' && prop === 'defaultValue') return setProp
   const name =
     prop === 'value' && tag === 'option'
       ? 'HTMLOptionElement'
@@ -884,6 +889,21 @@ export function setElementProperty(el: Element, key: string, value: unknown): vo
   // linkedom exposes select.value as a getter, and some server DOMs select
   // every duplicate value. Apply the browser's first-match algorithm directly
   // so client and SSR output agree.
+  if (key === 'defaultValue' && isHTMLSelect(el)) {
+    registerSelectDefaultSetter(el, () => {
+      const multiple = el.multiple || el.hasAttribute('multiple')
+      const values = new Set((multiple && Array.isArray(value) ? value : [value]).map(String))
+      let matched = false
+      for (const option of Array.from(el.options)) {
+        const selected: boolean = (multiple || !matched) && values.has(selectOptionValue(option))
+        if (option.hasAttribute('selected') !== selected)
+          option.toggleAttribute('selected', selected)
+        matched ||= selected
+      }
+    })
+    syncSelectValue(el)
+    return
+  }
   if (key === 'value' && isHTMLSelect(el)) {
     const apply = () => applySelectValue(el, value)
     registerSelectValueSetter(el, apply)

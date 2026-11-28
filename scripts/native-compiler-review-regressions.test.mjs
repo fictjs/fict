@@ -226,3 +226,18 @@ test('C07 controlled multiple selects apply replacement arrays to every matching
       [['a', 'c'], ['b']],
     )
 })
+
+test('C08 default select values initialize options, preserve user choices and support reset', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          body: `return <form><select defaultValue="b"><option value="a">A</option><option value="b">B</option></select><button type="button" onClick={()=>{root.querySelector('select').value='a'}}/><input type="reset"/></form>`,
+          observe: 'root.querySelector("select").value',
+          steps: [record, click, record, { kind: 'click', selector: 'input' }, record],
+        },
+        fine,
+      ),
+      ['b', 'a', 'b'],
+    )
+})
