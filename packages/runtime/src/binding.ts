@@ -1285,6 +1285,16 @@ function materializeArrayItems(
   return Array.from(fragment.childNodes)
 }
 
+function containsKeyedVNode(node: FictNode): boolean {
+  return Array.isArray(node)
+    ? node.some(containsKeyedVNode)
+    : node != null &&
+        typeof node === 'object' &&
+        'type' in node &&
+        'key' in node &&
+        node.key !== undefined
+}
+
 /**
  * Insert reactive content into a parent element.
  * This is a simpler API than createChildBinding for basic cases.
@@ -1320,6 +1330,7 @@ export function insert(
   let currentNodes: Node[] = []
   let currentText: Text | null = null
   let currentRoot: RootContext | null = null
+  let keyed: ReturnType<typeof createVNodeReconciler> | undefined
   let initialHydrating = __fictIsHydrating()
   let disposed = false
 
@@ -1350,15 +1361,46 @@ export function insert(
     }
   }
 
-  const clearCurrentNodes = () => {
+  const clearCurrentNodes = (keepKeys = false) => {
     const root = currentRoot
     const nodes = currentNodes
     currentRoot = null
     currentNodes = []
     try {
-      if (root) destroyRoot(root)
+      if (!keepKeys && keyed) {
+        const previous = keyed
+        keyed = undefined
+        previous.dispose()
+      }
     } finally {
-      removeNodes(nodes)
+      try {
+        if (root) destroyRoot(root)
+      } finally {
+        removeNodes(nodes)
+      }
+    }
+  }
+
+  // An arbitrary JavaScript collection can produce keyed VNodes even when the
+  // compiler cannot specialize its mapping operation. Keep their instances
+  // under the insertion owner across successive evaluation roots.
+  const reconcileKeys = (value: FictNode, root: RootContext, hydrating: boolean): boolean => {
+    if (!createFn || !Array.isArray(value) || !containsKeyedVNode(value)) return false
+    keyed ??= createVNodeReconciler(createFn, hostRoot, markerOwnerDocument)
+    const reconciler = keyed
+    const plan = untrack(() => reconciler.prepare(value))
+    try {
+      clearCurrentNodes(true)
+      if (disposed || isRootDisposed(root)) {
+        destroyRoot(root)
+        return true
+      }
+      currentRoot = root
+      currentText = null
+      untrack(() => reconciler.commit(plan, marker, hydrating))
+      return true
+    } finally {
+      reconciler.discard(plan)
     }
   }
 
@@ -1388,6 +1430,7 @@ export function insert(
   const hydrateInitialContent = (start: Node, root: RootContext): void => {
     const prev = pushRoot(root)
     let primitive = false
+    let reconciled = false
     let committed = false
     try {
       const fragment = withHydrationRange(start, marker, markerOwnerDocument, () =>
@@ -1402,6 +1445,8 @@ export function insert(
               const text = String(value)
               claimText(text, () => markerOwnerDocument.createTextNode(text))
             }
+          } else if (reconcileKeys(value, root, true)) {
+            reconciled = true
           } else if (createFn) {
             // The DOM array path preserves live hydration nodes and gives
             // reactive functions their own child binding without reparenting.
@@ -1411,7 +1456,7 @@ export function insert(
           }
         }),
       )
-      currentNodes = toNodeArray(fragment, markerOwnerDocument)
+      currentNodes = reconciled ? [] : toNodeArray(fragment, markerOwnerDocument)
       currentText =
         primitive && currentNodes.length === 1 && currentNodes[0]?.nodeType === 3
           ? (currentNodes[0] as Text)
@@ -1478,9 +1523,17 @@ export function insert(
       }
 
       try {
+        if (
+          Array.isArray(value) &&
+          withRootContext(root, () => reconcileKeys(value, root, false))
+        ) {
+          initialHydrating = false
+          flushOnMount(root)
+          return
+        }
         clearCurrentNodes()
       } catch (error) {
-        rollbackRootAfterFailure(root)
+        if (currentRoot !== root) rollbackRootAfterFailure(root)
         throw error
       }
       if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
@@ -1591,17 +1644,10 @@ export function insert(
       }
     })
   } catch (error) {
-    const root = currentRoot
-    const nodes = currentNodes
-    currentRoot = null
-    currentNodes = []
     try {
-      if (root) destroyRoot(root)
+      clearCurrentNodes()
     } finally {
-      removeNodes(nodes)
-      if (ownsMarker) {
-        marker.parentNode?.removeChild(marker)
-      }
+      if (ownsMarker) marker.parentNode?.removeChild(marker)
     }
     throw error
   }

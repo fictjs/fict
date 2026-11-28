@@ -255,7 +255,7 @@ export function createVNodeReconciler(
     discard(plan: VNodePlan): void {
       if (!plan.committed) disposeBlocks(plan.created)
     },
-    commit(plan: VNodePlan, marker: Comment, hydrating: boolean): void {
+    commit(plan: VNodePlan, marker: Node, hydrating: boolean): void {
       if (disposed) {
         disposeBlocks(plan.created)
         return
