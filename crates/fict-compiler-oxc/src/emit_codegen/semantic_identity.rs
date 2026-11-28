@@ -259,6 +259,7 @@ pub(super) fn rewrite_derived_declarator<'a>(
     identities: &SemanticIdentities,
     matched: &mut BTreeSet<BindingId>,
     diagnostics: &mut Vec<Diagnostic>,
+    initializer_getter: impl FnOnce(Expression<'a>, Span) -> Expression<'a>,
 ) -> Vec<VariableDeclarator<'a>> {
     let bindings = identities.pattern_bindings(&declarator.id);
     if !bindings.iter().any(|identity| {
@@ -281,9 +282,9 @@ pub(super) fn rewrite_derived_declarator<'a>(
         && let [identity] = bindings.as_slice()
         && let Some(planned) = plans.get(&identity.binding).cloned()
     {
-        declarator.init = Some(derived_accessor_expression(
+        declarator.init = Some(derived_accessor_from_getter(
             allocator,
-            initializer,
+            initializer_getter(initializer, declarator.span),
             planned.rewrite.local,
             planned.rewrite.context,
             declarator.span,
@@ -434,17 +435,6 @@ fn rewrite_shared_pattern_declarator<'a>(
         ));
     }
     rewritten
-}
-
-fn derived_accessor_expression<'a>(
-    allocator: &'a Allocator,
-    initializer: Expression<'a>,
-    helper: Option<String>,
-    context: Option<String>,
-    span: Span,
-) -> Expression<'a> {
-    let getter = zero_parameter_expression_arrow(allocator, initializer, span);
-    derived_accessor_from_getter(allocator, getter, helper, context, span)
 }
 
 fn derived_accessor_from_getter<'a>(

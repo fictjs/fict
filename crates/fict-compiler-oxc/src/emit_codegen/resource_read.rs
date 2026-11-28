@@ -85,6 +85,42 @@ pub(super) fn getter<'a>(
     ))
 }
 
+/// Keep the existing derived binding lazy. Capture its request fields when its
+/// object is first observed; subsequent evaluations use the same field readers.
+pub(super) fn lazy_named<'a>(
+    allocator: &'a Allocator,
+    getter: Expression<'a>,
+    span: Span,
+) -> Expression<'a> {
+    let builder = AstBuilder::new(allocator);
+    let read = AssignmentTarget::AssignmentTargetIdentifier(oxc::allocator::Box::new_in(
+        IdentifierReference::new(span, "read", &builder),
+        &allocator,
+    ));
+    let initialize = call(
+        allocator,
+        Expression::new_identifier(span, "init", &builder),
+        None,
+    );
+    let cached = Expression::new_assignment_expression(
+        span,
+        oxc::syntax::operator::AssignmentOperator::LogicalOr,
+        read,
+        initialize,
+        &builder,
+    );
+    let body = zero_parameter_expression_arrow(allocator, call(allocator, cached, None), span);
+    let mut factory = expression_arrow(allocator, "init", body, span);
+    if let Expression::ArrowFunctionExpression(arrow) = &mut factory {
+        append_arrow_parameter(allocator, arrow, "read", span);
+    }
+    call(
+        allocator,
+        factory,
+        Some(zero_parameter_expression_arrow(allocator, getter, span)),
+    )
+}
+
 struct InputFields<'a, 's> {
     allocator: &'a Allocator,
     memo: &'s str,
@@ -101,6 +137,16 @@ impl<'a> InputFields<'a, '_> {
                 if let ObjectPropertyKind::ObjectProperty(field) = entry {
                     path.push(index);
                     self.prepare(&mut field.value, path);
+                    if field.shorthand && field.key.static_name().as_deref() == Some("__proto__") {
+                        // Expanding this shorthand as a colon property would set the prototype.
+                        field.key = PropertyKey::new_string_literal(
+                            field.key.span(),
+                            "__proto__",
+                            None,
+                            &AstBuilder::new(self.allocator),
+                        );
+                        field.computed = true;
+                    }
                     field.shorthand = false;
                     path.pop();
                 }

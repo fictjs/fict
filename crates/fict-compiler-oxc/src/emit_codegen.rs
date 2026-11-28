@@ -232,22 +232,33 @@ pub fn emit_program_with_trace(
             _ => None,
         })
         .collect();
-    let resource_reads = emit
+    let mut resource_reads = BTreeMap::new();
+    let mut resource_initializers = BTreeMap::new();
+    for operation in emit
         .functions
         .iter()
         .flat_map(|function| &function.operations)
-        .filter_map(|operation| match operation {
-            EmitOperation::ReadResource {
-                origin,
-                snapshot_fields,
-            } => origin
-                .primary_span
-                .map(|span| ((span.start(), span.end()), snapshot_fields.as_slice())),
-            _ => None,
-        })
-        .collect();
+    {
+        if let EmitOperation::ReadResource {
+            origin,
+            initializer,
+            snapshot_fields,
+        } = operation
+            && let Some(span) = origin.primary_span
+        {
+            let fields = if let Some(object) = initializer {
+                resource_initializers
+                    .insert((object.start(), object.end()), snapshot_fields.as_slice());
+                &[][..]
+            } else {
+                snapshot_fields.as_slice()
+            };
+            resource_reads.insert((span.start(), span.end()), fields);
+        }
+    }
     let mut rewriter = AstRewriter {
         resource_reads,
+        resource_initializers,
         resource_memo_helper: emit
             .imports
             .iter()
@@ -3822,6 +3833,7 @@ fn render_preview_module_statements(
 struct AstRewriter<'a, 'emit> {
     resource_memo_helper: Option<&'emit str>,
     resource_reads: BTreeMap<(u32, u32), &'emit [Vec<usize>]>,
+    resource_initializers: BTreeMap<(u32, u32), &'emit [Vec<usize>]>,
     resource_read_helper: Option<&'emit str>,
     jsx_getter_reads: &'emit BTreeSet<(u32, u32)>,
     vnode_prop_helper: Option<&'emit str>,
@@ -4342,6 +4354,29 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
                 self.semantic_identities,
                 &mut self.matched_derived_creations,
                 &mut self.diagnostics,
+                |value, span| {
+                    let source = value.get_inner_expression().span();
+                    if let Some(fields) =
+                        self.resource_initializers.get(&(source.start, source.end))
+                        && let Some(memo) = self.resource_memo_helper
+                    {
+                        return match resource_read::getter(
+                            self.allocator,
+                            value,
+                            fields,
+                            memo,
+                            self.vnode_prop_helper,
+                            &mut self.generated_names,
+                            span,
+                        ) {
+                            Ok(getter) => resource_read::lazy_named(self.allocator, getter, span),
+                            Err(value) => {
+                                zero_parameter_expression_arrow(self.allocator, value, span)
+                            }
+                        };
+                    }
+                    zero_parameter_expression_arrow(self.allocator, value, span)
+                },
             ));
         }
         declaration.declarations = rewritten;

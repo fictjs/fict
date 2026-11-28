@@ -287,6 +287,7 @@ pub enum EmitOperation {
     /// Dispatch a live argument through the certified resource read method.
     ReadResource {
         origin: Origin,
+        initializer: Option<fict_hir::SourceSpan>,
         snapshot_fields: Vec<Vec<usize>>,
     },
     PreserveHir {

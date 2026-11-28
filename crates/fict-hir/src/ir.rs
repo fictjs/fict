@@ -1506,6 +1506,15 @@ pub struct SynchronousReads {
     pub repeatable: bool,
 }
 
+/// Static data-object shape used by an inferred resource read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResourceInputPlan {
+    /// The object initializer when the argument is an immutable named binding.
+    pub initializer: Option<crate::SourceSpan>,
+    /// Ordinary field positions that form part of the request snapshot.
+    pub snapshot_fields: Vec<Vec<usize>>,
+}
+
 /// Complete OXC-independent HIR for one source file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HirFile {
@@ -1530,7 +1539,7 @@ pub struct HirFile {
     /// Sorted, unique runtime representation facts for immutable factory results.
     pub runtime_bindings: Vec<RuntimeBindingFact>,
     /// Object field positions that a mixed resource argument must capture at the call site.
-    pub resource_input_snapshots: std::collections::BTreeMap<crate::SourceSpan, Vec<Vec<usize>>>,
+    pub resource_input_snapshots: std::collections::BTreeMap<crate::SourceSpan, ResourceInputPlan>,
     /// Lexical bindings read by proven synchronous calls and accessors inside an expression.
     pub synchronous_reads: std::collections::BTreeMap<crate::SourceSpan, SynchronousReads>,
     /// Functions in deterministic ID order.

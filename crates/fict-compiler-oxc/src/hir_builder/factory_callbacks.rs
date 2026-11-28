@@ -427,7 +427,7 @@ impl Builder<'_, '_> {
         analysis: &ReactiveSymbolAnalysis,
         imports: &RuntimeImports,
         aliases: &StaticHookAliases,
-    ) -> BTreeMap<SourceSpan, Vec<Vec<usize>>> {
+    ) -> BTreeMap<SourceSpan, fict_hir::ResourceInputPlan> {
         let mut snapshots = BTreeMap::new();
         if !calls
             .iter()
@@ -464,7 +464,16 @@ impl Builder<'_, '_> {
             let AstKind::CallExpression(call) = semantic.nodes().get_node(fact.node).kind() else {
                 continue;
             };
-            let owner = fact.owner.as_usize();
+            let Some(argument) = call.arguments[0].as_expression() else {
+                continue;
+            };
+            let named = named_input_object(semantic, argument);
+            let input = named.unwrap_or(argument);
+            let owner = named
+                .map_or(fact.owner, |expr| {
+                    self.function_owner_for_span(source_span(expr.span()))
+                })
+                .as_usize();
             let live = |symbol: SymbolId, span: Span| {
                 analysis.reactive.contains(&symbol)
                     || derived.contains(&symbol)
@@ -476,17 +485,65 @@ impl Builder<'_, '_> {
                             .any(|p| p.bindings.contains(&symbol)))
             };
             let mut fields = Vec::new();
-            let tracked = call.arguments[0].as_expression().is_some_and(|arg| {
-                resource_input_fields(semantic.scoping(), arg, &live, &mut Vec::new(), &mut fields)
-            });
-            if !tracked {
+            let tracked = resource_input_fields(
+                semantic.scoping(),
+                input,
+                &live,
+                &mut Vec::new(),
+                &mut fields,
+            );
+            if !tracked
+                && !named.is_some_and(|_| {
+                    resource_input_fields(
+                        semantic.scoping(),
+                        argument,
+                        &live,
+                        &mut Vec::new(),
+                        &mut Vec::new(),
+                    )
+                })
+            {
                 fact.reactive_kind = Some(ReactiveCallKind::Resource);
-            } else if !fields.is_empty() {
-                snapshots.insert(fact.span, fields);
+            } else if tracked && (!fields.is_empty() || named.is_some()) {
+                snapshots.insert(
+                    fact.span,
+                    fict_hir::ResourceInputPlan {
+                        initializer: named.map(|expr| source_span(expr.span())),
+                        snapshot_fields: fields,
+                    },
+                );
             }
         }
         snapshots
     }
+}
+
+/// Follow immutable local aliases only. Computed keys, spreads, effectful
+/// expressions and object patterns retain their normal initializer semantics.
+fn named_input_object<'a>(
+    semantic: &Semantic<'a>,
+    argument: &'a Expression<'a>,
+) -> Option<&'a Expression<'a>> {
+    let mut value = argument.get_inner_expression();
+    let mut seen = BTreeSet::new();
+    while let Expression::Identifier(id) = value {
+        let symbol = identifier_symbol(semantic.scoping(), id)?;
+        if !seen.insert(symbol) || semantic.scoping().symbol_is_mutated(symbol) {
+            return None;
+        }
+        let AstKind::VariableDeclarator(declaration) = semantic.symbol_declaration(symbol).kind()
+        else {
+            return None;
+        };
+        if declaration.kind != VariableDeclarationKind::Const
+            || !matches!(&declaration.id, BindingPattern::BindingIdentifier(binding) if binding.symbol_id.get() == Some(symbol))
+        {
+            return None;
+        }
+        value = declaration.init.as_ref()?.get_inner_expression();
+    }
+    (!seen.is_empty() && matches!(value, Expression::ObjectExpression(_)) && data_input(value))
+        .then_some(value)
 }
 
 fn resource_input_fields(
@@ -514,16 +571,9 @@ fn resource_input_fields(
     }
     if let Expression::Identifier(id) = root
         && let Some(symbol) = identifier_symbol(scoping, id)
+        && live(symbol, value.span())
     {
-        if live(symbol, value.span()) {
-            return true;
-        }
-        if matches!(value, Expression::Identifier(_))
-            && !scoping.symbol_is_mutated(symbol)
-            && !scoping.symbol_flags(symbol).contains(SymbolFlags::Import)
-        {
-            return false;
-        }
+        return true;
     }
     // Only literals and plain data shapes passed the earlier syntax check.
     if matches!(

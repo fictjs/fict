@@ -115,6 +115,38 @@ test('an event read captures the resource argument at the time of the click', ()
 
 for (const fineGrainedDom of [true, false]) {
   const backend = fineGrainedDom ? 'DOM' : 'VNode'
+  test(`named resource objects preserve their first ordinary fields through aliases in ${backend}`, async () => {
+    const result = native.transformSync({
+      filename: '/named-input.tsx',
+      moduleKind: 'commonjs',
+      options: { strictGuarantee: true, fineGrainedDom },
+      code: `import {render, $state} from 'fict';import {resource} from 'fict/plus'
+        const requests=[];let calls=0;const config={get token(){return ++calls}}
+        const api=resource({suspense:false,fetch:async(_,value)=>{
+          const key=[value.id,value.extra.token,value.extra.label,Object.hasOwn(value,'__proto__') && value.__proto__].join(':');requests.push(key);return key}})
+        function Child(props){let label='initial';const __proto__='own';const args={id:props.id,extra:{token:config.token,label},__proto__};
+          const alias=args;const result=api.read(alias);label='later';
+          return <button id="refresh" onClick={()=>result.refresh()}>{result.data}</button>}
+        function App(){let id=$state('A');return <main><button id="next" onClick={()=>id='B'}/><Child id={id}/></main>}
+        let host;export function mount(el){host=el;return render(()=><App/>,el)}
+        export function observe(){return [host.textContent,calls,[...requests]]}`,
+    })
+    assert.deepEqual(result.diagnostics, [])
+    const trace = await executeDomCommonJs(result.code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'click', selector: '#refresh' },
+        { kind: 'click', selector: '#next' },
+        { kind: 'record', label: 'requests' },
+      ],
+    })
+    assert.deepEqual(trace[0].value, [
+      'B:1:initial:own',
+      1,
+      ['A:1:initial:own', 'A:1:initial:own', 'B:1:initial:own'],
+    ])
+  })
   test(`mixed resource arguments evaluate live and ordinary fields in source order in ${backend}`, async () => {
     const result = native.transformSync({
       filename: '/field-order.tsx',

@@ -39,6 +39,11 @@ such as `{ id: props.id, token: config.token }`, the ID stays live and the
 ordinary token getter runs once. Calls, spreads and computed keys use
 JavaScript's normal argument evaluation.
 
+An immutable named data object used by `read` follows the same field rules.
+For example, `const args = { id: props.id, token: config.token }` captures the
+ordinary token when the object is first evaluated. Passing `args` or a const
+alias to `read` keeps the ID live across refreshes and prop changes.
+
 Pass `reactive(() => computeArgs())` to evaluate a function under tracking. Passing
 an ordinary function as data preserves its identity for the fetcher.
 

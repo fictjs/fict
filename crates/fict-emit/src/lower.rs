@@ -1580,12 +1580,14 @@ fn lower_function(
             if !matches!(function.kind, FunctionKind::Plain | FunctionKind::Module)
                 && matches!(&instruction.kind, HirInstructionKind::Call(call) if call.reactive_kind == Some(ReactiveCallKind::ResourceRead))
             {
+                let input = instruction
+                    .origin
+                    .primary_span
+                    .and_then(|span| hir.resource_input_snapshots.get(&span));
                 operations.push(EmitOperation::ReadResource {
-                    snapshot_fields: instruction
-                        .origin
-                        .primary_span
-                        .and_then(|span| hir.resource_input_snapshots.get(&span))
-                        .cloned()
+                    initializer: input.and_then(|plan| plan.initializer),
+                    snapshot_fields: input
+                        .map(|plan| plan.snapshot_fields.clone())
                         .unwrap_or_default(),
                     origin: instruction.origin,
                 });
