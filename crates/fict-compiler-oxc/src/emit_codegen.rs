@@ -5,7 +5,7 @@ use super::typescript::{
     rewrite_import_equals_extensions,
 };
 use super::typescript_namespace::lower_namespace_compatibility;
-use crate::commonjs::lower_standard_esm_to_commonjs;
+use crate::commonjs::{contains_standard_esm, lower_standard_esm_to_commonjs};
 use crate::{OxcCompileOptions, OxcCompileOutput, OxcModuleKind};
 use fict_diagnostics::{
     Diagnostic, DiagnosticCode, DiagnosticSeverity, GuaranteeClass, SourceIndex, SourceSpan,
@@ -113,6 +113,7 @@ pub fn emit_program_with_trace(
     }
     let mut program = parsed.program;
     let input_source_type = program.source_type;
+    let authored_module = contains_standard_esm(&program);
     let effective_module_kind = effective_module_kind(options.module_kind, input_source_type);
     if effective_module_kind == OxcModuleKind::Script && !emit.imports.is_empty() {
         diagnostics.push(emit_error(
@@ -853,8 +854,12 @@ pub fn emit_program_with_trace(
         return failed_output(diagnostics);
     }
     if effective_module_kind == OxcModuleKind::CommonJs
-        && let Err(diagnostic) =
-            lower_standard_esm_to_commonjs(&allocator, &mut program, transformed_scoping)
+        && let Err(diagnostic) = lower_standard_esm_to_commonjs(
+            &allocator,
+            &mut program,
+            transformed_scoping,
+            authored_module,
+        )
     {
         diagnostics.push(*diagnostic);
         return failed_output(diagnostics);

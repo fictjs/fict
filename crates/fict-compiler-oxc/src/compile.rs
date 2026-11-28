@@ -128,6 +128,7 @@ fn compile_syntax(
     }
 
     let mut program = parsed.program;
+    let authored_module = crate::commonjs::contains_standard_esm(&program);
     let semantic = SemanticBuilder::new()
         .with_check_syntax_error(true)
         .with_enum_eval(true)
@@ -220,8 +221,12 @@ fn compile_syntax(
         return failed_output(diagnostics);
     }
     if options.module_kind == OxcModuleKind::CommonJs
-        && let Err(diagnostic) =
-            lower_standard_esm_to_commonjs(&allocator, &mut program, transformed_scoping)
+        && let Err(diagnostic) = lower_standard_esm_to_commonjs(
+            &allocator,
+            &mut program,
+            transformed_scoping,
+            authored_module,
+        )
     {
         diagnostics.push(*diagnostic);
         return failed_output(diagnostics);

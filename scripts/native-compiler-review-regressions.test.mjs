@@ -398,3 +398,14 @@ test('C13 imported template tags are unbound and namespace tags keep their recei
     'import {tag} from "dep";import * as ns from "dep"; export const values=[tag(),tag`x`,ns.tag`x`]'
   assert.deepEqual(loadCommonJs(transform(src), { dep }).values, [true, true, false])
 })
+
+test('C14 CommonJS emission preserves module this, arrow captures and method receivers', () => {
+  const mod = loadCommonJs(
+    transform('export const a=this,b=(()=>this)();export class C{ x=this;method(){return this} }'),
+  )
+  assert.equal(mod.a, undefined)
+  assert.equal(mod.b, undefined)
+  const c = new mod.C()
+  assert.equal(c.x, c)
+  assert.equal(c.method(), c)
+})

@@ -45,6 +45,7 @@ pub(crate) fn lower_standard_esm_to_commonjs<'a>(
     allocator: &'a Allocator,
     program: &mut Program<'a>,
     scoping: Scoping,
+    authored_module: bool,
 ) -> Result<(), Box<Diagnostic>> {
     if !contains_standard_esm(program) {
         program.source_type = program.source_type.with_commonjs(true);
@@ -58,7 +59,13 @@ pub(crate) fn lower_standard_esm_to_commonjs<'a>(
         .flatten()
         .map(|reference_id| reference_id.index())
         .collect();
-    let scoping = traverse_mut(&mut ModuleSemantics, allocator, program, scoping, ());
+    let scoping = traverse_mut(
+        &mut ModuleSemantics { authored_module },
+        allocator,
+        program,
+        scoping,
+        (),
+    );
     let mut runner = ModuleRunnerTransform::new();
     let scoping = traverse_mut(&mut runner, allocator, program, scoping, ());
 
@@ -129,14 +136,40 @@ pub(crate) fn lower_standard_esm_to_commonjs<'a>(
     };
     let _ = traverse_mut(&mut adapter, allocator, program, scoping, ());
 
-    inject_commonjs_prelude(allocator, program, &adapter)?;
+    inject_commonjs_prelude(allocator, program, &adapter, authored_module)?;
     program.source_type = program.source_type.with_commonjs(true);
     Ok(())
 }
 
-struct ModuleSemantics;
+struct ModuleSemantics {
+    authored_module: bool,
+}
 
 impl<'a> Traverse<'a, ()> for ModuleSemantics {
+    fn enter_expression(&mut self, expression: &mut Expression<'a>, ctx: &mut TraverseCtx<'a, ()>) {
+        if self.authored_module
+            && matches!(expression, Expression::ThisExpression(_))
+            && !ctx.ancestors().any(|ancestor| {
+                matches!(
+                    ancestor,
+                    Ancestor::FunctionBody(_)
+                        | Ancestor::FunctionParams(_)
+                        | Ancestor::PropertyDefinitionValue(_)
+                        | Ancestor::AccessorPropertyValue(_)
+                        | Ancestor::StaticBlockBody(_)
+                )
+            })
+        {
+            let span = expression.span();
+            let zero = Expression::new_numeric_literal(span, 0.0, None, NumberBase::Decimal, ctx);
+            *expression = Expression::new_unary_expression(
+                span,
+                oxc::syntax::operator::UnaryOperator::Void,
+                zero,
+                ctx,
+            );
+        }
+    }
     fn enter_tagged_template_expression(
         &mut self,
         template: &mut oxc::ast::ast::TaggedTemplateExpression<'a>,
@@ -193,7 +226,7 @@ fn mixed_default_namespace_symbols(program: &Program<'_>) -> BTreeMap<usize, usi
     bindings
 }
 
-fn contains_standard_esm(program: &Program<'_>) -> bool {
+pub(crate) fn contains_standard_esm(program: &Program<'_>) -> bool {
     program.source_type.is_module()
         || program.body.iter().any(|statement| {
             matches!(
@@ -447,8 +480,9 @@ fn inject_commonjs_prelude<'a>(
     allocator: &'a Allocator,
     program: &mut Program<'a>,
     adapter: &CommonJsRunnerAdapter<'a>,
+    authored_module: bool,
 ) -> Result<(), Box<Diagnostic>> {
-    if !program.has_use_strict_directive() {
+    if authored_module && !program.has_use_strict_directive() {
         let builder = AstBuilder::new(allocator);
         program
             .directives
