@@ -205,6 +205,7 @@ pub fn emit_program_with_trace(
     jsx_getter_reads.extend(
         emit.jsx_getter_calls
             .iter()
+            .chain(&emit.jsx_getter_members)
             .map(|span| (span.start(), span.end())),
     );
     let derived_read_proofs =

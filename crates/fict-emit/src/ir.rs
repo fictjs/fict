@@ -1122,6 +1122,8 @@ pub struct EmitProgram {
     /// Calls evaluated by JSX consumers may read inputs through opaque bodies.
     /// Callable values themselves retain their authored function identity.
     pub jsx_getter_calls: Vec<SourceSpan>,
+    /// Projected reads which can invoke an accessor when consumed by JSX.
+    pub jsx_getter_members: Vec<SourceSpan>,
     pub module: EmitModulePlan,
     pub imports: Vec<RuntimeImportIntent>,
     pub functions: Vec<EmitFunction>,

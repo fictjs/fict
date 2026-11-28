@@ -431,6 +431,7 @@ fn lower_program(
         local_hook_returns: local_hook_returns.clone(),
         jsx_getter_bindings: jsx_getters.bindings.into_iter().collect(),
         jsx_getter_calls: jsx_getters.calls.into_iter().collect(),
+        jsx_getter_members: jsx_getters.members.into_iter().collect(),
         module: EmitModulePlan {
             source_fragment: module_source_fragment(hir),
             reserved_names: module_names.names(),

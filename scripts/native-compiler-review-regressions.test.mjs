@@ -550,3 +550,21 @@ test('C15 CommonJS exposes Node file locations and reports the ESM resolver boun
   const alias = loadCommonJs(transform('const m=import.meta;export const resolver=m["res"+"olve"]'))
   assert.throws(() => alias.resolver('./x'), /FICT-CJS-IMPORT-META-RESOLVE/)
 })
+
+test('C18 object and class getter reads in JSX observe captured state', async () => {
+  for (const fine of [true, false])
+    for (const reader of [
+      'const r={get v(){return n}}',
+      'class R{get v(){return n}};const r=new R()',
+    ])
+      assert.deepEqual(
+        await renderCase(
+          {
+            body: 'let n=$state(0);' + reader + ';return <button onClick={()=>n++}>{r.v}</button>',
+            steps: [record, click, record],
+          },
+          fine,
+        ),
+        ['0', '1'],
+      )
+})

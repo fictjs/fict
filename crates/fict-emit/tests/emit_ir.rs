@@ -88,6 +88,7 @@ fn program() -> EmitProgram {
         local_hook_returns: Default::default(),
         jsx_getter_bindings: Vec::new(),
         jsx_getter_calls: Vec::new(),
+        jsx_getter_members: Vec::new(),
         module: EmitModulePlan {
             source_fragment: None,
             reserved_names: vec!["createSignal".into(), "value".into()],

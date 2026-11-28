@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { act, render } from '@fictjs/testing-library'
 
 // Import components to test
 import {
@@ -16,7 +17,14 @@ import {
 } from '../src/components'
 
 import type { RouteDefinition } from '../src/types'
+import { useRoute } from '../src/context'
 import { createMemoryHistory } from '../src/history'
+
+function MatchedUser(props: { onMatch: (route: RouteDefinition | undefined) => void }) {
+  const route = useRoute()
+  props.onMatch(route.match()?.route)
+  return <span>User</span>
+}
 
 describe('Routes', () => {
   it('should be a function component', () => {
@@ -232,16 +240,20 @@ describe('createRouter', () => {
     expect(typeof result.Router).toBe('function')
   })
 
-  it('should preserve every programmatic route option', () => {
-    const preload = vi.fn()
+  it('should preserve every programmatic route option', async () => {
+    const preload = vi
+      .fn()
+      .mockResolvedValueOnce('ready')
+      .mockRejectedValueOnce(new Error('failed'))
     const matchFilters = { id: /^\d+$/ }
+    const recordMatch = vi.fn<(route: RouteDefinition | undefined) => void>()
     const routes: RouteDefinition[] = [
       {
         path: '/users/:id',
-        element: 'User' as any,
+        element: <MatchedUser onMatch={recordMatch} />,
         preload,
-        errorElement: 'Error' as any,
-        loadingElement: 'Loading' as any,
+        errorElement: 'Error',
+        loadingElement: 'Loading',
         matchFilters,
         key: 'user-route',
       },
@@ -249,17 +261,18 @@ describe('createRouter', () => {
     const history = createMemoryHistory({ initialEntries: ['/users/42'] })
 
     const { Router: ProgrammaticRouter } = createRouter(routes, { history })
-    const provider = ProgrammaticRouter({}) as any
-    const routesElement = provider.props.children
+    const { container } = render(() => <ProgrammaticRouter />)
 
-    expect(routesElement.props.routes).toBe(routes)
-    expect(routesElement.props.routes[0]).toMatchObject({
-      preload,
-      errorElement: 'Error',
-      loadingElement: 'Loading',
-      matchFilters,
-      key: 'user-route',
-    })
+    expect(container.textContent).toBe('Loading')
+    await vi.waitFor(() => expect(container.textContent).toBe('User'))
+    expect(recordMatch.mock.calls[0]?.[0]).toBe(routes[0])
+    expect(preload).toHaveBeenCalledWith(expect.objectContaining({ params: { id: '42' } }))
+
+    await act(() => history.push('/users/99'))
+    await vi.waitFor(() => expect(container.textContent).toBe('Error'))
+    await act(() => history.push('/users/not-a-number'))
+    expect(container.textContent).toBe('')
+    expect(preload).toHaveBeenCalledTimes(2)
   })
 })
 

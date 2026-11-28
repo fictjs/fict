@@ -8,6 +8,7 @@ use fict_hir::SourceSpan;
 pub(super) struct JsxGetterFacts {
     pub bindings: BTreeSet<BindingId>,
     pub calls: BTreeSet<SourceSpan>,
+    pub members: BTreeSet<SourceSpan>,
 }
 impl JsxGetterFacts {
     pub fn value_needs_getter(
@@ -28,6 +29,7 @@ impl JsxGetterFacts {
             || value.origin.primary_span.is_some_and(|span| {
                 self.calls
                     .iter()
+                    .chain(&self.members)
                     .any(|call| span.start() <= call.start() && call.end() <= span.end())
             })
     }
@@ -46,5 +48,15 @@ pub(super) fn collect_jsx_getters(hir: &HirFile, bindings: BTreeSet<BindingId>) 
         .filter(|instruction| matches!(instruction.kind, HirInstructionKind::Call(_)))
         .filter_map(|instruction| instruction.origin.primary_span)
         .collect();
-    JsxGetterFacts { bindings, calls }
+    // A projected read may invoke a JavaScript getter, including one supplied by
+    // a class or another module. Only the JSX consumer needs a tracking scope.
+    let members = hir.functions.iter().flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.instructions)
+        .filter(|i| matches!(&i.kind, HirInstructionKind::Read {place} if !place.projections.is_empty()))
+        .filter_map(|i| i.origin.primary_span).collect();
+    JsxGetterFacts {
+        bindings,
+        calls,
+        members,
+    }
 }
