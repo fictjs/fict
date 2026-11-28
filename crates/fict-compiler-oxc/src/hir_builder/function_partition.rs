@@ -291,9 +291,9 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         self.function_body_order.sort_by_key(|id| {
             let function = &self.function_facts[id.as_usize()];
             (
-                function.body_span.start(),
-                std::cmp::Reverse(function.body_span.end()),
-                std::cmp::Reverse(id.index()),
+                function.span.start(),
+                std::cmp::Reverse(function.span.end()),
+                id.index(),
             )
         });
     }
@@ -812,9 +812,9 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
     }
 
     pub(super) fn function_owner_for_span(&self, span: SourceSpan) -> FunctionId {
-        let index = self.function_body_order.partition_point(|id| {
-            self.function_facts[id.as_usize()].body_span.start() <= span.start()
-        });
+        let index = self
+            .function_body_order
+            .partition_point(|id| self.function_facts[id.as_usize()].span.start() <= span.start());
         let Some(mut id) = index
             .checked_sub(1)
             .map(|index| self.function_body_order[index])
@@ -823,7 +823,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         };
         loop {
             let function = &self.function_facts[id.as_usize()];
-            if span_contains(function.body_span, span) {
+            if span_contains(function.span, span) {
                 return id;
             }
             if function.parent == id {

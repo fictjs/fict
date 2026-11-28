@@ -6362,18 +6362,15 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
 
     fn directly_referenced_bindings(&self, function: &FunctionFact) -> Vec<BindingId> {
         let children = &self.function_children[function.id.as_usize()];
-        self.bindings_from_references(self.references_in_span(function.body_span).filter(
-            |reference| {
-                let index = children.partition_point(|id| {
-                    self.function_facts[id.as_usize()].span.start() <= reference.span.start()
-                });
-                index.checked_sub(1).is_none_or(|index| {
-                    let nested = self.function_facts[children[index].as_usize()].span;
-                    !span_contains(function.body_span, nested)
-                        || !span_contains(nested, reference.span)
-                })
-            },
-        ))
+        self.bindings_from_references(self.references_in_span(function.span).filter(|reference| {
+            let index = children.partition_point(|id| {
+                self.function_facts[id.as_usize()].span.start() <= reference.span.start()
+            });
+            index.checked_sub(1).is_none_or(|index| {
+                let nested = self.function_facts[children[index].as_usize()].span;
+                !span_contains(function.span, nested) || !span_contains(nested, reference.span)
+            })
+        }))
     }
 
     fn add_fragment(

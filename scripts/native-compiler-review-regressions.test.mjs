@@ -312,3 +312,26 @@ test('C19 returning loops follow the public strict and migration control-flow po
       assert.ok(!r.diagnostics.some(d => d.code === 'FICT-OXC-EMIT-CONDITIONAL-RETURN'))
     }
 })
+
+test('C02 nested defaults read the current signal in inline events and component helpers', async () => {
+  for (const fine of [true, false])
+    for (const clickBody of [
+      '[undefined].forEach((x=n)=>{n=x+1})',
+      '(function({x=n}={}){n=x+1})()',
+      'helper()',
+    ]) {
+      assert.deepEqual(
+        await renderCase(
+          {
+            body:
+              'let n=$state(0);function helper(x=n){n=x+1}return <button onClick={()=>{' +
+              clickBody +
+              '}}>{n}</button>',
+            steps: [record, click, record, click, record],
+          },
+          fine,
+        ),
+        ['0', '1', '2'],
+      )
+    }
+})
