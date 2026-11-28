@@ -2573,7 +2573,17 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         return transformed
       } catch (error) {
         if (error instanceof StaleMetadataRequestError) throw error
-        // Better error handling
+        // Preparation may compile a dependency before Vite transforms the importer.
+        if (error instanceof NativeDiagnosticError) {
+          this.error({
+            id: error.id,
+            pluginCode: error.code,
+            message: `[fict] Transform failed for ${error.id}: ${error.message}`,
+            ...(error.loc ? { loc: error.loc } : {}),
+            cause: error,
+          })
+          return null
+        }
         const message =
           error instanceof Error ? error.message : 'Unknown error during Fict transformation'
 
@@ -4640,19 +4650,38 @@ function nativeIntegrationDiagnostics(
   })
 }
 
-function consumeNativeScanResult(result: ScanResult, source: string, filename: string): string[] {
-  const errors = result.diagnostics.filter(diagnostic => diagnostic.severity === 'error')
-  if (errors.length > 0) {
-    const error = new SyntaxError(
-      errors.map(diagnostic => formatNativeDiagnostic(diagnostic, source, filename)).join('\n'),
-    ) as SyntaxError & { code?: string; loc?: { line: number; column: number } }
-    const first = errors[0]!
-    error.code = first.code
-    if (first.primarySpan) {
-      error.loc = sourcePositionForByteOffset(source, first.primarySpan.start)
-    }
-    throw error
+class NativeDiagnosticError extends SyntaxError {
+  readonly loc?: { file: string; line: number; column: number }
+
+  constructor(
+    readonly id: string,
+    readonly code: string,
+    message: string,
+    position?: { line: number; column: number },
+  ) {
+    super(message)
+    if (position) this.loc = { file: id, line: position.line, column: position.column - 1 }
   }
+}
+
+function throwNativeDiagnostics(
+  diagnostics: FictDiagnostic[],
+  source: string,
+  filename: string,
+): void {
+  const errors = diagnostics.filter(diagnostic => diagnostic.severity === 'error')
+  const first = errors[0]
+  if (!first) return
+  throw new NativeDiagnosticError(
+    filename,
+    first.code,
+    errors.map(diagnostic => formatNativeDiagnostic(diagnostic, source, filename)).join('\n'),
+    first.primarySpan ? sourcePositionForByteOffset(source, first.primarySpan.start) : undefined,
+  )
+}
+
+function consumeNativeScanResult(result: ScanResult, source: string, filename: string): string[] {
+  throwNativeDiagnostics(result.diagnostics, source, filename)
 
   return Array.from(
     new Set(
@@ -4681,18 +4710,7 @@ function consumeNativeCompileResult(
     options.explain(nativeExplainForPlugin(result.explain, source, filename))
   }
 
-  const errors = result.diagnostics.filter(diagnostic => diagnostic.severity === 'error')
-  if (errors.length > 0) {
-    const error = new SyntaxError(
-      errors.map(diagnostic => formatNativeDiagnostic(diagnostic, source, filename)).join('\n'),
-    ) as SyntaxError & { code?: string; loc?: { line: number; column: number } }
-    const first = errors[0]!
-    error.code = first.code
-    if (first.primarySpan) {
-      error.loc = sourcePositionForByteOffset(source, first.primarySpan.start)
-    }
-    throw error
-  }
+  throwNativeDiagnostics(result.diagnostics, source, filename)
 
   return {
     code: result.code,

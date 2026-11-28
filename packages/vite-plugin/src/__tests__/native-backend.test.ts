@@ -1285,6 +1285,57 @@ describe('Rust compiler backend', () => {
     ).rejects.toThrow(/\[FICT-PARSE\].*unexpected token[\s\S]*broken\.ts:1:8/)
   })
 
+  it('attributes a dependency error to the file and UTF-16 column that produced it', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'fict-diagnostic-owner-'))
+    const bad = path.join(root, 'bad.ts')
+    const entry = path.join(root, 'main.tsx')
+    const badSource = 'const café = nope()'
+    const source = "import './bad'; export const App = 1"
+    await writeFile(bad, badSource)
+    await writeFile(entry, source)
+    native.scan.mockImplementation(async request => scanAllStaticImports(request as ScanRequest))
+    native.scanSync.mockImplementation(request => scanAllStaticImports(request as ScanRequest))
+    native.transform.mockImplementation(async request =>
+      compileResult({
+        diagnostics:
+          (request as CompileRequest).filename === bad
+            ? [
+                {
+                  code: 'FICT-TEST',
+                  severity: 'error',
+                  message: 'invalid dependency',
+                  primarySpan: { start: 14, end: 18 },
+                  secondaryLabels: [],
+                  help: null,
+                  notes: [],
+                  guaranteeClass: 'unsupported',
+                },
+              ]
+            : [],
+      }),
+    )
+    const plugin = createTestPlugin({
+      cache: false,
+      useTypeScriptProject: false,
+      functionSplitting: false,
+    })
+    plugin.configResolved?.({ ...config, root } as never)
+    const error = vi.fn((diagnostic: unknown): never => {
+      throw diagnostic
+    })
+    try {
+      await expect(
+        plugin.transform?.call({ ...context(), error } as never, source, entry),
+      ).rejects.toMatchObject({
+        id: bad,
+        pluginCode: 'FICT-TEST',
+        loc: { file: bad, line: 1, column: 13 },
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('fails before compilation when the native module scan reports a parser error', async () => {
     native.scan.mockImplementation(async request =>
       scanResult(request as ScanRequest, {
