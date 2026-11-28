@@ -909,11 +909,25 @@ export function setElementProperty(el: Element, key: string, value: unknown): vo
   }
 }
 
+function selectOptionValue(option: HTMLOptionElement): string {
+  // A browser supplies the HTML option text algorithm through its value getter.
+  // Server DOMs without option.text need the same script exclusion and ASCII whitespace rules.
+  if (option.hasAttribute('value') || typeof option.text === 'string') return option.value
+  function text(node: Node): string {
+    if (node.nodeType === 3) return node.nodeValue ?? ''
+    if ((node as Element).localName === 'script') return ''
+    return Array.from(node.childNodes, text).join('')
+  }
+  return text(option)
+    .replace(/[\t\n\f\r ]+/g, ' ')
+    .replace(/^ | $/g, '')
+}
+
 function applySelectValue(select: HTMLSelectElement, value: unknown): void {
   if (Array.isArray(value) && (select.multiple || select.hasAttribute('multiple'))) {
     const values = new Set(value.map(item => String(item)))
     for (const option of Array.from(select.options)) {
-      setOrdinaryElementProperty(option, 'selected', values.has(option.value))
+      setOrdinaryElementProperty(option, 'selected', values.has(selectOptionValue(option)))
     }
     return
   }
@@ -927,7 +941,7 @@ function applySelectValue(select: HTMLSelectElement, value: unknown): void {
   }
   const expected = '' + ((value ?? '') as string)
   const options = Array.from(select.options)
-  const matched = options.find(option => option.value === expected)
+  const matched = options.find(option => selectOptionValue(option) === expected)
   for (const option of options) option.selected = false
   if (matched) matched.selected = true
   else select.selectedIndex = -1

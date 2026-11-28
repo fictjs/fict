@@ -42,6 +42,17 @@ describe('@fictjs/ssr', () => {
       ])
     })
 
+    it('matches an implicit option value using normalized HTML option text', () => {
+      const { document } = createSSRDocument()
+      const select = document.createElement('select')
+      select.innerHTML = '<option>other</option><option> B\n <script>ignored</script> C </option>'
+      setProp(select, 'value', 'B C')
+      expect(Array.from(select.options, option => option.hasAttribute('selected'))).toEqual([
+        false,
+        true,
+      ])
+    })
+
     it('serializes only the first duplicate value for a multiple select assignment', () => {
       const { document } = createSSRDocument()
       const select = document.createElement('select')
