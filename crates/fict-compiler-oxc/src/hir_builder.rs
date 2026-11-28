@@ -118,6 +118,7 @@ use projection_budget::{
 mod inline_jsx_functions;
 mod jsx_spread_children;
 mod lifecycle_cleanup;
+mod local_projection;
 mod macro_policy;
 mod memo_side_effects;
 mod native_jsx_spreads;
@@ -3605,6 +3606,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             },
         );
         let mut collector = ReactiveEscapeCollector {
+            semantic: self.semantic,
             lifecycle_calls: BTreeSet::new(),
             factory_callbacks: &factory_callbacks,
             scoping: self.semantic.scoping(),
@@ -42494,6 +42496,7 @@ enum CallbackResultDisposition {
 }
 
 struct ReactiveEscapeCollector<'facts, 'semantic, 'reactive> {
+    semantic: &'semantic Semantic<'semantic>,
     lifecycle_calls: BTreeSet<(u32, u32)>,
     factory_callbacks: &'facts factory_callbacks::FactoryCallbacks,
     scoping: &'semantic Scoping,
@@ -42920,6 +42923,13 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
             .contains(&(call.span.start, call.span.end))
             && self.runtime_callbacks_are_synchronous(arguments))
             || self.is_non_escaping_callback_host(&call.callee, arguments)
+        {
+            return;
+        }
+        if local_projection::reads_scalar(self.semantic, self.callback_aliases, call)
+            && arguments
+                .iter()
+                .all(|arg| !arg.spread && self.callback_captures(*arg).is_empty())
         {
             return;
         }

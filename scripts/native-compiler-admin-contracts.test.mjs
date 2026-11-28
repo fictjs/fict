@@ -229,3 +229,27 @@ test('a paired interval updates $state and stops on teardown', async () => {
   ])
     assert.ok(compile(invalid).diagnostics.some(d => d.code === 'FICT-R005'))
 })
+
+test('a local scalar field reader may borrow a reactive record without retaining it', () => {
+  const code = `function read(row: Record<string, unknown>, key:string) { return String(row[key] ?? '') }
+    export function App({data, field}: {data:Record<string,unknown>,field:string}) {return <p>{read(data,field)}</p>}`
+  const compile = source =>
+    native.transformSync({
+      code: source,
+      filename: '/scalar-field.tsx',
+      options: { strictGuarantee: true },
+    })
+  for (const scalar of ["String(row[key] ?? '')", 'Number(row[key])', 'typeof row[key]'])
+    assert.deepEqual(compile(code.replace("String(row[key] ?? '')", scalar)).diagnostics, [])
+  for (const body of [
+    'return external(row)',
+    'saved=row;return String(row[key])',
+    'return () => row[key]',
+  ]) {
+    const result = compile(code.replace("return String(row[key] ?? '')", body))
+    assert.ok(
+      result.diagnostics.some(d => d.code === 'FICT-R002'),
+      body,
+    )
+  }
+})
