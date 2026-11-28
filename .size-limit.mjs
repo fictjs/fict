@@ -14,15 +14,15 @@ export default [
   {
     name: 'Fict package (ESM)',
     path: 'packages/fict/dist/index.js',
-    // Distributed ESM with VNode reconciliation: 31,432 B at 7a191bd3.
-    limit: '31.6 KB',
+    // Distributed ESM measured 32,084 B with reactive rows, forms and strict hydration.
+    limit: '32.1 KB',
     modifyEsbuildConfig: production,
   },
   {
     name: 'Fict package (CJS)',
     path: 'packages/fict/dist/index.cjs',
-    // Distributed CJS with advanced APIs and VNode reconciliation: 48,624 B.
-    limit: '48.8 KB',
+    // Distributed CJS measured 49,355 B with the same runtime and advanced APIs.
+    limit: '49.4 KB',
     modifyEsbuildConfig: production,
   },
   {
@@ -45,8 +45,8 @@ export default [
     name: 'Fict package resource (ESM)',
     path: 'packages/fict/dist/plus.js',
     import: '{ resource }',
-    // Resource includes the shared Suspense renderer and reconciler: 26,859 B.
-    limit: '27 KB',
+    // Resource measured 27,682 B with the shared Suspense renderer and reconciler.
+    limit: '27.7 KB',
     modifyEsbuildConfig: production,
   },
 ]
