@@ -256,3 +256,19 @@ test('C31 component function length preserves the first default parameter', asyn
       ['0:2'],
     )
 })
+
+test('C29 direct nullish props throw without reading unused defaults', async () => {
+  const declarations =
+    'let calls=0;function Child({v=++calls}){return <i>ok</i>} function check(v){try{Child(v);return false}catch(e){return e instanceof TypeError}}'
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations,
+          body: 'return <div><Child/>{String(check(null))}:{String(check(undefined))}:{calls}</div>',
+        },
+        fine,
+      ),
+      ['oktrue:true:0'],
+    )
+})

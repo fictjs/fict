@@ -4811,6 +4811,37 @@ impl<'a> AstRewriter<'a, '_> {
             );
             insertion_index += 1;
         }
+        // Preserve RequireObjectCoercible without touching any property or lazy default.
+        let span = parameter.span;
+        let root = VariableDeclarator::new(
+            span,
+            VariableDeclarationKind::Const,
+            BindingPattern::new_object_pattern(
+                span,
+                ArenaVec::new_in(&self.allocator),
+                NONE,
+                &builder,
+            ),
+            NONE,
+            Some(Expression::new_identifier(
+                span,
+                self.allocator.alloc_str(&plan.source),
+                &builder,
+            )),
+            false,
+            &builder,
+        );
+        body.statements.insert(
+            insertion_index,
+            Statement::new_variable_declaration(
+                span,
+                VariableDeclarationKind::Const,
+                ArenaVec::from_value_in(root, &self.allocator),
+                false,
+                &builder,
+            ),
+        );
+        insertion_index += 1;
         for binding in &plan.bindings {
             let span = Span::new(binding.origin.start(), binding.origin.end());
             for check in &binding.checks {
