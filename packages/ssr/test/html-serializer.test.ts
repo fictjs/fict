@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseHTML } from 'linkedom'
 
 import { render } from '@fictjs/runtime'
+import { reactive } from '@fictjs/runtime/advanced'
 import type { FictNode } from '@fictjs/runtime'
 
 import { serializeHtmlNode } from '../src/html-serializer'
@@ -690,6 +691,17 @@ describe('HTML void element child validation', () => {
         props: { children: { type: LostChild, props: {} } },
       })),
     ).toThrowError(/Cannot serialize <input> with 1 child node.*resumable scope/i)
+  })
+
+  it('renders a keyed input without adding a child range inside it', () => {
+    const html = renderToString(
+      () => ({
+        type: 'div',
+        props: { children: reactive(() => [{ type: 'input', key: 1, props: { value: 'draft' } }]) },
+      }),
+      { includeSnapshot: false },
+    )
+    expect(html).toContain('<input value="draft">')
   })
 
   it('continues to serialize empty HTML void elements without closing tags', () => {

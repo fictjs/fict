@@ -173,6 +173,7 @@ export function assign(
 
 export { resolvePath, getSlotEnd } from './node-ops'
 export { assertValidDOMElementName, assertValidDOMAttributeName } from './dom-names'
+export { isHTMLVoidElement } from './html-void-elements'
 
 // ============================================================================
 // Event Delegation (Compiler-generated code)

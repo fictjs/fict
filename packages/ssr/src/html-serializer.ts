@@ -1,29 +1,10 @@
 import { assertValidDOMAttributeName, assertValidDOMElementName } from '@fictjs/runtime/internal'
+import { isHTMLVoidElement } from '../../runtime/src/html-void-elements'
 
 const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml'
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
 const MATHML_NAMESPACE = 'http://www.w3.org/1998/Math/MathML'
 const MATHML_TEXT_INTEGRATION_EXCEPTIONS = new Set(['mglyph', 'malignmark'])
-
-const HTML_VOID_ELEMENTS = new Set([
-  'area',
-  'base',
-  'basefont',
-  'bgsound',
-  'br',
-  'col',
-  'embed',
-  'hr',
-  'img',
-  'input',
-  'keygen',
-  'link',
-  'meta',
-  'param',
-  'source',
-  'track',
-  'wbr',
-])
 
 // In these elements, character references are not decoded by the HTML parser.
 // Escaping the whole text as `&lt;` would therefore change executable script,
@@ -342,7 +323,7 @@ function serializeElement(element: Element, serializedParent: Element | null): s
     html += ` ${attribute.name}="${escapeAttributeValue(attribute.value)}"`
   }
 
-  if (isHtml && HTML_VOID_ELEMENTS.has(normalizedTagName)) {
+  if (isHtml && isHTMLVoidElement(normalizedTagName)) {
     assertEmptyHtmlVoidElement(element, normalizedTagName)
     return `${html}>`
   }

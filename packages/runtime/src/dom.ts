@@ -52,6 +52,7 @@ import {
 import { getSafeDevtoolsHook as getDevtoolsHook } from './devtools'
 import { isDocumentFragmentLike, isHTMLElementLike, isNodeLike } from './dom-guards'
 import { assertValidDOMAttributeName, assertValidDOMElementName } from './dom-names'
+import { isHTMLVoidElement } from './html-void-elements'
 import { __fictPushContext, __fictPopContext, __fictGetCurrentComponentId } from './hooks'
 import {
   claimNodes,
@@ -918,9 +919,16 @@ function createElementWithContext(
         resolvedNamespace === 'mathml' ? 'mathml' : resolvedNamespace === 'svg',
       )
     } else applyProps(el, vnode.props ?? {}, resolvedNamespace)
+    // A live child range inserts markers. HTML parsing discards every child
+    // of a void element, so materialize only explicitly supplied children there.
+    const children = source
+      ? namespaceURI === null && isHTMLVoidElement(semanticTagName)
+        ? source().children
+        : reactive(() => source().children)
+      : vnode.props?.children
     appendChildren(
       childParent,
-      (source ? reactive(() => source().children) : vnode.props?.children) as FictNode,
+      children as FictNode,
       resolveChildNamespace(resolvedNamespace, el),
       ownerDocument,
     )
