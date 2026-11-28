@@ -37,6 +37,7 @@
     "build:chrome": "vite build --mode chrome && vite build --config vite.page.config.ts --mode chrome",
     "build:firefox": "vite build --mode firefox && vite build --config vite.page.config.ts --mode firefox",
     "test": "vitest run",
+    "test:vite": "node ../../scripts/devtools-vite-smoke.mjs",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "lint": "eslint src",

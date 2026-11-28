@@ -7,7 +7,7 @@
 
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { Plugin, ViteDevServer } from 'vite'
@@ -106,12 +106,8 @@ export interface FictDevToolsOptions {
 }
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-// Resolve to package root
-// When built for package output, chunks are in dist/, so we go up 1 level
-// When running from source (src/vite/), we go up 2 levels
-const packageRoot = __dirname.includes('dist')
-  ? resolve(__dirname, '..')
-  : resolve(__dirname, '../..')
+// The plugin can execute from src/vite, dist/vite or a shared dist chunk.
+const packageRoot = resolve(__dirname, basename(__dirname) === 'vite' ? '../..' : '..')
 
 const OPEN_IN_EDITOR_TOKEN_HEADER = 'x-fict-devtools-token'
 
