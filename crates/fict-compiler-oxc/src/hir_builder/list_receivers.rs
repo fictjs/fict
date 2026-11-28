@@ -246,3 +246,230 @@ fn numeric_index(semantic: &Semantic<'_>, index: &Expression<'_>) -> bool {
             },
         )
 }
+
+pub(super) fn raw_jsx_list_expression(
+    scoping: &Scoping,
+    known_arrays: &BTreeSet<SymbolId>,
+    aliases: &StaticHookAliases,
+    expression: &Expression<'_>,
+) -> Option<RawJsxListExpression> {
+    let call = match expression.get_inner_expression() {
+        Expression::CallExpression(call) => call.as_ref(),
+        Expression::ChainExpression(chain) => match &chain.expression {
+            ChainElement::CallExpression(call) => call.as_ref(),
+            ChainElement::TSNonNullExpression(_)
+            | ChainElement::ComputedMemberExpression(_)
+            | ChainElement::StaticMemberExpression(_)
+            | ChainElement::PrivateFieldExpression(_) => return None,
+        },
+        _ => return None,
+    };
+    if call.optional || call.arguments.len() != 1 {
+        return None;
+    }
+    let (items, optional) = match call.callee.get_inner_expression() {
+        Expression::StaticMemberExpression(member) if member.property.name == "map" => {
+            (&member.object, member.optional)
+        }
+        Expression::ComputedMemberExpression(member)
+            if matches!(member.expression.get_inner_expression(),
+                    Expression::StringLiteral(property) if property.value == "map") =>
+        {
+            (&member.object, member.optional)
+        }
+        _ => return None,
+    };
+    let receiver_span = items.span();
+    if !aliases
+        .list_receivers
+        .contains_key(&(receiver_span.start, receiver_span.end))
+        && !aliases.receiver_method_is_intact(scoping, items, StateReceiverKind::Array, "map")
+    {
+        return None;
+    }
+    let callback = call.arguments[0].as_expression()?.get_inner_expression();
+    let (parameters, returned, function_expression) = match callback {
+        Expression::ArrowFunctionExpression(callback) if !callback.r#async => (
+            &callback.params,
+            analyze_direct_arrow_return(callback)?,
+            false,
+        ),
+        Expression::FunctionExpression(callback)
+            if !callback.r#async
+                && !callback.generator
+                && callback.id.is_none()
+                && callback.this_param.is_none() =>
+        {
+            (
+                &callback.params,
+                analyze_direct_function_return(callback)?,
+                true,
+            )
+        }
+        _ => return None,
+    };
+    if parameters.rest.is_some() || !(1..=2).contains(&parameters.items.len()) {
+        return None;
+    }
+    let item = simple_parameter_symbol(parameters, 0)?;
+    let index = if parameters.items.len() == 2 {
+        Some(simple_parameter_symbol(parameters, 1)?)
+    } else {
+        None
+    };
+    let returned_expression = returned.expression.get_inner_expression();
+    let Expression::JSXElement(element) = returned_expression else {
+        return None;
+    };
+    let key = direct_jsx_key_span(element).ok()?;
+    let (key_source, key_alias_initializer) = match returned.key_alias {
+        Some((alias, initializer)) => {
+            key?;
+            let key_expression = direct_jsx_key_expression(element)?.get_inner_expression();
+            let aliases_key = match key_expression {
+                Expression::Identifier(identifier) => identifier
+                    .reference_id
+                    .get()
+                    .and_then(|reference| scoping.get_reference(reference).symbol_id())
+                    .is_some_and(|resolved| resolved == alias),
+                _ => false,
+            };
+            if aliases_key {
+                let initializer = source_span(initializer.span());
+                (Some(initializer), Some(initializer))
+            } else {
+                // A leading `const` that is not the key is an ordinary callback
+                // local. Keep the list keyed by its own key expression, but only
+                // when the runtime key function can evaluate that expression
+                // without the callback-local binding.
+                if expression_references_symbol(scoping, key_expression, alias) {
+                    return None;
+                }
+                (key, None)
+            }
+        }
+        None => (key, None),
+    };
+    let mut references = ListParameterReferenceCollector {
+        scoping,
+        item,
+        index,
+        item_references: Vec::new(),
+        index_references: Vec::new(),
+        readonly: true,
+        uses_arguments: false,
+        context_sensitive: false,
+    };
+    references.visit_expression(callback);
+    if !references.readonly
+        || references.uses_arguments
+        || function_expression && references.context_sensitive
+    {
+        return None;
+    }
+    references.item_references.sort_unstable();
+    references.item_references.dedup();
+    references.index_references.sort_unstable();
+    references.index_references.dedup();
+    if let Some(key) = key {
+        references
+            .item_references
+            .retain(|reference| reference.start() < key.start() || reference.end() > key.end());
+        references
+            .index_references
+            .retain(|reference| reference.start() < key.start() || reference.end() > key.end());
+    }
+    if let Some(initializer) = key_alias_initializer {
+        references.item_references.retain(|reference| {
+            reference.start() < initializer.start() || reference.end() > initializer.end()
+        });
+        references.index_references.retain(|reference| {
+            reference.start() < initializer.start() || reference.end() > initializer.end()
+        });
+    }
+    let receiver = classify_raw_list_receiver(scoping, known_arrays, aliases, items)?;
+    Some(RawJsxListExpression {
+        items: source_span(items.span()),
+        optional,
+        receiver,
+        callback: source_span(callback.span()),
+        key,
+        key_source,
+        key_alias_initializer,
+        item_references: references.item_references,
+        index_references: references.index_references,
+        needs_index: index.is_some(),
+    })
+}
+
+fn classify_raw_list_receiver(
+    scoping: &Scoping,
+    known_arrays: &BTreeSet<SymbolId>,
+    aliases: &StaticHookAliases,
+    expression: &Expression<'_>,
+) -> Option<RawJsxListReceiver> {
+    let span = expression.span();
+    if let Some(&root) = aliases.list_receivers.get(&(span.start, span.end)) {
+        return Some(RawJsxListReceiver::Binding {
+            root,
+            projected: false,
+            known_array: true,
+        });
+    }
+    match expression.get_inner_expression() {
+        Expression::ArrayExpression(_) => Some(RawJsxListReceiver::ArrayLiteral),
+        Expression::Identifier(identifier) => scoping
+            .get_reference(identifier.reference_id.get()?)
+            .symbol_id()
+            .map(|root| RawJsxListReceiver::Binding {
+                root,
+                projected: false,
+                known_array: known_arrays.contains(&root),
+            }),
+        Expression::StaticMemberExpression(_)
+        | Expression::ComputedMemberExpression(_)
+        | Expression::PrivateFieldExpression(_) => {
+            expression_root_symbol(scoping, expression).map(|root| RawJsxListReceiver::Binding {
+                root,
+                projected: true,
+                known_array: false,
+            })
+        }
+        Expression::CallExpression(call) if !call.optional => {
+            let (receiver, method) = match call.callee.get_inner_expression() {
+                Expression::StaticMemberExpression(member)
+                    if !member.optional
+                        && trusted_array_returning_method(member.property.name.as_str()) =>
+                {
+                    (&member.object, member.property.name.as_str())
+                }
+                Expression::ComputedMemberExpression(member) if !member.optional => {
+                    let Expression::StringLiteral(property) =
+                        member.expression.get_inner_expression()
+                    else {
+                        return None;
+                    };
+                    if !trusted_array_returning_method(property.value.as_str()) {
+                        return None;
+                    }
+                    (&member.object, property.value.as_str())
+                }
+                _ => return None,
+            };
+            if !aliases.receiver_method_is_intact(
+                scoping,
+                receiver,
+                StateReceiverKind::Array,
+                method,
+            ) {
+                return None;
+            }
+            classify_raw_list_receiver(scoping, known_arrays, aliases, receiver)
+        }
+        _ => None,
+    }
+}
+
+fn trusted_array_returning_method(name: &str) -> bool {
+    matches!(name, "filter" | "map" | "slice" | "toReversed" | "toSorted")
+}
