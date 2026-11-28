@@ -434,6 +434,125 @@ for (const control of ['if', 'switch']) {
 }
 
 for (const fineGrainedDom of [true, false]) {
+  test(`statement branches before reactive returns keep setup semantics (fineGrainedDom=${fineGrainedDom})`, async () => {
+    const code = compile(
+      `
+      import { $state, render } from 'fict'
+      const VERBOSE = true
+      const setups = []
+      let root
+      function App() {
+        let count = $state(0)
+        if (VERBOSE) setups.push('statement')
+        { if (VERBOSE) setups.push('block') }
+        if (count > 1) return <b onClick={() => count++}>many {count}</b>
+        return <button onClick={() => count++}>{count}</button>
+      }
+      export function mount(host) { root = host; return render(() => <App />, host) }
+      export function observe() { return [root.textContent, setups.join(',')] }
+    `,
+      { fineGrainedDom },
+    )
+    const result = await executeDomCommonJs(code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'initial' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'one' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'many' },
+        { kind: 'click', selector: 'b' },
+        { kind: 'record', label: 'more' },
+      ],
+    })
+    assert.deepEqual(result, [
+      { label: 'initial', value: ['0', 'statement,block'] },
+      { label: 'one', value: ['1', 'statement,block'] },
+      { label: 'many', value: ['many 2', 'statement,block'] },
+      { label: 'more', value: ['many 3', 'statement,block'] },
+    ])
+  })
+}
+
+for (const [label, statement] of [
+  ['side effect', `if (props.verbose) console.log('render')`],
+  ['assignment', `if (n > 2) { tone = 'loud' }`],
+  ['switch assignment', `switch (n) { case 3: tone = 'loud'; break; default: tone = 'quiet' }`],
+]) {
+  for (const strictGuarantee of [true, false]) {
+    test(`reactive ${label} branches before returns report their own fallback (strict=${strictGuarantee})`, () => {
+      const result = native.transformSync({
+        filename: '/leading-branch.tsx',
+        moduleKind: 'commonjs',
+        options: { strictGuarantee },
+        code: `import { $state } from 'fict'
+          export function App(props) {
+            let n = $state(0)
+            let tone = 'quiet'
+            ${statement}
+            if (n > 4) return <b>{tone}:{n}</b>
+            return <i>{tone}:{n}</i>
+          }`,
+      })
+      assert.deepEqual(
+        result.diagnostics.map(diagnostic => [
+          diagnostic.code,
+          diagnostic.severity,
+          diagnostic.guaranteeClass,
+        ]),
+        [['FICT-R006', strictGuarantee ? 'error' : 'warning', 'fallback']],
+      )
+      assert.equal(Boolean(result.code), !strictGuarantee)
+    })
+  }
+}
+
+for (const fineGrainedDom of [true, false]) {
+  test(`opt-out regions before returns stay live inside each branch (fineGrainedDom=${fineGrainedDom})`, async () => {
+    const result = native.transformSync({
+      filename: '/leading-region.tsx',
+      moduleKind: 'commonjs',
+      options: { dev: false, strictGuarantee: false, fineGrainedDom },
+      code: `
+        import { $state, render } from 'fict'
+        let root
+        function App() {
+          let n = $state(0)
+          let tone = 'quiet'
+          if (n > 1) { tone = 'loud' }
+          if (n > 2) return <b onClick={() => n++}>{tone}:{n}</b>
+          return <button onClick={() => n++}>{tone}:{n}</button>
+        }
+        export function mount(host) { root = host; return render(() => <App />, host) }
+        export function observe() { return root.textContent }
+      `,
+    })
+    assert.deepEqual(
+      result.diagnostics.map(diagnostic => diagnostic.code),
+      ['FICT-R006'],
+    )
+    const observations = await executeDomCommonJs(result.code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'initial' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'region' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'branch' },
+      ],
+    })
+    assert.deepEqual(observations, [
+      { label: 'initial', value: 'quiet:0' },
+      { label: 'region', value: 'loud:2' },
+      { label: 'branch', value: 'loud:3' },
+    ])
+  })
+}
+
+for (const fineGrainedDom of [true, false]) {
   test(`bug 34: context providers hydrate their live subtree (fineGrainedDom=${fineGrainedDom})`, async () => {
     const code = compile(
       `

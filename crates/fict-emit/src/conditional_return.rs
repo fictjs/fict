@@ -5,7 +5,7 @@ use fict_hir::{
     BlockId, FunctionKind, HirFile, HirFunction, HirInstructionKind, LiteralValue, Origin,
     OriginKind, PlaceBase, SourceSpan, TerminatorKind, UnaryOperator, ValueId, ValueKind,
 };
-use fict_reactivity::{StructuredConstructKind, StructurizeAnalysis};
+use fict_reactivity::{StructuredConstruct, StructuredConstructKind, StructurizeAnalysis};
 use std::collections::BTreeSet;
 pub(crate) fn lower_conditional_returns(
     hir: &HirFile,
@@ -88,6 +88,11 @@ pub(crate) fn lower_conditional_returns(
             dynamic_blocks.extend(alternate_blocks);
             continue;
         }
+        // A return story starts at a construct that returns. When every branch rejoins, later
+        // returns are reached only through the continuation and belong to their own construct.
+        if !construct_returns(function, construct) {
+            continue;
+        }
         let Some((returned, story_blocks)) =
             returned_renderable_story(hir, function, construct.header)
         else {
@@ -120,6 +125,15 @@ pub(crate) fn lower_conditional_returns(
         });
     }
     use_dynamic_branch_helpers(function, &dynamic_blocks, operations);
+}
+
+fn construct_returns(function: &HirFunction, construct: &StructuredConstruct) -> bool {
+    construct.blocks.iter().any(|block| {
+        matches!(
+            function.blocks[block.as_usize()].terminator.kind,
+            TerminatorKind::Return { .. }
+        )
+    })
 }
 
 fn exact_control_flow_coverage(origin: Origin) -> Vec<SourceSpan> {
