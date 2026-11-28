@@ -2,6 +2,8 @@
 //! Prove the possible writes and uses before passing a getter to the keyed list emitter.
 use super::*;
 
+mod nested;
+
 #[derive(Clone, Copy)]
 enum Container<'a> {
     Signal,
@@ -58,6 +60,15 @@ pub(super) fn collect(
         let Some(value) = argument.as_expression() else {
             continue;
         };
+        if matches!(module, "fict" | "@fictjs/runtime" | "fict/plus")
+            && name == "$state"
+            && dense(value)
+        {
+            if let Some(proofs) = nested::receivers(semantic, symbol, value) {
+                facts.extend(proofs);
+            }
+            continue;
+        }
         let container = match (module, name.as_str()) {
             (
                 "fict/advanced"

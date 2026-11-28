@@ -4,6 +4,8 @@ use hook_accessor_reads::hook_return_accessor_reads;
 mod async_aliases;
 mod component_root;
 mod jsx_consumers;
+mod list_receivers;
+use list_receivers::trusted_jsx_list_values;
 
 use crate::{
     CleanupOwner, ComponentChild, ComponentProp, ComponentTarget, ConditionalKind,
@@ -3234,84 +3236,6 @@ fn is_runtime_resettable_boundary(hir: &HirFile, name: &JsxElementName) -> bool 
                     && matches!(properties.as_slice(), [name] if matches!(name.as_str(), "ErrorBoundary" | "Suspense"))
             }),
         JsxElementName::Intrinsic(_) | JsxElementName::Dynamic(_) => false,
-    }
-}
-fn trusted_jsx_list_values(
-    root: &JsxNode,
-    reactive: &BTreeMap<BindingId, ReactiveBindingSite>,
-    items: &BTreeSet<BindingId>,
-) -> BTreeSet<ValueId> {
-    enum Item<'a> {
-        Node(&'a JsxNode),
-        Child(&'a JsxChild),
-    }
-    let mut trusted = BTreeSet::new();
-    let mut stack = vec![Item::Node(root)];
-    while let Some(item) = stack.pop() {
-        match item {
-            Item::Node(JsxNode::Element(element)) => {
-                for attribute in &element.attributes {
-                    if let JsxAttribute::Named {
-                        value: JsxAttributeValue::Node(node),
-                        ..
-                    } = attribute
-                    {
-                        stack.push(Item::Node(node));
-                    }
-                }
-                stack.extend(element.children.iter().map(Item::Child));
-            }
-            Item::Node(JsxNode::Fragment { children, .. }) => {
-                stack.extend(children.iter().map(Item::Child));
-            }
-            Item::Child(JsxChild::Expression {
-                value,
-                list,
-                embedded_nodes,
-                ..
-            }) => {
-                if matches!(list, Some(list) if trusted_receiver(list.receiver, reactive, items)) {
-                    trusted.insert(*value);
-                }
-                stack.extend(embedded_nodes.iter().map(Item::Node));
-            }
-            Item::Child(JsxChild::Node(node)) => stack.push(Item::Node(node)),
-            Item::Child(JsxChild::Text { .. } | JsxChild::Spread { .. }) => {}
-        }
-    }
-    trusted
-}
-fn trusted_receiver(
-    receiver: JsxListReceiver,
-    reactive: &BTreeMap<BindingId, ReactiveBindingSite>,
-    items: &BTreeSet<BindingId>,
-) -> bool {
-    match receiver {
-        JsxListReceiver::ArrayLiteral => true,
-        JsxListReceiver::Binding {
-            known_array: true, ..
-        } => true,
-        JsxListReceiver::Binding { root, .. } if items.contains(&root) => true,
-        JsxListReceiver::Binding {
-            root,
-            projected: false,
-            known_array: false,
-        } => reactive.get(&root).is_some_and(|site| {
-            matches!(
-                site.kind,
-                ReactiveSlotKind::Signal
-                    | ReactiveSlotKind::Memo
-                    | ReactiveSlotKind::Async
-                    | ReactiveSlotKind::AsyncAccessor
-            )
-        }),
-        JsxListReceiver::Binding {
-            root,
-            projected: true,
-            known_array: false,
-        } => reactive
-            .get(&root)
-            .is_some_and(|site| site.kind == ReactiveSlotKind::Store),
     }
 }
 #[cfg(test)]

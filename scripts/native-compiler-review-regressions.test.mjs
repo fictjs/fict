@@ -162,3 +162,17 @@ test('C24 HTML aliases use the reflected attribute names', async () => {
       ],
     )
 })
+
+test('C03 nested row collections retain their own map method', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          body: `let rows=$state([{id:1,group:{map(cb){return [cb(7)]}}}]);
+    return <div>{rows.map(row=><li key={row.id}>{row.group.map(v=><i key={v}>{v}</i>)}</li>)}</div>`,
+        },
+        fine,
+      ),
+      ['7'],
+    )
+})
