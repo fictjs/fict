@@ -65,6 +65,7 @@ mod jsx_derived_inline;
 mod named_evaluation;
 mod operation_support;
 mod polymorphic_root;
+mod props_scope;
 mod pure_optimizer;
 mod reactive_graph;
 mod reactive_graph_output;
@@ -4827,6 +4828,13 @@ impl<'a> AstRewriter<'a, '_> {
         parameter.initializer = parameter_default
             .as_ref()
             .map(|value| ArenaBox::new_in(self.void_zero(value.span()), &self.allocator));
+        let parameter_span = parameter.span;
+        let trailing = self.prepare_prop_parameter_scope(
+            parameters,
+            body,
+            &plan,
+            defaults.values().chain(parameter_default.iter()),
+        );
         let mut insertion_index = 0;
         if let (Some(default), Some(default_expression)) = (&plan.default, parameter_default) {
             let default_span = Span::new(default.value.start(), default.value.end());
@@ -4854,7 +4862,7 @@ impl<'a> AstRewriter<'a, '_> {
             insertion_index += 1;
         }
         // Preserve RequireObjectCoercible without touching any property or lazy default.
-        let span = parameter.span;
+        let span = parameter_span;
         let root = VariableDeclarator::new(
             span,
             VariableDeclarationKind::Const,
@@ -5030,6 +5038,11 @@ impl<'a> AstRewriter<'a, '_> {
                 insertion_index,
                 self.props_rest_statement(&plan.source, rest, span),
             );
+            insertion_index += 1;
+        }
+        for statement in trailing {
+            body.statements.insert(insertion_index, statement);
+            insertion_index += 1;
         }
         self.matched_props.insert(location);
     }

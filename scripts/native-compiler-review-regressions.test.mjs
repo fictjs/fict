@@ -568,3 +568,36 @@ test('C18 object and class getter reads in JSX observe captured state', async ()
         ['0', '1'],
       )
 })
+
+test('C28 prop defaults retain parameter scope and initialize later defaults', async () => {
+  for (const fine of [true, false])
+    for (const shadow of ['const fallback=99', 'var fallback=99', 'function fallback(){return 99}'])
+      assert.deepEqual(
+        await renderCase(
+          {
+            declarations:
+              'const fallback=7; function Child({v=fallback}, second=v){' +
+              shadow +
+              ';return <i>{v}/{typeof fallback==="function"?fallback():fallback}/{second}</i>}',
+            body: 'return <Child/>',
+          },
+          fine,
+        ),
+        ['7/99/7'],
+      )
+})
+
+test('C28 moved trailing defaults initialize overlapping body var bindings', async () => {
+  for (const fine of [true, false]) {
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations: 'function Child({v}, x=v){var x; return <i>{x}</i>}',
+          body: 'return <Child v={7}/>',
+        },
+        fine,
+      ),
+      ['7'],
+    )
+  }
+})
