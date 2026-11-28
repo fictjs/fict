@@ -43815,6 +43815,7 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
             return match host {
                 RuntimeCallbackHost::Selector => self.selector_callbacks_are_owned(arguments),
                 RuntimeCallbackHost::ResourceRead => self.resource_getter_is_owned(arguments),
+                RuntimeCallbackHost::SelectorKey => arguments.len() == 1 && !arguments[0].spread,
                 RuntimeCallbackHost::Props | RuntimeCallbackHost::Signal => {
                     arguments.iter().all(|argument| !argument.spread)
                 }

@@ -211,6 +211,29 @@ impl<'a> Visit<'a> for FactoryDeclarations<'_> {
                         Some("read"),
                         RuntimeCallbackHost::ResourceRead,
                     );
+                } else if name == "createSelector"
+                    && matches!(
+                        source,
+                        "fict"
+                            | "fict/advanced"
+                            | "fict/internal"
+                            | "@fictjs/runtime/advanced"
+                            | "@fictjs/runtime/internal"
+                    )
+                    && call.arguments.len() == 1
+                    && call.arguments[0].as_expression().is_some()
+                {
+                    // The default comparator compares keys by identity. A custom
+                    // predicate can pass a key to arbitrary user code.
+                    self.register(&declarator.id, None, RuntimeCallbackHost::SelectorKey);
+                    if let Some(path) = self.path(&declarator.id, None) {
+                        self.facts
+                            .runtime_paths
+                            .insert(self.aliases.resolve(&path), RuntimeBindingKind::Selector);
+                        self.facts
+                            .runtime_paths
+                            .insert(path, RuntimeBindingKind::Selector);
+                    }
                 } else if matches!(name.as_str(), "createSignal" | "signal")
                     && matches!(
                         source,

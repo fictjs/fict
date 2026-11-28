@@ -100,6 +100,7 @@ pub(super) enum RuntimeCallbackHost {
     AsyncComputation,
     Render,
     Selector,
+    SelectorKey,
     ResourceRead,
     Props,
     Signal,

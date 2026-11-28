@@ -2255,7 +2255,7 @@ fn escape_location_is_direct_state_root_write(
         .is_some_and(|binding| state_bindings.contains(&binding))
 }
 
-fn call_is_non_retaining_boolean(
+fn call_accepts_identity_argument(
     hir: &HirFile,
     function: &HirFunction,
     call: &fict_hir::CallInstruction,
@@ -2274,6 +2274,17 @@ fn call_is_non_retaining_boolean(
     else {
         return false;
     };
+    if place.projections.is_empty()
+        && call.arguments.len() == 1
+        && let Some(binding) =
+            place_root_local(place).and_then(|local| function.locals[local.as_usize()].binding)
+        && let Ok(index) = hir
+            .runtime_bindings
+            .binary_search_by_key(&binding, |fact| fact.binding)
+        && hir.runtime_bindings[index].kind == fict_hir::RuntimeBindingKind::Selector
+    {
+        return true;
+    }
     known_safe_callback_global_name(hir, function, place, written_globals).as_deref()
         == Some("Boolean")
 }
@@ -2330,7 +2341,7 @@ fn escape_location_preserves_callback_identity(
     };
     match &instruction.kind {
         HirInstructionKind::Call(call) => {
-            let known_boolean = call_is_non_retaining_boolean(
+            let accepts_identity = call_accepts_identity_argument(
                 identity.hir,
                 function,
                 call,
@@ -2342,7 +2353,7 @@ fn escape_location_preserves_callback_identity(
                 }
                 let projected =
                     value_is_projected_callback_identity(analysis, argument.value, callback_names);
-                let known_non_retaining = known_boolean && !argument.spread;
+                let known_non_retaining = accepts_identity && !argument.spread;
                 !known_non_retaining
                     && !local_call_argument_is_non_retaining(
                         identity,

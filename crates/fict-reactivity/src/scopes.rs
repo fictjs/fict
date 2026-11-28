@@ -165,7 +165,8 @@ pub fn analyze_reactive_scopes(
             ShapeSource::RuntimeReactive(ReactiveCallKind::Resource) => {
                 Some(ReactiveBindingKind::Resource)
             }
-            ShapeSource::RuntimeReactive(ReactiveCallKind::Selector) => {
+            ShapeSource::RuntimeReactive(ReactiveCallKind::Selector)
+            | ShapeSource::RuntimeBinding(fict_hir::RuntimeBindingKind::Selector) => {
                 Some(ReactiveBindingKind::Selector)
             }
             ShapeSource::RuntimeBinding(fict_hir::RuntimeBindingKind::Accessor) => {

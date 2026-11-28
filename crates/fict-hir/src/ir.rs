@@ -259,6 +259,8 @@ pub enum RuntimeBindingKind {
     Stable,
     /// A manual accessor; authored calls and function identity are preserved.
     Accessor,
+    /// An intact selector using the runtime identity comparator.
+    Selector,
     /// A stable container whose members can carry reactive reads.
     Container,
 }

@@ -72,3 +72,48 @@ for (const source of listSources) {
     }
   }
 }
+
+for (const fineGrainedDom of [true, false]) {
+  test(`selectors accept the row's original string key (DOM=${fineGrainedDom})`, async () => {
+    const code = `import { $state, render, createSelector } from 'fict'
+      let root
+      function App(){
+        let selected = $state('01')
+        const matches = createSelector(() => selected)
+        let rows = $state([{id:'01'},{id:'1'}])
+        return <main><button onClick={() => selected='1'}>Next</button>
+          <ul>{rows.map(row => <li key={row.id} class={matches(row.id) ? 'selected' : ''}>{row.id}</li>)}</ul></main>
+      }
+      export function mount(container) { root=container; return render(() => <App/>,root) }
+      export function selectNext() { root.querySelector('button').click() }
+      export function observe() { return Array.from(root.querySelectorAll('.selected'), row=>row.textContent) }`
+    const compile = source =>
+      native.transformSync({
+        code: source,
+        filename: 'selector-keys.tsx',
+        moduleKind: 'commonjs',
+        options: { strictGuarantee: true, fineGrainedDom },
+      })
+    const result = compile(code)
+    assert.deepEqual(result.diagnostics, [])
+    assert.deepEqual(
+      await executeDomCommonJs(result.code, {
+        mountExport: 'mount',
+        observeExport: 'observe',
+        steps: [
+          { kind: 'record', label: 'before' },
+          { kind: 'call', exportName: 'selectNext' },
+          { kind: 'record', label: 'after' },
+        ],
+      }),
+      [
+        { label: 'before', value: ['01'] },
+        { label: 'after', value: ['1'] },
+      ],
+    )
+    for (const factory of ['opaque', 'createSelector(() => selected, externalPredicate)']) {
+      const unknown = compile(code.replace('createSelector(() => selected)', factory))
+      assert.ok(unknown.diagnostics.some(d => d.code === 'FICT-R002'))
+    }
+  })
+}
