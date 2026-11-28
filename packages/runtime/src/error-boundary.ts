@@ -70,10 +70,6 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
   let reset = () => {}
   const notifyError = (err: unknown) =>
     runOutsideComponentRender(() => untrack(() => props.onError?.(err)))
-  const toFallback = (err: unknown): FictNode =>
-    typeof props.fallback === 'function'
-      ? (props.fallback as (e: unknown, reset?: () => void) => FictNode)(err, reset)
-      : props.fallback
 
   const renderValue = (
     value: FictNode | null,
@@ -200,12 +196,14 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
     let rendered = false
     let fallbackError: unknown
     try {
-      // The fallback subtree belongs to the parent scope. Errors from the
-      // fallback itself must reach an outer boundary, not this boundary.
-      renderValue(
-        untrack(() => toFallback(err)),
-        hostRoot,
-      )
+      // Eager JSX bindings and compiler hook slots must be created while the
+      // fallback is rendering under its own root. This also routes errors
+      // from the fallback to the enclosing boundary.
+      function renderFallback(): FictNode {
+        const fallback = props.fallback
+        return typeof fallback === 'function' ? fallback(err, reset) : fallback
+      }
+      renderValue({ type: renderFallback, props: {} }, hostRoot)
       rendered = true
     } catch (nextErr) {
       fallbackError = nextErr

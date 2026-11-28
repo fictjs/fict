@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 
 import { render, ErrorBoundary, Fragment, createEffect, onMount, onDestroy } from '../src/index'
 import { createRenderEffect, createSignal, reactive, type FictDevtoolsHook } from '../src/advanced'
-import { bindEvent, createKeyedList, spread } from '../src/internal'
+import { __fictUseContext, bindEvent, createKeyedList, spread } from '../src/internal'
 
 const nextTick = () => Promise.resolve()
 
@@ -419,6 +419,51 @@ describe('ErrorBoundary', () => {
     expect(container.textContent).toBe('eff-fallback')
 
     dispose()
+  })
+
+  it('owns eager bindings and compiler hooks in a named fallback until reset', async () => {
+    const container = document.createElement('div')
+    const failed = createSignal(false)
+    const detail = createSignal('missing')
+    let reset: (() => void) | undefined
+    let cleanups = 0
+
+    function Child() {
+      createEffect(() => {
+        if (failed()) throw new Error('request')
+      })
+      return 'ready'
+    }
+
+    function fallback(error: unknown, retry?: () => void) {
+      __fictUseContext()
+      reset = retry
+      const element = document.createElement('p')
+      createRenderEffect(() => {
+        element.textContent = `${(error as Error).message}: ${detail()}`
+      })
+      onDestroy(() => cleanups++)
+      return element
+    }
+
+    const dispose = render(
+      () => ({ type: ErrorBoundary, props: { fallback, children: { type: Child, props: {} } } }),
+      container,
+    )
+    failed(true)
+    await nextTick()
+    expect(container.textContent).toBe('request: missing')
+    detail('gone')
+    await nextTick()
+    expect(container.textContent).toBe('request: gone')
+    expect(cleanups).toBe(0)
+    failed(false)
+    reset!()
+    await nextTick()
+    expect(container.textContent).toBe('ready')
+    expect(cleanups).toBe(1)
+    dispose()
+    expect(cleanups).toBe(1)
   })
 
   it('does not attach fallback factory reads to the effect that failed', async () => {
