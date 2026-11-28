@@ -4364,7 +4364,7 @@ mod tests {
         assert!(
             result
                 .code
-                .contains("const label = prop(() => __fictProps.label === void 0"),
+                .contains("const label = prop(() => ((__fict_prop_value = String(renamed())"),
             "{}",
             result.code
         );
@@ -4373,7 +4373,7 @@ mod tests {
         assert!(
             result
                 .code
-                .contains("__fictProps.label === void 0 ? String(renamed()) : __fictProps.label"),
+                .contains("=> __fict_prop_value)(__fictProps.label)"),
             "{}",
             result.code
         );
@@ -4429,7 +4429,7 @@ mod tests {
         );
         assert!(
             result.code.contains(
-                "__fictProps.user.profile.age === void 0 ? 18 : __fictProps.user.profile.age"
+                "((__fict_prop_value_ = 18) => __fict_prop_value_)(__fictProps.user.profile.age)"
             ),
             "{}",
             result.code
@@ -4612,14 +4612,16 @@ mod tests {
         assert!(
             result
                 .code
-                .contains("__fictProps.fallback === void 0 ? (calls.push(label()),"),
+                .contains("((__fict_prop_value = (calls.push(label()),"),
             "{}",
             result.code
         );
         assert!(result.code.contains("insert(__fict_jsx"), "{}", result.code);
         assert!(result.code.contains("() => label()"), "{}", result.code);
         assert!(
-            result.code.contains("const fallback = prop(() => __fictProps.fallback === void 0 ? (calls.push(label()),"),
+            result.code.contains(
+                "const fallback = prop(() => ((__fict_prop_value = (calls.push(label()),"
+            ),
             "{}",
             result.code
         );
@@ -4660,7 +4662,7 @@ mod tests {
         assert!(
             result
                 .code
-                .contains("__fictProps.nested[\"aria-label\"] === void 0"),
+                .contains("=> __fict_prop_value)(__fictProps.nested[\"aria-label\"])"),
             "{}",
             result.code
         );

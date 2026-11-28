@@ -272,3 +272,18 @@ test('C29 direct nullish props throw without reading unused defaults', async () 
       ['oktrue:true:0'],
     )
 })
+
+test('C30 a defaulted getter is read once per access', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations:
+            'let calls=0; const props={get v(){return ++calls}}; function Child({v=55}){return <i>{v}</i>}',
+          body: 'return Child(props)',
+        },
+        fine,
+      ),
+      ['1'],
+    )
+})

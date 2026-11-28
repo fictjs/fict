@@ -4921,11 +4921,26 @@ impl<'a> AstRewriter<'a, '_> {
                 }
                 EmitPropMode::Accessor => {
                     if let Some(default_expression) = accessor_default {
-                        Expression::new_conditional_expression(
+                        // A default parameter consumes its argument once, including accessor properties.
+                        let mut local = "__fict_prop_value".to_owned();
+                        while !self.generated_names.insert(local.clone()) {
+                            local.push('_');
+                        }
+                        let local = self.allocator.alloc_str(&local);
+                        let value = Expression::new_identifier(span, local, &builder);
+                        let mut resolved = expression_arrow(self.allocator, local, value, span);
+                        let Expression::ArrowFunctionExpression(arrow) = &mut resolved else {
+                            unreachable!("expression_arrow creates an arrow function")
+                        };
+                        arrow.params.items[0].initializer =
+                            Some(ArenaBox::new_in(default_expression, &self.allocator));
+                        let argument = self.prop_member(&plan.source, &binding.path, span);
+                        Expression::new_call_expression(
                             span,
-                            self.prop_is_undefined(&plan.source, &binding.path, span),
-                            default_expression,
-                            self.prop_member(&plan.source, &binding.path, span),
+                            resolved,
+                            NONE,
+                            ArenaVec::from_value_in(Argument::from(argument), &self.allocator),
+                            false,
                             &builder,
                         )
                     } else {
@@ -5000,15 +5015,6 @@ impl<'a> AstRewriter<'a, '_> {
             };
         }
         value
-    }
-    fn prop_is_undefined(&self, source: &str, path: &[String], span: Span) -> Expression<'a> {
-        Expression::new_binary_expression(
-            span,
-            self.prop_member(source, path, span),
-            OxcBinaryOperator::StrictEquality,
-            self.void_zero(span),
-            &AstBuilder::new(self.allocator),
-        )
     }
     fn nested_prop_check_statement(&self, check: &PropCheckRewrite, span: Span) -> Statement<'a> {
         let builder = AstBuilder::new(self.allocator);
