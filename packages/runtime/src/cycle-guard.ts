@@ -39,14 +39,6 @@ export const CYCLE_PROTECTION_HARD_LIMITS = Object.freeze({
   windowSize: HARD_WINDOW_SIZE,
 })
 
-let setCycleProtectionOptions: (opts: CycleProtectionOptions) => void = () => {}
-let resetCycleProtectionStateForTests: () => void = () => {}
-let beginFlushGuard: () => void = () => {}
-let beforeEffectRunGuard: (effect?: object) => boolean = () => true
-let endFlushGuard: () => void = () => {}
-let enterRootGuard: (root: object) => boolean = () => true
-let exitRootGuard: (root: object) => void = () => {}
-
 const defaultOptions = {
   // Configurable diagnostics remain DX-first. The hard tier below is always active.
   enabled: isDev,
@@ -80,7 +72,7 @@ let windowWarned = false
 let backoffWarned50 = false
 let backoffWarned75 = false
 
-setCycleProtectionOptions = opts => {
+function setCycleProtectionOptions(opts: CycleProtectionOptions): void {
   if (typeof opts.enabled === 'boolean') {
     enabled = opts.enabled
   }
@@ -91,7 +83,7 @@ setCycleProtectionOptions = opts => {
   options = { ...options, ...opts }
 }
 
-resetCycleProtectionStateForTests = () => {
+function resetCycleProtectionStateForTests(): void {
   options = { ...defaultOptions } as Required<CycleProtectionOptions>
   enabled = defaultOptions.enabled
   effectRunsThisFlush = 0
@@ -106,7 +98,7 @@ resetCycleProtectionStateForTests = () => {
   backoffWarned75 = false
 }
 
-beginFlushGuard = () => {
+function beginFlushGuard(): void {
   effectRunsThisFlush = 0
   effectRunCounts = new WeakMap<object, number>()
   flushWarned = false
@@ -115,7 +107,7 @@ beginFlushGuard = () => {
   backoffWarned75 = false
 }
 
-beforeEffectRunGuard = (effect = anonymousEffect) => {
+function beforeEffectRunGuard(effect: object = anonymousEffect): boolean {
   const next = (effectRunCounts.get(effect) ?? 0) + 1
   effectRunCounts.set(effect, next)
   effectRunsThisFlush = Math.max(effectRunsThisFlush, next)
@@ -168,7 +160,7 @@ beforeEffectRunGuard = (effect = anonymousEffect) => {
   return true
 }
 
-endFlushGuard = () => {
+function endFlushGuard(): void {
   if (enabled) {
     recordWindowUsage(effectRunsThisFlush, effectiveEffectRunLimit())
   }
@@ -176,7 +168,7 @@ endFlushGuard = () => {
   effectRunCounts = new WeakMap<object, number>()
 }
 
-enterRootGuard = root => {
+function enterRootGuard(root: object): boolean {
   const depth = (rootDepth.get(root) ?? 0) + 1
   const limit = effectiveRootReentrantLimit()
   if (depth > limit) {
@@ -203,7 +195,7 @@ enterRootGuard = root => {
   return true
 }
 
-exitRootGuard = root => {
+function exitRootGuard(root: object): void {
   const depth = rootDepth.get(root)
   if (depth === undefined) return
   if (depth <= 1) {

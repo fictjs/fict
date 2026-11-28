@@ -1285,6 +1285,49 @@ function materializeArrayItems(
   return Array.from(fragment.childNodes)
 }
 
+function isPrimitiveChild(value: FictNode): boolean {
+  return (
+    value == null ||
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'bigint' ||
+    typeof value === 'boolean'
+  )
+}
+
+function nodesBetween(start: Node, end: Node): Node[] {
+  const nodes: Node[] = []
+  for (let node = start.nextSibling; node && node !== end; node = node.nextSibling) {
+    nodes.push(node)
+  }
+  return nodes
+}
+
+function releaseChildNodes(root: RootContext | null, nodes: Node[]): void {
+  try {
+    if (root) destroyRoot(root)
+  } finally {
+    removeNodes(nodes)
+  }
+}
+
+function materializeChild(
+  value: FictNode,
+  create: CreateElementFn | undefined,
+  owner: Document,
+): Node | Node[] {
+  if (isNodeLike(value, owner)) return value
+  if (Array.isArray(value)) {
+    if (value.every(item => isNodeLike(item, owner))) return value as Node[]
+    if (create) return materializeArrayItems(value, create, owner)
+  } else if (create) {
+    return typeof value === 'function' && isReactive(value)
+      ? materializeArrayItems([value], create, owner)
+      : create(value)
+  }
+  return owner.createTextNode(String(value))
+}
+
 function containsKeyedVNode(node: FictNode): boolean {
   return Array.isArray(node)
     ? node.some(containsKeyedVNode)
@@ -1373,11 +1416,7 @@ export function insert(
         previous.dispose()
       }
     } finally {
-      try {
-        if (root) destroyRoot(root)
-      } finally {
-        removeNodes(nodes)
-      }
+      releaseChildNodes(root, nodes)
     }
   }
 
@@ -1438,8 +1477,7 @@ export function insert(
           // A helper or children getter can itself create template nodes, so
           // evaluation must run inside the same range as materialization.
           const value = getValue()
-          primitive =
-            value == null || ['string', 'number', 'bigint', 'boolean'].includes(typeof value)
+          primitive = isPrimitiveChild(value)
           if (primitive) {
             if (value != null && typeof value !== 'boolean') {
               const text = String(value)
@@ -1500,15 +1538,7 @@ export function insert(
         destroyRoot(root)
         return
       }
-      const isPrimitive =
-        value == null ||
-        value === false ||
-        typeof value === 'string' ||
-        typeof value === 'number' ||
-        typeof value === 'bigint' ||
-        typeof value === 'boolean'
-
-      if (isPrimitive) {
+      if (isPrimitiveChild(value)) {
         destroyRoot(root)
         if (currentRoot) clearCurrentNodes()
         if (!parentNode) {
@@ -1550,11 +1580,7 @@ export function insert(
         released = true
         if (currentRoot === root) currentRoot = null
         if (currentNodes === nodes) currentNodes = []
-        try {
-          destroyRoot(root)
-        } finally {
-          removeNodes(nodes)
-        }
+        releaseChildNodes(root, nodes)
       }
       try {
         const ownerDocument = root.ownerDocument ?? markerOwnerDocument
@@ -1570,24 +1596,7 @@ export function insert(
           (marker.previousSibling as Element).hasAttribute('data-fict-host')
             ? marker.previousSibling
             : null
-        const createValue = () => {
-          if (isNodeLike(value, ownerDocument)) {
-            return value
-          }
-          if (typeof value === 'function' && isReactive(value) && createFn) {
-            return materializeArrayItems([value], createFn, ownerDocument)
-          }
-          if (Array.isArray(value)) {
-            if (value.every(v => isNodeLike(v, ownerDocument))) {
-              return value as Node[]
-            }
-            if (createFn) {
-              return materializeArrayItems(value, createFn, ownerDocument)
-            }
-            return ownerDocument.createTextNode(String(value))
-          }
-          return createFn ? createFn(value) : ownerDocument.createTextNode(String(value))
-        }
+        const createValue = () => materializeChild(value, createFn, ownerDocument)
 
         let newNode: Node | Node[]
         if (hydrationScopeHost && parentNode) {
@@ -1689,26 +1698,14 @@ export function insertBetween(
   let initialHydrating = __fictIsHydrating()
   let disposed = false
 
-  const collectBetween = (): Node[] => {
-    const nodes: Node[] = []
-    let cursor = start.nextSibling
-    while (cursor && cursor !== end) {
-      nodes.push(cursor)
-      cursor = cursor.nextSibling
-    }
-    return nodes
-  }
+  const collectBetween = () => nodesBetween(start, end)
 
   const clearCurrentNodes = () => {
     const root = currentRoot
     const nodes = currentNodes
     currentRoot = null
     currentNodes = []
-    try {
-      if (root) destroyRoot(root)
-    } finally {
-      removeNodes(nodes)
-    }
+    releaseChildNodes(root, nodes)
   }
 
   const setTextNode = (textValue: string, shouldInsert: boolean) => {
@@ -1762,15 +1759,7 @@ export function insertBetween(
         destroyRoot(root)
         return
       }
-      const isPrimitive =
-        value == null ||
-        value === false ||
-        typeof value === 'string' ||
-        typeof value === 'number' ||
-        typeof value === 'bigint' ||
-        typeof value === 'boolean'
-
-      if (isPrimitive) {
+      if (isPrimitiveChild(value)) {
         destroyRoot(root)
         if (initialHydrating && isHydratingActive() && parentNode) {
           const existing = collectBetween()
@@ -1813,35 +1802,12 @@ export function insertBetween(
         released = true
         if (currentRoot === root) currentRoot = null
         if (currentNodes === ownedNodes) currentNodes = []
-        try {
-          destroyRoot(root)
-        } finally {
-          removeNodes(ownedNodes)
-        }
+        releaseChildNodes(root, ownedNodes)
       }
       try {
         let newNode: Node | Node[] = undefined as unknown as Node | Node[]
         const ownerDocument = parentNode?.ownerDocument ?? markerOwnerDocument
-        const createValue = () => {
-          if (isNodeLike(value, ownerDocument)) {
-            return value
-          }
-          if (typeof value === 'function' && isReactive(value) && createElementFn) {
-            return materializeArrayItems([value], createElementFn, ownerDocument)
-          }
-          if (Array.isArray(value)) {
-            if (value.every(v => isNodeLike(v, ownerDocument))) {
-              return value as Node[]
-            }
-            if (createElementFn) {
-              return materializeArrayItems(value, createElementFn, ownerDocument)
-            }
-            return ownerDocument.createTextNode(String(value))
-          }
-          return createElementFn
-            ? createElementFn(value)
-            : ownerDocument.createTextNode(String(value))
-        }
+        const createValue = () => materializeChild(value, createElementFn, ownerDocument)
 
         if (initialHydrating && isHydratingActive() && parentNode) {
           withHydrationRange(
@@ -1913,11 +1879,7 @@ export function insertBetween(
     const nodes = currentNodes
     currentRoot = null
     currentNodes = []
-    try {
-      if (root) destroyRoot(root)
-    } finally {
-      removeNodes(nodes)
-    }
+    releaseChildNodes(root, nodes)
     throw error
   }
 
@@ -2723,11 +2685,7 @@ function bindAssignedChildren(
     currentRoot = null
     currentNodes = []
     currentText = null
-    try {
-      if (root) destroyRoot(root)
-    } finally {
-      removeNodes(nodes)
-    }
+    releaseChildNodes(root, nodes)
   }
 
   const setTextNode = (textValue: string, shouldInsert: boolean) => {
@@ -2799,15 +2757,7 @@ function bindAssignedChildren(
         destroyRoot(root)
         return
       }
-      const isPrimitive =
-        value == null ||
-        value === false ||
-        typeof value === 'string' ||
-        typeof value === 'number' ||
-        typeof value === 'bigint' ||
-        typeof value === 'boolean'
-
-      if (isPrimitive) {
+      if (isPrimitiveChild(value)) {
         destroyRoot(root)
         const textValue = value == null || typeof value === 'boolean' ? '' : String(value)
         const shouldInsert = value != null && typeof value !== 'boolean'
@@ -2837,32 +2787,11 @@ function bindAssignedChildren(
         released = true
         if (currentRoot === root) currentRoot = null
         if (currentNodes === ownedNodes) currentNodes = []
-        try {
-          destroyRoot(root)
-        } finally {
-          removeNodes(ownedNodes)
-        }
+        releaseChildNodes(root, ownedNodes)
       }
       try {
         const ownerDocument = root.ownerDocument ?? document
-        const createValue = () => {
-          if (isNodeLike(value, ownerDocument)) {
-            return value
-          }
-          if (typeof value === 'function' && isReactive(value) && createFn) {
-            return materializeArrayItems([value], createFn, ownerDocument)
-          }
-          if (Array.isArray(value)) {
-            if (value.every(v => isNodeLike(v, ownerDocument))) {
-              return value as Node[]
-            }
-            if (createFn) {
-              return materializeArrayItems(value, createFn, ownerDocument)
-            }
-            return ownerDocument.createTextNode(String(value))
-          }
-          return createFn ? createFn(value) : ownerDocument.createTextNode(String(value))
-        }
+        const createValue = () => materializeChild(value, createFn, ownerDocument)
 
         const newNode =
           initialHydrating && isHydratingActive()
@@ -2938,11 +2867,7 @@ function bindAssignedChildren(
     const nodes = currentNodes
     currentRoot = null
     currentNodes = []
-    try {
-      if (root) destroyRoot(root)
-    } finally {
-      removeNodes(nodes)
-    }
+    releaseChildNodes(root, nodes)
     throw error
   }
 
@@ -3472,22 +3397,10 @@ export function createConditional(
     const nodes = currentNodes
     currentRoot = null
     currentNodes = []
-    try {
-      if (root) destroyRoot(root)
-    } finally {
-      removeNodes(nodes)
-    }
+    releaseChildNodes(root, nodes)
   }
 
-  const collectBetween = (): Node[] => {
-    const nodes: Node[] = []
-    let cursor = startMarker.nextSibling
-    while (cursor && cursor !== endMarker) {
-      nodes.push(cursor)
-      cursor = cursor.nextSibling
-    }
-    return nodes
-  }
+  const collectBetween = () => nodesBetween(startMarker, endMarker)
 
   // Use computed to memoize condition value - this prevents the effect from
   // re-running when condition dependencies change but the boolean result stays same.
@@ -3828,11 +3741,7 @@ export function createPortal(
     const nodes = currentNodes
     currentRoot = null
     currentNodes = []
-    try {
-      if (root) destroyRoot(root)
-    } finally {
-      removeNodes(nodes)
-    }
+    releaseChildNodes(root, nodes)
   }
 
   let dispose: Cleanup
@@ -3856,11 +3765,7 @@ export function createPortal(
         released = true
         if (currentRoot === root) currentRoot = null
         if (currentNodes === nodes) currentNodes = []
-        try {
-          destroyRoot(root)
-        } finally {
-          removeNodes(nodes)
-        }
+        releaseChildNodes(root, nodes)
       }
       try {
         const output = render()

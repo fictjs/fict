@@ -403,32 +403,51 @@ export function resolveNamespacedAttribute(
   return { namespace, localName, qualifiedName }
 }
 
-export const SVGAttributeAliases: Record<string, string> = {
-  xmlnsXlink: 'xmlns:xlink',
-  strokeWidth: 'stroke-width',
-  strokeLinecap: 'stroke-linecap',
-  strokeLinejoin: 'stroke-linejoin',
-  strokeDasharray: 'stroke-dasharray',
-  strokeDashoffset: 'stroke-dashoffset',
-  strokeOpacity: 'stroke-opacity',
-  fillOpacity: 'fill-opacity',
-  fillRule: 'fill-rule',
-  clipRule: 'clip-rule',
-  transformOrigin: 'transform-origin',
-  clipPath: 'clip-path',
-  textAnchor: 'text-anchor',
-  dominantBaseline: 'dominant-baseline',
-  fontSize: 'font-size',
-  fontFamily: 'font-family',
-  fontWeight: 'font-weight',
-  xlinkHref: 'xlink:href',
-  stopColor: 'stop-color',
-  stopOpacity: 'stop-opacity',
-  markerStart: 'marker-start',
-  markerMid: 'marker-mid',
-  markerEnd: 'marker-end',
-  vectorEffect: 'vector-effect',
+function cssSpelling(property: string): string {
+  return property.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)
 }
+
+const svgAliasNames = [
+  'xmlnsXlink',
+  'strokeWidth',
+  'strokeLinecap',
+  'strokeLinejoin',
+  'strokeDasharray',
+  'strokeDashoffset',
+  'strokeOpacity',
+  'fillOpacity',
+  'fillRule',
+  'clipRule',
+  'transformOrigin',
+  'clipPath',
+  'textAnchor',
+  'dominantBaseline',
+  'fontSize',
+  'fontFamily',
+  'fontWeight',
+  'xlinkHref',
+  'stopColor',
+  'stopOpacity',
+  'markerStart',
+  'markerMid',
+  'markerEnd',
+  'vectorEffect',
+]
+
+function createSVGAliases(): Record<string, string> {
+  const aliases: Record<string, string> = {}
+  for (const name of svgAliasNames) {
+    aliases[name] =
+      name === 'xmlnsXlink'
+        ? 'xmlns:xlink'
+        : name === 'xlinkHref'
+          ? 'xlink:href'
+          : cssSpelling(name)
+  }
+  return aliases
+}
+
+export const SVGAttributeAliases = /* @__PURE__ */ createSVGAliases()
 
 export function normalizeSVGAttributeName(name: string): string {
   return SVGAttributeAliases[name] ?? name
@@ -443,80 +462,55 @@ export function normalizeSVGAttributeName(name: string): string {
  */
 const unitlessList = [
   'animationIterationCount',
-  'animation-iteration-count',
   'borderImageOutset',
-  'border-image-outset',
   'borderImageSlice',
-  'border-image-slice',
   'borderImageWidth',
-  'border-image-width',
   'boxFlex',
-  'box-flex',
   'boxFlexGroup',
-  'box-flex-group',
   'boxOrdinalGroup',
-  'box-ordinal-group',
   'columnCount',
-  'column-count',
   'columns',
   'flex',
   'flexGrow',
-  'flex-grow',
   'flexPositive',
-  'flex-positive',
   'flexShrink',
-  'flex-shrink',
   'flexNegative',
-  'flex-negative',
   'flexOrder',
-  'flex-order',
   'gridRow',
-  'grid-row',
   'gridRowEnd',
-  'grid-row-end',
   'gridRowSpan',
-  'grid-row-span',
   'gridRowStart',
-  'grid-row-start',
   'gridColumn',
-  'grid-column',
   'gridColumnEnd',
-  'grid-column-end',
   'gridColumnSpan',
-  'grid-column-span',
   'gridColumnStart',
-  'grid-column-start',
   'fontWeight',
-  'font-weight',
   'lineClamp',
-  'line-clamp',
   'lineHeight',
-  'line-height',
   'opacity',
   'order',
   'orphans',
   'tabSize',
-  'tab-size',
   'widows',
   'zIndex',
-  'z-index',
   'zoom',
   'fillOpacity',
-  'fill-opacity',
   'floodOpacity',
-  'flood-opacity',
   'stopOpacity',
-  'stop-opacity',
   'strokeDasharray',
-  'stroke-dasharray',
   'strokeDashoffset',
-  'stroke-dashoffset',
   'strokeMiterlimit',
-  'stroke-miterlimit',
   'strokeOpacity',
-  'stroke-opacity',
   'strokeWidth',
-  'stroke-width',
 ]
 
-export const UnitlessStyles = new Set<string>(unitlessList)
+function createUnitlessStyles(): Set<string> {
+  const styles = new Set<string>()
+  for (const name of unitlessList) {
+    styles.add(name)
+    styles.add(cssSpelling(name))
+  }
+  return styles
+}
+
+export const UnitlessStyles = /* @__PURE__ */ createUnitlessStyles()
