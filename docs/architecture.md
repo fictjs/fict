@@ -37,12 +37,12 @@ From a toolchain perspective, it goes through several stages:
 1. **TSX Source Code**
    Normal TypeScript + JSX.
 
-2. **Fict Compiler (TS transform / SWC/Babel Plugin)**
+2. **Fict compiler (Rust with the OXC TypeScript/JSX frontend)**
    - Marks `$state` sources
    - Analyzes derived expressions
    - Identifies dynamic bindings in JSX
    - Identifies dependencies in `$effect`
-   - Produces a **Reactive IR (Intermediate Representation)**
+   - Lowers the source into HIR, analyzes reactive shapes and scopes, then lowers EmitIR to JavaScript. The Vite and Webpack integrations invoke the native compiler.
 
 3. **Runtime Code**
    Maps IR to:

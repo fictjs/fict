@@ -771,7 +771,7 @@ Compiler should:
 
 ## 13. Compilation Pipeline Overview
 
-1. **Parse + Type Check (Handled by TS / SWC)**
+1. **Parse TS/JSX and resolve lexical bindings with OXC.** The Rust frontend accepts TypeScript syntax. A Vite project with TypeScript installed can supply checked array-receiver facts. Use `tsc --noEmit` to check application types.
 2. **Mark Imports: Identify `$state`, `$effect`, `$store`, `resource`, etc.**
 3. **Build Scope Info** (Function, Block, Module)
 4. **Scan `$state`** → Generate `SourceNode` set
