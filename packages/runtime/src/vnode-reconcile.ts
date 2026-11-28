@@ -66,7 +66,7 @@ interface Block {
 export interface VNodePlan {
   blocks: Block[]
   created: Block[]
-  updates: [Block, FictVNode][]
+  updates: Map<Block, FictVNode>
   committed?: boolean
 }
 
@@ -173,7 +173,7 @@ export function createVNodeReconciler(
 
   return {
     prepare(value: FictNode): VNodePlan {
-      const plan: VNodePlan = { blocks: [], created: [], updates: [] }
+      const plan: VNodePlan = { blocks: [], created: [], updates: new Map() }
       const keyed = new Map<string | number, Block[]>()
       const sites = new Map<object, Map<number, { blocks: Block[]; next: number }>>()
       for (const block of blocks) {
@@ -190,7 +190,6 @@ export function createVNodeReconciler(
           occurrence.blocks.push(block)
         }
       }
-      const used = new Set<Block>()
       const values: FictNode[] = []
       const hydrating = isHydratingActive()
       const text = (node: FictNode) => ['string', 'number', 'bigint'].includes(typeof node)
@@ -219,7 +218,7 @@ export function createVNodeReconciler(
             if (vnode.key !== undefined) {
               candidate = keyed
                 .get(vnode.key)
-                ?.find(block => !used.has(block) && sameIdentity(block.vnode!, vnode))
+                ?.find(block => !plan.updates.has(block) && sameIdentity(block.vnode!, vnode))
             } else if (vnode.__fictVNodeScope && vnode.__fictVNodeSlot !== undefined) {
               // A conditional sibling must not change the identity of another
               // authored JSX site. Repeated occurrences of one site remain
@@ -229,10 +228,13 @@ export function createVNodeReconciler(
             } else {
               candidate = blocks[index]
             }
-            if (candidate?.vnode && !used.has(candidate) && sameIdentity(candidate.vnode, vnode)) {
-              used.add(candidate)
+            if (
+              candidate?.vnode &&
+              !plan.updates.has(candidate) &&
+              sameIdentity(candidate.vnode, vnode)
+            ) {
               plan.blocks.push(candidate)
-              plan.updates.push([candidate, vnode])
+              plan.updates.set(candidate, vnode)
             } else {
               const block = mount(vnode)
               plan.blocks.push(block)
@@ -265,14 +267,13 @@ export function createVNodeReconciler(
         const previousNodes = blocks
           .flatMap(currentNodes)
           .filter(node => node.parentNode === parent)
-        const retained = new Set(plan.blocks)
         const previous = blocks
         blocks = plan.blocks
         plan.committed = true
         let failure: { error: unknown } | undefined
         for (const block of previous) {
           try {
-            if (!retained.has(block) && block.root) destroyRoot(block.root)
+            if (!plan.updates.has(block) && block.root) destroyRoot(block.root)
           } catch (error) {
             failure ??= { error }
           }

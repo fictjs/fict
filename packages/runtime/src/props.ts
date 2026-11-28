@@ -196,15 +196,6 @@ export function createPropsProxy<T extends Record<string, unknown>>(props: T): T
       }
       return normalizePropsFunction(value)
     },
-    set(target, prop, value, receiver) {
-      return Reflect.set(target, prop, value, receiver)
-    },
-    has(target, prop) {
-      return prop in target
-    },
-    ownKeys(target) {
-      return Reflect.ownKeys(target)
-    },
     getOwnPropertyDescriptor(target, prop) {
       const descriptor = Object.getOwnPropertyDescriptor(target, prop)
       if (descriptor && 'value' in descriptor && isPropGetter(descriptor.value)) {
@@ -246,21 +237,20 @@ export function materializePropsForSnapshot<T extends Record<string, unknown>>(p
   const layers: object[] = []
   const resolvedGetters = new Map<() => unknown, unknown>()
   collectSnapshotLayers(raw, layers, resolvedGetters)
+  // A null-prototype key set follows the same index, string and symbol order as spread.
+  const keys: Record<PropertyKey, true> = Object.create(null)
   const descriptors = layers.map(layer => {
     const entries = new Map<string | symbol, PropertyDescriptor>()
     for (const key of Reflect.ownKeys(layer)) {
       const descriptor = Object.getOwnPropertyDescriptor(layer, key)
       if (descriptor?.enumerable) {
         entries.set(key, descriptor)
+        keys[key] = true
       }
     }
     return entries
   })
-  const keys = orderOwnKeys(
-    Array.from(new Set(descriptors.flatMap(entries => [...entries.keys()]))),
-  )
-
-  for (const key of keys) {
+  for (const key of Reflect.ownKeys(keys)) {
     let layer: object | undefined
     let descriptor: PropertyDescriptor | undefined
     for (let index = descriptors.length - 1; index >= 0; index--) {
@@ -392,32 +382,6 @@ type MergeSource<T extends Record<string, unknown>> =
   | boolean
   | bigint
   | symbol
-
-const ARRAY_INDEX_LIMIT = 2 ** 32 - 1
-
-function isArrayIndexKey(key: string): boolean {
-  const index = Number(key)
-  return Number.isInteger(index) && index >= 0 && index < ARRAY_INDEX_LIMIT && String(index) === key
-}
-
-function orderOwnKeys(keys: (string | symbol)[]): (string | symbol)[] {
-  const indexKeys: string[] = []
-  const stringKeys: string[] = []
-  const symbolKeys: symbol[] = []
-
-  for (const key of keys) {
-    if (typeof key === 'symbol') {
-      symbolKeys.push(key)
-    } else if (isArrayIndexKey(key)) {
-      indexKeys.push(key)
-    } else {
-      stringKeys.push(key)
-    }
-  }
-
-  indexKeys.sort((a, b) => Number(a) - Number(b))
-  return [...indexKeys, ...stringKeys, ...symbolKeys]
-}
 
 type EmptyProps = Record<never, never>
 type PropValue<T> = T extends PropGetter<infer V> ? V : T
@@ -563,18 +527,18 @@ function mergePropsImpl<T extends Record<string, unknown>>(
     },
 
     ownKeys() {
-      const keys = new Set<string | symbol>()
+      const keys: Record<PropertyKey, true> = Object.create(null)
       for (const src of validSources) {
         const raw = resolveSource(src)
         if (raw) {
           for (const key of Reflect.ownKeys(raw)) {
             if (hasEnumerableOwnProp(raw, key)) {
-              keys.add(key)
+              keys[key] = true
             }
           }
         }
       }
-      return orderOwnKeys(Array.from(keys))
+      return Reflect.ownKeys(keys)
     },
 
     getOwnPropertyDescriptor(_, prop) {

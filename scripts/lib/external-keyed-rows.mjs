@@ -7,19 +7,19 @@ const sources = {
     declaration: 'const records = createSignal([...data(0, false)])',
     read: 'records()',
     update: 'records([...data(round, false)])',
-    swap: 'records([...data(round, true)])',
+    reorder: swapped => `records([...data(round, ${swapped})])`,
   },
   store: {
     declaration: 'const state = $store({records:[...data(0, false)]})',
     read: 'state.records',
     update: 'for (let i=0; i<1000; i+=10) state.records[i].label=String(round)',
-    swap: 'state.records = [...data(round, true)]',
+    reorder: swapped => `state.records = [...data(round, ${swapped})]`,
   },
   state: {
     declaration: 'let records = $state([...data(0, false)])',
     read: 'records',
     update: 'records = [...data(round, false)]',
-    swap: 'records = [...data(round, true)]',
+    reorder: swapped => `records = [...data(round, ${swapped})]`,
   },
 }
 
@@ -40,7 +40,8 @@ export async function measureKeyedRows(vite, plugin, browser, root, names = Obje
       }
       function Table(){ ${source.declaration};let round=0
         return <main><button id="update" onClick={()=>{round++; ${source.update}}}>Update</button>
-          <button id="swap" onClick={()=>{${source.swap}}}>Swap</button>
+          <button id="swap" onClick={()=>{${source.reorder(true)}}}>Swap</button>
+          <button id="restore" onClick={()=>{${source.reorder(false)}}}>Restore</button>
           <ul>{${source.read}.map(row=><li key={row.id} data-id={row.id}><span>{row.label}</span><input/></li>)}</ul></main>
       }render(()=> <Table/>,document.getElementById('app'))`
     await writeFile(path.join(root, 'main.tsx'), code)
@@ -84,6 +85,40 @@ export async function measureKeyedRows(vite, plugin, browser, root, names = Obje
         document.getElementById('swap').click()
         await new Promise(queueMicrotask)
         const ordered = rows()
+        const draft =
+          field.isConnected && field === document.activeElement && field.value === 'in progress'
+        // Move each edited row itself, in both directions. Programmatic actions
+        // keep focus on the editor so blur and selection loss are observable.
+        for (const [id, action] of [
+          ['1', 'restore'],
+          ['998', 'swap'],
+        ]) {
+          const editor = originals.get(id).querySelector('input')
+          editor.focus()
+          editor.value = 'editing'
+          editor.setSelectionRange(1, 4, 'backward')
+          let blurred = false
+          editor.addEventListener(
+            'blur',
+            () => {
+              blurred = true
+            },
+            { once: true },
+          )
+          document.getElementById(action).click()
+          await new Promise(queueMicrotask)
+          if (
+            rows()[action === 'restore' ? 1 : 998] !== originals.get('1') ||
+            blurred ||
+            document.activeElement !== editor ||
+            editor.value !== 'editing' ||
+            editor.selectionStart !== 1 ||
+            editor.selectionEnd !== 4 ||
+            editor.selectionDirection !== 'backward'
+          ) {
+            throw Error('lost the active editor while moving row ' + id)
+          }
+        }
         return {
           samplesMs: samples,
           medianMs: [...samples].sort((a, b) => a - b)[5],
@@ -91,8 +126,7 @@ export async function measureKeyedRows(vite, plugin, browser, root, names = Obje
           retainedAfterUpdate,
           retainedAfterSwap: retained(),
           swappedIds: [ordered[1].dataset.id, ordered[998].dataset.id],
-          draft:
-            field.isConnected && field === document.activeElement && field.value === 'in progress',
+          draft,
         }
       })
       report.push({ name, ...stats, errors })

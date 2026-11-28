@@ -7,10 +7,10 @@
  * 2. Common suffix optimization
  * 3. Append (old array exhausted)
  * 4. Remove (new array exhausted)
- * 5. Swap/Map fallback for complex rearrangements
+ * 5. Preserve an ordered subsequence during complex rearrangements
  */
 
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 
 import reconcileArrays, { reconcileNodes } from '../src/reconcile'
 
@@ -23,6 +23,92 @@ describe('reconcileArrays', () => {
 
   // Helper to create text nodes
   const createNodes = (texts: string[]): Text[] => texts.map(t => document.createTextNode(t))
+
+  it('moves only the rotated rows and keeps the other custom elements connected', () => {
+    const disconnected: Element[] = []
+    Object.defineProperty(parent, 'moveBefore', { value: undefined })
+    customElements.define(
+      'fict-reconcile-row',
+      class extends HTMLElement {
+        disconnectedCallback() {
+          disconnected.push(this)
+        }
+      },
+    )
+    const rows = Array.from({ length: 1000 }, () => document.createElement('fict-reconcile-row'))
+    parent.append(...rows)
+    document.body.append(parent)
+    try {
+      for (const count of [1, 3, 17]) {
+        const moving = rows.slice(-count)
+        const next = [...moving, ...rows.slice(0, -count)]
+        reconcileArrays(parent, rows, next)
+        expect([...parent.children]).toEqual(next)
+        expect(disconnected.splice(0).reverse()).toEqual(moving)
+        reconcileArrays(parent, next, rows)
+        expect([...parent.children]).toEqual(rows)
+        expect(disconnected.splice(0).reverse()).toEqual(moving)
+      }
+    } finally {
+      parent.remove()
+    }
+  })
+
+  it('keeps a longest ordered subsequence when inserting and removing during a reorder', () => {
+    const rows = createNodes(['a', 'b', 'c', 'd', 'e', 'f'])
+    const end = document.createComment('end')
+    const previous = [...rows, end]
+    const added = document.createTextNode('new')
+    const next = [...[2, 0, 4, 1, 5].map(index => rows[index]!), added, end]
+    parent.append(...previous)
+    Object.defineProperty(parent, 'moveBefore', { value: undefined })
+    const insert = vi.spyOn(parent, 'insertBefore')
+
+    reconcileArrays(parent, previous, next)
+
+    expect(Array.from(parent.childNodes)).toEqual(next)
+    expect(rows[3]!.parentNode).toBeNull()
+    // Three of the five retained rows can stay in place. Move two and insert one.
+    expect(insert).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps a retained input focused across permutations without a native state-preserving move', () => {
+    document.body.append(parent)
+    Object.defineProperty(parent, 'moveBefore', { value: undefined })
+    const nodes = Array.from({ length: 4 }, () => document.createElement('input'))
+    parent.append(...nodes)
+    try {
+      for (const field of nodes) {
+        field.focus()
+        field.value = 'draft'
+        field.setSelectionRange(1, 3, 'backward')
+        let blurs = 0
+        const onBlur = () => {
+          blurs++
+        }
+        field.addEventListener('blur', onBlur)
+        for (const first of nodes)
+          for (const second of nodes.filter(node => node !== first)) {
+            const rest = nodes.filter(node => node !== first && node !== second)
+            for (const tail of [rest, [...rest].reverse()]) {
+              const next = [first, second, ...tail]
+              reconcileArrays(parent, Array.from(parent.childNodes), next)
+              expect(Array.from(parent.childNodes)).toEqual(next)
+              expect(document.activeElement).toBe(field)
+              expect([
+                field.selectionStart,
+                field.selectionEnd,
+                field.selectionDirection,
+                blurs,
+              ]).toEqual([1, 3, 'backward', 0])
+            }
+          }
+        field.removeEventListener('blur', onBlur)
+      }
+    } finally {
+      parent.remove()
+    }
+  })
 
   // Helper to get text content of all children
   const getChildTexts = (el: HTMLElement): string[] =>

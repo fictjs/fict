@@ -20,7 +20,7 @@ import {
   resolveParentRenderNamespace,
   type RootContext,
 } from './lifecycle'
-import { insertNodesBefore, removeNodes, toNodeArray } from './node-ops'
+import { insertNodeBefore, insertNodesBefore, removeNodes, toNodeArray } from './node-ops'
 import reconcileArrays from './reconcile'
 import { __fictIsHydrating, __fictIsSSR } from './resume'
 import { batch } from './scheduler'
@@ -102,8 +102,6 @@ interface KeyedListContainer<T = unknown> {
   orderedBlocks: KeyedBlock<T>[]
   /** Next-frame ordered block buffer to avoid reallocations */
   nextOrderedBlocks: KeyedBlock<T>[]
-  /** Track position of keys in the ordered buffer to handle duplicates */
-  orderedIndexByKey: Map<InternalListKey, number>
   /** Stable identities for duplicate key occurrences beyond the first */
   duplicateKeyIdentities: Map<ListKey, DuplicateListKey[]>
   /** Cleanup function */
@@ -137,6 +135,22 @@ type FineGrainedRenderItem<T> = (
 interface ListEntry<T> {
   item: T
   index: number
+}
+
+function updateBlockInputs<T>(
+  block: KeyedBlock<T>,
+  item: T,
+  index: number,
+  needsIndex: boolean,
+): void {
+  if (block.rawItem !== item) {
+    block.rawItem = item
+    block.item(item)
+  }
+  if (needsIndex && block.rawIndex !== index) {
+    block.rawIndex = index
+    block.index(index)
+  }
 }
 
 interface ResolvedListKey {
@@ -240,37 +254,17 @@ export function moveNodesBefore(parent: Node, nodes: Node[], anchor: Node | null
       throw new Error(message)
     }
     // Only move if not already in correct position
-    if (node.nextSibling !== anchor) {
-      if (node.ownerDocument !== parent.ownerDocument && parent.ownerDocument) {
-        parent.ownerDocument.adoptNode(node)
-      }
-      try {
-        parent.insertBefore(node, anchor)
-      } catch (e: any) {
-        if (parent.ownerDocument) {
-          try {
-            const clone = parent.ownerDocument.importNode(node, true)
-            parent.insertBefore(clone, anchor)
-            // Update the nodes array with the clone to maintain correct references.
-            // This ensures future operations (like removal or reordering) work correctly.
-            nodes[i] = clone
-            if (isDev) {
-              console.warn(
-                `[fict] Node cloning fallback triggered during list reordering. ` +
-                  `This may indicate cross-document node insertion. ` +
-                  `The node reference has been updated to the clone.`,
-              )
-            }
-            anchor = clone
-            continue
-          } catch {
-            // Clone fallback failed
-          }
-        }
-        throw e
+    if (node.parentNode !== parent || node.nextSibling !== anchor) {
+      const inserted = insertNodeBefore(parent, node, anchor)
+      if (inserted !== node) {
+        nodes[i] = inserted
+        if (isDev)
+          console.warn(
+            '[fict] Node cloning fallback triggered during list reordering. The block now references the inserted clone.',
+          )
       }
     }
-    anchor = node
+    anchor = nodes[i]!
   }
   syncSelectValue(parent)
 }
@@ -396,7 +390,6 @@ function createKeyedListContainer<T = unknown>(
       container.nextNodes = []
       container.orderedBlocks.length = 0
       container.nextOrderedBlocks.length = 0
-      container.orderedIndexByKey.clear()
       container.duplicateKeyIdentities.clear()
     }
     if (failure) throw failure.error
@@ -411,7 +404,6 @@ function createKeyedListContainer<T = unknown>(
     nextNodes: [],
     orderedBlocks: [],
     nextOrderedBlocks: [],
-    orderedIndexByKey: new Map<InternalListKey, number>(),
     duplicateKeyIdentities: new Map<ListKey, DuplicateListKey[]>(),
     dispose,
   }
@@ -575,89 +567,7 @@ function reorderBySwap<T>(
   return true
 }
 
-function getLISIndices(sequence: number[]): number[] {
-  const predecessors = new Array<number>(sequence.length)
-  const result: number[] = []
-
-  for (let i = 0; i < sequence.length; i++) {
-    const value = sequence[i]!
-    if (value < 0) {
-      predecessors[i] = -1
-      continue
-    }
-
-    let low = 0
-    let high = result.length
-    while (low < high) {
-      const mid = (low + high) >> 1
-      if (sequence[result[mid]!]! < value) {
-        low = mid + 1
-      } else {
-        high = mid
-      }
-    }
-
-    predecessors[i] = low > 0 ? result[low - 1]! : -1
-    if (low === result.length) {
-      result.push(i)
-    } else {
-      result[low] = i
-    }
-  }
-
-  const lis: number[] = new Array(result.length)
-  let k = result.length > 0 ? result[result.length - 1]! : -1
-  for (let i = result.length - 1; i >= 0; i--) {
-    lis[i] = k
-    k = predecessors[k]!
-  }
-  return lis
-}
-
-function reorderByLIS<T>(
-  parent: ParentNode & Node,
-  endMarker: Comment,
-  prev: KeyedBlock<T>[],
-  next: KeyedBlock<T>[],
-): boolean {
-  const positions = new Map<KeyedBlock<T>, number>()
-  for (let i = 0; i < prev.length; i++) {
-    positions.set(prev[i]!, i)
-  }
-
-  const sequence = new Array<number>(next.length)
-  for (let i = 0; i < next.length; i++) {
-    const position = positions.get(next[i]!)
-    if (position === undefined) return false
-    sequence[i] = position
-  }
-
-  const lisIndices = getLISIndices(sequence)
-  if (lisIndices.length === sequence.length) return true
-
-  const inLIS = new Array<boolean>(sequence.length).fill(false)
-  for (let i = 0; i < lisIndices.length; i++) {
-    inLIS[lisIndices[i]!] = true
-  }
-
-  let anchor: Node | null = endMarker
-  let moved = false
-  for (let i = next.length - 1; i >= 0; i--) {
-    const block = next[i]!
-    const nodes = block.nodes
-    if (nodes.length === 0) continue
-    if (inLIS[i]) {
-      anchor = nodes[0]!
-      continue
-    }
-    moveNodesBefore(parent, nodes, anchor)
-    anchor = nodes[0]!
-    moved = true
-  }
-
-  return moved
-}
-
+/** Indices of the retained blocks that are already in their relative order. */
 // ============================================================================
 // High-Level List Binding (for compiler-generated code)
 // ============================================================================
@@ -761,7 +671,6 @@ function createFineGrainedKeyedList<T>(
       const newBlocks = container.nextBlocks
       const prevOrderedBlocks = container.orderedBlocks
       const nextOrderedBlocks = container.nextOrderedBlocks
-      const orderedIndexByKey = container.orderedIndexByKey
       // Read the current branch before mutating any row or reconciliation buffer.
       const newItems = getItems()
       const newEntries = collectListEntries(newItems, skipHoles)
@@ -771,7 +680,6 @@ function createFineGrainedKeyedList<T>(
         initialHydrating = false
         newBlocks.clear()
         nextOrderedBlocks.length = 0
-        orderedIndexByKey.clear()
         const hydrateKeyOccurrences = new Map<ListKey, number>()
 
         if (newCount === 0) {
@@ -815,7 +723,6 @@ function createFineGrainedKeyedList<T>(
                 )
                 createdBlocks.push(block)
                 newBlocks.set(identityKey, block)
-                orderedIndexByKey.set(identityKey, nextOrderedBlocks.length)
                 nextOrderedBlocks.push(block)
               }
             },
@@ -824,7 +731,6 @@ function createFineGrainedKeyedList<T>(
           rollbackKeyedBlocks(createdBlocks)
           newBlocks.clear()
           nextOrderedBlocks.length = 0
-          orderedIndexByKey.clear()
           container.duplicateKeyIdentities.clear()
           if (!disposed) {
             container.currentNodes = [
@@ -882,7 +788,6 @@ function createFineGrainedKeyedList<T>(
         newBlocks.clear()
         prevOrderedBlocks.length = 0
         nextOrderedBlocks.length = 0
-        orderedIndexByKey.clear()
         container.duplicateKeyIdentities.clear()
         container.currentNodes.length = 0
         container.currentNodes.push(container.startMarker, container.endMarker)
@@ -892,7 +797,7 @@ function createFineGrainedKeyedList<T>(
       }
 
       const prevCount = prevOrderedBlocks.length
-      if (prevCount > 0 && newCount === prevCount && orderedIndexByKey.size === prevCount) {
+      if (prevCount > 0 && newCount === prevCount) {
         let stableOrder = true
         const stableKeyOccurrences = new Map<ListKey, number>()
         for (let i = 0; i < prevCount; i++) {
@@ -916,14 +821,7 @@ function createFineGrainedKeyedList<T>(
           for (let i = 0; i < prevCount; i++) {
             const { item, index } = newEntries[i]!
             const block = prevOrderedBlocks[i]!
-            if (block.rawItem !== item) {
-              block.rawItem = item
-              block.item(item)
-            }
-            if (needsIndex && block.rawIndex !== index) {
-              block.rawIndex = index
-              block.index(index)
-            }
+            updateBlockInputs(block, item, index, needsIndex)
           }
           return
         }
@@ -931,10 +829,7 @@ function createFineGrainedKeyedList<T>(
 
       newBlocks.clear()
       nextOrderedBlocks.length = 0
-      orderedIndexByKey.clear()
       const createdBlocks: KeyedBlock<T>[] = []
-      let appendCandidate = prevCount > 0 && newCount >= prevCount
-      const appendedBlocks: KeyedBlock<T>[] = []
       let mismatchCount = 0
       let mismatchFirst = -1
       let mismatchSecond = -1
@@ -959,25 +854,12 @@ function createFineGrainedKeyedList<T>(
           }
           // Micro-optimization: single Map.get instead of has+get
           let block = oldBlocks.get(identityKey)
-          const existed = block !== undefined
 
           if (block) {
             if (block.rawItem !== item || (needsIndex && block.rawIndex !== index)) {
               ;(updatedBlocks ??= []).push({ block, item: block.rawItem, index: block.rawIndex })
             }
-            if (block.rawItem !== item) {
-              block.rawItem = item
-              block.item(item)
-            }
-            if (needsIndex && block.rawIndex !== index) {
-              block.rawIndex = index
-              block.index(index)
-            }
-          }
-
-          if (block) {
-            // Reusing existing block from oldBlocks
-            newBlocks.set(identityKey, block)
+            updateBlockInputs(block, item, index, needsIndex)
             oldBlocks.delete(identityKey)
           } else {
             // Create new block
@@ -995,51 +877,14 @@ function createFineGrainedKeyedList<T>(
             createdBlocks.push(block)
           }
 
-          const resolvedBlock = block
-
-          newBlocks.set(identityKey, resolvedBlock)
-
-          // Micro-optimization: single Map.get instead of checking position multiple times
-          const position = orderedIndexByKey.get(identityKey)
-          if (position !== undefined) {
-            appendCandidate = false
-            const prior = nextOrderedBlocks[position]
-            if (prior && prior !== resolvedBlock) {
-              destroyRoot(prior.root)
-              removeNodes(prior.nodes)
-            }
-            nextOrderedBlocks[position] = resolvedBlock
-          } else {
-            if (appendCandidate) {
-              if (index < prevCount) {
-                if (
-                  !prevOrderedBlocks[index] ||
-                  prevOrderedBlocks[index]!.identityKey !== identityKey
-                ) {
-                  appendCandidate = false
-                }
-              } else if (existed) {
-                appendCandidate = false
-              }
-            }
-            const nextIndex = nextOrderedBlocks.length
-            orderedIndexByKey.set(identityKey, nextIndex)
-            nextOrderedBlocks.push(resolvedBlock)
-            if (
-              mismatchCount < 3 &&
-              (nextIndex >= prevCount || prevOrderedBlocks[nextIndex] !== resolvedBlock)
-            ) {
-              if (mismatchCount === 0) {
-                mismatchFirst = nextIndex
-              } else if (mismatchCount === 1) {
-                mismatchSecond = nextIndex
-              }
-              mismatchCount++
-            }
-          }
-
-          if (appendCandidate && index >= prevCount) {
-            appendedBlocks.push(resolvedBlock)
+          // resolveListKey supplies a distinct identity for each occurrence.
+          newBlocks.set(identityKey, block)
+          const nextIndex = nextOrderedBlocks.length
+          nextOrderedBlocks.push(block)
+          if (mismatchCount < 3 && prevOrderedBlocks[nextIndex] !== block) {
+            if (mismatchCount === 0) mismatchFirst = nextIndex
+            else if (mismatchCount === 1) mismatchSecond = nextIndex
+            mismatchCount++
           }
         }
       } catch (error) {
@@ -1048,24 +893,15 @@ function createFineGrainedKeyedList<T>(
           // The construction pass moves retained blocks into the scratch map.
           // Restore ownership and values before any queued effects can flush.
           oldBlocks.clear()
-          orderedIndexByKey.clear()
           const previousOccurrences = new Map<ListKey, number>()
           for (let index = 0; index < prevOrderedBlocks.length; index++) {
             const block = prevOrderedBlocks[index]!
             oldBlocks.set(block.identityKey, block)
-            orderedIndexByKey.set(block.identityKey, index)
             previousOccurrences.set(block.key, (previousOccurrences.get(block.key) ?? 0) + 1)
           }
           for (const previous of updatedBlocks ?? []) {
             const { block, item, index } = previous
-            if (block.rawItem !== item) {
-              block.rawItem = item
-              block.item(item)
-            }
-            if (needsIndex && block.rawIndex !== index) {
-              block.rawIndex = index
-              block.index(index)
-            }
+            updateBlockInputs(block, item, index, needsIndex)
           }
           newBlocks.clear()
           nextOrderedBlocks.length = 0
@@ -1079,22 +915,16 @@ function createFineGrainedKeyedList<T>(
       }
 
       const canAppend =
-        appendCandidate &&
         prevCount > 0 &&
         newCount > prevCount &&
         oldBlocks.size === 0 &&
-        appendedBlocks.length > 0
+        prevOrderedBlocks.every((block, position) => block === nextOrderedBlocks[position])
       if (canAppend) {
-        const appendedNodes: Node[] = []
-        for (const block of appendedBlocks) {
-          for (let i = 0; i < block.nodes.length; i++) {
-            appendedNodes.push(block.nodes[i]!)
-          }
-        }
+        const appendedNodes = createdBlocks.flatMap(block => block.nodes)
         if (appendedNodes.length > 0) {
           const insertedNodes = insertNodesBefore(parent, appendedNodes, container.endMarker)
           let insertedOffset = 0
-          for (const block of appendedBlocks) {
+          for (const block of createdBlocks) {
             const nextBlockNodes = insertedNodes.slice(
               insertedOffset,
               insertedOffset + block.nodes.length,
@@ -1158,46 +988,20 @@ function createFineGrainedKeyedList<T>(
           ) {
             skipReconcile = true
           }
-        } else if (
-          reorderByLIS(parent, container.endMarker, prevOrderedBlocks, nextOrderedBlocks)
-        ) {
-          skipReconcile = true
         }
       }
 
       // Phase 3: Reconcile DOM with buffered node arrays
-      if (!skipReconcile && (newBlocks.size > 0 || container.currentNodes.length > 0)) {
+      if (updateNodeBuffer) {
         const prevNodes = container.currentNodes
         const nextNodes = container.nextNodes
         nextNodes.length = 0
         nextNodes.push(container.startMarker)
-
-        for (let i = 0; i < nextOrderedBlocks.length; i++) {
-          const nodes = nextOrderedBlocks[i]!.nodes
-          for (let j = 0; j < nodes.length; j++) {
-            nextNodes.push(nodes[j]!)
-          }
-        }
-
-        nextNodes.push(container.endMarker)
-
-        reconcileArrays(parent, prevNodes, nextNodes)
-
-        // Swap buffers to reuse arrays on next diff
-        container.currentNodes = nextNodes
-        container.nextNodes = prevNodes
-      } else if (skipReconcile && updateNodeBuffer) {
-        const prevNodes = container.currentNodes
-        const nextNodes = container.nextNodes
-        nextNodes.length = 0
-        nextNodes.push(container.startMarker)
-        for (let i = 0; i < nextOrderedBlocks.length; i++) {
-          const nodes = nextOrderedBlocks[i]!.nodes
-          for (let j = 0; j < nodes.length; j++) {
-            nextNodes.push(nodes[j]!)
-          }
+        for (const block of nextOrderedBlocks) {
+          for (const node of block.nodes) nextNodes.push(node)
         }
         nextNodes.push(container.endMarker)
+        if (!skipReconcile) reconcileArrays(parent, prevNodes, nextNodes)
         container.currentNodes = nextNodes
         container.nextNodes = prevNodes
       }

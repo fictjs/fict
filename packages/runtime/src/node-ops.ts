@@ -4,6 +4,7 @@
  */
 
 import { isDocumentFragmentLike, isNodeLike } from './dom-guards'
+import { moveChildBefore } from './dom-move'
 import { HYDRATED_TEMPLATE_NODE } from './hydration'
 import { syncSelectValue } from './select-value'
 
@@ -95,6 +96,29 @@ export function toNodeArray(
   }
 }
 
+/** Return the adopted or cloned node actually inserted. */
+export function insertNodeBefore(parent: Node, nodeToInsert: Node, anchorNode: Node | null): Node {
+  const doc = parent.ownerDocument
+  if (nodeToInsert.ownerDocument !== doc && doc) {
+    doc.adoptNode(nodeToInsert)
+  }
+  try {
+    moveChildBefore(parent, nodeToInsert, anchorNode)
+    return nodeToInsert
+  } catch (e: unknown) {
+    if (doc) {
+      try {
+        const clone = doc.importNode(nodeToInsert, true)
+        parent.insertBefore(clone, anchorNode)
+        return clone
+      } catch {
+        // Clone fallback failed
+      }
+    }
+    throw e
+  }
+}
+
 /**
  * Insert nodes before an anchor node, preserving order.
  * Uses DocumentFragment for batch insertion when inserting multiple nodes.
@@ -107,27 +131,6 @@ export function insertNodesBefore(
   if (nodes.length === 0) return []
 
   const doc = parent.ownerDocument
-  const insertSingle = (nodeToInsert: Node, anchorNode: Node | null): Node => {
-    if (nodeToInsert.ownerDocument !== doc && doc) {
-      doc.adoptNode(nodeToInsert)
-    }
-    try {
-      parent.insertBefore(nodeToInsert, anchorNode)
-      return nodeToInsert
-    } catch (e: unknown) {
-      if (doc) {
-        try {
-          const clone = doc.importNode(nodeToInsert, true)
-          parent.insertBefore(clone, anchorNode)
-          return clone
-        } catch {
-          // Clone fallback failed
-        }
-      }
-      throw e
-    }
-  }
-
   // Single node optimization - direct insertion
   if (nodes.length === 1) {
     const node = nodes[0]!
@@ -135,59 +138,26 @@ export function insertNodesBefore(
     if (node.nodeType === DOCUMENT_FRAGMENT_NODE) {
       return insertNodesBefore(parent, getFragmentChildNodes(node), anchor)
     }
-    const inserted = insertSingle(node, anchor)
+    const inserted = insertNodeBefore(parent, node, anchor)
     syncSelectValue(parent)
     return [inserted]
   }
 
-  // Batch insertion using DocumentFragment for multiple nodes
-  if (doc) {
-    const frag = doc.createDocumentFragment()
-    const insertedNodes: Node[] = []
-    for (let i = 0; i < nodes.length; i++) {
-      const node = nodes[i]!
-      if (node === undefined || node === null) continue
-      // Handle DocumentFragment - append children
-      if (node.nodeType === DOCUMENT_FRAGMENT_NODE) {
-        const childrenArr = getFragmentChildNodes(node)
-        for (let j = 0; j < childrenArr.length; j++) {
-          const child = childrenArr[j]!
-          frag.appendChild(child)
-          insertedNodes.push(child)
-        }
-      } else {
-        if (node.ownerDocument !== doc) {
-          doc.adoptNode(node)
-        }
-        frag.appendChild(node)
-        insertedNodes.push(node)
-      }
-    }
-    parent.insertBefore(frag, anchor)
-    syncSelectValue(parent)
-    return insertedNodes
-  }
-
-  // Fallback for non-document contexts (rare)
+  const children = nodes.some(node => node?.nodeType === DOCUMENT_FRAGMENT_NODE)
+    ? nodes.flatMap(node =>
+        node?.nodeType === DOCUMENT_FRAGMENT_NODE ? getFragmentChildNodes(node) : node,
+      )
+    : nodes
+  // Stage fresh nodes together. Retained children must move inside their
+  // current parent so a focused subtree never passes through a fragment.
+  const fragment =
+    doc && !children.some(node => node?.parentNode === parent) ? doc.createDocumentFragment() : null
   const insertedNodes: Node[] = []
-  for (let i = nodes.length - 1; i >= 0; i--) {
-    const node = nodes[i]!
-    if (node === undefined || node === null) continue
-
-    // Handle DocumentFragment - insert children in reverse order
-    const isFrag = node.nodeType === DOCUMENT_FRAGMENT_NODE
-    if (isFrag) {
-      const childrenArr = getFragmentChildNodes(node)
-      for (let j = childrenArr.length - 1; j >= 0; j--) {
-        const child = childrenArr[j]!
-        anchor = insertSingle(child, anchor)
-        insertedNodes.unshift(anchor)
-      }
-    } else {
-      anchor = insertSingle(node, anchor)
-      insertedNodes.unshift(anchor)
-    }
+  for (const child of children) {
+    if (child)
+      insertedNodes.push(insertNodeBefore(fragment ?? parent, child, fragment ? null : anchor))
   }
+  if (fragment) parent.insertBefore(fragment, anchor)
 
   syncSelectValue(parent)
   return insertedNodes

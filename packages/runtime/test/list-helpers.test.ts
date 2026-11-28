@@ -237,6 +237,14 @@ describe('List Helpers', () => {
       expect(container.textContent).toBe('231')
     })
 
+    it('moves a detached last child into its new parent', () => {
+      const foreign = document.implementation.createHTMLDocument()
+      const field = foreign.createElement('input')
+      moveNodesBefore(container, [field], null)
+      expect(container.lastChild).toBe(field)
+      expect(field.ownerDocument).toBe(document)
+    })
+
     it('moveNodesBefore skips if already in position', () => {
       const div1 = document.createElement('div')
       const div2 = document.createElement('div')

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 
 import { createElement, mergeProps, prop, render } from '../src/index'
 import { createSignal, reactive } from '../src/advanced'
+import { materializePropsForSnapshot } from '../src/props'
 import {
   __fictProp,
   __fictPropsRest,
@@ -447,13 +448,17 @@ describe('Props proxy', () => {
 
   it('mergeProps orders numeric and symbol keys like object spread', () => {
     const sym = Symbol('s')
-    const a = { 2: 'two', [sym]: 'sym', a: 'a' }
-    const b = { 1: 'one', b: 'b' }
+    const a = { 2: 'two', [sym]: 'sym', a: 'a', ['__proto__']: 'own', 4294967295: 'string key' }
+    const b = { 1: 'one', b: 'b', a: 'replaced', 4294967294: 'last array index' }
     const merged = mergeProps(a, b)
     const native = { ...a, ...b }
 
     expect(Object.keys(merged)).toEqual(Object.keys(native))
     expect(Reflect.ownKeys(merged)).toEqual(Reflect.ownKeys(native))
+    const snapshot = materializePropsForSnapshot(merged)
+    expect(Reflect.ownKeys(snapshot)).toEqual(Reflect.ownKeys(native))
+    expect(Object.getPrototypeOf(snapshot)).toBe(Object.prototype)
+    expect(snapshot['__proto__']).toBe('own')
     expect((merged as Record<string, unknown>)[2]).toBe('two')
     expect((merged as Record<string, unknown>)[1]).toBe('one')
     expect((merged as Record<symbol, unknown>)[sym]).toBe('sym')
