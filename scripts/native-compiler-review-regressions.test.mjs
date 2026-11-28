@@ -62,3 +62,69 @@ test('C22 directly bound components retain their owner through parentheses and t
       )
   }
 })
+
+test('C35 transparent macro expressions retain direct placement', async () => {
+  for (const init of [
+    '($state(0))',
+    '$state(0) as number',
+    '$state(0) satisfies number',
+    '$state(0)!',
+  ]) {
+    for (const fine of [true, false])
+      assert.deepEqual(
+        await renderCase(
+          {
+            body:
+              'let n=' +
+              init +
+              '; const v=($async(()=>n+1)); ($effect(()=>{void n})); return <button onClick={()=>n++}>{v}</button>',
+            steps: [record, click, record],
+          },
+          fine,
+        ),
+        ['1', '2'],
+      )
+  }
+  assert.ok(
+    transform(
+      'import {$state} from "fict"; export function App(){const n=String($state(0));return <i>{n}</i>}',
+    ).diagnostics.some(d => d.code === 'FICT-PLACEMENT-STATE-TARGET'),
+  )
+})
+
+test('C35 wrapped effects run with the same write policy as direct effects', async () => {
+  for (const [open, close] of [
+    ['', ''],
+    ['(', ')'],
+  ]) {
+    for (const fine of [true, false])
+      assert.deepEqual(
+        await renderCase(
+          {
+            declarations: 'const out={current:-1};',
+            body:
+              'let n=$state(0);' +
+              open +
+              '$effect(()=>{out.current=n})' +
+              close +
+              ';return <button onClick={()=>n++}>{n}</button>',
+            observe: 'out.current',
+            steps: [record, click, record],
+          },
+          fine,
+        ),
+        [0, 1],
+      )
+    const result = transform(
+      'import {$state,$effect} from "fict";let seen;function App(){let n=$state(0);' +
+        open +
+        '$effect(()=>{seen=n})' +
+        close +
+        ';return <i>{n}</i>}',
+    )
+    assert.deepEqual(
+      result.diagnostics.map(d => d.code),
+      ['FICT-R-ALIAS-WRITE'],
+    )
+  }
+})

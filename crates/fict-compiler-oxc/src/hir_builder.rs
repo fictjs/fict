@@ -9072,7 +9072,7 @@ impl PlacementContext {
                     initializer: declarator
                         .init
                         .as_ref()
-                        .map(|init| source_span(init.span())),
+                        .map(|init| source_span(init.get_inner_expression().span())),
                     simple_identifier: matches!(
                         declarator.id,
                         BindingPattern::BindingIdentifier(_)
@@ -9083,9 +9083,9 @@ impl PlacementContext {
                     },
                 });
             }
-            AstKind::ExpressionStatement(statement) => self
-                .expression_statements
-                .push(source_span(statement.expression.span())),
+            AstKind::ExpressionStatement(statement) => self.expression_statements.push(
+                source_span(statement.expression.get_inner_expression().span()),
+            ),
             AstKind::StaticBlock(_) => {
                 self.static_block_depth = self.static_block_depth.saturating_add(1);
             }
@@ -9093,7 +9093,7 @@ impl PlacementContext {
                 self.default_exports
                     .push(declaration.declaration.as_expression().map_or_else(
                         || SourceSpan::empty(u32::MAX),
-                        |expression| source_span(expression.span()),
+                        |expression| source_span(expression.get_inner_expression().span()),
                     ))
             }
             _ if is_control_context(kind) => {
