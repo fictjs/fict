@@ -20,6 +20,23 @@ const container = (html: string) => {
 const view = (text: string): FictNode => ({ type: 'b', props: { children: text } })
 
 describe('public eager hydration ownership', () => {
+  it.each(['title', 'textarea', 'style', 'script'])(
+    'hydrates and updates reactive text in <%s> without markers',
+    tag => {
+      const root = container('<' + tag + '>A0B</' + tag + '>')
+      const n = createSignal(0)
+      disposers.push(
+        hydrate(() => ({ type: tag, props: { children: ['A', reactive(() => n()), 'B'] } }), root, {
+          strictHydration: true,
+        }),
+      )
+      n(1)
+      flush()
+      expect(root.firstChild?.textContent).toBe('A1B')
+      expect(Array.from(root.firstChild!.childNodes, node => node.nodeType)).toEqual([3])
+    },
+  )
+
   it('claims server children owned by textarea values and textContent', () => {
     const root = container('<textarea>draft</textarea><div>text</div>')
     const textarea = root.firstChild

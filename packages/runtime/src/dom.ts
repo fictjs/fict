@@ -22,6 +22,7 @@ import {
   createChildBinding,
   reactive,
   bindVNodeProps,
+  bindTextContent,
   bindEvent,
   bindRef,
   isReactive,
@@ -948,6 +949,11 @@ function createElementWithContext(
         ? source().children
         : reactive(() => source().children)
       : vnode.props?.children
+    if (namespaceURI === null && textOnlyTags.has(semanticTagName) && hasReactiveText(children)) {
+      bindTextContent(el, () => readTextChildren(children, semanticTagName))
+      claimPropertyContents(childParent)
+      return
+    }
     appendChildren(
       childParent,
       children as FictNode,
@@ -1176,6 +1182,33 @@ function appendChildNode(
 /**
  * Append multiple children, handling arrays and nested structures.
  */
+const textOnlyTags = new Set([
+  'iframe',
+  'noembed',
+  'noframes',
+  'noscript',
+  'script',
+  'style',
+  'textarea',
+  'title',
+  'xmp',
+])
+
+function hasReactiveText(value: unknown): boolean {
+  return isReactive(value) || (Array.isArray(value) && value.some(hasReactiveText))
+}
+
+function readTextChildren(value: unknown, tag: string): string {
+  if (isReactive(value)) return readTextChildren(value(), tag)
+  if (Array.isArray(value)) return value.map(child => readTextChildren(child, tag)).join('')
+  if (value == null || typeof value === 'boolean' || typeof value === 'function') return ''
+  if (typeof value === 'object') {
+    if (isNodeLike(value) && value.nodeType === 3) return value.nodeValue ?? ''
+    throw new TypeError(`<${tag}> only supports text children`)
+  }
+  return String(value)
+}
+
 function appendChildren(
   parent: ParentNode & Node,
   children: FictNode | FictNode[] | undefined,
