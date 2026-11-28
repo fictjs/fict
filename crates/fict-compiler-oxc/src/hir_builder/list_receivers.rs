@@ -178,7 +178,8 @@ fn inspect<'a>(
         AstKind::AssignmentExpression(write) if matches!(container, Container::Store(Some(_))) => {
             (write.left.span() == receiver
                 && write.operator == OxcAssignmentOperator::Assign
-                && dense(&write.right))
+                && dense(&write.right)
+                && assignment_value_is_discarded(parents))
             .then_some(())
         }
         AstKind::StaticMemberExpression(member)
@@ -204,6 +205,22 @@ fn inspect<'a>(
             .then_some(())
         }
         _ => None,
+    }
+}
+
+// Assignment evaluates to the raw RHS. A caller retaining it can override map.
+fn assignment_value_is_discarded<'a>(mut parents: impl Iterator<Item = AstKind<'a>>) -> bool {
+    loop {
+        match parents.next() {
+            Some(AstKind::ParenthesizedExpression(_)) => continue,
+            Some(AstKind::UnaryExpression(expr)) => return expr.operator == OxcUnaryOperator::Void,
+            Some(AstKind::ExpressionStatement(_)) => {
+                // OXC also represents a concise arrow's implicit return as a statement.
+                return !matches!(parents.next(), Some(AstKind::FunctionBody(_)))
+                    || !matches!(parents.next(), Some(AstKind::ArrowFunctionExpression(arrow)) if arrow.expression);
+            }
+            _ => return false,
+        }
     }
 }
 

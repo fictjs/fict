@@ -24,6 +24,33 @@ const listSources = [
   },
 ]
 
+test('an escaping store assignment keeps the authored array method', async () => {
+  for (const expression of ['(state.rows = [{id:2}])', '(() => state.rows = [{id:2}])()']) {
+    for (const fineGrainedDom of [true, false]) {
+      const result = native.transformSync({
+        filename: '/assigned-array.tsx',
+        moduleKind: 'commonjs',
+        options: { strictGuarantee: true, fineGrainedDom },
+        code: `import {$store,render} from 'fict'
+          function View(){const state=$store({rows:[{id:1}]});const raw=${expression};
+            raw.map=()=>[];return <ul>{state.rows.map(row=><li key={row.id}>{row.id}</li>)}</ul>}
+          let root;export function mount(el){root=el;return render(()=><View/>,el)}
+          export function observe(){return root.querySelectorAll('li').length}`,
+      })
+      assert.deepEqual(result.diagnostics, [])
+      assert.doesNotMatch(result.code, /createKeyedList/)
+      assert.deepEqual(
+        await executeDomCommonJs(result.code, {
+          mountExport: 'mount',
+          observeExport: 'observe',
+          steps: [{ kind: 'record', label: 'rows' }],
+        }),
+        [{ label: 'rows', value: 0 }],
+      )
+    }
+  }
+})
+
 for (const source of listSources) {
   for (const fineGrainedDom of [true, false]) {
     for (const hydrated of [false, true]) {
