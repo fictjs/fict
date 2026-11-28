@@ -19,6 +19,8 @@ struct Evaluation<'a, 's> {
     props: &'s BTreeSet<SymbolId>,
     captured: BTreeSet<SymbolId>,
     depth: u8,
+    repeatable: bool,
+    control: bool,
     budget: u16,
 }
 
@@ -29,7 +31,7 @@ pub(super) fn collect<'a>(
     hir: &[HirFunction],
     aliases: &StaticHookAliases,
     bindings: &BTreeMap<SymbolId, BindingId>,
-) -> BTreeMap<SourceSpan, Vec<BindingId>> {
+) -> BTreeMap<SourceSpan, fict_hir::SynchronousReads> {
     let mut roots = states.clone();
     let mut props = BTreeSet::new();
     for f in functions
@@ -46,7 +48,18 @@ pub(super) fn collect<'a>(
         return reads;
     }
     for node in semantic.nodes().iter() {
+        let control = matches!(
+            node.kind(),
+            AstKind::IfStatement(_)
+                | AstKind::SwitchStatement(_)
+                | AstKind::ConditionalExpression(_)
+                | AstKind::SwitchCase(_)
+        );
         let expression = match node.kind() {
+            AstKind::IfStatement(s) => Some(&s.test),
+            AstKind::SwitchStatement(s) => Some(&s.discriminant),
+            AstKind::ConditionalExpression(e) => Some(&e.test),
+            AstKind::SwitchCase(s) => s.test.as_ref(),
             AstKind::VariableDeclarator(d)
                 if d.kind == VariableDeclarationKind::Const
                     && matches!(d.id, BindingPattern::BindingIdentifier(_)) =>
@@ -65,15 +78,21 @@ pub(super) fn collect<'a>(
             props: &props,
             captured: BTreeSet::new(),
             depth: 0,
+            control,
+            repeatable: true,
             budget: 192,
         };
         if eval.expr(expr, &BTreeMap::new()).is_some() && !eval.captured.is_empty() {
             reads.insert(
                 source_span(expr.get_inner_expression().span()),
-                eval.captured
-                    .iter()
-                    .filter_map(|s| bindings.get(s).copied())
-                    .collect(),
+                fict_hir::SynchronousReads {
+                    bindings: eval
+                        .captured
+                        .iter()
+                        .filter_map(|s| bindings.get(s).copied())
+                        .collect(),
+                    repeatable: eval.repeatable,
+                },
             );
         }
     }
@@ -359,6 +378,15 @@ impl<'a> Evaluation<'a, '_> {
         let (last, preceding) = body.statements.split_last()?;
         for stmt in preceding {
             let Statement::VariableDeclaration(decl) = stmt else {
+                if self.control
+                    && let Statement::ExpressionStatement(effect) = stmt
+                {
+                    // The result still observes its captures, but replaying the preceding
+                    // work needs the existing strict control-flow diagnostic.
+                    self.repeatable = false;
+                    self.expr(&effect.expression, &locals);
+                    continue;
+                }
                 return None;
             };
             if decl.kind != VariableDeclarationKind::Const {

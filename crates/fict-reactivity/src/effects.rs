@@ -336,7 +336,7 @@ pub fn analyze_dependencies(
                         .primary_span
                         .and_then(|span| file.synchronous_reads.get(&span))
                     {
-                        for binding in reads {
+                        for binding in &reads.bindings {
                             if let Some(name) = local_by_binding
                                 .get(binding)
                                 .and_then(|local| current_versions[local.as_usize()])

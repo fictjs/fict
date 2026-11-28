@@ -12,11 +12,11 @@
   "policyCounts": {
     "rust-structured-rejection-diagnostics": 179,
     "diagnostic-severity-reclassification": 22,
-    "rust-warning-addition": 101,
+    "rust-warning-addition": 102,
     "rust-warning-removal": 57,
     "rust-warning-set-change": 8
   },
-  "deviationCount": 367,
+  "deviationCount": 368,
   "deviations": [
     {
       "id": "packages/compiler/test/alias-reactivity.test.ts:70:transform",
@@ -1291,6 +1291,20 @@
     },
     {
       "id": "packages/compiler/test/control-flow.test.ts:627:runTransform",
+      "babelStatus": "ok",
+      "rustStatus": "ok",
+      "babelDiagnostics": [],
+      "rustDiagnostics": [
+        {
+          "code": "FICT-R006",
+          "severity": "warning",
+          "guaranteeClass": "fallback"
+        }
+      ],
+      "policy": "rust-warning-addition"
+    },
+    {
+      "id": "packages/compiler/test/control-flow.test.ts:787:runTransform",
       "babelStatus": "ok",
       "rustStatus": "ok",
       "babelDiagnostics": [],

@@ -1497,6 +1497,15 @@ impl HirFunction {
     }
 }
 
+/// Reads performed through synchronous local code while evaluating one source expression.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SynchronousReads {
+    /// Reactive state or component parameter bindings observed in the invoked body.
+    pub bindings: Vec<BindingId>,
+    /// The certified expression may run again as the body of a reactive computation.
+    pub repeatable: bool,
+}
+
 /// Complete OXC-independent HIR for one source file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HirFile {
@@ -1523,7 +1532,7 @@ pub struct HirFile {
     /// Object field positions that a mixed resource argument must capture at the call site.
     pub resource_input_snapshots: std::collections::BTreeMap<crate::SourceSpan, Vec<Vec<usize>>>,
     /// Lexical bindings read by proven synchronous calls and accessors inside an expression.
-    pub synchronous_reads: std::collections::BTreeMap<crate::SourceSpan, Vec<BindingId>>,
+    pub synchronous_reads: std::collections::BTreeMap<crate::SourceSpan, SynchronousReads>,
     /// Functions in deterministic ID order.
     pub functions: Vec<HirFunction>,
     /// JSX templates in deterministic ID order.

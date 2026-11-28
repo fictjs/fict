@@ -1011,16 +1011,16 @@ test('requires an exact review for every Babel-to-Rust diagnostic deviation', ()
   })
   assert.deepEqual(reviewed, observed)
   assert.equal(reviewed.schemaVersion, 1)
-  assert.equal(reviewed.deviationCount, 367)
-  assert.equal(new Set(reviewed.deviations.map(deviation => deviation.id)).size, 367)
+  assert.equal(reviewed.deviationCount, 368)
+  assert.equal(new Set(reviewed.deviations.map(deviation => deviation.id)).size, 368)
   assert.equal(
     reviewed.deviations.filter(deviation => deviation.babelStatus === deviation.rustStatus).length,
-    328,
+    329,
   )
   assert.deepEqual(reviewed.policyCounts, {
     'rust-structured-rejection-diagnostics': 179,
     'diagnostic-severity-reclassification': 22,
-    'rust-warning-addition': 101,
+    'rust-warning-addition': 102,
     'rust-warning-removal': 57,
     'rust-warning-set-change': 8,
   })

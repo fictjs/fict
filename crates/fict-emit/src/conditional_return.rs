@@ -37,7 +37,7 @@ pub(crate) fn lower_conditional_returns(
         let Some(test_span) = function.values[test.as_usize()].origin.primary_span else {
             continue;
         };
-        if reactive_test(function, operations, test_span)
+        if reactive_test(hir, function, operations, test_span)
             && let Some(consequent) =
                 renderable_return_value(hir, function, Some(*consequent), instruction.origin)
             && let Some(alternate) =
@@ -84,7 +84,7 @@ pub(crate) fn lower_conditional_returns(
             && function.values[test.as_usize()]
                 .origin
                 .primary_span
-                .is_some_and(|span| reactive_test(function, operations, span))
+                .is_some_and(|span| reactive_test(hir, function, operations, span))
             && let Some((consequent, consequent_blocks)) =
                 returned_renderable(hir, function, consequent)
             && let Some((alternate, alternate_blocks)) =
@@ -106,7 +106,9 @@ pub(crate) fn lower_conditional_returns(
         else {
             continue;
         };
-        if returned.len() > 1 && story_has_reactive_control(function, operations, &story_blocks) {
+        if returned.len() > 1
+            && story_has_reactive_control(hir, function, operations, &story_blocks)
+        {
             plans.push((
                 hint.origin,
                 true,
@@ -199,10 +201,14 @@ fn use_dynamic_branch_helpers(
     }
 }
 fn reactive_test(
+    hir: &HirFile,
     function: &HirFunction,
     operations: &[EmitOperation],
     test_span: SourceSpan,
 ) -> bool {
+    if let Some(reads) = hir.synchronous_reads.get(&test_span) {
+        return reads.repeatable;
+    }
     let contains =
         |span: SourceSpan| test_span.start() <= span.start() && span.end() <= test_span.end();
     operations.iter().any(|operation| {
@@ -410,6 +416,7 @@ fn returned_renderable_story(
 }
 
 pub(crate) fn story_has_reactive_control(
+    hir: &HirFile,
     function: &HirFunction,
     operations: &[EmitOperation],
     blocks: &BTreeSet<BlockId>,
@@ -432,12 +439,13 @@ pub(crate) fn story_has_reactive_control(
             | TerminatorKind::Unreachable => Vec::new(),
         };
         controls.into_iter().any(|control| {
-            reactive_control_value(function, operations, control, &mut BTreeSet::new())
+            reactive_control_value(hir, function, operations, control, &mut BTreeSet::new())
         })
     })
 }
 
 fn reactive_control_value(
+    hir: &HirFile,
     function: &HirFunction,
     operations: &[EmitOperation],
     value: ValueId,
@@ -449,7 +457,7 @@ fn reactive_control_value(
     if function.values[value.as_usize()]
         .origin
         .primary_span
-        .is_some_and(|span| reactive_test(function, operations, span))
+        .is_some_and(|span| reactive_test(hir, function, operations, span))
     {
         return true;
     }
@@ -457,8 +465,8 @@ fn reactive_control_value(
         .instruction_for_result(value)
         .is_some_and(|instruction| match instruction.kind {
             HirInstructionKind::Binary { left, right, .. } => {
-                reactive_control_value(function, operations, left, visited)
-                    || reactive_control_value(function, operations, right, visited)
+                reactive_control_value(hir, function, operations, left, visited)
+                    || reactive_control_value(hir, function, operations, right, visited)
             }
             _ => false,
         })

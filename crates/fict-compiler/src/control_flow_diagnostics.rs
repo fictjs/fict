@@ -52,7 +52,7 @@ pub(crate) fn reactive_control_flow_diagnostics(
                     let TerminatorKind::Branch { test, .. } = block.terminator.kind else {
                         continue;
                     };
-                    let (reactive_paths, _) = reactive_control_paths(
+                    let (mut reactive_paths, _) = reactive_control_paths(
                         analysis
                             .dependencies
                             .value_dependencies
@@ -63,6 +63,7 @@ pub(crate) fn reactive_control_flow_diagnostics(
                         function,
                         local_hook_returns,
                     );
+                    include_synchronous_control(&core.hir, function, test, &mut reactive_paths);
                     if reactive_paths.is_empty() {
                         continue;
                     }
@@ -127,7 +128,7 @@ pub(crate) fn reactive_control_flow_diagnostics(
                     let mut condition_invokes_user_code = false;
                     let mut switch_primary_span = None;
                     for (control, block_id) in switch_control_values(function, construct) {
-                        let (paths, _) = reactive_control_paths(
+                        let (mut paths, _) = reactive_control_paths(
                             analysis
                                 .dependencies
                                 .value_dependencies
@@ -138,6 +139,7 @@ pub(crate) fn reactive_control_flow_diagnostics(
                             function,
                             local_hook_returns,
                         );
+                        include_synchronous_control(&core.hir, function, control, &mut paths);
                         if paths.is_empty() {
                             continue;
                         }
@@ -294,6 +296,25 @@ fn hook_owner_region_diagnostics(emit: Option<&EmitProgram>) -> Vec<Diagnostic> 
         }
     }
     diagnostics
+}
+
+fn include_synchronous_control(
+    file: &HirFile,
+    function: &HirFunction,
+    value: ValueId,
+    paths: &mut Vec<DependencyPath>,
+) {
+    if paths.is_empty()
+        && function.values[value.as_usize()]
+            .origin
+            .primary_span
+            .is_some_and(|span| file.synchronous_reads.contains_key(&span))
+    {
+        paths.push(DependencyPath {
+            base: DependencyBase::Value(value),
+            segments: Vec::new(),
+        });
+    }
 }
 
 fn reactive_control_paths(
@@ -576,6 +597,13 @@ fn value_has_unsafe_control_work(
 ) -> bool {
     if !visiting.insert(value) {
         return false;
+    }
+    if let Some(reads) = function.values[value.as_usize()]
+        .origin
+        .primary_span
+        .and_then(|span| file.synchronous_reads.get(&span))
+    {
+        return !reads.repeatable;
     }
     let Some(instruction) = function
         .blocks

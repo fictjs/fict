@@ -1837,7 +1837,7 @@ struct Builder<'source, 'semantic> {
     reactive_bindings: BTreeMap<BindingId, RuntimeReactiveClassification>,
     runtime_bindings: Vec<fict_hir::RuntimeBindingFact>,
     resource_input_snapshots: BTreeMap<SourceSpan, Vec<Vec<usize>>>,
-    synchronous_reads: BTreeMap<SourceSpan, Vec<BindingId>>,
+    synchronous_reads: BTreeMap<SourceSpan, fict_hir::SynchronousReads>,
     stateful_hook_calls: BTreeSet<(u32, u32)>,
     reactive_namespace_sources: BTreeMap<BindingId, String>,
     unavailable_metadata_sources: BTreeSet<String>,

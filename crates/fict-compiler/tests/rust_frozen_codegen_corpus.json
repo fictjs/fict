@@ -13416,7 +13416,13 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [],
+        "diagnostics": [
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          }
+        ],
         "codeSha256": "8d0dfbc815aff666880482621105fb2cda615e1cc602544933b1d7d3d052adb1"
       },
       "deviationPolicy": null

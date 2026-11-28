@@ -32,7 +32,8 @@ pub use ir::{
     ObjectEntry, ObjectPropertyKind, Place, PlaceBase, Projection, PropertyKey, Purity,
     ReactiveCallKind, ReactiveScopeHost, ReactiveScopeKind, RuntimeBindingFact, RuntimeBindingKind,
     ScopeKind, StructuredSourceHint, StructuredSourceKind, StructuredSwitchCaseHint, SwitchCase,
-    TaggedTemplateQuasi, TerminatorKind, UnaryOperator, UpdateOperator, ValueKind,
+    SynchronousReads, TaggedTemplateQuasi, TerminatorKind, UnaryOperator, UpdateOperator,
+    ValueKind,
 };
 pub use jsx::{
     JsxAttribute, JsxAttributeValue, JsxChild, JsxElement, JsxElementName, JsxExpressionKind,

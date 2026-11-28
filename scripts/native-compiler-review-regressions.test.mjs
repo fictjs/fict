@@ -664,3 +664,30 @@ test('C16 reads executed inside synchronous callbacks, local functions and acces
       )
   }
 })
+
+test('C17 direct control observes reads in local predicates and diagnoses effectful replay', async () => {
+  for (const [setup, control] of [
+    ['const read=()=>n;', 'if(read()===0)return <i>A</i>;return <b>B</b>'],
+    ['const read=()=>n;', 'switch(read()){case 0:return <i>A</i>;default:return <b>B</b>}'],
+    ['const obj={get value(){return n}};', 'if(obj.value===0)return <i>A</i>;return <b>B</b>'],
+  ])
+    for (const fine of [true, false])
+      assert.deepEqual(
+        await renderCase(
+          {
+            declarations: 'function Child({n}){' + setup + control + '}',
+            body: 'let n=$state(0);return <div><button onClick={()=>n++}/><Child n={n}/></div>',
+            steps: [record, click, record],
+          },
+          fine,
+        ),
+        ['A', 'B'],
+      )
+  const rejected = transform(
+    'function Child({n}){const read=()=>{log();return n};if(read())return <i/>;return <b/>}',
+  )
+  assert.ok(
+    rejected.diagnostics.some(d => d.code === 'FICT-R006'),
+    JSON.stringify(rejected.diagnostics),
+  )
+})

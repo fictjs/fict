@@ -129,6 +129,7 @@ pub(crate) fn lower_control_flow_regions(
         }
         let story_blocks: BTreeSet<_> = construct.blocks.iter().copied().collect();
         if !crate::conditional_return::story_has_reactive_control(
+            hir,
             function,
             operations,
             &story_blocks,
