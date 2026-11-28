@@ -520,3 +520,21 @@ test('C25 a conditional choosing fresh arrays can use built-in map in strict mod
       ['2', '1'],
     )
 })
+
+test('C12 CommonJS stars omit ambiguous exports and retain diamonds and explicit overrides', () => {
+  const make = (src, deps = {}) => loadCommonJs(transform(src), deps)
+  const a = make('export let x=1;export function inc(){x++}'),
+    b = make('export const x=1')
+  const alias = make('export {x} from "a"', { a })
+  const star = (left, right) => make('export * from "left";export * from "right"', { left, right })
+  const same = star(a, alias),
+    amb = star(a, b)
+  a.inc()
+  assert.equal(same.x, 2)
+  assert.ok(!('x' in amb))
+  assert.ok(!('x' in star(amb, a)))
+  const commonjs = { x: 3 }
+  const fromRaw = source => make(source, { a: commonjs })
+  assert.equal(star(fromRaw('export * from "a"'), fromRaw('export {x} from "a"')).x, 3)
+  assert.equal(make('export * from "a";export * from "b";export {x} from "a"', { a, b }).x, 2)
+})

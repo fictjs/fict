@@ -20,7 +20,7 @@ function collectRustSources(directory, inputs) {
   )) {
     const entryPath = path.join(directory, entry.name)
     if (entry.isDirectory()) collectRustSources(entryPath, inputs)
-    else if (path.extname(entry.name) === '.rs') inputs.push(entryPath)
+    else if (['.rs', '.js'].includes(path.extname(entry.name))) inputs.push(entryPath)
   }
 }
 

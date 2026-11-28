@@ -614,7 +614,7 @@ mod tests {
         assert!(
             output
                 .code
-                .contains("for (const key of Object.keys(source))"),
+                .contains("__fict_cjs_export_all(__fict_cjs_import_2)"),
             "{}",
             output.code
         );

@@ -24,7 +24,7 @@ const RUNNER_EXPORTS: &str = "__vite_ssr_exports__";
 const RUNNER_EXPORT_ALL: &str = "__vite_ssr_exportAll__";
 const RUNNER_DYNAMIC_IMPORT: &str = "__vite_ssr_dynamic_import__";
 const RUNNER_IMPORT_META: &str = "__vite_ssr_import_meta__";
-const COMMONJS_GENERATED_GLOBAL_BINDINGS: [&str; 8] = [
+const COMMONJS_GENERATED_GLOBAL_BINDINGS: [&str; 11] = [
     "arguments",
     "exports",
     "module",
@@ -33,6 +33,9 @@ const COMMONJS_GENERATED_GLOBAL_BINDINGS: [&str; 8] = [
     "__dirname",
     "Object",
     "WeakMap",
+    "Map",
+    "Set",
+    "Symbol",
 ];
 
 /// Lower standard ESM declarations in a CommonJS/CTS request after ordinary OXC transforms.
@@ -52,6 +55,7 @@ pub(crate) fn lower_standard_esm_to_commonjs<'a>(
         return Ok(());
     }
 
+    let export_origins = export_origin_entries(program);
     let mixed_default_namespace_symbols = mixed_default_namespace_symbols(program);
     let original_symbol_names: Vec<_> = scoping.symbol_names().map(str::to_owned).collect();
     let authored_unresolved_references: BTreeSet<_> = scoping
@@ -115,6 +119,7 @@ pub(crate) fn lower_standard_esm_to_commonjs<'a>(
         .and_then(|id| generated_bindings.get(&id.index()))
         .copied();
     let mut adapter = CommonJsRunnerAdapter {
+        export_origins,
         default_local,
         allocator,
         authored_unresolved_references,
@@ -196,6 +201,76 @@ impl<'a> Traverse<'a, ()> for ModuleSemantics {
             });
         }
     }
+}
+
+// Store origin resolvers rather than export values: equal values can have distinct
+// bindings, and reading an export while linking may run a getter or hit its TDZ.
+fn export_origin_entries(program: &Program<'_>) -> Vec<String> {
+    let quote = |text: &str| serde_json::to_string(text).expect("serialize JS string");
+    let mut imports = BTreeMap::new();
+    for statement in &program.body {
+        if let Statement::ImportDeclaration(import) = statement {
+            for spec in import.specifiers.iter().flatten() {
+                let (local, imported) = match spec {
+                    ImportDeclarationSpecifier::ImportSpecifier(s) => {
+                        (&s.local, quote(s.imported.name().as_str()))
+                    }
+                    ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
+                        (&s.local, quote("default"))
+                    }
+                    ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
+                        (&s.local, "null".to_owned())
+                    }
+                };
+                imports.insert(
+                    local.name.as_str(),
+                    format!(
+                        "require({}), {imported}",
+                        quote(import.source.value.as_str())
+                    ),
+                );
+            }
+        }
+    }
+    let mut entries = Vec::new();
+    for statement in &program.body {
+        match statement {
+            Statement::ExportNamedDeclaration(export) => {
+                for spec in &export.specifiers {
+                    let local = spec.local.name();
+                    let exported = spec.exported.name();
+                    let origin = if let Some(source) = &export.source {
+                        format!(
+                            "require({}), {}",
+                            quote(source.value.as_str()),
+                            quote(local.as_str())
+                        )
+                    } else if let Some(origin) = imports.get(local.as_str()) {
+                        origin.clone()
+                    } else if local != exported {
+                        format!("self, {}", quote(local.as_str()))
+                    } else {
+                        continue;
+                    };
+                    entries.push(format!(
+                        "[{}, self => [{origin}]]",
+                        quote(exported.as_str())
+                    ));
+                }
+            }
+            Statement::ExportAllDeclaration(export) => {
+                if let Some(name) = &export.exported {
+                    entries.push(format!(
+                        "[{}, () => [require({}), null]]",
+                        quote(name.name().as_str()),
+                        quote(export.source.value.as_str())
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    entries
 }
 
 fn mixed_default_namespace_symbols(program: &Program<'_>) -> BTreeMap<usize, usize> {
@@ -291,6 +366,7 @@ fn allocate_name<'a>(
 }
 
 struct CommonJsRunnerAdapter<'a> {
+    export_origins: Vec<String>,
     default_local: Option<&'a str>,
     allocator: &'a Allocator,
     authored_unresolved_references: BTreeSet<usize>,
@@ -499,7 +575,7 @@ fn inject_commonjs_prelude<'a>(
             adapter.namespace_cache_local
         ));
         sources.push(format!(
-            "const {} = (value, metadata) => {{ const needsNamespace = !metadata || !metadata.importedNames || metadata.importedNames.includes(\"default\"); if (!needsNamespace || (value && value.__esModule)) return value; const objectLike = value !== null && (typeof value === \"object\" || typeof value === \"function\"); if (objectLike) {{ const cached = {}.get(value); if (cached) return cached; }} const wrapper = Object.create(null); if (objectLike) {{ for (const key in value) {{ if (key === \"default\" || !Object.prototype.hasOwnProperty.call(value, key)) continue; const descriptor = Object.getOwnPropertyDescriptor(value, key); if (descriptor && (descriptor.get || descriptor.set)) Object.defineProperty(wrapper, key, descriptor); else wrapper[key] = value[key]; }} }} Object.defineProperty(wrapper, \"default\", {{ enumerable: true, value }}); if (objectLike) {}.set(value, wrapper); return wrapper; }};",
+            "const {} = (value, metadata) => {{ const needsNamespace = !metadata || !metadata.importedNames || metadata.importedNames.includes(\"default\"); if (!needsNamespace || (value && value.__esModule)) return value; const objectLike = value !== null && (typeof value === \"object\" || typeof value === \"function\"); if (objectLike) {{ const cached = {}.get(value); if (cached) return cached; }} const wrapper = Object.create(null); if (objectLike) {{ Object.defineProperty(wrapper, Symbol.for(\"fict.cjs.namespace-source\"), {{ value }}); for (const key in value) {{ if (key === \"default\" || !Object.prototype.hasOwnProperty.call(value, key)) continue; const descriptor = Object.getOwnPropertyDescriptor(value, key); if (descriptor && (descriptor.get || descriptor.set)) Object.defineProperty(wrapper, key, descriptor); else wrapper[key] = value[key]; }} }} Object.defineProperty(wrapper, \"default\", {{ enumerable: true, value }}); if (objectLike) {}.set(value, wrapper); return wrapper; }};",
             adapter.static_import_local,
             adapter.namespace_cache_local,
             adapter.namespace_cache_local
@@ -512,10 +588,13 @@ fn inject_commonjs_prelude<'a>(
             adapter.exports_local
         ));
     }
-    if adapter.uses_export_all {
+    if adapter.uses_export_all || !adapter.export_origins.is_empty() {
         sources.push(format!(
-            "const {} = source => {{ for (const key of Object.keys(source)) {{ if (key !== \"default\" && key !== \"__esModule\" && !Object.prototype.hasOwnProperty.call({}, key)) {{ Object.defineProperty({}, key, {{ enumerable: true, configurable: true, get() {{ return source[key]; }} }}); }} }} }};",
-            adapter.export_all_local, adapter.exports_local, adapter.exports_local
+            "const {} = ({})({}, [{}]);",
+            adapter.export_all_local,
+            include_str!("commonjs_exports.js"),
+            adapter.exports_local,
+            adapter.export_origins.join(",")
         ));
     }
     if adapter.uses_dynamic_import {

@@ -199,7 +199,10 @@ fn collect_rust_sources(directory: &Path, inputs: &mut Vec<PathBuf>) -> Result<(
         let path = entry.path();
         if entry.file_type()?.is_dir() {
             collect_rust_sources(&path, inputs)?;
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "rs" || extension == "js")
+        {
             inputs.push(path);
         }
     }
