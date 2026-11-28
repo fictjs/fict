@@ -7928,16 +7928,20 @@ impl<'a> Visit<'a> for DirectAwaitFinder {
     fn visit_arrow_function_expression(&mut self, _function: &ArrowFunctionExpression<'a>) {}
 }
 fn assignment_target_name(target: &AssignmentTarget<'_>) -> Option<String> {
-    let AssignmentTarget::AssignmentTargetIdentifier(identifier) = target else {
-        return None;
-    };
-    Some(identifier.name.to_string())
+    target
+        .as_simple_assignment_target()
+        .and_then(simple_assignment_target_name)
 }
 fn simple_assignment_target_name(target: &SimpleAssignmentTarget<'_>) -> Option<String> {
-    let SimpleAssignmentTarget::AssignmentTargetIdentifier(identifier) = target else {
-        return None;
-    };
-    Some(identifier.name.to_string())
+    match target {
+        SimpleAssignmentTarget::AssignmentTargetIdentifier(identifier) => {
+            Some(identifier.name.to_string())
+        }
+        _ => target
+            .get_expression()
+            .and_then(direct_pattern_expression_identifier)
+            .map(|identifier| identifier.name.to_string()),
+    }
 }
 fn compound_binary_operator(operator: CompoundAssignmentOperator) -> Option<OxcBinaryOperator> {
     Some(match operator {

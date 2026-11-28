@@ -335,3 +335,17 @@ test('C02 nested defaults read the current signal in inline events and component
       )
     }
 })
+
+test('C09 asserted signal assignment and update targets retain write semantics', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          body: 'let n=$state<number|undefined>(0);return <button onClick={()=>{n! = 3; (n as number) += 2; n!++}}>{n}</button>',
+          steps: [record, click, record],
+        },
+        fine,
+      ),
+      ['0', '6'],
+    )
+})
