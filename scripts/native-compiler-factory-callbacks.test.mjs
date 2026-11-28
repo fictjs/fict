@@ -130,7 +130,9 @@ test('resource metadata travels through re-exports and keeps replaced methods ca
   assert.equal(provider.moduleMetadata.exports.users, 'resource')
   assert.equal(barrel.moduleMetadata.exports.records, 'resource')
   const consumer = build(
-    "import * as service from './barrel'; export function read(name){return service.records.read({name})}",
+    `import * as service from './barrel'
+    export function useRecords(name){return service.records.read({name})}
+    export function readOnce(name){return service.records.read({name})}`,
     '/consumer.ts',
     [input('./barrel', barrel)],
   )
@@ -147,18 +149,22 @@ test('resource metadata travels through re-exports and keeps replaced methods ca
       mod,
       mod.exports,
     )
-    return mod.exports.read
+    return mod.exports
   }
   api.read = function (value) {
     return [this === api, value, isReactive(value)]
   }
-  assert.deepEqual(load(api)('posts'), [true, { name: 'posts' }, false])
+  const current = load(api)
+  assert.deepEqual(current.useRecords('posts'), [true, { name: 'posts' }, false])
+  assert.deepEqual(current.readOnce('posts'), [true, { name: 'posts' }, false])
   const legacy = {
     read(value) {
-      return [this === legacy, isReactive(value), value()]
+      return [this === legacy, isReactive(value), isReactive(value) ? value() : value]
     },
   }
-  assert.deepEqual(load(legacy)('users'), [true, true, { name: 'users' }])
+  const previous = load(legacy)
+  assert.deepEqual(previous.useRecords('users'), [true, true, { name: 'users' }])
+  assert.deepEqual(previous.readOnce('users'), [true, false, { name: 'users' }])
 })
 
 test('unknown, overwritten, escaped and asynchronous factory contracts remain boundaries', () => {

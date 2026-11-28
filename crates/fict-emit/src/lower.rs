@@ -1574,7 +1574,8 @@ fn lower_function(
         .map_or(CleanupOwner::Function, CleanupOwner::Region);
     for block in &function.blocks {
         for (instruction_index, instruction) in block.instructions.iter().enumerate() {
-            if matches!(&instruction.kind, HirInstructionKind::Call(call) if call.reactive_kind == Some(ReactiveCallKind::ResourceRead))
+            if !matches!(function.kind, FunctionKind::Plain | FunctionKind::Module)
+                && matches!(&instruction.kind, HirInstructionKind::Call(call) if call.reactive_kind == Some(ReactiveCallKind::ResourceRead))
             {
                 operations.push(EmitOperation::ReadResource {
                     origin: instruction.origin,

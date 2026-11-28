@@ -99,3 +99,16 @@ if (process.argv[2] === '--depth-child') {
     })
   }
 }
+
+test('an event read captures the resource argument at the time of the click', () => {
+  const result = native.transformSync({
+    filename: 'event-resource.tsx',
+    options: { strictGuarantee: true },
+    code: `import {$state} from 'fict';import {resource} from 'fict/plus'
+      const records=resource({fetch:async(_ctx,id)=>id})
+      export function View(){let id=$state('a');return <button onClick={async()=>{id='b';await records.read(id)}}/>}`,
+  })
+  assert.deepEqual(result.diagnostics, [])
+  assert.doesNotMatch(result.code, /__fictReadLive/)
+  assert.match(result.code, /await records\.read\(/)
+})
