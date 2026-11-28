@@ -16,6 +16,11 @@ Compatibility is governed by the DevTools hook protocol rather than the Core
 release train. This package currently implements protocol `1` and supports
 runtime hook protocol `1`.
 
+The Vite plugin accepts Vite 5 through 8. Run `pnpm --filter @fictjs/devtools build`
+and `pnpm --filter @fictjs/devtools test:vite` to exercise the built panel and
+runtime hook in Chromium. The smoke script also accepts the path to a consumer's
+package.json to run against that installation of Vite.
+
 At runtime, the installed hook exposes:
 
 ```ts
