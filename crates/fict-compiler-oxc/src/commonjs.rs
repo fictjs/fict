@@ -97,7 +97,17 @@ pub(crate) fn lower_standard_esm_to_commonjs<'a>(
         allocate_name(allocator, &mut reserved_names, "__fict_cjs_dynamic_import");
     let import_meta_local = allocate_name(allocator, &mut reserved_names, "__fict_cjs_import_meta");
 
+    // The runner creates the default getter as an unbound reference to its protocol name.
+    let default_local = scoping
+        .symbol_ids()
+        .find(|id| {
+            id.index() >= original_symbol_names.len()
+                && scoping.symbol_name(*id) == "__vite_ssr_export_default__"
+        })
+        .and_then(|id| generated_bindings.get(&id.index()))
+        .copied();
     let mut adapter = CommonJsRunnerAdapter {
+        default_local,
         allocator,
         authored_unresolved_references,
         generated_bindings,
@@ -216,6 +226,7 @@ fn allocate_name<'a>(
 }
 
 struct CommonJsRunnerAdapter<'a> {
+    default_local: Option<&'a str>,
     allocator: &'a Allocator,
     authored_unresolved_references: BTreeSet<usize>,
     generated_bindings: BTreeMap<usize, &'a str>,
@@ -346,6 +357,9 @@ impl<'a> Traverse<'a, ()> for CommonJsRunnerAdapter<'a> {
         }
 
         let replacement = match identifier.name.as_str() {
+            "__vite_ssr_export_default__" if self.default_local.is_some() => {
+                self.default_local.unwrap()
+            }
             RUNNER_IMPORT => {
                 self.uses_static_import = true;
                 self.static_import_local

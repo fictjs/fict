@@ -349,3 +349,35 @@ test('C09 asserted signal assignment and update targets retain write semantics',
       ['0', '6'],
     )
 })
+
+function loadCommonJs(result, imports = {}) {
+  assert.ok(result.code, JSON.stringify(result.diagnostics))
+  const module = { exports: {} }
+  Function(
+    'exports',
+    'require',
+    'module',
+    '__filename',
+    '__dirname',
+    result.code,
+  )(
+    module.exports,
+    id => (Object.hasOwn(imports, id) ? imports[id] : require(id)),
+    module,
+    import.meta.filename,
+    import.meta.dirname,
+  )
+  return module.exports
+}
+
+test('C10 CommonJS expression and anonymous default getters resolve the declared binding', () => {
+  for (const [src, expected] of [
+    ['export default 42', 42],
+    ['const __vite_ssr_export_default__=3;export default __vite_ssr_export_default__', 3],
+    ['export default function(){return 7}', 7],
+    ['export default class {static result=9}', 9],
+  ]) {
+    const value = loadCommonJs(transform(src, {}, { filename: 'test.cts' })).default
+    assert.equal(typeof value === 'function' ? (value.result ?? value()) : value, expected)
+  }
+})
