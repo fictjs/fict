@@ -13,25 +13,6 @@ pub(super) struct FactoryCallbacks {
     pub(super) resource_getters: BTreeSet<(u32, u32)>,
 }
 
-fn signal_input_family(
-    scoping: &Scoping,
-    aliases: &StaticHookAliases,
-    expression: &Expression<'_>,
-) -> StateReceiverKind {
-    let kind = classify_state_receiver_expression(scoping, expression);
-    if kind == StateReceiverKind::Unknown
-        && static_alias_source_path(scoping, expression).is_some_and(|path| {
-            matches!(&path.root, StaticAliasRoot::UnresolvedGlobal(name) if name == "window")
-                && path.properties == ["location", "hash"]
-                && aliases.path_is_intact(&path)
-        })
-    {
-        StateReceiverKind::String
-    } else {
-        kind
-    }
-}
-
 impl FactoryCallbacks {
     pub(super) fn collect(
         program: &Program<'_>,
@@ -300,7 +281,7 @@ impl<'a> Visit<'a> for FactoryDeclarations<'_> {
                                     .first()
                                     .and_then(Argument::as_expression)
                                     .map(|value| {
-                                        signal_input_family(self.scoping, self.aliases, value)
+                                        classify_state_receiver_expression(self.scoping, value)
                                     })
                             })
                             .unwrap_or(StateReceiverKind::Unknown);
@@ -526,7 +507,7 @@ impl<'a> Visit<'a> for SignalWrites<'_> {
                 .arguments
                 .first()
                 .and_then(Argument::as_expression)
-                .map(|value| signal_input_family(self.scoping, self.aliases, value));
+                .map(|value| classify_state_receiver_expression(self.scoping, value));
             if next != Some(*receiver) {
                 *receiver = StateReceiverKind::Unknown;
             }

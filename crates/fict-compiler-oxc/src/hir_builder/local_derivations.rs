@@ -68,6 +68,54 @@ pub(super) fn tracked_readers(
     result
 }
 
+pub(super) fn consumes_primitives(
+    semantic: &Semantic<'_>,
+    factories: &factory_callbacks::FactoryCallbacks,
+    aliases: &StaticHookAliases,
+    call: &CallExpression<'_>,
+    receivers: &BTreeMap<SymbolId, StateReceiverKind>,
+) -> bool {
+    let Expression::Identifier(callee) = call.callee.get_inner_expression() else {
+        return false;
+    };
+    let scoping = semantic.scoping();
+    let Some(symbol) = identifier_symbol(scoping, callee) else {
+        return false;
+    };
+    if call.arguments.is_empty() {
+        return false;
+    }
+    let mut values = Vec::new();
+    for arg in &call.arguments {
+        let Some(value) = arg.as_expression() else {
+            return false;
+        };
+        let kind = classify_state_receiver_assignment(scoping, value, receivers);
+        match kind {
+            StateReceiverKind::String => values.push(Value::String),
+            StateReceiverKind::Number => values.push(Value::Primitive),
+            _ if matches!(
+                value.get_inner_expression(),
+                Expression::NullLiteral(_) | Expression::BooleanLiteral(_)
+            ) =>
+            {
+                values.push(Value::Primitive)
+            }
+            _ => return false,
+        }
+    }
+    Evaluator {
+        semantic,
+        factories,
+        aliases,
+        active: BTreeSet::new(),
+        tracked: false,
+        remaining: 256,
+    }
+    .function(symbol, &values)
+    .is_some()
+}
+
 impl Evaluator<'_> {
     fn function(&mut self, symbol: SymbolId, args: &[Value]) -> Option<Value> {
         if self.semantic.scoping().symbol_is_mutated(symbol)

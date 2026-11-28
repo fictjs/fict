@@ -42893,6 +42893,19 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
                     | runtime_callbacks::RuntimeCallbackHost::AsyncComputation
             )
         });
+        if arguments
+            .iter()
+            .any(|arg| !self.reactive_references(*arg).is_empty())
+            && local_derivations::consumes_primitives(
+                self.semantic,
+                self.factory_callbacks,
+                self.callback_aliases,
+                call,
+                self.proven_receivers,
+            )
+        {
+            return;
+        }
         let state_arguments_allowed = fact.reactive_kind == Some(ReactiveCallKind::ResourceRead)
             || stateful_hook
             || store
@@ -45902,6 +45915,15 @@ fn classify_state_receiver_expression(
     expression: &Expression<'_>,
 ) -> StateReceiverKind {
     match expression.get_inner_expression() {
+        // The DOM Location interface exposes hash as a string on both reads and writes.
+        Expression::StaticMemberExpression(_)
+            if static_alias_source_path(scoping, expression).is_some_and(|path| {
+                matches!(&path.root,StaticAliasRoot::UnresolvedGlobal(name) if name=="window")
+                    && path.properties == ["location", "hash"]
+            }) =>
+        {
+            StateReceiverKind::String
+        }
         Expression::ArrayExpression(_) => StateReceiverKind::Array,
         Expression::ConditionalExpression(expression) => merge_state_receiver_kinds(
             classify_state_receiver_expression(scoping, &expression.consequent),

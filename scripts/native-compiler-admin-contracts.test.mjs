@@ -365,3 +365,38 @@ test('the fallback identity advisory follows the ErrorBoundary import', () => {
     )
   }
 })
+
+test('state arguments to a local data parser are reactive and opaque consumers remain diagnosed', async () => {
+  const code = `import {render,$state} from 'fict';let root
+    function parse(hash:string){const [name]=hash.split('/');return {name}}
+    function View(){let hash=$state('posts/1');const route=parse(hash);return <main><button onClick={()=>hash='users/2'}/><p>{route.name}</p></main>}
+    export function mount(c){root=c;return render(()=><View/>,c)}
+    export function observe(){return root.querySelector('p').textContent}`
+  const compile = source =>
+    native.transformSync({
+      code: source,
+      filename: 'route-input.tsx',
+      moduleKind: 'commonjs',
+      options: { strictGuarantee: true },
+    })
+  const result = compile(code)
+  assert.deepEqual(result.diagnostics, [])
+  const trace = await executeDomCommonJs(result.code, {
+    mountExport: 'mount',
+    observeExport: 'observe',
+    steps: [
+      { kind: 'record', label: 'before' },
+      { kind: 'click', selector: 'button' },
+      { kind: 'record', label: 'after' },
+    ],
+  })
+  assert.deepEqual(
+    trace.map(x => x.value),
+    ['posts', 'users'],
+  )
+  assert.ok(
+    compile(code.replace('const route=parse(hash)', 'const route=external(hash)')).diagnostics.some(
+      d => d.code === 'FICT-S002',
+    ),
+  )
+})
