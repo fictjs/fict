@@ -152,6 +152,37 @@ impl SemanticIdentities {
         reads.spans
     }
 
+    pub(super) fn iteration_writes(
+        &self,
+        program: &Program<'_>,
+        writable: &BTreeSet<BindingId>,
+    ) -> BTreeSet<(u32, u32)> {
+        struct Targets<'s> {
+            identities: &'s SemanticIdentities,
+            writable: &'s BTreeSet<BindingId>,
+            spans: BTreeSet<(u32, u32)>,
+        }
+        impl<'a> Visit<'a> for Targets<'_> {
+            fn visit_identifier_reference(&mut self, id: &IdentifierReference<'a>) {
+                if self.identities.reference_is_write(id)
+                    && self
+                        .identities
+                        .binding_for_reference(id)
+                        .is_some_and(|binding| self.writable.contains(&binding))
+                {
+                    self.spans.insert((id.span.start, id.span.end));
+                }
+            }
+        }
+        let mut targets = Targets {
+            identities: self,
+            writable,
+            spans: BTreeSet::new(),
+        };
+        targets.visit_program(program);
+        targets.spans
+    }
+
     fn pattern_bindings<'a>(&self, pattern: &BindingPattern<'a>) -> Vec<PatternBindingIdentity> {
         let mut collector = PatternBindingCollector {
             identities: self,

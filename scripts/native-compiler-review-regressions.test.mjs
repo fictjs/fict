@@ -482,3 +482,27 @@ test('C32 module metadata describes actual snapshots and preserves manual access
   )
   assert.equal(loadCommonJs(consumer, { b: bModule }).sum, 5)
 })
+
+test('C01 direct and destructured iteration targets write signals and preserve shadowing', async () => {
+  for (const fine of [true, false])
+    for (const [loop, last] of [
+      ['for(n of [3,4]){}', 4],
+      ['for(n in {x:1,y:2}){}', 'y'],
+      ['for([n] of [[3],[4]]){}', 4],
+      ['for({x:n} of [{x:5}]){}', 5],
+    ]) {
+      assert.deepEqual(
+        await renderCase(
+          {
+            body:
+              'let n=$state(0);return <button onClick={()=>{' +
+              loop +
+              '; for(let n of [9]){void n}}}>{n}</button>',
+            steps: [record, click, record],
+          },
+          fine,
+        ),
+        ['0', String(last)],
+      )
+    }
+})

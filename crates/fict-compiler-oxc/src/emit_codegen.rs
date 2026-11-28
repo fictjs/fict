@@ -255,6 +255,16 @@ pub fn emit_program_with_trace(
         creations: &creations.expressions,
         derived_creations: &creations.derived_bindings,
         semantic_identities: &identities,
+        iteration_writes: identities.iteration_writes(
+            &program,
+            &emit
+                .functions
+                .iter()
+                .flat_map(|f| &f.slots)
+                .filter(|s| s.kind == ReactiveSlotKind::Signal)
+                .filter_map(|s| s.binding)
+                .collect(),
+        ),
         jsx_getter_reads: &jsx_getter_reads,
         jsx_getter_calls: &emit.jsx_getter_calls,
         vnode_prop_helper: emit
@@ -3814,6 +3824,7 @@ struct AstRewriter<'a, 'emit> {
     creations: &'emit BTreeMap<(u32, u32), CreationRewrite>,
     derived_creations: &'emit BTreeMap<BindingId, DerivedCreationRewrite>,
     semantic_identities: &'emit SemanticIdentities,
+    iteration_writes: BTreeSet<(u32, u32)>,
     props: &'emit BTreeMap<(u32, u32), PropsRewrite>,
     prop_reads: &'emit BTreeSet<(u32, u32)>,
     reads: &'emit BTreeMap<(u32, u32), ReadRewrite>,
@@ -4149,6 +4160,17 @@ fn collect_object_pattern_defaults<'a>(
     }
 }
 impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
+    fn visit_for_statement_left(&mut self, left: &mut oxc::ast::ast::ForStatementLeft<'a>) {
+        walk_mut::walk_for_statement_left(self, left);
+        if let Some(target) = left.as_assignment_target_mut() {
+            rewrite_pattern_assignment_target(
+                target,
+                &self.iteration_writes,
+                &mut BTreeSet::new(),
+                self.allocator,
+            );
+        }
+    }
     fn visit_statements(&mut self, statements: &mut ArenaVec<'a, Statement<'a>>) {
         if !self.derived_creations.is_empty() {
             let authored = statements.take_in(&self.allocator);
