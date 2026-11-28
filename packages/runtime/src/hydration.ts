@@ -115,6 +115,12 @@ export function withHydrationRange<T>(
   }
 }
 
+/** A DOM property can own the entire child list without producing child VNodes. */
+export function claimPropertyContents(parent: Node): void {
+  const context = hydrationStack[hydrationStack.length - 1]
+  if (context?.parent === parent) context.cursor = context.boundary
+}
+
 export function claimNodes(templateRoot: Node, fallback: () => Node): Node {
   const ctx = hydrationStack[hydrationStack.length - 1]
   if (!ctx || hydrationClaimSuppressionDepth > 0) {

@@ -110,6 +110,38 @@ describe('VNode reconciliation', () => {
     expect(upper.current).toBe(null)
   })
 
+  it.each(['div', 'textarea'])(
+    'switches a live <%s> between property content and children',
+    tag => {
+      const host = document.createElement('div')
+      const version = createSignal(0)
+      const property = tag === 'textarea' ? 'value' : 'textContent'
+      const snapshots = [
+        { [property]: 'A' },
+        { children: 'B' },
+        { [property]: 'C' },
+        { children: 'D' },
+      ]
+      const stop = render(
+        () => dynamic(() => ({ type: tag, key: 'row', props: snapshots[version()]! })),
+        host,
+      )
+      const element = host.firstElementChild!
+      try {
+        for (const [index, expected] of ['A', 'B', 'C', 'D'].entries()) {
+          batch(() => version(index))
+          expect(host.firstElementChild).toBe(element)
+          const readValue = tag === 'textarea' && index % 2 === 0
+          expect(readValue ? (element as HTMLTextAreaElement).value : element.textContent).toBe(
+            expected,
+          )
+        }
+      } finally {
+        stop()
+      }
+    },
+  )
+
   it('retains event ownership when a live VNode updates its props', () => {
     const host = document.createElement('div')
     const version = createSignal(0)

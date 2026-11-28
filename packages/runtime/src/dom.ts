@@ -53,10 +53,12 @@ import {
 import { getSafeDevtoolsHook as getDevtoolsHook } from './devtools'
 import { isDocumentFragmentLike, isHTMLElementLike, isNodeLike } from './dom-guards'
 import { assertValidDOMAttributeName, assertValidDOMElementName } from './dom-names'
+import { createRenderBinding } from './effect'
 import { isHTMLVoidElement } from './html-void-elements'
 import { __fictPushContext, __fictPopContext, __fictGetCurrentComponentId } from './hooks'
 import {
   claimNodes,
+  claimPropertyContents,
   claimEagerComponentHost,
   claimEagerComponentRange,
   hydratedRangeFragment,
@@ -105,7 +107,7 @@ import {
 } from './resume'
 import { untrack } from './scheduler'
 import { syncSelectValue } from './select-value'
-import { isAsyncRejection, registerAsyncRejection, withAsyncErrorScope } from './signal'
+import { computed, isAsyncRejection, registerAsyncRejection, withAsyncErrorScope } from './signal'
 import type { DOMElement, FictNode, FictVNode } from './types'
 import { vnodePropSource } from './vnode-reconcile'
 
@@ -922,6 +924,25 @@ function createElementWithContext(
     } else applyProps(el, vnode.props ?? {}, resolvedNamespace)
     // A live child range inserts markers. HTML parsing discards every child
     // of a void element, so materialize only explicitly supplied children there.
+    const props = source ? source() : vnode.props
+    if (props && propertyOwnsContents(el, props)) {
+      claimPropertyContents(childParent)
+      if (source) {
+        // A reconciled VNode can transfer its children between a property and
+        // explicit child VNodes without replacing the host element.
+        const owned = computed(() => propertyOwnsContents(el, source()))
+        createRenderBinding(owned, propertyOwned => {
+          if (propertyOwned) return
+          const childNamespace = resolveChildNamespace(resolvedNamespace, el)
+          return createChildBinding(
+            childParent,
+            () => source().children as FictNode,
+            node => createElementWithContext(node, childNamespace, ownerDocument),
+          ).dispose
+        })
+      }
+      return
+    }
     const children = source
       ? namespaceURI === null && isHTMLVoidElement(semanticTagName)
         ? source().children
@@ -1216,6 +1237,17 @@ function applyRef(el: Element, value: unknown): void {
 // ============================================================================
 // Props Handling
 // ============================================================================
+
+function propertyOwnsContents(el: Element, props: Record<string, unknown>): boolean {
+  return (
+    !('children' in props) &&
+    ('textContent' in props ||
+      'innerHTML' in props ||
+      'innerText' in props ||
+      'dangerouslySetInnerHTML' in props ||
+      (el.localName === 'textarea' && ('value' in props || 'defaultValue' in props)))
+  )
+}
 
 function resolveVNodeDOMProps(
   el: Element,
