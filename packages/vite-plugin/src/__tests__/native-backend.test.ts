@@ -1254,6 +1254,51 @@ describe('Rust compiler backend', () => {
     }
   })
 
+  it('reports advisories once per source, including a fresh build using the persistent cache', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'fict-warning-cache-'))
+    const filename = path.join(root, 'view.tsx')
+    const source = 'export const view = 1'
+    const diagnostic = {
+      code: 'FICT-TEST',
+      severity: 'warning',
+      message: 'check this binding',
+      primarySpan: { start: 7, end: 12 },
+      secondaryLabels: [],
+      help: 'read its source',
+      notes: [],
+      guaranteeClass: 'advisory',
+    } as const
+    native.transform.mockResolvedValue(
+      compileResult({ diagnostics: [{ ...diagnostic, secondaryLabels: [], notes: [] }] }),
+    )
+    try {
+      for (let build = 0; build < 2; build++) {
+        const plugin = createTestPlugin({
+          cache: { enabled: true, persistent: true, dir: path.join(root, 'cache') },
+          functionSplitting: false,
+          useTypeScriptProject: false,
+          publicIdentityNamespace: 'warning-test@1',
+        })
+        plugin.configResolved?.({ ...config, root } as never)
+        const ctx = context()
+        await plugin.transform?.call(ctx as never, source, filename)
+        await plugin.transform?.call(ctx as never, source, filename)
+        expect(ctx.warn).toHaveBeenCalledTimes(1)
+        expect(ctx.warn).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: filename,
+            pluginCode: 'FICT-TEST',
+            loc: { file: filename, line: 1, column: 7 },
+            message: expect.stringContaining('read its source'),
+          }),
+        )
+      }
+      expect(native.transform).toHaveBeenCalledTimes(1)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('surfaces structured native errors with source locations', async () => {
     native.transform.mockResolvedValue(
       compileResult({
