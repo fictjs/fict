@@ -703,6 +703,9 @@ impl EmitOperation {
     #[must_use]
     pub const fn tertiary_helper(&self) -> Option<RuntimeHelper> {
         match self {
+            Self::ReadResource {
+                snapshot_fields, ..
+            } if !snapshot_fields.is_empty() => Some(RuntimeHelper::PropGetter),
             Self::KeyedChild { row_memo, .. } => *row_memo,
             Self::Conditional { cleanup_helper, .. } => Some(*cleanup_helper),
             Self::ConditionalReturn { cleanup_helper, .. } => Some(*cleanup_helper),

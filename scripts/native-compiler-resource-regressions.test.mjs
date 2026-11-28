@@ -115,6 +115,31 @@ test('an event read captures the resource argument at the time of the click', ()
 
 for (const fineGrainedDom of [true, false]) {
   const backend = fineGrainedDom ? 'DOM' : 'VNode'
+  test(`mixed resource arguments evaluate live and ordinary fields in source order in ${backend}`, async () => {
+    const result = native.transformSync({
+      filename: '/field-order.tsx',
+      moduleKind: 'commonjs',
+      options: { strictGuarantee: true, fineGrainedDom },
+      code: `import {render} from 'fict'; import {resource} from 'fict/plus'
+        const events=[]; let counter=0
+        const data={get id(){events.push('id');return counter}}, config={get token(){events.push('token');return ++counter}}
+        const api=resource({suspense:false,fetch:async(_,args)=>{const key=args.first+':'+args.nested.token+':'+args.nested.last;events.push(key);return key}})
+        function View(props){const result=api.read({first:props.data.id,nested:{token:config.token,last:props.data.id}})
+          return <button onClick={()=>result.refresh()}>{result.data}</button>}
+        let host;export function mount(el){host=el;return render(()=><View data={data}/>,el)}
+        export function observe(){return [host.textContent,[...events]]}`,
+    })
+    assert.deepEqual(result.diagnostics, [])
+    const trace = await executeDomCommonJs(result.code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'refresh' },
+      ],
+    })
+    assert.deepEqual(trace[0].value, ['0:1:1', ['id', 'token', 'id', '0:1:1', '0:1:1']])
+  })
   test(`hook resource fields follow their own reactive dependencies in ${backend}`, async () => {
     const result = native.transformSync({
       filename: '/hook-input.tsx',

@@ -41,6 +41,7 @@ pub(super) fn getter<'a>(
     mut value: Expression<'a>,
     fields: &[Vec<usize>],
     memo: &str,
+    initialized_getter: Option<&str>,
     names: &mut BTreeSet<String>,
     span: Span,
 ) -> Result<Expression<'a>, Expression<'a>> {
@@ -65,6 +66,7 @@ pub(super) fn getter<'a>(
     let mut inputs = InputFields {
         allocator,
         memo,
+        initialized_getter: initialized_getter.filter(|_| !fields.is_empty()),
         name,
         snapshots: fields,
         values: ArenaVec::new_in(&allocator),
@@ -86,6 +88,7 @@ pub(super) fn getter<'a>(
 struct InputFields<'a, 's> {
     allocator: &'a Allocator,
     memo: &'s str,
+    initialized_getter: Option<&'s str>,
     name: &'a str,
     snapshots: &'s [Vec<usize>],
     values: ArenaVec<'a, ArrayExpressionElement<'a>>,
@@ -127,6 +130,18 @@ impl<'a> InputFields<'a, '_> {
         let snapshot = self.snapshots.binary_search(path).is_ok();
         let input = if snapshot {
             original
+        } else if let Some(helper) = self.initialized_getter {
+            // Prime a tracked field at its authored position, without subscribing
+            // the enclosing render. The resource consumes the same cached value.
+            let callee = Expression::new_identifier(span, allocator.alloc_str(helper), &builder);
+            let args = ArenaVec::from_iter_in(
+                [
+                    Argument::from(zero_parameter_expression_arrow(allocator, original, span)),
+                    Argument::from(Expression::new_boolean_literal(span, true, &builder)),
+                ],
+                &allocator,
+            );
+            Expression::new_call_expression(span, callee, NONE, args, false, &builder)
         } else {
             memoized(allocator, self.memo, original)
         };

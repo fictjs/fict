@@ -4609,6 +4609,7 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
                 value,
                 fields,
                 memo,
+                self.vnode_prop_helper,
                 &mut self.generated_names,
                 call.span,
             ) {
