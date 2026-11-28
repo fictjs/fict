@@ -506,3 +506,17 @@ test('C01 direct and destructured iteration targets write signals and preserve s
       )
     }
 })
+
+test('C25 a conditional choosing fresh arrays can use built-in map in strict mode', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          body: 'let g=$state(false);return <button onClick={()=>g=!g}>{(g?[1]:[2]).map(x=><i key={x}>{x}</i>)}</button>',
+          steps: [record, click, record],
+        },
+        fine,
+      ),
+      ['2', '1'],
+    )
+})

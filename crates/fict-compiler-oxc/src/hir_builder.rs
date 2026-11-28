@@ -5185,9 +5185,10 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 })
                 .and_then(|symbol| self.state_receivers.get(&symbol).copied())
                 .unwrap_or(StateReceiverKind::Unknown)
-        } else if self
-            .transformed_list_calls
-            .contains(&(call.span.start(), call.span.end()))
+        } else if call.fresh_array_receiver
+            || self
+                .transformed_list_calls
+                .contains(&(call.span.start(), call.span.end()))
         {
             StateReceiverKind::Array
         } else if let Some(receiver) = self
@@ -7949,6 +7950,7 @@ struct CallFact {
     runtime_creation_kind: Option<RuntimeReactiveCreationKind>,
     arguments: Vec<ArgumentFact>,
     declared_state_receiver_kind: Option<StateReceiverKind>,
+    fresh_array_receiver: bool,
     callback: Option<FunctionId>,
     direct_variable: Option<bool>,
     direct_variable_binding: Option<BindingId>,
@@ -9473,6 +9475,22 @@ impl<'a> Visit<'a> for CallCollector<'_, '_> {
                 }
             })
             .collect();
+        let fresh_array_receiver = call.callee.get_member_expr().is_some_and(|member| {
+            fn fresh(expression: &Expression<'_>) -> bool {
+                match expression.get_inner_expression() {
+                    Expression::ArrayExpression(_) => true,
+                    Expression::ConditionalExpression(choice) => {
+                        fresh(&choice.consequent) && fresh(&choice.alternate)
+                    }
+                    _ => false,
+                }
+            }
+            fresh(member.object())
+                && member.static_property_name().is_some_and(|method| {
+                    self.static_aliases
+                        .builtin_prototype_method_is_intact(StateReceiverKind::Array, method)
+                })
+        });
         let declared_state_receiver_kind = call
             .type_arguments
             .as_ref()
@@ -9500,6 +9518,7 @@ impl<'a> Visit<'a> for CallCollector<'_, '_> {
             hook,
             arguments,
             declared_state_receiver_kind,
+            fresh_array_receiver,
             arguments_conditional: call_arguments_are_conditional(call),
             optional: call.optional,
             pure: call.pure,
