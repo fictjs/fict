@@ -24,8 +24,9 @@ export function View() {
     build: { write: false },
   }
   await assert.rejects(vite.build(config), error => {
-    const diagnostic = error.errors?.find(entry => entry.id === source)
-    assert.ok(diagnostic, error.message)
+    const diagnostic = error.errors?.find(entry => entry.id === source) ?? error
+    assert.equal(diagnostic.id, source, error.message)
+    assert.deepEqual(diagnostic.loc, { file: source, line: 4, column: 39 })
     assert.match(error.message, /view\.tsx:4:\d+/)
     assert.doesNotMatch(error.message, /entry\.ts:4:/)
     assert.match(error.message, /FICT-R005/)

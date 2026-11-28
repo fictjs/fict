@@ -1380,12 +1380,13 @@ describe('Rust compiler backend', () => {
       await expect(plugin.transform?.call(rolldown as never, source, entry)).rejects.toMatchObject({
         id: bad,
       })
-      expect(() => plugin.buildEnd.call(rolldown)).toThrow()
+      const failed = new Error('dependency transform failed')
+      expect(() => plugin.buildEnd.call(rolldown, failed)).toThrow()
       expect(error.mock.lastCall?.[0]).toMatchObject({
         id: bad,
         loc: { file: bad, line: 1, column: 13 },
       })
-      expect(() => plugin.buildEnd.call(rolldown)).not.toThrow()
+      expect(() => plugin.buildEnd.call(rolldown, failed)).not.toThrow()
     } finally {
       await rm(root, { recursive: true, force: true })
     }

@@ -159,6 +159,12 @@ try {
   }
   process.env.NODE_ENV = 'production'
   await exerciseGraphDiagnostics(vite, plugin, path.join(temporary, 'diagnostics'))
+  const workspaceVite = createRequire(path.join(root, 'packages/vite-plugin/package.json'))
+  await exerciseGraphDiagnostics(
+    await import(pathToFileURL(workspaceVite.resolve('vite'))),
+    plugin,
+    path.join(temporary, 'diagnostics-workspace-vite'),
+  )
   report.diagnostics = 'dependency location and default warnings checked on fresh and cached builds'
   report.keyedRows = await measureKeyedRows(
     vite,

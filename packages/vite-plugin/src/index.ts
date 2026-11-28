@@ -2091,13 +2091,19 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
       replaceBuildTransformState()
     },
 
-    buildEnd() {
-      // Rolldown binds errors thrown by a transform to its active module. The
-      // build hook has no such binding and can report the failed dependency.
+    buildEnd(buildError) {
+      // Rollup and Rolldown can rebind a nested load failure to an importer
+      // (including Vite's HTML entry). This hook has no active module.
       const error = buildTransformState.graphBuildError
-      if (error) {
-        delete buildTransformState.graphBuildError
-        this.error(error.toPluginError())
+      delete buildTransformState.graphBuildError
+      if (!buildError || !error) return
+      if ('rolldownVersion' in this.meta) this.error(error.toPluginError())
+      // Rollup rethrows this same error. Throwing here appends a second error
+      // while leaving the HTML/importer location on the original.
+      if (buildError.message.includes(error.message)) {
+        Object.assign(buildError, error.toPluginError(), { plugin: 'vite-plugin-fict' })
+        Reflect.deleteProperty(buildError, 'frame')
+        Reflect.deleteProperty(buildError, 'pos')
       }
     },
 
@@ -2633,12 +2639,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         // Preparation may compile a dependency before Vite transforms the importer.
         if (error instanceof NativeDiagnosticError) {
           reportWarnings(error.warnings, error.id)
-          if (
-            config?.command === 'build' &&
-            this.meta &&
-            'rolldownVersion' in this.meta &&
-            error.id !== normalizedFilename
-          ) {
+          if (config?.command === 'build') {
             state.graphBuildError ??= error
           }
           this.error(error.toPluginError())
