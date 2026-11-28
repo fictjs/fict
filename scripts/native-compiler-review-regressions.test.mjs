@@ -391,3 +391,10 @@ test('C11 JSX in a CommonJS script executes through module.exports', () => {
   const App = loadCommonJs(r, { 'fict/internal': require('../packages/runtime/dist/internal.cjs') })
   assert.equal(App().type, 'i')
 })
+
+test('C13 imported template tags are unbound and namespace tags keep their receiver', () => {
+  const dep = loadCommonJs(transform('export function tag(){return this===undefined}'))
+  const src =
+    'import {tag} from "dep";import * as ns from "dep"; export const values=[tag(),tag`x`,ns.tag`x`]'
+  assert.deepEqual(loadCommonJs(transform(src), { dep }).values, [true, true, false])
+})

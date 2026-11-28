@@ -58,6 +58,7 @@ pub(crate) fn lower_standard_esm_to_commonjs<'a>(
         .flatten()
         .map(|reference_id| reference_id.index())
         .collect();
+    let scoping = traverse_mut(&mut ModuleSemantics, allocator, program, scoping, ());
     let mut runner = ModuleRunnerTransform::new();
     let scoping = traverse_mut(&mut runner, allocator, program, scoping, ());
 
@@ -131,6 +132,37 @@ pub(crate) fn lower_standard_esm_to_commonjs<'a>(
     inject_commonjs_prelude(allocator, program, &adapter)?;
     program.source_type = program.source_type.with_commonjs(true);
     Ok(())
+}
+
+struct ModuleSemantics;
+
+impl<'a> Traverse<'a, ()> for ModuleSemantics {
+    fn enter_tagged_template_expression(
+        &mut self,
+        template: &mut oxc::ast::ast::TaggedTemplateExpression<'a>,
+        ctx: &mut TraverseCtx<'a, ()>,
+    ) {
+        let Expression::Identifier(tag) = template.tag.get_inner_expression() else {
+            return;
+        };
+        let imported = tag
+            .reference_id
+            .get()
+            .and_then(|id| ctx.scoping().get_reference(id).symbol_id())
+            .is_some_and(|symbol| ctx.scoping().symbol_flags(symbol).is_import());
+        if imported {
+            let span = template.tag.span();
+            template.tag.replace_with(|tag| {
+                let zero =
+                    Expression::new_numeric_literal(span, 0.0, None, NumberBase::Decimal, ctx);
+                Expression::new_sequence_expression(
+                    span,
+                    ArenaVec::from_array_in([zero, tag], ctx),
+                    ctx,
+                )
+            });
+        }
+    }
 }
 
 fn mixed_default_namespace_symbols(program: &Program<'_>) -> BTreeMap<usize, usize> {

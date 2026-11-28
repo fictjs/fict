@@ -28,9 +28,9 @@
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 126907,
-      "maxLines": 127350,
-      "rationale": "The frontend now checks listener cleanup, local pure data functions, typed array receivers and closed keyed lists before lowering them. JSX list extraction consolidates the receiver proof and keeps the central HIR file under its existing ceiling. The crate retains 443 lines of maintenance reserve."
+      "reviewedLines": 127382,
+      "maxLines": 127825,
+      "rationale": "Reviewed source and tests to preserve the receiver of imported template tags. Existing per-file ceilings and maintenance reserve are retained."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,
