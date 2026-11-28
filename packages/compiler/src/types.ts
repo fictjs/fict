@@ -211,23 +211,14 @@ export interface RequestLimits {
   maxOutputBytes?: number
 }
 
-export interface CompileRequest {
-  protocolVersion?: CompilerProtocolVersion
-  code: string
-  /** Physical/source-map identity; put bundler query and fragment identity in `moduleId`. */
-  filename: string
-  moduleId?: string | null
+export interface CompileRequest extends ScanRequest {
   /** Stable graph-host identity embedded in Preview QRLs instead of a physical path. */
   publicModuleId?: string | null
-  language?: SourceLanguage | null
-  moduleKind?: ModuleKind | null
   /** Optional non-indexed Source Map v3 produced by an upstream transform. */
   inputSourceMap?: RawSourceMap | null
   options?: NativeCompilerOptions
   metadata?: ResolvedMetadataInput[]
   integrationDiagnostics?: FictDiagnostic[]
-  /** Native limits only; deadlines, cancellation, queueing, and isolation are host-owned. */
-  limits?: RequestLimits
 }
 
 export type ScanModuleRequestKind = 'import' | 'reExport' | 'importEquals'
@@ -241,6 +232,7 @@ export interface ScanRequest {
   moduleId?: string | null
   language?: SourceLanguage | null
   moduleKind?: ModuleKind | null
+  /** Native limits only. The host owns deadlines, cancellation and isolation. */
   limits?: RequestLimits
 }
 
@@ -274,21 +266,12 @@ export interface NativeAnalyzeOptions {
 }
 
 /** Source-file request accepted by native sync and worker-pool analysis. */
-export interface AnalyzeRequest {
-  protocolVersion?: CompilerProtocolVersion
-  code: string
-  /** Physical identity; put editor or bundler graph identity in `moduleId`. */
-  filename: string
-  moduleId?: string | null
-  language?: SourceLanguage | null
-  moduleKind?: ModuleKind | null
+export interface AnalyzeRequest extends ScanRequest {
   /** Bundler-authoritative snapshot used to classify imported reactive values and hooks. */
   metadata?: ResolvedMetadataInput[]
   /** Diagnostics produced by the official host before native analysis. */
   integrationDiagnostics?: FictDiagnostic[]
   options?: NativeAnalyzeOptions
-  /** Native limits only; deadlines, cancellation, queueing, and isolation are host-owned. */
-  limits?: RequestLimits
 }
 
 export type CompilerArtifactKind = 'handlerModule' | 'auxiliaryModule'
