@@ -211,3 +211,18 @@ test('C34 component props observe the current keyed row index', async () => {
       ['A:0B:1', 'C:0D:1'],
     )
 })
+
+test('C07 controlled multiple selects apply replacement arrays to every matching option', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          body: `let v=$state(['a','c']);return <div><select value={v} multiple><option value="a">A</option><option value="b">B</option><option value="c">C</option></select><button onClick={()=>v=['b']}/></div>`,
+          observe: 'Array.from(root.querySelector("select").selectedOptions,o=>o.value)',
+          steps: [record, click, record],
+        },
+        fine,
+      ),
+      [['a', 'c'], ['b']],
+    )
+})

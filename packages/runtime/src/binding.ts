@@ -899,12 +899,24 @@ export function setElementProperty(el: Element, key: string, value: unknown): vo
   }
   setOrdinaryElementProperty(el, key, value)
   syncInputValue(el, key)
-  if (el.localName === 'option' || key === 'textContent' || key === 'innerHTML') {
+  if (
+    el.localName === 'option' ||
+    key === 'textContent' ||
+    key === 'innerHTML' ||
+    (key === 'multiple' && isHTMLSelect(el))
+  ) {
     syncSelectValue(el)
   }
 }
 
 function applySelectValue(select: HTMLSelectElement, value: unknown): void {
+  if (Array.isArray(value) && (select.multiple || select.hasAttribute('multiple'))) {
+    const values = new Set(value.map(item => String(item)))
+    for (const option of Array.from(select.options)) {
+      setOrdinaryElementProperty(option, 'selected', values.has(option.value))
+    }
+    return
+  }
   // Trust a conforming platform setter, including for customized options.
   // Getter-only or duplicate-selecting server DOMs fall through to repair.
   if (
