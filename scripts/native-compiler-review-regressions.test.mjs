@@ -301,3 +301,14 @@ test('C23 object-valued hook accessors support subsequent member projections', a
       ['2'],
     )
 })
+
+test('C19 returning loops follow the public strict and migration control-flow policy', () => {
+  const src = 'export function Child({n}){while(n===0)return <i>A</i>;return <b>B</b>}'
+  for (const fineGrainedDom of [true, false])
+    for (const strictGuarantee of [true, false]) {
+      const r = transform(src, { fineGrainedDom, strictGuarantee })
+      assert.ok(r.diagnostics.some(d => d.code === 'FICT-R006'))
+      assert.equal(Boolean(r.code), !strictGuarantee)
+      assert.ok(!r.diagnostics.some(d => d.code === 'FICT-OXC-EMIT-CONDITIONAL-RETURN'))
+    }
+})

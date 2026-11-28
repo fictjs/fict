@@ -67,6 +67,14 @@ pub(crate) fn lower_conditional_returns(
         let Some(hint) = &block.source_hint else {
             continue;
         };
+        // A loop with a returning body can have the CFG shape of an if, but its
+        // source cannot be lowered by the conditional-return emitter.
+        if !matches!(
+            hint.kind,
+            fict_hir::StructuredSourceKind::Conditional | fict_hir::StructuredSourceKind::Switch
+        ) {
+            continue;
+        }
         if let StructuredConstructKind::Conditional { .. } = construct.kind
             && let TerminatorKind::Branch {
                 test,
