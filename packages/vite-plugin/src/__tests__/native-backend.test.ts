@@ -1376,6 +1376,16 @@ describe('Rust compiler backend', () => {
         pluginCode: 'FICT-TEST',
         loc: { file: bad, line: 1, column: 13 },
       })
+      const rolldown = { ...context(), meta: { rolldownVersion: '1.1.3' }, error }
+      await expect(plugin.transform?.call(rolldown as never, source, entry)).rejects.toMatchObject({
+        id: bad,
+      })
+      expect(() => plugin.buildEnd.call(rolldown)).toThrow()
+      expect(error.mock.lastCall?.[0]).toMatchObject({
+        id: bad,
+        loc: { file: bad, line: 1, column: 13 },
+      })
+      expect(() => plugin.buildEnd.call(rolldown)).not.toThrow()
     } finally {
       await rm(root, { recursive: true, force: true })
     }

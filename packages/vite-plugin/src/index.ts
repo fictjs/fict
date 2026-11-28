@@ -272,6 +272,7 @@ interface MetadataTransformState {
   devHandlerGeneration: DevHandlerGeneration | null
   environment: object | null
   moduleMetadata: Map<string, ModuleReactiveMetadata>
+  graphBuildError?: NativeDiagnosticError
   reportedWarnings: Map<string, Set<string>>
   incompleteModuleMetadata: Set<string>
   unresolvedModuleMetadataRequests: Map<string, string[]>
@@ -2090,6 +2091,16 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
       replaceBuildTransformState()
     },
 
+    buildEnd() {
+      // Rolldown binds errors thrown by a transform to its active module. The
+      // build hook has no such binding and can report the failed dependency.
+      const error = buildTransformState.graphBuildError
+      if (error) {
+        delete buildTransformState.graphBuildError
+        this.error(error.toPluginError())
+      }
+    },
+
     configureServer: {
       order: 'pre',
       handler(server) {
@@ -2622,13 +2633,15 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         // Preparation may compile a dependency before Vite transforms the importer.
         if (error instanceof NativeDiagnosticError) {
           reportWarnings(error.warnings, error.id)
-          this.error({
-            id: error.id,
-            pluginCode: error.code,
-            message: `[fict] Transform failed for ${error.id}: ${error.message}`,
-            ...(error.loc ? { loc: error.loc } : {}),
-            cause: error,
-          })
+          if (
+            config?.command === 'build' &&
+            this.meta &&
+            'rolldownVersion' in this.meta &&
+            error.id !== normalizedFilename
+          ) {
+            state.graphBuildError ??= error
+          }
+          this.error(error.toPluginError())
           return null
         }
         const message =
@@ -4713,6 +4726,16 @@ class NativeDiagnosticError extends SyntaxError {
   ) {
     super(message)
     if (position) this.loc = { file: id, line: position.line, column: position.column - 1 }
+  }
+
+  toPluginError() {
+    return {
+      id: this.id,
+      pluginCode: this.code,
+      message: `[fict] Transform failed for ${this.id}: ${this.message}`,
+      ...(this.loc ? { loc: this.loc } : {}),
+      cause: this,
+    }
   }
 }
 
