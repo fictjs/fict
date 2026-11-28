@@ -679,6 +679,7 @@ impl EmitOperation {
     #[must_use]
     pub const fn auxiliary_helper(&self) -> Option<RuntimeHelper> {
         match self {
+            Self::ReadResource { .. } => Some(RuntimeHelper::Memo),
             Self::Insert { create_helper, .. } => Some(*create_helper),
             Self::BindEvent { cleanup_helper, .. } => *cleanup_helper,
             Self::Conditional { create_helper, .. } => Some(*create_helper),

@@ -34,20 +34,22 @@ pub(super) fn dispatch<'a>(allocator: &'a Allocator, helper: &str, span: Span) -
     arrow
 }
 
-/// Capture ordinary fields in source order before handing the getter to the
-/// resource. The remaining props and state reads run under resource tracking.
+/// Each inferred field tracks its own dependencies. A refresh can read the
+/// current request again without re-running an ordinary getter in a hook.
 pub(super) fn getter<'a>(
     allocator: &'a Allocator,
     mut value: Expression<'a>,
     fields: &[Vec<usize>],
+    memo: &str,
     names: &mut BTreeSet<String>,
     span: Span,
 ) -> Result<Expression<'a>, Expression<'a>> {
-    if fields.is_empty() {
-        return Ok(zero_parameter_expression_arrow(allocator, value, span));
+    if !matches!(
+        value.get_inner_expression(),
+        Expression::ObjectExpression(_)
+    ) {
+        return Ok(memoized(allocator, memo, value));
     }
-    // A previous rewrite may have replaced the object. Keep JavaScript
-    // evaluation intact if the planned data shape no longer matches.
     if !fields
         .iter()
         .all(|path| field_at(&mut value, path).is_some())
@@ -60,18 +62,60 @@ pub(super) fn getter<'a>(
         name.push('_');
     }
     let name = allocator.alloc_str(&name);
-    let mut captures = ArenaVec::new_in(&allocator);
-    for (index, path) in fields.iter().enumerate() {
-        let field = field_at(&mut value, path).expect("validated object field");
-        let original = field.value.take_in(&allocator);
-        let source = original.span();
-        field.shorthand = false;
-        field.value = Expression::new_computed_member_expression(
-            source,
-            Expression::new_identifier(source, name, &builder),
+    let mut inputs = InputFields {
+        allocator,
+        memo,
+        name,
+        snapshots: fields,
+        values: ArenaVec::new_in(&allocator),
+    };
+    inputs.prepare(&mut value, &mut Vec::new());
+    let evaluate = zero_parameter_expression_arrow(allocator, value, span);
+    let factory = expression_arrow(allocator, name, evaluate, span);
+    Ok(call(
+        allocator,
+        factory,
+        Some(Expression::new_array_expression(
+            span,
+            inputs.values,
+            &builder,
+        )),
+    ))
+}
+
+struct InputFields<'a, 's> {
+    allocator: &'a Allocator,
+    memo: &'s str,
+    name: &'a str,
+    snapshots: &'s [Vec<usize>],
+    values: ArenaVec<'a, ArrayExpressionElement<'a>>,
+}
+
+impl<'a> InputFields<'a, '_> {
+    fn prepare(&mut self, expr: &mut Expression<'a>, path: &mut Vec<usize>) {
+        if let Expression::ObjectExpression(object) = expr.get_inner_expression_mut() {
+            for (index, entry) in object.properties.iter_mut().enumerate() {
+                if let ObjectPropertyKind::ObjectProperty(field) = entry {
+                    path.push(index);
+                    self.prepare(&mut field.value, path);
+                    field.shorthand = false;
+                    path.pop();
+                }
+            }
+            return;
+        }
+        if expr.get_inner_expression().is_literal() {
+            return;
+        }
+        let span = expr.span();
+        let allocator = self.allocator;
+        let builder = AstBuilder::new(allocator);
+        let field = Expression::new_computed_member_expression(
+            span,
+            Expression::new_identifier(span, self.name, &builder),
             Expression::new_numeric_literal(
-                source,
-                index as f64,
+                span,
+                self.values.len() as f64,
                 None,
                 NumberBase::Decimal,
                 &builder,
@@ -79,17 +123,50 @@ pub(super) fn getter<'a>(
             false,
             &builder,
         );
-        captures.push(ArrayExpressionElement::from(original));
+        let original = expr.take_in(&allocator);
+        let snapshot = self.snapshots.binary_search(path).is_ok();
+        let input = if snapshot {
+            original
+        } else {
+            memoized(allocator, self.memo, original)
+        };
+        self.values.push(ArrayExpressionElement::from(input));
+        *expr = if snapshot {
+            field
+        } else {
+            call(allocator, field, None)
+        };
     }
-    let evaluate = zero_parameter_expression_arrow(allocator, value, span);
-    let factory = expression_arrow(allocator, name, evaluate, span);
+}
+
+fn memoized<'a>(allocator: &'a Allocator, memo: &str, value: Expression<'a>) -> Expression<'a> {
+    let span = value.span();
+    let callee =
+        Expression::new_identifier(span, allocator.alloc_str(memo), &AstBuilder::new(allocator));
+    call(
+        allocator,
+        callee,
+        Some(zero_parameter_expression_arrow(allocator, value, span)),
+    )
+}
+
+fn call<'a>(
+    allocator: &'a Allocator,
+    callee: Expression<'a>,
+    arg: Option<Expression<'a>>,
+) -> Expression<'a> {
     let mut args = ArenaVec::new_in(&allocator);
-    args.push(Argument::from(Expression::new_array_expression(
-        span, captures, &builder,
-    )));
-    Ok(Expression::new_call_expression(
-        span, factory, NONE, args, false, &builder,
-    ))
+    if let Some(arg) = arg {
+        args.push(Argument::from(arg));
+    }
+    Expression::new_call_expression(
+        callee.span(),
+        callee,
+        NONE,
+        args,
+        false,
+        &AstBuilder::new(allocator),
+    )
 }
 
 fn field_at<'node, 'a>(

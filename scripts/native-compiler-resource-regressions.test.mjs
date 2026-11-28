@@ -115,6 +115,33 @@ test('an event read captures the resource argument at the time of the click', ()
 
 for (const fineGrainedDom of [true, false]) {
   const backend = fineGrainedDom ? 'DOM' : 'VNode'
+  test(`hook resource fields follow their own reactive dependencies in ${backend}`, async () => {
+    const result = native.transformSync({
+      filename: '/hook-input.tsx',
+      moduleKind: 'commonjs',
+      options: { strictGuarantee: true, fineGrainedDom },
+      code: `import {render, $store} from 'fict'; import {resource} from 'fict/plus'
+        const config={token:'initial'}, source=$store({id:'A'}), requests=[]
+        const api=resource({suspense:false,fetch:async(_,args)=>{const key=args.id+':'+args.token;requests.push(key);return key}})
+        function useRecords(state,options){ return api.read({id:state.id,token:options.token}) }
+        function View(){const result=useRecords(source,config)
+          return <main><button id="refresh" onClick={()=>{config.token='later';result.refresh()}}/>
+            <button id="next" onClick={()=>source.id='B'}/>{result.data}</main>}
+        let host;export function mount(el){host=el;return render(()=><View/>,el)}
+        export function observe(){return [host.textContent,[...requests]]}`,
+    })
+    assert.deepEqual(result.diagnostics, [])
+    const trace = await executeDomCommonJs(result.code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'click', selector: '#refresh' },
+        { kind: 'click', selector: '#next' },
+        { kind: 'record', label: 'requests' },
+      ],
+    })
+    assert.deepEqual(trace[0].value, ['B:initial', ['A:initial', 'A:initial', 'B:initial']])
+  })
   test(`resource inputs follow named and namespace store imports in ${backend}`, async () => {
     const compile = (code, filename, metadata = []) => {
       const result = native.transformSync({

@@ -248,6 +248,11 @@ pub fn emit_program_with_trace(
         .collect();
     let mut rewriter = AstRewriter {
         resource_reads,
+        resource_memo_helper: emit
+            .imports
+            .iter()
+            .find(|intent| intent.helper == RuntimeHelper::Memo)
+            .map(|intent| intent.local.as_str()),
         resource_read_helper: emit
             .imports
             .iter()
@@ -3815,6 +3820,7 @@ fn render_preview_module_statements(
     Ok(source)
 }
 struct AstRewriter<'a, 'emit> {
+    resource_memo_helper: Option<&'emit str>,
     resource_reads: BTreeMap<(u32, u32), &'emit [Vec<usize>]>,
     resource_read_helper: Option<&'emit str>,
     jsx_getter_reads: &'emit BTreeSet<(u32, u32)>,
@@ -4592,6 +4598,7 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
         walk_mut::walk_call_expression(self, call);
         if let Some(fields) = self.resource_reads.get(&location)
             && let Some(helper) = self.resource_read_helper
+            && let Some(memo) = self.resource_memo_helper
             && let Expression::StaticMemberExpression(member) =
                 call.callee.get_inner_expression_mut()
             && let Some(argument) = call.arguments.pop()
@@ -4601,6 +4608,7 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
                 self.allocator,
                 value,
                 fields,
+                memo,
                 &mut self.generated_names,
                 call.span,
             ) {
