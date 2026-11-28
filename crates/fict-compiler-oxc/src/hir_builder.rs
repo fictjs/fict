@@ -511,13 +511,16 @@ impl FunctionCollector {
 
 impl<'a> Visit<'a> for FunctionCollector {
     fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
-        if let (BindingPattern::BindingIdentifier(binding), Some(initializer)) =
-            (&declarator.id, &declarator.init)
-            && matches!(
-                initializer,
-                Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
-            )
-            && let Some(symbol) = binding.symbol_id.get()
+        if let (BindingPattern::BindingIdentifier(binding), Some(initializer)) = (
+            &declarator.id,
+            declarator
+                .init
+                .as_ref()
+                .map(Expression::get_inner_expression),
+        ) && matches!(
+            initializer,
+            Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+        ) && let Some(symbol) = binding.symbol_id.get()
         {
             let span = initializer.span();
             self.inferred_bindings
