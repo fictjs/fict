@@ -1980,6 +1980,7 @@ fn lower_function(
                 }
                 HirInstructionKind::Jsx { template } if allow_jsx => {
                     if options.fine_grained_dom && !jsx_contains_direct_yield(function, instruction)
+                        && !spread_overrides_children(&hir.templates[template.as_usize()].root)
                     {
                         lower_jsx_instruction(
                             hir,
@@ -3521,6 +3522,28 @@ fn serialize_node(
         }
     }
 }
+// With no authored child nodes, a later spread can replace an explicit children
+// property or omit it. Let ordinary JSX property merging select the final owner.
+fn spread_overrides_children(node: &JsxNode) -> bool {
+    let children = match node {
+        JsxNode::Element(element) => {
+            if matches!(element.name, JsxElementName::Intrinsic(_))
+                && !element.children.iter().any(renderable_child)
+                && let Some(last) = element.attributes.iter().rposition(|attribute| matches!(attribute, JsxAttribute::Named {name, ..} if name == "children"))
+                && element.attributes[last+1..].iter().any(|attribute| matches!(attribute, JsxAttribute::Spread {..}))
+            { return true; }
+            if element.attributes.iter().any(|attribute| matches!(attribute, JsxAttribute::Named {value: JsxAttributeValue::Node(node), ..} if spread_overrides_children(node))) {
+                return true;
+            }
+            &element.children
+        }
+        JsxNode::Fragment { children, .. } => children,
+    };
+    children
+        .iter()
+        .any(|child| matches!(child, JsxChild::Node(node) if spread_overrides_children(node)))
+}
+
 fn attribute_as_child((value, origin): &(JsxAttributeValue, Origin)) -> Option<JsxChild> {
     match value {
         JsxAttributeValue::ImplicitTrue => None,

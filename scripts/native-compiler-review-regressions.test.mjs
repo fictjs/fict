@@ -427,3 +427,17 @@ test('C05 later native attributes keep ownership across updates', async () => {
       ],
     )
 })
+
+test('C26 migration-mode children follow explicit and spread source order', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          body: 'return <div><i children="A" {...{children:"B"}}/><i children="C" {...{}}/><i {...{children:"X"}} children="Y"/></div>',
+          options: { strictGuarantee: false },
+        },
+        fine,
+      ),
+      ['BCY'],
+    )
+})

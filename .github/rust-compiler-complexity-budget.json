@@ -41,9 +41,9 @@
       "maxLines": 750
     },
     "fict-emit": {
-      "reviewedLines": 11933,
-      "maxLines": 12050,
-      "rationale": "Preserve hook accessor identities and component root plans in verified EmitIR. Accessor-read collection and hook-contract verification move into dedicated modules; lower.rs retains its ceiling and verify.rs fits the default ceiling."
+      "reviewedLines": 12064,
+      "maxLines": 12181,
+      "rationale": "Reviewed source and tests to honor spread children after explicit native children. Existing per-file ceilings and maintenance reserve are retained."
     },
     "fict-hir": {
       "reviewedLines": 7210,
