@@ -204,12 +204,11 @@ pub(super) fn verify_reactive_read(
                             matches!(instruction.kind, fict_hir::HirInstructionKind::Call(_))
                         });
                     (
-                        projections.is_empty()
-                            && accessor_depth == 0
-                            && (direct_call
+                        accessor_depth == 0
+                            && ((direct_call && projections.is_empty())
                                 || (local_call
                                     && source_place
-                                        .is_some_and(|place| place.projections.is_empty()))),
+                                        .is_some_and(|place| place.projections == projections))),
                         kind_matches,
                     )
                 }

@@ -287,3 +287,17 @@ test('C30 a defaulted getter is read once per access', async () => {
       ['1'],
     )
 })
+
+test('C23 object-valued hook accessors support subsequent member projections', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations: 'function useData(){const a=$state({rows:[{n:2}]});return a}',
+          body: 'const a=useData();return <i>{a.rows[0].n}</i>',
+        },
+        fine,
+      ),
+      ['2'],
+    )
+})
