@@ -117,3 +117,115 @@ for (const fineGrainedDom of [true, false]) {
     }
   })
 }
+
+for (const lifecycle of ['onMount', '$effect']) {
+  test(`${lifecycle} releases its hash listener on unmount`, async () => {
+    const code = `import { $state, $effect, onMount, render } from 'fict'
+      let root, calls = 0
+      function App() {
+        let hash = $state('initial')
+        ${lifecycle}(() => {
+          const handler = () => { calls++; hash = window.location.hash }
+          window.addEventListener('hashchange', handler)
+          return () => window.removeEventListener('hashchange', handler)
+        })
+        return <p>{hash}</p>
+      }
+      export function mount(container) {root=container;return render(()=><App/>,root)}
+      export function navigate() {window.history.replaceState(null,'','#posts');window.dispatchEvent(new Event('hashchange'))}
+      export function observe() { return [calls, root.textContent] }`
+    const compile = source =>
+      native.transformSync({
+        code: source,
+        filename: 'hash-listener.tsx',
+        moduleKind: 'commonjs',
+        options: { strictGuarantee: true },
+      })
+    const result = compile(code)
+    assert.equal(
+      result.diagnostics.some(d => d.severity === 'error'),
+      false,
+    )
+    assert.deepEqual(
+      await executeDomCommonJs(result.code, {
+        mountExport: 'mount',
+        observeExport: 'observe',
+        steps: [
+          { kind: 'call', exportName: 'navigate' },
+          { kind: 'record', label: 'mounted' },
+          { kind: 'dispose' },
+          { kind: 'call', exportName: 'navigate' },
+          { kind: 'record', label: 'unmounted' },
+        ],
+      }),
+      [
+        { label: 'mounted', value: [1, '#posts'] },
+        { label: 'unmounted', value: [1, ''] },
+      ],
+    )
+    for (const invalid of [
+      code.replace("removeEventListener('hashchange'", "removeEventListener('other'"),
+      code.replace('window.removeEventListener', 'document.removeEventListener'),
+      code.replace(
+        "removeEventListener('hashchange', handler)",
+        "removeEventListener('hashchange', handler, true)",
+      ),
+      code.replace(
+        "return () => window.removeEventListener('hashchange', handler)",
+        'return () => {}',
+      ),
+      code.replace('const handler = ()', 'const handler = async ()'),
+      code.replace('function App()', 'const window = unknownHost; function App()'),
+    ])
+      assert.ok(compile(invalid).diagnostics.some(d => d.code === 'FICT-R005'))
+  })
+}
+
+test('a paired interval updates $state and stops on teardown', async () => {
+  const code = `import {$effect,$state,render} from 'fict'
+    let root, calls=0
+    function App(){ let seconds=$state(0)
+      $effect(()=>{ const id=setInterval(()=>{calls++;seconds++},1); return ()=>clearInterval(id) })
+      return <p>{seconds}</p>
+    }
+    export function mount(container){root=container;return render(()=><App/>,root)}
+    let saved
+    export async function wait(){await new Promise(resolve=>setTimeout(resolve,20))}
+    export function remember(){saved=calls}
+    export function observe(){return [calls>0, root.textContent===String(calls), saved===calls]}`
+  const compile = source =>
+    native.transformSync({
+      code: source,
+      filename: 'owned-timer.tsx',
+      moduleKind: 'commonjs',
+      options: { strictGuarantee: true },
+    })
+  const result = compile(code)
+  assert.equal(
+    result.diagnostics.some(d => d.severity === 'error'),
+    false,
+  )
+  assert.deepEqual(
+    await executeDomCommonJs(result.code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'call', exportName: 'wait', await: true },
+        { kind: 'record', label: 'mounted' },
+        { kind: 'dispose' },
+        { kind: 'call', exportName: 'remember' },
+        { kind: 'call', exportName: 'wait', await: true },
+        { kind: 'record', label: 'stopped' },
+      ],
+    }),
+    [
+      { label: 'mounted', value: [true, true, false] },
+      { label: 'stopped', value: [true, false, true] },
+    ],
+  )
+  for (const invalid of [
+    code.replace('clearInterval(id)', 'clearInterval(other)'),
+    code.replace('clearInterval(id)', 'clearTimeout(id)'),
+  ])
+    assert.ok(compile(invalid).diagnostics.some(d => d.code === 'FICT-R005'))
+})

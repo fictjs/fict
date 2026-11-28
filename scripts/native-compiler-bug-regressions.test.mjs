@@ -1866,7 +1866,7 @@ for (const fineGrainedDom of [true, false]) {
       .match(/```tsx\n([\s\S]*?)\n```/)[1]
     compile(source, { fineGrainedDom })
     const code = compile(
-      `import {render} from 'fict';let root,tick,cleared=0;const setInterval=fn=>{tick=fn;return 1};const clearInterval=()=>{cleared++};
+      `import {render} from 'fict';let root;
       ${source}
       export function advance(){tick()}
       export function mount(container){root=container;return render(()=><Timer/>,root)}
@@ -1874,7 +1874,8 @@ for (const fineGrainedDom of [true, false]) {
     `,
       { fineGrainedDom },
     )
-    const result = await executeDomCommonJs(code, {
+    const clock = `let tick,cleared=0; const setInterval=fn=>{tick=fn;return 1}; const clearInterval=()=>{cleared++};`
+    const result = await executeDomCommonJs(clock + code, {
       mountExport: 'mount',
       observeExport: 'observe',
       steps: [

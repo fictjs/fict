@@ -127,34 +127,35 @@ $effect(fn: () => void | (() => void))
 **Example:**
 
 ```tsx
-import { $effect } from 'fict'
-import { createSignal } from 'fict/advanced'
+import { $effect, $state } from 'fict'
 
 function Timer() {
-  const seconds = createSignal(0)
+  let seconds = $state(0)
 
   // Basic effect
   $effect(() => {
-    console.log(`Seconds: ${seconds()}`)
+    console.log(`Seconds: ${seconds}`)
   })
 
   // Effect with cleanup
   $effect(() => {
-    const id = setInterval(() => seconds(seconds() + 1), 1000)
+    const id = setInterval(() => seconds++, 1000)
     return () => clearInterval(id) // cleanup
   })
 
   // Depend on external API
   $effect(() => {
-    document.title = `Timer: ${seconds()}s`
+    document.title = `Timer: ${seconds}s`
   })
 
-  return <div>Elapsed: {seconds()}s</div>
+  return <div>Elapsed: {seconds}s</div>
 }
 ```
 
-Manual accessors make reads and writes explicit in callbacks retained by browser timers.
-The effect cleanup cancels the timer when its owner is disposed.
+The returned cleanup cancels the same timer on disposal. In a synchronous `$effect` or
+`onMount`, the compiler also recognizes a final native event registration followed by a returned
+cleanup using the same target, literal event type, handler and capture flag. A custom event
+emitter requires its own lifetime contract.
 
 **Notes:**
 

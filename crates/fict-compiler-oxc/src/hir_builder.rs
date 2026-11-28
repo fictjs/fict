@@ -116,6 +116,7 @@ use projection_budget::{
 };
 mod inline_jsx_functions;
 mod jsx_spread_children;
+mod lifecycle_cleanup;
 mod macro_policy;
 mod memo_side_effects;
 mod native_jsx_spreads;
@@ -3589,6 +3590,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             },
         );
         let mut collector = ReactiveEscapeCollector {
+            lifecycle_calls: BTreeSet::new(),
             factory_callbacks: &factory_callbacks,
             scoping: self.semantic.scoping(),
             call_facts: &call_facts,
@@ -42470,6 +42472,7 @@ enum CallbackResultDisposition {
 }
 
 struct ReactiveEscapeCollector<'facts, 'semantic, 'reactive> {
+    lifecycle_calls: BTreeSet<(u32, u32)>,
     factory_callbacks: &'facts factory_callbacks::FactoryCallbacks,
     scoping: &'semantic Scoping,
     call_facts: &'facts BTreeMap<(u32, u32), &'facts CallFact>,
@@ -44476,8 +44479,17 @@ impl<'a> Visit<'a> for ReactiveEscapeCollector<'_, '_, '_> {
     }
 
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        let arguments = escape_arguments(&call.arguments);
-        self.analyze_call(call, &arguments);
+        if let Some(pair) = self.lifecycle_pair(call) {
+            self.lifecycle_calls
+                .extend(pair.map(|span| (span.start, span.end)));
+        }
+        if !self
+            .lifecycle_calls
+            .contains(&(call.span.start, call.span.end))
+        {
+            let arguments = escape_arguments(&call.arguments);
+            self.analyze_call(call, &arguments);
+        }
         walk_call_expression(self, call);
     }
 

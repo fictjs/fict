@@ -216,7 +216,8 @@ export async function executeDomCommonJs(code, scenario) {
         case 'call': {
           const callback = module[step.exportName]
           assert.equal(typeof callback, 'function', `${context}: missing ${step.exportName}`)
-          callback(...structuredClone(step.arguments ?? []))
+          const result = callback(...structuredClone(step.arguments ?? []))
+          if (step.await) await result
           break
         }
         case 'dispose':

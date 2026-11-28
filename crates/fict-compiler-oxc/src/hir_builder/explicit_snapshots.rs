@@ -201,7 +201,7 @@ impl SnapshotCollector<'_> {
     }
 }
 
-fn synchronous_callback_body<'node, 'ast>(
+pub(super) fn synchronous_callback_body<'node, 'ast>(
     expression: &'node Expression<'ast>,
 ) -> Option<&'node FunctionBody<'ast>> {
     match expression.get_inner_expression() {
