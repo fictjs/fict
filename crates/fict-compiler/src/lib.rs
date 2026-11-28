@@ -70,7 +70,7 @@ pub const COMPILER_BUILD_REVISION: Option<&str> = option_env!("FICT_COMPILER_BUI
 
 /// Stable cross-platform identity used by caches, shadow comparisons, and rollback checks.
 pub const COMPILER_BUILD_ID: &str = concat!(
-    "fict-rust-p1-oxc0.139.0-m2-",
+    "fict-rust-p1-oxc0.139.0-m3-",
     env!("FICT_COMPILER_SOURCE_HASH")
 );
 

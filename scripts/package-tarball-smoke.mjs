@@ -336,7 +336,7 @@ const forbidden = new Set([
   '@babel/traverse',
   '@babel/types',
 ])
-const compilerBuildId = 'fict-rust-p1-oxc0.139.0-m2-' + '7'.repeat(64)
+const compilerBuildId = 'fict-rust-p1-oxc0.139.0-m3-' + '7'.repeat(64)
 const scanResult = {
   protocolVersion: 1,
   moduleRequests: [],
@@ -354,7 +354,7 @@ const nativeFacade = {
       compilerBuildId,
       compilerBuildRevision: null,
       compilerProtocolVersion: 1,
-      metadataSchemaVersion: 2,
+      metadataSchemaVersion: 3,
       compilerCapabilityManifestVersion: ${compilerCapabilityManifestVersion},
       compilerCapabilityManifestDigest: 'sha256:' + '0'.repeat(64),
       compilerCapabilityPackageVersion: 'test-capability-package',

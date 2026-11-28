@@ -1,4 +1,5 @@
 mod hook_constants;
+mod reexports;
 use hook_constants::*;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -362,7 +363,6 @@ struct LocalMetadataFacts {
 struct MetadataBuilder<'snapshot> {
     metadata: ModuleReactiveMetadata,
     explicit_names: BTreeSet<String>,
-    star_names: BTreeSet<String>,
     dependencies: BTreeSet<String>,
     unresolved_requests: BTreeSet<String>,
     incomplete: bool,
@@ -374,7 +374,6 @@ impl<'snapshot> MetadataBuilder<'snapshot> {
         Self {
             metadata: ModuleReactiveMetadata::new(),
             explicit_names: BTreeSet::new(),
-            star_names: BTreeSet::new(),
             dependencies: BTreeSet::new(),
             unresolved_requests: BTreeSet::new(),
             incomplete: false,
@@ -399,6 +398,7 @@ impl<'snapshot> MetadataBuilder<'snapshot> {
 
     fn mark_explicit(&mut self, exported: &str) {
         self.explicit_names.insert(exported.to_owned());
+        self.metadata.origins.remove(exported);
         self.metadata.exports.remove(exported);
         self.metadata.hooks.remove(exported);
         self.metadata.namespaces.remove(exported);
@@ -424,61 +424,6 @@ impl<'snapshot> MetadataBuilder<'snapshot> {
             self.metadata
                 .namespaces
                 .insert(exported.to_owned(), namespace.clone());
-        }
-    }
-
-    fn add_re_export(&mut self, exported: &str, source: &str, imported: &ImportedName) {
-        self.mark_explicit(exported);
-        let Some(metadata) = self.resolve_export(source) else {
-            return;
-        };
-        if matches!(imported, ImportedName::Namespace) {
-            self.metadata
-                .namespaces
-                .insert(exported.to_owned(), metadata.clone());
-            return;
-        }
-        let imported = imported_key(imported);
-        if let Some(kind) = metadata.exports.get(imported).copied() {
-            self.metadata.exports.insert(exported.to_owned(), kind);
-        }
-        if let Some(hook) = metadata.hooks.get(imported).cloned() {
-            self.metadata.hooks.insert(exported.to_owned(), hook);
-        }
-        if let Some(namespace) = metadata.namespaces.get(imported).cloned() {
-            self.metadata
-                .namespaces
-                .insert(exported.to_owned(), namespace);
-        }
-    }
-
-    fn add_star(&mut self, source: &str) {
-        let Some(metadata) = self.resolve_export(source) else {
-            return;
-        };
-        let mut names = BTreeSet::new();
-        names.extend(metadata.exports.keys().cloned());
-        names.extend(metadata.hooks.keys().cloned());
-        names.extend(metadata.namespaces.keys().cloned());
-        for exported in names {
-            if exported == "default" || self.explicit_names.contains(&exported) {
-                continue;
-            }
-            if !self.star_names.insert(exported.clone()) {
-                self.metadata.exports.remove(&exported);
-                self.metadata.hooks.remove(&exported);
-                self.metadata.namespaces.remove(&exported);
-                continue;
-            }
-            if let Some(kind) = metadata.exports.get(&exported).copied() {
-                self.metadata.exports.insert(exported.clone(), kind);
-            }
-            if let Some(hook) = metadata.hooks.get(&exported).cloned() {
-                self.metadata.hooks.insert(exported.clone(), hook);
-            }
-            if let Some(namespace) = metadata.namespaces.get(&exported).cloned() {
-                self.metadata.namespaces.insert(exported, namespace);
-            }
         }
     }
 
@@ -564,6 +509,38 @@ pub(crate) fn generate_module_metadata(
                         local.hooks.get(binding),
                         namespace.as_ref(),
                     );
+                    let symbol = &core.hir.bindings[binding.as_usize()];
+                    if builder.metadata.exports.contains_key(exported)
+                        || builder.metadata.hooks.contains_key(exported)
+                        || builder.metadata.namespaces.contains_key(exported)
+                    {
+                        if let Some(import) = symbol
+                            .import
+                            .as_ref()
+                            .filter(|i| !is_fict_runtime_source(&i.source))
+                            && let Some(upstream) = builder.resolve(&import.source)
+                        {
+                            let origin = if import.imported == ImportedName::Namespace {
+                                builder.origin(
+                                    &import.source,
+                                    &ModuleReactiveMetadata::new(),
+                                    "*namespace*",
+                                )
+                            } else {
+                                builder.origin(
+                                    &import.source,
+                                    &upstream,
+                                    imported_key(&import.imported),
+                                )
+                            };
+                            builder.metadata.origins.insert(exported.clone(), origin);
+                        } else if &symbol.display_name != exported {
+                            builder.metadata.origins.insert(
+                                exported.clone(),
+                                Some((String::new(), symbol.display_name.clone())),
+                            );
+                        }
+                    }
                 }
                 ModuleLocalExport::DefaultExpression => builder.add_local(
                     exported,

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import test from 'node:test'
 
+import { serializeModuleReactiveMetadataV1 } from '../packages/compiler/dist/graph-host.js'
 import {
   crossModuleBundlerProvenance,
   executeBundledCommonJsGraph,
@@ -132,7 +133,7 @@ for (const fixture of inputs.fixtures) {
         `${module.id}: ${JSON.stringify(module.result.diagnostics)}`,
       )
       assert.deepEqual(
-        module.result.moduleMetadata,
+        JSON.parse(serializeModuleReactiveMetadataV1(module.result.moduleMetadata)),
         expected.modules[index].babelMetadata,
         `${module.id}: metadata`,
       )

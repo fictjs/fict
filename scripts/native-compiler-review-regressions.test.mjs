@@ -601,3 +601,18 @@ test('C28 moved trailing defaults initialize overlapping body var bindings', asy
     )
   }
 })
+
+test('C20 metadata star resolution distinguishes a diamond from two independent equal bindings', () => {
+  const provider = transform(
+    'import {createSignal} from "fict/advanced";export const n=createSignal(2)',
+  ).moduleMetadata
+  const barrel = (source, metadata) => transform(source, {}, { metadata }).moduleMetadata
+  const left = barrel('export * from "a"', [upstream('a', provider)]),
+    right = barrel('export {n} from "alias"', [upstream('alias', provider, 'a')])
+  const join = (a, b) =>
+    barrel('export * from "l";export * from "r"', [upstream('l', a), upstream('r', b)])
+  assert.equal(join(left, right).exports.n, 'signal')
+  assert.equal(join(left, provider).exports.n, undefined)
+  const again = barrel('export * from "a";export * from "a"', [upstream('a', provider)])
+  assert.equal(again.exports.n, 'signal')
+})

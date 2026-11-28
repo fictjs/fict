@@ -61,7 +61,7 @@ import {
 import { prepareReleaseArtifacts, validateReleasePublishPlan } from './publish-release-packages.mjs'
 
 const RUNTIME_REVISION = 'a'.repeat(40)
-const RUNTIME_BUILD_ID = `fict-rust-p1-oxc0.139.0-m2-${'b'.repeat(64)}`
+const RUNTIME_BUILD_ID = `fict-rust-p1-oxc0.139.0-m3-${'b'.repeat(64)}`
 const CAPABILITY_MANIFEST_DIGEST = `sha256:${'c'.repeat(64)}`
 const COMPATIBILITY_CORPUS = {
   schemaVersion: 1,

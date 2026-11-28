@@ -21,8 +21,8 @@
       "rationale": "Keeps environment-derived compiler defaults isolated from request processing."
     },
     "packages/compiler/src/module-metadata.ts": {
-      "reviewedLines": 415,
-      "maxLines": 423,
+      "reviewedLines": 357,
+      "maxLines": 364,
       "owner": "Module metadata graph host",
       "rationale": "Owns deterministic SCC metadata convergence, cache identity, fail-closed custom-host validation, and async value/accessor metadata kinds."
     },

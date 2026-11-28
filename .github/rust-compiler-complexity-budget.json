@@ -51,8 +51,9 @@
       "rationale": "Explicit setup-call, hook-binding, component-root and readonly receiver facts support the corrected public contracts without implicit codegen guesses."
     },
     "fict-metadata": {
-      "reviewedLines": 562,
-      "maxLines": 600
+      "reviewedLines": 610,
+      "maxLines": 648,
+      "rationale": "Reviewed source and tests to retain reactive bindings across same-origin star exports. Existing per-file ceilings and maintenance reserve are retained."
     },
     "fict-reactivity": {
       "reviewedLines": 13538,

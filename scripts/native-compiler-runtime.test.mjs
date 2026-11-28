@@ -104,7 +104,7 @@ async function compileAndImport(source, name, settings = {}) {
     settings.diagnosticCodes ?? [],
     result.diagnostics.map(diagnostic => diagnostic.message).join('\n'),
   )
-  assert.match(result.compilerBuildId, /^fict-rust-p1-oxc0\.139\.0-m2-[0-9a-f]{64}$/)
+  assert.match(result.compilerBuildId, /^fict-rust-p1-oxc0\.139\.0-m3-[0-9a-f]{64}$/)
   assert.notEqual(result.code, '')
   return importCompiledModule(result.code, name)
 }
@@ -1015,7 +1015,7 @@ test('native template extraction preserves static HTML and live binding paths', 
     options: {},
   })
   assert.deepEqual(result.diagnostics, [])
-  assert.match(result.compilerBuildId, /^fict-rust-p1-oxc0\.139\.0-m2-[0-9a-f]{64}$/)
+  assert.match(result.compilerBuildId, /^fict-rust-p1-oxc0\.139\.0-m3-[0-9a-f]{64}$/)
 
   const template = result.code.match(/const __fict_tmpl\d+ = template\(("(?:\\.|[^"\\])*")\);/)
   assert.ok(template)
@@ -3086,7 +3086,7 @@ test('native binding reports the Rust-only compiler protocol', () => {
   const info = binding.nativeCompilerInfo()
   assert.equal(info.backend, 'rust')
   assert.equal(info.compilerProtocolVersion, 1)
-  assert.equal(info.metadataSchemaVersion, 2)
+  assert.equal(info.metadataSchemaVersion, 3)
   assert.equal(info.oxcVersion, '0.139.0')
   assert.equal(info.compilerCapabilityManifestVersion, capabilityManifest.schemaVersion)
   assert.equal(info.compilerCapabilityManifestDigest, capabilityManifestDigest)

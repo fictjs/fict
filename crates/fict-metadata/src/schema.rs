@@ -52,6 +52,9 @@ pub struct ModuleReactiveMetadata {
     /// Metadata for exported TypeScript namespaces.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub namespaces: BTreeMap<String, ModuleReactiveMetadata>,
+    /// Origin module identity and local export name, or None for an ambiguous star.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub origins: BTreeMap<String, Option<(String, String)>>,
 }
 
 impl ModuleReactiveMetadata {
@@ -63,6 +66,7 @@ impl ModuleReactiveMetadata {
             exports: BTreeMap::new(),
             hooks: BTreeMap::new(),
             namespaces: BTreeMap::new(),
+            origins: BTreeMap::new(),
         }
     }
 
@@ -83,10 +87,14 @@ impl ModuleReactiveMetadata {
         for child in self.namespaces.values_mut() {
             child.select_output_version();
         }
-        self.version = if self.has_resource_kind()
-            || self.namespaces.values().any(|child| child.version > 1)
+        self.version = if !self.origins.is_empty()
+            || self.namespaces.values().any(|child| child.version >= 3)
         {
             MODULE_REACTIVE_METADATA_VERSION
+        } else if self.has_resource_kind()
+            || self.namespaces.values().any(|child| child.version == 2)
+        {
+            2
         } else {
             1
         };
