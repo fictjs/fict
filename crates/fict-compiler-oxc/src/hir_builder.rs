@@ -118,6 +118,7 @@ use projection_budget::{
 mod inline_jsx_functions;
 mod jsx_spread_children;
 mod lifecycle_cleanup;
+mod list_receivers;
 mod local_derivations;
 mod local_projection;
 mod macro_policy;
@@ -2320,6 +2321,12 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             .exclusive_json_replacer_arrays
             .clone_from(&exclusive_json_replacer_arrays);
         let runtime_imports = runtime_callbacks::RuntimeImports::new(&self.frontend.bindings);
+        static_hook_aliases.list_receivers = list_receivers::collect(
+            self.semantic,
+            &runtime_imports,
+            &static_hook_aliases,
+            &self.frontend.module_exports,
+        );
         let factory_callbacks = factory_callbacks::FactoryCallbacks::collect(
             program,
             self.semantic.scoping(),
@@ -7664,7 +7671,12 @@ fn raw_jsx_list_expression(
         }
         _ => return None,
     };
-    if !aliases.receiver_method_is_intact(scoping, items, StateReceiverKind::Array, "map") {
+    let receiver_span = items.span();
+    if !aliases
+        .list_receivers
+        .contains_key(&(receiver_span.start, receiver_span.end))
+        && !aliases.receiver_method_is_intact(scoping, items, StateReceiverKind::Array, "map")
+    {
         return None;
     }
     let callback = call.arguments[0].as_expression()?.get_inner_expression();
@@ -7996,6 +8008,14 @@ fn classify_raw_list_receiver(
     aliases: &StaticHookAliases,
     expression: &Expression<'_>,
 ) -> Option<RawJsxListReceiver> {
+    let span = expression.span();
+    if let Some(&root) = aliases.list_receivers.get(&(span.start, span.end)) {
+        return Some(RawJsxListReceiver::Binding {
+            root,
+            projected: false,
+            known_array: true,
+        });
+    }
     match expression.get_inner_expression() {
         Expression::ArrayExpression(_) => Some(RawJsxListReceiver::ArrayLiteral),
         Expression::Identifier(identifier) => scoping
@@ -8697,6 +8717,7 @@ struct StaticHookAliases {
     non_escaping_object_from_entries_calls: BTreeSet<(u32, u32)>,
     non_escaping_local_array_mutation_arguments: BTreeSet<(u32, u32)>,
     non_escaping_local_call_arguments: BTreeSet<(u32, u32)>,
+    list_receivers: BTreeMap<(u32, u32), SymbolId>,
     exclusive_json_replacer_arrays: BTreeSet<SymbolId>,
 }
 
@@ -39312,6 +39333,7 @@ impl StaticHookAliasCollector<'_> {
             non_escaping_object_from_entries_calls: BTreeSet::new(),
             non_escaping_local_array_mutation_arguments: BTreeSet::new(),
             non_escaping_local_call_arguments: BTreeSet::new(),
+            list_receivers: BTreeMap::new(),
             exclusive_json_replacer_arrays: BTreeSet::new(),
         };
         let reflective_mutations = self
@@ -39422,6 +39444,7 @@ impl StaticHookAliasCollector<'_> {
             non_escaping_local_array_mutation_arguments: self
                 .non_escaping_local_array_mutation_arguments,
             non_escaping_local_call_arguments: self.non_escaping_local_call_arguments,
+            list_receivers: BTreeMap::new(),
             exclusive_json_replacer_arrays: BTreeSet::new(),
         }
     }

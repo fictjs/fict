@@ -59,6 +59,7 @@ for (const source of listSources) {
             }`,
         })
         assert.deepEqual(result.diagnostics, [])
+        if (fineGrainedDom) assert.match(result.code, /createKeyedList/)
         const trace = await executeDomCommonJs(result.code, {
           mountExport: 'mount',
           observeExport: 'observe',
@@ -399,4 +400,26 @@ test('state arguments to a local data parser are reactive and opaque consumers r
       d => d.code === 'FICT-S002',
     ),
   )
+})
+
+test('a manual list keeps ordinary map behavior when the array or method can escape', () => {
+  for (const extra of [
+    'records().map = custom',
+    'external(records)',
+    'records(custom)',
+    'records([, {id:2}])',
+    'records().map((row, index, source) => external(source))',
+    'Array.prototype.map = custom',
+  ]) {
+    const result = native.transformSync({
+      filename: 'manual-list.tsx',
+      options: { strictGuarantee: false },
+      code: `import {createSignal} from 'fict/advanced';
+      function View(){const records=createSignal([{id:1}]); ${extra};
+        return <ul>{records().map(row=><li key={row.id}>{row.id}</li>)}</ul>}`,
+    })
+    assert.ok(result.code, extra)
+    assert.doesNotMatch(result.code, /createKeyedList/, extra)
+    assert.match(result.code, /\.map/, extra)
+  }
 })
