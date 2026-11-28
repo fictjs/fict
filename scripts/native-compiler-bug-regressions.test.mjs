@@ -553,6 +553,74 @@ for (const fineGrainedDom of [true, false]) {
 }
 
 for (const fineGrainedDom of [true, false]) {
+  test(`local tag aliases close reactive JSX elements (fineGrainedDom=${fineGrainedDom})`, async () => {
+    const code = compile(
+      `
+      import { $state, render } from 'fict'
+      let root
+      function Frame(props) { return <section data-x={props.x}>{props.children}</section> }
+      const ui = { Frame }
+      function Box(props) {
+        const Tag = props.as ?? 'div'
+        return <Tag class="box" title={props.label}>{props.children}</Tag>
+      }
+      function Panel(props) {
+        const UI = props.ui
+        return <UI.Frame x={props.x}>{props.x}</UI.Frame>
+      }
+      function App() {
+        let tag = $state('section')
+        let Mark = $state('b')
+        let n = $state(1)
+        return <main>
+          <button onClick={() => { tag = 'article'; Mark = 'i'; n++ }}>next</button>
+          <Box as={tag} label={'n' + n}>{n}</Box>
+          <Panel ui={ui} x={n} />
+          <Mark>{n}</Mark>
+        </main>
+      }
+      export function mount(host) { root = host; return render(() => <App />, host) }
+      export function observe() {
+        return [...root.querySelector('main').children].slice(1).map(element => [
+          element.localName,
+          element.getAttribute('title') ?? element.getAttribute('data-x'),
+          element.textContent,
+        ])
+      }
+    `,
+      { fineGrainedDom },
+    )
+    const result = await executeDomCommonJs(code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'initial' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'next' },
+      ],
+    })
+    assert.deepEqual(result, [
+      {
+        label: 'initial',
+        value: [
+          ['section', 'n1', '1'],
+          ['section', '1', '1'],
+          ['b', null, '1'],
+        ],
+      },
+      {
+        label: 'next',
+        value: [
+          ['article', 'n2', '2'],
+          ['section', '2', '2'],
+          ['i', null, '2'],
+        ],
+      },
+    ])
+  })
+}
+
+for (const fineGrainedDom of [true, false]) {
   test(`bug 34: context providers hydrate their live subtree (fineGrainedDom=${fineGrainedDom})`, async () => {
     const code = compile(
       `

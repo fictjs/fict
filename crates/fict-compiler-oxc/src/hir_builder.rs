@@ -1733,14 +1733,17 @@ fn reference_alias_target(
     None
 }
 
+/// JSX evaluates only the opening element name; the closing name repeats it.
 fn reference_is_jsx_closing_name(
     semantic: &Semantic<'_>,
     node_id: oxc::syntax::node::NodeId,
 ) -> bool {
+    // Element names nest only through member expressions, so the first other ancestor decides.
     semantic
         .nodes()
         .ancestors(node_id)
-        .any(|ancestor| matches!(ancestor.kind(), AstKind::JSXClosingElement(_)))
+        .find(|ancestor| !matches!(ancestor.kind(), AstKind::JSXMemberExpression(_)))
+        .is_some_and(|ancestor| matches!(ancestor.kind(), AstKind::JSXClosingElement(_)))
 }
 
 fn callable_prop_mode(

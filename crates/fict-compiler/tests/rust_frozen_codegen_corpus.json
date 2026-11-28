@@ -15,7 +15,7 @@
       "@babel/plugin-transform-typescript": "7.28.5"
     },
     "rustAuditRelease": "1.0.0-rc.0",
-    "rustAuditRevision": "6fe74032a031ffa507ddc1fc5b51336e3344f60a",
+    "rustAuditRevision": "f4554bb6493b6c2b632e9c936b34868066a67880",
     "auditInputSha256": "676b022516c01b525d7e2a316e5b072eae2ee1532b2bb103573543900f13b67f",
     "requestPolicySha256": "6b459d227b9b70c163861d31104547f8e1569526ae5fb78c36cb7a11f313bec8",
     "legacyTestSourceSha256": "65e6c3961af46d92d88d40d4ee0bb50901538ea15b4468dc8c79c73eef9da8bb",
@@ -25,8 +25,8 @@
     "corpusFixtures": 1950,
     "scannedLegacyTestFiles": 107,
     "legacyTestFilesWithAuditRows": 73,
-    "reviewedRevision": "6fe74032a031ffa507ddc1fc5b51336e3344f60a",
-    "reviewedCompilerBuildId": "fict-rust-p1-oxc0.139.0-m1-abf58f45ecb6fd2a810b99a0b57141f469f2f7a1ac258244c9a4474c44d0f083"
+    "reviewedRevision": "f4554bb6493b6c2b632e9c936b34868066a67880",
+    "reviewedCompilerBuildId": "fict-rust-p1-oxc0.139.0-m1-0adecff374e53c269fed1fd0e147e94e9d64d1c1931ae9353a3e7cc14deaf6d2"
   },
   "deviationPolicies": {
     "genuine-capability-expansion": "Rust accepts a Babel-rejected input and an executable oracle proves the newly supported behavior.",
@@ -31057,7 +31057,7 @@
       "expected": {
         "status": "ok",
         "diagnostics": [],
-        "codeSha256": "15440fe1a45027c97b807736783289131f029de7ae324abec45210b9ad9d8bfd"
+        "codeSha256": "464646879c3e413a2e64e33b51b606e71ea6926d196923b3c4e918ddbbb50f30"
       },
       "deviationPolicy": null
     },
@@ -32654,7 +32654,7 @@
             "guaranteeClass": "fallback"
           }
         ],
-        "codeSha256": "52849a0fe67056c684ae80c9ce6a622d6543dc7d0251fe76faea393615d3e4b7"
+        "codeSha256": "686c40077436752eb417bf4160e63f11da2a8748482425cc05ee6d50635ae4e1"
       },
       "deviationPolicy": null
     },
@@ -32910,7 +32910,7 @@
             "guaranteeClass": "fallback"
           }
         ],
-        "codeSha256": "6e27e9e970fa2c49ce555f4df4ee05d48e12d9caf82abf2b49798074ab3e0047"
+        "codeSha256": "99aed1601b2f30d0801b54f49f4d4efaf7dbc4fa5e18f80d2fc202f1f1900b4a"
       },
       "deviationPolicy": null
     },
@@ -43997,7 +43997,7 @@
       "expected": {
         "status": "ok",
         "diagnostics": [],
-        "codeSha256": "62282c788f371196233dd437c9f573e0c1d2d33b57cd330ff02dc37c9b40f965"
+        "codeSha256": "06a13f349d26fdd5c98c4fad3526ec1d00d7d74dda973409775b487ddfcf74db"
       },
       "deviationPolicy": null
     },
@@ -45862,7 +45862,7 @@
       "expected": {
         "status": "ok",
         "diagnostics": [],
-        "codeSha256": "e7a1160d68339f73b7f7ccda7e05ca7cdfc317af145f4e7f5d547682810c84fa"
+        "codeSha256": "56490986b5ff485cf5121916d45829d68ed700d155bd7701b743d03f8fc0ed6e"
       },
       "deviationPolicy": null
     },
@@ -45887,7 +45887,7 @@
       "expected": {
         "status": "ok",
         "diagnostics": [],
-        "codeSha256": "c059c7c72ee0c7c846d15040edcffa5a2ae0a3bc30944a8787b49fc069e1fc6d"
+        "codeSha256": "9d50ae09f7a828c8cd0cc0505678f3d6eecf6969b279b5d6be2446d81bdad87c"
       },
       "deviationPolicy": null
     },
@@ -50055,7 +50055,7 @@
             "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e1b6aa6d295102af49ee2c81f999ab760c08c9499f6bca207922d74f1670bfa9"
+        "codeSha256": "8e072da6a850663453c646105ad24f84e9e46f002057aff9c9a4f171b9ff2c0d"
       },
       "deviationPolicy": null
     },
@@ -50090,7 +50090,7 @@
             "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "8c588b689ba45b06d2581b0c8dba8630ce9ca8a0eb6881d5f4ebf96509de2d3a"
+        "codeSha256": "735dcd0723fd7a3f88e60cddb5ec37ff64cf6e1940174590c8337937d6af51ab"
       },
       "deviationPolicy": null
     },
@@ -50125,7 +50125,7 @@
             "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "c58ce8802f0fbe8ce3c7d0aa7ce19ccb1c3c7b7d8a12311e8924ab396f5db2ed"
+        "codeSha256": "139c4c9bc368e587f457091862d5572de808de1907ce1b66e0a04257c4f73e4b"
       },
       "deviationPolicy": null
     },

@@ -687,6 +687,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 if !reference.is_read()
                     || reference.is_write()
                     || reference_is_inside_with(self.semantic.scoping(), reference.scope_id())
+                    || reference_is_jsx_closing_name(self.semantic, reference.node_id())
                 {
                     continue;
                 }
@@ -720,6 +721,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 if !reference.is_read()
                     || reference.is_write()
                     || reference_is_inside_with(self.semantic.scoping(), reference.scope_id())
+                    || reference_is_jsx_closing_name(self.semantic, reference.node_id())
                 {
                     continue;
                 }

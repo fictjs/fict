@@ -29,8 +29,8 @@
     "zeroInvocationCallsites": 2,
     "matchedCallsiteExecutions": 1444,
     "replayFixtures": 1222,
-    "reviewedRevision": "6fe74032a031ffa507ddc1fc5b51336e3344f60a",
-    "reviewedCompilerBuildId": "fict-rust-p1-oxc0.139.0-m1-abf58f45ecb6fd2a810b99a0b57141f469f2f7a1ac258244c9a4474c44d0f083"
+    "reviewedRevision": "f4554bb6493b6c2b632e9c936b34868066a67880",
+    "reviewedCompilerBuildId": "fict-rust-p1-oxc0.139.0-m1-0adecff374e53c269fed1fd0e147e94e9d64d1c1931ae9353a3e7cc14deaf6d2"
   },
   "transitionCounts": {
     "ok-to-error": 5,
@@ -17508,8 +17508,8 @@
       "expected": {
         "status": "ok",
         "diagnostics": [],
-        "codeSha256": "aae01aa872e499ca9e571cca619a3eda4aafce406348b1ad576d4259cba04534",
-        "deterministicResultSha256": "9d26dc9260613461a381be649d0993bb4170e7171c15d406796a65d88ea7be39"
+        "codeSha256": "37ccc86ca012d2521f703d6f1f167aca365ca9824be9f1f6169c3def68f17209",
+        "deterministicResultSha256": "3d8a66ea19874eec4577b5d6b40a149513a18e7f7b681dbbd040162b9738c15e"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -21772,8 +21772,8 @@
       "expected": {
         "status": "ok",
         "diagnostics": [],
-        "codeSha256": "fc19033100c608dd97017952e5c06bd09f03921720019904ec275dd4c6a03578",
-        "deterministicResultSha256": "ce72cc8085a8d438daf55b6365be28ef20c07a9d6420648c50899c0acada8850"
+        "codeSha256": "14b0ad89996b6acc2b30dfc72405c27ea297e471d189d54990ba7b9e0a088d90",
+        "deterministicResultSha256": "b4933ec3c7f56683d88a517498e24c6e4a0470ec24a4a13d41d0515a2cffb338"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -52278,8 +52278,8 @@
       "expected": {
         "status": "ok",
         "diagnostics": [],
-        "codeSha256": "1721e795be6ec5985c2d73edbc89a5fe85208d4ade26b5c30c3b2edc95ac5bba",
-        "deterministicResultSha256": "969780af4e18bbec7742152a1ff81b97d06ff5e41f96ecdafbcd3138448d9697"
+        "codeSha256": "e66f69d9ebcba7c2e063d938cb0e017a4f377afabee00b29db2127e063c73ee2",
+        "deterministicResultSha256": "ca81526140f0195e382984148310f92c6154b104404f673b13b1d608c22e3168"
       },
       "statusTransition": null,
       "transitionPolicy": null
