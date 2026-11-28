@@ -47,6 +47,15 @@ impl RuntimeImports {
         callee: &Expression<'_>,
     ) -> Option<(&str, String)> {
         let raw = static_alias_source_path(scoping, callee)?;
+        self.resolve_path(scoping, aliases, raw)
+    }
+
+    pub(super) fn resolve_path(
+        &self,
+        scoping: &Scoping,
+        aliases: &StaticHookAliases,
+        raw: StaticAliasPath,
+    ) -> Option<(&str, String)> {
         let path = aliases.resolve(&raw);
         let import = self.0.get(&path.binding_root()?)?;
         // ESM namespace exports cannot be overwritten by calling a method on the

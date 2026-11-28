@@ -345,3 +345,23 @@ for (const fineGrainedDom of [true, false]) {
     )
   })
 }
+
+test('the fallback identity advisory follows the ErrorBoundary import', () => {
+  for (const [imports, tag, expected] of [
+    ["import {ErrorBoundary as Catch} from 'fict'", 'Catch', false],
+    ["import * as UI from 'fict'", 'UI.ErrorBoundary', false],
+    ["import {ErrorBoundary} from 'custom'", 'ErrorBoundary', true],
+    ["import * as UI from 'another-ui'", 'UI.ErrorBoundary', true],
+  ]) {
+    const result = native.transformSync({
+      code: `${imports};export function App(){return <${tag} fallback={err=><p>{String(err)}</p>}/>} `,
+      filename: 'fallback.tsx',
+      options: { strictGuarantee: true },
+    })
+    assert.equal(
+      result.diagnostics.some(d => d.code === 'FICT-X003'),
+      expected,
+      imports,
+    )
+  }
+})

@@ -611,7 +611,7 @@ error: `strictGuarantee: false` and `warningLevels` cannot downgrade or suppress
 
 **Impact:** This advisory concerns non-event props whose receiving component may compare callback
 identity (for example a render prop cache). It does not imply that a Fict component re-renders
-or that every inline callback changes identity on a reactive update. Normal DOM event handlers
+or that every inline callback changes identity on a reactive update. Normal DOM event handlers, refs, and the official ErrorBoundary fallback
 are excluded. Use `warningLevels` to adjust this advisory for your project.
 
 **Fix:** If needed, extract to a named function:

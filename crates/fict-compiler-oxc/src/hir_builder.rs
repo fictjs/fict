@@ -2512,7 +2512,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &memo_contracts,
         );
         self.validate_memo_side_effects(program, &calls.calls, &memo_contracts);
-        self.validate_inline_jsx_functions(program);
+        self.validate_inline_jsx_functions(program, &runtime_imports, &static_hook_aliases);
         self.validate_native_jsx_spreads(program);
         self.validate_dynamic_property_access(
             program,
@@ -3236,8 +3236,13 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         }
     }
 
-    fn validate_inline_jsx_functions(&mut self, program: &Program<'_>) {
-        for span in inline_jsx_functions::collect(program) {
+    fn validate_inline_jsx_functions(
+        &mut self,
+        program: &Program<'_>,
+        imports: &runtime_callbacks::RuntimeImports,
+        aliases: &StaticHookAliases,
+    ) {
+        for span in inline_jsx_functions::collect(program, self.semantic, imports, aliases) {
             self.diagnostics.push(
                 Diagnostic::new(
                     DiagnosticCode::new("FICT-X003").expect("diagnostic literal"),
@@ -3676,7 +3681,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 EscapeDiagnosticKind::ReactiveValue => (
                     "FICT-R002",
                     "reactive value escapes scope when passed to an unknown function; dependency tracking may be imprecise".to_owned(),
-                    "pass an accessor, memoize explicitly, or use a known synchronous host",
+                    "keep live reads in a tracked consumer; for an intentional primitive snapshot, read with untrack before the external call",
                 ),
                 EscapeDiagnosticKind::CallbackCapture(symbols) => {
                     let names = symbols
@@ -3690,7 +3695,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                         format!(
                             "function captures reactive variable(s): {names}; the callback may escape its reactive owner"
                         ),
-                        "pass captured values as parameters or memoize explicitly",
+                        "for onMount or $effect listeners, return matching removeEventListener or clearInterval/clearTimeout cleanup; for array callbacks, declare the built-in receiver type; external callbacks that need only an initial primitive can capture an untracked snapshot",
                     )
                 }
             };
