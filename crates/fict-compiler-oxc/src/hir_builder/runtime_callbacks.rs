@@ -40,6 +40,20 @@ impl RuntimeImports {
         })
     }
 
+    pub(super) fn is_reactive_value(&self, path: &StaticAliasPath) -> bool {
+        let Some(import) = path.binding_root().and_then(|root| self.0.get(&root)) else {
+            return false;
+        };
+        import
+            .reactive
+            .or_else(|| {
+                import
+                    .resolve_reactive_member_path(&path.properties)
+                    .map(|member| member.kind)
+            })
+            .is_some_and(|kind| kind != ImportedReactiveKind::Resource)
+    }
+
     pub(super) fn resolve(
         &self,
         scoping: &Scoping,

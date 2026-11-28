@@ -400,47 +400,99 @@ impl FactoryCallbacks {
     }
 }
 
-pub(super) fn refine_resource_inputs(
-    semantic: &Semantic<'_>,
-    calls: &mut [CallFact],
-    reactive: &BTreeSet<SymbolId>,
-    function_facts: &[FunctionFact],
-    functions: &[HirFunction],
-) -> BTreeMap<SourceSpan, Vec<Vec<usize>>> {
-    let mut snapshots = BTreeMap::new();
-    for fact in calls
-        .iter_mut()
-        .filter(|fact| fact.reactive_kind == Some(ReactiveCallKind::ResourceRead))
-    {
-        let AstKind::CallExpression(call) = semantic.nodes().get_node(fact.node).kind() else {
-            continue;
-        };
-        let owner = fact.owner.as_usize();
-        let live = |symbol: SymbolId| {
-            reactive.contains(&symbol)
-                || (functions[owner].kind == FunctionKind::Hook
-                    && function_facts[owner]
-                        .parameters
-                        .iter()
-                        .any(|p| p.bindings.contains(&symbol)))
-        };
-        let mut fields = Vec::new();
-        let tracked = call.arguments[0].as_expression().is_some_and(|arg| {
-            resource_input_fields(semantic.scoping(), arg, &live, &mut Vec::new(), &mut fields)
-        });
-        if !tracked {
-            fact.reactive_kind = Some(ReactiveCallKind::Resource);
-        } else if !fields.is_empty() {
-            snapshots.insert(fact.span, fields);
+struct ImportedInputReads<'s> {
+    scoping: &'s Scoping,
+    imports: &'s RuntimeImports,
+    aliases: &'s StaticHookAliases,
+    starts: BTreeSet<u32>,
+}
+
+impl<'a> Visit<'a> for ImportedInputReads<'_> {
+    fn visit_expression(&mut self, expression: &Expression<'a>) {
+        if let Some(path) = static_alias_source_path(self.scoping, expression)
+            && self.imports.is_reactive_value(&self.aliases.resolve(&path))
+        {
+            self.starts.insert(expression.span().start);
+            return;
         }
+        walk_expression(self, expression);
     }
-    snapshots
+}
+
+impl Builder<'_, '_> {
+    pub(super) fn refine_resource_inputs(
+        &self,
+        program: &Program<'_>,
+        calls: &mut [CallFact],
+        analysis: &ReactiveSymbolAnalysis,
+        imports: &RuntimeImports,
+        aliases: &StaticHookAliases,
+    ) -> BTreeMap<SourceSpan, Vec<Vec<usize>>> {
+        let mut snapshots = BTreeMap::new();
+        if !calls
+            .iter()
+            .any(|fact| fact.reactive_kind == Some(ReactiveCallKind::ResourceRead))
+        {
+            return snapshots;
+        }
+        let semantic = self.semantic;
+        let mut imported = ImportedInputReads {
+            scoping: semantic.scoping(),
+            imports,
+            aliases,
+            starts: BTreeSet::new(),
+        };
+        imported.visit_program(program);
+        let reads_import =
+            |span: Span| imported.starts.range(span.start..span.end).next().is_some();
+        let mut derived = BTreeSet::new();
+        for dep in &analysis.dependencies {
+            if imported
+                .starts
+                .range(dep.source_span.start()..dep.source_span.end())
+                .next()
+                .is_some()
+            {
+                derived.extend(&dep.targets);
+            }
+        }
+        propagate_reactive_symbols(&mut derived, &analysis.dependencies, |_| true);
+        for fact in calls
+            .iter_mut()
+            .filter(|fact| fact.reactive_kind == Some(ReactiveCallKind::ResourceRead))
+        {
+            let AstKind::CallExpression(call) = semantic.nodes().get_node(fact.node).kind() else {
+                continue;
+            };
+            let owner = fact.owner.as_usize();
+            let live = |symbol: SymbolId, span: Span| {
+                analysis.reactive.contains(&symbol)
+                    || derived.contains(&symbol)
+                    || reads_import(span)
+                    || (self.functions[owner].kind == FunctionKind::Hook
+                        && self.function_facts[owner]
+                            .parameters
+                            .iter()
+                            .any(|p| p.bindings.contains(&symbol)))
+            };
+            let mut fields = Vec::new();
+            let tracked = call.arguments[0].as_expression().is_some_and(|arg| {
+                resource_input_fields(semantic.scoping(), arg, &live, &mut Vec::new(), &mut fields)
+            });
+            if !tracked {
+                fact.reactive_kind = Some(ReactiveCallKind::Resource);
+            } else if !fields.is_empty() {
+                snapshots.insert(fact.span, fields);
+            }
+        }
+        snapshots
+    }
 }
 
 fn resource_input_fields(
     scoping: &Scoping,
     expr: &Expression<'_>,
-    live: &impl Fn(SymbolId) -> bool,
+    live: &impl Fn(SymbolId, Span) -> bool,
     path: &mut Vec<usize>,
     snapshots: &mut Vec<Vec<usize>>,
 ) -> bool {
@@ -463,7 +515,7 @@ fn resource_input_fields(
     if let Expression::Identifier(id) = root
         && let Some(symbol) = identifier_symbol(scoping, id)
     {
-        if live(symbol) {
+        if live(symbol, value.span()) {
             return true;
         }
         if matches!(value, Expression::Identifier(_))

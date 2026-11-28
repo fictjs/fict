@@ -2490,12 +2490,12 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &static_hook_aliases,
             &self.symbol_to_binding,
         );
-        self.resource_input_snapshots = factory_callbacks::refine_resource_inputs(
-            self.semantic,
+        self.resource_input_snapshots = self.refine_resource_inputs(
+            program,
             &mut calls.calls,
-            &reactive_symbols.reactive,
-            &self.function_facts,
-            &self.functions,
+            &reactive_symbols,
+            &runtime_imports,
+            &static_hook_aliases,
         );
         // Return accessors were previously known only to emit-time read rewrites.
         // Seed the core dependency graph with their existing runtime representation

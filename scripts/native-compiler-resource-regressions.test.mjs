@@ -115,6 +115,63 @@ test('an event read captures the resource argument at the time of the click', ()
 
 for (const fineGrainedDom of [true, false]) {
   const backend = fineGrainedDom ? 'DOM' : 'VNode'
+  test(`resource inputs follow named and namespace store imports in ${backend}`, async () => {
+    const compile = (code, filename, metadata = []) => {
+      const result = native.transformSync({
+        code,
+        filename,
+        metadata,
+        moduleKind: 'commonjs',
+        options: { dev: false, strictGuarantee: true, fineGrainedDom },
+      })
+      assert.deepEqual(result.diagnostics, [])
+      return result
+    }
+    const state = compile(
+      `import { $store } from 'fict'
+      export const settings = $store({ id: 'A' })
+      export const config = { token: 'initial' }
+      export function advance() { config.token = 'later'; settings.id = 'B' }`,
+      '/state.ts',
+    )
+    const app = compile(
+      `import { render } from 'fict'; import { resource } from 'fict/plus'
+      import { settings, advance } from './state'; import * as state from './state'
+      const api = resource({ suspense: false, fetch: async (_, x) => [x.named, x.namespace, x.derived, x.token].join(':') })
+      function View() {
+        const derived = settings.id + '!'
+        const result = api.read({ named: settings.id, namespace: state.settings.id, derived, token: state.config.token })
+        return <button onClick={advance}>{result.data}</button>
+      }
+      let host; export function mount(el) { host=el; return render(()=><View/>,el) }
+      export function observe() { return host.textContent }`,
+      '/view.tsx',
+      [
+        {
+          request: './state',
+          resolvedId: '/state.ts',
+          status: 'resolved',
+          metadata: state.moduleMetadata,
+          fingerprint: 'state',
+        },
+      ],
+    )
+    const code = `const state = (function(exports){ ${state.code}; return exports })({});
+      (function(require){ ${app.code} })(id => id === './state' ? state : require(id))`
+    const trace = await executeDomCommonJs(code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'initial' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'next' },
+      ],
+    })
+    assert.deepEqual(
+      trace.map(step => step.value),
+      ['A:A:A!:initial', 'B:B:B!:initial'],
+    )
+  })
   test(`resource refresh preserves ordinary argument evaluation in ${backend}`, async () => {
     for (const [input, initial, calls] of [
       ['key', 'initial', 0],
