@@ -13,6 +13,7 @@
 
 import {
   $$EVENTS,
+  Aliases,
   DelegatedEvents,
   UnitlessStyles,
   Properties,
@@ -3320,7 +3321,8 @@ function assignProp(
     }
   }
 
-  const attrName = prop === 'htmlFor' ? 'for' : prop
+  const attrName =
+    (!isForeign || prop === 'htmlFor') && hasOwn.call(Aliases, prop) ? Aliases[prop]! : prop
   const namespaced = resolveNamespacedAttribute(attrName)
   writeDOMAttribute(node, attrName, value == null ? null : String(value), true, namespaced)
   if (!namespaced) syncFormAttribute(node, attrName)

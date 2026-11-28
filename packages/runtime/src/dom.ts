@@ -42,6 +42,7 @@ import {
   type BindingHandle,
 } from './binding'
 import {
+  Aliases,
   Properties,
   ChildProperties,
   getPropAlias,
@@ -1400,7 +1401,10 @@ function applyProps(
 
     // Regular attributes (potentially reactive)
     // Apply alias mapping (className -> class, htmlFor -> for)
-    const attrName = key === 'htmlFor' ? 'for' : key
+    const attrName =
+      (isHTML || key === 'htmlFor') && Object.prototype.hasOwnProperty.call(Aliases, key)
+        ? Aliases[key]!
+        : key
     createAttributeBinding(el, attrName, value as MaybeReactive<unknown>, setAttribute)
   }
 }

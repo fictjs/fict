@@ -143,3 +143,22 @@ test('C04 boolean shorthand matches explicit booleans on string-valued attribute
       [['true', 'true', true, 'true', true]],
     )
 })
+
+test('C24 HTML aliases use the reflected attribute names', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          body: 'let n=$state(0);return <div><button onClick={()=>n++}/><meta httpEquiv={n?"second":"first"}/><form acceptCharset="UTF-8"/></div>',
+          observe:
+            '[root.querySelector("meta").getAttribute("http-equiv"),root.querySelector("form").getAttribute("accept-charset")]',
+          steps: [record, click, record],
+        },
+        fine,
+      ),
+      [
+        ['first', 'UTF-8'],
+        ['second', 'UTF-8'],
+      ],
+    )
+})

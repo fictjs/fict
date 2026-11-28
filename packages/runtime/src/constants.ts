@@ -156,6 +156,8 @@ export const ChildProperties = new Set<string>([
 export const Aliases: Record<string, string> = {
   className: 'class',
   htmlFor: 'for',
+  httpEquiv: 'http-equiv',
+  acceptCharset: 'accept-charset',
 }
 
 /**

@@ -3987,6 +3987,8 @@ fn normalize_attribute_name(tag: &str, name: &str, namespace: DomNamespace) -> S
     match name {
         "className" => return "class".to_owned(),
         "htmlFor" => return "for".to_owned(),
+        "httpEquiv" if namespace == DomNamespace::Html => return "http-equiv".to_owned(),
+        "acceptCharset" if namespace == DomNamespace::Html => return "accept-charset".to_owned(),
         _ => {}
     }
     if namespace != DomNamespace::Svg {
