@@ -381,3 +381,13 @@ test('C10 CommonJS expression and anonymous default getters resolve the declared
     assert.equal(typeof value === 'function' ? (value.result ?? value()) : value, expected)
   }
 })
+
+test('C11 JSX in a CommonJS script executes through module.exports', () => {
+  const r = transform(
+    'module.exports=function App(){return <i/>}',
+    { fineGrainedDom: false },
+    { filename: 'app.jsx' },
+  )
+  const App = loadCommonJs(r, { 'fict/internal': require('../packages/runtime/dist/internal.cjs') })
+  assert.equal(App().type, 'i')
+})

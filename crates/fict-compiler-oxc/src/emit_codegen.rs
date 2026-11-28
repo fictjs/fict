@@ -746,8 +746,13 @@ pub fn emit_program_with_trace(
             program.body.insert(0, statement);
         }
     }
+    // A validated CommonJS script temporarily contains generated ESM helper imports.
+    // Recheck the complete syntax after the CommonJS adapter removes them below.
+    let mixed_helper_imports = !input_source_type.is_module()
+        && effective_module_kind == OxcModuleKind::CommonJs
+        && !import_source.is_empty();
     let semantic = SemanticBuilder::new()
-        .with_check_syntax_error(true)
+        .with_check_syntax_error(!mixed_helper_imports)
         .with_enum_eval(true)
         .build(&program);
     let semantic_has_errors = semantic.diagnostics.has_errors();
@@ -783,7 +788,7 @@ pub fn emit_program_with_trace(
         }
         if compatibility.changed {
             let rebuilt = SemanticBuilder::new()
-                .with_check_syntax_error(true)
+                .with_check_syntax_error(!mixed_helper_imports)
                 .with_enum_eval(true)
                 .build(&program);
             let rebuild_failed = rebuilt.diagnostics.has_errors();
