@@ -1522,6 +1522,8 @@ pub struct HirFile {
     pub runtime_bindings: Vec<RuntimeBindingFact>,
     /// Object field positions that a mixed resource argument must capture at the call site.
     pub resource_input_snapshots: std::collections::BTreeMap<crate::SourceSpan, Vec<Vec<usize>>>,
+    /// Lexical bindings read by proven synchronous calls and accessors inside an expression.
+    pub synchronous_reads: std::collections::BTreeMap<crate::SourceSpan, Vec<BindingId>>,
     /// Functions in deterministic ID order.
     pub functions: Vec<HirFunction>,
     /// JSX templates in deterministic ID order.

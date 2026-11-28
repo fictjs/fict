@@ -331,6 +331,25 @@ pub fn analyze_dependencies(
             if let Some(result) = instruction.result {
                 let result_index = result.as_usize();
                 if result_index < function.values.len() {
+                    if let Some(reads) = function.values[result_index]
+                        .origin
+                        .primary_span
+                        .and_then(|span| file.synchronous_reads.get(&span))
+                    {
+                        for binding in reads {
+                            if let Some(name) = local_by_binding
+                                .get(binding)
+                                .and_then(|local| current_versions[local.as_usize()])
+                            {
+                                let path = DependencyPath {
+                                    base: DependencyBase::Ssa(name),
+                                    segments: Vec::new(),
+                                };
+                                direct_dependencies[result_index].insert(path.clone());
+                                direct_read_origins[result_index].insert((location, path));
+                            }
+                        }
+                    }
                     match &instruction.kind {
                         HirInstructionKind::Read { place } => {
                             if let Some(path) = dependency_path(

@@ -120,6 +120,7 @@ mod jsx_spread_children;
 mod lifecycle_cleanup;
 mod list_receivers;
 use list_receivers::raw_jsx_list_expression;
+mod implicit_reads;
 mod local_derivations;
 mod local_projection;
 mod macro_policy;
@@ -1836,6 +1837,7 @@ struct Builder<'source, 'semantic> {
     reactive_bindings: BTreeMap<BindingId, RuntimeReactiveClassification>,
     runtime_bindings: Vec<fict_hir::RuntimeBindingFact>,
     resource_input_snapshots: BTreeMap<SourceSpan, Vec<Vec<usize>>>,
+    synchronous_reads: BTreeMap<SourceSpan, Vec<BindingId>>,
     stateful_hook_calls: BTreeSet<(u32, u32)>,
     reactive_namespace_sources: BTreeMap<BindingId, String>,
     unavailable_metadata_sources: BTreeSet<String>,
@@ -2104,6 +2106,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             reactive_bindings,
             runtime_bindings: Vec::new(),
             resource_input_snapshots: BTreeMap::new(),
+            synchronous_reads: BTreeMap::new(),
             stateful_hook_calls: BTreeSet::new(),
             reactive_namespace_sources,
             unavailable_metadata_sources,
@@ -2478,6 +2481,14 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &calls.calls,
             &mutable_alias_symbols,
             &static_hook_aliases,
+        );
+        self.synchronous_reads = implicit_reads::collect(
+            self.semantic,
+            &reactive_symbols.state,
+            &self.function_facts,
+            &self.functions,
+            &static_hook_aliases,
+            &self.symbol_to_binding,
         );
         self.resource_input_snapshots = factory_callbacks::refine_resource_inputs(
             self.semantic,
@@ -6503,6 +6514,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             authored_free_names,
             runtime_bindings: self.runtime_bindings,
             resource_input_snapshots: self.resource_input_snapshots,
+            synchronous_reads: self.synchronous_reads,
             functions: self.functions,
             templates: self.templates,
             syntax_fragments: self.syntax_fragments,

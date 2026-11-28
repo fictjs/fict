@@ -636,3 +636,31 @@ test('C21 immutable namespace aliases, destructured members, static keys and exp
   )
   assert.equal(loadCommonJs(c, { b: out }).n, 4)
 })
+
+test('C16 reads executed inside synchronous callbacks, local functions and accessors invalidate derived values', async () => {
+  for (const [setup, init, before, after] of [
+    ['', '[1,2].filter(x=>x>n).length', '2', '1'],
+    ['', '[1,2].map(x=>x+n).join(",")', '1,2', '2,3'],
+    ['', '[1,2].reduce((sum,x)=>sum+x+n,0)', '3', '5'],
+    ['const read=()=>n;', 'read()', '0', '1'],
+    ['const obj={current(){return n},get value(){return n}};', 'obj.current()+obj.value', '0', '2'],
+    ['function get(){return ()=>n}', 'get()()', '0', '1'],
+  ]) {
+    for (const fine of [true, false])
+      assert.deepEqual(
+        await renderCase(
+          {
+            body:
+              'let n=$state(0);' +
+              setup +
+              'const total=' +
+              init +
+              ';return <button onClick={()=>n++}>{total}</button>',
+            steps: [record, click, record],
+          },
+          fine,
+        ),
+        [before, after],
+      )
+  }
+})
