@@ -517,6 +517,7 @@ pub enum EmitOperation {
         key: Option<Origin>,
         key_source: Option<Origin>,
         key_alias_initializer: Option<Origin>,
+        row_memo: Option<RuntimeHelper>,
         render: FunctionId,
         render_key: String,
         item_references: Vec<Origin>,
@@ -701,6 +702,7 @@ impl EmitOperation {
     #[must_use]
     pub const fn tertiary_helper(&self) -> Option<RuntimeHelper> {
         match self {
+            Self::KeyedChild { row_memo, .. } => *row_memo,
             Self::Conditional { cleanup_helper, .. } => Some(*cleanup_helper),
             Self::ConditionalReturn { cleanup_helper, .. } => Some(*cleanup_helper),
             Self::Insert {

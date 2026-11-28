@@ -176,3 +176,23 @@ test('C03 nested row collections retain their own map method', async () => {
       ['7'],
     )
 })
+
+test('C33 keyed callback locals observe immutable row replacements', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations: 'let firstRow;',
+          observe:
+            '[root.textContent, (firstRow??=root.querySelector("i")) === [...root.querySelectorAll("i")].find(el=>el.textContent.startsWith("A")||el.textContent.startsWith("D"))]',
+          body: `let rows=$state([{id:1,x:'A'},{id:2,x:'B'}]);return <div><button onClick={()=>rows=[{id:2,x:'C'},{id:1,x:'D'}]}/>{rows.map((r,i)=>{const v=r.x;return <i key={r.id}>{v}:{i}</i>})}</div>`,
+          steps: [record, click, record],
+        },
+        fine,
+      ),
+      [
+        ['A:0B:1', true],
+        ['C:0D:1', true],
+      ],
+    )
+})

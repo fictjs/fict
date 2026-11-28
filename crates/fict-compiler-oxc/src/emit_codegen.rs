@@ -2105,6 +2105,7 @@ enum FineJsxStep {
         key_origin: Option<SourceSpan>,
         key_source_origin: Option<SourceSpan>,
         key_alias_initializer: Option<SourceSpan>,
+        row_memo: Option<String>,
         render_key: String,
         item_references: Vec<SourceSpan>,
         index_references: Vec<SourceSpan>,
@@ -3156,6 +3157,7 @@ fn template_rewrites(emit: &EmitProgram) -> TemplateRewrites {
                     key,
                     key_source,
                     key_alias_initializer,
+                    row_memo,
                     render_key,
                     item_references,
                     index_references,
@@ -3352,7 +3354,19 @@ fn template_rewrites(emit: &EmitProgram) -> TemplateRewrites {
                         ));
                         continue;
                     };
+                    let Some(row_memo) = resolve_optional_helper(&helper_names, *row_memo) else {
+                        diagnostics.push(with_operation_span(
+                            emit_error(
+                                "FICT-OXC-EMIT-IMPORT",
+                                "row memo helper is missing",
+                                GuaranteeClass::Internal,
+                            ),
+                            *origin,
+                        ));
+                        continue;
+                    };
                     plan.steps.push(FineJsxStep::KeyedList {
+                        row_memo,
                         target,
                         parent,
                         start,
@@ -5916,6 +5930,7 @@ impl<'a> AstRewriter<'a, '_> {
                     key_origin,
                     key_source_origin,
                     key_alias_initializer,
+                    row_memo,
                     render_key,
                     item_references,
                     index_references,
@@ -5947,6 +5962,7 @@ impl<'a> AstRewriter<'a, '_> {
                         key_origin,
                         key_source_origin,
                         key_alias_initializer,
+                        row_memo.as_deref(),
                         &render_key,
                         &item_references,
                         &index_references,
@@ -6049,6 +6065,7 @@ impl<'a> AstRewriter<'a, '_> {
         key_origin: Option<SourceSpan>,
         key_source_origin: Option<SourceSpan>,
         key_alias_initializer: Option<SourceSpan>,
+        row_memo: Option<&str>,
         render_key: &str,
         item_references: &[SourceSpan],
         index_references: &[SourceSpan],
@@ -6283,6 +6300,27 @@ impl<'a> AstRewriter<'a, '_> {
             replace_arrow_body_with_expression(self.allocator, &mut key_callback, index_expression);
         }
         let key_callback = Expression::ArrowFunctionExpression(key_callback);
+        if let Some(memo) = row_memo {
+            let Some(Statement::VariableDeclaration(declaration)) =
+                render_callback.body.statements.first_mut()
+            else {
+                return;
+            };
+            let Some(initializer) = declaration
+                .declarations
+                .first_mut()
+                .and_then(|d| d.init.as_mut())
+            else {
+                return;
+            };
+            let init_span = initializer.span();
+            let getter = zero_parameter_expression_arrow(
+                self.allocator,
+                initializer.take_in(&self.allocator),
+                init_span,
+            );
+            *initializer = setter_call(self.allocator, memo, getter, init_span);
+        }
         if explicit_key.is_some() {
             if render_callback.params.items.len() == 1 {
                 let mut local = format!("{render_key}_index");

@@ -350,6 +350,7 @@ pub(super) fn raw_jsx_list_expression(
         return None;
     };
     let key = direct_jsx_key_span(element).ok()?;
+    let mut row_local = None;
     let (key_source, key_alias_initializer) = match returned.key_alias {
         Some((alias, initializer)) => {
             key?;
@@ -373,12 +374,20 @@ pub(super) fn raw_jsx_list_expression(
                 if expression_references_symbol(scoping, key_expression, alias) {
                     return None;
                 }
+                if expression_references_symbol(scoping, initializer, item)
+                    || index.is_some_and(|index| {
+                        expression_references_symbol(scoping, initializer, index)
+                    })
+                {
+                    row_local = Some(alias);
+                }
                 (key, None)
             }
         }
         None => (key, None),
     };
     let mut references = ListParameterReferenceCollector {
+        row_local,
         scoping,
         item,
         index,
@@ -424,6 +433,7 @@ pub(super) fn raw_jsx_list_expression(
         key,
         key_source,
         key_alias_initializer,
+        reactive_row_local: row_local.is_some(),
         item_references: references.item_references,
         index_references: references.index_references,
         needs_index: index.is_some(),

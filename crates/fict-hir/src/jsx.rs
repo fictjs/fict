@@ -107,7 +107,9 @@ pub struct JsxListExpression {
     pub key_source: Option<Origin>,
     /// Callback-local const initializer replaced by the runtime key, when key aliases are used.
     pub key_alias_initializer: Option<Origin>,
-    /// Exact semantic references to the callback item parameter.
+    /// The leading callback-local const depends on the current row or index.
+    pub reactive_row_local: bool,
+    /// Exact semantic reads of the row or a derived callback local.
     pub item_references: Vec<Origin>,
     /// Exact semantic references to the callback index parameter.
     pub index_references: Vec<Origin>,

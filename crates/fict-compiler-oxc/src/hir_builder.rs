@@ -6234,6 +6234,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             key: list.key.map(Origin::source),
             key_source: list.key_source.map(Origin::source),
             key_alias_initializer: list.key_alias_initializer.map(Origin::source),
+            reactive_row_local: list.reactive_row_local,
             item_references: list
                 .item_references
                 .iter()
@@ -6639,6 +6640,7 @@ struct RawJsxListExpression {
     key: Option<SourceSpan>,
     key_source: Option<SourceSpan>,
     key_alias_initializer: Option<SourceSpan>,
+    reactive_row_local: bool,
     item_references: Vec<SourceSpan>,
     index_references: Vec<SourceSpan>,
     needs_index: bool,
@@ -7760,6 +7762,7 @@ fn expression_references_symbol(
 }
 
 struct ListParameterReferenceCollector<'scoping> {
+    row_local: Option<SymbolId>,
     scoping: &'scoping Scoping,
     item: SymbolId,
     index: Option<SymbolId>,
@@ -7785,7 +7788,7 @@ impl<'a> Visit<'a> for ListParameterReferenceCollector<'_> {
         let Some(symbol) = reference.symbol_id() else {
             return;
         };
-        let target = if symbol == self.item {
+        let target = if symbol == self.item || Some(symbol) == self.row_local {
             Some(&mut self.item_references)
         } else if self.index == Some(symbol) {
             Some(&mut self.index_references)
