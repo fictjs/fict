@@ -25,6 +25,17 @@ Import it from the async entry point:
 import { resource } from 'fict/plus'
 ```
 
+## Reactive inputs
+
+A compiled `records.read({ resource: props.name, id: props.id })` follows both props.
+An immutable resource exported from a module can also be imported through a barrel.
+When the inputs change, the existing view switches to the matching cache entry.
+Loading, data and error then describe that entry. The fetcher receives the argument
+snapshot used to select its key.
+
+Pass `reactive(() => computeArgs())` to evaluate a function under tracking. Passing
+an ordinary function as data preserves its identity for the fetcher.
+
 ## Basic use
 
 ```tsx
