@@ -27,6 +27,7 @@ fn empty_file() -> HirFile {
         globals: Vec::new(),
         authored_free_names: Vec::new(),
         runtime_bindings: Vec::new(),
+        resource_input_snapshots: Default::default(),
         functions: vec![HirFunction {
             id: FunctionId::new(0),
             parent: FunctionId::new(0),

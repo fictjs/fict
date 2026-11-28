@@ -928,7 +928,7 @@ fn verify_operations(
             ));
         }
         match operation {
-            EmitOperation::ReadResource { origin } => {
+            EmitOperation::ReadResource { origin, .. } => {
                 if origin.primary_span.is_none() {
                     diagnostics.push(emit_error(
                         "FICT-EMIT-RESOURCE-READ",

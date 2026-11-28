@@ -1830,6 +1830,7 @@ struct Builder<'source, 'semantic> {
     macro_bindings: BTreeMap<BindingId, FictMacroKind>,
     reactive_bindings: BTreeMap<BindingId, RuntimeReactiveClassification>,
     runtime_bindings: Vec<fict_hir::RuntimeBindingFact>,
+    resource_input_snapshots: BTreeMap<SourceSpan, Vec<Vec<usize>>>,
     stateful_hook_calls: BTreeSet<(u32, u32)>,
     reactive_namespace_sources: BTreeMap<BindingId, String>,
     unavailable_metadata_sources: BTreeSet<String>,
@@ -2094,6 +2095,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             macro_bindings,
             reactive_bindings,
             runtime_bindings: Vec::new(),
+            resource_input_snapshots: BTreeMap::new(),
             stateful_hook_calls: BTreeSet::new(),
             reactive_namespace_sources,
             unavailable_metadata_sources,
@@ -2468,6 +2470,13 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &calls.calls,
             &mutable_alias_symbols,
             &static_hook_aliases,
+        );
+        self.resource_input_snapshots = factory_callbacks::refine_resource_inputs(
+            self.semantic,
+            &mut calls.calls,
+            &reactive_symbols.reactive,
+            &self.function_facts,
+            &self.functions,
         );
         // Return accessors were previously known only to emit-time read rewrites.
         // Seed the core dependency graph with their existing runtime representation
@@ -6471,6 +6480,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             globals: self.globals,
             authored_free_names,
             runtime_bindings: self.runtime_bindings,
+            resource_input_snapshots: self.resource_input_snapshots,
             functions: self.functions,
             templates: self.templates,
             syntax_fragments: self.syntax_fragments,
@@ -7924,6 +7934,7 @@ struct ArgumentFact {
 
 #[derive(Debug, Clone)]
 struct CallFact {
+    node: oxc::syntax::node::NodeId,
     owner: FunctionId,
     span: SourceSpan,
     callee_span: SourceSpan,
@@ -9465,6 +9476,7 @@ impl<'a> Visit<'a> for CallCollector<'_, '_> {
             .and_then(|arguments| arguments.params.first())
             .and_then(|annotation| classify_state_receiver_type(self.scoping, annotation));
         self.calls.push(CallFact {
+            node: call.node_id.get(),
             owner: *self.stack.last().expect("module call owner"),
             span: call_span,
             callee_span: source_span(call.callee.get_inner_expression().span()),

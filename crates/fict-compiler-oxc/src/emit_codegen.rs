@@ -225,9 +225,12 @@ pub fn emit_program_with_trace(
         .iter()
         .flat_map(|function| &function.operations)
         .filter_map(|operation| match operation {
-            EmitOperation::ReadResource { origin } => {
-                origin.primary_span.map(|span| (span.start(), span.end()))
-            }
+            EmitOperation::ReadResource {
+                origin,
+                snapshot_fields,
+            } => origin
+                .primary_span
+                .map(|span| ((span.start(), span.end()), snapshot_fields.as_slice())),
             _ => None,
         })
         .collect();
@@ -3767,7 +3770,7 @@ fn render_preview_module_statements(
     Ok(source)
 }
 struct AstRewriter<'a, 'emit> {
-    resource_reads: BTreeSet<(u32, u32)>,
+    resource_reads: BTreeMap<(u32, u32), &'emit [Vec<usize>]>,
     resource_read_helper: Option<&'emit str>,
     jsx_getter_reads: &'emit BTreeSet<(u32, u32)>,
     vnode_prop_helper: Option<&'emit str>,
@@ -4530,15 +4533,27 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
             self.matched_reads.insert(callee_location);
         }
         walk_mut::walk_call_expression(self, call);
-        if self.resource_reads.contains(&location)
+        if let Some(fields) = self.resource_reads.get(&location)
             && let Some(helper) = self.resource_read_helper
             && let Expression::StaticMemberExpression(member) =
                 call.callee.get_inner_expression_mut()
             && let Some(argument) = call.arguments.pop()
         {
-            let receiver = member.object.take_in(&self.allocator);
             let value = argument.into_expression();
-            let getter = zero_parameter_expression_arrow(self.allocator, value, call.span);
+            let getter = match resource_read::getter(
+                self.allocator,
+                value,
+                fields,
+                &mut self.generated_names,
+                call.span,
+            ) {
+                Ok(getter) => getter,
+                Err(value) => {
+                    call.arguments.push(Argument::from(value));
+                    return;
+                }
+            };
+            let receiver = member.object.take_in(&self.allocator);
             call.callee = resource_read::dispatch(self.allocator, helper, call.span);
             call.arguments.push(Argument::from(receiver));
             call.arguments.push(Argument::from(getter));

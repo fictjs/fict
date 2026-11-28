@@ -33,6 +33,12 @@ When the inputs change, the existing view switches to the matching cache entry.
 Loading, data and error then describe that entry. The fetcher receives the argument
 snapshot used to select its key.
 
+A mutable ordinary variable or a getter on an ordinary object is evaluated
+at the `read` call. A refresh reuses that value. In a plain object argument
+such as `{ id: props.id, token: config.token }`, the ID stays live and the
+ordinary token getter runs once. Calls, spreads and computed keys use
+JavaScript's normal argument evaluation.
+
 Pass `reactive(() => computeArgs())` to evaluate a function under tracking. Passing
 an ordinary function as data preserves its identity for the fetcher.
 

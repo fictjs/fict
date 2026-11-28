@@ -112,3 +112,85 @@ test('an event read captures the resource argument at the time of the click', ()
   assert.doesNotMatch(result.code, /__fictReadLive/)
   assert.match(result.code, /await records\.read\(/)
 })
+
+for (const fineGrainedDom of [true, false]) {
+  const backend = fineGrainedDom ? 'DOM' : 'VNode'
+  test(`resource refresh preserves ordinary argument evaluation in ${backend}`, async () => {
+    for (const [input, initial, calls] of [
+      ['key', 'initial', 0],
+      ['config.id', 'getter-1', 1],
+    ]) {
+      const result = native.transformSync({
+        filename: 'snapshot.tsx',
+        moduleKind: 'commonjs',
+        options: { strictGuarantee: true, fineGrainedDom },
+        code: `import { render } from 'fict'; import { resource } from 'fict/plus'
+          let calls=0; const config={get id(){return 'getter-' + ++calls}}
+          const requests=[]; const api=resource({fetch:async(_,key)=>{requests.push(key);return key},suspense:false})
+          function View(){let key='initial';const result=api.read(${input});key='after';
+            return <button onClick={()=>result.refresh()}>{result.data}</button>}
+          let host;export function mount(el){host=el;return render(()=><View/>,el)}
+          export function observe(){return [host.textContent,calls,[...requests]]}`,
+      })
+      assert.deepEqual(result.diagnostics, [])
+      const trace = await executeDomCommonJs(result.code, {
+        mountExport: 'mount',
+        observeExport: 'observe',
+        steps: [
+          { kind: 'record', label: 'initial' },
+          { kind: 'click', selector: 'button' },
+          { kind: 'record', label: 'refresh' },
+        ],
+      })
+      assert.deepEqual(
+        trace.map(step => step.value),
+        [
+          [initial, calls, [initial]],
+          [initial, calls, [initial, initial]],
+        ],
+      )
+    }
+  })
+  test(`mixed resource fields capture once and follow derived props in ${backend}`, async () => {
+    const result = native.transformSync({
+      filename: 'mixed.tsx',
+      moduleKind: 'commonjs',
+      options: { strictGuarantee: true, fineGrainedDom },
+      code: `import { render, $state } from 'fict'; import { resource } from 'fict/plus'
+        const events=[];const cfg={get token(){events.push('token');return undefined}}
+        const api=resource({suspense:false,fetch:async(_,arg)=>{const key=arg.id+':'+arg.extra.key+':'+arg.extra.token;events.push(key);return key}})
+        function Child(props){let key='initial';const id=props.id+'!';
+          const result=api.read({id,extra:{key,token:cfg.token}});key='after';events.push('after-read');
+          return <button id="refresh" onClick={()=>result.refresh()}>{result.data}</button>}
+        function App(){let id=$state('a');return <main><button id="next" onClick={()=>id='b'}/><Child id={id}/></main>}
+        let host;export function mount(el){host=el;return render(()=><App/>,el)}
+        export function observe(){return [host.textContent,[...events]]}`,
+    })
+    assert.deepEqual(result.diagnostics, [])
+    assert.match(result.code, /__fictReadLive/)
+    const trace = await executeDomCommonJs(result.code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'mount' },
+        { kind: 'click', selector: '#next' },
+        { kind: 'record', label: 'changed' },
+        { kind: 'click', selector: '#refresh' },
+        { kind: 'record', label: 'refresh' },
+      ],
+    })
+    const a = 'a!:initial:undefined',
+      b = 'b!:initial:undefined'
+    assert.deepEqual(
+      trace.map(step => step.value[0]),
+      [a, b, b],
+    )
+    const events = trace.at(-1).value[1]
+    assert.equal(events[0], 'token')
+    assert.equal(events.filter(event => event === 'token').length, 1)
+    assert.deepEqual(
+      events.filter(event => event.includes(':')),
+      [a, b, b],
+    )
+  })
+}

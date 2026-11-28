@@ -31,7 +31,7 @@ pub(super) fn unsupported_operations(emit: &EmitProgram) -> Vec<Diagnostic> {
 
 pub(super) fn operation_origin(operation: &EmitOperation) -> fict_hir::Origin {
     match operation {
-        EmitOperation::ReadResource { origin }
+        EmitOperation::ReadResource { origin, .. }
         | EmitOperation::PreserveHir { origin, .. }
         | EmitOperation::CreateReactive { origin, .. }
         | EmitOperation::CreateDerived { origin, .. }

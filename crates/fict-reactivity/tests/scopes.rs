@@ -261,6 +261,7 @@ fn propagates_state_into_pure_derived_bindings_and_active_blocks() {
         globals: Vec::new(),
         authored_free_names: Vec::new(),
         runtime_bindings: Vec::new(),
+        resource_input_snapshots: Default::default(),
         functions: vec![function],
         templates: Vec::new(),
         syntax_fragments: Vec::new(),

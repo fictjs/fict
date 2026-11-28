@@ -63,6 +63,7 @@ fn base_file(functions: Vec<HirFunction>, bindings: Vec<Binding>) -> HirFile {
         globals: Vec::new(),
         authored_free_names: Vec::new(),
         runtime_bindings: Vec::new(),
+        resource_input_snapshots: Default::default(),
         functions,
         templates: Vec::new(),
         syntax_fragments: Vec::new(),

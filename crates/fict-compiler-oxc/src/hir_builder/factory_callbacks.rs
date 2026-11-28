@@ -400,6 +400,89 @@ impl FactoryCallbacks {
     }
 }
 
+pub(super) fn refine_resource_inputs(
+    semantic: &Semantic<'_>,
+    calls: &mut [CallFact],
+    reactive: &BTreeSet<SymbolId>,
+    function_facts: &[FunctionFact],
+    functions: &[HirFunction],
+) -> BTreeMap<SourceSpan, Vec<Vec<usize>>> {
+    let mut snapshots = BTreeMap::new();
+    for fact in calls
+        .iter_mut()
+        .filter(|fact| fact.reactive_kind == Some(ReactiveCallKind::ResourceRead))
+    {
+        let AstKind::CallExpression(call) = semantic.nodes().get_node(fact.node).kind() else {
+            continue;
+        };
+        let owner = fact.owner.as_usize();
+        let live = |symbol: SymbolId| {
+            reactive.contains(&symbol)
+                || (functions[owner].kind == FunctionKind::Hook
+                    && function_facts[owner]
+                        .parameters
+                        .iter()
+                        .any(|p| p.bindings.contains(&symbol)))
+        };
+        let mut fields = Vec::new();
+        let tracked = call.arguments[0].as_expression().is_some_and(|arg| {
+            resource_input_fields(semantic.scoping(), arg, &live, &mut Vec::new(), &mut fields)
+        });
+        if !tracked {
+            fact.reactive_kind = Some(ReactiveCallKind::Resource);
+        } else if !fields.is_empty() {
+            snapshots.insert(fact.span, fields);
+        }
+    }
+    snapshots
+}
+
+fn resource_input_fields(
+    scoping: &Scoping,
+    expr: &Expression<'_>,
+    live: &impl Fn(SymbolId) -> bool,
+    path: &mut Vec<usize>,
+    snapshots: &mut Vec<Vec<usize>>,
+) -> bool {
+    let value = expr.get_inner_expression();
+    if let Expression::ObjectExpression(object) = value {
+        let mut tracked = false;
+        for (index, entry) in object.properties.iter().enumerate() {
+            if let OxcObjectPropertyKind::ObjectProperty(field) = entry {
+                path.push(index);
+                tracked |= resource_input_fields(scoping, &field.value, live, path, snapshots);
+                path.pop();
+            }
+        }
+        return tracked;
+    }
+    let mut root = value;
+    while let Expression::StaticMemberExpression(member) = root {
+        root = member.object.get_inner_expression();
+    }
+    if let Expression::Identifier(id) = root
+        && let Some(symbol) = identifier_symbol(scoping, id)
+    {
+        if live(symbol) {
+            return true;
+        }
+        if matches!(value, Expression::Identifier(_))
+            && !scoping.symbol_is_mutated(symbol)
+            && !scoping.symbol_flags(symbol).contains(SymbolFlags::Import)
+        {
+            return false;
+        }
+    }
+    // Only literals and plain data shapes passed the earlier syntax check.
+    if matches!(
+        value,
+        Expression::Identifier(_) | Expression::StaticMemberExpression(_)
+    ) {
+        snapshots.push(path.clone());
+    }
+    false
+}
+
 impl ReactiveEscapeCollector<'_, '_, '_> {
     pub(super) fn resource_getter_is_owned(&self, arguments: &[EscapeArgument<'_, '_>]) -> bool {
         let [argument] = arguments else {

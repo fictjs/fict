@@ -285,7 +285,10 @@ pub enum ReactiveExecutionCapability {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EmitOperation {
     /// Dispatch a live argument through the certified resource read method.
-    ReadResource { origin: Origin },
+    ReadResource {
+        origin: Origin,
+        snapshot_fields: Vec<Vec<usize>>,
+    },
     PreserveHir {
         block: BlockId,
         instruction: u32,

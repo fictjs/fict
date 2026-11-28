@@ -1578,6 +1578,12 @@ fn lower_function(
                 && matches!(&instruction.kind, HirInstructionKind::Call(call) if call.reactive_kind == Some(ReactiveCallKind::ResourceRead))
             {
                 operations.push(EmitOperation::ReadResource {
+                    snapshot_fields: instruction
+                        .origin
+                        .primary_span
+                        .and_then(|span| hir.resource_input_snapshots.get(&span))
+                        .cloned()
+                        .unwrap_or_default(),
                     origin: instruction.origin,
                 });
             }

@@ -1520,6 +1520,8 @@ pub struct HirFile {
     pub authored_free_names: Vec<String>,
     /// Sorted, unique runtime representation facts for immutable factory results.
     pub runtime_bindings: Vec<RuntimeBindingFact>,
+    /// Object field positions that a mixed resource argument must capture at the call site.
+    pub resource_input_snapshots: std::collections::BTreeMap<crate::SourceSpan, Vec<Vec<usize>>>,
     /// Functions in deterministic ID order.
     pub functions: Vec<HirFunction>,
     /// JSX templates in deterministic ID order.
