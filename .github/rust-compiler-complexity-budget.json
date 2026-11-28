@@ -12,9 +12,9 @@
     "fileOverrideRatchetReductionLines": 100
   },
   "total": {
-    "reviewedLines": 196626,
-    "maxLines": 197750,
-    "rationale": "The external admin requires bounded browser-lifecycle, resource, record and array contracts. The reviewed frontend and its tests retain the per-file ceilings. Reserve covers 1124 lines of maintenance."
+    "reviewedLines": 197836,
+    "maxLines": 198960,
+    "rationale": "Reviewed source and tests to follow immutable aliases of reactive module namespaces. Existing per-file ceilings and maintenance reserve are retained."
   },
   "defaultFileMaxLines": 2000,
   "crates": {
@@ -28,9 +28,9 @@
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 127382,
-      "maxLines": 127825,
-      "rationale": "Reviewed source and tests to preserve the receiver of imported template tags. Existing per-file ceilings and maintenance reserve are retained."
+      "reviewedLines": 127924,
+      "maxLines": 128367,
+      "rationale": "Reviewed source and tests to follow immutable aliases of reactive module namespaces. Existing per-file ceilings and maintenance reserve are retained."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,

@@ -160,7 +160,7 @@ impl Verifier<'_> {
                     ),
                     Some(binding.origin),
                 ),
-                (BindingKind::Import, Some(import)) => {
+                (BindingKind::Import | BindingKind::Const, Some(import)) => {
                     if import.kind == ImportKind::TypeOnly {
                         self.error(
                             "FICT-HIR-BINDING",

@@ -616,3 +616,23 @@ test('C20 metadata star resolution distinguishes a diamond from two independent 
   const again = barrel('export * from "a";export * from "a"', [upstream('a', provider)])
   assert.equal(again.exports.n, 'signal')
 })
+
+test('C21 immutable namespace aliases, destructured members, static keys and exported aliases preserve values', () => {
+  const a = transform('import {createSignal} from "fict/advanced";export const n=createSignal(2)')
+  const dep = loadCommonJs(a, { 'fict/advanced': require('../packages/runtime/dist/advanced.cjs') })
+  const b = transform(
+    'import * as ns from "a";const bag=ns,k="n";const {n:v}=bag;export {bag};export function run(){return [bag.n+1,v+1,ns[k]+1]}',
+    {},
+    { metadata: [upstream('a', a.moduleMetadata)] },
+  )
+  const out = loadCommonJs(b, { a: dep })
+  assert.deepEqual(out.run(), [3, 3, 3])
+  dep.n(3)
+  assert.deepEqual(out.run(), [4, 4, 4])
+  const c = transform(
+    'import {bag} from "b";export const n=bag.n+1',
+    {},
+    { metadata: [upstream('b', b.moduleMetadata)] },
+  )
+  assert.equal(loadCommonJs(c, { b: out }).n, 4)
+})

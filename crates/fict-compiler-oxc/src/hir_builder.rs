@@ -124,6 +124,7 @@ mod local_derivations;
 mod local_projection;
 mod macro_policy;
 mod memo_side_effects;
+mod namespace_aliases;
 mod native_jsx_spreads;
 mod reactive_jsx_writes;
 mod resource_declarations;
@@ -1817,6 +1818,7 @@ struct Builder<'source, 'semantic> {
     semantic: &'semantic Semantic<'semantic>,
     old_to_new: BTreeMap<u32, BindingId>,
     symbol_to_binding: BTreeMap<SymbolId, BindingId>,
+    namespace_constant_keys: BTreeMap<SourceSpan, String>,
     global_by_name: BTreeMap<String, GlobalId>,
     globals: Vec<HirGlobal>,
     functions: Vec<HirFunction>,
@@ -2013,6 +2015,8 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             export.target = target;
             true
         });
+        let namespace_constant_keys =
+            namespace_aliases::propagate(&mut frontend, semantic, &options.resolved_metadata);
         apply_resolved_import_metadata(&mut frontend, &options.resolved_metadata);
         let macro_bindings: BTreeMap<BindingId, FictMacroKind> = frontend
             .macro_imports
@@ -2082,6 +2086,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             semantic,
             old_to_new,
             symbol_to_binding,
+            namespace_constant_keys,
             global_by_name: BTreeMap::new(),
             globals: Vec::new(),
             functions: Vec::new(),
@@ -2858,7 +2863,13 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             match projection {
                 PlannedProjection::Static { name, .. } => path.push(name.clone()),
                 PlannedProjection::Index { index, .. } => path.push(index.to_string()),
-                PlannedProjection::Computed { .. } => break,
+                PlannedProjection::Computed { key, .. } => {
+                    if let Some(name) = self.namespace_constant_keys.get(key) {
+                        path.push(name.clone());
+                    } else {
+                        break;
+                    }
+                }
             }
         }
         let resolved = import.resolve_reactive_member_path(&path)?;
@@ -5488,6 +5499,8 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 fict_hir::PlaceBase::Value(value)
             }
         };
+        let namespace = matches!(planned.base, PlannedPlaceBase::Binding(symbol) if self.frontend.bindings.get(symbol.index())
+            .and_then(|binding| binding.import.as_ref()).is_some_and(|import| !import.reactive_members.is_empty() || !import.hook_members.is_empty()));
         let mut projections = Vec::with_capacity(planned.projections.len());
         for projection in &planned.projections {
             projections.push(match projection {
@@ -5503,6 +5516,13 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                     has_effects,
                     deferred,
                 } => {
+                    if namespace && let Some(property) = self.namespace_constant_keys.get(key) {
+                        projections.push(fict_hir::Projection::StaticProperty {
+                            name: property.clone(),
+                            optional: *optional,
+                        });
+                        continue;
+                    }
                     let key_value =
                         self.control_expression_value(owner, block, *key, true, *has_effects);
                     if *deferred {
