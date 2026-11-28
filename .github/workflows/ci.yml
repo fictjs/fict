@@ -314,6 +314,11 @@ jobs:
         run: pnpm test:strict-applications
       - name: Qualify the external admin with installed tarballs
         run: pnpm test:external-admin
+      - name: Check the DevTools panel on Vite 7 and 8
+        run: |
+          pnpm --filter @fictjs/devtools test:vite
+          npm install --prefix "${RUNNER_TEMP}/fict-devtools-vite8" --no-save --no-package-lock --no-audit --no-fund vite@8.1.0
+          node scripts/devtools-vite-smoke.mjs "${RUNNER_TEMP}/fict-devtools-vite8/package.json"
       - name: Upload strict application evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

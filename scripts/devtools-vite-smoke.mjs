@@ -50,12 +50,16 @@ try {
     () => typeof window.__FICT_DEVTOOLS_HOOK__?.devtools?.protocolVersion === 'number',
   )
   await page.goto(new URL('__fict-devtools__/', origin).href)
-  for (const asset of ['index.js', 'styles.css']) {
+  for (const [asset, type] of [
+    ['index.js', /^(application|text)\/javascript\b/],
+    ['styles.css', /^text\/css\b/],
+  ]) {
     const result = await page.request.get(new URL('__fict-devtools__/' + asset, origin).href)
     assert.equal(result.status(), 200, asset)
+    assert.match(result.headers()['content-type'] ?? '', type, asset)
     assert.ok((await result.body()).length > 100, asset)
   }
-  assert.equal(await page.title(), 'Fict DevTools')
+  await page.getByRole('heading', { name: /Fict DevTools/ }).waitFor({ state: 'visible' })
   assert.deepEqual(errors, [])
   console.log('Vite ' + vite.version + ' served the DevTools panel, assets, and browser hook.')
 } finally {
