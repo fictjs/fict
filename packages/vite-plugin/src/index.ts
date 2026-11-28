@@ -360,6 +360,7 @@ interface TypeScriptProject {
   configHash: string
   readonly projectVersion: number
   updateFile: (fileName: string, code: string) => void
+  hasMissingLookupDirectory: (fileName: string) => boolean
   arrayReceivers: (filename: string, code: string) => [number, number][]
   getProgram: () => TypeScriptProgram | null
   resolveModuleName: (specifier: string, containingFile: string) => string | null
@@ -1121,8 +1122,9 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     (!!state.tsProject &&
       isTypeScriptDeclarationFile(file) &&
       !!config &&
-      isPathInsideDirectory(config.root, file) &&
-      !path.normalize(file).split(path.sep).includes('node_modules'))
+      ((isPathInsideDirectory(config.root, file) &&
+        !path.normalize(file).split(path.sep).includes('node_modules')) ||
+        state.tsProject.hasMissingLookupDirectory(file)))
 
   const registerPackageMetadataDependency = (state: MetadataTransformState, file: string) => {
     const normalized = normalizeFileName(file, config?.root)
@@ -5377,6 +5379,14 @@ async function createTypeScriptProject(
 
   const normalizeName = (fileName: string) => normalizeFileName(fileName, rootDir)
   const defaultLibDirectory = path.dirname(ts.getDefaultLibFilePath(parsed.options))
+  const missingLookupDirectories = new Set<string>()
+  const watchDeclaration = (candidate: string) => {
+    if (!isTypeScriptDeclarationFile(candidate)) return
+    const normalized = normalizeName(candidate)
+    if (configWatchFiles.has(normalized) || path.dirname(normalized) === defaultLibDirectory) return
+    trackConfigCandidate(normalized, true)
+    watchFiles([normalized])
+  }
 
   const serviceHost: TypeScriptLanguageServiceHost = {
     getScriptFileNames: () => Array.from(fileSet),
@@ -5388,23 +5398,39 @@ async function createTypeScriptProject(
       const normalized = normalizeName(fileName)
       const text = fileCache.get(normalized) ?? ts.sys.readFile(normalized)
       if (text === undefined) return undefined
-      if (
-        isTypeScriptDeclarationFile(normalized) &&
-        !configWatchFiles.has(normalized) &&
-        path.dirname(normalized) !== defaultLibDirectory
-      ) {
-        trackConfigCandidate(normalized, true)
-        watchFiles([normalized])
-      }
+      watchDeclaration(normalized)
       return ts.ScriptSnapshot.fromString(text)
     },
     getCurrentDirectory: () => rootDir,
     getCompilationSettings: () => parsed.options,
     getDefaultLibFileName: (options: unknown) => ts.getDefaultLibFilePath(options),
-    fileExists: ts.sys.fileExists,
+    fileExists: candidate => {
+      const exists = ts.sys.fileExists(candidate)
+      // An absent declaration can outrank the JS fallback selected for a package.
+      if (!exists) watchDeclaration(candidate)
+      return exists
+    },
     readFile: ts.sys.readFile,
     readDirectory: ts.sys.readDirectory,
-    directoryExists: ts.sys.directoryExists,
+    directoryExists:
+      ts.sys.directoryExists &&
+      (candidate => {
+        const exists = ts.sys.directoryExists!(candidate)
+        // TS skips the file probes entirely if the package's output directory is absent.
+        if (!exists) {
+          const directory = normalizeName(candidate)
+          if (!missingLookupDirectories.has(directory)) {
+            missingLookupDirectories.add(directory)
+            if (
+              path.basename(directory) !== 'node_modules' &&
+              ts.sys.directoryExists!(path.dirname(directory))
+            ) {
+              watchFiles([directory])
+            }
+          }
+        }
+        return exists
+      }),
     getDirectories: ts.sys.getDirectories,
     useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
     getNewLine: () => ts.sys.newLine,
@@ -5431,6 +5457,14 @@ async function createTypeScriptProject(
       return projectVersion
     },
     updateFile,
+    hasMissingLookupDirectory(fileName) {
+      let directory = path.dirname(normalizeName(fileName))
+      while (directory !== path.dirname(directory)) {
+        if (missingLookupDirectories.has(directory)) return true
+        directory = path.dirname(directory)
+      }
+      return false
+    },
     arrayReceivers: (filename, code) => {
       const program = service.getProgram?.() as TS.Program | undefined
       return program?.getSourceFile

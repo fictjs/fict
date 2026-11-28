@@ -1,0 +1,59 @@
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
+import { createServer } from 'vite'
+import { expect, it, vi } from 'vitest'
+
+import fict from '../index'
+
+it('rechecks a type-only consumer when a package declaration appears and disappears', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'fict-type-package-'))
+  const pkg = path.join(root, 'node_modules', 'fields')
+  const declaration = path.join(pkg, 'generated', 'index.d.ts')
+  const server = await createServer({
+    root,
+    configFile: false,
+    logLevel: 'silent',
+    plugins: [fict()],
+    server: { port: 0, host: '127.0.0.1' },
+    optimizeDeps: { noDiscovery: true, include: [] },
+  })
+  try {
+    await mkdir(pkg, { recursive: true })
+    await symlink(
+      path.resolve(import.meta.dirname, '../../../fict'),
+      path.join(root, 'node_modules/fict'),
+      'junction',
+    )
+    await writeFile(
+      path.join(pkg, 'package.json'),
+      JSON.stringify({ name: 'fields', types: './generated/index.d.ts', main: './index.js' }),
+    )
+    await writeFile(path.join(pkg, 'index.js'), 'export {}')
+    await writeFile(
+      path.join(root, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: { strict: true, module: 'ESNext', moduleResolution: 'Bundler' },
+      }),
+    )
+    await writeFile(
+      path.join(root, 'view.tsx'),
+      `import type {Fields} from 'fields'
+      export function View(props:Fields){const prefix=props.prefix;return <div>{props.items.map(x=><li key={x}>{prefix}{x}</li>)}</div>}`,
+    )
+    await server.listen()
+    const transform = () => server.transformRequest('/view.tsx')
+    await expect(transform()).rejects.toThrow('FICT-R005')
+    await mkdir(path.dirname(declaration))
+    await writeFile(declaration, 'export interface Fields { items: string[]; prefix: string }')
+    await vi.waitFor(async () => expect((await transform())?.code).toBeTruthy(), { timeout: 10000 })
+    await rm(declaration)
+    await vi.waitFor(async () => expect(transform()).rejects.toThrow('FICT-R005'), {
+      timeout: 10000,
+    })
+  } finally {
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
