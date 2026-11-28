@@ -48,6 +48,7 @@ const requireFromVitePlugin = createRequire(import.meta.url)
 const PACKAGE_METADATA_WATCH_GLOBS = [
   '!**/node_modules/**/package.json',
   '!**/node_modules/**/*.json',
+  '!**/node_modules/**/*.d.{ts,cts,mts}',
 ] as const
 
 export interface FictPluginWarning {
@@ -1075,6 +1076,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           resolvedConfigPath,
           state.tsConfigDependencies,
           state.tsConfigWatchFiles,
+          files => addTypeScriptConfigWatchFiles?.(files),
         )
         if (!state.retired) {
           addTypeScriptConfigWatchFiles?.(
@@ -1110,7 +1112,13 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
 
   const isTypeScriptConfigDependency = (state: MetadataTransformState, file: string): boolean =>
     state.tsConfigDependencies.has(normalizeFileName(file, config?.root)) ||
-    state.tsConfigDependencies.has(normalizeTypeScriptConfigDependency(file, config?.root))
+    state.tsConfigDependencies.has(normalizeTypeScriptConfigDependency(file, config?.root)) ||
+    // A newly created local declaration can satisfy a previously unresolved import.
+    (!!state.tsProject &&
+      isTypeScriptDeclarationFile(file) &&
+      !!config &&
+      isPathInsideDirectory(config.root, file) &&
+      !path.normalize(file).split(path.sep).includes('node_modules'))
 
   const registerPackageMetadataDependency = (state: MetadataTransformState, file: string) => {
     const normalized = normalizeFileName(file, config?.root)
@@ -5245,6 +5253,7 @@ async function createTypeScriptProject(
   configPath: string,
   configDependencies: Set<string>,
   configWatchFiles: Set<string>,
+  watchFiles: (files: string[]) => void,
 ): Promise<TypeScriptProject | null> {
   const normalizedConfigPath = path.normalize(configPath)
   configDependencies.add(normalizedConfigPath)
@@ -5312,6 +5321,7 @@ async function createTypeScriptProject(
   let projectVersion = 0
 
   const normalizeName = (fileName: string) => normalizeFileName(fileName, rootDir)
+  const defaultLibDirectory = path.dirname(ts.getDefaultLibFilePath(parsed.options))
 
   const serviceHost: TypeScriptLanguageServiceHost = {
     getScriptFileNames: () => Array.from(fileSet),
@@ -5323,6 +5333,14 @@ async function createTypeScriptProject(
       const normalized = normalizeName(fileName)
       const text = fileCache.get(normalized) ?? ts.sys.readFile(normalized)
       if (text === undefined) return undefined
+      if (
+        isTypeScriptDeclarationFile(normalized) &&
+        !configWatchFiles.has(normalized) &&
+        path.dirname(normalized) !== defaultLibDirectory
+      ) {
+        trackConfigCandidate(normalized, true)
+        watchFiles([normalized])
+      }
       return ts.ScriptSnapshot.fromString(text)
     },
     getCurrentDirectory: () => rootDir,
