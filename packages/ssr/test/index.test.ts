@@ -26,6 +26,24 @@ describe('@fictjs/ssr', () => {
   })
 
   describe('form property bindings', () => {
+    it('serializes input and textarea defaults before hydration', () => {
+      const html = renderToString(() => ({
+        type: 'div',
+        props: {
+          children: [
+            { type: 'input', props: { defaultValue: 'draft' } },
+            { type: 'textarea', props: { defaultValue: 'draft & text' } },
+            { type: 'input', props: { value: 'live', defaultValue: 'draft' } },
+          ],
+        },
+      }))
+      const { document } = parseHTML('<html><body>' + html + '</body></html>')
+      expect(
+        Array.from(document.querySelectorAll('input'), el => el.getAttribute('value')),
+      ).toEqual(['draft', 'live'])
+      expect(html).toContain('<textarea>draft &amp; text</textarea>')
+    })
+
     it('serializes a select property binding when the SSR DOM exposes a read-only getter', () => {
       const { document } = createSSRDocument()
       const select = document.createElement('select')

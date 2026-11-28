@@ -806,7 +806,8 @@ const linkPrototypes = {
 /** Native reflected attributes preserve absence, while customized setters own their property. */
 export function reflectedAttributeSetter(el: Element, prop: string): AttributeSetter | undefined {
   const tag = el.localName
-  if (tag === 'select' && prop === 'defaultValue') return setProp
+  if (prop === 'defaultValue' && (tag === 'select' || tag === 'input' || tag === 'textarea'))
+    return setProp
   const name =
     prop === 'value' && tag === 'option'
       ? 'HTMLOptionElement'
@@ -967,6 +968,8 @@ function applySelectValue(select: HTMLSelectElement, value: unknown): void {
   else select.selectedIndex = -1
 }
 
+const serverControlledFields = new WeakSet<Element>()
+
 function setOrdinaryElementProperty(el: Element, key: string, value: unknown): void {
   if (__fictIsSSR() && el.namespaceURI === 'http://www.w3.org/1999/xhtml') {
     // These live properties are not consistently reflected by server DOMs
@@ -974,6 +977,16 @@ function setOrdinaryElementProperty(el: Element, key: string, value: unknown): v
     // SSR must encode their initial state in HTML before child setup, notably
     // so option selection observes a select's multiple attribute.
     const tag = el.localName
+    if (tag === 'input' || tag === 'textarea') {
+      if (key === 'value') serverControlledFields.add(el)
+      if (key === 'defaultValue') {
+        if (!serverControlledFields.has(el)) {
+          if (tag === 'input') el.setAttribute('value', String(value ?? ''))
+          else el.textContent = String(value ?? '')
+        }
+        return
+      }
+    }
     let attribute: string | undefined
     if (tag === 'input' && (key === 'checked' || key === 'defaultChecked')) {
       attribute = 'checked'
