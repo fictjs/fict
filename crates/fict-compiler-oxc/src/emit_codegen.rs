@@ -3899,7 +3899,7 @@ enum VNodeChild<'a> {
     Value(Expression<'a>),
     Spread(Span, Expression<'a>),
 }
-fn jsx_attribute_name(name: JSXAttributeName<'_>) -> (String, Span) {
+fn jsx_attribute_name(name: &JSXAttributeName<'_>) -> (String, Span) {
     match name {
         JSXAttributeName::Identifier(identifier) => (identifier.name.to_string(), identifier.span),
         JSXAttributeName::NamespacedName(name) => (
@@ -6554,6 +6554,20 @@ impl<'a> AstRewriter<'a, '_> {
         let mut properties = ArenaVec::new_in(&self.allocator);
         let mut key = None;
         let mut key_local = None;
+        let mut final_names = BTreeMap::new();
+        if intrinsic {
+            for attribute in &opening.attributes {
+                if let JSXAttributeItem::Attribute(attribute) = attribute {
+                    let (name, _) = jsx_attribute_name(&attribute.name);
+                    let canonical = match name.as_str() {
+                        "className" => "class",
+                        "htmlFor" => "for",
+                        _ => &name,
+                    };
+                    final_names.insert(canonical.to_owned(), (name, attribute.span.start));
+                }
+            }
+        }
         for attribute in opening.attributes {
             match attribute {
                 JSXAttributeItem::SpreadAttribute(spread) => {
@@ -6568,7 +6582,17 @@ impl<'a> AstRewriter<'a, '_> {
                 }
                 JSXAttributeItem::Attribute(attribute) => {
                     let attribute = attribute.unbox();
-                    let (name, name_span) = jsx_attribute_name(attribute.name);
+                    let (mut name, name_span) = jsx_attribute_name(&attribute.name);
+                    let canonical = match name.as_str() {
+                        "className" => "class",
+                        "htmlFor" => "for",
+                        _ => &name,
+                    };
+                    let mut shadowed = false;
+                    if let Some((last, position)) = final_names.get(canonical) {
+                        shadowed = *position != attribute.span.start;
+                        name = last.clone();
+                    }
                     if name == "key" {
                         let cached = jsx_attribute_source_span(&attribute.value)
                             .filter(|span| {
@@ -6598,7 +6622,7 @@ impl<'a> AstRewriter<'a, '_> {
                             .get(&location)
                             .map(|handler| (location, handler.event.clone()))
                     });
-                    let reactive = !intrinsic || name != "ref";
+                    let reactive = !shadowed && (!intrinsic || name != "ref");
                     let value_span = jsx_attribute_source_span(&attribute.value);
                     let mut value = self.lower_jsx_attribute_value(
                         attribute.value,

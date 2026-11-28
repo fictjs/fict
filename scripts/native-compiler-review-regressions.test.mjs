@@ -409,3 +409,21 @@ test('C14 CommonJS emission preserves module this, arrow captures and method rec
   assert.equal(c.x, c)
   assert.equal(c.method(), c)
 })
+
+test('C05 later native attributes keep ownership across updates', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          body: 'let n=$state(0);return <button title={n} title="last" class={n?"active":"idle"} className="base" onClick={()=>n++}/>',
+          observe: '[root.firstChild.title,root.firstChild.className]',
+          steps: [record, click, record],
+        },
+        fine,
+      ),
+      [
+        ['last', 'base'],
+        ['last', 'base'],
+      ],
+    )
+})

@@ -3320,14 +3320,18 @@ fn serialize_node(
                 };
                 (name == "children").then(|| (value.clone(), *origin))
             });
-            let last_encoding = (element_namespace == DomNamespace::MathMl
-                && tag.eq_ignore_ascii_case("annotation-xml"))
-            .then(|| {
-                element.attributes.iter().rposition(|attribute| {
-                    matches!(attribute, JsxAttribute::Named { name, .. } if name.eq_ignore_ascii_case("encoding"))
+            let final_attributes: BTreeMap<_, _> = element
+                .attributes
+                .iter()
+                .enumerate()
+                .filter_map(|(index, attribute)| match attribute {
+                    JsxAttribute::Named { name, .. } => Some((
+                        normalize_attribute_name(tag, name, element_namespace),
+                        index,
+                    )),
+                    JsxAttribute::Spread { .. } => None,
                 })
-            })
-            .flatten();
+                .collect();
             if !valid_markup_name(tag) {
                 return Err(DiagnosticBundle::new(vec![lower_error(
                     "FICT-EMIT-TAG",
@@ -3362,9 +3366,7 @@ fn serialize_node(
                         if name == "children" {
                             continue;
                         }
-                        if name == "encoding"
-                            && last_encoding.is_some_and(|index| index != attribute_index)
-                        {
+                        if final_attributes.get(&name) != Some(&attribute_index) {
                             if let JsxAttributeValue::Expression { value, .. } = value {
                                 bindings.push(TemplateBinding::Evaluate { value: *value });
                             }

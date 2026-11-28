@@ -80,7 +80,7 @@ impl<'a> AstRewriter<'a, '_> {
                 }
                 JSXAttributeItem::Attribute(attribute) => {
                     let attribute = attribute.unbox();
-                    let (name, name_span) = jsx_attribute_name(attribute.name);
+                    let (name, name_span) = jsx_attribute_name(&attribute.name);
                     let source_node_span = jsx_attribute_node_span(&attribute.value);
                     let (getter, non_reactive, reactive_function) = match planned {
                         Some(ComponentProp::Named {
