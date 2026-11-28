@@ -261,7 +261,14 @@ fn lower_program(
         hir.functions
             .iter()
             .filter(|function| function.kind == FunctionKind::Component)
-            .filter_map(|function| function.parameters.first()?.binding),
+            .filter_map(|function| function.parameters.first())
+            // A props rest object reads through the same live props source as the parameter.
+            .flat_map(|parameter| {
+                parameter
+                    .binding
+                    .into_iter()
+                    .chain(parameter.object_rest.as_ref().map(|rest| rest.binding))
+            }),
     );
     for (function, analysis) in hir.functions.iter().zip(scopes.into_iter().flatten()) {
         jsx_getters.extend(

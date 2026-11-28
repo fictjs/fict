@@ -621,6 +621,52 @@ for (const fineGrainedDom of [true, false]) {
 }
 
 for (const fineGrainedDom of [true, false]) {
+  for (const parent of ['p', 'svg']) {
+    test(`destructured props rest stays live in VNode output (fineGrainedDom=${fineGrainedDom}; parent=${parent})`, async () => {
+      const code = compile(
+        `
+        import { $state, render } from 'fict'
+        let root
+        function Child(props) { return <i data-a={props.a}>{props.a}</i> }
+        function Link({ label, ...rest }) {
+          return <a data-label={label} data-b={rest.b}>{rest.a}<Child {...rest} /><Child a={rest.a} /></a>
+        }
+        function App() {
+          let n = $state(1)
+          return <div><button onClick={() => n++}>next</button><${parent}><Link label="L" a={n} b={'b' + n} /></${parent}></div>
+        }
+        export function mount(host) { root = host; return render(() => <App />, host) }
+        export function observe() {
+          const link = root.querySelector('a')
+          return [
+            link.namespaceURI === 'http://www.w3.org/2000/svg',
+            link.getAttribute('data-b'),
+            link.textContent,
+            [...link.querySelectorAll('i')].map(child => child.getAttribute('data-a')),
+          ]
+        }
+      `,
+        { fineGrainedDom },
+      )
+      const result = await executeDomCommonJs(code, {
+        mountExport: 'mount',
+        observeExport: 'observe',
+        steps: [
+          { kind: 'record', label: 'initial' },
+          { kind: 'click', selector: 'button' },
+          { kind: 'record', label: 'next' },
+        ],
+      })
+      const svg = parent === 'svg'
+      assert.deepEqual(result, [
+        { label: 'initial', value: [svg, 'b1', '111', ['1', '1']] },
+        { label: 'next', value: [svg, 'b2', '222', ['2', '2']] },
+      ])
+    })
+  }
+}
+
+for (const fineGrainedDom of [true, false]) {
   test(`bug 34: context providers hydrate their live subtree (fineGrainedDom=${fineGrainedDom})`, async () => {
     const code = compile(
       `
