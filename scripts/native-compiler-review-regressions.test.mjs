@@ -241,3 +241,18 @@ test('C08 default select values initialize options, preserve user choices and su
       ['b', 'a', 'b'],
     )
 })
+
+test('C31 component function length preserves the first default parameter', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations:
+            'function Child({v}={},x){return <i>{v}</i>} function Peer({v},x){return <i>{v}</i>}',
+          body: 'return <div>{Child.length}:{Peer.length}</div>',
+        },
+        fine,
+      ),
+      ['0:2'],
+    )
+})

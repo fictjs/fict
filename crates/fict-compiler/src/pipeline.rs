@@ -4341,7 +4341,9 @@ mod tests {
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert!(
-            result.code.contains("function Child(__fictPropsParam)"),
+            result
+                .code
+                .contains("function Child(__fictPropsParam = void 0)"),
             "{}",
             result.code
         );

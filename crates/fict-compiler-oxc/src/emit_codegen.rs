@@ -4782,7 +4782,9 @@ impl<'a> AstRewriter<'a, '_> {
             self.allocator.alloc_str(parameter_local),
             &builder,
         );
-        parameter.initializer = None;
+        parameter.initializer = parameter_default
+            .as_ref()
+            .map(|value| ArenaBox::new_in(self.void_zero(value.span()), &self.allocator));
         let mut insertion_index = 0;
         if let (Some(default), Some(default_expression)) = (&plan.default, parameter_default) {
             let default_span = Span::new(default.value.start(), default.value.end());
