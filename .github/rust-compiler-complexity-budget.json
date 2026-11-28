@@ -12,9 +12,9 @@
     "fileOverrideRatchetReductionLines": 100
   },
   "total": {
-    "reviewedLines": 194879,
-    "maxLines": 196000,
-    "rationale": "Review the 39-item compiler/runtime bug qualification: hook accessor and setup contracts, component root/VNode identity, indexed ownership and dependency worklists, bounded native syntax, and regression coverage. Cohesive helper extraction preserves every existing per-file ceiling; this total retains a finite 1121-line maintenance reserve."
+    "reviewedLines": 196626,
+    "maxLines": 197750,
+    "rationale": "The external admin requires bounded browser-lifecycle, resource, record and array contracts. The reviewed frontend and its tests retain the per-file ceilings. Reserve covers 1124 lines of maintenance."
   },
   "defaultFileMaxLines": 2000,
   "crates": {
@@ -28,9 +28,9 @@
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 125296,
-      "maxLines": 125750,
-      "rationale": "Source ownership indexing, JSX identity and runtime call contracts, plus bounded syntax traversal. Function partitioning and component lowering move into focused modules; hir_builder.rs and emit_codegen.rs retain their previous ceilings."
+      "reviewedLines": 126907,
+      "maxLines": 127350,
+      "rationale": "The frontend now checks listener cleanup, local pure data functions, typed array receivers and closed keyed lists before lowering them. JSX list extraction consolidates the receiver proof and keeps the central HIR file under its existing ceiling. The crate retains 443 lines of maintenance reserve."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,
