@@ -3179,6 +3179,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         }
         extend_store_aliases(program, self.semantic.scoping(), &mut stores);
         let mut dynamic = DynamicReactivePropertyCollector {
+            semantic: self.semantic,
             scoping: self.semantic.scoping(),
             reactive_symbols,
             receivers,
@@ -44947,12 +44948,46 @@ fn extend_store_aliases(
 }
 
 struct DynamicReactivePropertyCollector<'semantic, 'reactive> {
+    semantic: &'semantic Semantic<'semantic>,
     scoping: &'semantic Scoping,
     reactive_symbols: &'reactive BTreeSet<SymbolId>,
     receivers: &'reactive BTreeMap<SymbolId, StateReceiverKind>,
     aliases: &'reactive StaticHookAliases,
     stores: &'reactive BTreeSet<StaticAliasPath>,
     spans: BTreeSet<(u32, u32)>,
+}
+
+/// A JSX child getter evaluates both the object and its computed key in the
+/// live consumer. Calls through the member and projected mutations need their
+/// own receiver/lifetime contract.
+fn jsx_child_property_read(semantic: &Semantic<'_>, member: &ComputedMemberExpression<'_>) -> bool {
+    let nodes = semantic.nodes();
+    for ancestor in nodes.ancestors(member.node_id.get()) {
+        match ancestor.kind() {
+            AstKind::JSXExpressionContainer(_) => {
+                return matches!(
+                    nodes.parent_kind(ancestor.id()),
+                    AstKind::JSXElement(_) | AstKind::JSXFragment(_)
+                );
+            }
+            AstKind::ArrowFunctionExpression(_)
+            | AstKind::Function(_)
+            | AstKind::AssignmentExpression(_)
+            | AstKind::UpdateExpression(_)
+            | AstKind::TaggedTemplateExpression(_) => return false,
+            AstKind::UnaryExpression(unary) if unary.operator == OxcUnaryOperator::Delete => {
+                return false;
+            }
+            AstKind::CallExpression(call) if call.callee.span().contains_inclusive(member.span) => {
+                return false;
+            }
+            AstKind::NewExpression(call) if call.callee.span().contains_inclusive(member.span) => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 impl<'a> Visit<'a> for DynamicReactivePropertyCollector<'_, '_> {
@@ -44966,6 +45001,7 @@ impl<'a> Visit<'a> for DynamicReactivePropertyCollector<'_, '_> {
             Expression::StringLiteral(_) | Expression::NumericLiteral(_)
         );
         if !literal_property
+            && !jsx_child_property_read(self.semantic, member)
             && !expression_root_symbol(self.scoping, &member.object).is_some_and(|symbol| {
                 let path = self.aliases.resolve(&StaticAliasPath::root(symbol));
                 store_covers_path(self.stores, &path)

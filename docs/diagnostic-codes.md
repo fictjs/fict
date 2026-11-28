@@ -735,7 +735,9 @@ state = { ...state, user: { ...state.user, name: 'Alice' } }
 
 **Impact:** Dependency tracking may be broader than the compiler can guarantee.
 
-**Fix:** Select between static property reads, or use `$store` for genuinely dynamic object keys. Store proxies track the actual key at runtime, including nested objects and immutable property aliases. Certified array indexing is also supported. Merely narrowing a key with a conditional or TypeScript type does not establish a static property path.
+**Fix:** A read in a JSX child such as `<td>{record[field.source]}</td>` tracks
+both the current record and the selected key. A computed write to a shallow
+record requires replacing the record, or using `$store` for key-level mutation. Store proxies track the actual key at runtime, including nested objects and immutable property aliases. Certified array indexing is also supported. Merely narrowing a key with a conditional or TypeScript type does not establish a static property path.
 
 ### FICT-H002: Unsupported or inconsistent hook return accessor shape
 

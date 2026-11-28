@@ -6889,46 +6889,25 @@ mod tests {
     fn enforces_dynamic_reactive_property_guarantees() {
         let source = "import { $state, $memo, $store } from 'fict'; export function App(props) { const key = 'value'; const state = $state({ value: 1, nested: { value: 2 } }); const memo = $memo(() => ({ value: state.value + 3 })); const alias = state; const nested = state.nested; const bag = { ...state }; const store = $store({ value: 3 }); return <main>{state[key]}:{state?.[key]}:{memo[key]}:{alias[key]}:{nested[key]}:{bag[key]}:{store[key]}:{props[key]}</main>; }";
         let strict = compile(request(source, "dynamic-properties.tsx"));
-        assert!(strict.has_errors());
-        assert!(strict.code.is_empty());
-        assert_eq!(
+        assert!(!strict.has_errors(), "{:?}", strict.diagnostics);
+        assert!(
             strict
                 .diagnostics
                 .iter()
-                .filter(|diagnostic| diagnostic.code.as_str() == "FICT-H")
-                .count(),
-            7,
-            "{:?}",
-            strict.diagnostics
+                .all(|d| d.code.as_str() != "FICT-H")
         );
-        assert!(strict.diagnostics.iter().all(|diagnostic| {
-            diagnostic.code.as_str() == "FICT-H"
-                && diagnostic.severity == DiagnosticSeverity::Error
-                && diagnostic.guarantee_class == GuaranteeClass::Fallback
-                && diagnostic.primary_span.is_some()
-        }));
+        assert!(strict.code.contains("state()[key]"), "{}", strict.code);
 
-        let mut fallback_request = request(source, "dynamic-properties.tsx");
-        fallback_request.options.strict_guarantee = false;
-        let fallback = compile(fallback_request);
-        assert!(!fallback.has_errors(), "{:?}", fallback.diagnostics);
-        assert_eq!(
-            fallback
-                .diagnostics
-                .iter()
-                .filter(|diagnostic| diagnostic.code.as_str() == "FICT-H")
-                .count(),
-            7,
-            "{:?}",
-            fallback.diagnostics
-        );
+        let setup = compile(request(
+            "import { $state } from 'fict'; export function App(k){ const row=$state({a:1}); return row[k] }",
+            "dynamic-setup.tsx",
+        ));
         assert!(
-            fallback
+            setup
                 .diagnostics
                 .iter()
-                .all(|diagnostic| diagnostic.severity == DiagnosticSeverity::Warning)
+                .any(|d| d.code.as_str() == "FICT-H")
         );
-        assert!(fallback.code.contains("state()[key]"), "{}", fallback.code);
 
         let safe = compile(request(
             "import { $state } from 'fict'; export function App() { const state = $state({ value: 1, 0: 'zero' }); const plain = { value: 2 }; const key = 'value'; return <main>{state.value}:{state['value']}:{state[0]}:{plain[key]}</main>; }",

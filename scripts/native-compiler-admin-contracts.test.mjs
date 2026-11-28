@@ -253,3 +253,57 @@ test('a local scalar field reader may borrow a reactive record without retaining
     )
   }
 })
+
+for (const fineGrainedDom of [true, false]) {
+  test(`read-only configured fields follow both the record and the key (DOM=${fineGrainedDom})`, async () => {
+    const code = `import {render,$state} from 'fict'
+      let root
+      function Cell({row,field}){return <output>{String(row[field.source] ?? '')}</output>}
+      function Table(){
+        let row=$state({a: 'A', b:'B'}); let key=$state('a')
+        return <main><button class="key" onClick={()=>key='b'}>key</button>
+          <button class="replace" onClick={()=>row={a:'1',b:'2'}}>replace</button>
+          <Cell row={row} field={{source:key}}/></main>
+      }
+      export function mount(container){root=container;return render(()=><Table/>,root)}
+      export function observe(){return root.querySelector('output').textContent}`
+    const result = native.transformSync({
+      code,
+      filename: 'config-field.tsx',
+      moduleKind: 'commonjs',
+      options: { strictGuarantee: true, fineGrainedDom },
+    })
+    assert.deepEqual(result.diagnostics, [])
+    const steps = [
+      { kind: 'record', label: 'first' },
+      { kind: 'click', selector: '.key' },
+      { kind: 'record', label: 'key' },
+      { kind: 'click', selector: '.replace' },
+      { kind: 'record', label: 'record' },
+    ]
+    const trace = await executeDomCommonJs(result.code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps,
+    })
+    assert.deepEqual(
+      trace.map(x => x.value),
+      ['A', 'B', '2'],
+    )
+    for (const expr of [
+      'row[field.source] = "value"',
+      'delete row[field.source]',
+      'row[field.source]()',
+    ]) {
+      const rejected = native.transformSync({
+        code: code.replace("String(row[field.source] ?? '')", expr),
+        filename: 'unsafe-field.tsx',
+        options: { strictGuarantee: true, fineGrainedDom },
+      })
+      assert.ok(
+        rejected.diagnostics.some(d => d.code === 'FICT-H'),
+        expr,
+      )
+    }
+  })
+}
