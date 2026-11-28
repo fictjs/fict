@@ -354,8 +354,9 @@ export function resolvePackageModuleMetadataState(
       return { kind: 'invalid' }
     }
     packageJsonPath = path.resolve(hostResolution.packageJsonPath)
-    publicSubpath = hostResolution.publicSubpath ?? publicSubpath
-    rawPublicSubpath = publicSubpath
+    if (hostResolution.publicSubpath !== undefined) {
+      publicSubpath = rawPublicSubpath = hostResolution.publicSubpath
+    }
     options.onDependency?.(packageJsonPath)
     if (!pathIsFile(packageJsonPath)) return { kind: 'missing' }
   } else {
@@ -373,10 +374,11 @@ export function resolvePackageModuleMetadataState(
   const packageConfig = packageConfigResult.config
 
   const packageDir = path.dirname(packageJsonPath)
+  const mappings = [packageConfig.exportsV3, packageConfig.exportsV2, packageConfig.exports]
+  const lookup = (key: string) => mappings.find(mapping => mapping?.[key] !== undefined)?.[key]
   const declaredPath =
-    [packageConfig.exportsV3, packageConfig.exportsV2, packageConfig.exports]
-      .map(mapping => mapping?.[rawPublicSubpath] ?? mapping?.[publicSubpath])
-      .find(value => value !== undefined) ??
+    lookup(rawPublicSubpath) ??
+    (rawPublicSubpath === publicSubpath ? undefined : lookup(publicSubpath)) ??
     (publicSubpath === '.' ? packageConfig.metadata : undefined)
   if (declaredPath === undefined) return { kind: 'plain' }
 

@@ -78,6 +78,47 @@ describe('@fictjs/compiler/graph-host', () => {
     ])
   })
 
+  it('chooses the exact package entry before choosing a metadata version', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'fict-graph-host-exact-entry-'))
+    tempRoots.push(root)
+    const importer = path.join(root, 'app.ts')
+    const pkg = path.join(root, 'node_modules', 'library')
+    const packageJsonPath = path.join(pkg, 'package.json')
+    await mkdir(pkg, { recursive: true })
+    await writeFile(
+      packageJsonPath,
+      JSON.stringify({
+        fict: {
+          exports: { './hooks?raw': './plain.json', './hooks#typed': './plain.json' },
+          exportsV2: { './hooks#typed': './resource.json' },
+          exportsV3: { './hooks': './signal.json' },
+        },
+      }),
+    )
+    for (const [file, metadata] of Object.entries({
+      plain: { version: 1, exports: {} },
+      resource: { version: 2, exports: { value: 'resource' } },
+      signal: { version: 3, exports: { value: 'signal' } },
+    }))
+      await writeFile(path.join(pkg, file + '.json'), JSON.stringify(metadata))
+
+    const { resolvePackageModuleMetadata: resolve } = await import('../src/graph-host')
+    for (const options of [undefined, { resolvePackage: () => ({ packageJsonPath }) }]) {
+      expect(resolve('library/hooks?raw', importer, options)?.exports).toEqual({})
+      expect(resolve('library/hooks#typed', importer, options)?.exports).toEqual({
+        value: 'resource',
+      })
+      expect(resolve('library/hooks?other', importer, options)?.exports).toEqual({
+        value: 'signal',
+      })
+    }
+    expect(
+      resolve('library/hooks?raw', importer, {
+        resolvePackage: () => ({ packageJsonPath, publicSubpath: './hooks' }),
+      })?.exports,
+    ).toEqual({ value: 'signal' })
+  })
+
   it('does not read the retired root fictMetadata declaration', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'fict-graph-host-legacy-'))
     tempRoots.push(root)
