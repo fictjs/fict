@@ -26,6 +26,16 @@ function Cart({ taxRate }) {
 
 There is no Fict `$derived` macro. Use ordinary `const` declarations, function calls that the compiler can safely analyze, template strings, destructuring, and native control flow.
 
+A local helper can contain the signal read. For example, with
+`const filter = createSignal('all')` from `fict/advanced`, both
+`function currentFilter() { return filter().toUpperCase() }` and a component's
+`const label = currentFilter()` keep the label current. The compiler follows
+synchronous local data functions with a bounded proof. For a third-party
+formatter or a helper with a more complex body, make the dependency explicit
+with `createMemo(() => format(filter()))` and read the resulting accessor in JSX.
+Keep logging, subscription and writes in an event handler or effect so a derived
+read can be evaluated again safely.
+
 ## Automatic memoization
 
 Reactive bindings are memoized by default. The compiler builds the dependency graph and may inline a single-use derivation as an optimization without changing observable behavior.

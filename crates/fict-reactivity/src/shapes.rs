@@ -423,6 +423,7 @@ pub fn analyze_shapes(
                     fict_hir::RuntimeBindingKind::Stable => ShapeKind::Function,
                     fict_hir::RuntimeBindingKind::SetupValue => ShapeKind::Unknown,
                     fict_hir::RuntimeBindingKind::HookBinding(_)
+                    | fict_hir::RuntimeBindingKind::LocalReader
                     | fict_hir::RuntimeBindingKind::Accessor
                     | fict_hir::RuntimeBindingKind::Selector
                     | fict_hir::RuntimeBindingKind::ResourceHandle

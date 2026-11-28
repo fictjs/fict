@@ -13,6 +13,25 @@ pub(super) struct FactoryCallbacks {
     pub(super) resource_getters: BTreeSet<(u32, u32)>,
 }
 
+fn signal_input_family(
+    scoping: &Scoping,
+    aliases: &StaticHookAliases,
+    expression: &Expression<'_>,
+) -> StateReceiverKind {
+    let kind = classify_state_receiver_expression(scoping, expression);
+    if kind == StateReceiverKind::Unknown
+        && static_alias_source_path(scoping, expression).is_some_and(|path| {
+            matches!(&path.root, StaticAliasRoot::UnresolvedGlobal(name) if name == "window")
+                && path.properties == ["location", "hash"]
+                && aliases.path_is_intact(&path)
+        })
+    {
+        StateReceiverKind::String
+    } else {
+        kind
+    }
+}
+
 impl FactoryCallbacks {
     pub(super) fn collect(
         program: &Program<'_>,
@@ -281,7 +300,7 @@ impl<'a> Visit<'a> for FactoryDeclarations<'_> {
                                     .first()
                                     .and_then(Argument::as_expression)
                                     .map(|value| {
-                                        classify_state_receiver_expression(self.scoping, value)
+                                        signal_input_family(self.scoping, self.aliases, value)
                                     })
                             })
                             .unwrap_or(StateReceiverKind::Unknown);
@@ -507,7 +526,7 @@ impl<'a> Visit<'a> for SignalWrites<'_> {
                 .arguments
                 .first()
                 .and_then(Argument::as_expression)
-                .map(|value| classify_state_receiver_expression(self.scoping, value));
+                .map(|value| signal_input_family(self.scoping, self.aliases, value));
             if next != Some(*receiver) {
                 *receiver = StateReceiverKind::Unknown;
             }
@@ -546,6 +565,17 @@ impl<'a> Visit<'a> for SignalWrites<'_> {
 }
 
 impl FactoryCallbacks {
+    pub(super) fn signal_value_family(
+        &self,
+        scoping: &Scoping,
+        aliases: &StaticHookAliases,
+        call: &CallExpression<'_>,
+    ) -> StateReceiverKind {
+        static_alias_source_path(scoping, &call.callee)
+            .and_then(|path| self.signal_receivers.get(&aliases.resolve(&path)).copied())
+            .unwrap_or(StateReceiverKind::Unknown)
+    }
+
     pub(super) fn expression_receiver(
         &self,
         scoping: &Scoping,

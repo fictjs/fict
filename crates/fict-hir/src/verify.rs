@@ -81,12 +81,13 @@ impl Verifier<'_> {
                         matches!(
                             binding.kind,
                             BindingKind::Const | BindingKind::Let | BindingKind::Var
-                        )
+                        ) || (binding.kind == BindingKind::Function
+                            && fact.kind == crate::RuntimeBindingKind::LocalReader)
                     })
             {
                 self.error(
                     "FICT-HIR-RUNTIME-BINDING",
-                    "runtime facts require sorted unique local variable bindings",
+                    "runtime facts require sorted unique bindings with a compatible declaration",
                     None,
                 );
             }

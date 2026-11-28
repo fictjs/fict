@@ -118,6 +118,7 @@ use projection_budget::{
 mod inline_jsx_functions;
 mod jsx_spread_children;
 mod lifecycle_cleanup;
+mod local_derivations;
 mod local_projection;
 mod macro_policy;
 mod memo_side_effects;
@@ -2332,6 +2333,13 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &self.frontend.bindings,
             &self.symbol_to_binding,
         );
+        self.runtime_bindings
+            .extend(local_derivations::tracked_readers(
+                self.semantic,
+                &factory_callbacks,
+                &static_hook_aliases,
+                &self.symbol_to_binding,
+            ));
         let mut calls = CallCollector {
             factory_callbacks: &factory_callbacks,
             runtime_imports: &runtime_imports,

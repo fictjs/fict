@@ -261,6 +261,8 @@ pub enum RuntimeBindingKind {
     Stable,
     /// A manual accessor; authored calls and function identity are preserved.
     Accessor,
+    /// A synchronous local function certified to derive its result from accessor reads.
+    LocalReader,
     /// An official resource factory result, preserved as an ordinary object.
     ResourceHandle,
     /// An intact selector using the runtime identity comparator.

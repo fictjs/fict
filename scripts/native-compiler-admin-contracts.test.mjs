@@ -307,3 +307,41 @@ for (const fineGrainedDom of [true, false]) {
     }
   })
 }
+
+for (const fineGrainedDom of [true, false]) {
+  test(`a plain const follows a local route parser with a hidden signal (DOM=${fineGrainedDom})`, async () => {
+    const code = `import {render} from 'fict'; import {createSignal} from 'fict/advanced';
+      const hash=createSignal('#/posts/1'); let root, calls=0;
+      function parseRoute(hash:string){const path=hash.replace(/^#\\/?/,'');const [resource='',idStr]=path.split('/');
+        const id=idStr!=null?parseInt(idStr,10):NaN;return {resource,id:!isNaN(id)?id:null};}
+      function current(){return parseRoute(hash())}
+      function observeOnce(){calls++;return hash()}
+      function App(){const route=current();const initial=observeOnce();return <main><button onClick={()=>hash('#/users/2')}>Go</button>
+        <output>{route.resource}:{route.id}</output><i>{initial}</i></main>}
+      export function mount(c){root=c;return render(()=><App/>,c)}
+      export function observe(){return [root.querySelector('output').textContent,root.querySelector('i').textContent,calls]}`
+    const result = native.transformSync({
+      code,
+      filename: 'local-route.tsx',
+      moduleKind: 'commonjs',
+      options: { strictGuarantee: true, fineGrainedDom },
+    })
+    assert.deepEqual(result.diagnostics, [])
+    const trace = await executeDomCommonJs(result.code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'before' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'after' },
+      ],
+    })
+    assert.deepEqual(
+      trace.map(t => t.value),
+      [
+        ['posts:1', '#/posts/1', 1],
+        ['users:2', '#/posts/1', 1],
+      ],
+    )
+  })
+}
