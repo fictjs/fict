@@ -214,6 +214,63 @@ pub enum JsxNode {
 }
 
 impl JsxNode {
+    /// Visit the value operands of this template, including nested attributes and
+    /// embedded nodes. List expressions also carry their callback and receiver plan.
+    pub fn visit_values(&self, mut visit: impl FnMut(ValueId, Option<&JsxListExpression>)) {
+        enum Item<'a> {
+            Node(&'a JsxNode),
+            Child(&'a JsxChild),
+        }
+        let mut stack = vec![Item::Node(self)];
+        while let Some(item) = stack.pop() {
+            match item {
+                Item::Node(JsxNode::Element(element)) => {
+                    if let JsxElementName::Dynamic(value) = element.name {
+                        visit(value, None);
+                    }
+                    for attribute in &element.attributes {
+                        match attribute {
+                            JsxAttribute::Named { value, .. } => match value {
+                                JsxAttributeValue::Expression { value, .. } => visit(*value, None),
+                                JsxAttributeValue::Node(node) => stack.push(Item::Node(node)),
+                                JsxAttributeValue::ImplicitTrue | JsxAttributeValue::Text(_) => {}
+                            },
+                            JsxAttribute::Spread { value, .. } => visit(*value, None),
+                        }
+                    }
+                    for child in element.children.iter().rev() {
+                        stack.push(Item::Child(child));
+                    }
+                }
+                Item::Node(JsxNode::Fragment { children, .. }) => {
+                    for child in children.iter().rev() {
+                        stack.push(Item::Child(child));
+                    }
+                }
+                Item::Child(JsxChild::Expression {
+                    value,
+                    list,
+                    embedded_nodes,
+                    ..
+                }) => {
+                    visit(*value, list.as_ref());
+                    stack.extend(embedded_nodes.iter().map(Item::Node));
+                }
+                Item::Child(JsxChild::Spread { value, .. }) => visit(*value, None),
+                Item::Child(JsxChild::Node(node)) => stack.push(Item::Node(node)),
+                Item::Child(JsxChild::Text { .. }) => {}
+            }
+        }
+    }
+
+    /// Value operands in dependency and optimizer traversal order.
+    #[must_use]
+    pub fn value_inputs(&self) -> Vec<ValueId> {
+        let mut values = Vec::new();
+        self.visit_values(|value, _| values.push(value));
+        values
+    }
+
     /// Return this node's source provenance.
     #[must_use]
     pub const fn origin(&self) -> Origin {
@@ -254,54 +311,22 @@ impl HirFile {
     /// Collect item, index and memoized local bindings read inside JSX list callbacks.
     #[must_use]
     pub fn jsx_list_live_bindings(&self) -> BTreeSet<BindingId> {
-        enum Item<'a> {
-            Node(&'a JsxNode),
-            Child(&'a JsxChild),
-        }
-
         let mut bindings = BTreeSet::new();
         for template in &self.templates {
-            let mut stack = vec![Item::Node(&template.root)];
-            while let Some(item) = stack.pop() {
-                match item {
-                    Item::Node(JsxNode::Element(element)) => {
-                        for attribute in &element.attributes {
-                            if let JsxAttribute::Named {
-                                value: JsxAttributeValue::Node(node),
-                                ..
-                            } = attribute
-                            {
-                                stack.push(Item::Node(node));
-                            }
-                        }
-                        stack.extend(element.children.iter().map(Item::Child));
-                    }
-                    Item::Node(JsxNode::Fragment { children, .. }) => {
-                        stack.extend(children.iter().map(Item::Child));
-                    }
-                    Item::Child(JsxChild::Expression {
-                        list,
-                        embedded_nodes,
-                        ..
-                    }) => {
-                        if let Some(list) = list
-                            && let Some(function) = self.functions.get(list.callback.as_usize())
-                        {
-                            bindings.extend(list.reactive_row_local);
-                            bindings.extend(
-                                function
-                                    .parameters
-                                    .iter()
-                                    .take(2)
-                                    .filter_map(|parameter| parameter.binding),
-                            );
-                        }
-                        stack.extend(embedded_nodes.iter().map(Item::Node));
-                    }
-                    Item::Child(JsxChild::Node(node)) => stack.push(Item::Node(node)),
-                    Item::Child(JsxChild::Text { .. } | JsxChild::Spread { .. }) => {}
+            template.root.visit_values(|_, list| {
+                if let Some(list) = list
+                    && let Some(function) = self.functions.get(list.callback.as_usize())
+                {
+                    bindings.extend(list.reactive_row_local);
+                    bindings.extend(
+                        function
+                            .parameters
+                            .iter()
+                            .take(2)
+                            .filter_map(|parameter| parameter.binding),
+                    );
                 }
-            }
+            });
         }
         bindings
     }

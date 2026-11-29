@@ -5,9 +5,9 @@ use fict_diagnostics::{
 };
 use fict_hir::{
     ArrayElement, BlockId, CallHost, DeleteTarget, FictMacroKind, FunctionId, GlobalId, HirFile,
-    HirFunction, HirInstruction, HirInstructionKind, JsxAttribute, JsxAttributeValue, JsxChild,
-    JsxNode, LocalId, LocalKind, MutationEffect, ObjectEntry, Place, PlaceBase, Projection, Purity,
-    ReactiveCallKind, ReactiveScopeKind, SsaName, SsaVersion, TerminatorKind, ValueId, ValueKind,
+    HirFunction, HirInstruction, HirInstructionKind, LocalId, LocalKind, MutationEffect,
+    ObjectEntry, Place, PlaceBase, Projection, Purity, ReactiveCallKind, ReactiveScopeKind,
+    SsaName, SsaVersion, TerminatorKind, ValueId, ValueKind,
 };
 
 use crate::{SsaAnalysis, SsaDefinitionLocation, SsaUseKind, SsaUseLocation, verify_ssa};
@@ -1494,7 +1494,7 @@ fn instruction_inputs(instruction: &HirInstruction, file: &HirFile) -> Vec<Value
         HirInstructionKind::Jsx { template } => file
             .templates
             .get(template.as_usize())
-            .map_or_else(Vec::new, |template| jsx_values(&template.root)),
+            .map_or_else(Vec::new, |template| template.root.value_inputs()),
         HirInstructionKind::Await { value } => vec![*value],
         HirInstructionKind::Yield { value, .. } => value.iter().copied().collect(),
         HirInstructionKind::Phi { .. } => Vec::new(),
@@ -1516,54 +1516,6 @@ fn projection_values(place: &Place) -> Vec<ValueId> {
                 Projection::StaticProperty { .. } | Projection::Index { .. } => None,
             }),
     );
-    values
-}
-
-fn jsx_values(root: &JsxNode) -> Vec<ValueId> {
-    enum Item<'a> {
-        Node(&'a JsxNode),
-        Child(&'a JsxChild),
-    }
-    let mut values = Vec::new();
-    let mut stack = vec![Item::Node(root)];
-    while let Some(item) = stack.pop() {
-        match item {
-            Item::Node(JsxNode::Element(element)) => {
-                if let fict_hir::JsxElementName::Dynamic(value) = element.name {
-                    values.push(value);
-                }
-                for attribute in &element.attributes {
-                    match attribute {
-                        JsxAttribute::Named { value, .. } => match value {
-                            JsxAttributeValue::Expression { value, .. } => values.push(*value),
-                            JsxAttributeValue::Node(node) => stack.push(Item::Node(node)),
-                            JsxAttributeValue::ImplicitTrue | JsxAttributeValue::Text(_) => {}
-                        },
-                        JsxAttribute::Spread { value, .. } => values.push(*value),
-                    }
-                }
-                for child in element.children.iter().rev() {
-                    stack.push(Item::Child(child));
-                }
-            }
-            Item::Node(JsxNode::Fragment { children, .. }) => {
-                for child in children.iter().rev() {
-                    stack.push(Item::Child(child));
-                }
-            }
-            Item::Child(JsxChild::Text { .. }) => {}
-            Item::Child(JsxChild::Expression {
-                value,
-                embedded_nodes,
-                ..
-            }) => {
-                values.push(*value);
-                stack.extend(embedded_nodes.iter().map(Item::Node));
-            }
-            Item::Child(JsxChild::Spread { value, .. }) => values.push(*value),
-            Item::Child(JsxChild::Node(node)) => stack.push(Item::Node(node)),
-        }
-    }
     values
 }
 

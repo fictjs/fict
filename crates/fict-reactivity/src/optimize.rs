@@ -1428,7 +1428,7 @@ fn instruction_value_inputs(
             .templates
             .get(template.as_usize())
             .filter(|template| template.owner == function_id)
-            .map_or_else(Vec::new, |template| jsx_value_inputs(&template.root)),
+            .map_or_else(Vec::new, |template| template.root.value_inputs()),
         HirInstructionKind::Await { value } => vec![*value],
         HirInstructionKind::Yield { value, .. } => value.iter().copied().collect(),
         HirInstructionKind::SyntaxFragment { inputs, .. } => inputs.clone(),
@@ -1467,54 +1467,6 @@ fn terminator_value_inputs(terminator: &TerminatorKind) -> Vec<ValueId> {
             Vec::new()
         }
     }
-}
-
-fn jsx_value_inputs(root: &JsxNode) -> Vec<ValueId> {
-    enum Item<'a> {
-        Node(&'a JsxNode),
-        Child(&'a JsxChild),
-    }
-    let mut values = Vec::new();
-    let mut stack = vec![Item::Node(root)];
-    while let Some(item) = stack.pop() {
-        match item {
-            Item::Node(JsxNode::Element(element)) => {
-                if let JsxElementName::Dynamic(value) = element.name {
-                    values.push(value);
-                }
-                for attribute in &element.attributes {
-                    match attribute {
-                        JsxAttribute::Named { value, .. } => match value {
-                            JsxAttributeValue::Expression { value, .. } => values.push(*value),
-                            JsxAttributeValue::Node(node) => stack.push(Item::Node(node)),
-                            JsxAttributeValue::ImplicitTrue | JsxAttributeValue::Text(_) => {}
-                        },
-                        JsxAttribute::Spread { value, .. } => values.push(*value),
-                    }
-                }
-                for child in element.children.iter().rev() {
-                    stack.push(Item::Child(child));
-                }
-            }
-            Item::Node(JsxNode::Fragment { children, .. }) => {
-                for child in children.iter().rev() {
-                    stack.push(Item::Child(child));
-                }
-            }
-            Item::Child(JsxChild::Expression {
-                value,
-                embedded_nodes,
-                ..
-            }) => {
-                values.push(*value);
-                stack.extend(embedded_nodes.iter().map(Item::Node));
-            }
-            Item::Child(JsxChild::Spread { value, .. }) => values.push(*value),
-            Item::Child(JsxChild::Node(node)) => stack.push(Item::Node(node)),
-            Item::Child(JsxChild::Text { .. }) => {}
-        }
-    }
-    values
 }
 
 fn remap_value_id(
