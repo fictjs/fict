@@ -6,6 +6,7 @@ mod nested;
 
 #[derive(Clone, Copy)]
 enum Container<'a> {
+    State,
     Signal,
     Store(Option<&'a str>),
 }
@@ -31,10 +32,7 @@ pub(super) fn collect(
         let BindingPattern::BindingIdentifier(id) = &decl.id else {
             continue;
         };
-        if id.symbol_id.get() != Some(symbol)
-            || scoping.symbol_is_mutated(symbol)
-            || exported.contains(&symbol)
-        {
+        if id.symbol_id.get() != Some(symbol) || exported.contains(&symbol) {
             continue;
         }
         let Some(Expression::CallExpression(call)) =
@@ -51,16 +49,15 @@ pub(super) fn collect(
         let Some(value) = argument.as_expression() else {
             continue;
         };
-        if matches!(module, "fict" | "@fictjs/runtime" | "fict/plus")
-            && name == "$state"
-            && dense(value)
-        {
-            if let Some(proofs) = nested::receivers(semantic, symbol, value) {
-                facts.extend(proofs);
-            }
-            continue;
-        }
         let container = match (module, name.as_str()) {
+            ("fict" | "@fictjs/runtime" | "fict/plus", "$state") if dense(value) => {
+                if let Some(proofs) = nested::receivers(semantic, symbol, value) {
+                    facts.extend(proofs);
+                    continue;
+                }
+                Container::State
+            }
+            _ if scoping.symbol_is_mutated(symbol) => continue,
             (
                 "fict/advanced"
                 | "@fictjs/runtime/advanced"
@@ -150,7 +147,7 @@ fn inspect<'a>(
             }
             field.span
         }
-        Container::Store(None) => reference,
+        Container::State | Container::Store(None) => reference,
     };
     match parents.next()? {
         AstKind::StaticMemberExpression(member)
@@ -177,7 +174,9 @@ fn inspect<'a>(
             receivers.push(receiver);
             Some(())
         }
-        AstKind::AssignmentExpression(write) if matches!(container, Container::Store(Some(_))) => {
+        AstKind::AssignmentExpression(write)
+            if matches!(container, Container::State | Container::Store(Some(_))) =>
+        {
             (write.left.span() == receiver
                 && write.operator == OxcAssignmentOperator::Assign
                 && dense(&write.right)
