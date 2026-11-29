@@ -3,7 +3,9 @@ use fict_diagnostics::{
 };
 use oxc::{
     allocator::Allocator,
-    ast::ast::{ImportOrExportKind, Statement, TSModuleReference},
+    ast::ast::{
+        Declaration, ImportOrExportKind, Statement, TSImportEqualsDeclaration, TSModuleReference,
+    },
     span::Span,
 };
 
@@ -72,49 +74,41 @@ pub fn scan_static_module_requests(source: &str, options: OxcCompileOptions) -> 
     let has_module_syntax = parsed.module_record.has_module_syntax;
     let mut module_requests = Vec::new();
     for statement in &parsed.program.body {
-        match statement {
-            Statement::ImportDeclaration(declaration) => {
-                module_requests.push(ScanModuleRequest {
-                    source: declaration.source.value.to_string(),
-                    kind: ScanModuleRequestKind::Import,
-                    type_only: declaration.import_kind == ImportOrExportKind::Type,
-                    span: source_span(declaration.source.span),
-                });
-            }
-            Statement::ExportNamedDeclaration(declaration) => {
-                let Some(source) = &declaration.source else {
+        let (source, kind, import_kind) = match statement {
+            Statement::ImportDeclaration(decl) => (
+                &decl.source,
+                ScanModuleRequestKind::Import,
+                decl.import_kind,
+            ),
+            Statement::ExportAllDeclaration(decl) => (
+                &decl.source,
+                ScanModuleRequestKind::ReExport,
+                decl.export_kind,
+            ),
+            Statement::ExportNamedDeclaration(decl) => match (&decl.source, &decl.declaration) {
+                (Some(source), _) => (source, ScanModuleRequestKind::ReExport, decl.export_kind),
+                (None, Some(Declaration::TSImportEqualsDeclaration(import))) => {
+                    let Some(request) = import_equals(import) else {
+                        continue;
+                    };
+                    request
+                }
+                _ => continue,
+            },
+            Statement::TSImportEqualsDeclaration(import) => {
+                let Some(request) = import_equals(import) else {
                     continue;
                 };
-                module_requests.push(ScanModuleRequest {
-                    source: source.value.to_string(),
-                    kind: ScanModuleRequestKind::ReExport,
-                    type_only: declaration.export_kind == ImportOrExportKind::Type,
-                    span: source_span(source.span),
-                });
+                request
             }
-            Statement::ExportAllDeclaration(declaration) => {
-                module_requests.push(ScanModuleRequest {
-                    source: declaration.source.value.to_string(),
-                    kind: ScanModuleRequestKind::ReExport,
-                    type_only: declaration.export_kind == ImportOrExportKind::Type,
-                    span: source_span(declaration.source.span),
-                });
-            }
-            Statement::TSImportEqualsDeclaration(declaration) => {
-                let TSModuleReference::ExternalModuleReference(reference) =
-                    &declaration.module_reference
-                else {
-                    continue;
-                };
-                module_requests.push(ScanModuleRequest {
-                    source: reference.expression.value.to_string(),
-                    kind: ScanModuleRequestKind::ImportEquals,
-                    type_only: declaration.import_kind == ImportOrExportKind::Type,
-                    span: source_span(reference.expression.span),
-                });
-            }
-            _ => {}
-        }
+            _ => continue,
+        };
+        module_requests.push(ScanModuleRequest {
+            source: source.value.to_string(),
+            kind,
+            type_only: import_kind == ImportOrExportKind::Type,
+            span: source_span(source.span),
+        });
     }
 
     OxcScanOutput {
@@ -122,6 +116,23 @@ pub fn scan_static_module_requests(source: &str, options: OxcCompileOptions) -> 
         has_module_syntax,
         diagnostics: Vec::new(),
     }
+}
+
+fn import_equals<'a>(
+    decl: &'a TSImportEqualsDeclaration<'a>,
+) -> Option<(
+    &'a oxc::ast::ast::StringLiteral<'a>,
+    ScanModuleRequestKind,
+    ImportOrExportKind,
+)> {
+    let TSModuleReference::ExternalModuleReference(reference) = &decl.module_reference else {
+        return None;
+    };
+    Some((
+        &reference.expression,
+        ScanModuleRequestKind::ImportEquals,
+        decl.import_kind,
+    ))
 }
 
 fn failed_scan(diagnostics: Vec<Diagnostic>) -> OxcScanOutput {
@@ -167,6 +178,8 @@ mod tests {
                 export type * from "./type-star";
                 import legacy = require("./legacy");
                 import type hidden = require("./hidden");
+                export import published = require("./published");
+                export import local = Namespace.Member;
                 import("./dynamic");
             "#,
             options(OxcSourceLanguage::TypeScript, OxcModuleKind::Module),
@@ -190,6 +203,7 @@ mod tests {
                 ("./type-star", ScanModuleRequestKind::ReExport, true),
                 ("./legacy", ScanModuleRequestKind::ImportEquals, false),
                 ("./hidden", ScanModuleRequestKind::ImportEquals, true),
+                ("./published", ScanModuleRequestKind::ImportEquals, false),
             ]
         );
         assert!(

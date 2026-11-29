@@ -272,6 +272,7 @@ for (const [format, facade] of [
       import './setup'
       export * from './dep'
       import legacy = require('./legacy')
+      export import exposed = require('./exposed')
       import('./dynamic')
     `,
     filename: '/fixtures/module.ts',
@@ -289,6 +290,7 @@ for (const [format, facade] of [
       { source: './setup', kind: 'import', typeOnly: false },
       { source: './dep', kind: 'reExport', typeOnly: false },
       { source: './legacy', kind: 'importEquals', typeOnly: false },
+      { source: './exposed', kind: 'importEquals', typeOnly: false },
     ],
   )
   assert.equal(syncScan.diagnostics.length, 0)
