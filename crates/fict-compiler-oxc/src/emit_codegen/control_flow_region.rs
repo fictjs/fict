@@ -98,65 +98,76 @@ fn lower_one<'a>(
         .filter(|output| output.declaration.0 < location.0)
         .map(|output| output.binding)
         .collect();
-    // Literal initializers may cross retained statements when the HIR plan proved that nothing
-    // reads or writes the binding before the dispatcher. Keep every other initializer adjacent so
-    // authored evaluation order cannot change.
-    let mut declaration_indices = BTreeSet::new();
     let mut found = BTreeSet::new();
-    let mut crossed_retained_statement = false;
-    for index in (0..control_index).rev() {
-        if found == expected_outer {
-            break;
+    let mut last_retained = None;
+    for (index, statement) in statements[..control_index].iter().enumerate() {
+        if let Statement::VariableDeclaration(decl) = statement {
+            for (position, item) in decl.declarations.iter().enumerate() {
+                if let Some(binding) =
+                    declarator_binding(item, identities).filter(|id| expected_outer.contains(id))
+                {
+                    found.insert(binding);
+                } else {
+                    last_retained = Some((index, position));
+                }
+            }
+        } else {
+            last_retained = Some((index, 0));
         }
-        let Statement::VariableDeclaration(declaration) = &statements[index] else {
-            crossed_retained_statement = true;
-            continue;
-        };
-        let bindings: Option<Vec<_>> = declaration
-            .declarations
-            .iter()
-            .map(|declarator| declarator_binding(declarator, identities))
-            .collect();
-        let Some(bindings) = bindings else {
-            break;
-        };
-        if bindings.is_empty()
-            || !bindings
-                .iter()
-                .all(|binding| expected_outer.contains(binding))
-        {
-            crossed_retained_statement = true;
-            continue;
-        }
-        if crossed_retained_statement
-            && !declaration.declarations.iter().all(|declarator| {
-                declarator.init.as_ref().is_none_or(|initializer| {
-                    matches!(
-                        initializer,
-                        Expression::BooleanLiteral(_)
-                            | Expression::NullLiteral(_)
-                            | Expression::NumericLiteral(_)
-                            | Expression::BigIntLiteral(_)
-                            | Expression::StringLiteral(_)
-                    )
-                })
-            })
-        {
-            return false;
-        }
-        found.extend(bindings);
-        declaration_indices.insert(index);
     }
     if found != expected_outer {
         return false;
     }
-
+    let builder = AstBuilder::new(allocator);
     let authored = statements.take_in(&allocator);
     let mut outer = ArenaVec::new_in(&allocator);
     let mut body = ArenaVec::new_in(&allocator);
     for (index, statement) in authored.into_iter().enumerate() {
-        if declaration_indices.contains(&index) {
-            body.push(statement);
+        if index < control_index
+            && let Statement::VariableDeclaration(decl) = &statement
+            && decl.declarations.iter().any(|item| {
+                declarator_binding(item, identities).is_some_and(|id| expected_outer.contains(&id))
+            })
+        {
+            let decl = match statement {
+                Statement::VariableDeclaration(decl) => decl.unbox(),
+                _ => unreachable!(),
+            };
+            for (position, mut item) in decl.declarations.into_iter().enumerate() {
+                let output =
+                    declarator_binding(&item, identities).filter(|id| expected_outer.contains(id));
+                // An initializer moved past setup work must keep its authored evaluation point.
+                if let Some(binding) = output
+                    && last_retained.is_some_and(|last| last > (index, position))
+                    && item.init.as_ref().is_some_and(|init| !init.is_literal())
+                {
+                    let mut name = format!("__fictInitial{}", binding.index());
+                    while identities.has_reserved_name(&name) {
+                        name.push('_');
+                    }
+                    let initial = item
+                        .init
+                        .replace(Expression::new_identifier(
+                            item.span,
+                            allocator.alloc_str(&name),
+                            &builder,
+                        ))
+                        .unwrap();
+                    outer.push(super::const_statement(allocator, &name, initial, item.span));
+                }
+                let local = Statement::new_variable_declaration(
+                    decl.span,
+                    decl.kind,
+                    ArenaVec::from_array_in([item], &allocator),
+                    decl.declare,
+                    &builder,
+                );
+                if output.is_some() {
+                    body.push(local)
+                } else {
+                    outer.push(local)
+                }
+            }
             continue;
         }
         if index == control_index {

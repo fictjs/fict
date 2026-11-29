@@ -3638,3 +3638,23 @@ test('HTML parsing and compiled table paths agree in both DOM backends', async (
     )
   }
 })
+
+test('hook control-flow outputs retain composite declaration and initializer order', async () => {
+  await checkDomUpdates(
+    `
+    import {$state} from 'fict'; const history=[]; function initial(){history.push('first');return 'old'};function other(){history.push('second');return 3}
+    function useHeading(){
+      let n=$state(0);let label=initial(), extra=other();
+      if(n>0) label='new';
+      return {text:()=>label+extra, next:()=>n++}
+    }
+    function App(){const {text,next}=useHeading();return <button onClick={next}>{text()}</button>}
+  `,
+    "[host.textContent,history.join(',')]",
+    ['button'],
+    [
+      ['old3', 'first,second'],
+      ['new3', 'first,second'],
+    ],
+  )
+})
