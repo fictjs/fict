@@ -384,6 +384,11 @@ fn compile_normalized_inner(request: NormalizedCompileRequest) -> CompileResult 
     };
     #[allow(unused_mut)]
     let mut emit = emit;
+    crate::metadata_analysis::finalize_default_reference(
+        &mut result.module_metadata,
+        &module_plan,
+        &emit,
+    );
     result.diagnostics.extend(reactive_control_flow_diagnostics(
         &core,
         &local_hook_returns,

@@ -905,3 +905,37 @@ test('named namespaces retain their selected metadata through aliases and destru
   assert.deepEqual(consumer.run(), [6, 6])
   assert.equal(c.moduleMetadata.namespaces.alias.exports.n, 'signal')
 })
+
+test('default expressions publish the representation of their evaluated value', () => {
+  const runtime = {
+    'fict/advanced': require('../packages/runtime/dist/advanced.cjs'),
+    'fict/internal': require('../packages/runtime/dist/internal.cjs'),
+  }
+  const a = transform('import {createSignal} from "fict/advanced";export const n=createSignal(2)')
+  const provider = loadCommonJs(a, runtime)
+  for (const expression of ['n', '(n)', 'n as number']) {
+    const b = transform(
+      'import {n} from "a";export default ' + expression,
+      {},
+      { metadata: [upstream('a', a.moduleMetadata)] },
+    )
+    assert.equal(b.moduleMetadata.exports.default, undefined)
+    const entry = transform(
+      'import n from "b";export const run=()=>n+1',
+      {},
+      { metadata: [upstream('b', b.moduleMetadata)] },
+    )
+    assert.equal(loadCommonJs(entry, { b: loadCommonJs(b, { a: provider }) }).run(), 3)
+  }
+  const manual = transform(
+    'import {createSignal} from "fict/advanced";const n=createSignal(2);export default (n)',
+  )
+  assert.equal(manual.moduleMetadata.exports.default, 'signal')
+  assert.equal(loadCommonJs(manual, runtime).default(), 2)
+  const named = transform(
+    'import {n} from "a";export {n as default}',
+    {},
+    { metadata: [upstream('a', a.moduleMetadata)] },
+  )
+  assert.equal(named.moduleMetadata.exports.default, 'signal')
+})

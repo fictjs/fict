@@ -335,7 +335,7 @@ fn owns_runtime_module_exports_without_type_or_arena_identity() {
             &frontend.module_exports[4],
             ModuleExport::Local {
                 exported,
-                target: ModuleLocalExport::Binding(binding),
+                target: ModuleLocalExport::DefaultReference(binding),
                 ..
             } if exported == "default" && *binding == value.id
         ),

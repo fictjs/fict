@@ -490,7 +490,8 @@ pub(crate) fn generate_module_metadata(
                 target,
                 origin,
             } => match target {
-                ModuleLocalExport::Binding(binding) => {
+                ModuleLocalExport::Binding(binding)
+                | ModuleLocalExport::DefaultReference(binding) => {
                     let imported_namespace = core
                         .hir
                         .bindings
@@ -580,6 +581,38 @@ pub(crate) fn generate_module_metadata(
         .collect();
     generation.diagnostics = local.diagnostics;
     generation
+}
+
+/// A default expression exports the evaluated value. Only an actual implicit read
+/// consumes its accessor: manual factory references and explicit export aliases
+/// keep their callable representation.
+pub(crate) fn finalize_default_reference(
+    metadata: &mut ModuleReactiveMetadata,
+    plan: &ModulePlan,
+    emit: &fict_emit::EmitProgram,
+) {
+    if !matches!(
+        metadata.exports.get("default"),
+        Some(ReactiveExportKind::Signal | ReactiveExportKind::Memo | ReactiveExportKind::Async)
+    ) {
+        return;
+    }
+    let Some(span) = plan.exports.iter().find_map(|export| match export {
+        ModuleExport::Local {
+            target: ModuleLocalExport::DefaultReference(_),
+            origin,
+            ..
+        } => origin.primary_span,
+        _ => None,
+    }) else {
+        return;
+    };
+    if emit.functions.iter().flat_map(|f| &f.operations).any(|op|
+        matches!(op, fict_emit::EmitOperation::ReadReactive {origin, ..} if origin.primary_span == Some(span))) {
+        metadata.exports.remove("default");
+        metadata.origins.remove("default");
+        metadata.select_output_version();
+    }
 }
 
 pub(crate) fn infer_local_hook_returns(

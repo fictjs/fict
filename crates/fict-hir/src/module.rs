@@ -64,6 +64,8 @@ impl ModuleExport {
 pub enum ModuleLocalExport {
     /// A semantic top-level runtime binding.
     Binding(BindingId),
+    /// An identifier evaluated as the default export expression (possibly unwrapped).
+    DefaultReference(BindingId),
     /// An anonymous `export default` expression or declaration.
     DefaultExpression,
 }
@@ -87,8 +89,17 @@ pub fn verify_module_plan(file: &HirFile, plan: &ModulePlan) -> Result<(), Diagn
                 exported, target, ..
             } => {
                 verify_name(exported, "local export", origin, &mut diagnostics);
+                if matches!(target, ModuleLocalExport::DefaultReference(_)) && exported != "default"
+                {
+                    push_error(
+                        &mut diagnostics,
+                        "only the default export may evaluate a default reference",
+                        Some(origin),
+                    );
+                }
                 match target {
-                    ModuleLocalExport::Binding(binding) => {
+                    ModuleLocalExport::Binding(binding)
+                    | ModuleLocalExport::DefaultReference(binding) => {
                         let Some(binding) = file.bindings.get(binding.as_usize()) else {
                             push_error(
                                 &mut diagnostics,

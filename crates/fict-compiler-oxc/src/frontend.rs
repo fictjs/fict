@@ -695,6 +695,16 @@ fn build_module_exports(
         });
     }
 
+    let default_reference = program.body.iter().find_map(|statement| {
+        let Statement::ExportDefaultDeclaration(decl) = statement else {
+            return None;
+        };
+        let Expression::Identifier(id) = decl.declaration.as_expression()?.get_inner_expression()
+        else {
+            return None;
+        };
+        Some(id)
+    });
     for entry in &module_record.local_export_entries {
         if entry.is_type {
             continue;
@@ -702,8 +712,14 @@ fn build_module_exports(
         let Some(exported) = export_name(&entry.export_name) else {
             continue;
         };
-        let target = if let Some(local_name) = entry.local_name.name() {
-            let Some(symbol) = scoping.get_root_binding(local_name.as_str().into()) else {
+        let reference = matches!(entry.export_name, ExportExportName::Default(_))
+            .then_some(default_reference)
+            .flatten();
+        let name = reference
+            .map(|id| id.name.as_str())
+            .or_else(|| entry.local_name.name().map(|name| name.as_str()));
+        let target = if let Some(local_name) = name {
+            let Some(symbol) = scoping.get_root_binding(local_name.into()) else {
                 continue;
             };
             let Some(binding) = symbol_to_binding.get(&symbol).copied() else {
@@ -715,14 +731,18 @@ fn build_module_exports(
             {
                 continue;
             }
-            ModuleLocalExport::Binding(binding)
+            if reference.is_some() {
+                ModuleLocalExport::DefaultReference(binding)
+            } else {
+                ModuleLocalExport::Binding(binding)
+            }
         } else {
             ModuleLocalExport::DefaultExpression
         };
         exports.push(ModuleExport::Local {
             exported,
             target,
-            origin: Origin::source(source_span(entry.span)),
+            origin: Origin::source(source_span(reference.map_or(entry.span, |id| id.span))),
         });
     }
 

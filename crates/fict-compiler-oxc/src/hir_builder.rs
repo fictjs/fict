@@ -3564,7 +3564,9 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             .iter()
             .filter_map(|export| match export {
                 ModuleExport::Local {
-                    target: ModuleLocalExport::Binding(binding),
+                    target:
+                        ModuleLocalExport::Binding(binding)
+                        | ModuleLocalExport::DefaultReference(binding),
                     ..
                 } => Some(SymbolId::from_usize(binding.as_usize())),
                 ModuleExport::Local {
@@ -46529,12 +46531,18 @@ fn build_module_plan(
             } => ModuleExport::Local {
                 exported: exported.clone(),
                 target: match target {
-                    ModuleLocalExport::Binding(binding) => ModuleLocalExport::Binding(
-                        old_to_new
+                    ModuleLocalExport::Binding(binding)
+                    | ModuleLocalExport::DefaultReference(binding) => {
+                        let binding = old_to_new
                             .get(&binding.index())
                             .copied()
-                            .unwrap_or_else(|| BindingId::new(u32::MAX)),
-                    ),
+                            .unwrap_or_else(|| BindingId::new(u32::MAX));
+                        if matches!(target, ModuleLocalExport::DefaultReference(_)) {
+                            ModuleLocalExport::DefaultReference(binding)
+                        } else {
+                            ModuleLocalExport::Binding(binding)
+                        }
+                    }
                     ModuleLocalExport::DefaultExpression => ModuleLocalExport::DefaultExpression,
                 },
                 origin: *origin,
