@@ -17,6 +17,7 @@ enum Item<'a> {
     Expression(&'a Expression<'a>),
     Statement(&'a Statement<'a>),
     Element(&'a JSXElement<'a>),
+    Member(&'a JSXMemberExpression<'a>),
     Fragment(&'a JSXFragment<'a>),
     Pattern(&'a BindingPattern<'a>),
     Type(&'a TSType<'a>),
@@ -39,6 +40,7 @@ impl Item<'_> {
             Self::Expression(node) => node.span(),
             Self::Statement(node) => node.span(),
             Self::Element(node) => node.span(),
+            Self::Member(node) => node.span(),
             Self::Fragment(node) => node.span(),
             Self::Pattern(node) => node.span(),
             Self::Type(node) => node.span(),
@@ -82,6 +84,7 @@ impl<'a> Visit<'a> for Check<'a> {
     queue!(visit_expression, Expression, Expression);
     queue!(visit_statement, Statement, Statement);
     queue!(visit_jsx_element, JSXElement, Element);
+    queue!(visit_jsx_member_expression, JSXMemberExpression, Member);
     queue!(visit_jsx_fragment, JSXFragment, Fragment);
     queue!(visit_binding_pattern, BindingPattern, Pattern);
     queue!(visit_ts_type, TSType, Type);
@@ -104,6 +107,7 @@ pub(crate) fn check(program: &Program<'_>) -> Option<OxcDiagnostic> {
             Item::Expression(node) => walk::walk_expression(&mut check, node),
             Item::Statement(node) => walk::walk_statement(&mut check, node),
             Item::Element(node) => walk::walk_jsx_element(&mut check, node),
+            Item::Member(node) => walk::walk_jsx_member_expression(&mut check, node),
             Item::Fragment(node) => walk::walk_jsx_fragment(&mut check, node),
             Item::Pattern(node) => walk::walk_binding_pattern(&mut check, node),
             Item::Type(node) => walk::walk_ts_type(&mut check, node),
@@ -145,7 +149,12 @@ mod tests {
 
     #[test]
     fn bounds_all_recursive_syntax_families_before_other_visitors() {
+        assert!(!rejected("const view = <UI.Forms.Input />"));
         for source in [
+            format!(
+                "const view = <UI{} />",
+                ".Item".repeat(super::MAX_NESTING + 1)
+            ),
             format!("const v = {}1{}", "(".repeat(1500), ")".repeat(1500)),
             format!("const v = {}1{}", "{c:".repeat(1500), "}".repeat(1500)),
             format!(
