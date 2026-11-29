@@ -430,3 +430,28 @@ test('explicit __esModule values remain ordinary exports across CommonJS imports
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('anonymous default exports receive their JavaScript name before evaluation', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fict-cjs-default-name-'))
+  try {
+    for (const [name, source] of Object.entries({
+      a: 'import {seen} from "./b.cjs";export {seen};export default function(){return 3}',
+      b: 'import f from "./a.cjs";export const seen=[f.name,f()]',
+      klass: 'export default class { static seen=this.name }',
+      custom: 'export default class { static name="custom" }',
+      arrow: 'export default ()=>3',
+      expr: 'export default (function(){})',
+    })) {
+      const file = path.join(dir, name + '.cjs')
+      writeFileSync(file, compileCommonJs(source, file))
+    }
+    assert.deepEqual(require(path.join(dir, 'a.cjs')).seen, ['default', 3])
+    const klass = require(path.join(dir, 'klass.cjs')).default
+    assert.deepEqual([klass.name, klass.seen], ['default', 'default'])
+    assert.equal(require(path.join(dir, 'custom.cjs')).default.name, 'custom')
+    for (const name of ['arrow', 'expr'])
+      assert.equal(require(path.join(dir, name + '.cjs')).default.name, 'default')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

@@ -56,6 +56,11 @@ pub(crate) fn lower_standard_esm_to_commonjs<'a>(
         return Ok(());
     }
 
+    let hoist_default_function = program.body.iter().any(|statement| {
+        matches!(statement,
+        Statement::ExportDefaultDeclaration(export) if matches!(&export.declaration,
+            oxc::ast::ast::ExportDefaultDeclarationKind::FunctionDeclaration(f) if f.id.is_none()))
+    });
     let export_origins = export_origin_entries(program);
     let mixed_default_namespace_symbols = mixed_default_namespace_symbols(program);
     let original_symbol_names: Vec<_> = scoping.symbol_names().map(str::to_owned).collect();
@@ -155,9 +160,81 @@ pub(crate) fn lower_standard_esm_to_commonjs<'a>(
     };
     let _ = traverse_mut(&mut adapter, allocator, program, scoping, ());
 
-    inject_commonjs_prelude(allocator, program, &adapter, authored_module)?;
+    let hoisted = default_local
+        .filter(|name| restore_default_name(allocator, program, name, hoist_default_function));
+    inject_commonjs_prelude(allocator, program, &adapter, authored_module, hoisted)?;
     program.source_type = program.source_type.with_commonjs(true);
     Ok(())
+}
+
+/// The runner binds anonymous default values to an internal variable. Restore
+/// JS NamedEvaluation before a class executes its static fields or blocks.
+fn restore_default_name<'a>(
+    allocator: &'a Allocator,
+    program: &mut Program<'a>,
+    name: &'a str,
+    hoist: bool,
+) -> bool {
+    use oxc::ast::ast::{
+        BindingPattern, FunctionType, ObjectPropertyKind, PropertyKey, PropertyKind,
+    };
+    let builder = AstBuilder::new(allocator);
+    for statement in &mut program.body {
+        let Statement::VariableDeclaration(var) = statement else {
+            continue;
+        };
+        let [decl] = var.declarations.as_mut_slice() else {
+            continue;
+        };
+        if !matches!(&decl.id, BindingPattern::BindingIdentifier(id) if id.name == name) {
+            continue;
+        }
+        let Some(init) = &mut decl.init else { continue };
+        if hoist && matches!(init, Expression::FunctionExpression(_)) {
+            let Some(Expression::FunctionExpression(mut function)) = decl.init.take() else {
+                unreachable!()
+            };
+            function.r#type = FunctionType::FunctionDeclaration;
+            function.id = Some(BindingIdentifier::new(function.span, name, &builder));
+            *statement = Statement::FunctionDeclaration(function);
+            return true;
+        }
+        let anonymous = match init.get_inner_expression() {
+            Expression::ArrowFunctionExpression(_) => true,
+            Expression::FunctionExpression(f) => f.id.is_none(),
+            Expression::ClassExpression(c) => c.id.is_none(),
+            _ => false,
+        };
+        if anonymous {
+            init.replace_with(|value| {
+                let span = value.span();
+                let property = ObjectPropertyKind::new_object_property(
+                    span,
+                    PropertyKind::Init,
+                    PropertyKey::new_static_identifier(span, "default", &builder),
+                    value,
+                    false,
+                    false,
+                    false,
+                    &builder,
+                );
+                let object = Expression::new_object_expression(
+                    span,
+                    ArenaVec::from_array_in([property], &allocator),
+                    &builder,
+                );
+                Expression::new_static_member_expression(
+                    span,
+                    object,
+                    IdentifierName::new(span, "default", &builder),
+                    false,
+                    &builder,
+                )
+            });
+        }
+        return false;
+    }
+    false
 }
 
 struct ModuleSemantics {
@@ -578,6 +655,7 @@ fn inject_commonjs_prelude<'a>(
     program: &mut Program<'a>,
     adapter: &CommonJsRunnerAdapter<'a>,
     authored_module: bool,
+    hoisted_default: Option<&str>,
 ) -> Result<(), Box<Diagnostic>> {
     if authored_module && !program.has_use_strict_directive() {
         let builder = AstBuilder::new(allocator);
@@ -587,6 +665,11 @@ fn inject_commonjs_prelude<'a>(
     }
 
     let mut sources = Vec::new();
+    if let Some(name) = hoisted_default {
+        sources.push(format!(
+            "Object.defineProperty({name}, \"name\", {{ value: \"default\", configurable: true }});"
+        ));
+    }
     if adapter.uses_require {
         sources.push(format!("const {} = require;", adapter.require_local));
     }
