@@ -138,7 +138,7 @@ struct CrossFunctionFacts<'a> {
     local_hook_returns: &'a BTreeMap<BindingId, ImportedHookReturn>,
     structured_hook_roots: &'a BTreeMap<BindingId, StructuredHookRootSite>,
     structured_hook_members: &'a BTreeMap<(BindingId, ImportedHookPropertyMatch), Origin>,
-    list_parameter_bindings: &'a BTreeSet<BindingId>,
+    list_live_bindings: &'a BTreeSet<BindingId>,
     jsx_getters: &'a jsx_consumers::JsxGetterFacts,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,8 +256,8 @@ fn lower_program(
         collect_reactive_binding_sites(hir, scopes, &captured_write_bindings, local_hook_returns)?;
     let structured_hook_roots = collect_structured_hook_root_sites(hir, local_hook_returns)?;
     let structured_hook_members = collect_structured_hook_member_uses(hir, &structured_hook_roots);
-    let list_parameter_bindings = hir.jsx_list_parameter_bindings();
-    let mut jsx_getters = list_parameter_bindings.clone();
+    let list_live_bindings = hir.jsx_list_live_bindings();
+    let mut jsx_getters = list_live_bindings.clone();
     jsx_getters.extend(reactive_bindings.keys().copied());
     jsx_getters.extend(
         hir.functions
@@ -289,7 +289,7 @@ fn lower_program(
         local_hook_returns,
         structured_hook_roots: &structured_hook_roots,
         structured_hook_members: &structured_hook_members,
-        list_parameter_bindings: &list_parameter_bindings,
+        list_live_bindings: &list_live_bindings,
         jsx_getters: &jsx_getters,
     };
     let mut functions = Vec::with_capacity(hir.functions.len());
@@ -969,7 +969,7 @@ fn lower_function(
         local_hook_returns,
         structured_hook_roots,
         structured_hook_members,
-        list_parameter_bindings,
+        list_live_bindings,
         jsx_getters,
     } = *facts;
     let function = &hir.functions[function_id.as_usize()];
@@ -1997,7 +1997,7 @@ fn lower_function(
                             &mut operations,
                             cleanup,
                             reactive_bindings,
-                            list_parameter_bindings,
+                            list_live_bindings,
                             jsx_getters,
                         )?;
                     } else {
@@ -2418,7 +2418,7 @@ fn lower_jsx_instruction(
     operations: &mut Vec<EmitOperation>,
     cleanup: CleanupOwner,
     reactive_bindings: &BTreeMap<BindingId, ReactiveBindingSite>,
-    list_parameter_bindings: &BTreeSet<BindingId>,
+    list_live_bindings: &BTreeSet<BindingId>,
     jsx_getters: &jsx_consumers::JsxGetterFacts,
 ) -> Result<(), DiagnosticBundle> {
     let Some(template) = hir.templates.get(template_id.as_usize()) else {
@@ -2463,7 +2463,7 @@ fn lower_jsx_instruction(
         return Ok(());
     }
     let trusted_lists =
-        trusted_jsx_list_values(&template.root, reactive_bindings, list_parameter_bindings);
+        trusted_jsx_list_values(&template.root, reactive_bindings, list_live_bindings);
     let serialized = serialize_template_with_lists(&template.root, &trusted_lists)?;
     if declared_templates.insert(template_id) {
         let preferred = format!("__fict_tmpl{}", template_id.index());
@@ -2842,7 +2842,7 @@ fn lower_jsx_instruction(
                     key: list.key,
                     key_source: list.key_source,
                     key_alias_initializer: list.key_alias_initializer,
-                    row_memo: list.reactive_row_local.then_some(RuntimeHelper::Memo),
+                    row_memo: list.reactive_row_local.map(|_| RuntimeHelper::Memo),
                     render: list.callback,
                     render_key,
                     item_references: list.item_references,

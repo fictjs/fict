@@ -433,7 +433,7 @@ pub(super) fn raw_jsx_list_expression(
         key,
         key_source,
         key_alias_initializer,
-        reactive_row_local: row_local.is_some(),
+        reactive_row_local: row_local,
         item_references: references.item_references,
         index_references: references.index_references,
         needs_index: index.is_some(),

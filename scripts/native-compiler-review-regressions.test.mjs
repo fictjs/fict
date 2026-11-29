@@ -755,3 +755,19 @@ test('C17 direct control observes reads in local predicates and diagnoses effect
     JSON.stringify(rejected.diagnostics),
   )
 })
+
+test('retained keyed components read the current memoized row local and index', async () => {
+  for (const fine of [true, false]) {
+    const result = await renderCase(
+      {
+        declarations: 'function Item({label,i}){return <i>{label}:{i}</i>}',
+        body: `let rows=$state([{id:1,x:'A'},{id:2,x:'B'}]);
+        return <div><button onClick={()=>{rows=[{id:2,x:'C'},{id:1,x:'D'}]}}/>
+          {rows.map((r,i)=>{const label=r.x;return <Item key={r.id} label={label} i={i}/>})}</div>`,
+        steps: [record, click, record],
+      },
+      fine,
+    )
+    assert.deepEqual(result, ['A:0B:1', 'C:0D:1'])
+  }
+})

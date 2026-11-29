@@ -108,7 +108,7 @@ pub struct JsxListExpression {
     /// Callback-local const initializer replaced by the runtime key, when key aliases are used.
     pub key_alias_initializer: Option<Origin>,
     /// The leading callback-local const depends on the current row or index.
-    pub reactive_row_local: bool,
+    pub reactive_row_local: Option<BindingId>,
     /// Exact semantic reads of the row or a derived callback local.
     pub item_references: Vec<Origin>,
     /// Exact semantic references to the callback index parameter.
@@ -251,9 +251,9 @@ pub struct JsxTemplate {
 }
 
 impl HirFile {
-    /// Collect item and index bindings supplied to JSX list callbacks.
+    /// Collect item, index and memoized local bindings read inside JSX list callbacks.
     #[must_use]
-    pub fn jsx_list_parameter_bindings(&self) -> BTreeSet<BindingId> {
+    pub fn jsx_list_live_bindings(&self) -> BTreeSet<BindingId> {
         enum Item<'a> {
             Node(&'a JsxNode),
             Child(&'a JsxChild),
@@ -287,6 +287,7 @@ impl HirFile {
                         if let Some(list) = list
                             && let Some(function) = self.functions.get(list.callback.as_usize())
                         {
+                            bindings.extend(list.reactive_row_local);
                             bindings.extend(
                                 function
                                     .parameters
