@@ -262,3 +262,33 @@ test('class definitions track eager dependencies but exclude method and instance
     'updated-method:20',
   ])
 })
+
+test('immutable hook aliases publish their return contracts across modules', () => {
+  const transform = (code, metadata = []) =>
+    binding.transformSync({
+      code,
+      filename: '/hooks.ts',
+      moduleKind: 'module',
+      metadata,
+      options: { strictGuarantee: true },
+    })
+  const provider = transform(`import {$state} from 'fict';
+    function useCount(){let n=$state(2);return {n,inc:()=>n++}}
+    const useSecond=useCount; export const useThird=useSecond;`)
+  assert.equal(provider.moduleMetadata.hooks?.useThird?.objectProps.n, 'signal')
+  const consumer = transform(
+    `import {useThird} from 'source';export const useAgain=useThird;
+    export function useWrapper(){return useAgain()}`,
+    [
+      {
+        request: 'source',
+        resolvedId: '/source.ts',
+        fingerprint: 'source',
+        status: 'resolved',
+        metadata: provider.moduleMetadata,
+      },
+    ],
+  )
+  assert.deepEqual(consumer.moduleMetadata.hooks.useAgain, provider.moduleMetadata.hooks.useThird)
+  assert.deepEqual(consumer.moduleMetadata.hooks.useWrapper, provider.moduleMetadata.hooks.useThird)
+})

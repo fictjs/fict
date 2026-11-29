@@ -745,9 +745,20 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
             Some((binding, hook_annotation(frontend, function)?))
         })
         .collect();
-    let mut hooks = annotated_hooks.clone();
+    let aliases = immutable_hook_aliases(&core.hir, &reassigned);
+    let mut seeds = annotated_hooks.clone();
+    for binding in &core.hir.bindings {
+        if let Some(shape) = binding
+            .import
+            .as_ref()
+            .and_then(|import| import.hook_return.as_ref())
+        {
+            seeds.insert(binding.id, hook_info_from_imported(shape));
+        }
+    }
+    let mut hooks = seeds.clone();
     for _ in 0..=core.hir.functions.len() {
-        let mut next = annotated_hooks.clone();
+        let mut next = seeds.clone();
         for function in &core.hir.functions {
             let Some(binding) = function.binding else {
                 continue;
@@ -764,6 +775,15 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
                 && !hook_info_is_empty(info)
             {
                 next.insert(binding, info.clone());
+            }
+        }
+        let mut queue: Vec<_> = next.keys().copied().collect();
+        while let Some(source) = queue.pop() {
+            for &alias in aliases.get(&source).into_iter().flatten() {
+                if !next.contains_key(&alias) {
+                    next.insert(alias, next[&source].clone());
+                    queue.push(alias);
+                }
             }
         }
         if next == hooks {
@@ -792,6 +812,50 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
     }
     facts.namespaces = collect_local_namespaces(frontend, &facts.exports, &facts.hooks);
     facts
+}
+
+/// A const initialized from a stable callable has the same return contract,
+/// including aliases captured from enclosing functions or supplied by an import.
+fn immutable_hook_aliases(
+    file: &HirFile,
+    reassigned: &BTreeSet<BindingId>,
+) -> BTreeMap<BindingId, Vec<BindingId>> {
+    let mut aliases = BTreeMap::<_, Vec<_>>::new();
+    for function in &file.functions {
+        for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+            let HirInstructionKind::Declare {
+                local,
+                declaration_kind: DeclarationKind::Const,
+                initializer: Some(value),
+            } = instruction.kind
+            else {
+                continue;
+            };
+            let Some(HirInstructionKind::Read { place }) = function
+                .instruction_for_result(value)
+                .map(|instruction| &instruction.kind)
+            else {
+                continue;
+            };
+            if !place.projections.is_empty() {
+                continue;
+            }
+            let source = match place.base {
+                PlaceBase::Local(local) => local,
+                PlaceBase::Ssa(name) => name.local,
+                _ => continue,
+            };
+            if let (Some(source), Some(alias)) = (
+                function.locals[source.as_usize()].binding,
+                function.locals[local.as_usize()].binding,
+            ) && !reassigned.contains(&source)
+                && !reassigned.contains(&alias)
+            {
+                aliases.entry(source).or_default().push(alias);
+            }
+        }
+    }
+    aliases
 }
 
 fn reassigned_bindings(file: &HirFile) -> BTreeSet<BindingId> {
