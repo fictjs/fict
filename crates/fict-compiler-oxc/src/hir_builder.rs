@@ -1893,19 +1893,16 @@ fn apply_resolved_import_metadata(
             fict_hir::ImportedName::Named(exported) => Some(exported.as_str()),
             fict_hir::ImportedName::Namespace => None,
         };
+        let Some(parent) = metadata.import_parent(import) else {
+            continue;
+        };
         import.reactive = exported
-            .and_then(|exported| metadata.exports.get(exported))
+            .and_then(|exported| parent.exports.get(exported))
             .map(imported_reactive_kind);
         import.hook_return = exported
-            .and_then(|exported| metadata.hooks.get(exported))
+            .and_then(|exported| parent.hooks.get(exported))
             .map(imported_hook_return);
-        let namespace = match &import.imported {
-            fict_hir::ImportedName::Namespace | fict_hir::ImportedName::ImportEquals => {
-                Some(metadata)
-            }
-            fict_hir::ImportedName::Default => metadata.namespaces.get("default"),
-            fict_hir::ImportedName::Named(exported) => metadata.namespaces.get(exported),
-        };
+        let namespace = metadata.import_namespace(import);
         import.reactive_members = namespace.map_or_else(Vec::new, flatten_reactive_members);
         import.hook_members = namespace.map_or_else(Vec::new, flatten_hook_members);
     }

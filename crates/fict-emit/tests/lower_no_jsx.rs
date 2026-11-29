@@ -927,6 +927,7 @@ fn lowers_only_binding_aware_runtime_keyed_list_calls() {
         display_name: "list".into(),
         import: Some(ImportBinding {
             source: "fict/internal/list".into(),
+            namespace_path: Vec::new(),
             imported: ImportedName::Named("createKeyedList".into()),
             kind: ImportKind::Value,
             reactive: None,
@@ -1068,6 +1069,7 @@ fn tracks_preserved_memo_store_resource_and_selector_calls() {
         display_name: name.into(),
         import: Some(ImportBinding {
             source: source.into(),
+            namespace_path: Vec::new(),
             imported: ImportedName::Named(name.into()),
             kind: ImportKind::Value,
             reactive: None,

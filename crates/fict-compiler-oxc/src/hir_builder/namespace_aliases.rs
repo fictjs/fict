@@ -8,15 +8,19 @@ pub(super) fn propagate(
     semantic: &Semantic<'_>,
     snapshot: &[ResolvedMetadataInput],
 ) -> BTreeMap<SourceSpan, String> {
-    let sources: BTreeSet<_> = snapshot
+    let sources: BTreeMap<_, _> = snapshot
         .iter()
-        .filter_map(|entry| entry.metadata.as_ref().map(|_| entry.request.as_str()))
+        .filter_map(|entry| Some((entry.request.as_str(), entry.metadata.as_ref()?)))
         .collect();
+    let is_namespace = |import: &fict_hir::ImportBinding| {
+        sources
+            .get(import.source.as_str())
+            .and_then(|metadata| metadata.import_namespace(import))
+            .is_some()
+    };
     let mut queue = VecDeque::new();
     for binding in &frontend.bindings {
-        if binding.import.as_ref().is_some_and(|import| {
-            import.imported == ImportedName::Namespace && sources.contains(import.source.as_str())
-        }) {
+        if binding.import.as_ref().is_some_and(is_namespace) {
             queue.push_back(binding.id.as_usize());
         }
     }
@@ -72,16 +76,20 @@ pub(super) fn propagate(
         let Some(import) = frontend.bindings[index].import.clone() else {
             continue;
         };
-        if import.imported != ImportedName::Namespace {
-            continue;
-        }
         for (target, name) in edges.remove(&index).unwrap_or_default() {
             let mut alias = import.clone();
             if let Some(name) = name {
+                match &import.imported {
+                    ImportedName::Named(parent) => alias.namespace_path.push(parent.clone()),
+                    ImportedName::Default => alias.namespace_path.push("default".into()),
+                    ImportedName::Namespace | ImportedName::ImportEquals => {}
+                }
                 alias.imported = ImportedName::Named(name);
             }
+            if is_namespace(&alias) {
+                queue.push_back(target);
+            }
             frontend.bindings[target].import = Some(alias);
-            queue.push_back(target);
         }
     }
     keys

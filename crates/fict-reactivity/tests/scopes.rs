@@ -248,6 +248,7 @@ fn propagates_state_into_pure_derived_bindings_and_active_blocks() {
             display_name: name.into(),
             import: Some(ImportBinding {
                 source: source.into(),
+                namespace_path: Vec::new(),
                 imported: ImportedName::Named(name.into()),
                 kind: ImportKind::Value,
                 reactive: None,

@@ -70,6 +70,25 @@ impl ModuleReactiveMetadata {
         }
     }
 
+    /// Metadata owning the selected export of a namespace alias.
+    pub fn import_parent(&self, import: &fict_hir::ImportBinding) -> Option<&Self> {
+        import
+            .namespace_path
+            .iter()
+            .try_fold(self, |parent, key| parent.namespaces.get(key))
+    }
+
+    /// Contents of an import which itself denotes a namespace.
+    pub fn import_namespace(&self, import: &fict_hir::ImportBinding) -> Option<&Self> {
+        use fict_hir::ImportedName;
+        let parent = self.import_parent(import)?;
+        match &import.imported {
+            ImportedName::Namespace | ImportedName::ImportEquals => Some(parent),
+            ImportedName::Named(name) => parent.namespaces.get(name),
+            ImportedName::Default => parent.namespaces.get("default"),
+        }
+    }
+
     pub(crate) fn has_resource_kind(&self) -> bool {
         self.exports
             .values()

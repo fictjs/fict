@@ -236,7 +236,9 @@ impl ImportedHookReturn {
 pub struct ImportBinding {
     /// Exact source specifier.
     pub source: String,
-    /// Exported symbol shape.
+    /// Namespace ancestors of a member selected by immutable destructuring.
+    pub namespace_path: Vec<String>,
+    /// Exported symbol shape within that namespace.
     pub imported: ImportedName,
     /// Runtime/type role.
     pub kind: ImportKind,

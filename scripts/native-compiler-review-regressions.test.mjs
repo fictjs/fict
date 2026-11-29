@@ -882,3 +882,26 @@ test('synchronous predicates observe object rows and default parameters at invoc
     )
   }
 })
+
+test('named namespaces retain their selected metadata through aliases and destructuring', () => {
+  const a = transform('import {createSignal} from "fict/advanced";export const n=createSignal(2)')
+  const provider = loadCommonJs(a, {
+    'fict/advanced': require('../packages/runtime/dist/advanced.cjs'),
+  })
+  const b = transform(
+    'export * as ctx from "a";export const n=90',
+    {},
+    { metadata: [upstream('a', a.moduleMetadata)] },
+  )
+  const barrel = loadCommonJs(b, { a: provider })
+  const c = transform(
+    'import {ctx} from "b";const alias=ctx;const {n:count}=alias;export {alias};export const run=()=>[alias.n+1,count+1]',
+    {},
+    { metadata: [upstream('b', b.moduleMetadata)] },
+  )
+  const consumer = loadCommonJs(c, { b: barrel })
+  assert.deepEqual(consumer.run(), [3, 3])
+  provider.n(5)
+  assert.deepEqual(consumer.run(), [6, 6])
+  assert.equal(c.moduleMetadata.namespaces.alias.exports.n, 'signal')
+})

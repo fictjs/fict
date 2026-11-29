@@ -496,8 +496,17 @@ pub(crate) fn generate_module_metadata(
                         .bindings
                         .get(binding.as_usize())
                         .and_then(|binding| binding.import.as_ref())
-                        .filter(|import| import.imported == ImportedName::Namespace)
-                        .and_then(|import| builder.resolve(&import.source));
+                        .filter(|import| {
+                            import.imported == ImportedName::Namespace
+                                || !import.reactive_members.is_empty()
+                                || !import.hook_members.is_empty()
+                        })
+                        .and_then(|import| {
+                            builder
+                                .resolve(&import.source)?
+                                .import_namespace(import)
+                                .cloned()
+                        });
                     let namespace = local
                         .namespaces
                         .get(binding)
@@ -520,7 +529,11 @@ pub(crate) fn generate_module_metadata(
                             .filter(|i| !is_fict_runtime_source(&i.source))
                             && let Some(upstream) = builder.resolve(&import.source)
                         {
-                            let origin = if import.imported == ImportedName::Namespace {
+                            // Destructuring declares a new local export binding, even when
+                            // the selected member holds the same accessor object.
+                            let origin = if !import.namespace_path.is_empty() {
+                                Some((String::new(), symbol.display_name.clone()))
+                            } else if import.imported == ImportedName::Namespace {
                                 builder.origin(
                                     &import.source,
                                     &ModuleReactiveMetadata::new(),

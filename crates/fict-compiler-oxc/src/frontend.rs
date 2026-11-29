@@ -851,6 +851,7 @@ fn build_bindings(
             let flags = scoping.symbol_flags(symbol);
             let import = imports.get(&symbol).map(|record| ImportBinding {
                 source: record.source.clone(),
+                namespace_path: Vec::new(),
                 imported: record.imported.clone(),
                 kind: if record.type_only {
                     ImportKind::TypeOnly
