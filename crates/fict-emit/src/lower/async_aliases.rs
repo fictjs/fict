@@ -36,7 +36,7 @@ pub(super) fn collect_async_alias_sites(
                     owner: function.id,
                     binding,
                     kind: ReactiveSlotKind::AsyncAccessor,
-                    call_value: false,
+                    call_mode: Default::default(),
                     alias_initializer: Some(initializer),
                     origin: instruction.origin,
                 },

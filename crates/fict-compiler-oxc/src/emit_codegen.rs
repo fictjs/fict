@@ -55,6 +55,7 @@ use oxc::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+mod call_values;
 mod component_lowering;
 mod conditional_return;
 mod control_flow_region;
@@ -1543,7 +1544,7 @@ struct ReadRewrite {
     accessor_depth: u16,
     projection_count: usize,
     optional_accessor: bool,
-    call_value: bool,
+    call_mode: fict_emit::ReactiveCallMode,
     preserve_accessor: bool,
 }
 fn projection_is_optional(projection: &fict_hir::Projection) -> bool {
@@ -1562,7 +1563,7 @@ fn read_rewrites(emit: &EmitProgram) -> (BTreeMap<(u32, u32), ReadRewrite>, Vec<
                 slot,
                 projections,
                 accessor_depth,
-                call_value,
+                call_mode,
                 origin,
                 ..
             } = operation
@@ -1605,7 +1606,7 @@ fn read_rewrites(emit: &EmitProgram) -> (BTreeMap<(u32, u32), ReadRewrite>, Vec<
                             .checked_sub(1)
                             .and_then(|index| projections.get(index))
                             .is_some_and(projection_is_optional),
-                        call_value: *call_value,
+                        call_mode: *call_mode,
                         preserve_accessor: slot
                             .is_some_and(|slot| slot.kind == ReactiveSlotKind::AsyncAccessor),
                     },
@@ -4581,12 +4582,22 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
         }
         let callee_span = call.callee.span();
         let callee_location = (callee_span.start, callee_span.end);
-        if self.reads.get(&callee_location).is_some_and(|rewrite| {
-            !rewrite.call_value && usize::from(rewrite.accessor_depth) == rewrite.projection_count
-        }) {
+        use fict_emit::ReactiveCallMode;
+        let mode = self
+            .reads
+            .get(&callee_location)
+            .filter(|rewrite| usize::from(rewrite.accessor_depth) == rewrite.projection_count)
+            .map(|rewrite| rewrite.call_mode);
+        if matches!(
+            mode,
+            Some(ReactiveCallMode::Accessor | ReactiveCallMode::Scalar)
+        ) {
             self.matched_reads.insert(callee_location);
         }
         walk_mut::walk_call_expression(self, call);
+        if mode == Some(ReactiveCallMode::Dynamic) && call.arguments.is_empty() {
+            self.resolve_zero_argument_value_call(call);
+        }
         self.resources.rewrite_call(
             self.allocator,
             self.vnode_prop_helper,

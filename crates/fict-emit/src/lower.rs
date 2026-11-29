@@ -129,7 +129,7 @@ struct ReactiveBindingSite {
     owner: FunctionId,
     binding: BindingId,
     kind: ReactiveSlotKind,
-    call_value: bool,
+    call_mode: crate::ReactiveCallMode,
     alias_initializer: Option<ValueId>,
     origin: Origin,
 }
@@ -624,19 +624,29 @@ fn collect_reactive_binding_sites(
                 continue;
             };
             let is_state = call.macro_kind == Some(FictMacroKind::State);
-            let call_value = slot_kind == ReactiveSlotKind::Async
-                || is_state
-                    && call
-                        .arguments
+            let call_mode = match call.macro_kind {
+                Some(FictMacroKind::Async) => crate::ReactiveCallMode::Value,
+                Some(FictMacroKind::Memo) => crate::ReactiveCallMode::Dynamic,
+                Some(FictMacroKind::State) => {
+                    call.arguments
                         .first()
-                        .is_some_and(|argument| function_value(function, argument.value).is_some());
+                        .map_or(crate::ReactiveCallMode::Scalar, |arg| {
+                            match &function.values[arg.value.as_usize()].kind {
+                                ValueKind::Function(_) => crate::ReactiveCallMode::Value,
+                                ValueKind::Literal(_) => crate::ReactiveCallMode::Scalar,
+                                _ => crate::ReactiveCallMode::Dynamic,
+                            }
+                        })
+                }
+                _ => crate::ReactiveCallMode::Accessor,
+            };
             insert_reactive_binding_site(
                 &mut sites,
                 ReactiveBindingSite {
                     owner,
                     binding,
                     kind: slot_kind,
-                    call_value,
+                    call_mode,
                     alias_initializer: None,
                     origin: instruction.origin,
                 },
@@ -668,7 +678,11 @@ fn collect_reactive_binding_sites(
                         owner,
                         binding,
                         kind: ReactiveSlotKind::Memo,
-                        call_value: async_locals.contains(&local),
+                        call_mode: if async_locals.contains(&local) {
+                            crate::ReactiveCallMode::Value
+                        } else {
+                            crate::ReactiveCallMode::Dynamic
+                        },
                         alias_initializer: None,
                         origin,
                     },
@@ -688,10 +702,33 @@ fn collect_reactive_binding_sites(
                 continue;
             };
             if state_bindings.contains(&binding)
-                && function_value(function, *value).is_some()
+                && place.projections.is_empty()
                 && let Some(site) = sites.get_mut(&binding)
             {
-                site.call_value = true;
+                use crate::ReactiveCallMode::{Dynamic, Scalar, Value};
+                let assigned = match &function.values[value.as_usize()].kind {
+                    ValueKind::Function(_) => Value,
+                    ValueKind::Literal(_) => Scalar,
+                    _ if function
+                        .instruction_for_result(*value)
+                        .is_some_and(|instruction| match instruction.kind {
+                            HirInstructionKind::Unary { .. } => true,
+                            HirInstructionKind::Binary { operator, .. } => !matches!(
+                                operator,
+                                fict_hir::BinaryOperator::LogicalAnd
+                                    | fict_hir::BinaryOperator::LogicalOr
+                                    | fict_hir::BinaryOperator::NullishCoalescing
+                            ),
+                            _ => false,
+                        }) =>
+                    {
+                        Scalar
+                    }
+                    _ => Dynamic,
+                };
+                if assigned != site.call_mode {
+                    site.call_mode = Dynamic;
+                }
             }
         }
     }
@@ -1229,26 +1266,16 @@ fn lower_function(
             })
             .map(|(local, _, _, _, slot)| (*local, *slot)),
     );
-    let call_value_slots: BTreeSet<_> = sites
+    let call_modes: BTreeMap<_, _> = sites
         .iter()
-        .filter(|site| {
-            matches!(
-                site.kind,
-                ReactiveSiteKind::Macro(
-                    FictMacroKind::State | FictMacroKind::Memo | FictMacroKind::Async
-                )
-            ) && site
-                .local
-                .and_then(|local| function.locals[local.as_usize()].binding)
-                .and_then(|binding| reactive_bindings.get(&binding))
-                .is_some_and(|site| site.call_value)
+        .filter_map(|site| {
+            let binding = function.locals[site.local?.as_usize()].binding?;
+            Some((site.slot, reactive_bindings.get(&binding)?.call_mode))
         })
-        .map(|site| site.slot)
         .chain(
             captured_sites
                 .iter()
-                .filter(|(_, site, _)| site.call_value)
-                .map(|(_, _, slot)| *slot),
+                .map(|(_, site, slot)| (*slot, site.call_mode)),
         )
         .collect();
     let mut slots: Vec<_> = sites
@@ -1483,7 +1510,11 @@ fn lower_function(
                         source_result: site.result,
                         projections: Vec::new(),
                         accessor_depth: 0,
-                        call_value: site.kind == ReactiveSlotKind::Async,
+                        call_mode: if site.kind == ReactiveSlotKind::Async {
+                            crate::ReactiveCallMode::Value
+                        } else {
+                            crate::ReactiveCallMode::Accessor
+                        },
                         target,
                         helper: None,
                         origin: instruction.origin,
@@ -1710,8 +1741,7 @@ fn lower_function(
                         source_result: result,
                         projections: place.projections.clone(),
                         accessor_depth,
-                        call_value: call_value_slots.contains(&slot)
-                            || slots[slot.as_usize()].kind == ReactiveSlotKind::Async,
+                        call_mode: if slots[slot.as_usize()].kind == ReactiveSlotKind::Async { crate::ReactiveCallMode::Value } else { call_modes.get(&slot).copied().unwrap_or_default() },
                         target,
                         helper: None,
                         origin: instruction.origin,

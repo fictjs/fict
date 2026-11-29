@@ -50,7 +50,7 @@ pub(super) fn lower_component_roots(
                 slot,
                 origin,
                 accessor_depth,
-                call_value: false,
+                call_mode: crate::ReactiveCallMode::Accessor | crate::ReactiveCallMode::Scalar,
                 ..
             } if slots
                 .get(slot.as_usize())

@@ -3531,3 +3531,27 @@ test('JSX component roles determine prop reactivity independently of binding spe
     assert.ok(!result.code.includes('const d = n * 2'))
   }
 })
+
+test('calls invoke stored and derived functions without treating arguments as signal writes', async () => {
+  await checkDomUpdates(
+    `
+    import {$state,$memo} from 'fict'
+    const make = n => (x=3)=>n+x, a=x=>'a'+x, b=x=>'b'+x
+    function App(){let fn=$state(make(10)), flag=$state(true);const pick=flag?a:b;const adder=$memo(()=>x=>x+(flag?1:2));
+      return <button onClick={()=>flag=false}>{fn(5)}|{fn()}|{typeof fn}|{pick(2)}|{adder(5)}</button>}
+  `,
+    'host.textContent',
+    ['button'],
+    ['15|13|function|a2|6', '15|13|function|b2|7'],
+  )
+  await checkDomUpdates(
+    `import {$state} from 'fict';const add=x=>x+2;
+     function App(){let a=$state(0),b=$state(0),c=$state(0),result=$state('');
+       return <button onClick={()=>{
+         a=Boolean(1)&&add;b=Boolean(0)||add;c=[null][0]??add;result=[a(1),b(2),c(3)].join(',')
+       }}>{result}</button>}`,
+    'host.textContent',
+    ['button'],
+    ['', '3,4,5'],
+  )
+})

@@ -73,6 +73,16 @@ pub enum EmitValueRef {
     Text(Vec<DomTextSegment>),
 }
 
+/// How an authored call interacts with an accessor created by the compiler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReactiveCallMode {
+    #[default]
+    Accessor,
+    Scalar,
+    Value,
+    Dynamic,
+}
+
 /// Reactive runtime slot category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ReactiveSlotKind {
@@ -328,7 +338,7 @@ pub enum EmitOperation {
         /// Number of projections included in the callable accessor expression.
         accessor_depth: u16,
         /// Authored calls invoke the current value rather than the backing accessor.
-        call_value: bool,
+        call_mode: ReactiveCallMode,
         target: EmitTemporaryId,
         helper: Option<RuntimeHelper>,
         origin: Origin,

@@ -4548,7 +4548,11 @@ mod tests {
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert!(result.code.contains("direct()(2)"), "{}", result.code);
         assert!(result.code.contains("optional()?.()"), "{}", result.code);
-        assert!(result.code.contains("assigned()()"), "{}", result.code);
+        assert!(
+            result.code.contains("__fictValue)(assigned())"),
+            "{}",
+            result.code
+        );
         assert!(result.code.contains("numeric()"), "{}", result.code);
         assert!(!result.code.contains("numeric()()"), "{}", result.code);
         assert!(result.code.contains("() => b()() + 1"), "{}", result.code);

@@ -18,8 +18,8 @@ pub use ir::{
     EmitPreviewModuleCapture, EmitPreviewPlan, EmitPreviewPropCapture, EmitPreviewPropRestCapture,
     EmitProgram, EmitPropBinding, EmitPropCheck, EmitPropMode, EmitPropsDefault, EmitPropsPlan,
     EmitPropsRest, EmitSlotId, EmitTemporary, EmitTemporaryId, EmitValueRef, EventOptions,
-    PropsOperation, ReactiveExecutionCapability, ReactivePatternTarget, ReactiveSlot,
-    ReactiveSlotKind, ReactiveSlotStorage, RuntimeImportIntent,
+    PropsOperation, ReactiveCallMode, ReactiveExecutionCapability, ReactivePatternTarget,
+    ReactiveSlot, ReactiveSlotKind, ReactiveSlotStorage, RuntimeImportIntent,
 };
 pub use lower::{
     NoJsxLoweringOptions, collect_captured_write_bindings, derived_declarations, lower_core,
