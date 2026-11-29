@@ -938,6 +938,17 @@ test('named namespaces retain their selected metadata through aliases and destru
   provider.n(5)
   assert.deepEqual(consumer.run(), [6, 6])
   assert.equal(c.moduleMetadata.namespaces.alias.exports.n, 'signal')
+  const projected = transform(
+    'import * as m from "b";const ctx=m.ctx;const {n}=m["ctx"];const snapshot=m.ctx.n;export {ctx,snapshot};export const run=()=>[ctx.n+1,n+1,snapshot+1]',
+    {},
+    { metadata: [upstream('b', b.moduleMetadata)] },
+  )
+  const live = loadCommonJs(projected, { b: barrel })
+  assert.deepEqual(live.run(), [6, 6, 6])
+  provider.n(8)
+  assert.deepEqual(live.run(), [9, 9, 6])
+  assert.equal(projected.moduleMetadata.namespaces.ctx.exports.n, 'signal')
+  assert.equal(projected.moduleMetadata.exports.snapshot, undefined)
 })
 
 test('default expressions publish the representation of their evaluated value', () => {

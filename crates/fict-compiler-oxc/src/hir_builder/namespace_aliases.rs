@@ -24,69 +24,76 @@ pub(super) fn propagate(
     if queue.is_empty() {
         return keys;
     }
-    let mut edges: BTreeMap<usize, Vec<(usize, Option<String>)>> = BTreeMap::new();
-    for binding in &frontend.bindings {
-        if binding.kind != FrontendBindingKind::Const || binding.mutated {
-            continue;
-        }
-        let symbol = SymbolId::from_usize(binding.id.as_usize());
-        let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(symbol).kind() else {
+    let mut edges = BTreeMap::<_, Vec<_>>::new();
+    let scoping = semantic.scoping();
+    for node in semantic.nodes().iter() {
+        let AstKind::VariableDeclarator(decl) = node.kind() else {
             continue;
         };
+        if decl.kind != VariableDeclarationKind::Const {
+            continue;
+        }
         let Some(value) = decl.init.as_ref().map(Expression::get_inner_expression) else {
             continue;
         };
-        if let Expression::StringLiteral(text) = value
-            && matches!(decl.id, BindingPattern::BindingIdentifier(_))
+        if let (BindingPattern::BindingIdentifier(id), Expression::StringLiteral(text)) =
+            (&decl.id, value)
+            && let Some(symbol) = id.symbol_id.get()
+            && !scoping.symbol_is_mutated(symbol)
         {
-            for id in semantic.scoping().get_resolved_reference_ids(symbol) {
+            for reference in scoping.get_resolved_reference_ids(symbol) {
                 keys.insert(
-                    source_span(semantic.reference_span(semantic.scoping().get_reference(*id))),
+                    source_span(semantic.reference_span(scoping.get_reference(*reference))),
                     text.value.to_string(),
                 );
             }
+            continue;
         }
-        let Expression::Identifier(source) = value else {
+        let Some(path) = static_alias_source_path(scoping, value) else {
             continue;
         };
-        let Some(source) = identifier_symbol(semantic.scoping(), source) else {
+        let Some(source) = path.binding_root() else {
             continue;
         };
-        let member = match &decl.id {
-            BindingPattern::BindingIdentifier(_) => None,
-            BindingPattern::ObjectPattern(pattern) => {
-                let Some(property) = pattern.properties.iter().find(|property| {
-                    !property.computed
-                        && matches!(&property.value, BindingPattern::BindingIdentifier(id)
-                        if id.symbol_id.get() == Some(symbol))
-                }) else {
-                    continue;
-                };
-                let Some(name) = property.key.static_name().map(|name| name.into_owned()) else {
-                    continue;
-                };
-                Some(name)
+        let mut connect = |target: SymbolId, member| {
+            if !scoping.symbol_is_mutated(target) {
+                edges.entry(source.index()).or_default().push((
+                    target.index(),
+                    path.properties.clone(),
+                    member,
+                ));
             }
-            _ => continue,
         };
-        edges
-            .entry(source.index())
-            .or_default()
-            .push((symbol.index(), member));
+        match &decl.id {
+            BindingPattern::BindingIdentifier(id) => {
+                if let Some(target) = id.symbol_id.get() {
+                    connect(target, None);
+                }
+            }
+            BindingPattern::ObjectPattern(_) => {
+                for (target, member, _) in flat_pattern_bindings(&decl.id) {
+                    connect(target, Some(member));
+                }
+            }
+            _ => {}
+        }
     }
     while let Some(index) = queue.pop_front() {
         let Some(import) = frontend.bindings[index].import.clone() else {
             continue;
         };
-        for (target, name) in edges.remove(&index).unwrap_or_default() {
+        for (target, path, member) in edges.remove(&index).unwrap_or_default() {
             let mut alias = import.clone();
-            if let Some(name) = name {
-                match &import.imported {
-                    ImportedName::Named(parent) => alias.namespace_path.push(parent.clone()),
-                    ImportedName::Default => alias.namespace_path.push("default".into()),
-                    ImportedName::Namespace | ImportedName::ImportEquals => {}
-                }
-                alias.imported = ImportedName::Named(name);
+            for name in path {
+                select_member(&mut alias, name);
+            }
+            // A scalar member expression evaluates to a snapshot. Only namespace
+            // objects can carry their member contracts into another binding.
+            if !is_namespace(&alias) {
+                continue;
+            }
+            if let Some(name) = member {
+                select_member(&mut alias, name);
             }
             if is_namespace(&alias) {
                 queue.push_back(target);
@@ -95,4 +102,12 @@ pub(super) fn propagate(
         }
     }
     keys
+}
+
+fn select_member(import: &mut fict_hir::ImportBinding, name: String) {
+    match std::mem::replace(&mut import.imported, ImportedName::Named(name)) {
+        ImportedName::Named(parent) => import.namespace_path.push(parent),
+        ImportedName::Default => import.namespace_path.push("default".into()),
+        ImportedName::Namespace | ImportedName::ImportEquals => {}
+    }
 }
