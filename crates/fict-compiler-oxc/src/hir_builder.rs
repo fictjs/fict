@@ -4854,16 +4854,20 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         let binding_value = if declaration.simple_binding.is_some() {
             initializer
         } else {
-            let declared_bindings = declaration
+            let declared_bindings: Vec<_> = declaration
                 .bindings
                 .iter()
                 .filter_map(|symbol| self.symbol_to_binding.get(symbol).copied())
                 .collect();
+            let mut referenced_bindings = self.referenced_bindings(declaration.pattern_span);
+            // Defaults can refer to earlier bindings of this very pattern. Those reads run
+            // inside the shared destructuring getter and are not dependencies of that getter.
+            referenced_bindings.retain(|binding| !declared_bindings.contains(binding));
             let fragment = self.add_fragment(
                 SyntaxFragmentKind::Pattern,
                 declaration.pattern_span,
                 SyntaxSummary {
-                    referenced_bindings: self.referenced_bindings(declaration.pattern_span),
+                    referenced_bindings,
                     pattern: Some(PatternSummary {
                         property_bindings: declaration
                             .property_bindings

@@ -3316,3 +3316,24 @@ test('reassigned destructured props report the snapshot at the declaration', () 
     assert.equal(Boolean(result.code), !strictGuarantee)
   }
 })
+
+test('reactive destructuring applies defaults only to undefined', async () => {
+  await checkDomUpdates(
+    `
+    import { $state } from 'fict'
+    function App() {
+      let data = $state({ a: 1 })
+      const { a, b = 5 } = data
+      return <button onClick={() => { data = { a: a + 1, b: a === 1 ? null : 9 } }}>{a}:{String(b)}</button>
+    }`,
+    'host.textContent',
+    ['button', 'button'],
+    ['1:5', '2:null', '3:9'],
+  )
+  await checkDomUpdates(
+    `import {$store} from 'fict/plus';function App(){const source=$store({a:1});const {a,b=a+1}=source;return <button onClick={()=>source.a=4}>{a}|{b}</button>}`,
+    'host.textContent',
+    ['button'],
+    ['1|2', '4|5'],
+  )
+})
