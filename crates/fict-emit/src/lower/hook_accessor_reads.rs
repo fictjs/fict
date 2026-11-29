@@ -36,12 +36,13 @@ fn collect_hook_return_accessor_reads(
         }
         HirInstructionKind::Object { entries } => {
             for entry in entries {
-                let ObjectEntry::Property {
+                let (ObjectEntry::Spread { value, .. }
+                | ObjectEntry::Property {
                     value,
                     kind: ObjectPropertyKind::Init,
                     prototype_setter: false,
                     ..
-                } = entry
+                }) = entry
                 else {
                     continue;
                 };
@@ -50,7 +51,8 @@ fn collect_hook_return_accessor_reads(
         }
         HirInstructionKind::Array { elements } => {
             for element in elements {
-                let ArrayElement::Value(value) = element else {
+                let (ArrayElement::Value(value) | ArrayElement::Spread { value, .. }) = element
+                else {
                     continue;
                 };
                 collect_hook_return_accessor_reads(function, *value, visited, reads);

@@ -3487,3 +3487,24 @@ test('hook contracts diagnose nested accessors and inline reactive fields', () =
     assert.ok(!result.code)
   }
 })
+
+test('hook spreads keep tuple offsets and overwrite object slots in source order', async () => {
+  const result = native.transformSync({
+    filename: 'spread.ts',
+    options: { strictGuarantee: true },
+    code: `
+    import {$state} from 'fict'
+    function useBase(){let a=$state(1); return [a,'plain',,] as const}
+    export function useWrap(){let extra=$state(10);return [...useBase(),extra]}
+    function useObj(){let a=$state(2);return {a,label:'x'}}
+    export function useMerged(){let label=$state('old'); return {label,...useObj()}}`,
+  })
+  assert.ok(result.code, JSON.stringify(result.diagnostics))
+  assert.deepEqual(result.moduleMetadata.hooks.useWrap.arrayProps, { 0: 'signal', 3: 'signal' })
+  assert.deepEqual(result.moduleMetadata.hooks.useMerged.objectProps, { a: 'signal' })
+  const unknown = native.transformSync({
+    filename: 'unknown.ts',
+    code: `import {$state} from 'fict';export function useWrap(xs){let n=$state(1);return [...xs,n]}`,
+  })
+  assert.ok(unknown.diagnostics.some(d => d.code === 'FICT-H002'))
+})
