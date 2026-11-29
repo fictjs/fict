@@ -3253,3 +3253,53 @@ test('memo slots are allocated at setup before JSX consumers run', () => {
     "import {$memo,$state} from 'fict'; export function App(){ let n=$state(1); const x=$memo(()=>n+1); return <div>{x}</div> }",
   )
 })
+
+async function checkDomUpdates(source, observe, actions, expected, options = {}) {
+  for (const fineGrainedDom of [true, false]) {
+    const code = compile(
+      `${source}
+      import { render } from 'fict'
+      let host
+      export function mount(container) { host = container; return render(() => <App/>, host) }
+      export function observe() { return ${observe} }`,
+      { fineGrainedDom, ...options },
+    )
+    const steps = [{ kind: 'record', label: 'initial' }]
+    for (const selector of actions) {
+      steps.push({ kind: 'click', selector }, { kind: 'record', label: selector })
+    }
+    const result = await executeDomCommonJs(code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps,
+    })
+    assert.deepEqual(
+      result.map(step => step.value),
+      expected,
+    )
+  }
+}
+
+test('destructured callbacks and render props read the latest function', async () => {
+  await checkDomUpdates(
+    `
+    import { $state } from 'fict'
+    const log = []
+    function Child({ act, draw }) {return <button id="child" onClick={()=>act?.()}>{draw()}</button>}
+    function App() {
+      let next = $state(false)
+      const a = function(){log.push(this === undefined ? 'A' : 'bad')}, b = () => log.push('B')
+      const alpha = ()=>'Alpha', beta = ()=>'Beta'
+      return <div><Child act={next ? b : a} draw={next ? beta : alpha}/>
+        <button id="swap" onClick={()=>next=true}/></div>
+    }`,
+    "[host.querySelector('#child').textContent, log.join('')]",
+    ['#child', '#swap', '#child'],
+    [
+      ['Alpha', ''],
+      ['Alpha', 'A'],
+      ['Beta', 'A'],
+      ['Beta', 'AB'],
+    ],
+  )
+})

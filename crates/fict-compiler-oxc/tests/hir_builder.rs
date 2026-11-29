@@ -35186,9 +35186,9 @@ fn models_simple_component_object_props_with_exact_read_origins() {
     assert_eq!(callable_properties.len(), 1);
     assert_eq!(
         callable_properties[0].mode,
-        fict_hir::HirObjectParameterMode::Value
+        fict_hir::HirObjectParameterMode::Accessor
     );
-    assert!(callable_properties[0].references.is_empty());
+    assert_eq!(callable_properties[0].references.len(), 1);
     let mixed = callable
         .functions
         .iter()

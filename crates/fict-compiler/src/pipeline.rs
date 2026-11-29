@@ -4481,7 +4481,7 @@ mod tests {
             result.code
         );
         assert!(
-            result.code.contains("const onClick = __fictProps.onClick;"),
+            result.code.contains("const onClick = prop(() => __fictProps.onClick);"),
             "{}",
             result.code
         );
@@ -4492,7 +4492,7 @@ mod tests {
             "{}",
             result.code
         );
-        assert!(result.code.contains("invoke.call(null)"), "{}", result.code);
+        assert!(result.code.contains("invoke().call(null)"), "{}", result.code);
     }
 
     #[test]
@@ -7872,12 +7872,12 @@ mod tests {
             artifact.code
         );
         assert!(
-            artifact.code.contains("const fn = __scopeProps[\"fn\"]"),
+            artifact.code.contains("const fn = () => __scopeProps[\"fn\"]"),
             "{}",
             artifact.code
         );
         assert!(
-            artifact.code.contains("const fnResult = () =>") && artifact.code.contains("fn()"),
+            artifact.code.contains("const fnResult = () =>") && artifact.code.contains("fn()()"),
             "{}",
             artifact.code
         );

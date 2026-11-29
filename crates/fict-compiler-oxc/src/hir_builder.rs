@@ -1676,74 +1676,6 @@ fn collect_simple_object_parameter_properties(
     Some(())
 }
 
-fn reference_is_invoked(
-    semantic: &Semantic<'_>,
-    node_id: oxc::syntax::node::NodeId,
-    span: Span,
-) -> bool {
-    for ancestor in semantic.nodes().ancestors(node_id) {
-        match ancestor.kind() {
-            AstKind::CallExpression(call) => {
-                if expression_invokes_reference(&call.callee, span) {
-                    return true;
-                }
-            }
-            AstKind::NewExpression(call) => {
-                let callee = call.callee.span();
-                if callee == span {
-                    return true;
-                }
-            }
-            AstKind::TaggedTemplateExpression(tagged) => {
-                let tag = tagged.tag.span();
-                if tag == span {
-                    return true;
-                }
-            }
-            AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => break,
-            _ => {}
-        }
-    }
-    false
-}
-
-fn expression_invokes_reference(expression: &Expression<'_>, span: Span) -> bool {
-    let expression = expression.get_inner_expression();
-    if expression.span() == span {
-        return true;
-    }
-    expression.get_member_expr().is_some_and(|member| {
-        matches!(
-            member.static_property_name(),
-            Some("call" | "apply" | "bind")
-        ) && member.object().get_inner_expression().span() == span
-    })
-}
-
-fn reference_alias_target(
-    semantic: &Semantic<'_>,
-    node_id: oxc::syntax::node::NodeId,
-    span: Span,
-) -> Option<SymbolId> {
-    for ancestor in semantic.nodes().ancestors(node_id) {
-        match ancestor.kind() {
-            AstKind::VariableDeclarator(declarator)
-                if declarator.init.as_ref().is_some_and(|initializer| {
-                    initializer.get_inner_expression().span() == span
-                }) =>
-            {
-                let BindingPattern::BindingIdentifier(binding) = &declarator.id else {
-                    return None;
-                };
-                return binding.symbol_id.get();
-            }
-            AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => break,
-            _ => {}
-        }
-    }
-    None
-}
-
 /// JSX evaluates only the opening element name; the closing name repeats it.
 fn reference_is_jsx_closing_name(
     semantic: &Semantic<'_>,
@@ -1755,52 +1687,6 @@ fn reference_is_jsx_closing_name(
         .ancestors(node_id)
         .find(|ancestor| !matches!(ancestor.kind(), AstKind::JSXMemberExpression(_)))
         .is_some_and(|ancestor| matches!(ancestor.kind(), AstKind::JSXClosingElement(_)))
-}
-
-fn callable_prop_mode(
-    semantic: &Semantic<'_>,
-    root: SymbolId,
-    has_default: bool,
-) -> HirObjectParameterMode {
-    let mut queue = vec![root];
-    let mut visited = BTreeSet::new();
-    let mut has_callable_use = false;
-    let mut has_value_use = false;
-    while let Some(symbol) = queue.pop() {
-        if !visited.insert(symbol) {
-            continue;
-        }
-        for reference in semantic.symbol_references(symbol) {
-            if reference.is_write() {
-                if symbol != root {
-                    has_value_use = true;
-                }
-                continue;
-            }
-            if !reference.is_read() {
-                continue;
-            }
-            let node = semantic.nodes().get_node(reference.node_id());
-            let AstKind::IdentifierReference(identifier) = node.kind() else {
-                has_value_use = true;
-                continue;
-            };
-            if let Some(alias) =
-                reference_alias_target(semantic, reference.node_id(), identifier.span)
-            {
-                queue.push(alias);
-            } else if reference_is_invoked(semantic, reference.node_id(), identifier.span) {
-                has_callable_use = true;
-            } else {
-                has_value_use = true;
-            }
-        }
-    }
-    if has_callable_use && !has_value_use && !has_default {
-        HirObjectParameterMode::Value
-    } else {
-        HirObjectParameterMode::Accessor
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -3781,17 +3667,11 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                     references.push(Origin::source(source_span(identifier.span)));
                 }
                 let mode = if mutated {
+                    references.clear();
                     HirObjectParameterMode::Mutable
                 } else {
-                    callable_prop_mode(
-                        self.semantic,
-                        property.binding,
-                        property.default_value.is_some(),
-                    )
+                    HirObjectParameterMode::Accessor
                 };
-                if mode != HirObjectParameterMode::Accessor {
-                    references.clear();
-                }
                 let default_dependencies = property
                     .default_value
                     .map_or_else(Vec::new, |default| self.prop_default_dependencies(default));
