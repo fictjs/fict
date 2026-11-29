@@ -11,7 +11,8 @@ use fict_hir::{
     FunctionId, HirFile, HirFunction, HirInstructionKind, HirParameter, LocalId, LocalKind,
     ObjectEntry, Origin, Place, PlaceBase, Projection, SsaName, StateMethodCallSemantics,
     StateReceiverKind, TerminatorKind, ValueId, ValueKind, classify_state_method_call,
-    classify_state_method_result, classify_state_property_result, state_method_returns_scalar,
+    classify_state_method_result, classify_state_property_result, state_method_name,
+    state_method_returns_scalar,
 };
 use fict_reactivity::{
     DependencyBase, DependencySegment, EscapeKind, ReactiveBindingKind, SsaDefinition,
@@ -4636,23 +4637,6 @@ fn state_derived_result_receiver_at(
         call.state_receiver_kind
     };
     classify_state_method_result(receiver, &name)
-}
-
-fn state_method_name(function: &HirFunction, place: &Place) -> Option<String> {
-    match place.projections.last()? {
-        Projection::StaticProperty { name, .. } => Some(name.clone()),
-        Projection::ComputedProperty { key, .. } => {
-            let ValueKind::Literal(fict_hir::LiteralValue::String(name)) = function
-                .values
-                .get(key.as_usize())
-                .map(|value| &value.kind)?
-            else {
-                return None;
-            };
-            name.to_utf8()
-        }
-        Projection::Index { .. } => None,
-    }
 }
 
 fn validation_error(code: &'static str, message: impl Into<String>) -> Diagnostic {

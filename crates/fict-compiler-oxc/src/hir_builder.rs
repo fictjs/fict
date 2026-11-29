@@ -27,7 +27,7 @@ use fict_hir::{
     StructuredSourceHint, StructuredSourceKind, SyntaxFragment, SyntaxFragmentId,
     SyntaxFragmentKind, SyntaxSummary, TaggedTemplateQuasi, TemplateId, TerminatorKind,
     UnaryOperator, UpdateOperator, ValueId, ValueKind, classify_state_method_call,
-    classify_state_method_result, verify_hir, verify_module_plan,
+    classify_state_method_result, is_mutating_array_method, verify_hir, verify_module_plan,
 };
 use fict_metadata::{MetadataResolutionStatus, ModuleReactiveMetadata, ResolvedMetadataInput};
 use oxc::{
@@ -7797,21 +7797,6 @@ fn direct_jsx_key_expression<'a, 'element>(
         key = container.expression.as_expression();
     }
     key
-}
-
-fn is_mutating_array_method(name: &str) -> bool {
-    matches!(
-        name,
-        "copyWithin"
-            | "fill"
-            | "pop"
-            | "push"
-            | "reverse"
-            | "shift"
-            | "sort"
-            | "splice"
-            | "unshift"
-    )
 }
 
 fn array_mutation_returns_receiver(name: &str) -> bool {

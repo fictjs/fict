@@ -104,3 +104,20 @@ pub fn propagate_binding_aliases<T: Clone>(
         }
     }
 }
+
+/// Direct synchronous call targets for unchanged function bindings and their const aliases.
+pub fn immutable_local_functions(
+    file: &HirFile,
+    reassigned: &BTreeSet<BindingId>,
+) -> BTreeMap<BindingId, fict_hir::FunctionId> {
+    let mut targets = file
+        .functions
+        .iter()
+        .filter_map(|function| {
+            let binding = function.binding?;
+            (!reassigned.contains(&binding)).then_some((binding, function.id))
+        })
+        .collect();
+    propagate_binding_aliases(&immutable_binding_aliases(file, reassigned), &mut targets);
+    targets
+}

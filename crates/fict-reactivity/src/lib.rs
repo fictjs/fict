@@ -15,7 +15,8 @@ mod ssa;
 mod structurize;
 
 pub use alias::bindings::{
-    immutable_binding_aliases, propagate_binding_aliases, reassigned_bindings, reassigned_locals,
+    immutable_binding_aliases, immutable_local_functions, propagate_binding_aliases,
+    reassigned_bindings, reassigned_locals,
 };
 pub use alias::{
     AliasAnalysis, AliasClass, AliasEdge, AliasInvalidation, AliasInvalidationReason, AliasStats,

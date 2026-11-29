@@ -29,6 +29,42 @@ pub enum StateReceiverKind {
     WeakSet,
 }
 
+/// Resolve a static or literal-computed method name without evaluating a computed key.
+#[must_use]
+pub fn state_method_name(function: &crate::HirFunction, place: &crate::Place) -> Option<String> {
+    match place.projections.last()? {
+        crate::Projection::StaticProperty { name, .. } => Some(name.clone()),
+        crate::Projection::ComputedProperty { key, .. } => {
+            let crate::ValueKind::Literal(crate::LiteralValue::String(name)) = function
+                .values
+                .get(key.as_usize())
+                .map(|value| &value.kind)?
+            else {
+                return None;
+            };
+            name.to_utf8()
+        }
+        crate::Projection::Index { .. } => None,
+    }
+}
+
+/// Standard array methods that write their receiver.
+#[must_use]
+pub fn is_mutating_array_method(name: &str) -> bool {
+    matches!(
+        name,
+        "copyWithin"
+            | "fill"
+            | "pop"
+            | "push"
+            | "reverse"
+            | "shift"
+            | "sort"
+            | "splice"
+            | "unshift"
+    )
+}
+
 /// Receiver-mutation contract for a method called through a `$state`-derived value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum StateMethodCallSemantics {

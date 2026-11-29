@@ -135,6 +135,7 @@ struct ReactiveBindingSite {
 }
 #[derive(Debug, Clone, Copy)]
 struct CrossFunctionFacts<'a> {
+    replay: &'a std::cell::OnceCell<crate::conditional_return::ReplayBindings>,
     authored_names: &'a NameAllocator,
     captured_write_bindings: &'a BTreeSet<BindingId>,
     reactive_bindings: &'a BTreeMap<BindingId, ReactiveBindingSite>,
@@ -299,6 +300,7 @@ fn lower_program(
     let jsx_getters = jsx_consumers::collect_jsx_getters(hir, jsx_getters);
     let authored_names = NameAllocator::new(authored_names(hir));
     let facts = CrossFunctionFacts {
+        replay: &std::cell::OnceCell::new(),
         authored_names: &authored_names,
         captured_write_bindings: &captured_write_bindings,
         reactive_bindings: &reactive_bindings,
@@ -840,6 +842,7 @@ fn lower_function(
     options: &NoJsxLoweringOptions,
 ) -> Result<EmitFunction, DiagnosticBundle> {
     let CrossFunctionFacts {
+        replay,
         authored_names,
         captured_write_bindings,
         reactive_bindings,
@@ -1991,6 +1994,7 @@ fn lower_function(
             hir,
             function,
             &control_flow,
+            replay,
             &mut temporaries,
             &mut temporary_names,
             &mut operations,

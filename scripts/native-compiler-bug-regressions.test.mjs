@@ -3768,3 +3768,53 @@ test('reactive return dispatchers allocate branch-local var per invocation', asy
     )
   }
 })
+
+test('conditional return replay detects writes through aliases and synchronous calls', async () => {
+  for (const [setup, branch, other = ''] of [
+    ['const totals = {x: 0}', 'const alias = totals; alias.x++'],
+    ['const totals = {x: 0}; const bump = () => { totals.x++ }', 'bump()'],
+    ['const totals = {x: 0}; function bump(x) { x.x++ }', 'bump(totals)'],
+    [
+      'const totals = {x: 0}; const bump = () => { totals.x++ }; function run() { bump() }',
+      'run()',
+    ],
+    ['const totals = {x: 0}; const bump = () => { totals.x++ }; const run = bump', 'run()'],
+    ['const rows = []', 'const values = rows; values.push(1)'],
+    ['const rows = []', "rows['push'](1)"],
+    ['const rows = []', '', 'rows.splice(0, 0, 1)'],
+  ]) {
+    const code = `import {$state} from 'fict'; export function App() {
+      let flag = $state(false); ${setup}
+      if (flag) { ${branch}; return <i>on</i> }
+      ${other}; return <b>off</b>
+    }`
+    for (const fineGrainedDom of [true, false]) {
+      for (const strictGuarantee of [true, false]) {
+        const result = native.transformSync({
+          code,
+          filename: 'branch.tsx',
+          options: { fineGrainedDom, strictGuarantee },
+        })
+        assert.ok(
+          result.diagnostics.some(
+            d => d.code === 'FICT-R006' && d.severity === (strictGuarantee ? 'error' : 'warning'),
+          ),
+          `${code}: ${JSON.stringify(result.diagnostics)}`,
+        )
+        assert.equal(Boolean(result.code), !strictGuarantee)
+      }
+    }
+  }
+  await checkDomUpdates(
+    `import {$state} from 'fict'; function App(){
+      let on=$state(false); const rows=[]; rows.push('setup')
+      function count(items){return items.length}
+      function append(items){items.push('local')}
+      if(on){const local=[]; append(local); return <button onClick={()=>on=false}>{count(rows)}:{local.join(',')}</button>}
+      return <button onClick={()=>{rows.push('event');on=true}}>off</button>
+    }`,
+    'host.textContent',
+    ['button', 'button', 'button'],
+    ['off', '2:local', 'off', '3:local'],
+  )
+})
