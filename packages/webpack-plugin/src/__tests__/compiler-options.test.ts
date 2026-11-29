@@ -20,7 +20,7 @@ function scanResult(): ScanResult {
     moduleRequests: [],
     hasModuleSyntax: false,
     diagnostics: [],
-    compilerBuildId: `fict-rust-p1-oxc0.139.0-m3-${'1'.repeat(64)}`,
+    compilerBuildId: `fict-rust-p1-oxc0.139.0-m2-${'1'.repeat(64)}`,
   }
 }
 
@@ -37,7 +37,7 @@ function compileResult(): CompileResult {
     explain: null,
     artifacts: [],
     stats: null,
-    compilerBuildId: `fict-rust-p1-oxc0.139.0-m3-${'1'.repeat(64)}`,
+    compilerBuildId: `fict-rust-p1-oxc0.139.0-m2-${'1'.repeat(64)}`,
   }
 }
 

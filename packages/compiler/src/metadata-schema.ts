@@ -62,7 +62,7 @@ export function isModuleReactiveMetadata(
   const version = value.version
   if (
     'origins' in value &&
-    (version < 3 ||
+    (version < 2 ||
       !isRecordOf(
         value.origins,
         v =>
@@ -80,19 +80,13 @@ export function isModuleReactiveMetadata(
 
 /** Serialize a package entry for readers of the original v1 ABI. */
 export function serializeModuleReactiveMetadataV1(metadata: ModuleReactiveMetadata): string {
-  return serializeCompatibleMetadata(metadata, 1)
-}
-
-/** Preserve the resource-aware ABI for clients that predate binding origins. */
-export function serializeCompatibleMetadata(
-  metadata: ModuleReactiveMetadata,
-  version: 1 | 2,
-): string {
+  // The only numbers in metadata are namespace envelope versions. Schema 1 has
+  // no origins, and its readers reject the resource kind.
   return JSON.stringify(metadata, function (key, value: unknown) {
     if (key === 'origins' && typeof this.version === 'number' && typeof this.exports === 'object')
       return undefined
-    if (key === 'version' && typeof value === 'number') return Math.min(value, version)
-    return version === 1 && value === 'resource' ? undefined : value
+    if (key === 'version' && typeof value === 'number') return 1
+    return value === 'resource' ? undefined : value
   })
 }
 

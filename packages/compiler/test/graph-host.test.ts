@@ -40,7 +40,7 @@ describe('@fictjs/compiler/graph-host', () => {
     const { parseModuleReactiveMetadata } = await import('../src/graph-host')
 
     expect(parseModuleReactiveMetadata('{"exports":{}}')).toBeNull()
-    expect(parseModuleReactiveMetadata('{"version":4,"exports":{}}')).toBeNull()
+    expect(parseModuleReactiveMetadata('{"version":3,"exports":{}}')).toBeNull()
     expect(parseModuleReactiveMetadata('{"version":1,"exports":{},"legacy":true}')).toBeNull()
   })
 
@@ -90,15 +90,14 @@ describe('@fictjs/compiler/graph-host', () => {
       JSON.stringify({
         fict: {
           exports: { './hooks?raw': './plain.json', './hooks#typed': './plain.json' },
-          exportsV2: { './hooks#typed': './resource.json' },
-          exportsV3: { './hooks': './signal.json' },
+          exportsV2: { './hooks#typed': './resource.json', './hooks': './signal.json' },
         },
       }),
     )
     for (const [file, metadata] of Object.entries({
       plain: { version: 1, exports: {} },
       resource: { version: 2, exports: { value: 'resource' } },
-      signal: { version: 3, exports: { value: 'signal' } },
+      signal: { version: 2, exports: { value: 'signal' } },
     }))
       await writeFile(path.join(pkg, file + '.json'), JSON.stringify(metadata))
 
@@ -428,7 +427,7 @@ describe('@fictjs/compiler/graph-host', () => {
   it.each([
     {},
     { exports: {} },
-    { version: 4, exports: {} },
+    { version: 3, exports: {} },
     { version: 1, exports: {}, unknown: true },
     { version: 1, exports: { count: 'unknown' } },
     { version: 1, exports: {}, hooks: { useCount: { arrayProps: { '01': 'signal' } } } },

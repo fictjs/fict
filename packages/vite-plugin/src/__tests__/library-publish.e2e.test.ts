@@ -146,7 +146,6 @@ describe('vite-plugin library publishing e2e', () => {
       expect(libraryPkg.fict).toEqual({
         metadata: './dist/index.fict.meta.json',
         exportsV2: { '.': './dist/index.fict.meta.v2.json' },
-        exportsV3: { '.': './dist/index.fict.meta.v3.json' },
       })
       const legacy = JSON.parse(
         await readFile(path.join(libraryRoot, libraryPkg.fict.metadata), 'utf8'),
@@ -154,21 +153,14 @@ describe('vite-plugin library publishing e2e', () => {
       const current = JSON.parse(
         await readFile(path.join(libraryRoot, libraryPkg.fict.exportsV2['.']), 'utf8'),
       )
-      const origins = JSON.parse(
-        await readFile(path.join(libraryRoot, libraryPkg.fict.exportsV3['.']), 'utf8'),
-      )
-      expect(origins).toMatchObject({
-        version: 3,
-        origins: { entries: ['', 'records'] },
-        exports: { entries: 'resource', records: 'resource' },
-      })
-      expect(current).not.toHaveProperty('origins')
       expect(legacy.version).toBe(1)
+      expect(legacy).not.toHaveProperty('origins')
       expect(legacy.exports).not.toHaveProperty('records')
       expect(legacy.hooks.useCounter).toEqual({ directAccessor: 'signal' })
       expect(current).toMatchObject({
         version: 2,
-        exports: { records: 'resource' },
+        origins: { entries: ['', 'records'] },
+        exports: { entries: 'resource', records: 'resource' },
         hooks: legacy.hooks,
       })
 
@@ -185,7 +177,6 @@ describe('vite-plugin library publishing e2e', () => {
           'dist/index.cjs',
           'dist/index.fict.meta.json',
           'dist/index.fict.meta.v2.json',
-          'dist/index.fict.meta.v3.json',
           'dist/index.js',
           'package.json',
         ]),

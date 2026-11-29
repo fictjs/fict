@@ -173,10 +173,10 @@ import {
 ```
 
 The graph host accepts only the versioned Rust metadata schema and package
-declarations under `package.json#fict`. It selects `exportsV3` when an entry records the
-origin of re-exported bindings. This lets two paths through a barrel resolve to the same
-binding. The next supported mappings are `exportsV2` for resource metadata, then
-`exports` and `metadata` for the original schema.
+declarations under `package.json#fict`. It prefers `exportsV2` for schema 2 entries,
+which record resources and the origins of re-exported bindings. Two paths through a
+barrel then resolve to the same binding. Other entries use the original `exports` or
+`metadata` mappings.
 Unversioned payloads, unknown schema fields, paths outside the package, and the
 retired root `fictMetadata` declaration fail closed. It does not read or write
 source-adjacent Babel sidecars or `.fict-cache/metadata`.

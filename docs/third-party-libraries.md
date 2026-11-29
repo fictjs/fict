@@ -80,10 +80,11 @@ For packages with subpath exports or separate ESM/CJS entrypoints, use `fict.exp
 }
 ```
 
-A library exporting a resource publishes two assets for that entry. The usual
-`fict.metadata` or `fict.exports` asset uses schema 1 and retains every hook and
-export kind understood by older compilers. `fict.exportsV2` maps the same public
-subpath (including `.` for the root) to the schema 2 asset with resource facts.
+A library exporting a resource or re-exporting reactive bindings publishes two assets
+for that entry. The usual `fict.metadata` or `fict.exports` asset uses schema 1 and
+retains every hook and export kind understood by older compilers. `fict.exportsV2`
+maps the same public subpath (including `.` for the root) to the schema 2 asset with
+resource and re-export origin facts.
 The Vite library plugin writes both assets and their mappings. Custom publishers
 can create the schema 1 asset with `serializeModuleReactiveMetadataV1` from
 `@fictjs/compiler/graph-host`.

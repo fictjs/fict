@@ -120,7 +120,7 @@ describe('native module metadata safety', () => {
       '[]',
       JSON.stringify({ exports: {} }),
       JSON.stringify({ version: null, exports: {} }),
-      JSON.stringify({ version: 4, exports: {} }),
+      JSON.stringify({ version: 3, exports: {} }),
       JSON.stringify({ version: 1, exports: {}, legacy: true }),
       JSON.stringify({ version: 1, exports: null }),
       JSON.stringify({ version: 1, exports: { value: 'effect' } }),
@@ -224,7 +224,7 @@ describe('native module metadata safety', () => {
 
     for (const payload of [
       { version: 1, exports: null },
-      { version: 4, exports: {} },
+      { version: 3, exports: {} },
       { version: 1, exports: { value: 'effect' } },
       {
         version: 1,

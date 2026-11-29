@@ -138,8 +138,7 @@ pub(crate) fn validate_module_metadata(
             });
         }
 
-        if (metadata.version == 1 && metadata.has_resource_kind())
-            || (metadata.version < 3 && !metadata.origins.is_empty())
+        if (metadata.version == 1 && (metadata.has_resource_kind() || !metadata.origins.is_empty()))
             || metadata
                 .namespaces
                 .values()

@@ -95,11 +95,11 @@ for (const [format, facade] of [
   assert.equal(info.oxcVersion, '0.139.0')
   assert.equal(info.nodeApiVersion, 10)
   assert.equal(info.compilerProtocolVersion, 1)
-  assert.equal(info.metadataSchemaVersion, 3)
+  assert.equal(info.metadataSchemaVersion, 2)
   assert.equal(info.compilerCapabilityManifestVersion, capabilityManifest.schemaVersion)
   assert.equal(info.compilerCapabilityManifestDigest, capabilityManifestDigest)
   assert.equal(info.compilerCapabilityPackageVersion, capabilityManifest.packageVersion)
-  assert.match(info.compilerBuildId, /^fict-rust-p1-oxc0\.139\.0-m3-[0-9a-f]{64}$/)
+  assert.match(info.compilerBuildId, /^fict-rust-p1-oxc0\.139\.0-m2-[0-9a-f]{64}$/)
   assert.ok(
     info.compilerBuildRevision === null || /^[0-9a-f]{40}$/.test(info.compilerBuildRevision),
   )
@@ -251,7 +251,7 @@ for (const [format, facade] of [
   for (const [name, metadata] of [
     ['unversioned', { exports: {} }],
     ['null version', { version: null, exports: {} }],
-    ['unknown version', { version: 4, exports: {} }],
+    ['unknown version', { version: 3, exports: {} }],
     ['resource in a v1 envelope', { version: 1, exports: { records: 'resource' } }],
     [
       'v2 below a v1 envelope',

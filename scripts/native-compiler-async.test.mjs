@@ -345,7 +345,7 @@ for (const [index, profile] of profiles.entries()) {
       profile,
     )
     assert.deepEqual(dependency.moduleMetadata, {
-      version: 3,
+      version: 2,
       origins: { renamed: ['', 'direct'] },
       exports: { direct: 'async', renamed: 'async', manual: 'asyncAccessor' },
       hooks: { usePair: { objectProps: { value: 'async', request: 'asyncAccessor' } } },

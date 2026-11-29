@@ -88,13 +88,10 @@ impl ModuleReactiveMetadata {
             child.select_output_version();
         }
         self.version = if !self.origins.is_empty()
-            || self.namespaces.values().any(|child| child.version >= 3)
+            || self.has_resource_kind()
+            || self.namespaces.values().any(|child| child.version > 1)
         {
             MODULE_REACTIVE_METADATA_VERSION
-        } else if self.has_resource_kind()
-            || self.namespaces.values().any(|child| child.version == 2)
-        {
-            2
         } else {
             1
         };

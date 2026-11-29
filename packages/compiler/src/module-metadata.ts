@@ -5,11 +5,7 @@ import { fileURLToPath } from 'node:url'
 import * as schema from './metadata-schema'
 import type { ModuleReactiveMetadata } from './types'
 
-export {
-  parseModuleReactiveMetadata,
-  serializeCompatibleMetadata,
-  serializeModuleReactiveMetadataV1,
-} from './metadata-schema'
+export { parseModuleReactiveMetadata, serializeModuleReactiveMetadataV1 } from './metadata-schema'
 
 const UNKNOWN_FILENAME_TOKENS = new Set(['<unknown>', 'unknown', 'stdin', '[stdin]'])
 const VIRTUAL_FILENAME_PREFIXES = [
@@ -28,7 +24,6 @@ interface FictPackageConfig {
   metadata?: string
   exports?: Record<string, string>
   exportsV2?: Record<string, string>
-  exportsV3?: Record<string, string>
 }
 
 type PackageConfigReadResult =
@@ -241,7 +236,7 @@ function readPackageConfig(packageJsonPath: string): PackageConfigReadResult {
       if (typeof pkg.fict.metadata !== 'string') return { kind: 'invalid' }
       config.metadata = pkg.fict.metadata
     }
-    for (const field of ['exports', 'exportsV2', 'exportsV3'] as const) {
+    for (const field of ['exports', 'exportsV2'] as const) {
       if (!Object.prototype.hasOwnProperty.call(pkg.fict, field)) continue
       if (!schema.isPlainObject(pkg.fict[field])) return { kind: 'invalid' }
       const exportsConfig: Record<string, string> = {}
@@ -374,7 +369,7 @@ export function resolvePackageModuleMetadataState(
   const packageConfig = packageConfigResult.config
 
   const packageDir = path.dirname(packageJsonPath)
-  const mappings = [packageConfig.exportsV3, packageConfig.exportsV2, packageConfig.exports]
+  const mappings = [packageConfig.exportsV2, packageConfig.exports]
   const lookup = (key: string) => mappings.find(mapping => mapping?.[key] !== undefined)?.[key]
   const declaredPath =
     lookup(rawPublicSubpath) ??
