@@ -18,8 +18,8 @@
     "legacyLockfileSha256": "2b385eb419b90cf4f512a80ae925c2e2899bdb0e8d8c202cba8e09a9343b5af6",
     "legacyTestSourceSha256": "65e6c3961af46d92d88d40d4ee0bb50901538ea15b4468dc8c79c73eef9da8bb",
     "assertionInventorySha256": "96ad04d4812624987fec46895ca7a54c5cc6b8de3f5552252cba4362051eb186",
-    "rustCodegenCorpusSha256": "561ce4ccc83698ef5c675cfcd15d3843a806b0bb60a01be8a79bcca1b6be2cc2",
-    "generatorSha256": "1beec3b8748809e881f83994d1cd66e4687a1062dbe37b2f9f57e442e90c565c",
+    "rustCodegenCorpusSha256": "1ced9b4494bcbfd24f24c0980367c019a56948e85383eab014fa4e0b7c2ed1f9",
+    "generatorSha256": "9522182c44f3ab9eb1bb507ef7c17646a04fc537db5eca2db1329d028c8e72cc",
     "captureConfigSha256": "5b383415eefeff180428cf22bad269597133a0d190ce35a57b4567434113bc65",
     "selectedTestFiles": 29,
     "selectedTests": 1917,
@@ -28110,16 +28110,21 @@
             "code": "FICT-J006",
             "severity": "error",
             "guaranteeClass": "unsupported"
+          },
+          {
+            "code": "FICT-J006",
+            "severity": "error",
+            "guaranteeClass": "unsupported"
           }
         ],
         "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "24428d302699faf7d65d710b2c1a7a6e48c4e7cf662cfc25fd93992d84e8234a"
+        "deterministicResultSha256": "0afa71412506c20fdee7b3625304ad832753c83b03b2e7db682dca0c78cd3c3c"
       },
       "statusTransition": "ok-to-error",
       "transitionPolicy": {
         "policy": "html-tree-construction",
         "releaseDisposition": "allow",
-        "evidence": "The HTML parser closes the paragraph before the nested div. Both DOM backends diagnose this layout.",
+        "evidence": "The HTML parser closes the paragraph before the nested div and closes the outer anchor before the nested anchor. Both DOM backends diagnose these layouts.",
         "reviewReference": "packages/compiler/test/template-integration.test.ts:3777:compileAndLoad"
       }
     },

@@ -1706,7 +1706,11 @@ pub(crate) fn validate_reactive_writes(
                             &mut diagnostics,
                         );
                     }
-                    HirInstructionKind::PatternAssignment { writes, .. } => {
+                    HirInstructionKind::PatternAssignment {
+                        writes,
+                        projected_writes,
+                        ..
+                    } => {
                         for write in writes {
                             validation.validate_local_write(
                                 function,
@@ -1721,8 +1725,24 @@ pub(crate) fn validate_reactive_writes(
                                 &mut diagnostics,
                             );
                         }
+                        for (place, origin) in projected_writes {
+                            validation.validate_place_write(
+                                function,
+                                InstructionLocation {
+                                    block: block.id,
+                                    instruction: instruction_index,
+                                },
+                                place,
+                                *origin,
+                                &mut diagnostics,
+                            );
+                        }
                     }
-                    HirInstructionKind::Iteration { targets, .. } => {
+                    HirInstructionKind::Iteration {
+                        targets,
+                        projected_writes,
+                        ..
+                    } => {
                         for local in targets {
                             validation.validate_local_write(
                                 function,
@@ -1734,6 +1754,18 @@ pub(crate) fn validate_reactive_writes(
                                 },
                                 instruction.origin,
                                 0,
+                                &mut diagnostics,
+                            );
+                        }
+                        for (place, origin) in projected_writes {
+                            validation.validate_place_write(
+                                function,
+                                InstructionLocation {
+                                    block: block.id,
+                                    instruction: instruction_index,
+                                },
+                                place,
+                                *origin,
                                 &mut diagnostics,
                             );
                         }

@@ -1183,7 +1183,16 @@ fn rewrite_instruction_values(
                 rewrite_value(value, replacements);
             }
         }
-        HirInstructionKind::Iteration { source, .. } => rewrite_value(source, replacements),
+        HirInstructionKind::Iteration {
+            source,
+            projected_writes,
+            ..
+        } => {
+            rewrite_value(source, replacements);
+            for write in projected_writes {
+                rewrite_place(&mut write.0, replacements);
+            }
+        }
         HirInstructionKind::PatternAssignment {
             value,
             projected_writes,
@@ -1353,7 +1362,16 @@ fn instruction_value_inputs(
             values.extend(*value);
             values
         }
-        HirInstructionKind::Iteration { source, .. } => vec![*source],
+        HirInstructionKind::Iteration {
+            source,
+            projected_writes,
+            ..
+        } => {
+            let inputs = projected_writes
+                .iter()
+                .flat_map(|write| place_value_inputs(&write.0));
+            std::iter::once(*source).chain(inputs).collect()
+        }
         HirInstructionKind::PatternAssignment {
             value,
             projected_writes,
@@ -1519,7 +1537,16 @@ fn remap_instruction_values(
                 remap_value_id(value, remap)?;
             }
         }
-        HirInstructionKind::Iteration { source, .. } => remap_value_id(source, remap)?,
+        HirInstructionKind::Iteration {
+            source,
+            projected_writes,
+            ..
+        } => {
+            remap_value_id(source, remap)?;
+            for write in projected_writes {
+                remap_place_values(&mut write.0, remap)?;
+            }
+        }
         HirInstructionKind::PatternAssignment {
             value,
             projected_writes,

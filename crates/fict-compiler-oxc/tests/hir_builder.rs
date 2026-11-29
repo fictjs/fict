@@ -1452,6 +1452,7 @@ fn lowers_for_in_of_and_await_of_with_once_evaluated_sources_and_iteration_targe
                     source,
                     pattern,
                     targets,
+                    ..
                 } if *candidate == kind => Some((*source, *pattern, targets)),
                 _ => None,
             })

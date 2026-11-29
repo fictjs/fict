@@ -299,11 +299,18 @@ impl FlowState {
                 },
                 object: None,
             }),
-            HirInstructionKind::Iteration { targets, .. } => {
+            HirInstructionKind::Iteration {
+                targets,
+                projected_writes,
+                ..
+            } => {
                 for target in targets {
                     if let Some(slot) = self.locals.get_mut(target.as_usize()) {
                         *slot = AbstractValue::UNKNOWN;
                     }
+                }
+                for write in projected_writes {
+                    self.write_projected_property(&write.0, AbstractValue::UNKNOWN);
                 }
                 None
             }
@@ -375,6 +382,9 @@ fn analyze_function(
             }
             HirInstructionKind::PatternAssignment {
                 projected_writes, ..
+            }
+            | HirInstructionKind::Iteration {
+                projected_writes, ..
             } => facts.projected_writes.extend(
                 projected_writes
                     .iter()
@@ -416,6 +426,10 @@ fn analyze_function(
                     }
                 }
                 HirInstructionKind::PatternAssignment {
+                    projected_writes: writes,
+                    ..
+                }
+                | HirInstructionKind::Iteration {
                     projected_writes: writes,
                     ..
                 } => {

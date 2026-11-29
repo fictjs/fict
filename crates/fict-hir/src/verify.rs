@@ -901,6 +901,7 @@ impl Verifier<'_> {
                 source,
                 pattern,
                 targets,
+                projected_writes,
             } => {
                 self.value(function, *source, instruction.origin);
                 self.fragment(*pattern, instruction.origin);
@@ -923,6 +924,9 @@ impl Verifier<'_> {
                             Some(instruction.origin),
                         );
                     }
+                }
+                for write in projected_writes {
+                    self.verify_place(function, &write.0, write.1);
                 }
                 self.require_mutation(instruction, "iteration");
                 if *kind == crate::IterationKind::AwaitOf

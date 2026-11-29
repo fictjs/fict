@@ -55,28 +55,102 @@ fn auto_closes_paragraph(child: &JSXChild<'_>) -> bool {
     }
 }
 
+fn contains_nested_tag(child: &JSXChild<'_>, forbidden: &str) -> bool {
+    match child {
+        JSXChild::Fragment(fragment) => fragment
+            .children
+            .iter()
+            .any(|nested| contains_nested_tag(nested, forbidden)),
+        JSXChild::Element(element) => match tag(element) {
+            Some(name) if name == forbidden => true,
+            None | Some("svg" | "math" | "object" | "template") => false,
+            _ => element
+                .children
+                .iter()
+                .any(|nested| contains_nested_tag(nested, forbidden)),
+        },
+        _ => false,
+    }
+}
+
+fn child_produces_rows(child: &JSXChild<'_>) -> bool {
+    match child {
+        JSXChild::Element(element) => matches!(tag(element), Some("tr" | "col")),
+        JSXChild::Fragment(fragment) => fragment.children.iter().any(child_produces_rows),
+        JSXChild::ExpressionContainer(container) => container
+            .expression
+            .as_expression()
+            .is_some_and(directly_produces_rows),
+        _ => false,
+    }
+}
+
+fn statement_produces_rows(statement: &Statement<'_>) -> bool {
+    match statement {
+        Statement::ReturnStatement(ret) => {
+            ret.argument.as_ref().is_some_and(directly_produces_rows)
+        }
+        Statement::BlockStatement(block) => block.body.iter().any(statement_produces_rows),
+        Statement::IfStatement(stmt) => {
+            statement_produces_rows(&stmt.consequent)
+                || stmt
+                    .alternate
+                    .as_ref()
+                    .is_some_and(|alt| statement_produces_rows(alt))
+        }
+        Statement::SwitchStatement(stmt) => stmt
+            .cases
+            .iter()
+            .any(|case| case.consequent.iter().any(statement_produces_rows)),
+        Statement::TryStatement(stmt) => {
+            stmt.block.body.iter().any(statement_produces_rows)
+                || stmt
+                    .handler
+                    .as_ref()
+                    .is_some_and(|handler| handler.body.body.iter().any(statement_produces_rows))
+                || stmt
+                    .finalizer
+                    .as_ref()
+                    .is_some_and(|finalizer| finalizer.body.iter().any(statement_produces_rows))
+        }
+        Statement::LabeledStatement(stmt) => statement_produces_rows(&stmt.body),
+        _ => false,
+    }
+}
+
 fn directly_produces_rows(expression: &Expression<'_>) -> bool {
     match expression.get_inner_expression() {
         Expression::JSXElement(element) => matches!(tag(element), Some("tr" | "col")),
+        Expression::JSXFragment(fragment) => fragment.children.iter().any(child_produces_rows),
         Expression::ConditionalExpression(expr) => {
             directly_produces_rows(&expr.consequent) || directly_produces_rows(&expr.alternate)
         }
+        Expression::LogicalExpression(expr) => {
+            directly_produces_rows(&expr.left) || directly_produces_rows(&expr.right)
+        }
         Expression::CallExpression(call)
-            if call
-                .callee
-                .get_member_expr()
-                .is_some_and(|member| member.static_property_name() == Some("map")) =>
+            if call.callee.get_member_expr().is_some_and(|member| {
+                matches!(member.static_property_name(), Some("map" | "flatMap"))
+            }) =>
         {
-            let Some(Expression::ArrowFunctionExpression(callback)) = call
+            match call
                 .arguments
                 .first()
                 .and_then(|arg| arg.as_expression())
                 .map(Expression::get_inner_expression)
-            else {
-                return false;
-            };
-            callback.get_expression().is_some_and(directly_produces_rows) || callback.body.statements.iter().any(|stmt|
-                matches!(stmt, Statement::ReturnStatement(ret) if ret.argument.as_ref().is_some_and(directly_produces_rows)))
+            {
+                Some(Expression::ArrowFunctionExpression(callback)) => {
+                    callback
+                        .get_expression()
+                        .is_some_and(directly_produces_rows)
+                        || callback.body.statements.iter().any(statement_produces_rows)
+                }
+                Some(Expression::FunctionExpression(callback)) => callback
+                    .body
+                    .as_ref()
+                    .is_some_and(|body| body.statements.iter().any(statement_produces_rows)),
+                _ => false,
+            }
         }
         _ => false,
     }
@@ -89,6 +163,22 @@ impl<'a> Visit<'a> for NativeSpreadCollector {
                 source_span(element.opening_element.span),
                 "a block element closes its enclosing HTML paragraph; put it outside the paragraph",
             ));
+        }
+        if let Some(kind @ ("a" | "button" | "form")) = tag(element)
+            && element
+                .children
+                .iter()
+                .any(|child| contains_nested_tag(child, kind))
+        {
+            let message = match kind {
+                "a" => "nested <a> elements are closed by the HTML parser; keep links separate",
+                "button" => {
+                    "nested <button> elements are closed by the HTML parser; keep buttons separate"
+                }
+                _ => "nested <form> elements are ignored by the HTML parser; keep forms separate",
+            };
+            self.invalid
+                .push((source_span(element.opening_element.span), message));
         }
         if tag(element) == Some("table") && element.children.iter().any(|child| matches!(child,
             JSXChild::ExpressionContainer(container) if container.expression.as_expression().is_some_and(directly_produces_rows))) {

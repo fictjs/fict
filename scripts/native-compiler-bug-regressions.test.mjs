@@ -3576,22 +3576,44 @@ test('TypeScript namespace member accesses retain their owner under lexical shad
 })
 
 test('projected iteration writes produce the public state mutation diagnostic', () => {
-  for (const loop of ['s.a of [2]', 's.a in {x:1}', '[s.a] of [[3]]']) {
-    const code = `import {$state} from 'fict'; export function App(){let s=$state({a:1}); return <button onClick={()=>{for(${loop}){}}}>{s.a}</button>}`
+  for (const body of [
+    'for(s.a of [2]){}',
+    'for(s.a in {x:1}){}',
+    'for([s.a] of [[3]]){}',
+    'const alias=s;for(alias.a of [2]){}',
+    'const alias=s;for(alias.a in {x:1}){}',
+    'const alias=s;for([alias.a] of [[3]]){}',
+    'const inner=s.inner;for(inner.a of [2]){}',
+    'const alias=s;[alias.a]=[2]',
+    'const alias=s;({x:alias.a}={x:2})',
+    'const inner=s.inner;[inner.a]=[2]',
+  ]) {
+    const code = `import {$state} from 'fict'; export function App(){let s=$state({a:1,inner:{a:1}}); return <button onClick={()=>{${body}}}>{s.a}</button>}`
     const result = native.transformSync({ code, filename: 'loop.tsx' })
     assert.ok(
       result.diagnostics.some(d => d.code === 'FICT-M' && d.severity === 'error'),
-      JSON.stringify(result.diagnostics),
+      `${body}: ${JSON.stringify(result.diagnostics)}`,
     )
     assert.ok(result.diagnostics.every(d => d.guaranteeClass !== 'internal'))
   }
+  const storeLoop = native.transformSync({
+    code: `import {$store} from 'fict/plus'; export function App(){const s=$store({a:1}); return <button onClick={()=>{for(s.a of [2]){}}}>{s.a}</button>}`,
+    filename: 'store-loop.tsx',
+  })
+  assert.deepEqual(storeLoop.diagnostics, [])
 })
 
 test('HTML parsing and compiled table paths agree in both DOM backends', async () => {
   for (const body of [
     '<p><span><div/></span></p>',
     '<main><p><div/></p></main>',
+    '<div><a href="#1"><a href="#2">{1}</a></a></div>',
+    '<div><button><button>{1}</button></button></div>',
+    '<div><form><form>{1}</form></form></div>',
     '<table>{[1].map(n=><tr key={n}><td/></tr>)}</table>',
+    '<table>{true && <tr><td/></tr>}</table>',
+    '<table>{[1].map(function(n){return <tr key={n}><td/></tr>})}</table>',
+    '<table>{<><tr><td/></tr></>}</table>',
   ]) {
     for (const fineGrainedDom of [true, false]) {
       const result = native.transformSync({
@@ -3599,7 +3621,10 @@ test('HTML parsing and compiled table paths agree in both DOM backends', async (
         code: `export function App(){return ${body}}`,
         options: { fineGrainedDom },
       })
-      assert.ok(result.diagnostics.some(d => d.code === 'FICT-J006' && d.severity === 'error'))
+      assert.ok(
+        result.diagnostics.some(d => d.code === 'FICT-J006' && d.severity === 'error'),
+        `${body}: ${JSON.stringify(result.diagnostics)}`,
+      )
     }
   }
   await checkDomUpdates(
@@ -3666,12 +3691,17 @@ test('reactive return dispatchers allocate branch-local var per invocation', asy
     ['button'],
     ['one', 'undefined'],
   )
-  const result = native.transformSync({
-    filename: 'switch.tsx',
-    code: `import {$state} from 'fict';export function App(){let v=$state(1);let tag='';switch(v){case 1:tag+='a';case 2:tag+='b';return <i>{tag}</i>;default:return <b/>}}`,
-  })
-  assert.ok(
-    result.diagnostics.some(d => d.code === 'FICT-R006' && d.severity === 'error'),
-    JSON.stringify(result.diagnostics),
-  )
+  for (const code of [
+    `import {$state} from 'fict';export function App(){let v=$state(1);let tag='';switch(v){case 1:tag+='a';case 2:tag+='b';return <i>{tag}</i>;default:return <b/>}}`,
+    `import {$state} from 'fict';export function App(){let v=$state(1);let tag='init';if(v===1){[tag]=[tag+':1'];return <i>{tag}</i>}return <b>{tag}</b>}`,
+    `import {$state} from 'fict';export function App(){let v=$state(1);const obj={n:0};if(v===1){obj.n+=1;return <i>{obj.n}</i>}obj.n+=10;return <b>{obj.n}</b>}`,
+    `import {$state} from 'fict';export function App(){let v=$state(1);const obj={n:0};if(v===1){return <i>one</i>}obj.n+=10;return <b>{obj.n}</b>}`,
+    `import {$state} from 'fict';export function App(){let v=$state(1);const obj:any={x:1};if(v===1){delete obj.x;return <i>{String(obj.x)}</i>}return <b>{String(obj.x)}</b>}`,
+  ]) {
+    const result = native.transformSync({ filename: 'switch.tsx', code })
+    assert.ok(
+      result.diagnostics.some(d => d.code === 'FICT-R006' && d.severity === 'error'),
+      `${code}: ${JSON.stringify(result.diagnostics)}`,
+    )
+  }
 })

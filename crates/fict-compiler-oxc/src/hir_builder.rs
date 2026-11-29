@@ -1735,6 +1735,7 @@ struct Builder<'source, 'semantic> {
     alias_receiver_calls: BTreeMap<(u32, u32), StateReceiverKind>,
     transformed_list_calls: BTreeSet<(u32, u32)>,
     control_flow_plans: BTreeMap<FunctionId, structured_control_flow::FunctionControlFlowPlan>,
+    iteration_projections: BTreeMap<(u32, u32), Vec<PatternProjectedTargetFact>>,
     strict_guarantee: bool,
     reactive_creation_control_flow_severity: DiagnosticSeverity,
     analysis_budgets: HirAnalysisBudgets,
@@ -1968,6 +1969,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             alias_receiver_calls: BTreeMap::new(),
             transformed_list_calls: BTreeSet::new(),
             control_flow_plans: BTreeMap::new(),
+            iteration_projections: BTreeMap::new(),
             strict_guarantee: options.strict_guarantee,
             reactive_creation_control_flow_severity: options
                 .reactive_creation_control_flow_severity,
@@ -2296,7 +2298,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         let mut class_bindings = ClassBindingCollector::new(self.semantic.scoping());
         class_bindings.visit_program(program);
         let mut mutations = MutationCollector {
-            iteration_projections: Vec::new(),
+            iteration_projections: BTreeMap::new(),
             scoping: self.semantic.scoping(),
             facts: Vec::new(),
             pattern_assignments: Vec::new(),
@@ -2315,7 +2317,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 .pattern_assignments
                 .iter()
                 .flat_map(|assignment| &assignment.projected_targets)
-                .chain(&mutations.iteration_projections)
+                .chain(mutations.iteration_projections.values().flatten())
                 .map(|target| (target.span.start(), target.span.end())),
         );
         let mut member_accesses = MemberAccessCollector {
@@ -2332,13 +2334,14 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &mutable_alias_symbols,
             &static_hook_aliases,
         );
-        for target in &mutations.iteration_projections {
+        for target in mutations.iteration_projections.values().flatten() {
             if let PlannedPlaceBase::Binding(symbol) = target.place.base
                 && reactive_symbols.state.contains(&symbol)
             {
                 self.report_nested_reactive_mutation(target.span);
             }
         }
+        self.iteration_projections = std::mem::take(&mut mutations.iteration_projections);
         self.synchronous_reads = implicit_reads::collect(
             self.semantic,
             &reactive_symbols.state,
@@ -5742,6 +5745,32 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 targets.push(local);
             }
         }
+        let last_target_input = self.functions[owner.as_usize()].blocks[body.as_usize()]
+            .instructions
+            .iter()
+            .enumerate()
+            .filter_map(|(index, instruction)| {
+                let candidate = instruction.origin.primary_span?;
+                span_contains(target.span, candidate).then_some(index)
+            })
+            .max();
+        let before_len = self.functions[owner.as_usize()].blocks[body.as_usize()]
+            .instructions
+            .len();
+        let planned_projections = self
+            .iteration_projections
+            .get(&(target.span.start(), target.span.end()))
+            .cloned()
+            .unwrap_or_default();
+        let projected_writes: Vec<_> = planned_projections
+            .iter()
+            .filter_map(|proj| {
+                Some((
+                    self.materialize_planned_place(owner, body, &proj.place)?,
+                    Origin::source(proj.span),
+                ))
+            })
+            .collect();
         let fragment = self.add_fragment(
             SyntaxFragmentKind::Pattern,
             target.span,
@@ -5761,11 +5790,28 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             },
         );
         let block = &mut self.functions[owner.as_usize()].blocks[body.as_usize()];
-        let insertion = block
-            .instructions
-            .iter()
-            .position(|instruction| !matches!(instruction.kind, HirInstructionKind::Declare { .. }))
-            .unwrap_or(block.instructions.len());
+        let synthesized = if block.instructions.len() > before_len {
+            block.instructions.split_off(before_len)
+        } else {
+            Vec::new()
+        };
+        let mut insertion = last_target_input.map_or_else(
+            || {
+                block
+                    .instructions
+                    .iter()
+                    .position(|instruction| {
+                        !matches!(instruction.kind, HirInstructionKind::Declare { .. })
+                    })
+                    .unwrap_or(block.instructions.len())
+            },
+            |index| index.saturating_add(1),
+        );
+        if !synthesized.is_empty() {
+            let count = synthesized.len();
+            block.instructions.splice(insertion..insertion, synthesized);
+            insertion = insertion.saturating_add(count);
+        }
         block.instructions.insert(
             insertion,
             HirInstruction {
@@ -5775,6 +5821,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                     source,
                     pattern: fragment,
                     targets,
+                    projected_writes,
                 },
                 semantics: InstructionSemantics::CONSERVATIVE_EAGER,
                 origin: Origin::source(target.span),
@@ -9536,7 +9583,7 @@ impl<'a> Visit<'a> for StateReceiverMutationCollector<'_, '_> {
 }
 
 struct MutationCollector<'semantic> {
-    iteration_projections: Vec<PatternProjectedTargetFact>,
+    iteration_projections: BTreeMap<(u32, u32), Vec<PatternProjectedTargetFact>>,
     scoping: &'semantic Scoping,
     facts: Vec<MutationFact>,
     pattern_assignments: Vec<PatternAssignmentFact>,
@@ -44767,12 +44814,12 @@ impl<'a> Visit<'a> for DynamicReactivePropertyCollector<'_, '_> {
 impl<'a> Visit<'a> for MutationCollector<'_> {
     fn visit_for_statement_left(&mut self, left: &oxc::ast::ast::ForStatementLeft<'a>) {
         if let Some(target) = left.as_assignment_target() {
-            collect_pattern_assignment_targets(
-                self.scoping,
-                target,
-                &mut Vec::new(),
-                &mut self.iteration_projections,
-            );
+            let span = left.span();
+            let entry = self
+                .iteration_projections
+                .entry((span.start, span.end))
+                .or_default();
+            collect_pattern_assignment_targets(self.scoping, target, &mut Vec::new(), entry);
         }
         oxc::ast_visit::walk::walk_for_statement_left(self, left);
     }
@@ -46628,7 +46675,16 @@ fn instruction_value_inputs(instruction: &HirInstruction) -> Vec<ValueId> {
             place_value_inputs(place, &mut inputs);
             inputs.extend(value);
         }
-        HirInstructionKind::Iteration { source, .. } => inputs.push(*source),
+        HirInstructionKind::Iteration {
+            source,
+            projected_writes,
+            ..
+        } => {
+            inputs.push(*source);
+            for write in projected_writes {
+                place_value_inputs(&write.0, &mut inputs);
+            }
+        }
         HirInstructionKind::PatternAssignment {
             value,
             projected_writes,

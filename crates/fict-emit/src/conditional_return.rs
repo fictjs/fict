@@ -2,8 +2,9 @@ use crate::{
     EmitOperation, EmitTemporary, EmitTemporaryId, RuntimeHelper, name_allocator::NameAllocator,
 };
 use fict_hir::{
-    BlockId, FunctionKind, HirFile, HirFunction, HirInstructionKind, LiteralValue, Origin,
-    OriginKind, PlaceBase, SourceSpan, TerminatorKind, UnaryOperator, ValueId, ValueKind,
+    BlockId, DeclarationKind, DeleteTarget, FunctionKind, HirFile, HirFunction, HirInstructionKind,
+    LiteralValue, LocalId, Origin, OriginKind, Place, PlaceBase, SourceSpan, TerminatorKind,
+    UnaryOperator, ValueId, ValueKind,
 };
 use fict_reactivity::{StructuredConstruct, StructuredConstructKind, StructurizeAnalysis};
 use std::collections::BTreeSet;
@@ -69,37 +70,7 @@ pub(crate) fn lower_conditional_returns(
         };
         // Replaying writes to setup locals would carry the previous branch into the next run.
         if hint.origin.primary_span.is_some_and(|span| {
-            construct.blocks.iter().any(|block| {
-                function.blocks[block.as_usize()]
-                    .instructions
-                    .iter()
-                    .any(|instruction| {
-                        let place = match &instruction.kind {
-                            HirInstructionKind::ReadWrite { place, .. }
-                            | HirInstructionKind::Write { place, .. }
-                                if instruction.result.is_some() =>
-                            {
-                                place
-                            }
-                            _ => return false,
-                        };
-                        let local = match place.base {
-                            PlaceBase::Local(id) => id,
-                            PlaceBase::Ssa(name) => name.local,
-                            _ => return false,
-                        };
-                        let local = &function.locals[local.as_usize()];
-                        place.projections.is_empty()
-                            && matches!(
-                                local.declaration_kind,
-                                fict_hir::DeclarationKind::Let | fict_hir::DeclarationKind::Var
-                            )
-                            && local
-                                .origin
-                                .primary_span
-                                .is_some_and(|decl| decl.start() < span.start())
-                    })
-            })
+            writes_outer_setup_local(function, construct.blocks.iter().copied(), span.start())
         }) {
             continue;
         }
@@ -142,6 +113,11 @@ pub(crate) fn lower_conditional_returns(
         else {
             continue;
         };
+        if hint.origin.primary_span.is_some_and(|span| {
+            writes_outer_setup_local(function, story_blocks.iter().copied(), span.start())
+        }) {
+            continue;
+        }
         if returned.len() > 1
             && story_has_reactive_control(hir, function, operations, &story_blocks)
         {
@@ -171,6 +147,73 @@ pub(crate) fn lower_conditional_returns(
         });
     }
     use_dynamic_branch_helpers(function, &dynamic_blocks, operations);
+}
+
+fn writes_outer_setup_local(
+    function: &HirFunction,
+    blocks: impl IntoIterator<Item = BlockId>,
+    start_offset: u32,
+) -> bool {
+    let is_outer = |local_id: LocalId, projected: bool| {
+        let local = &function.locals[local_id.as_usize()];
+        let kind_matches = if projected {
+            matches!(
+                local.declaration_kind,
+                DeclarationKind::Const | DeclarationKind::Let | DeclarationKind::Var
+            )
+        } else {
+            matches!(
+                local.declaration_kind,
+                DeclarationKind::Let | DeclarationKind::Var
+            )
+        };
+        kind_matches
+            && local
+                .origin
+                .primary_span
+                .is_some_and(|decl| decl.start() < start_offset)
+    };
+    let place_mutates_outer = |place: &Place| {
+        let local = match place.base {
+            PlaceBase::Local(id) => id,
+            PlaceBase::Ssa(name) => name.local,
+            PlaceBase::Global(_) | PlaceBase::Value(_) => return false,
+        };
+        is_outer(local, !place.projections.is_empty())
+    };
+    blocks.into_iter().any(|block| {
+        function.blocks[block.as_usize()]
+            .instructions
+            .iter()
+            .any(|instruction| match &instruction.kind {
+                HirInstructionKind::ReadWrite { place, .. }
+                | HirInstructionKind::Write { place, .. } => place_mutates_outer(place),
+                HirInstructionKind::PatternAssignment {
+                    writes,
+                    projected_writes,
+                    ..
+                } => {
+                    writes.iter().any(|write| is_outer(write.local, false))
+                        || projected_writes
+                            .iter()
+                            .any(|(place, _)| place_mutates_outer(place))
+                }
+                HirInstructionKind::Iteration {
+                    targets,
+                    projected_writes,
+                    ..
+                } => {
+                    targets.iter().any(|local| is_outer(*local, false))
+                        || projected_writes
+                            .iter()
+                            .any(|(place, _)| place_mutates_outer(place))
+                }
+                HirInstructionKind::Delete {
+                    target: DeleteTarget::Place(place),
+                } => place_mutates_outer(place),
+                _ => false,
+            })
+    })
 }
 
 fn construct_returns(function: &HirFunction, construct: &StructuredConstruct) -> bool {

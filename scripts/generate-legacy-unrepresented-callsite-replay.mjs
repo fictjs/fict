@@ -129,7 +129,7 @@ const transitionReviews = new Map([
       policy: 'html-tree-construction',
       releaseDisposition: 'allow',
       evidence:
-        'The HTML parser closes the paragraph before the nested div. Both DOM backends diagnose this layout.',
+        'The HTML parser closes the paragraph before the nested div and closes the outer anchor before the nested anchor. Both DOM backends diagnose these layouts.',
       reviewReference: 'packages/compiler/test/template-integration.test.ts:3777:compileAndLoad',
     },
   ],

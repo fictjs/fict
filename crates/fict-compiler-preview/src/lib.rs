@@ -1528,6 +1528,7 @@ impl HandlerBindingCollector<'_> {
                 source,
                 pattern,
                 targets,
+                projected_writes,
                 ..
             } => {
                 self.value(source);
@@ -1535,6 +1536,9 @@ impl HandlerBindingCollector<'_> {
                 for target in targets {
                     self.local(target);
                 }
+                projected_writes
+                    .iter()
+                    .for_each(|write| self.place(&write.0));
             }
             HirInstructionKind::PatternAssignment {
                 value,

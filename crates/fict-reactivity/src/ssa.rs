@@ -351,7 +351,20 @@ pub fn analyze_ssa(function: &HirFunction) -> Result<SsaAnalysis, DiagnosticBund
                                 &mut uses,
                             );
                         }
-                        HirInstructionKind::Iteration { targets, .. } => {
+                        HirInstructionKind::Iteration {
+                            targets,
+                            projected_writes,
+                            ..
+                        } => {
+                            for write in projected_writes {
+                                record_place_use(
+                                    &write.0,
+                                    SsaUseKind::ProjectedWriteBase,
+                                    location,
+                                    &stacks,
+                                    &mut uses,
+                                );
+                            }
                             for local in targets {
                                 define_instruction(
                                     *local,

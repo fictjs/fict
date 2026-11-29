@@ -1140,6 +1140,8 @@ pub enum HirInstructionKind {
         pattern: SyntaxFragmentId,
         /// Direct local writes performed by the pattern in source order.
         targets: Vec<LocalId>,
+        /// Projected member/index targets written by the iteration pattern in source order.
+        projected_writes: Vec<(Place, Origin)>,
     },
     /// Apply an adapter-owned object or array assignment pattern and return its RHS value.
     PatternAssignment {
