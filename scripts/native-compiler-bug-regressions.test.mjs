@@ -3574,3 +3574,15 @@ test('TypeScript namespace member accesses retain their owner under lexical shad
   )(shadow)
   assert.deepEqual(shadow.N.read(), [2, 99])
 })
+
+test('projected iteration writes produce the public state mutation diagnostic', () => {
+  for (const loop of ['s.a of [2]', 's.a in {x:1}', '[s.a] of [[3]]']) {
+    const code = `import {$state} from 'fict'; export function App(){let s=$state({a:1}); return <button onClick={()=>{for(${loop}){}}}>{s.a}</button>}`
+    const result = native.transformSync({ code, filename: 'loop.tsx' })
+    assert.ok(
+      result.diagnostics.some(d => d.code === 'FICT-M' && d.severity === 'error'),
+      JSON.stringify(result.diagnostics),
+    )
+    assert.ok(result.diagnostics.every(d => d.guaranteeClass !== 'internal'))
+  }
+})

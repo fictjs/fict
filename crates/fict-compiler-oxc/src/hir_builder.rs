@@ -2296,6 +2296,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         let mut class_bindings = ClassBindingCollector::new(self.semantic.scoping());
         class_bindings.visit_program(program);
         let mut mutations = MutationCollector {
+            iteration_projections: Vec::new(),
             scoping: self.semantic.scoping(),
             facts: Vec::new(),
             pattern_assignments: Vec::new(),
@@ -2314,6 +2315,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 .pattern_assignments
                 .iter()
                 .flat_map(|assignment| &assignment.projected_targets)
+                .chain(&mutations.iteration_projections)
                 .map(|target| (target.span.start(), target.span.end())),
         );
         let mut member_accesses = MemberAccessCollector {
@@ -2330,6 +2332,13 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &mutable_alias_symbols,
             &static_hook_aliases,
         );
+        for target in &mutations.iteration_projections {
+            if let PlannedPlaceBase::Binding(symbol) = target.place.base
+                && reactive_symbols.state.contains(&symbol)
+            {
+                self.report_nested_reactive_mutation(target.span);
+            }
+        }
         self.synchronous_reads = implicit_reads::collect(
             self.semantic,
             &reactive_symbols.state,
@@ -9523,6 +9532,7 @@ impl<'a> Visit<'a> for StateReceiverMutationCollector<'_, '_> {
 }
 
 struct MutationCollector<'semantic> {
+    iteration_projections: Vec<PatternProjectedTargetFact>,
     scoping: &'semantic Scoping,
     facts: Vec<MutationFact>,
     pattern_assignments: Vec<PatternAssignmentFact>,
@@ -44751,6 +44761,18 @@ impl<'a> Visit<'a> for DynamicReactivePropertyCollector<'_, '_> {
 }
 
 impl<'a> Visit<'a> for MutationCollector<'_> {
+    fn visit_for_statement_left(&mut self, left: &oxc::ast::ast::ForStatementLeft<'a>) {
+        if let Some(target) = left.as_assignment_target() {
+            collect_pattern_assignment_targets(
+                self.scoping,
+                target,
+                &mut Vec::new(),
+                &mut self.iteration_projections,
+            );
+        }
+        oxc::ast_visit::walk::walk_for_statement_left(self, left);
+    }
+
     fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {
         if assignment.operator == OxcAssignmentOperator::Assign
             && matches!(
