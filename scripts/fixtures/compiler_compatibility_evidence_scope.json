@@ -36,7 +36,7 @@
       "reviewedZeroInvocationCallsites": 2,
       "matchedCallsiteExecutions": 1444,
       "replayFixtures": 1222,
-      "reviewedStatusTransitions": 10,
+      "reviewedStatusTransitions": 12,
       "exactLegacyCompilerExecutedDuringGeneration": true,
       "legacyAssertionsExecutedDuringGeneration": true,
       "currentRustOutputExecutedInCi": true,
@@ -141,7 +141,7 @@
     "rustRejectionReview": {
       "artifact": "scripts/fixtures/compiler_rust_rejection_reviews.json",
       "ciTest": "scripts/compiler-compatibility-corpus.test.mjs",
-      "reviewedRejections": 38,
+      "reviewedRejections": 34,
       "releaseBlockingUndecided": 0,
       "assertionLevel": "reviewed-policy-and-migration-contract",
       "proves": [
@@ -156,7 +156,7 @@
       "generator": "scripts/generate-compiler-diagnostic-deviation-review.mjs",
       "ciTest": "scripts/compiler-compatibility-corpus.test.mjs",
       "deviationCount": 369,
-      "sameStatusDeviationCount": 329,
+      "sameStatusDeviationCount": 333,
       "assertionLevel": "diagnostic-contract",
       "proves": [
         "reviewed-diagnostic-code-and-severity-deltas",

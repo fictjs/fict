@@ -73,17 +73,17 @@
         {
           "assertionLevel": "diagnostic-contract",
           "path": "scripts/compiler-compatibility-corpus.test.mjs",
-          "markers": ["'narrow-component-role': 24"]
+          "markers": ["'narrow-component-role': 19"]
         },
         {
           "assertionLevel": "diagnostic-contract",
           "path": "docs/migration-guide.md",
           "markers": [
-            "anonymous, indirect, assigned, wrapped, registry, or object-member functions"
+            "Anonymous default components and statically resolved JSX member components qualify."
           ]
         }
       ],
-      "claimBoundary": "These 24 Babel-accepted roles are explicit Rust rejections with a migration contract, not cross-implementation runtime parity."
+      "claimBoundary": "The 19 remaining Babel-accepted roles have explicit Rust rejection and migration coverage."
     },
     {
       "id": "member-reactive-scopes",

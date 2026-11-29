@@ -27,6 +27,8 @@ const transitionPolicies = new Map([
   ['legacy-unrepresented-dbc30f8ee530ce6f2090', 'genuine-capability-expansion'],
   ['legacy-unrepresented-c36a27df7666939c89e3', 'genuine-capability-expansion'],
   ['legacy-unrepresented-47a46cf8dadcce6306e5', 'genuine-capability-expansion'],
+  ['legacy-unrepresented-67773c2164e083f1ef24', 'hook-placement-fail-closed'],
+  ['legacy-unrepresented-6e82369889e70002e074', 'html-tree-construction'],
   ['legacy-unrepresented-2aa7b182a33eb4d0e0d8', 'hook-placement-fail-closed'],
   ['legacy-unrepresented-eca9abd414e1b7eb1a45', 'structured-hook-return'],
   ['legacy-unrepresented-0c0dd70cc25cf882e0de', 'genuine-capability-expansion'],
@@ -107,7 +109,7 @@ test('the unrepresented legacy callsite replay is complete and policy reviewed',
   assert.match(replay.provenance.reviewedRevision, /^[0-9a-f]{40}$/)
   assert.match(
     replay.provenance.reviewedCompilerBuildId,
-    /^fict-rust-p1-oxc0\.139\.0-m1-[0-9a-f]{64}$/,
+    /^fict-rust-p1-oxc0\.139\.0-m2-[0-9a-f]{64}$/,
   )
   assert.equal(replay.selectedFiles.length, 29)
   assert.deepEqual([...replay.selectedFiles].sort(), replay.selectedFiles)
@@ -179,7 +181,11 @@ test('the unrepresented legacy callsite replay is complete and policy reviewed',
         assert.ok(
           readFileSync(path.join(repositoryRoot, file), 'utf8').includes(anchor.replace('-', ' ')),
         )
-        const code = anchor === 'bug-17' ? 'FICT-PLACEMENT-HOOK-CONTROL' : 'FICT-H002'
+        const code = {
+          'bug-17': 'FICT-PLACEMENT-HOOK-CONTROL',
+          'bug-18': 'FICT-H002',
+          'memo-slots': 'FICT-PLACEMENT-MEMO-CONTROL',
+        }[anchor]
         assert.ok(fixture.expected.diagnostics.some(d => d.code === code && d.severity === 'error'))
       } else {
         assert.equal(
@@ -205,5 +211,5 @@ test('the unrepresented legacy callsite replay is complete and policy reviewed',
   }
   assert.equal(missingMetadataInputs, 44)
   assert.deepEqual(observedTransitions, transitionPolicies)
-  assert.deepEqual(replay.transitionCounts, { 'ok-to-error': 5, 'error-to-ok': 5 })
+  assert.deepEqual(replay.transitionCounts, { 'ok-to-error': 7, 'error-to-ok': 5 })
 })

@@ -355,7 +355,7 @@ fn replays_every_legacy_unrepresented_compiler_callsite_variant() {
         corpus
             .provenance
             .reviewed_compiler_build_id
-            .starts_with("fict-rust-p1-oxc0.139.0-m1-")
+            .starts_with("fict-rust-p1-oxc0.139.0-m2-")
     );
     // The recorded build ID certifies the exact reviewed revision. Later revisions still replay
     // every expected result below, but their revision-bound build ID must differ by design.
@@ -375,7 +375,7 @@ fn replays_every_legacy_unrepresented_compiler_callsite_variant() {
     );
     assert_eq!(
         corpus.transition_counts,
-        BTreeMap::from([("error-to-ok".into(), 5), ("ok-to-error".into(), 5)])
+        BTreeMap::from([("error-to-ok".into(), 5), ("ok-to-error".into(), 7)])
     );
 
     assert_eq!(corpus.callsites.len(), EXPECTED_CALLSITES);
@@ -574,7 +574,8 @@ fn replays_every_legacy_unrepresented_compiler_callsite_variant() {
         transition_policy_counts,
         BTreeMap::from([
             ("genuine-capability-expansion".into(), 4),
-            ("hook-placement-fail-closed".into(), 1),
+            ("hook-placement-fail-closed".into(), 2),
+            ("html-tree-construction".into(), 1),
             ("intentional-runtime-error".into(), 1),
             ("strict-reactivity-fail-closed".into(), 2),
             ("structured-hook-return".into(), 2),

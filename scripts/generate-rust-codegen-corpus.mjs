@@ -274,6 +274,7 @@ function deviationPolicy(id, babelStatus, currentStatus, currentErrorCodes, requ
   }
   const codes = currentErrorCodes.join(',')
   if (codes === 'FICT-PLACEMENT-STATE-OWNER') return 'narrow-component-role'
+  if (codes === 'FICT-J006') return 'html-tree-construction'
   if (codes === 'FICT-M') return 'structured-hook-return'
   if (
     currentErrorCodes.length > 0 &&

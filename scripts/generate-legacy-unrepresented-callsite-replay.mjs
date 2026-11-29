@@ -114,6 +114,26 @@ const transitionReviews = new Map([
     },
   ],
   [
+    'legacy-unrepresented-67773c2164e083f1ef24',
+    {
+      policy: 'hook-placement-fail-closed',
+      releaseDisposition: 'allow',
+      evidence:
+        'Returning an inline memo from a plain helper does not establish a setup allocation site.',
+      reviewReference: 'scripts/native-compiler-bug-regressions.test.mjs#memo-slots',
+    },
+  ],
+  [
+    'legacy-unrepresented-6e82369889e70002e074',
+    {
+      policy: 'html-tree-construction',
+      releaseDisposition: 'allow',
+      evidence:
+        'The HTML parser closes the paragraph before the nested div. Both DOM backends diagnose this layout.',
+      reviewReference: 'packages/compiler/test/template-integration.test.ts:3777:compileAndLoad',
+    },
+  ],
+  [
     'legacy-unrepresented-2aa7b182a33eb4d0e0d8',
     {
       policy: 'hook-placement-fail-closed',

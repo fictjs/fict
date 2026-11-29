@@ -164,8 +164,8 @@ does not graduate it or make it a Core default.
 ### Audited Babel 0.28 behavior differences
 
 The Rust compiler is not a byte-for-byte Babel emitter. The reviewed 1,950-case
-compile corpus currently has 52 reviewed success/error status differences:
-38 inputs accepted by Babel are rejected by Rust, and 14 inputs rejected by
+compile corpus currently has 48 reviewed success/error status differences:
+34 inputs accepted by Babel are rejected by Rust, and 14 inputs rejected by
 Babel are accepted by Rust. The 14 Rust acceptances are individually reviewed:
 9 are capability claims, and no release-blocking regression remains. A
 successful code emission is never by itself evidence of compatible runtime
@@ -173,7 +173,8 @@ behavior.
 
 | Compatibility policy             | Count | Native behavior and migration action                                                                                                                                                                       |
 | -------------------------------- | ----: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `narrow-component-role`          |    24 | Component-context macros require an explicit component owner. Move macros out of anonymous, indirect, assigned, wrapped, registry, or object-member functions into a directly declared component.          |
+| `narrow-component-role`          |    19 | Component-context macros require a recognized component or hook owner. Anonymous default components and statically resolved JSX member components qualify.                                                 |
+| `html-tree-construction`         |     1 | Move block elements outside paragraphs and provide explicit sections for dynamic table rows and columns.                                                                                                   |
 | `structured-hook-return`         |     7 | Structured same-module hook results enforce readonly and setter rules. Keep mutation inside the hook, or expose an explicit supported setter instead of writing through a returned readonly accessor.      |
 | `standard-decorator-fail-closed` |     3 | Standard decorators must be lowered by a target-compatible transform before native Fict compilation, or removed; raw decorator syntax is never emitted as successful JavaScript.                           |
 | `strict-reactivity-fail-closed`  |     4 | `strictGuarantee` rejects statement control flow that needs an R006 region fallback. Refactor the branch into guaranteed JSX expressions, or explicitly use non-strict compilation and review the warning. |
@@ -184,10 +185,10 @@ behavior.
 | `reactive-equivalence-required`  |     0 | Reactive hook loop outputs now execute inside one live memo region; the audited result updates from `01` to `0123` after its state bound changes from 2 to 4.                                              |
 | `intentional-breaking-policy`    |     1 | Rust intentionally removes the audited Babel warning behavior. Treat this as a diagnostic-policy migration, not a capability.                                                                              |
 
-All 38 Babel-success/Rust-error inputs have final decisions; they are not an
+All 34 Babel-success/Rust-error inputs have final decisions; they are not an
 unclassified parity backlog:
 
-- The 24 `narrow-component-role` and 7 `structured-hook-return` inputs are a
+- The 19 `narrow-component-role` and 7 `structured-hook-return` inputs are a
   `permanent-breaking-contract` for the current native compiler line. Use the
   documented owner and setter migrations rather than waiting for a Babel
   compatibility mode.
@@ -198,13 +199,16 @@ unclassified parity backlog:
   `permanent-strict-fail-closed-contract`. Refactor the source for guaranteed
   lowering, or deliberately opt into the non-strict R006 fallback outside
   production.
+- The `html-tree-construction` input nests a block element inside a paragraph.
+  Move the block outside the paragraph so server rendering and hydration use
+  the same DOM tree.
 
 Each policy has release disposition `allow` because its migration and removal
 condition are explicit—not because Rust reproduces Babel acceptance. The
 machine-readable source of truth is
 `scripts/fixtures/compiler_rust_rejection_reviews.json`; generation and CI map
-every Babel-success/Rust-error corpus row to one of these four decisions and
-enforce the 24/7/3/4 counts.
+every Babel-success/Rust-error corpus row to one of these five decisions and
+enforce the 19/7/3/4/1 counts.
 
 The source of truth for all 14 Rust acceptance reviews is
 `scripts/fixtures/compiler_rust_acceptance_reviews.json`. Every row records its
@@ -218,9 +222,9 @@ all 29 affected Babel 0.28 test files unchanged (147 suites, 1,917 tests),
 associates 1,444 executions with 212 callsites, and records explicit reasons for
 the two sites that cannot enter the compiler. Their 1,222 deduplicated native
 requests are replayed in CI with status, diagnostic, output-hash, and
-determinism checks. All ten remaining status transitions are policy reviewed:
-five are fail-closed Rust rejections (including hook placement and nested accessor returns), and five are the reviewed
-`genuine-capability-expansion` and `intentional-runtime-error` acceptances.
+determinism checks. Of the twelve reviewed status transitions, seven are Rust
+rejections covering macro placement, hook returns and HTML nesting. The other
+five are `genuine-capability-expansion` and `intentional-runtime-error` acceptances.
 
 This closes the compiler-invocation regression gap without overstating the
 claim: the replay executes the old assertions during generation, but it does
@@ -228,22 +232,16 @@ not compare complete Babel-generated output or prove assertion-by-assertion
 semantic equivalence. Cross-implementation runtime claims continue to come
 from the dedicated semantic, DOM, SSR, tooling, and source-map oracles.
 
-The four Rust-rejection policies have direct source migrations:
+The following examples cover all five Rust-rejection policies.
 
 ```tsx
 // narrow-component-role: give the reactive owner a direct declaration.
-const registry = {
-  // Before: Button() is an indirect object-member owner.
-  // Button: () => {
-  //   let count = $state(0)
-  //   return <button>{count}</button>
-  // },
-}
+// A callback passed anonymously to a wrapper has no known component role.
 function Button() {
   let count = $state(0)
   return <button>{count}</button>
 }
-registry.Button = Button
+const WrappedButton = wrap(Button)
 
 // structured-hook-return: mutate through an accessor or explicit setter.
 function useCounter() {
@@ -261,13 +259,25 @@ class Service {}
 // strict-reactivity-fail-closed: prefer a guaranteed expression branch.
 const heading = count > 0 ? `${count} items` : 'empty'
 // A statement branch assigning `heading` requires the non-strict R006 region fallback.
+
+// html-tree-construction: give dynamic rows an explicit table section.
+const table = (
+  <table>
+    <tbody>
+      {rows.map(row => (
+        <tr key={row.id}>
+          <td>{row.label}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+)
 ```
 
 The emitted diagnostics preserve these actions as structured `help`: declare a
 component or hook directly, call/expose a Hook setter, pre-lower standard
-decorators, or rewrite R006 control flow as an expression. Do not suppress these errors; doing so would
-leave compiler-only syntax or accessor writes with no supported runtime
-meaning.
+decorators, rewrite R006 control flow as an expression, or correct the HTML
+nesting before hydration.
 
 An earlier migration audit also found 37 option-driven Babel-success/Rust-fail
 cases. Those are no longer deviations: native compilation now implements

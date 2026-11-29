@@ -264,7 +264,7 @@ fn replays_the_frozen_rust_codegen_corpus() {
         corpus
             .provenance
             .reviewed_compiler_build_id
-            .starts_with("fict-rust-p1-oxc0.139.0-m1-")
+            .starts_with("fict-rust-p1-oxc0.139.0-m2-")
     );
     assert_eq!(corpus.fixtures.len(), EXPECTED_FIXTURES);
     assert_eq!(

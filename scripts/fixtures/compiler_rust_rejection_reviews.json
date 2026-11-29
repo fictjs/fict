@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "policies": {
     "narrow-component-role": {
-      "description": "Rust requires an explicit component role before component-context macros are legal; indirect or anonymous owners fail closed.",
+      "description": "Component-context macros require a recognized component or hook owner. Anonymous defaults and statically resolved JSX member functions qualify.",
       "classification": "permanent-breaking-contract",
       "releaseDisposition": "allow",
       "owner": "compiler-frontend",
@@ -32,12 +32,21 @@
       "owner": "compiler-control-flow",
       "migrationAction": "Refactor to a guaranteed expression branch, or explicitly opt into the reviewed non-strict R006 fallback outside production.",
       "removalCondition": "Remove only when the affected statement control flow gains a proven fine-grained lowering; strict mode must not silently adopt fallback semantics."
+    },
+    "html-tree-construction": {
+      "description": "The compiler rejects JSX that the HTML parser reparents and dynamic table rows or columns that lack an explicit section.",
+      "classification": "permanent-breaking-contract",
+      "releaseDisposition": "allow",
+      "owner": "compiler-dom",
+      "migrationAction": "Move block elements outside paragraphs and put dynamic table rows or columns inside an explicit section.",
+      "removalCondition": "Revisit if the compiler can preserve the authored layout across DOM rendering and strict hydration."
     }
   },
   "policyCounts": {
-    "narrow-component-role": 24,
+    "narrow-component-role": 19,
     "structured-hook-return": 7,
     "standard-decorator-fail-closed": 3,
-    "strict-reactivity-fail-closed": 4
+    "strict-reactivity-fail-closed": 4,
+    "html-tree-construction": 1
   }
 }

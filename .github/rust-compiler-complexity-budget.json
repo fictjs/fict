@@ -12,25 +12,25 @@
     "fileOverrideRatchetReductionLines": 100
   },
   "total": {
-    "reviewedLines": 197836,
-    "maxLines": 198960,
-    "rationale": "Reviewed source and tests to follow immutable aliases of reactive module namespaces. Existing per-file ceilings and maintenance reserve are retained."
+    "reviewedLines": 200156,
+    "maxLines": 201156,
+    "rationale": "Reviewed the compiler audit fixes and their Rust regression tests. Hook layout inference, derived declarations, DOM table normalization and call lowering have dedicated modules."
   },
   "defaultFileMaxLines": 2000,
   "crates": {
     "fict-compiler": {
-      "reviewedLines": 32021,
-      "maxLines": 32168,
-      "rationale": "Reviewed source and tests to keep keyed rows for nested Array row values. Existing per-file ceilings and maintenance reserve are retained."
+      "reviewedLines": 32489,
+      "maxLines": 32632,
+      "rationale": "Reviewed hook result layout, cycle analysis and the compatibility cases for the new diagnostics."
     },
     "fict-compiler-napi": {
       "reviewedLines": 1389,
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 128680,
-      "maxLines": 129123,
-      "rationale": "Reviewed source and tests to track resource fields, argument order and named argument snapshots. Resource read rewriting moves into emit_codegen/resource_read.rs so emit_codegen.rs stays below its ceiling; the maintenance reserve is retained."
+      "reviewedLines": 129440,
+      "maxLines": 129883,
+      "rationale": "Reviewed JSX depth accounting, namespace qualification, DOM lowering and conditional return scopes."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,
@@ -41,9 +41,9 @@
       "maxLines": 750
     },
     "fict-emit": {
-      "reviewedLines": 12064,
-      "maxLines": 12181,
-      "rationale": "Reviewed source and tests to honor spread children after explicit native children. Existing per-file ceilings and maintenance reserve are retained."
+      "reviewedLines": 12246,
+      "maxLines": 12352,
+      "rationale": "Reviewed hook values, callable state, template selection and defaulted destructuring in the lowering plan."
     },
     "fict-hir": {
       "reviewedLines": 7210,
