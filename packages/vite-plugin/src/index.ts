@@ -1,6 +1,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
-import { existsSync, promises as fs, readFileSync, realpathSync } from 'node:fs'
+import {
+  existsSync,
+  promises as fs,
+  readFileSync,
+  realpathSync,
+  unwatchFile,
+  watchFile,
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -365,6 +372,11 @@ interface TypeScriptProject {
   dispose: () => void
 }
 
+interface PackageLookupNotifications {
+  created: () => void
+  pollingInterval: number | undefined
+}
+
 interface TypeScriptProgram {
   getTypeChecker?: () => unknown
 }
@@ -374,6 +386,7 @@ interface TypeScriptSystem {
   readFile: (path: string) => string | undefined
   readDirectory: (...args: unknown[]) => string[]
   directoryExists?: (path: string) => boolean
+  watchDirectory?: TS.System['watchDirectory']
   getDirectories?: (path: string) => string[]
   useCaseSensitiveFileNames: boolean
   newLine: string
@@ -594,6 +607,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
   let config: ResolvedConfig | undefined
   let cache: TransformCache | null = null
   let addTypeScriptConfigWatchFiles: ((files: string[]) => void) | null = null
+  let devPackageLookups: PackageLookupNotifications | undefined
   const transformStates = new Set<MetadataTransformState>()
   const activeDevHandlerGenerations = new Map<string, DevHandlerGeneration>()
   const devEnvironmentIds = new WeakMap<object, string>()
@@ -1073,6 +1087,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           state.tsConfigDependencies.add(candidate)
         }
         if (!resolvedConfigPath) return null
+        const lookups = state.environment ? devPackageLookups : undefined
         const project = await createTypeScriptProject(
           ts,
           rootDir,
@@ -1080,6 +1095,12 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           state.tsConfigDependencies,
           state.tsConfigWatchFiles,
           files => addTypeScriptConfigWatchFiles?.(files),
+          lookups && {
+            ...lookups,
+            created: () => {
+              if (!state.retired) lookups.created()
+            },
+          },
         )
         if (!state.retired) {
           addTypeScriptConfigWatchFiles?.(
@@ -2064,6 +2085,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           packageBoundaryCache,
         )?.root ?? normalizeFileName(config.root)
       addTypeScriptConfigWatchFiles = null
+      devPackageLookups = undefined
       // Rebuild cache with resolved config so cacheDir is available
       resetCache()
       // A plugin instance can be reused by Vite restarts. Retire request-scoped dev
@@ -2078,14 +2100,18 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     },
 
     buildStart() {
-      const context = this as { addWatchFile?: (file: string) => void } | undefined
-      const addWatchFile = context?.addWatchFile
-      addTypeScriptConfigWatchFiles =
-        typeof addWatchFile === 'function'
-          ? files => {
-              for (const file of files) addWatchFile.call(context, file)
-            }
-          : null
+      // Vite's dev addWatchFile skips paths under the root and missing files.
+      // Keep the server watcher installed by configureServer for those inputs.
+      if (config?.command !== 'serve') {
+        const context = this as { addWatchFile?: (file: string) => void } | undefined
+        const addWatchFile = context?.addWatchFile
+        addTypeScriptConfigWatchFiles =
+          typeof addWatchFile === 'function'
+            ? files => {
+                for (const file of files) addWatchFile.call(context, file)
+              }
+            : null
+      }
       // Vite can reuse plugin instances across watch rebuilds.
       // Reset per-build identity and metadata so package name/version changes are
       // reflected instead of colliding with a prior watch build.
@@ -2124,6 +2150,17 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
       handler(server) {
         addTypeScriptConfigWatchFiles = files => {
           if (files.length > 0) server.watcher.add(files)
+        }
+        if (server.config.server.watch !== null) {
+          const { usePolling, interval } = server.watcher.options
+          devPackageLookups = {
+            pollingInterval: usePolling ? (interval ?? 100) : undefined,
+            created: () => {
+              resetCache()
+              replaceInvalidatedDevHandlerGeneration(Object.values(server.environments))
+              server.ws.send({ type: 'full-reload', path: '*' })
+            },
+          }
         }
         if (useTypeScriptProject && tsconfigPath && config) {
           addTypeScriptConfigWatchFiles([
@@ -5289,6 +5326,7 @@ async function createTypeScriptProject(
   configDependencies: Set<string>,
   configWatchFiles: Set<string>,
   watchFiles: (files: string[]) => void,
+  lookups: PackageLookupNotifications | undefined,
 ): Promise<TypeScriptProject | null> {
   const normalizedConfigPath = path.normalize(configPath)
   configDependencies.add(normalizedConfigPath)
@@ -5358,14 +5396,61 @@ async function createTypeScriptProject(
   const normalizeName = (fileName: string) => normalizeFileName(fileName, rootDir)
   const defaultLibDirectory = path.dirname(ts.getDefaultLibFilePath(parsed.options))
   const missingLookupDirectories = new Set<string>()
-  const watchDeclaration = (candidate: string) => {
+  const lookupWatches = new Map<
+    string,
+    { targets: Map<string, (name: string) => boolean>; watcher: TS.FileWatcher }
+  >()
+
+  // Vite skips package directories, so its non-recursive filesystem backend
+  // cannot reach an absent declaration. Watch just its nearest existing parent.
+  const watchMissingPackageLookup = (candidate: string, exists: (name: string) => boolean) => {
+    const { directoryExists, watchDirectory } = ts.sys
+    if (!lookups || !directoryExists || !watchDirectory) return
+    if (!candidate.split(path.sep).includes('node_modules')) return
+    let parent = path.dirname(candidate)
+    while (!directoryExists(parent)) {
+      if (path.basename(parent) === 'node_modules' || parent === path.dirname(parent)) return
+      candidate = parent
+      exists = directoryExists
+      parent = path.dirname(parent)
+    }
+    let group = lookupWatches.get(parent)
+    if (!group) {
+      const targets = new Map<string, (name: string) => boolean>()
+      const check = () => {
+        for (const [target, isPresent] of targets) {
+          if (isPresent(target)) {
+            lookups.created()
+            break
+          }
+        }
+      }
+      let watcher: TS.FileWatcher
+      if (lookups.pollingInterval !== undefined) {
+        watchFile(parent, { interval: lookups.pollingInterval, persistent: false }, check)
+        watcher = { close: () => unwatchFile(parent, check) }
+      } else {
+        watcher = watchDirectory(parent, check, false)
+      }
+      group = { targets, watcher }
+      lookupWatches.set(parent, group)
+    }
+    if (group.targets.has(candidate)) return
+    group.targets.set(candidate, exists)
+    // Catch creation between TypeScript's probe and installation of the watch.
+    if (exists(candidate)) queueMicrotask(lookups.created)
+  }
+
+  const watchDeclaration = (candidate: string, missing = false) => {
     if (!isTypeScriptDeclarationFile(candidate)) return
     const normalized = normalizeName(candidate)
     if (configWatchFiles.has(normalized) || path.dirname(normalized) === defaultLibDirectory) return
     trackConfigCandidate(normalized, true)
     watchFiles([normalized])
+    if (missing) watchMissingPackageLookup(normalized, ts.sys.fileExists)
   }
 
+  const directoryExists = ts.sys.directoryExists
   const serviceHost: TypeScriptLanguageServiceHost = {
     getScriptFileNames: () => Array.from(fileSet),
     getScriptVersion: (fileName: string) => {
@@ -5385,25 +5470,23 @@ async function createTypeScriptProject(
     fileExists: candidate => {
       const exists = ts.sys.fileExists(candidate)
       // An absent declaration can outrank the JS fallback selected for a package.
-      if (!exists) watchDeclaration(candidate)
+      if (!exists) watchDeclaration(candidate, true)
       return exists
     },
     readFile: ts.sys.readFile,
     readDirectory: ts.sys.readDirectory,
     directoryExists:
-      ts.sys.directoryExists &&
+      directoryExists &&
       (candidate => {
-        const exists = ts.sys.directoryExists!(candidate)
+        const exists = directoryExists(candidate)
         // TS skips the file probes entirely if the package's output directory is absent.
         if (!exists) {
           const directory = normalizeName(candidate)
           if (!missingLookupDirectories.has(directory)) {
             missingLookupDirectories.add(directory)
-            if (
-              path.basename(directory) !== 'node_modules' &&
-              ts.sys.directoryExists!(path.dirname(directory))
-            ) {
-              watchFiles([directory])
+            if (path.basename(directory) !== 'node_modules') {
+              watchMissingPackageLookup(directory, directoryExists)
+              if (directoryExists(path.dirname(directory))) watchFiles([directory])
             }
           }
         }
@@ -5458,7 +5541,11 @@ async function createTypeScriptProject(
         return null
       }
     },
-    dispose: () => service.dispose?.(),
+    dispose: () => {
+      for (const { watcher } of lookupWatches.values()) watcher.close()
+      lookupWatches.clear()
+      service.dispose?.()
+    },
   }
 }
 

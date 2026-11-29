@@ -7,16 +7,18 @@ import { expect, it, vi } from 'vitest'
 
 import fict from '../index'
 
-it('rechecks a type-only consumer when a package declaration appears and disappears', async () => {
+it.each([false, true])('reloads generated package types (polling=%s)', async usePolling => {
   const root = await mkdtemp(path.join(tmpdir(), 'fict-type-package-'))
   const pkg = path.join(root, 'node_modules', 'fields')
-  const declaration = path.join(pkg, 'generated', 'index.d.ts')
+  const declaration = path.join(pkg, 'generated', 'types', 'index.d.ts')
+  const arrayFields = 'export interface Fields { items: string[]; prefix: string }'
   const server = await createServer({
     root,
     configFile: false,
     logLevel: 'silent',
     plugins: [fict()],
-    server: { port: 0, host: '127.0.0.1' },
+    // Exercise the non-recursive watcher used on Linux, including on a macOS host.
+    server: { port: 0, host: '127.0.0.1', watch: { useFsEvents: false, usePolling } },
     optimizeDeps: { noDiscovery: true, include: [] },
   })
   try {
@@ -28,7 +30,11 @@ it('rechecks a type-only consumer when a package declaration appears and disappe
     )
     await writeFile(
       path.join(pkg, 'package.json'),
-      JSON.stringify({ name: 'fields', types: './generated/index.d.ts', main: './index.js' }),
+      JSON.stringify({
+        name: 'fields',
+        types: './generated/types/index.d.ts',
+        main: './index.js',
+      }),
     )
     await writeFile(path.join(pkg, 'index.js'), 'export {}')
     await writeFile(
@@ -44,14 +50,26 @@ it('rechecks a type-only consumer when a package declaration appears and disappe
     )
     await server.listen()
     const transform = () => server.transformRequest('/view.tsx')
+    const waitForArray = () =>
+      vi.waitFor(async () => expect((await transform())?.code).toBeTruthy(), { timeout: 10000 })
+    const waitForUnknown = () =>
+      vi.waitFor(async () => expect(transform()).rejects.toThrow('FICT-R005'), { timeout: 10000 })
     await expect(transform()).rejects.toThrow('FICT-R005')
-    await mkdir(path.dirname(declaration))
-    await writeFile(declaration, 'export interface Fields { items: string[]; prefix: string }')
-    await vi.waitFor(async () => expect((await transform())?.code).toBeTruthy(), { timeout: 10000 })
+    await mkdir(path.dirname(declaration), { recursive: true })
+    await writeFile(declaration, arrayFields)
+    await waitForArray()
+    await writeFile(
+      declaration,
+      'export interface Fields { items: { map(fn: (value: string) => unknown): unknown }; prefix: string }',
+    )
+    await waitForUnknown()
+    await writeFile(declaration, arrayFields)
+    await waitForArray()
     await rm(declaration)
-    await vi.waitFor(async () => expect(transform()).rejects.toThrow('FICT-R005'), {
-      timeout: 10000,
-    })
+    await waitForUnknown()
+    // The parent now exists. Recreating the same file must also recheck the consumer.
+    await writeFile(declaration, arrayFields)
+    await waitForArray()
   } finally {
     await server.close()
     await rm(root, { recursive: true, force: true })
