@@ -455,3 +455,34 @@ test('anonymous default exports receive their JavaScript name before evaluation'
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('module arrows resolve arguments in the global environment, ordinary functions locally', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fict-cjs-arguments-'))
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'arguments')
+  try {
+    delete globalThis.arguments
+    const file = path.join(dir, 'entry.cjs')
+    writeFileSync(
+      file,
+      compileCommonJs(
+        `
+      export const type=()=>typeof (arguments), read=()=>arguments;
+      export function local(){return (()=>arguments[0])()}
+      const globalThis=0, ReferenceError=1;export const authored=[globalThis,ReferenceError]`,
+        file,
+      ),
+    )
+    const api = require(file)
+    assert.equal(api.type(), 'undefined')
+    assert.throws(api.read, ReferenceError)
+    assert.equal(api.local('x'), 'x')
+    globalThis.arguments = 19
+    assert.equal(api.type(), 'number')
+    assert.equal(api.read(), 19)
+    assert.deepEqual(api.authored, [0, 1])
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'arguments', saved)
+    else delete globalThis.arguments
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

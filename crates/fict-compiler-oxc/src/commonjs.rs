@@ -24,7 +24,7 @@ const RUNNER_EXPORTS: &str = "__vite_ssr_exports__";
 const RUNNER_EXPORT_ALL: &str = "__vite_ssr_exportAll__";
 const RUNNER_DYNAMIC_IMPORT: &str = "__vite_ssr_dynamic_import__";
 const RUNNER_IMPORT_META: &str = "__vite_ssr_import_meta__";
-const COMMONJS_GENERATED_GLOBAL_BINDINGS: [&str; 12] = [
+const COMMONJS_GENERATED_GLOBAL_BINDINGS: [&str; 14] = [
     "arguments",
     "exports",
     "module",
@@ -37,6 +37,8 @@ const COMMONJS_GENERATED_GLOBAL_BINDINGS: [&str; 12] = [
     "Set",
     "Symbol",
     "TypeError",
+    "globalThis",
+    "ReferenceError",
 ];
 
 /// Lower standard ESM declarations in a CommonJS/CTS request after ordinary OXC transforms.
@@ -138,6 +140,9 @@ pub(crate) fn lower_standard_esm_to_commonjs<'a>(
         .and_then(|id| generated_bindings.get(&id.index()))
         .copied();
     let mut adapter = CommonJsRunnerAdapter {
+        authored_module,
+        arguments_local: allocate_name(allocator, &mut reserved_names, "__fict_cjs_arguments"),
+        uses_arguments: false,
         export_origins,
         default_local,
         allocator,
@@ -464,6 +469,9 @@ fn allocate_name<'a>(
 }
 
 struct CommonJsRunnerAdapter<'a> {
+    authored_module: bool,
+    arguments_local: &'a str,
+    uses_arguments: bool,
     export_origins: Vec<String>,
     default_local: Option<&'a str>,
     allocator: &'a Allocator,
@@ -487,6 +495,45 @@ struct CommonJsRunnerAdapter<'a> {
 
 impl<'a> Traverse<'a, ()> for CommonJsRunnerAdapter<'a> {
     fn enter_expression(&mut self, expression: &mut Expression<'a>, ctx: &mut TraverseCtx<'a, ()>) {
+        let type_query = matches!(expression, Expression::UnaryExpression(e) if e.operator == oxc::syntax::operator::UnaryOperator::Typeof);
+        let operand = match expression {
+            Expression::UnaryExpression(e) if type_query => e.argument.get_inner_expression(),
+            ref other => other.get_inner_expression(),
+        };
+        if self.authored_module
+            && matches!(operand, Expression::Identifier(id) if id.name == "arguments"
+            && authored_unresolved_reference(id, &self.authored_unresolved_references))
+            && !ctx.ancestors().any(|ancestor| {
+                matches!(
+                    ancestor,
+                    Ancestor::FunctionBody(_) | Ancestor::FunctionParams(_)
+                )
+            })
+        {
+            self.uses_arguments = true;
+            let span = expression.span();
+            let builder = AstBuilder::new(self.allocator);
+            let mut args = ArenaVec::new_in(&self.allocator);
+            if type_query {
+                args.push(Argument::from(Expression::new_boolean_literal(
+                    span, true, &builder,
+                )));
+            }
+            let read = Expression::new_call_expression(
+                span,
+                Expression::new_identifier(span, self.arguments_local, &builder),
+                NONE,
+                args,
+                false,
+                &builder,
+            );
+            if let Expression::UnaryExpression(e) = expression {
+                e.argument = read;
+            } else {
+                *expression = read;
+            }
+            return;
+        }
         if let Expression::Identifier(identifier) = expression {
             let namespace_name = identifier
                 .reference_id
@@ -669,6 +716,11 @@ fn inject_commonjs_prelude<'a>(
         sources.push(format!(
             "Object.defineProperty({name}, \"name\", {{ value: \"default\", configurable: true }});"
         ));
+    }
+    if adapter.uses_arguments {
+        // A module's outer lexical environment is the global environment, not
+        // the arguments object supplied by Node's CommonJS function wrapper.
+        sources.push(format!("function {}(query) {{ if (query || 'arguments' in globalThis) return globalThis.arguments; throw new ReferenceError('arguments is not defined'); }}", adapter.arguments_local));
     }
     if adapter.uses_require {
         sources.push(format!("const {} = require;", adapter.require_local));
