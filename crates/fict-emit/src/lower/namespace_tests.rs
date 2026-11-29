@@ -93,13 +93,13 @@ fn resolves_svg_integration_points_and_normalizes_attributes() {
         .collect();
     assert_eq!(
         spread_namespaces,
-        [
-            DomNamespace::Svg,
-            DomNamespace::Html,
-            DomNamespace::Html,
-            DomNamespace::Svg,
-        ]
+        [DomNamespace::Svg, DomNamespace::Html, DomNamespace::Svg]
     );
+    assert!(serialized.bindings.iter().any(|binding| matches!(
+        binding,
+        TemplateBinding::NodeChild { marker_path, namespace: DomNamespace::Svg, .. }
+            if marker_path.as_slice() == [2]
+    )));
 }
 #[test]
 fn resolves_mathml_text_annotation_and_runtime_parent_contexts() {
