@@ -1286,7 +1286,7 @@ fn collect_hook_branch_shapes(
                 };
                 properties.insert(
                     key,
-                    hook_slot_for_value(
+                    hook_field_for_value(
                         file,
                         function,
                         analysis,
@@ -1307,7 +1307,7 @@ fn collect_hook_branch_shapes(
                 };
                 properties.insert(
                     index.to_string(),
-                    hook_slot_for_value(
+                    hook_field_for_value(
                         file,
                         function,
                         analysis,
@@ -1415,30 +1415,42 @@ fn hook_slot_for_value(
         .instruction_for_result(value)
         .map(|instruction| &instruction.kind)
     {
-        Some(HirInstructionKind::Object { .. } | HirInstructionKind::Array { .. }) => {
-            // The public hook contract describes a direct accessor or one flat
-            // object/tuple level. A nested accessor cannot be silently erased.
-            visiting.remove(&value);
-            let mut branches = Vec::new();
-            collect_hook_branch_shapes(
-                file,
-                function,
-                analysis,
-                known_bindings,
-                known_hooks,
-                value,
-                visiting,
-                &mut branches,
-            );
-            let nested = branches.iter().any(|branch| match branch {
-                HookBranchShape::Direct(slot) => *slot != HookSlotShape::Plain,
-                HookBranchShape::Object(properties) | HookBranchShape::Array(properties) => {
-                    properties
-                        .values()
-                        .any(|slot| *slot != HookSlotShape::Plain)
-                }
-            });
-            if nested {
+        Some(
+            structure @ (HirInstructionKind::Object { .. } | HirInstructionKind::Array { .. }),
+        ) => {
+            // An opaque ordinary spread nested in a plain field has no published offsets.
+            // Inspect its values for known accessors instead of inferring a top-level layout.
+            let mut nested = |value| {
+                hook_field_for_value(
+                    file,
+                    function,
+                    analysis,
+                    known_bindings,
+                    known_hooks,
+                    value,
+                    visiting,
+                ) != HookSlotShape::Plain
+            };
+            let contains_accessor = match structure {
+                HirInstructionKind::Array { elements } => elements.iter().any(|item| match item {
+                    ArrayElement::Value(value) | ArrayElement::Spread { value, .. } => {
+                        nested(*value)
+                    }
+                    ArrayElement::Hole(_) => false,
+                }),
+                HirInstructionKind::Object { entries } => entries.iter().any(|entry| match entry {
+                    ObjectEntry::Property {
+                        value,
+                        kind: ObjectPropertyKind::Init,
+                        prototype_setter: false,
+                        ..
+                    }
+                    | ObjectEntry::Spread { value, .. } => nested(*value),
+                    _ => false,
+                }),
+                _ => unreachable!(),
+            };
+            if contains_accessor {
                 HookSlotShape::Conflict
             } else {
                 HookSlotShape::Plain
@@ -1529,19 +1541,28 @@ fn hook_slot_for_value(
             }
         }
         Some(HirInstructionKind::Call(call)) => {
-            hook_info_for_call(file, function, call, known_hooks)
-                .and_then(|info| info.direct_accessor)
-                .or_else(|| {
-                    classify_value(
-                        file,
-                        function,
-                        analysis,
-                        known_bindings,
-                        value,
-                        &mut BTreeSet::new(),
-                    )
-                })
+            if let Some(info) = hook_info_for_call(file, function, call, known_hooks) {
+                info.direct_accessor.map_or_else(
+                    || {
+                        if hook_info_is_empty(&info) {
+                            HookSlotShape::Plain
+                        } else {
+                            HookSlotShape::Conflict
+                        }
+                    },
+                    HookSlotShape::Accessor,
+                )
+            } else {
+                classify_value(
+                    file,
+                    function,
+                    analysis,
+                    known_bindings,
+                    value,
+                    &mut BTreeSet::new(),
+                )
                 .map_or(HookSlotShape::Plain, HookSlotShape::Accessor)
+            }
         }
         _ => classify_value(
             file,
@@ -1555,6 +1576,58 @@ fn hook_slot_for_value(
     };
     visiting.remove(&value);
     shape
+}
+
+#[allow(clippy::too_many_arguments)]
+fn hook_field_for_value(
+    file: &HirFile,
+    function: &HirFunction,
+    analysis: &FunctionPassAnalysis,
+    known_bindings: &BTreeMap<BindingId, ReactiveExportKind>,
+    known_hooks: &BTreeMap<BindingId, HookReturnInfo>,
+    value: ValueId,
+    visiting: &mut BTreeSet<ValueId>,
+) -> HookSlotShape {
+    let shape = hook_slot_for_value(
+        file,
+        function,
+        analysis,
+        known_bindings,
+        known_hooks,
+        value,
+        visiting,
+    );
+    if shape == HookSlotShape::Plain
+        && function
+            .instruction_for_result(value)
+            .is_some_and(|instruction| {
+                matches!(
+                    instruction.kind,
+                    HirInstructionKind::Binary { .. }
+                        | HirInstructionKind::Unary { .. }
+                        | HirInstructionKind::TemplateLiteral { .. }
+                        | HirInstructionKind::Conditional { .. }
+                )
+            })
+        && analysis.dependencies.value_dependencies[value.as_usize()]
+            .iter()
+            .any(|path| {
+                path.local().is_some_and(|local| {
+                    function.locals[local.as_usize()]
+                        .binding
+                        .is_some_and(|binding| known_bindings.contains_key(&binding))
+                        || analysis
+                            .scopes
+                            .bindings
+                            .iter()
+                            .any(|fact| fact.name.local == local)
+                })
+            })
+    {
+        HookSlotShape::Conflict
+    } else {
+        shape
+    }
 }
 
 fn merge_hook_slots(left: HookSlotShape, right: HookSlotShape) -> HookSlotShape {

@@ -3465,3 +3465,25 @@ test('module stores feed same-module destructuring, derivations and control flow
     assert.match(result.code, /const doubled = __fictUseMemo\(/)
   }
 })
+
+test('hook contracts diagnose nested accessors and inline reactive fields', () => {
+  for (const value of [
+    '{child: useBase()}',
+    '{label: "v=" + count}',
+    '[count * 2, () => count++]',
+  ]) {
+    const result = native.transformSync({
+      filename: 'hooks.ts',
+      options: { strictGuarantee: true },
+      code: `
+      import {$state} from 'fict'
+      function useBase(){let a=$state(0);return {a}}
+      export function useData(){let count=$state(1);return ${value}}`,
+    })
+    assert.ok(
+      result.diagnostics.some(d => d.code === 'FICT-H002' && d.severity === 'error'),
+      JSON.stringify(result.diagnostics),
+    )
+    assert.ok(!result.code)
+  }
+})
