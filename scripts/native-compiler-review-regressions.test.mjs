@@ -856,3 +856,29 @@ test('computed resource keys retain adjacent ordinary field snapshots', async ()
     )
   }
 })
+
+test('synchronous predicates observe object rows and default parameters at invocation', async () => {
+  for (const fine of [true, false]) {
+    for (const predicate of ['r=>r.x<n', '({x})=>x<n']) {
+      const body = `let n=$state(0);const rows=[{x:0},{x:1}];const total=rows.filter(${predicate}).length;
+        return <button onClick={()=>n++}>{n}:{total}</button>`
+      assert.deepEqual(await renderCase({ body, steps: [record, click, record] }, fine), [
+        '0:0',
+        '1:1',
+      ])
+    }
+    const declarations =
+      'function Child({n}){const read=(a=n,b=a)=>b;if(read(undefined)===0)return <i>A</i>;return <b>B</b>}'
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations,
+          body: 'let n=$state(0);return <div><button onClick={()=>n++}/><Child n={n}/></div>',
+          steps: [record, click, record],
+        },
+        fine,
+      ),
+      ['A', 'B'],
+    )
+  }
+})

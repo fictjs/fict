@@ -6,8 +6,10 @@ use oxc::ast::ast::{FormalParameters, FunctionBody};
 #[derive(Clone, Copy)]
 enum Value<'a> {
     Scalar,
+    Undefined,
+    Unknown,
     Props,
-    Array,
+    Array(Option<&'a ArrayExpression<'a>>),
     Object(&'a ObjectExpression<'a>),
     Function(&'a FormalParameters<'a>, &'a FunctionBody<'a>, bool),
 }
@@ -112,8 +114,11 @@ impl<'a> Evaluation<'a, '_> {
             | Expression::NullLiteral(_) => Some(Value::Scalar),
             Expression::Identifier(id) => {
                 let Some(symbol) = identifier_symbol(scoping, id) else {
-                    return matches!(id.name.as_str(), "undefined" | "NaN" | "Infinity")
-                        .then_some(Value::Scalar);
+                    return match id.name.as_str() {
+                        "undefined" => Some(Value::Undefined),
+                        "NaN" | "Infinity" => Some(Value::Scalar),
+                        _ => None,
+                    };
                 };
                 if let Some(value) = locals.get(&symbol) {
                     return Some(*value);
@@ -125,7 +130,7 @@ impl<'a> Evaluation<'a, '_> {
                     return Some(if self.props.contains(&symbol) {
                         Value::Props
                     } else {
-                        Value::Scalar
+                        Value::Unknown
                     });
                 }
                 if scoping.symbol_is_mutated(symbol) {
@@ -145,18 +150,7 @@ impl<'a> Evaluation<'a, '_> {
                             | Expression::StringLiteral(_)
                             | Expression::BooleanLiteral(_) => self.expr(init, locals),
                             Expression::ObjectExpression(o) => Some(Value::Object(o)),
-                            Expression::ArrayExpression(a)
-                                if a.elements.iter().all(|e| {
-                                    matches!(
-                                        e,
-                                        ArrayExpressionElement::NumericLiteral(_)
-                                            | ArrayExpressionElement::StringLiteral(_)
-                                            | ArrayExpressionElement::BooleanLiteral(_)
-                                    )
-                                }) =>
-                            {
-                                Some(Value::Array)
-                            }
+                            Expression::ArrayExpression(a) => Some(Value::Array(Some(a))),
                             _ => None,
                         }
                     }
@@ -187,7 +181,7 @@ impl<'a> Evaluation<'a, '_> {
                 for e in &a.elements {
                     self.expr(e.as_expression()?, locals)?;
                 }
-                Some(Value::Array)
+                Some(Value::Array(Some(a)))
             }
             Expression::UnaryExpression(e)
                 if matches!(
@@ -234,7 +228,7 @@ impl<'a> Evaluation<'a, '_> {
                     let method = member.static_property_name()?;
                     let receiver = member.object();
                     let object = self.expr(receiver, locals)?;
-                    if matches!(object, Value::Array) {
+                    if let Value::Array(array) = object {
                         if !self.aliases.receiver_method_is_intact(
                             scoping,
                             receiver,
@@ -252,24 +246,38 @@ impl<'a> Evaluation<'a, '_> {
                         match method {
                             "filter" | "map" | "some" | "every" | "find" | "findIndex"
                             | "reduce" | "reduceRight" => {
-                                let callback_args: &[Value] =
-                                    if matches!(method, "reduce" | "reduceRight") {
-                                        &[Value::Scalar, Value::Scalar, Value::Scalar, Value::Array]
-                                    } else {
-                                        &[Value::Scalar, Value::Scalar, Value::Array]
-                                    };
-                                self.invoke(first?, callback_args, locals)?;
-                                return Some(if matches!(method, "filter" | "map") {
-                                    Value::Array
+                                let reduce = matches!(method, "reduce" | "reduceRight");
+                                let mut accumulator =
+                                    args.get(1).copied().unwrap_or(Value::Unknown);
+                                let mut callback = |item| {
+                                    let inputs = [accumulator, item, Value::Scalar, object];
+                                    accumulator = self.invoke(
+                                        first?,
+                                        &inputs[usize::from(!reduce)..],
+                                        locals,
+                                    )?;
+                                    Some(())
+                                };
+                                if let Some(literal) = array {
+                                    for element in &literal.elements {
+                                        callback(stored_value(element.as_expression()?))?;
+                                    }
                                 } else {
-                                    Value::Scalar
+                                    callback(Value::Unknown)?;
+                                }
+                                return Some(match method {
+                                    "filter" => object,
+                                    "map" => Value::Array(None),
+                                    "reduce" | "reduceRight" => accumulator,
+                                    "find" => Value::Unknown,
+                                    _ => Value::Scalar,
                                 });
                             }
                             "join" => return Some(Value::Scalar),
                             _ => return None,
                         }
                     }
-                    let f = self.member(receiver, object, method, locals)?;
+                    let f = self.member(Some(receiver), object, method, locals)?;
                     let args = call
                         .arguments
                         .iter()
@@ -290,7 +298,7 @@ impl<'a> Evaluation<'a, '_> {
                 let member = e.as_member_expression()?;
                 let value = self.expr(member.object(), locals)?;
                 self.member(
-                    member.object(),
+                    Some(member.object()),
                     value,
                     member.static_property_name()?,
                     locals,
@@ -302,20 +310,25 @@ impl<'a> Evaluation<'a, '_> {
 
     fn member(
         &mut self,
-        receiver: &Expression<'_>,
+        receiver: Option<&Expression<'_>>,
         value: Value<'a>,
         key: &str,
         locals: &Locals<'a>,
     ) -> Option<Value<'a>> {
         match value {
-            Value::Props => Some(Value::Scalar),
-            Value::Array if key == "length" => Some(Value::Scalar),
+            Value::Props => Some(Value::Unknown),
+            Value::Array(_) if key == "length" => Some(Value::Scalar),
             Value::Object(o) => {
-                if static_alias_source_path(self.semantic.scoping(), receiver).is_some_and(|p| {
-                    !self
-                        .aliases
-                        .path_is_intact(&p.with_property(key.to_owned()))
-                }) {
+                if receiver
+                    .and_then(|receiver| {
+                        static_alias_source_path(self.semantic.scoping(), receiver)
+                    })
+                    .is_some_and(|p| {
+                        !self
+                            .aliases
+                            .path_is_intact(&p.with_property(key.to_owned()))
+                    })
+                {
                     return None;
                 }
                 for p in o.properties.iter().rev() {
@@ -343,6 +356,7 @@ impl<'a> Evaluation<'a, '_> {
                         {
                             self.expr(&p.value, locals)
                         }
+                        PropertyKind::Init => Some(stored_value(&p.value)),
                         _ => None,
                     };
                 }
@@ -364,17 +378,52 @@ impl<'a> Evaluation<'a, '_> {
         if self.depth >= 12 || params.rest.is_some() {
             return None;
         }
-        let mut locals = outer.clone();
-        for (i, p) in params.items.iter().enumerate() {
-            let BindingPattern::BindingIdentifier(id) = &p.pattern else {
-                return None;
-            };
-            if p.initializer.is_some() {
-                return None;
-            }
-            locals.insert(id.symbol_id.get()?, *args.get(i).unwrap_or(&Value::Scalar));
-        }
         self.depth += 1;
+        let result = self.invoke_body(params, body, implicit, args, outer);
+        self.depth -= 1;
+        result
+    }
+
+    fn invoke_body(
+        &mut self,
+        params: &'a FormalParameters<'a>,
+        body: &'a FunctionBody<'a>,
+        implicit: bool,
+        args: &[Value<'a>],
+        outer: &Locals<'a>,
+    ) -> Option<Value<'a>> {
+        let mut locals = outer.clone();
+        for (index, parameter) in params.items.iter().enumerate() {
+            let mut value = args.get(index).copied().unwrap_or(Value::Undefined);
+            if let Some(initializer) = &parameter.initializer {
+                match value {
+                    Value::Undefined => value = self.expr(initializer, &locals)?,
+                    Value::Unknown => {
+                        self.expr(initializer, &locals)?;
+                    }
+                    _ => {}
+                }
+            }
+            match &parameter.pattern {
+                BindingPattern::BindingIdentifier(id) => {
+                    locals.insert(id.symbol_id.get()?, value);
+                }
+                BindingPattern::ObjectPattern(pattern) if pattern.rest.is_none() => {
+                    for property in &pattern.properties {
+                        if property.computed {
+                            return None;
+                        }
+                        let BindingPattern::BindingIdentifier(id) = &property.value else {
+                            return None;
+                        };
+                        let key = property.key.static_name()?;
+                        let field = self.member(None, value, &key, &locals)?;
+                        locals.insert(id.symbol_id.get()?, field);
+                    }
+                }
+                _ => return None,
+            }
+        }
         let (last, preceding) = body.statements.split_last()?;
         for stmt in preceding {
             let Statement::VariableDeclaration(decl) = stmt else {
@@ -405,8 +454,21 @@ impl<'a> Evaluation<'a, '_> {
             Statement::ExpressionStatement(e) if implicit => &e.expression,
             _ => return None,
         };
-        let result = self.expr(expr, &locals);
-        self.depth -= 1;
-        result
+        self.expr(expr, &locals)
+    }
+}
+
+/// Recover the shape of a value already stored in a literal without executing
+/// its initializer again when a callback reads the field or array element.
+fn stored_value<'a>(value: &'a Expression<'a>) -> Value<'a> {
+    match value.get_inner_expression() {
+        Expression::ObjectExpression(object) => Value::Object(object),
+        Expression::ArrayExpression(array) => Value::Array(Some(array)),
+        Expression::NumericLiteral(_)
+        | Expression::StringLiteral(_)
+        | Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::BigIntLiteral(_) => Value::Scalar,
+        _ => Value::Unknown,
     }
 }
