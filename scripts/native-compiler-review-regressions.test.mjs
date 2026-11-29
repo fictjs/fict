@@ -883,6 +883,30 @@ test('synchronous predicates observe object rows and default parameters at invoc
   }
 })
 
+test('callback reads stay live for repeated row shapes and unseeded reductions', async () => {
+  const values = Array.from({ length: 80 }, (_, index) => index)
+  for (const [rows, expression, before, after] of [
+    [values, 'rows.filter(x=>x<n).length', 0, 1],
+    [values.map(x => ({ x })), 'rows.filter(r=>r.x<n).length', 0, 1],
+    [[{}, { x: 0 }], 'rows.filter(r=>(r.x??2)<n).length', 0, 1],
+    [[{ x: 0 }, { x: 1 }], 'rows.reduce((a,r)=>({x:a.x+r.x+n})).x', 1, 2],
+    [[{ x: 1 }, { x: 3 }], 'rows.reduceRight((a,r)=>({x:a.x-r.x+n})).x', 2, 3],
+  ]) {
+    for (const fine of [true, false]) {
+      const body =
+        'let n=$state(0);const rows=' +
+        JSON.stringify(rows) +
+        ';const total=' +
+        expression +
+        ';return <button onClick={()=>n++}>{n}:{total}</button>'
+      assert.deepEqual(await renderCase({ body, steps: [record, click, record] }, fine), [
+        '0:' + before,
+        '1:' + after,
+      ])
+    }
+  }
+})
+
 test('named namespaces retain their selected metadata through aliases and destructuring', () => {
   const a = transform('import {createSignal} from "fict/advanced";export const n=createSignal(2)')
   const provider = loadCommonJs(a, {

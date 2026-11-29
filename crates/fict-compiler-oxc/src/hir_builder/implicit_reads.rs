@@ -105,13 +105,15 @@ type Locals<'a> = BTreeMap<SymbolId, Value<'a>>;
 
 impl<'a> Evaluation<'a, '_> {
     fn expr(&mut self, expression: &'a Expression<'a>, locals: &Locals<'a>) -> Option<Value<'a>> {
+        let stored = stored_value(expression);
+        if matches!(stored, Value::Scalar)
+            || matches!(stored, Value::Object(object) if object.properties.iter().all(|p| scalar_field(p).is_some()))
+        {
+            return Some(stored);
+        }
         self.budget = self.budget.checked_sub(1)?;
         let scoping = self.semantic.scoping();
         match expression.get_inner_expression() {
-            Expression::NumericLiteral(_)
-            | Expression::StringLiteral(_)
-            | Expression::BooleanLiteral(_)
-            | Expression::NullLiteral(_) => Some(Value::Scalar),
             Expression::Identifier(id) => {
                 let Some(symbol) = identifier_symbol(scoping, id) else {
                     return match id.name.as_str() {
@@ -237,60 +239,22 @@ impl<'a> Evaluation<'a, '_> {
                         ) {
                             return None;
                         }
-                        let args = call
-                            .arguments
-                            .iter()
-                            .map(|a| self.expr(a.as_expression()?, locals))
-                            .collect::<Option<Vec<_>>>()?;
-                        let first = args.first().copied();
-                        match method {
+                        let args = self.arguments(&call.arguments, locals)?;
+                        return match method {
                             "filter" | "map" | "some" | "every" | "find" | "findIndex"
                             | "reduce" | "reduceRight" => {
-                                let reduce = matches!(method, "reduce" | "reduceRight");
-                                let mut accumulator =
-                                    args.get(1).copied().unwrap_or(Value::Unknown);
-                                let mut callback = |item| {
-                                    let inputs = [accumulator, item, Value::Scalar, object];
-                                    accumulator = self.invoke(
-                                        first?,
-                                        &inputs[usize::from(!reduce)..],
-                                        locals,
-                                    )?;
-                                    Some(())
-                                };
-                                if let Some(literal) = array {
-                                    for element in &literal.elements {
-                                        callback(stored_value(element.as_expression()?))?;
-                                    }
-                                } else {
-                                    callback(Value::Unknown)?;
-                                }
-                                return Some(match method {
-                                    "filter" => object,
-                                    "map" => Value::Array(None),
-                                    "reduce" | "reduceRight" => accumulator,
-                                    "find" => Value::Unknown,
-                                    _ => Value::Scalar,
-                                });
+                                self.array_callback(array, method, &args, locals)
                             }
-                            "join" => return Some(Value::Scalar),
-                            _ => return None,
-                        }
+                            "join" => Some(Value::Scalar),
+                            _ => None,
+                        };
                     }
                     let f = self.member(Some(receiver), object, method, locals)?;
-                    let args = call
-                        .arguments
-                        .iter()
-                        .map(|a| self.expr(a.as_expression()?, locals))
-                        .collect::<Option<Vec<_>>>()?;
+                    let args = self.arguments(&call.arguments, locals)?;
                     self.invoke(f, &args, locals)
                 } else {
                     let f = self.expr(&call.callee, locals)?;
-                    let args = call
-                        .arguments
-                        .iter()
-                        .map(|a| self.expr(a.as_expression()?, locals))
-                        .collect::<Option<Vec<_>>>()?;
+                    let args = self.arguments(&call.arguments, locals)?;
                     self.invoke(f, &args, locals)
                 }
             }
@@ -306,6 +270,69 @@ impl<'a> Evaluation<'a, '_> {
             }
             _ => None,
         }
+    }
+
+    fn arguments(
+        &mut self,
+        arguments: &[Argument<'a>],
+        locals: &Locals<'a>,
+    ) -> Option<Vec<Value<'a>>> {
+        arguments
+            .iter()
+            .map(|arg| self.expr(arg.as_expression()?, locals))
+            .collect()
+    }
+
+    fn array_callback(
+        &mut self,
+        array: Option<&'a ArrayExpression<'a>>,
+        method: &str,
+        args: &[Value<'a>],
+        locals: &Locals<'a>,
+    ) -> Option<Value<'a>> {
+        let callback = *args.first()?;
+        let receiver = Value::Array(array);
+        let reduce = matches!(method, "reduce" | "reduceRight");
+        let mut accumulator = args.get(1).copied();
+        let mut previous = None;
+        let mut visit = |item| {
+            if reduce && accumulator.is_none() {
+                accumulator = Some(item);
+                return Some(());
+            }
+            let seed = accumulator.unwrap_or(Value::Unknown);
+            if previous.is_some_and(|(last, old_seed)| {
+                same_input(item, last) && (!reduce || same_input(seed, old_seed))
+            }) {
+                return Some(());
+            }
+            previous = Some((item, seed));
+            let inputs = [seed, item, Value::Scalar, receiver];
+            accumulator = Some(self.invoke(callback, &inputs[usize::from(!reduce)..], locals)?);
+            Some(())
+        };
+        if let Some(array) = array {
+            let mut values = array.elements.iter();
+            while let Some(element) = if method == "reduceRight" {
+                values.next_back()
+            } else {
+                values.next()
+            } {
+                visit(stored_value(element.as_expression()?))?;
+            }
+        } else {
+            visit(Value::Unknown)?;
+            if reduce {
+                visit(Value::Unknown)?;
+            }
+        }
+        Some(match method {
+            "filter" => receiver,
+            "map" => Value::Array(None),
+            "reduce" | "reduceRight" => accumulator?,
+            "find" => Value::Unknown,
+            _ => Value::Scalar,
+        })
     }
 
     fn member(
@@ -331,6 +358,7 @@ impl<'a> Evaluation<'a, '_> {
                 {
                     return None;
                 }
+                let mut plain_prototype = true;
                 for p in o.properties.iter().rev() {
                     let OxcObjectPropertyKind::ObjectProperty(p) = p else {
                         return None;
@@ -338,7 +366,9 @@ impl<'a> Evaluation<'a, '_> {
                     if p.computed {
                         return None;
                     }
-                    if p.key.static_name()?.as_ref() != key {
+                    let name = p.key.static_name()?;
+                    if name.as_ref() != key {
+                        plain_prototype &= name != "__proto__";
                         continue;
                     }
                     return match p.kind {
@@ -360,7 +390,11 @@ impl<'a> Evaluation<'a, '_> {
                         _ => None,
                     };
                 }
-                None
+                let prototype = StaticAliasPath::unresolved_global("Object".into())
+                    .with_property("prototype".into())
+                    .with_property(key.into());
+                (plain_prototype && self.aliases.path_is_intact(&prototype))
+                    .then_some(Value::Unknown)
             }
             _ => None,
         }
@@ -470,5 +504,37 @@ fn stored_value<'a>(value: &'a Expression<'a>) -> Value<'a> {
         | Expression::NullLiteral(_)
         | Expression::BigIntLiteral(_) => Value::Scalar,
         _ => Value::Unknown,
+    }
+}
+
+// Rows with identical plain scalar fields have the same observable dependency
+// paths. Certify their callback once regardless of the number of records.
+fn scalar_field<'a>(property: &'a OxcObjectPropertyKind<'a>) -> Option<std::borrow::Cow<'a, str>> {
+    let OxcObjectPropertyKind::ObjectProperty(p) = property else {
+        return None;
+    };
+    if p.computed
+        || p.method
+        || p.kind != PropertyKind::Init
+        || !matches!(stored_value(&p.value), Value::Scalar)
+    {
+        return None;
+    }
+    p.key.static_name().filter(|key| key != "__proto__")
+}
+
+fn same_input(left: Value<'_>, right: Value<'_>) -> bool {
+    match (left, right) {
+        (Value::Scalar, Value::Scalar)
+        | (Value::Unknown, Value::Unknown)
+        | (Value::Undefined, Value::Undefined) => true,
+        (Value::Object(a), Value::Object(b)) => {
+            std::ptr::eq(a, b)
+                || a.properties.len() == b.properties.len()
+                    && a.properties.iter().zip(&b.properties).all(|(a, b)| {
+                        scalar_field(a).is_some_and(|key| Some(key) == scalar_field(b))
+                    })
+        }
+        _ => false,
     }
 }
