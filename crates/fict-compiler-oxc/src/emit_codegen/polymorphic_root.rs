@@ -98,8 +98,14 @@ impl<'a> AstRewriter<'a, '_> {
         }
         self.span_needs_jsx_getter(opening.name.span())
             || opening.attributes.iter().any(|attribute| {
-                let JSXAttributeItem::Attribute(attribute) = attribute else {
-                    return false;
+                let attribute = match attribute {
+                    JSXAttributeItem::Attribute(attribute) => attribute,
+                    JSXAttributeItem::SpreadAttribute(spread) => {
+                        return matches!(
+                            opening.name,
+                            JSXElementName::Identifier(_) | JSXElementName::NamespacedName(_)
+                        ) && self.span_needs_jsx_getter(spread.argument.span());
+                    }
                 };
                 matches!(&attribute.name, JSXAttributeName::Identifier(name) if name.name == "key")
                     && jsx_attribute_source_span(&attribute.value).is_some_and(|span| {

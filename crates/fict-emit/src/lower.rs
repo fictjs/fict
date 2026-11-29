@@ -826,8 +826,14 @@ fn lower_function(
         .filter_map(|instruction| declaration_initializer(function, instruction))
         .collect();
     let mut sites = Vec::new();
+    let mut await_offsets = BTreeSet::new();
     for block in &function.blocks {
         for instruction in &block.instructions {
+            if matches!(instruction.kind, HirInstructionKind::Await { .. })
+                && let Some(span) = instruction.origin.primary_span
+            {
+                await_offsets.insert(span.start());
+            }
             let HirInstructionKind::Call(call) = &instruction.kind else {
                 continue;
             };
@@ -1849,8 +1855,19 @@ fn lower_function(
                     });
                 }
                 HirInstructionKind::Jsx { template } if allow_jsx => {
+                    let live_attribute = |value: ValueId| {
+                        let operand = &function.values[value.as_usize()];
+                        let ValueKind::SyntaxFragment(fragment) = operand.kind else { return false };
+                        let summary = &hir.syntax_fragments[fragment.as_usize()].summary;
+                        !summary.referenced_bindings.is_empty()
+                            && !operand.origin.primary_span.is_some_and(|span| {
+                                list_keys.contains(&span)
+                                    || await_offsets.range(span.start()..span.end()).next().is_some()
+                            })
+                            && jsx_getters.value_needs_getter(hir, function, value)
+                    };
                     if options.fine_grained_dom && !jsx_contains_direct_yield(function, instruction)
-                        && !requires_vnode(&hir.templates[template.as_usize()].root, &|value| jsx_getters.value_needs_getter(hir, function, value) && !function.values[value.as_usize()].origin.primary_span.is_some_and(|span| list_keys.contains(&span)))
+                        && !requires_vnode(&hir.templates[template.as_usize()].root, &live_attribute)
                     {
                         lower_jsx_instruction(
                             hir,
@@ -3400,16 +3417,23 @@ fn serialize_node(
 fn requires_vnode(node: &JsxNode, reactive: &impl Fn(ValueId) -> bool) -> bool {
     let children = match node {
         JsxNode::Element(element) => {
-            if matches!(element.name, JsxElementName::Intrinsic(_)) && element.attributes.iter().any(|attr|
-                matches!(attr, JsxAttribute::Named { name, value: JsxAttributeValue::Expression { value, .. }, .. }
-                    if name == "key" && reactive(*value))) {
-                return true;
+            if matches!(element.name, JsxElementName::Intrinsic(_)) {
+                let mut spread_follows = false;
+                let explicit_children = !element.children.iter().any(renderable_child);
+                for attribute in element.attributes.iter().rev() {
+                    match attribute {
+                        JsxAttribute::Spread { .. } => spread_follows = true,
+                        JsxAttribute::Named { name, value, .. } => {
+                            let live = matches!(value, JsxAttributeValue::Expression { value, .. } if reactive(*value));
+                            if (live && (name == "key" || spread_follows))
+                                || (spread_follows && name == "children" && explicit_children)
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
             }
-            if matches!(element.name, JsxElementName::Intrinsic(_))
-                && !element.children.iter().any(renderable_child)
-                && let Some(last) = element.attributes.iter().rposition(|attribute| matches!(attribute, JsxAttribute::Named {name, ..} if name == "children"))
-                && element.attributes[last+1..].iter().any(|attribute| matches!(attribute, JsxAttribute::Spread {..}))
-            { return true; }
             if element.attributes.iter().any(|attribute| matches!(attribute, JsxAttribute::Named {value: JsxAttributeValue::Node(node), ..} if requires_vnode(node, reactive))) {
                 return true;
             }

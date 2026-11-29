@@ -10,14 +10,17 @@ const native = require(
   process.env.FICT_COMPILER_NATIVE_PATH ?? '../target/release/fict_compiler_napi.node',
 )
 
-function compile(code, options = {}) {
+function compile(code, options = {}, allowedDiagnostics = []) {
   const result = native.transformSync({
     code,
     filename: '/bug-regressions.tsx',
     moduleKind: 'commonjs',
     options: { dev: false, strictGuarantee: true, ...options },
   })
-  assert.deepEqual(result.diagnostics, [])
+  assert.deepEqual(
+    result.diagnostics.filter(d => !allowedDiagnostics.includes(d.code) || d.severity === 'error'),
+    [],
+  )
   assert.ok(result.code)
   return result.code
 }
@@ -3254,7 +3257,14 @@ test('memo slots are allocated at setup before JSX consumers run', () => {
   )
 })
 
-async function checkDomUpdates(source, observe, actions, expected, options = {}) {
+async function checkDomUpdates(
+  source,
+  observe,
+  actions,
+  expected,
+  options = {},
+  allowedDiagnostics = [],
+) {
   for (const fineGrainedDom of [true, false]) {
     const code = compile(
       `${source}
@@ -3263,6 +3273,7 @@ async function checkDomUpdates(source, observe, actions, expected, options = {})
       export function mount(container) { host = container; return render(() => <App/>, host) }
       export function observe() { return ${observe} }`,
       { fineGrainedDom, ...options },
+      allowedDiagnostics,
     )
     const steps = [{ kind: 'record', label: 'initial' }]
     for (const selector of actions) {
@@ -3377,5 +3388,29 @@ test('changing an intrinsic key remounts the subtree and resets local state', as
     "host.querySelector('#inc').textContent",
     ['#inc', '#again', '#swap'],
     ['1|0', '1|1', '1|1', '2|0'],
+  )
+})
+
+test('transparent default exports and ordered spread updates preserve their values', async () => {
+  for (const expr of ['(createSignal(0))', '(createSignal(0) as unknown)!']) {
+    const result = native.transformSync({
+      filename: 'default.ts',
+      code: `import {createSignal} from 'fict'; export default ${expr}`,
+    })
+    assert.equal(result.moduleMetadata.exports.default, 'signal')
+  }
+  await checkDomUpdates(
+    `
+    import {$state} from 'fict'
+    function App() {
+      let cls=$state('first'), overrides=$state(true)
+      return <main><span class={cls} {...(overrides ? {class:'spread'} : {})}>x</span>
+        <button id="change" onClick={()=>cls='second'}/><button id="remove" onClick={()=>overrides=false}/></main>
+    }`,
+    "host.querySelector('span').className",
+    ['#change', '#remove'],
+    ['spread', 'spread', 'second'],
+    { strictGuarantee: false },
+    ['FICT-J003'],
   )
 })

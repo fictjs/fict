@@ -6725,7 +6725,10 @@ impl<'a> AstRewriter<'a, '_> {
         self.append_vnode_site(&mut vnode, span);
         let value = Expression::new_object_expression(span, vnode, &builder);
         let value = self.finish_vnode_key(value, key_local, span);
-        if reactive_identity && let Some(helper) = &self.active_vnode_reactive_local {
+        if reactive_identity
+            && !expression_contains_direct_await(&value)
+            && let Some(helper) = &self.active_vnode_reactive_local
+        {
             return self.wrap_jsx_getter(value, span, helper);
         }
         value

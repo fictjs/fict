@@ -695,15 +695,11 @@ fn build_module_exports(
         });
     }
 
-    let default_reference = program.body.iter().find_map(|statement| {
+    let default_expression = program.body.iter().find_map(|statement| {
         let Statement::ExportDefaultDeclaration(decl) = statement else {
             return None;
         };
-        let Expression::Identifier(id) = decl.declaration.as_expression()?.get_inner_expression()
-        else {
-            return None;
-        };
-        Some(id)
+        Some(decl.declaration.as_expression()?.get_inner_expression())
     });
     for entry in &module_record.local_export_entries {
         if entry.is_type {
@@ -712,9 +708,10 @@ fn build_module_exports(
         let Some(exported) = export_name(&entry.export_name) else {
             continue;
         };
-        let reference = matches!(entry.export_name, ExportExportName::Default(_))
-            .then_some(default_reference)
+        let expression = matches!(entry.export_name, ExportExportName::Default(_))
+            .then_some(default_expression)
             .flatten();
+        let reference = expression.and_then(Expression::get_identifier_reference);
         let name = reference
             .map(|id| id.name.as_str())
             .or_else(|| entry.local_name.name().map(|name| name.as_str()));
@@ -742,7 +739,7 @@ fn build_module_exports(
         exports.push(ModuleExport::Local {
             exported,
             target,
-            origin: Origin::source(source_span(reference.map_or(entry.span, |id| id.span))),
+            origin: Origin::source(source_span(expression.map_or(entry.span, GetSpan::span))),
         });
     }
 
