@@ -1895,7 +1895,7 @@ fn apply_resolved_import_metadata(
         };
         import.reactive = exported
             .and_then(|exported| parent.exports.get(exported))
-            .map(ImportedReactiveKind::from);
+            .copied();
         import.hook_return = exported
             .and_then(|exported| parent.hooks.get(exported))
             .map(ImportedHookReturn::from);
@@ -1914,7 +1914,7 @@ fn flatten_reactive_members(metadata: &ModuleReactiveMetadata) -> Vec<ImportedRe
             member_path.push(exported.clone());
             members.push(ImportedReactiveMember {
                 path: member_path,
-                kind: ImportedReactiveKind::from(kind),
+                kind: *kind,
             });
         }
         for (name, namespace) in &metadata.namespaces {

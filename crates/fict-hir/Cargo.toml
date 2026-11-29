@@ -9,3 +9,4 @@ rust-version.workspace = true
 
 [dependencies]
 fict-diagnostics.workspace = true
+serde.workspace = true

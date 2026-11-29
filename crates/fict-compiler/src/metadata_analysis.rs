@@ -291,14 +291,11 @@ fn hook_pattern_bindings(
                 };
                 bindings.push(fict_hir::RuntimeBindingFact {
                     binding: property.binding,
-                    kind: properties.get(&property.key).map_or(
-                        fict_hir::RuntimeBindingKind::SetupValue,
-                        |kind| {
-                            fict_hir::RuntimeBindingKind::HookBinding(ImportedReactiveKind::from(
-                                kind,
-                            ))
-                        },
-                    ),
+                    kind: properties
+                        .get(&property.key)
+                        .map_or(fict_hir::RuntimeBindingKind::SetupValue, |kind| {
+                            fict_hir::RuntimeBindingKind::HookBinding(*kind)
+                        }),
                 });
             }
         }
@@ -648,7 +645,7 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
                 .and_then(|binding| core.hir.bindings[binding.as_usize()].import.as_ref())
                 .and_then(|import| import.reactive)
         {
-            local_kinds.insert(local.id, ReactiveExportKind::from(kind));
+            local_kinds.insert(local.id, kind);
             continue;
         }
         let async_alias = root
@@ -703,15 +700,12 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
             continue;
         }
         if let Some(kind) = creator.or_else(|| {
-            local
-                .binding
-                .and_then(|binding| {
-                    core.hir.bindings[binding.as_usize()]
-                        .import
-                        .as_ref()?
-                        .reactive
-                })
-                .map(ReactiveExportKind::from)
+            local.binding.and_then(|binding| {
+                core.hir.bindings[binding.as_usize()]
+                    .import
+                    .as_ref()?
+                    .reactive
+            })
         }) {
             local_kinds.insert(local.id, kind);
         }
@@ -1047,7 +1041,7 @@ fn classify_call_with_import(
         Some(_) | None => import.hook_return.as_ref(),
     };
     if let Some(kind) = hook.and_then(|hook| hook.direct_accessor) {
-        return Some(ReactiveExportKind::from(kind));
+        return Some(kind);
     }
     let imported = match &import.imported {
         ImportedName::Named(imported) => imported.as_str(),
@@ -1170,7 +1164,7 @@ fn infer_hook_return(
     let mut materialized_bindings = known_bindings.clone();
     for fact in &file.runtime_bindings {
         if let fict_hir::RuntimeBindingKind::HookBinding(kind) = fact.kind {
-            materialized_bindings.insert(fact.binding, ReactiveExportKind::from(kind));
+            materialized_bindings.insert(fact.binding, kind);
         }
     }
     let writes = fict_emit::collect_captured_write_bindings(file);

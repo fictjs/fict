@@ -100,7 +100,10 @@ pub enum ImportKind {
 }
 
 /// Reactive value semantics recovered from authoritative module metadata.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum ImportedReactiveKind {
     /// An official resource handle with a runtime-dispatched read method.
     Resource,
@@ -111,6 +114,7 @@ pub enum ImportedReactiveKind {
     /// Compiler-owned async value accessor (calls invoke its resolved value).
     Async,
     /// Manual async accessor including its readiness/lifetime methods.
+    #[serde(rename = "asyncAccessor")]
     AsyncAccessor,
     /// Imported deep reactive store.
     Store,

@@ -253,6 +253,7 @@ name = "fict-hir"
 version = "0.0.0"
 dependencies = [
  "fict-diagnostics",
+ "serde",
 ]
 
 [[package]]
