@@ -899,6 +899,7 @@ This section defines the "contract" for v1.0. These rules are enforced by the co
 - Assigning directly to the return of `$state()` (must assign to an identifier).
 - `$effect` outside top-level placement (module/component body).
 - JSX spread children (`<div>{...items}</div>`) produce `FICT-J005`. Render an expression child instead.
+- The compiler reports `FICT-J006` when HTML parsing would close an enclosing paragraph or dynamic table rows or columns need an explicit section. Static table rows and columns are grouped in `tbody` and `colgroup` in both DOM backends.
 
 Ordinary JavaScript array literals preserve holes, and ordinary variable declarations and
 assignments support nested destructuring. Reactive props and hook-result destructuring have

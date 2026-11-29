@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 
 use fict_diagnostics::SourceSpan;
 use oxc::{
-    ast::ast::{JSXAttributeItem, JSXElement, JSXElementName, Program},
+    ast::ast::{
+        Expression, JSXAttributeItem, JSXChild, JSXElement, JSXElementName, Program, Statement,
+    },
     ast_visit::{Visit, walk::walk_jsx_element},
 };
 
@@ -13,20 +15,85 @@ use super::source_span;
 /// This intentionally follows the authored tag category instead of resolved binding names:
 /// lowercase/custom-element and namespaced tags are native, while component/member/`this` tags
 /// belong to component props lowering.
-pub(super) fn collect(program: &Program<'_>) -> Vec<SourceSpan> {
+pub(super) fn collect(program: &Program<'_>) -> (Vec<SourceSpan>, Vec<(SourceSpan, &'static str)>) {
     let mut collector = NativeSpreadCollector {
         spans: BTreeSet::new(),
+        invalid: Vec::new(),
     };
     collector.visit_program(program);
-    collector.spans.into_iter().collect()
+    (collector.spans.into_iter().collect(), collector.invalid)
 }
 
 struct NativeSpreadCollector {
     spans: BTreeSet<SourceSpan>,
+    invalid: Vec<(SourceSpan, &'static str)>,
+}
+
+fn tag<'a>(element: &'a JSXElement<'_>) -> Option<&'a str> {
+    if let JSXElementName::Identifier(name) = &element.opening_element.name {
+        Some(name.name.as_str())
+    } else {
+        None
+    }
+}
+
+fn auto_closes_paragraph(child: &JSXChild<'_>) -> bool {
+    match child {
+        JSXChild::Fragment(fragment) => fragment.children.iter().any(auto_closes_paragraph),
+        JSXChild::Element(element) => match tag(element) {
+            Some(
+                "address" | "article" | "aside" | "blockquote" | "details" | "dialog" | "div"
+                | "dl" | "fieldset" | "figcaption" | "figure" | "footer" | "form" | "h1" | "h2"
+                | "h3" | "h4" | "h5" | "h6" | "header" | "hgroup" | "hr" | "main" | "menu" | "nav"
+                | "ol" | "p" | "pre" | "search" | "section" | "summary" | "table" | "ul" | "li"
+                | "dd" | "dt",
+            ) => true,
+            None | Some("svg" | "math" | "object" | "template" | "button") => false,
+            _ => element.children.iter().any(auto_closes_paragraph),
+        },
+        _ => false,
+    }
+}
+
+fn directly_produces_rows(expression: &Expression<'_>) -> bool {
+    match expression.get_inner_expression() {
+        Expression::JSXElement(element) => matches!(tag(element), Some("tr" | "col")),
+        Expression::ConditionalExpression(expr) => {
+            directly_produces_rows(&expr.consequent) || directly_produces_rows(&expr.alternate)
+        }
+        Expression::CallExpression(call)
+            if call
+                .callee
+                .get_member_expr()
+                .is_some_and(|member| member.static_property_name() == Some("map")) =>
+        {
+            let Some(Expression::ArrowFunctionExpression(callback)) = call
+                .arguments
+                .first()
+                .and_then(|arg| arg.as_expression())
+                .map(Expression::get_inner_expression)
+            else {
+                return false;
+            };
+            callback.get_expression().is_some_and(directly_produces_rows) || callback.body.statements.iter().any(|stmt|
+                matches!(stmt, Statement::ReturnStatement(ret) if ret.argument.as_ref().is_some_and(directly_produces_rows)))
+        }
+        _ => false,
+    }
 }
 
 impl<'a> Visit<'a> for NativeSpreadCollector {
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
+        if tag(element) == Some("p") && element.children.iter().any(auto_closes_paragraph) {
+            self.invalid.push((
+                source_span(element.opening_element.span),
+                "a block element closes its enclosing HTML paragraph; put it outside the paragraph",
+            ));
+        }
+        if tag(element) == Some("table") && element.children.iter().any(|child| matches!(child,
+            JSXChild::ExpressionContainer(container) if container.expression.as_expression().is_some_and(directly_produces_rows))) {
+            self.invalid.push((source_span(element.opening_element.span), "dynamic table rows or columns require an explicit tbody or colgroup for consistent hydration"));
+        }
         if matches!(
             element.opening_element.name,
             JSXElementName::Identifier(_) | JSXElementName::NamespacedName(_)

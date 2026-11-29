@@ -401,6 +401,14 @@ rendering, ownership, and update semantics.
 
 ---
 
+### FICT-J006: HTML tree changes during parsing
+
+**Severity:** Error
+
+Browsers close a paragraph before block elements such as `div`. Move those elements outside the paragraph. Place dynamically generated table rows inside `tbody` and columns inside `colgroup` so server rendering and hydration use the same element tree.
+
+---
+
 ## Regions/Scopes (FICT-R\*)
 
 ### FICT-R002: Scope escape detected

@@ -3135,7 +3135,11 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         } else {
             DiagnosticSeverity::Warning
         };
-        for span in native_jsx_spreads::collect(program) {
+        let (spreads, invalid) = native_jsx_spreads::collect(program);
+        for (span, message) in invalid {
+            self.diagnostics.push(error("FICT-J006", message, span));
+        }
+        for span in spreads {
             self.diagnostics.push(
                 Diagnostic::new(
                     DiagnosticCode::new("FICT-J003").expect("diagnostic literal"),

@@ -62,6 +62,7 @@ mod control_flow_region;
 mod derived_inline;
 mod full_optimizer;
 mod getter_cache;
+mod html_table;
 mod jsx_derived_inline;
 mod named_evaluation;
 mod operation_support;
@@ -6597,6 +6598,7 @@ impl<'a> AstRewriter<'a, '_> {
             &opening.name,
             JSXElementName::Identifier(_) | JSXElementName::NamespacedName(_)
         );
+        let children = html_table::table_children(self.allocator, &opening.name, element.children);
         let element_type = self.lower_jsx_element_name(opening.name);
         let mut properties = ArenaVec::new_in(&self.allocator);
         let mut key = None;
@@ -6709,12 +6711,11 @@ impl<'a> AstRewriter<'a, '_> {
             }
         }
         let defer_children = !intrinsic
-            && element
-                .children
+            && children
                 .iter()
                 .any(|child| self.jsx_child_needs_getter(child));
         if let Some(mut children) =
-            self.lower_jsx_children(element.children, span, (!intrinsic).then_some((&[], None)))
+            self.lower_jsx_children(children, span, (!intrinsic).then_some((&[], None)))
         {
             if defer_children {
                 children = self.wrap_vnode_value(children, span, self.vnode_children_helper);

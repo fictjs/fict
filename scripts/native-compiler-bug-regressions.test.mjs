@@ -868,7 +868,7 @@ for (const fineGrainedDom of [true, false]) {
           text: 'x' + n + 'y',
           joined: 'abcnext' + n,
           cells: ['' + n, '' + (n + 1)],
-          bodies: fineGrainedDom ? 1 : 0,
+          bodies: 1,
         },
       })),
     )
@@ -3584,5 +3584,57 @@ test('projected iteration writes produce the public state mutation diagnostic', 
       JSON.stringify(result.diagnostics),
     )
     assert.ok(result.diagnostics.every(d => d.guaranteeClass !== 'internal'))
+  }
+})
+
+test('HTML parsing and compiled table paths agree in both DOM backends', async () => {
+  for (const body of [
+    '<p><span><div/></span></p>',
+    '<main><p><div/></p></main>',
+    '<table>{[1].map(n=><tr key={n}><td/></tr>)}</table>',
+  ]) {
+    for (const fineGrainedDom of [true, false]) {
+      const result = native.transformSync({
+        filename: 'table.tsx',
+        code: `export function App(){return ${body}}`,
+        options: { fineGrainedDom },
+      })
+      assert.ok(result.diagnostics.some(d => d.code === 'FICT-J006' && d.severity === 'error'))
+    }
+  }
+  await checkDomUpdates(
+    `import {$state} from 'fict';function App(){let n=$state(1);return <main><table><tr><td>{n}</td></tr></table><button onClick={()=>n++}/></main>}`,
+    "host.querySelector('table > tbody > tr > td')?.textContent",
+    ['button'],
+    ['1', '2'],
+  )
+  for (const fineGrainedDom of [true, false]) {
+    const code = compile(
+      `
+      import { $state, hydrate } from 'fict'
+      import { renderToString } from '@fictjs/ssr'
+      const issues=[];let cell,root;
+      function App(){let n=$state(1);return <table><tr><td onClick={()=>n++}>{n}</td></tr></table>}
+      export function mount(el){root=el;el.innerHTML=renderToString(()=><App/>);cell=el.querySelector('td');
+        return hydrate(()=><App/>,el,{strictHydration:true,onHydrationIssue:i=>issues.push(i.code)})}
+      export function observe(){return [cell===root.querySelector('table > tbody > tr > td'),cell.textContent,issues]}`,
+      { fineGrainedDom },
+    )
+    const observations = await executeDomCommonJs(code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'initial' },
+        { kind: 'click', selector: 'td' },
+        { kind: 'record', label: 'updated' },
+      ],
+    })
+    assert.deepEqual(
+      observations.map(o => o.value),
+      [
+        [true, '1', []],
+        [true, '2', []],
+      ],
+    )
   }
 })
