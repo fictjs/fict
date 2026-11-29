@@ -234,11 +234,24 @@ fn reactive_test(
                 PlaceBase::Ssa(name) => name.local,
                 PlaceBase::Global(_) | PlaceBase::Value(_) => return false,
             };
+            if !instruction.origin.primary_span.is_some_and(contains) {
+                return false;
+            }
             function
                 .parameters
                 .iter()
                 .any(|parameter| parameter.local == local)
-                && instruction.origin.primary_span.is_some_and(contains)
+                || (!place.projections.is_empty()
+                    && function.locals[local.as_usize()]
+                        .binding
+                        .is_some_and(|binding| {
+                            hir.runtime_bindings
+                                .binary_search_by_key(&binding, |fact| fact.binding)
+                                .is_ok_and(|index| {
+                                    hir.runtime_bindings[index].kind
+                                        == fict_hir::RuntimeBindingKind::Container
+                                })
+                        }))
         })
 }
 fn jsx_value(function: &HirFunction, value: ValueId) -> bool {

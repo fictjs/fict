@@ -9,6 +9,7 @@ use runtime_callbacks::{RuntimeCallbackHost, RuntimeImports};
 pub(super) struct FactoryCallbacks {
     hosts: BTreeMap<StaticAliasPath, RuntimeCallbackHost>,
     runtime_paths: BTreeMap<StaticAliasPath, RuntimeBindingKind>,
+    module_bindings: BTreeMap<SymbolId, RuntimeBindingKind>,
     signal_receivers: BTreeMap<StaticAliasPath, StateReceiverKind>,
     pub(super) resource_getters: BTreeSet<(u32, u32)>,
 }
@@ -71,24 +72,27 @@ impl FactoryCallbacks {
             let symbol = SymbolId::from_usize(binding.id.as_usize());
             if !matches!(
                 binding.kind,
-                FrontendBindingKind::Const | FrontendBindingKind::Let
+                FrontendBindingKind::Const | FrontendBindingKind::Let | FrontendBindingKind::Var
             ) || scoping.symbol_is_mutated(symbol)
             {
                 continue;
             }
             let raw = StaticAliasPath::root(symbol);
             let resolved = aliases.resolve(&raw);
-            if raw.element_wildcard
-                || resolved.element_wildcard
-                || !aliases.path_is_intact(&raw)
-                || !aliases.path_is_intact(&resolved)
-            {
-                continue;
-            }
-            if let Some(kind) = self
-                .runtime_paths
-                .get(&resolved)
-                .or_else(|| self.runtime_paths.get(&raw))
+            let intact = !raw.element_wildcard
+                && !resolved.element_wildcard
+                && aliases.path_is_intact(&raw)
+                && aliases.path_is_intact(&resolved);
+            // Property writes invalidate an alias path but preserve the factory result itself.
+            let kind = intact
+                .then(|| {
+                    self.runtime_paths
+                        .get(&resolved)
+                        .or_else(|| self.runtime_paths.get(&raw))
+                })
+                .flatten()
+                .or_else(|| self.module_bindings.get(&symbol));
+            if let Some(kind) = kind
                 && let Some(binding) = mapping.get(&symbol)
             {
                 facts.push(RuntimeBindingFact {
@@ -198,7 +202,9 @@ impl<'a> Visit<'a> for FactoryDeclarations<'_> {
     fn visit_variable_declaration(&mut self, declaration: &VariableDeclaration<'a>) {
         if matches!(
             declaration.kind,
-            VariableDeclarationKind::Const | VariableDeclarationKind::Let
+            VariableDeclarationKind::Const
+                | VariableDeclarationKind::Let
+                | VariableDeclarationKind::Var
         ) {
             for declarator in &declaration.declarations {
                 let Some(Expression::CallExpression(call)) = declarator
@@ -217,6 +223,26 @@ impl<'a> Visit<'a> for FactoryDeclarations<'_> {
                 else {
                     continue;
                 };
+                // Captures have no initializer in the consuming function. Carry the same
+                // dependency fact into every reader without changing manual accessor calls.
+                if is_fict_runtime_source(source)
+                    && let BindingPattern::BindingIdentifier(identifier) = &declarator.id
+                    && let Some(symbol) = identifier.symbol_id.get()
+                    && self.scoping.symbol_scope_id(symbol) == self.scoping.root_scope_id()
+                {
+                    let kind = match name.as_str() {
+                        "$store" | "createStore" => Some(RuntimeBindingKind::Container),
+                        "createSignal" | "signal" | "createMemo" | "$memo" | "createAsyncMemo"
+                        | "$async" | "createSelector" => Some(RuntimeBindingKind::Accessor),
+                        _ => None,
+                    };
+                    if let Some(kind) = kind {
+                        self.facts.module_bindings.insert(symbol, kind);
+                        self.facts
+                            .runtime_paths
+                            .insert(StaticAliasPath::root(symbol), kind);
+                    }
+                }
                 if name == "resource" && matches!(source, "fict" | "fict/plus") {
                     self.register(
                         &declarator.id,

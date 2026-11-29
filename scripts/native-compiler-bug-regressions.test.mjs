@@ -3430,3 +3430,38 @@ test('pure optimization retains property coercion, receiver exceptions and valid
   assert.throws(() => output.read(undefined), TypeError)
   assert.throws(() => new output.C().check({}), TypeError)
 })
+
+test('module stores feed same-module destructuring, derivations and control flow', async () => {
+  await checkDomUpdates(
+    `
+    import {$store} from 'fict/plus'
+    const shared=$store({count:1,show:true})
+    function App(){
+      const doubled=shared.count*2; const {count}=shared;
+      if(shared.show)return <button onClick={()=>{shared.count=5;shared.show=false}}>YES:{doubled}:{count}</button>
+      return <span>NO:{doubled}:{count}</span>
+    }`,
+    'host.textContent',
+    ['button'],
+    ['YES:2:1', 'NO:10:5'],
+  )
+  await checkDomUpdates(
+    `import {createSignal,createSelector} from 'fict/advanced';import {createMemo} from 'fict';
+    var source=createSignal(1); const doubled=createMemo(()=>source()*2), selected=createSelector(source,(a,b)=>a===b);
+    function App(){const answer=doubled()+1;const active=selected(2);return <button onClick={()=>source(2)}>{answer}|{String(active)}</button>}`,
+    'host.textContent',
+    ['button'],
+    ['3|false', '5|true'],
+  )
+  for (const [factory, from, read] of [
+    ['$async', 'fict', 'data'],
+    ['createAsyncMemo', 'fict/advanced', 'data()'],
+  ]) {
+    const result = native.transformSync({
+      filename: 'module.tsx',
+      code: `import {${factory}} from '${from}';const data=${factory}(()=>Promise.resolve(42));export function App(){const doubled=${read}*2;return <i>{doubled}</i>}`,
+    })
+    assert.ok(result.code, JSON.stringify(result.diagnostics))
+    assert.match(result.code, /const doubled = __fictUseMemo\(/)
+  }
+})
