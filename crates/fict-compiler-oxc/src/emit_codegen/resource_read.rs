@@ -2,6 +2,123 @@
 //! reactive-getter ABI. Current resources also preserve mutable method dispatch.
 use super::*;
 
+/// Certified reads indexed by call span, and named argument objects by object span.
+pub(super) struct Rewrites<'emit> {
+    reads: BTreeMap<(u32, u32), &'emit [Vec<usize>]>,
+    initializers: BTreeMap<(u32, u32), &'emit [Vec<usize>]>,
+    memo: Option<&'emit str>,
+    helper: Option<&'emit str>,
+}
+
+impl<'emit> Rewrites<'emit> {
+    pub(super) fn new(emit: &'emit EmitProgram) -> Self {
+        let import = |helper| {
+            emit.imports
+                .iter()
+                .find(|intent| intent.helper == helper)
+                .map(|intent| intent.local.as_str())
+        };
+        let mut rewrites = Self {
+            reads: BTreeMap::new(),
+            initializers: BTreeMap::new(),
+            memo: import(RuntimeHelper::Memo),
+            helper: import(RuntimeHelper::ReactiveGetter),
+        };
+        for operation in emit
+            .functions
+            .iter()
+            .flat_map(|function| &function.operations)
+        {
+            if let EmitOperation::ReadResource {
+                origin,
+                initializer,
+                snapshot_fields,
+            } = operation
+                && let Some(span) = origin.primary_span
+            {
+                let fields = if let Some(object) = initializer {
+                    rewrites
+                        .initializers
+                        .insert((object.start(), object.end()), snapshot_fields.as_slice());
+                    &[][..]
+                } else {
+                    snapshot_fields.as_slice()
+                };
+                rewrites.reads.insert((span.start(), span.end()), fields);
+            }
+        }
+        rewrites
+    }
+
+    /// Wrap a derived initializer. A named request object keeps lazy field readers.
+    pub(super) fn initializer<'a>(
+        &self,
+        allocator: &'a Allocator,
+        initialized_getter: Option<&str>,
+        names: &mut BTreeSet<String>,
+        value: Expression<'a>,
+        span: Span,
+    ) -> Expression<'a> {
+        let source = value.get_inner_expression().span();
+        if let Some(fields) = self.initializers.get(&(source.start, source.end))
+            && let Some(memo) = self.memo
+        {
+            return match getter(
+                allocator,
+                value,
+                fields,
+                memo,
+                initialized_getter,
+                names,
+                span,
+            ) {
+                Ok(getter) => lazy_named(allocator, getter, span),
+                Err(value) => zero_parameter_expression_arrow(allocator, value, span),
+            };
+        }
+        zero_parameter_expression_arrow(allocator, value, span)
+    }
+
+    /// Route a certified `read(args)` call through the handle dispatcher.
+    pub(super) fn rewrite_call<'a>(
+        &self,
+        allocator: &'a Allocator,
+        initialized_getter: Option<&str>,
+        names: &mut BTreeSet<String>,
+        call: &mut CallExpression<'a>,
+        location: (u32, u32),
+    ) {
+        if let Some(fields) = self.reads.get(&location)
+            && let Some(helper) = self.helper
+            && let Some(memo) = self.memo
+            && let Expression::StaticMemberExpression(member) =
+                call.callee.get_inner_expression_mut()
+            && let Some(argument) = call.arguments.pop()
+        {
+            let value = argument.into_expression();
+            let getter = match getter(
+                allocator,
+                value,
+                fields,
+                memo,
+                initialized_getter,
+                names,
+                call.span,
+            ) {
+                Ok(getter) => getter,
+                Err(value) => {
+                    call.arguments.push(Argument::from(value));
+                    return;
+                }
+            };
+            let receiver = member.object.take_in(&allocator);
+            call.callee = dispatch(allocator, helper, call.span);
+            call.arguments.push(Argument::from(receiver));
+            call.arguments.push(Argument::from(getter));
+        }
+    }
+}
+
 pub(super) fn dispatch<'a>(allocator: &'a Allocator, helper: &str, span: Span) -> Expression<'a> {
     let builder = AstBuilder::new(allocator);
     let identifier =

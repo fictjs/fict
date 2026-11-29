@@ -28,9 +28,9 @@
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 127924,
-      "maxLines": 128367,
-      "rationale": "Reviewed source and tests to follow immutable aliases of reactive module namespaces. Existing per-file ceilings and maintenance reserve are retained."
+      "reviewedLines": 128680,
+      "maxLines": 129123,
+      "rationale": "Reviewed source and tests to track resource fields, argument order and named argument snapshots. Resource read rewriting moves into emit_codegen/resource_read.rs so emit_codegen.rs stays below its ceiling; the maintenance reserve is retained."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,

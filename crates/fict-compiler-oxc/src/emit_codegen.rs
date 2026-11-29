@@ -232,43 +232,8 @@ pub fn emit_program_with_trace(
             _ => None,
         })
         .collect();
-    let mut resource_reads = BTreeMap::new();
-    let mut resource_initializers = BTreeMap::new();
-    for operation in emit
-        .functions
-        .iter()
-        .flat_map(|function| &function.operations)
-    {
-        if let EmitOperation::ReadResource {
-            origin,
-            initializer,
-            snapshot_fields,
-        } = operation
-            && let Some(span) = origin.primary_span
-        {
-            let fields = if let Some(object) = initializer {
-                resource_initializers
-                    .insert((object.start(), object.end()), snapshot_fields.as_slice());
-                &[][..]
-            } else {
-                snapshot_fields.as_slice()
-            };
-            resource_reads.insert((span.start(), span.end()), fields);
-        }
-    }
     let mut rewriter = AstRewriter {
-        resource_reads,
-        resource_initializers,
-        resource_memo_helper: emit
-            .imports
-            .iter()
-            .find(|intent| intent.helper == RuntimeHelper::Memo)
-            .map(|intent| intent.local.as_str()),
-        resource_read_helper: emit
-            .imports
-            .iter()
-            .find(|intent| intent.helper == RuntimeHelper::ReactiveGetter)
-            .map(|intent| intent.local.as_str()),
+        resources: resource_read::Rewrites::new(emit),
         allocator: &allocator,
         creations: &creations.expressions,
         derived_creations: &creations.derived_bindings,
@@ -3831,10 +3796,7 @@ fn render_preview_module_statements(
     Ok(source)
 }
 struct AstRewriter<'a, 'emit> {
-    resource_memo_helper: Option<&'emit str>,
-    resource_reads: BTreeMap<(u32, u32), &'emit [Vec<usize>]>,
-    resource_initializers: BTreeMap<(u32, u32), &'emit [Vec<usize>]>,
-    resource_read_helper: Option<&'emit str>,
+    resources: resource_read::Rewrites<'emit>,
     jsx_getter_reads: &'emit BTreeSet<(u32, u32)>,
     vnode_prop_helper: Option<&'emit str>,
     jsx_getter_calls: &'emit [SourceSpan],
@@ -4355,27 +4317,13 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
                 &mut self.matched_derived_creations,
                 &mut self.diagnostics,
                 |value, span| {
-                    let source = value.get_inner_expression().span();
-                    if let Some(fields) =
-                        self.resource_initializers.get(&(source.start, source.end))
-                        && let Some(memo) = self.resource_memo_helper
-                    {
-                        return match resource_read::getter(
-                            self.allocator,
-                            value,
-                            fields,
-                            memo,
-                            self.vnode_prop_helper,
-                            &mut self.generated_names,
-                            span,
-                        ) {
-                            Ok(getter) => resource_read::lazy_named(self.allocator, getter, span),
-                            Err(value) => {
-                                zero_parameter_expression_arrow(self.allocator, value, span)
-                            }
-                        };
-                    }
-                    zero_parameter_expression_arrow(self.allocator, value, span)
+                    self.resources.initializer(
+                        self.allocator,
+                        self.vnode_prop_helper,
+                        &mut self.generated_names,
+                        value,
+                        span,
+                    )
                 },
             ));
         }
@@ -4631,34 +4579,13 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
             self.matched_reads.insert(callee_location);
         }
         walk_mut::walk_call_expression(self, call);
-        if let Some(fields) = self.resource_reads.get(&location)
-            && let Some(helper) = self.resource_read_helper
-            && let Some(memo) = self.resource_memo_helper
-            && let Expression::StaticMemberExpression(member) =
-                call.callee.get_inner_expression_mut()
-            && let Some(argument) = call.arguments.pop()
-        {
-            let value = argument.into_expression();
-            let getter = match resource_read::getter(
-                self.allocator,
-                value,
-                fields,
-                memo,
-                self.vnode_prop_helper,
-                &mut self.generated_names,
-                call.span,
-            ) {
-                Ok(getter) => getter,
-                Err(value) => {
-                    call.arguments.push(Argument::from(value));
-                    return;
-                }
-            };
-            let receiver = member.object.take_in(&self.allocator);
-            call.callee = resource_read::dispatch(self.allocator, helper, call.span);
-            call.arguments.push(Argument::from(receiver));
-            call.arguments.push(Argument::from(getter));
-        }
+        self.resources.rewrite_call(
+            self.allocator,
+            self.vnode_prop_helper,
+            &mut self.generated_names,
+            call,
+            location,
+        );
     }
 }
 impl<'a> AstRewriter<'a, '_> {
