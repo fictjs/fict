@@ -780,16 +780,20 @@ test('retained keyed components read the current memoized row local and index', 
 test('unproven store fields and memo results dispatch to the receiver map', async () => {
   const declarations = `import {$store} from 'fict';
     function collection(v){return {value:v,map(fn){return [fn(this.value)]}}}`
-  for (const [setup, receiver] of [
+  const strict = transform(`import {$state} from 'fict';${declarations};
+    function App(){let items=$state(collection(7));return <div>{items.map(x=><i key={x}>{x}</i>)}</div>}`)
+  assert.ok(strict.diagnostics.some(d => d.code === 'FICT-M' && d.severity === 'error'))
+  for (const [setup, receiver, options] of [
     ['const state=$store({items:collection(7)})', 'state.items'],
     ['const items=$memo(()=>collection(7))', 'items'],
-    ['let items=$state(collection(7))', 'items'],
+    ['let items=$state(collection(7))', 'items', { strictGuarantee: false }],
   ]) {
     for (const fine of [true, false]) {
       assert.deepEqual(
         await renderCase(
           {
             declarations,
+            options,
             body: setup + ';return <div>{' + receiver + '.map(x=><i key={x}>{x}</i>)}</div>',
           },
           fine,
