@@ -791,7 +791,7 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
             Some((binding, hook_annotation(frontend, function)?))
         })
         .collect();
-    let aliases = immutable_hook_aliases(&core.hir, &reassigned);
+    let aliases = immutable_hook_aliases(core, &reassigned);
     let mut seeds = annotated_hooks.clone();
     for binding in &core.hir.bindings {
         if let Some(shape) = binding
@@ -825,9 +825,13 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
         }
         let mut queue: Vec<_> = next.keys().copied().collect();
         while let Some(source) = queue.pop() {
-            for &alias in aliases.get(&source).into_iter().flatten() {
-                if !next.contains_key(&alias) {
-                    next.insert(alias, next[&source].clone());
+            let Some(targets) = aliases.get(&source) else {
+                continue;
+            };
+            let shape = next[&source].clone();
+            for &alias in targets {
+                if let std::collections::btree_map::Entry::Vacant(entry) = next.entry(alias) {
+                    entry.insert(shape.clone());
                     queue.push(alias);
                 }
             }
@@ -863,38 +867,22 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
 /// A const initialized from a stable callable has the same return contract,
 /// including aliases captured from enclosing functions or supplied by an import.
 fn immutable_hook_aliases(
-    file: &HirFile,
+    core: &CorePassOutput,
     reassigned: &BTreeSet<BindingId>,
 ) -> BTreeMap<BindingId, Vec<BindingId>> {
     let mut aliases = BTreeMap::<_, Vec<_>>::new();
-    for function in &file.functions {
-        for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
-            let HirInstructionKind::Declare {
-                local,
-                declaration_kind: DeclarationKind::Const,
-                initializer: Some(value),
-            } = instruction.kind
-            else {
+    for analysis in &core.functions {
+        let function = &core.hir.functions[analysis.function.as_usize()];
+        for edge in &analysis.aliases.edges {
+            let (Some(source), Some(alias)) = (
+                function.locals[edge.source.local.as_usize()].binding,
+                function.locals[edge.alias.local.as_usize()].binding,
+            ) else {
                 continue;
             };
-            let Some(HirInstructionKind::Read { place }) = function
-                .instruction_for_result(value)
-                .map(|instruction| &instruction.kind)
-            else {
-                continue;
-            };
-            if !place.projections.is_empty() {
-                continue;
-            }
-            let source = match place.base {
-                PlaceBase::Local(local) => local,
-                PlaceBase::Ssa(name) => name.local,
-                _ => continue,
-            };
-            if let (Some(source), Some(alias)) = (
-                function.locals[source.as_usize()].binding,
-                function.locals[local.as_usize()].binding,
-            ) && !reassigned.contains(&source)
+            if source != alias
+                && core.hir.bindings[alias.as_usize()].kind == fict_hir::BindingKind::Const
+                && !reassigned.contains(&source)
                 && !reassigned.contains(&alias)
             {
                 aliases.entry(source).or_default().push(alias);
