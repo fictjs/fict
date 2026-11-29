@@ -164,8 +164,8 @@ does not graduate it or make it a Core default.
 ### Audited Babel 0.28 behavior differences
 
 The Rust compiler is not a byte-for-byte Babel emitter. The reviewed 1,950-case
-compile corpus currently has 51 reviewed success/error status differences:
-37 inputs accepted by Babel are rejected by Rust, and 14 inputs rejected by
+compile corpus currently has 52 reviewed success/error status differences:
+38 inputs accepted by Babel are rejected by Rust, and 14 inputs rejected by
 Babel are accepted by Rust. The 14 Rust acceptances are individually reviewed:
 9 are capability claims, and no release-blocking regression remains. A
 successful code emission is never by itself evidence of compatible runtime
@@ -174,7 +174,7 @@ behavior.
 | Compatibility policy             | Count | Native behavior and migration action                                                                                                                                                                       |
 | -------------------------------- | ----: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `narrow-component-role`          |    24 | Component-context macros require an explicit component owner. Move macros out of anonymous, indirect, assigned, wrapped, registry, or object-member functions into a directly declared component.          |
-| `structured-hook-return`         |     6 | Structured same-module hook results enforce readonly and setter rules. Keep mutation inside the hook, or expose an explicit supported setter instead of writing through a returned readonly accessor.      |
+| `structured-hook-return`         |     7 | Structured same-module hook results enforce readonly and setter rules. Keep mutation inside the hook, or expose an explicit supported setter instead of writing through a returned readonly accessor.      |
 | `standard-decorator-fail-closed` |     3 | Standard decorators must be lowered by a target-compatible transform before native Fict compilation, or removed; raw decorator syntax is never emitted as successful JavaScript.                           |
 | `strict-reactivity-fail-closed`  |     4 | `strictGuarantee` rejects statement control flow that needs an R006 region fallback. Refactor the branch into guaranteed JSX expressions, or explicitly use non-strict compilation and review the warning. |
 | `genuine-capability-expansion`   |     9 | Executable runtime oracles prove the supported enum and control-flow behavior, local primitive consumers and live computed field reads.                                                                    |
@@ -184,10 +184,10 @@ behavior.
 | `reactive-equivalence-required`  |     0 | Reactive hook loop outputs now execute inside one live memo region; the audited result updates from `01` to `0123` after its state bound changes from 2 to 4.                                              |
 | `intentional-breaking-policy`    |     1 | Rust intentionally removes the audited Babel warning behavior. Treat this as a diagnostic-policy migration, not a capability.                                                                              |
 
-All 37 Babel-success/Rust-error inputs have final decisions; they are not an
+All 38 Babel-success/Rust-error inputs have final decisions; they are not an
 unclassified parity backlog:
 
-- The 24 `narrow-component-role` and 6 `structured-hook-return` inputs are a
+- The 24 `narrow-component-role` and 7 `structured-hook-return` inputs are a
   `permanent-breaking-contract` for the current native compiler line. Use the
   documented owner and setter migrations rather than waiting for a Babel
   compatibility mode.
@@ -204,7 +204,7 @@ condition are explicit—not because Rust reproduces Babel acceptance. The
 machine-readable source of truth is
 `scripts/fixtures/compiler_rust_rejection_reviews.json`; generation and CI map
 every Babel-success/Rust-error corpus row to one of these four decisions and
-enforce the 24/6/3/4 counts.
+enforce the 24/7/3/4 counts.
 
 The source of truth for all 14 Rust acceptance reviews is
 `scripts/fixtures/compiler_rust_acceptance_reviews.json`. Every row records its
@@ -250,8 +250,9 @@ function useCounter() {
   let count = $state(0)
   return { count, setCount: (next: number) => (count = next) }
 }
-const counter = useCounter()
-counter.count(1) // or counter.setCount(1), not counter.count = 1
+const useCount = useCounter
+const counter = useCount()
+counter.count(1) // counter.setCount(1) also updates the signal
 
 // standard-decorator-fail-closed: feed Fict decorator-free JavaScript/TypeScript.
 // Before native compilation, run your target decorator transform or remove @sealed.

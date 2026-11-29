@@ -36,7 +36,7 @@
   },
   "policyCounts": {
     "narrow-component-role": 24,
-    "structured-hook-return": 6,
+    "structured-hook-return": 7,
     "standard-decorator-fail-closed": 3,
     "strict-reactivity-fail-closed": 4
   }

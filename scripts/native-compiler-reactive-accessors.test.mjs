@@ -294,3 +294,31 @@ test('immutable hook aliases publish their return contracts across modules', () 
   assert.deepEqual(consumer.moduleMetadata.hooks.useAgain, provider.moduleMetadata.hooks.useThird)
   assert.deepEqual(consumer.moduleMetadata.hooks.useWrapper, provider.moduleMetadata.hooks.useThird)
 })
+
+test('immutable hook aliases enforce the same signal setter contract as direct calls', () => {
+  const setup = `import { $state } from 'fict';
+    function useCounter() { const count = $state(0); return { count } }
+    const counter = useCounter, read = counter;`
+  for (const strictGuarantee of [false, true]) {
+    for (const callee of ['useCounter', 'read']) {
+      const scenario = body =>
+        `${setup} export function Scenario() { const state = ${callee}(); ${body} }`
+      const invalid = binding.transformSync({
+        filename: '/hook-setter.ts',
+        code: scenario('state.count = 2; state.count++; return state.count'),
+        options: { strictGuarantee },
+      })
+      assert.equal(invalid.code, '')
+      assert.deepEqual(
+        invalid.diagnostics.map(({ code, severity }) => [code, severity]),
+        [['FICT-M', 'error']],
+      )
+      assert.equal(
+        compileAndExecute('hook-setter', scenario('state.count(2); return state.count'), {
+          strictGuarantee,
+        }),
+        2,
+      )
+    }
+  }
+})

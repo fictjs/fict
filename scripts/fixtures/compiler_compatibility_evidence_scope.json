@@ -141,7 +141,7 @@
     "rustRejectionReview": {
       "artifact": "scripts/fixtures/compiler_rust_rejection_reviews.json",
       "ciTest": "scripts/compiler-compatibility-corpus.test.mjs",
-      "reviewedRejections": 37,
+      "reviewedRejections": 38,
       "releaseBlockingUndecided": 0,
       "assertionLevel": "reviewed-policy-and-migration-contract",
       "proves": [
@@ -155,7 +155,7 @@
       "artifact": "scripts/fixtures/compiler_diagnostic_deviation_reviews.json",
       "generator": "scripts/generate-compiler-diagnostic-deviation-review.mjs",
       "ciTest": "scripts/compiler-compatibility-corpus.test.mjs",
-      "deviationCount": 368,
+      "deviationCount": 369,
       "sameStatusDeviationCount": 329,
       "assertionLevel": "diagnostic-contract",
       "proves": [

@@ -10,13 +10,13 @@
     "rust-warning-set-change": "Rust intentionally replaces part of the Babel non-error diagnostic set instead of only adding or removing diagnostics."
   },
   "policyCounts": {
-    "rust-structured-rejection-diagnostics": 179,
+    "rust-structured-rejection-diagnostics": 180,
     "diagnostic-severity-reclassification": 22,
     "rust-warning-addition": 102,
     "rust-warning-removal": 57,
     "rust-warning-set-change": 8
   },
-  "deviationCount": 368,
+  "deviationCount": 369,
   "deviations": [
     {
       "id": "packages/compiler/test/alias-reactivity.test.ts:70:transform",
@@ -665,6 +665,20 @@
         }
       ],
       "policy": "rust-warning-set-change"
+    },
+    {
+      "id": "packages/compiler/test/codegen.test.ts:1475:transform",
+      "babelStatus": "ok",
+      "rustStatus": "error",
+      "babelDiagnostics": [],
+      "rustDiagnostics": [
+        {
+          "code": "FICT-M",
+          "severity": "error",
+          "guaranteeClass": "fallback"
+        }
+      ],
+      "policy": "rust-structured-rejection-diagnostics"
     },
     {
       "id": "packages/compiler/test/codegen.test.ts:2072:transform",
