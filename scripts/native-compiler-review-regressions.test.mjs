@@ -760,15 +760,20 @@ test('retained keyed components read the current memoized row local and index', 
   for (const fine of [true, false]) {
     const result = await renderCase(
       {
-        declarations: 'function Item({label,i}){return <i>{label}:{i}</i>}',
+        declarations: 'let first;function Item({label,i}){return <i>{label}:{i}</i>}',
         body: `let rows=$state([{id:1,x:'A'},{id:2,x:'B'}]);
         return <div><button onClick={()=>{rows=[{id:2,x:'C'},{id:1,x:'D'}]}}/>
           {rows.map((r,i)=>{const label=r.x;return <Item key={r.id} label={label} i={i}/>})}</div>`,
+        observe:
+          '[root.textContent, (first??=root.querySelector("i")) === [...root.querySelectorAll("i")].find(el=>/^[AD]/.test(el.textContent))]',
         steps: [record, click, record],
       },
       fine,
     )
-    assert.deepEqual(result, ['A:0B:1', 'C:0D:1'])
+    assert.deepEqual(result, [
+      ['A:0B:1', true],
+      ['C:0D:1', true],
+    ])
   }
 })
 
@@ -778,6 +783,7 @@ test('unproven store fields and memo results dispatch to the receiver map', asyn
   for (const [setup, receiver] of [
     ['const state=$store({items:collection(7)})', 'state.items'],
     ['const items=$memo(()=>collection(7))', 'items'],
+    ['let items=$state(collection(7))', 'items'],
   ]) {
     for (const fine of [true, false]) {
       assert.deepEqual(

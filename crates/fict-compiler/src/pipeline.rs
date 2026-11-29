@@ -4338,7 +4338,7 @@ mod tests {
     #[test]
     fn dispatches_nested_keyed_lists_on_unproven_row_values() {
         let result = compile(request(
-            "import { $state } from 'fict'; export function Tree() { let groups = $state([{ id: 1, items: ['a'] }]); return <main><button onClick={() => (groups = [{ id: 2, items: ['b'] }])}>x</button>{groups.map(group => <section key={group.id}>{group.items.map(item => <i key={item}>{item}</i>)}</section>)}</main>; }",
+            "import { $state } from 'fict'; export function Tree() { let groups = $state([{ id: 1, items: ['a'] }]); return <main><button onClick={() => { groups = [{ id: 2, items: ['b'] }]; }}>x</button>{groups.map(group => <section key={group.id}>{group.items.map(item => <i key={item}>{item}</i>)}</section>)}</main>; }",
             "nested-dispatch-map.tsx",
         ));
 
@@ -4354,7 +4354,7 @@ mod tests {
             "{}",
             result.code
         );
-        // The literal outer state proves its own receiver. Only the row field dispatches.
+        // Discarding the replacement keeps the outer array closed. The row field still dispatches.
         assert_eq!(
             result.code.matches(", \"html\", true)").count(),
             1,
