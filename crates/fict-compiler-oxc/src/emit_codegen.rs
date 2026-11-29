@@ -2122,6 +2122,7 @@ enum FineJsxStep {
         item_references: Vec<SourceSpan>,
         index_references: Vec<SourceSpan>,
         needs_index: bool,
+        map_dispatch: bool,
     },
 }
 #[derive(Debug, Clone)]
@@ -3174,6 +3175,7 @@ fn template_rewrites(emit: &EmitProgram) -> TemplateRewrites {
                     item_references,
                     index_references,
                     needs_index,
+                    map_dispatch,
                     parent,
                     start,
                     end,
@@ -3396,6 +3398,7 @@ fn template_rewrites(emit: &EmitProgram) -> TemplateRewrites {
                         item_references,
                         index_references,
                         needs_index: *needs_index,
+                        map_dispatch: *map_dispatch,
                     });
                 }
                 _ => {}
@@ -6000,6 +6003,7 @@ impl<'a> AstRewriter<'a, '_> {
                     item_references,
                     index_references,
                     needs_index,
+                    map_dispatch,
                 } => {
                     let location = (value_origin.start(), value_origin.end());
                     let Some(value) = values.remove(&location) else {
@@ -6032,6 +6036,7 @@ impl<'a> AstRewriter<'a, '_> {
                         &item_references,
                         &index_references,
                         needs_index,
+                        map_dispatch,
                         span,
                         &mut statements,
                     );
@@ -6135,6 +6140,7 @@ impl<'a> AstRewriter<'a, '_> {
         item_references: &[SourceSpan],
         index_references: &[SourceSpan],
         needs_index: bool,
+        map_dispatch: bool,
         span: Span,
         statements: &mut ArenaVec<'a, Statement<'a>>,
     ) {
@@ -6470,9 +6476,18 @@ impl<'a> AstRewriter<'a, '_> {
             )),
             Argument::from(Expression::new_boolean_literal(span, true, &builder)),
         ]);
-        if let Some(namespace) = keyed_list_namespace(namespace) {
+        let namespace = keyed_list_namespace(namespace);
+        if let Some(namespace) = namespace {
             arguments.push(Argument::from(Expression::new_string_literal(
                 span, namespace, None, &builder,
+            )));
+        }
+        if map_dispatch {
+            if namespace.is_none() {
+                arguments.push(Argument::from(self.void_zero(span)));
+            }
+            arguments.push(Argument::from(Expression::new_boolean_literal(
+                span, true, &builder,
             )));
         }
         let call = Expression::new_call_expression(span, callee, NONE, arguments, false, &builder);

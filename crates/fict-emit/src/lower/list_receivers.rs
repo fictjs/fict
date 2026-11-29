@@ -1,16 +1,17 @@
 //! Select the JSX lists whose receivers support native array dispatch.
 use super::*;
 
+/// Map each specialized list to whether its receiver needs runtime `map` dispatch.
 pub(super) fn trusted_jsx_list_values(
     root: &JsxNode,
     reactive: &BTreeMap<BindingId, ReactiveBindingSite>,
     items: &BTreeSet<BindingId>,
-) -> BTreeSet<ValueId> {
+) -> BTreeMap<ValueId, bool> {
     enum Item<'a> {
         Node(&'a JsxNode),
         Child(&'a JsxChild),
     }
-    let mut trusted = BTreeSet::new();
+    let mut trusted = BTreeMap::new();
     let mut stack = vec![Item::Node(root)];
     while let Some(item) = stack.pop() {
         match item {
@@ -35,8 +36,11 @@ pub(super) fn trusted_jsx_list_values(
                 embedded_nodes,
                 ..
             }) => {
-                if matches!(list, Some(list) if trusted_receiver(list.receiver, reactive, items)) {
-                    trusted.insert(*value);
+                if let Some(dispatch) = list
+                    .as_ref()
+                    .and_then(|list| trusted_receiver(list.receiver, reactive, items))
+                {
+                    trusted.insert(*value, dispatch);
                 }
                 stack.extend(embedded_nodes.iter().map(Item::Node));
             }
@@ -50,33 +54,38 @@ fn trusted_receiver(
     receiver: JsxListReceiver,
     reactive: &BTreeMap<BindingId, ReactiveBindingSite>,
     items: &BTreeSet<BindingId>,
-) -> bool {
+) -> Option<bool> {
     match receiver {
-        JsxListReceiver::ArrayLiteral => true,
+        JsxListReceiver::ArrayLiteral => Some(false),
         JsxListReceiver::Binding {
             known_array: true, ..
-        } => true,
+        } => Some(false),
         // A proven outer array carries no array contract for its elements or their fields.
-        JsxListReceiver::Binding { root, .. } if items.contains(&root) => false,
+        // The runtime keeps keyed rows for a plain Array and otherwise calls its own `map`.
+        JsxListReceiver::Binding { root, .. } if items.contains(&root) => Some(true),
         JsxListReceiver::Binding {
             root,
             projected: false,
             known_array: false,
-        } => reactive.get(&root).is_some_and(|site| {
-            matches!(
-                site.kind,
-                ReactiveSlotKind::Signal
-                    | ReactiveSlotKind::Memo
-                    | ReactiveSlotKind::Async
-                    | ReactiveSlotKind::AsyncAccessor
-            )
-        }),
+        } => reactive
+            .get(&root)
+            .is_some_and(|site| {
+                matches!(
+                    site.kind,
+                    ReactiveSlotKind::Signal
+                        | ReactiveSlotKind::Memo
+                        | ReactiveSlotKind::Async
+                        | ReactiveSlotKind::AsyncAccessor
+                )
+            })
+            .then_some(false),
         JsxListReceiver::Binding {
             root,
             projected: true,
             known_array: false,
         } => reactive
             .get(&root)
-            .is_some_and(|site| site.kind == ReactiveSlotKind::Store),
+            .is_some_and(|site| site.kind == ReactiveSlotKind::Store)
+            .then_some(false),
     }
 }

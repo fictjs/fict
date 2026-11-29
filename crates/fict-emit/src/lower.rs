@@ -2377,6 +2377,7 @@ enum TemplateBinding {
         end_path: Vec<u32>,
         value: ValueId,
         list: JsxListExpression,
+        map_dispatch: bool,
         namespace: DomNamespace,
     },
     Event {
@@ -2795,6 +2796,7 @@ fn lower_jsx_instruction(
                 end_path,
                 value,
                 list,
+                map_dispatch,
                 namespace,
             } => {
                 let origin = hir.functions[function_id.as_usize()].values[value.as_usize()].origin;
@@ -2846,6 +2848,7 @@ fn lower_jsx_instruction(
                     item_references: list.item_references,
                     index_references: list.index_references,
                     needs_index: list.needs_index,
+                    map_dispatch,
                     parent,
                     start,
                     end,
@@ -3245,11 +3248,11 @@ fn is_runtime_resettable_boundary(hir: &HirFile, name: &JsxElementName) -> bool 
 }
 #[cfg(test)]
 fn serialize_template(root: &JsxNode) -> Result<SerializedTemplate, DiagnosticBundle> {
-    serialize_template_with_lists(root, &BTreeSet::new())
+    serialize_template_with_lists(root, &BTreeMap::new())
 }
 fn serialize_template_with_lists(
     root: &JsxNode,
-    trusted_lists: &BTreeSet<ValueId>,
+    trusted_lists: &BTreeMap<ValueId, bool>,
 ) -> Result<SerializedTemplate, DiagnosticBundle> {
     let namespace = match root {
         JsxNode::Element(element) => match &element.name {
@@ -3286,7 +3289,7 @@ fn serialize_node(
     path: &mut Vec<u32>,
     html: &mut JavaScriptString,
     bindings: &mut Vec<TemplateBinding>,
-    trusted_lists: &BTreeSet<ValueId>,
+    trusted_lists: &BTreeMap<ValueId, bool>,
 ) -> Result<u32, DiagnosticBundle> {
     match node {
         JsxNode::Fragment { children, .. } => serialize_children(
@@ -3598,7 +3601,7 @@ fn serialize_children(
     parent_tag: Option<&str>,
     parent_element_namespace: DomNamespace,
     child_namespace: DomNamespace,
-    trusted_lists: &BTreeSet<ValueId>,
+    trusted_lists: &BTreeMap<ValueId, bool>,
 ) -> Result<u32, DiagnosticBundle> {
     // Fragments have no DOM node. Flatten them before assigning paths so the
     // sibling index, adjacent text run and implicit table wrappers all span
@@ -3665,7 +3668,7 @@ fn serialize_children(
                 value,
                 list: Some(list),
                 ..
-            } if trusted_lists.contains(value) => {
+            } if trusted_lists.contains_key(value) => {
                 previous_static_text = false;
                 html.push_str("<!----><!---->");
                 let mut start_path = parent_path.clone();
@@ -3678,6 +3681,7 @@ fn serialize_children(
                     end_path,
                     value: *value,
                     list: list.clone(),
+                    map_dispatch: trusted_lists[value],
                     namespace: child_namespace,
                 });
                 child_index += 2;

@@ -207,3 +207,11 @@ export function Example() {
   )
 }
 ```
+
+## Row values
+
+A proven outer list proves nothing about its rows' fields. DOM output keeps keyed
+rows for a nested `.map` on a row value only while that value is a plain `Array`
+that inherits `Array.prototype.map`, including a `$store` array. Any other value,
+such as an `Array` subclass or an object with its own `map`, runs that method with
+the row callback and renders the result as an ordinary child.

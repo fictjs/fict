@@ -4331,6 +4331,34 @@ mod tests {
     }
 
     #[test]
+    fn dispatches_nested_keyed_lists_on_unproven_row_values() {
+        let result = compile(request(
+            "import { $state } from 'fict'; export function Tree() { let groups = $state([{ id: 1, items: ['a'] }]); return <main><button onClick={() => (groups = [{ id: 2, items: ['b'] }])}>x</button>{groups.map(group => <section key={group.id}>{group.items.map(item => <i key={item}>{item}</i>)}</section>)}</main>; }",
+            "nested-dispatch-map.tsx",
+        ));
+
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        assert_eq!(
+            result.code.matches("createKeyedList(").count(),
+            2,
+            "{}",
+            result.code
+        );
+        assert!(
+            result.code.contains("createKeyedList(() => group().items"),
+            "{}",
+            result.code
+        );
+        // The literal outer state proves its own receiver. Only the row field dispatches.
+        assert_eq!(
+            result.code.matches(", \"html\", true)").count(),
+            1,
+            "{}",
+            result.code
+        );
+    }
+
+    #[test]
     fn lowers_simple_component_object_props_to_reactive_accessors() {
         let mut input = request(
             "import { $state } from 'fict'; function Child({ value: renamed, label = String(renamed) } = { value: 'fallback' }) { return <span>{label}:{renamed}</span>; } const Arrow = ({ value }) => <b>{value}</b>; function Method({ value }) { return <i>{value.toString()}</i>; } function Nested({ user: { name, profile: { age = 18 } } }) { return <u>{name}:{age}</u>; } function Rest({ id, ...rest }) { return <small>{id}:{rest.title}</small>; } function Callable({ onClick, value }) { const invoke = onClick; return <button onClick={() => invoke.call(null)}>{value}</button>; } export function App() { let value = $state(1); return <main><Child value={value} /><Arrow value={value} /><Method value={value} /><Nested user={{ name: 'Ada', profile: {} }} /><Rest id='row' title={String(value)} /><Callable onClick={() => value++} value={value} /></main>; }",

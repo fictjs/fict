@@ -5,6 +5,7 @@
  * They provide low-level primitives for DOM node manipulation without rebuilding.
  */
 
+import { insert } from './binding'
 import { createElement, createElementInNamespace, createElementInParentNamespace } from './dom'
 import { isNodeLike } from './dom-guards'
 import { createRenderTransaction } from './effect'
@@ -25,7 +26,15 @@ import reconcileArrays from './reconcile'
 import { __fictIsHydrating, __fictIsSSR } from './resume'
 import { batch } from './scheduler'
 import { syncSelectValue } from './select-value'
-import { createSignal, effectScope, flush, getActiveSub, setActiveSub, type Signal } from './signal'
+import {
+  createSignal,
+  effectScope,
+  flush,
+  getActiveSub,
+  setActiveSub,
+  untrack,
+  type Signal,
+} from './signal'
 import type { FictNode } from './types'
 
 type ListNamespaceContext =
@@ -579,6 +588,9 @@ function reorderBySwap<T>(
  * @param getItems - Function that returns the current array of items
  * @param keyFn - Function to extract unique key from each item
  * @param renderItem - Function that creates DOM nodes for each item
+ * @param mapDispatch - The compiler could not prove the receiver is an Array.
+ * Keyed rows then apply only while it is a plain Array that inherits the built-in
+ * `map`. Any other value runs its own `map` with the row renderer.
  * @returns Binding handle with markers and dispose function
  */
 export function createKeyedList<T>(
@@ -590,6 +602,7 @@ export function createKeyedList<T>(
   endMarker?: Comment,
   skipHoles?: boolean,
   namespace?: ListNamespaceContext,
+  mapDispatch?: boolean,
 ): KeyedListBinding {
   const resolvedNeedsIndex =
     arguments.length >= 4 ? !!needsIndex : renderItem.length > 1 /* has index param */
@@ -602,6 +615,17 @@ export function createKeyedList<T>(
     endMarker,
     !!skipHoles,
     namespace,
+    !!mapDispatch,
+  )
+}
+
+// A store proxy binds inherited methods, so compare the prototype instead of
+// the `map` value. The own-property check must not subscribe the list.
+function inheritsArrayMap(value: unknown): value is unknown[] {
+  return (
+    Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Array.prototype &&
+    !untrack(() => Object.prototype.hasOwnProperty.call(value, 'map'))
   )
 }
 
@@ -614,6 +638,7 @@ function createFineGrainedKeyedList<T>(
   endOverride?: Comment,
   skipHoles = false,
   namespace?: ListNamespaceContext,
+  mapDispatch = false,
 ): KeyedListBinding {
   const hostRoot = getCurrentRoot()
   const container = createKeyedListContainer<T>(
@@ -658,6 +683,80 @@ function createFineGrainedKeyedList<T>(
     return null
   }
 
+  // Release every keyed row and its nodes while keeping both markers.
+  const clearRows = (parent: ParentNode & Node): DisposalFailure | undefined => {
+    let failure: DisposalFailure | undefined
+    if (container.blocks.size > 0) {
+      failure = destroyKeyedBlocks(container.blocks.values())
+      if (disposed) return failure
+      if (parent.firstChild === container.startMarker && parent.lastChild === container.endMarker) {
+        // An exclusively owned child range can use the platform's whole-
+        // container removal path while preserving both marker identities.
+        parent.replaceChildren(container.startMarker, container.endMarker)
+      } else {
+        const range = (parent.ownerDocument ?? markerOwnerDocument).createRange()
+        range.setStartAfter(container.startMarker)
+        range.setEndBefore(container.endMarker)
+        range.deleteContents()
+      }
+    }
+    container.blocks.clear()
+    container.nextBlocks.clear()
+    container.orderedBlocks.length = 0
+    container.nextOrderedBlocks.length = 0
+    container.duplicateKeyIdentities.clear()
+    container.currentNodes.length = 0
+    container.currentNodes.push(container.startMarker, container.endMarker)
+    container.nextNodes.length = 0
+    return failure
+  }
+
+  // A dispatched receiver without the plain Array contract runs its own `map`.
+  // `insert` then owns the marker range, as it would for an unspecialized call.
+  let mapped: { receiver: unknown; version: Signal<number>; dispose: () => void } | undefined
+  let mappedVersion = 0
+
+  const releaseMapped = () => {
+    const current = mapped
+    mapped = undefined
+    current?.dispose()
+  }
+
+  const renderMapped = (parent: ParentNode & Node, receiver: unknown) => {
+    if (mapped) {
+      mapped.receiver = receiver
+      mapped.version(++mappedVersion)
+      return
+    }
+    // Hydration resolved the end marker from the template path, which records the
+    // first server node after the start marker as the insertion range start.
+    initialHydrating = false
+    const state = {
+      receiver,
+      version: createSignal(mappedVersion),
+      dispose: () => {},
+    }
+    const row = (item: T, index: number) =>
+      renderItem((() => item) as Signal<T>, (() => index) as Signal<number>, keyFn(item, index))
+    const prevSub = setActiveSub(undefined)
+    const prevRoot = hostRoot ? pushRoot(hostRoot) : undefined
+    try {
+      state.dispose = insert(
+        parent,
+        () => {
+          state.version()
+          return (state.receiver as { map(fn: typeof row): FictNode }).map(row)
+        },
+        container.endMarker,
+        createElement,
+      )
+    } finally {
+      if (hostRoot) popRoot(prevRoot)
+      setActiveSub(prevSub)
+    }
+    mapped = state
+  }
+
   const performDiff = () => {
     if (disposed) return
     // During SSR, render synchronously without waiting for DOM connection
@@ -673,6 +772,16 @@ function createFineGrainedKeyedList<T>(
       const nextOrderedBlocks = container.nextOrderedBlocks
       // Read the current branch before mutating any row or reconciliation buffer.
       const newItems = getItems()
+      if (mapDispatch && !inheritsArrayMap(newItems)) {
+        if (!mapped) {
+          const failure = clearRows(parent)
+          if (failure) throw failure.error
+          if (disposed) return
+        }
+        renderMapped(parent, newItems)
+        return
+      }
+      releaseMapped()
       const newEntries = collectListEntries(newItems, skipHoles)
       const newCount = newEntries.length
 
@@ -762,36 +871,7 @@ function createFineGrainedKeyedList<T>(
       }
 
       if (newCount === 0) {
-        let failure: DisposalFailure | undefined
-        if (oldBlocks.size > 0) {
-          // Destroy all block roots first
-          failure = destroyKeyedBlocks(oldBlocks.values())
-          if (disposed) {
-            if (failure) throw failure.error
-            return
-          }
-          if (
-            parent.firstChild === container.startMarker &&
-            parent.lastChild === container.endMarker
-          ) {
-            // An exclusively owned child range can use the platform's whole-
-            // container removal path while preserving both marker identities.
-            parent.replaceChildren(container.startMarker, container.endMarker)
-          } else {
-            const range = (parent.ownerDocument ?? markerOwnerDocument).createRange()
-            range.setStartAfter(container.startMarker)
-            range.setEndBefore(container.endMarker)
-            range.deleteContents()
-          }
-        }
-        oldBlocks.clear()
-        newBlocks.clear()
-        prevOrderedBlocks.length = 0
-        nextOrderedBlocks.length = 0
-        container.duplicateKeyIdentities.clear()
-        container.currentNodes.length = 0
-        container.currentNodes.push(container.startMarker, container.endMarker)
-        container.nextNodes.length = 0
+        const failure = clearRows(parent)
         if (failure) throw failure.error
         return
       }
@@ -1118,6 +1198,11 @@ function createFineGrainedKeyedList<T>(
         effectDispose?.()
       } catch (error) {
         failure = { error }
+      }
+      try {
+        releaseMapped()
+      } catch (error) {
+        failure ??= { error }
       }
       disconnectObserver()
       try {

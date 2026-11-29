@@ -409,6 +409,73 @@ describe('List Helpers', () => {
       expect(container.children[1].textContent).toBe('Bob-1')
     })
 
+    it('dispatches to a receiver’s own map unless it is a plain Array', async () => {
+      class Doubling extends Array<number> {
+        override map<U>(fn: (value: number) => U): U[] {
+          return Array.from(this, value => fn(value * 2))
+        }
+      }
+      // A store-style proxy binds inherited methods without changing the receiver family.
+      const proxied = new Proxy([3, 4], {
+        get(target, prop, receiver) {
+          const value = Reflect.get(target, prop, receiver)
+          return typeof value === 'function' ? value.bind(receiver) : value
+        },
+      })
+      const items = createSignal<unknown>([1, 2])
+      const start = document.createComment('')
+      const end = document.createComment('')
+      container.append(start, end)
+      const destroyed: string[] = []
+      const take = () => destroyed.splice(0).sort()
+      const listBinding = createKeyedList(
+        () => items() as number[],
+        item => item,
+        itemSig => {
+          const span = document.createElement('span')
+          span.textContent = String(itemSig())
+          onDestroy(() => destroyed.push(span.textContent!))
+          return [span]
+        },
+        false,
+        start,
+        end,
+        true,
+        'html',
+        true,
+      )
+      listBinding.flush?.()
+      await tick()
+      const first = container.querySelector('span')
+      expect(container.textContent).toBe('12')
+
+      items([1, 2, 3])
+      await tick()
+      expect(container.textContent).toBe('123')
+      expect(container.querySelector('span')).toBe(first)
+
+      items({ map: (fn: (value: number) => Node[]) => [fn(7)] })
+      await tick()
+      expect(container.textContent).toBe('7')
+      expect(take()).toEqual(['1', '2', '3'])
+
+      items(Doubling.from([1, 2]))
+      await tick()
+      expect(container.textContent).toBe('24')
+      expect(take()).toEqual(['7'])
+
+      items(proxied)
+      await tick()
+      expect(container.textContent).toBe('34')
+      expect(take()).toEqual(['2', '4'])
+      expect(Array.from(container.childNodes).at(0)).toBe(start)
+      expect(Array.from(container.childNodes).at(-1)).toBe(end)
+
+      listBinding.dispose()
+      expect(container.textContent).toBe('')
+      expect(take()).toEqual(['3', '4'])
+    })
+
     it('preserves duplicate keyed items while warning in dev', async () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
       const items = createSignal([

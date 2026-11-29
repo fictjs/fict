@@ -177,6 +177,70 @@ test('C03 nested row collections retain their own map method', async () => {
     )
 })
 
+test('C03 nested Array rows keep their DOM through immutable row updates', async () => {
+  const declarations = `import {$store} from 'fict';
+    let first;
+    export function mark(){first=root.querySelector('input[data-k="a"]');first.value='draft'}`
+  const observe = `(()=>{const now=root.querySelector('input[data-k="a"]');return [root.querySelectorAll('input').length,now===first,now.value].join()})()`
+  for (const body of [
+    `let groups=$state<{id:number;items:string[]}[]>([{id:1,items:['a','b']}]);
+    return <main><button onClick={()=>groups=[{id:1,items:['a','b','c']}]}>x</button><ul>{groups.map(g=><li key={g.id}>{g.items.map(i=><input key={i} data-k={i}/>)}</li>)}</ul></main>`,
+    `const store=$store({groups:[{id:1,items:[{id:'a'},{id:'b'}]}]});
+    return <main><button onClick={()=>store.groups[0].items.push({id:'c'})}>x</button><ul>{store.groups.map(g=><li key={g.id}>{g.items.map(i=><input key={i.id} data-k={i.id}/>)}</li>)}</ul></main>`,
+    `let rows=$state([{id:1,cells:[{id:'a'},{id:'b'}]}]);
+    return <main><button onClick={()=>rows=rows.map(r=>({...r,cells:[...r.cells,{id:'c'}]}))}>x</button><table><tbody>{rows.map(r=><tr key={r.id}>{r.cells.map(c=><td key={c.id}><input data-k={c.id}/></td>)}</tr>)}</tbody></table></main>`,
+  ])
+    for (const fine of [true, false])
+      assert.deepEqual(
+        await renderCase(
+          {
+            declarations,
+            body,
+            observe,
+            steps: [{ kind: 'call', exportName: 'mark' }, click, record],
+          },
+          fine,
+        ),
+        ['3,true,draft'],
+      )
+})
+
+test('C03 nested row receivers dispatch to their own map at runtime', async () => {
+  const declarations = `const custom=vals=>({map(fn){return vals.map(v=>fn(v*10))}});
+    class Doubling extends Array{map(fn){return Array.from(this,v=>fn(v*2))}}
+    const own=Object.assign([1,2],{map(fn){return [fn(9)]}});`
+  const shapes = `const rows=$state([{id:1,g:Doubling.from([1,2])},{id:2,g:own},{id:3,g:{map(fn){return [fn(1),'sep',fn(2)]}}}]);
+    return <div>{rows.map(r=><p key={r.id}>{r.g.map((v,i)=><i key={v}>{String(i)}:{v}</i>)}</p>)}</div>`
+  const switching = `let rows=$state([{id:1,g:custom([1,2])}]);
+    return <main><button id="n" onClick={()=>rows=[{id:1,g:[5,6]}]}>n</button><button id="c" onClick={()=>rows=[{id:1,g:custom([3])}]}>c</button><ul>{rows.map(r=><li key={r.id}>{r.g.map(v=><i key={v}>{v}</i>)}</li>)}</ul></main>`
+  const toggle = selector => ({ kind: 'click', selector })
+  for (const fine of [true, false]) {
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations,
+          body: shapes,
+          observe: `Array.from(root.querySelectorAll('p'),p=>p.textContent).join('/')`,
+        },
+        fine,
+      ),
+      ['undefined:2undefined:4/undefined:9/undefined:1sepundefined:2'],
+    )
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations,
+          body: switching,
+          observe: `root.querySelector('ul').textContent+':'+root.querySelectorAll('i').length`,
+          steps: [record, toggle('#n'), record, toggle('#c'), record, toggle('#n'), record],
+        },
+        fine,
+      ),
+      ['1020:2', '56:2', '30:1', '56:2'],
+    )
+  }
+})
+
 test('C33 keyed callback locals observe immutable row replacements', async () => {
   for (const fine of [true, false])
     assert.deepEqual(

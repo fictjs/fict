@@ -19,9 +19,9 @@
   "defaultFileMaxLines": 2000,
   "crates": {
     "fict-compiler": {
-      "reviewedLines": 31853,
-      "maxLines": 32000,
-      "rationale": "Hook return metadata refinement and non-JSX root diagnostics are qualified by frozen requests and executable consumer probes. Literal/branch facts move to metadata_analysis/hook_constants.rs; the central metadata file remains below its default ceiling."
+      "reviewedLines": 32021,
+      "maxLines": 32168,
+      "rationale": "Reviewed source and tests to keep keyed rows for nested Array row values. Existing per-file ceilings and maintenance reserve are retained."
     },
     "fict-compiler-napi": {
       "reviewedLines": 1389,

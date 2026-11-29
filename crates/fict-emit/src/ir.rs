@@ -524,6 +524,8 @@ pub enum EmitOperation {
         item_references: Vec<Origin>,
         index_references: Vec<Origin>,
         needs_index: bool,
+        /// The receiver has no static Array proof, so the runtime checks its `map`.
+        map_dispatch: bool,
         parent: EmitTemporaryId,
         start: EmitTemporaryId,
         end: EmitTemporaryId,
