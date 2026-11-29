@@ -3216,3 +3216,16 @@ test('class static initializers cannot allocate owner-scoped hooks', () => {
     )
   }
 })
+
+test('Unicode prop, rest and control-flow bindings survive EmitIR verification', () => {
+  compile(`import { $state } from 'fict'
+    export function Card({ café: 计数, π, ...剩余 }) {
+      return <div>{计数}{π}{剩余.a}</div>
+    }
+    export function useLabel() {
+      let 值 = $state(0)
+      let 状态 = 'a'
+      if (值 > 0) 状态 = 'b'
+      return () => 状态
+    }`)
+})

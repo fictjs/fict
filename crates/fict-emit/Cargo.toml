@@ -12,3 +12,4 @@ fict-diagnostics.workspace = true
 fict-hir.workspace = true
 fict-metadata.workspace = true
 fict-reactivity.workspace = true
+unicode-id-start.workspace = true

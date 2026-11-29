@@ -1791,12 +1791,13 @@ fn verify_cleanup(
 }
 
 fn valid_identifier(value: &str) -> bool {
-    let mut bytes = value.bytes();
-    let Some(first) = bytes.next() else {
-        return false;
-    };
-    (first == b'$' || first == b'_' || first.is_ascii_alphabetic())
-        && bytes.all(|byte| byte == b'$' || byte == b'_' || byte.is_ascii_alphanumeric())
+    let mut chars = value.chars();
+    chars
+        .next()
+        .is_some_and(|ch| matches!(ch, '$' | '_') || unicode_id_start::is_id_start(ch))
+        && chars.all(|ch| {
+            matches!(ch, '$' | '\u{200c}' | '\u{200d}') || unicode_id_start::is_id_continue(ch)
+        })
 }
 
 fn emit_error(code: &'static str, message: impl Into<String>) -> Diagnostic {

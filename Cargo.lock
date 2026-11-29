@@ -246,6 +246,7 @@ dependencies = [
  "fict-hir",
  "fict-metadata",
  "fict-reactivity",
+ "unicode-id-start",
 ]
 
 [[package]]
