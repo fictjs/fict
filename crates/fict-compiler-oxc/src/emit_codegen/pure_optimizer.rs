@@ -51,7 +51,7 @@ struct PureContext<'identities> {
 fn licensed_pure_expression(expression: &Expression<'_>, context: PureContext<'_>) -> bool {
     let expression = expression.get_inner_expression();
     if let Some(member) = expression.as_member_expression() {
-        return pure_member_expression(member, context);
+        return safe_member_expression(member, context, false);
     }
     match expression {
         Expression::BooleanLiteral(_)
@@ -91,7 +91,7 @@ fn licensed_pure_expression(expression: &Expression<'_>, context: PureContext<'_
             _ => chain
                 .expression
                 .as_member_expression()
-                .is_some_and(|member| pure_member_expression(member, context)),
+                .is_some_and(|member| safe_member_expression(member, context, false)),
         },
         Expression::ConditionalExpression(conditional) => {
             licensed_pure_expression(&conditional.test, context)
@@ -133,7 +133,7 @@ fn licensed_pure_expression(expression: &Expression<'_>, context: PureContext<'_
 fn licensed_cse_expression(expression: &Expression<'_>, context: PureContext<'_>) -> bool {
     let expression = expression.get_inner_expression();
     if let Some(member) = expression.as_member_expression() {
-        return cse_member_expression(member, context);
+        return safe_member_expression(member, context, true);
     }
     match expression {
         Expression::BooleanLiteral(_)
@@ -160,7 +160,7 @@ fn licensed_cse_expression(expression: &Expression<'_>, context: PureContext<'_>
             _ => chain
                 .expression
                 .as_member_expression()
-                .is_some_and(|member| cse_member_expression(member, context)),
+                .is_some_and(|member| safe_member_expression(member, context, true)),
         },
         Expression::ConditionalExpression(conditional) => {
             licensed_cse_expression(&conditional.test, context)
@@ -188,34 +188,43 @@ fn licensed_cse_expression(expression: &Expression<'_>, context: PureContext<'_>
     }
 }
 
-fn pure_member_expression(member: &MemberExpression<'_>, context: PureContext<'_>) -> bool {
-    match member {
-        MemberExpression::ComputedMemberExpression(member) => {
-            licensed_pure_expression(&member.object, context)
-                && licensed_pure_expression(&member.expression, context)
-        }
-        MemberExpression::StaticMemberExpression(member) => {
-            licensed_pure_expression(&member.object, context)
-        }
-        MemberExpression::PrivateFieldExpression(member) => {
-            licensed_pure_expression(&member.object, context)
-        }
+fn safe_member_expression(
+    member: &MemberExpression<'_>,
+    context: PureContext<'_>,
+    cse: bool,
+) -> bool {
+    if stable_member_expression(member, context) {
+        return true;
     }
-}
-
-fn cse_member_expression(member: &MemberExpression<'_>, context: PureContext<'_>) -> bool {
-    match member {
+    let (object, optional) = match member {
+        MemberExpression::PrivateFieldExpression(_) => return false,
+        MemberExpression::StaticMemberExpression(member) => (&member.object, member.optional),
         MemberExpression::ComputedMemberExpression(member) => {
-            licensed_cse_expression(&member.object, context)
-                && licensed_cse_expression(&member.expression, context)
+            if !known_primitive_pure_expression(&member.expression, context) {
+                return false;
+            }
+            (&member.object, member.optional)
         }
-        MemberExpression::StaticMemberExpression(member) => {
-            licensed_cse_expression(&member.object, context)
+    };
+    let non_null = matches!(
+        object.get_inner_expression(),
+        Expression::ObjectExpression(_)
+            | Expression::ArrayExpression(_)
+            | Expression::ArrowFunctionExpression(_)
+            | Expression::FunctionExpression(_)
+            | Expression::BooleanLiteral(_)
+            | Expression::NumericLiteral(_)
+            | Expression::BigIntLiteral(_)
+            | Expression::StringLiteral(_)
+            | Expression::RegExpLiteral(_)
+    );
+    // A successful prior read in the same CSE region has already checked the receiver.
+    (non_null || optional || cse)
+        && if cse {
+            licensed_cse_expression(object, context)
+        } else {
+            licensed_pure_expression(object, context)
         }
-        MemberExpression::PrivateFieldExpression(member) => {
-            licensed_cse_expression(&member.object, context)
-        }
-    }
 }
 
 fn known_primitive_pure_expression(expression: &Expression<'_>, context: PureContext<'_>) -> bool {
@@ -1183,7 +1192,7 @@ impl<'a> VisitMut<'a> for PureRewriter<'a, '_, '_> {
         let authored = statements.take_in(&self.allocator);
         let mut rewritten = ArenaVec::new_in(&self.allocator);
         for mut statement in authored {
-            self.visit_statement(&mut statement);
+            walk_mut::walk_statement(self, &mut statement);
             if matches!(
                 &statement,
                 Statement::VariableDeclaration(declaration) if declaration.declarations.is_empty()
@@ -1193,6 +1202,16 @@ impl<'a> VisitMut<'a> for PureRewriter<'a, '_, '_> {
             rewritten.push(statement);
         }
         *statements = rewritten;
+    }
+
+    fn visit_statement(&mut self, statement: &mut Statement<'a>) {
+        walk_mut::walk_statement(self, statement);
+        if let Statement::VariableDeclaration(declaration) = statement
+            && declaration.declarations.is_empty()
+        {
+            *statement =
+                Statement::new_empty_statement(declaration.span, &AstBuilder::new(self.allocator));
+        }
     }
 
     fn visit_variable_declaration(&mut self, declaration: &mut VariableDeclaration<'a>) {

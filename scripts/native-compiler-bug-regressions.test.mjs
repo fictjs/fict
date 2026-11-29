@@ -3414,3 +3414,19 @@ test('transparent default exports and ordered spread updates preserve their valu
     ['FICT-J003'],
   )
 })
+
+test('pure optimization retains property coercion, receiver exceptions and valid statement bodies', () => {
+  const code = compile(`"use pure";
+    export function run(c){ if(c) var x=1; lbl: var y=2; while(false) var z=3; return 2 }
+    export function side(obj){let ran=0; const x=obj[{toString(){ran++;return 'k'}}]; return ran}
+    export function read(obj){ const x=obj.key; return 1 }
+    export class C{#x; check(obj){const dead=obj.#x; return true}}
+  `)
+  const output = {}
+  new Function('exports', code)(output)
+  assert.equal(output.run(true), 2)
+  assert.equal(output.side({ k: 1 }), 1)
+  assert.throws(() => output.read(null), TypeError)
+  assert.throws(() => output.read(undefined), TypeError)
+  assert.throws(() => new output.C().check({}), TypeError)
+})
