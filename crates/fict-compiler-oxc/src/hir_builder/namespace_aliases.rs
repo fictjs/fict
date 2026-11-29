@@ -6,12 +6,8 @@ use std::collections::VecDeque;
 pub(super) fn propagate(
     frontend: &mut FrontendSummary,
     semantic: &Semantic<'_>,
-    snapshot: &[ResolvedMetadataInput],
+    sources: &BTreeMap<&str, &ModuleReactiveMetadata>,
 ) -> BTreeMap<SourceSpan, String> {
-    let sources: BTreeMap<_, _> = snapshot
-        .iter()
-        .filter_map(|entry| Some((entry.request.as_str(), entry.metadata.as_ref()?)))
-        .collect();
     let is_namespace = |import: &fict_hir::ImportBinding| {
         sources
             .get(import.source.as_str())
@@ -59,10 +55,16 @@ pub(super) fn propagate(
         let member = match &decl.id {
             BindingPattern::BindingIdentifier(_) => None,
             BindingPattern::ObjectPattern(pattern) => {
-                let Some(name) = pattern.properties.iter().find_map(|p| {
-                    if p.computed || !matches!(&p.value, BindingPattern::BindingIdentifier(id) if id.symbol_id.get() == Some(symbol)) {return None;}
-                    p.key.static_name().map(|name| name.into_owned())
-                }) else {continue;};
+                let Some(property) = pattern.properties.iter().find(|property| {
+                    !property.computed
+                        && matches!(&property.value, BindingPattern::BindingIdentifier(id)
+                        if id.symbol_id.get() == Some(symbol))
+                }) else {
+                    continue;
+                };
+                let Some(name) = property.key.static_name().map(|name| name.into_owned()) else {
+                    continue;
+                };
                 Some(name)
             }
             _ => continue,

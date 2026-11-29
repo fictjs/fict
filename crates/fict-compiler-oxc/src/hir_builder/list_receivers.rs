@@ -22,19 +22,7 @@ pub(super) fn collect(
     {
         return facts;
     }
-    let exported: BTreeSet<_> =
-        exports
-            .iter()
-            .filter_map(|export| match export {
-                ModuleExport::Local {
-                    target:
-                        ModuleLocalExport::Binding(binding)
-                        | ModuleLocalExport::DefaultReference(binding),
-                    ..
-                } => Some(SymbolId::from_usize(binding.as_usize())),
-                _ => None,
-            })
-            .collect();
+    let exported = exported_symbols(exports);
     let scoping = semantic.scoping();
     for symbol in scoping.symbol_ids() {
         let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(symbol).kind() else {

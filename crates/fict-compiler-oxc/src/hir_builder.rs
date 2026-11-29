@@ -1853,10 +1853,19 @@ struct Builder<'source, 'semantic> {
     analysis_budgets: HirAnalysisBudgets,
 }
 
+fn exported_symbols(exports: &[ModuleExport]) -> BTreeSet<SymbolId> {
+    exports.iter().filter_map(|export| match export {
+        ModuleExport::Local { target: ModuleLocalExport::Binding(binding) | ModuleLocalExport::DefaultReference(binding), .. } =>
+            Some(SymbolId::from_usize(binding.as_usize())),
+        _ => None,
+    }).collect()
+}
+
 fn apply_resolved_import_metadata(
     frontend: &mut FrontendSummary,
     resolved_metadata: &[ResolvedMetadataInput],
-) {
+    semantic: &Semantic<'_>,
+) -> BTreeMap<SourceSpan, String> {
     let snapshot: BTreeMap<_, _> = resolved_metadata
         .iter()
         .filter(|entry| {
@@ -1873,6 +1882,7 @@ fn apply_resolved_import_metadata(
         })
         .collect();
 
+    let keys = namespace_aliases::propagate(frontend, semantic, &snapshot);
     for binding in &mut frontend.bindings {
         let Some(import) = binding.import.as_mut() else {
             continue;
@@ -1899,54 +1909,45 @@ fn apply_resolved_import_metadata(
         import.hook_return = exported
             .and_then(|exported| parent.hooks.get(exported))
             .map(ImportedHookReturn::from);
-        let namespace = metadata.import_namespace(import);
-        import.reactive_members = namespace.map_or_else(Vec::new, flatten_reactive_members);
-        import.hook_members = namespace.map_or_else(Vec::new, flatten_hook_members);
+        (import.reactive_members, import.hook_members) = metadata
+            .import_namespace(import)
+            .map(namespace_members)
+            .unwrap_or_default();
     }
+    keys
 }
 
-fn flatten_reactive_members(metadata: &ModuleReactiveMetadata) -> Vec<ImportedReactiveMember> {
-    let mut members = Vec::new();
+fn namespace_members(
+    metadata: &ModuleReactiveMetadata,
+) -> (Vec<ImportedReactiveMember>, Vec<ImportedHookMember>) {
+    let mut reactive = Vec::new();
+    let mut hooks = Vec::new();
     let mut stack = vec![(Vec::new(), metadata)];
     while let Some((path, metadata)) = stack.pop() {
-        for (exported, kind) in &metadata.exports {
-            let mut member_path = path.clone();
-            member_path.push(exported.clone());
-            members.push(ImportedReactiveMember {
-                path: member_path,
+        let child_path = |key: &String| {
+            let mut result = path.clone();
+            result.push(key.clone());
+            result
+        };
+        for (name, kind) in &metadata.exports {
+            reactive.push(ImportedReactiveMember {
+                path: child_path(name),
                 kind: *kind,
             });
         }
-        for (name, namespace) in &metadata.namespaces {
-            let mut namespace_path = path.clone();
-            namespace_path.push(name.clone());
-            stack.push((namespace_path, namespace));
-        }
-    }
-    members.sort_unstable_by(|left, right| left.path.cmp(&right.path));
-    members
-}
-
-fn flatten_hook_members(metadata: &ModuleReactiveMetadata) -> Vec<ImportedHookMember> {
-    let mut members = Vec::new();
-    let mut stack = vec![(Vec::new(), metadata)];
-    while let Some((path, metadata)) = stack.pop() {
-        for (exported, shape) in &metadata.hooks {
-            let mut member_path = path.clone();
-            member_path.push(exported.clone());
-            members.push(ImportedHookMember {
-                path: member_path,
-                return_shape: ImportedHookReturn::from(shape),
+        for (name, shape) in &metadata.hooks {
+            hooks.push(ImportedHookMember {
+                path: child_path(name),
+                return_shape: shape.into(),
             });
         }
         for (name, namespace) in &metadata.namespaces {
-            let mut namespace_path = path.clone();
-            namespace_path.push(name.clone());
-            stack.push((namespace_path, namespace));
+            stack.push((child_path(name), namespace));
         }
     }
-    members.sort_unstable_by(|left, right| left.path.cmp(&right.path));
-    members
+    reactive.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    hooks.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    (reactive, hooks)
 }
 
 impl<'source, 'semantic> Builder<'source, 'semantic> {
@@ -1979,8 +1980,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             true
         });
         let namespace_constant_keys =
-            namespace_aliases::propagate(&mut frontend, semantic, &options.resolved_metadata);
-        apply_resolved_import_metadata(&mut frontend, &options.resolved_metadata);
+            apply_resolved_import_metadata(&mut frontend, &options.resolved_metadata, semantic);
         let macro_bindings: BTreeMap<BindingId, FictMacroKind> = frontend
             .macro_imports
             .iter()
@@ -3522,25 +3522,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &runtime_imports,
             &self.frontend.module_exports,
         );
-        let exported_storage_bindings = self
-            .frontend
-            .module_exports
-            .iter()
-            .filter_map(|export| match export {
-                ModuleExport::Local {
-                    target:
-                        ModuleLocalExport::Binding(binding)
-                        | ModuleLocalExport::DefaultReference(binding),
-                    ..
-                } => Some(SymbolId::from_usize(binding.as_usize())),
-                ModuleExport::Local {
-                    target: ModuleLocalExport::DefaultExpression,
-                    ..
-                }
-                | ModuleExport::ReExport { .. }
-                | ModuleExport::Star { .. } => None,
-            })
-            .collect::<BTreeSet<_>>();
+        let exported_storage_bindings = exported_symbols(&self.frontend.module_exports);
         let component_parameter_symbols = self
             .function_facts
             .iter()

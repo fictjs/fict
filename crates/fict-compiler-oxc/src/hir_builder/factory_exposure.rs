@@ -12,19 +12,7 @@ pub(super) fn collect(
         scoping,
         paths: aliases.externally_stored_value_paths.clone(),
     };
-    let exported: BTreeSet<_> =
-        exports
-            .iter()
-            .filter_map(|export| match export {
-                ModuleExport::Local {
-                    target:
-                        ModuleLocalExport::Binding(binding)
-                        | ModuleLocalExport::DefaultReference(binding),
-                    ..
-                } => Some(SymbolId::from_usize(binding.as_usize())),
-                _ => None,
-            })
-            .collect();
+    let exported = exported_symbols(exports);
     collector.visit_program(program);
     let external = expand_paths(aliases, collector.paths);
     let mut any = external.clone();
