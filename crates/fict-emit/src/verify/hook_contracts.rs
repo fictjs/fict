@@ -19,10 +19,7 @@ pub(super) fn hook_call_instruction(
     value: fict_hir::ValueId,
 ) -> Option<&fict_hir::CallInstruction> {
     function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .find(|instruction| instruction.result == Some(value))
+        .instruction_for_result(value)
         .and_then(|instruction| match &instruction.kind {
             fict_hir::HirInstructionKind::Call(call) => Some(call),
             _ => None,
@@ -34,27 +31,8 @@ pub(super) fn hook_return_shape<'a>(
     call: &fict_hir::CallInstruction,
     expected_hook: fict_hir::BindingId,
 ) -> Option<&'a fict_hir::ImportedHookReturn> {
-    let fict_hir::CallHost::Binding(hook_binding) = call.host else {
-        return None;
-    };
-    if hook_binding != expected_hook {
-        return None;
-    }
-    if call
-        .callee_reference
-        .as_ref()
-        .is_none_or(|place| place.projections.is_empty())
-        && let Some(shape) = local_hook_returns.get(&hook_binding)
-    {
-        return Some(shape);
-    }
-    let import = hir.bindings.get(hook_binding.as_usize())?.import.as_ref()?;
-    match call.callee_reference.as_ref() {
-        Some(place) if !place.projections.is_empty() => {
-            import.resolve_hook_member(&place.projections)
-        }
-        Some(_) | None => import.hook_return.as_ref(),
-    }
+    let (binding, shape) = crate::lower::hook_return(hir, local_hook_returns, call)?;
+    (binding == expected_hook).then_some(shape)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -71,11 +49,7 @@ pub(super) fn verify_reactive_read(
 ) {
     verify_slot(function, slot_id, diagnostics);
     verify_source_result(hir_function, source_result, diagnostics);
-    let source_instruction = hir_function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .find(|instruction| instruction.result == Some(source_result));
+    let source_instruction = hir_function.instruction_for_result(source_result);
     let source_place = source_instruction.and_then(|instruction| match &instruction.kind {
         fict_hir::HirInstructionKind::Read { place } => Some(place),
         _ => None,

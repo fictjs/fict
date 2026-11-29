@@ -1132,10 +1132,7 @@ fn verify_operations(
                 verify_source_result(hir_function, *source_result, diagnostics);
                 let statement_span = origin.primary_span;
                 let matches_statement = hir_function
-                    .blocks
-                    .iter()
-                    .flat_map(|block| &block.instructions)
-                    .find(|instruction| instruction.result == Some(*source_result))
+                    .instruction_for_result(*source_result)
                     .is_some_and(|instruction| {
                         matches!(instruction.kind, fict_hir::HirInstructionKind::Read { .. })
                             && statement_span

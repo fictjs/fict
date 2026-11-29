@@ -827,11 +827,7 @@ fn resolve_value_function(
     if let ValueKind::Function(nested) = function.values.get(value.as_usize())?.kind {
         return Some(nested);
     }
-    let instruction = function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .find(|instruction| instruction.result == Some(value))?;
+    let instruction = function.instruction_for_result(value)?;
     if matches!(instruction.kind, HirInstructionKind::SyntaxFragment { .. }) {
         let origin = function.values.get(value.as_usize())?.origin.primary_span?;
         for candidate in function
@@ -1017,11 +1013,7 @@ fn value_global_name<'hir>(
     if !visited.insert(value) {
         return None;
     }
-    let instruction = function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .find(|instruction| instruction.result == Some(value))?;
+    let instruction = function.instruction_for_result(value)?;
     match &instruction.kind {
         HirInstructionKind::Read { place } if place.projections.is_empty() => {
             let PlaceBase::Global(global) = place.base else {
@@ -1112,10 +1104,7 @@ fn function_may_prevent_default(hir: &HirFile, root: FunctionId) -> bool {
 
 fn value_is_string(function: &fict_hir::HirFunction, value: ValueId, expected: &str) -> bool {
     function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .find(|instruction| instruction.result == Some(value))
+        .instruction_for_result(value)
         .is_some_and(|instruction| {
             matches!(
                 &instruction.kind,
@@ -1147,11 +1136,7 @@ fn value_read_binding(
     if !visited.insert(value) {
         return None;
     }
-    let instruction = function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .find(|instruction| instruction.result == Some(value))?;
+    let instruction = function.instruction_for_result(value)?;
     match &instruction.kind {
         HirInstructionKind::Read { place } if place.projections.is_empty() => {
             let local = match place.base {
@@ -1186,12 +1171,7 @@ fn value_is_member_read(
     if !visited.insert(value) {
         return false;
     }
-    let Some(instruction) = function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .find(|instruction| instruction.result == Some(value))
-    else {
+    let Some(instruction) = function.instruction_for_result(value) else {
         return false;
     };
     match &instruction.kind {
@@ -2022,12 +2002,7 @@ fn hir_value_contains_function(
     ) {
         return true;
     }
-    let Some(instruction) = function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .find(|instruction| instruction.result == Some(value))
-    else {
+    let Some(instruction) = function.instruction_for_result(value) else {
         return false;
     };
     match &instruction.kind {
@@ -2258,11 +2233,7 @@ fn value_root_binding(
     if !visited.insert(value) {
         return None;
     }
-    let instruction = function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .find(|instruction| instruction.result == Some(value))?;
+    let instruction = function.instruction_for_result(value)?;
     match &instruction.kind {
         HirInstructionKind::Read { place } => place_binding(function, place),
         HirInstructionKind::SyntaxFragment { inputs, .. } => inputs

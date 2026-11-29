@@ -376,12 +376,7 @@ fn local_hook_reactive_dependency(
         }
         DependencyBase::Global(_) => return false,
     };
-    let Some(instruction) = function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .find(|instruction| instruction.result == Some(call_result))
-    else {
+    let Some(instruction) = function.instruction_for_result(call_result) else {
         return false;
     };
     let HirInstructionKind::Call(call) = &instruction.kind else {
@@ -605,12 +600,7 @@ fn value_has_unsafe_control_work(
     {
         return !reads.repeatable;
     }
-    let Some(instruction) = function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .find(|instruction| instruction.result == Some(value))
-    else {
+    let Some(instruction) = function.instruction_for_result(value) else {
         return false;
     };
     if instruction_is_unsafe(file, instruction) {

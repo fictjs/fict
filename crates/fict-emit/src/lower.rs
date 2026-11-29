@@ -4602,7 +4602,7 @@ fn hook_direct(
     let kind = shape.direct_accessor?;
     Some((binding, kind))
 }
-fn hook_return<'a>(
+pub(super) fn hook_return<'a>(
     hir: &'a HirFile,
     local_hook_returns: &'a BTreeMap<BindingId, ImportedHookReturn>,
     call: &fict_hir::CallInstruction,
