@@ -824,26 +824,37 @@ test('SVG title and style serialize live children as DOM nodes on the server', (
 })
 
 test('named and aliased resource arguments in hooks track store parameters', async () => {
-  const declarations = `import {$store} from 'fict';import {resource} from 'fict/plus';
-    const seen=[];const api=resource({fetch:async(_,arg)=>{seen.push(arg.id);return arg.id}});
-    function useEntry(model){const input={id:model.id};const alias=input;return api.read(alias)}`
   for (const fine of [true, false]) {
-    assert.deepEqual(
-      await renderCase(
-        {
-          declarations,
-          body: `const m=$store({id:'A'});const r=useEntry(m);
-        return <button onClick={()=>{m.id='B'}}>{m.id}:{r.data}</button>`,
-          observe: '[root.textContent,seen.join()]',
-          steps: [record, click, record],
-        },
-        fine,
-      ),
-      [
-        ['A:A', 'A'],
-        ['B:B', 'A,B'],
-      ],
-    )
+    for (const source of ['model', 'owner']) {
+      const declarations = `import {$store} from 'fict';import {resource} from 'fict/plus';
+        const seen=[];let reads=0;const config={get token(){return ++reads}};
+        const api=resource({fetch:async(_,arg)=>{seen.push([arg.id,arg.initial,arg.token]);return arg.id}});
+        function useEntry(model){const alias=model,owner=alias;const initial=owner.id;
+          const input={id:${source}.id,initial,token:config.token};const args=input;return api.read(args)}`
+      assert.deepEqual(
+        await renderCase(
+          {
+            declarations,
+            body: `const m=$store({id:'A'});const r=useEntry(m);
+              return <button onClick={()=>{m.id='B'}}>{m.id}:{r.data}</button>`,
+            observe: '[root.textContent,[...seen],reads]',
+            steps: [record, click, record],
+          },
+          fine,
+        ),
+        [
+          ['A:A', [['A', 'A', 1]], 1],
+          [
+            'B:B',
+            [
+              ['A', 'A', 1],
+              ['B', 'A', 1],
+            ],
+            1,
+          ],
+        ],
+      )
+    }
   }
 })
 

@@ -446,15 +446,10 @@ impl Builder<'_, '_> {
         };
         imported.visit_program(program);
         let reads_import =
-            |span: Span| imported.starts.range(span.start..span.end).next().is_some();
+            |range: std::ops::Range<u32>| imported.starts.range(range).next().is_some();
         let mut derived = BTreeSet::new();
         for dep in &analysis.dependencies {
-            if imported
-                .starts
-                .range(dep.source_span.start()..dep.source_span.end())
-                .next()
-                .is_some()
-            {
+            if reads_import(dep.source_span.start()..dep.source_span.end()) {
                 derived.extend(&dep.targets);
             }
         }
@@ -477,14 +472,18 @@ impl Builder<'_, '_> {
                 })
                 .as_usize();
             let live = |symbol: SymbolId, span: Span| {
+                let parameter_input = || {
+                    let origin = aliases.resolve(&StaticAliasPath::root(symbol));
+                    self.function_facts[owner]
+                        .parameters
+                        .iter()
+                        .flat_map(|p| &p.bindings)
+                        .any(|&param| symbol == param || origin == StaticAliasPath::root(param))
+                };
                 analysis.reactive.contains(&symbol)
                     || derived.contains(&symbol)
-                    || reads_import(span)
-                    || (self.functions[owner].kind == FunctionKind::Hook
-                        && self.function_facts[owner]
-                            .parameters
-                            .iter()
-                            .any(|p| p.bindings.contains(&symbol)))
+                    || reads_import(span.start..span.end)
+                    || (self.functions[owner].kind == FunctionKind::Hook && parameter_input())
             };
             let mut fields = Vec::new();
             let tracked = resource_input_fields(
