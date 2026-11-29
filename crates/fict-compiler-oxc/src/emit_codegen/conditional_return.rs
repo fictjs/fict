@@ -1,3 +1,4 @@
+use super::semantic_identity::SemanticIdentities;
 use super::{expression_arrow, zero_parameter_expression_arrow};
 use oxc::{
     allocator::{Allocator, CloneIn, Vec as ArenaVec},
@@ -13,7 +14,7 @@ use oxc::{
         },
     },
     ast_visit::{VisitMut, walk_mut},
-    span::Span,
+    span::{GetSpan, Span},
     syntax::{operator::AssignmentOperator, scope::ScopeFlags},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,7 +48,7 @@ pub(super) fn lower_statements<'a>(
     statements: &mut ArenaVec<'a, Statement<'a>>,
     rewrites: &BTreeMap<(u32, u32), ConditionalReturnRewrite>,
     matched: &mut BTreeSet<(u32, u32)>,
-    _await_allowed: bool,
+    identities: &SemanticIdentities,
 ) {
     let mut index = 0;
     while index < statements.len() {
@@ -104,6 +105,7 @@ pub(super) fn lower_statements<'a>(
                     allocator,
                     &statements[index],
                     fallthrough,
+                    identities,
                     statement_span,
                 );
                 (
@@ -117,8 +119,13 @@ pub(super) fn lower_statements<'a>(
                 )
             } else {
                 let test = statement.test.clone_in(allocator);
-                let (dispatcher, hoisted_vars) =
-                    statement_dispatcher_expression(allocator, rewrite, statement, fallthrough);
+                let (dispatcher, hoisted_vars) = statement_dispatcher_expression(
+                    allocator,
+                    rewrite,
+                    statement,
+                    fallthrough,
+                    identities,
+                );
                 (
                     dispatcher_binding_expression(
                         allocator,
@@ -165,6 +172,7 @@ pub(super) fn lower_statements<'a>(
                 allocator,
                 &statements[index],
                 &statements[index + 1..index + 1 + remove_count],
+                identities,
                 statement_span,
             );
             let replacement = tracked_dispatcher_binding_expression(
@@ -220,20 +228,28 @@ fn tracked_statement_dispatcher_expression<'a>(
     allocator: &'a Allocator,
     statement: &Statement<'a>,
     fallthrough: &[Statement<'a>],
+    identities: &SemanticIdentities,
     span: Span,
 ) -> (Expression<'a>, Vec<(String, Span)>) {
     let builder = AstBuilder::new(allocator);
     let mut statements = ArenaVec::new_in(&allocator);
-    statements.push(statement.clone_in(allocator));
+    statements.push(statement.clone_in_with_semantic_ids(allocator));
     statements.extend(
         fallthrough
             .iter()
-            .map(|statement| statement.clone_in(allocator)),
+            .map(|statement| statement.clone_in_with_semantic_ids(allocator)),
     );
-    let mut hoister = DispatcherVarHoister::new(allocator);
-    for statement in &mut statements {
-        hoister.visit_statement(statement);
-    }
+    let mut hoister = DispatcherVarHoister::new(
+        allocator,
+        identities,
+        Span::new(
+            statement.span().start,
+            fallthrough
+                .last()
+                .map_or(statement.span().end, |last| last.span().end),
+        ),
+    );
+    hoister.rewrite(&mut statements);
     let parameters = FormalParameters::boxed(
         span,
         FormalParameterKind::ArrowFormalParameters,
@@ -255,6 +271,7 @@ fn statement_dispatcher_expression<'a>(
     rewrite: &ConditionalReturnRewrite,
     statement: &IfStatement<'a>,
     fallthrough: &[Statement<'a>],
+    identities: &SemanticIdentities,
 ) -> (Expression<'a>, Vec<(String, Span)>) {
     let builder = AstBuilder::new(allocator);
     let selector = allocator.alloc_str(&rewrite.target);
@@ -262,19 +279,26 @@ fn statement_dispatcher_expression<'a>(
     statements.push(Statement::new_if_statement(
         statement.span,
         Expression::new_identifier(statement.span, selector, &builder),
-        statement.consequent.clone_in(allocator),
-        statement.alternate.clone_in(allocator),
+        statement.consequent.clone_in_with_semantic_ids(allocator),
+        statement.alternate.clone_in_with_semantic_ids(allocator),
         &builder,
     ));
     statements.extend(
         fallthrough
             .iter()
-            .map(|statement| statement.clone_in(allocator)),
+            .map(|statement| statement.clone_in_with_semantic_ids(allocator)),
     );
-    let mut hoister = DispatcherVarHoister::new(allocator);
-    for statement in &mut statements {
-        hoister.visit_statement(statement);
-    }
+    let mut hoister = DispatcherVarHoister::new(
+        allocator,
+        identities,
+        Span::new(
+            statement.span().start,
+            fallthrough
+                .last()
+                .map_or(statement.span().end, |last| last.span().end),
+        ),
+    );
+    hoister.rewrite(&mut statements);
     let pattern = BindingPattern::new_binding_identifier(statement.span, selector, &builder);
     let parameter = FormalParameter::new(
         statement.span,
@@ -316,18 +340,37 @@ fn statement_dispatcher_expression<'a>(
     )
 }
 
-struct DispatcherVarHoister<'a> {
+struct DispatcherVarHoister<'a, 's> {
+    identities: &'s SemanticIdentities,
+    range: Span,
     allocator: &'a Allocator,
     bindings: Vec<(String, Span)>,
+    local_bindings: Vec<(String, Span)>,
     seen: BTreeSet<String>,
 }
 
-impl<'a> DispatcherVarHoister<'a> {
-    fn new(allocator: &'a Allocator) -> Self {
+impl<'a, 's> DispatcherVarHoister<'a, 's> {
+    fn new(allocator: &'a Allocator, identities: &'s SemanticIdentities, range: Span) -> Self {
         Self {
             allocator,
+            identities,
+            range,
             bindings: Vec::new(),
+            local_bindings: Vec::new(),
             seen: BTreeSet::new(),
+        }
+    }
+
+    fn rewrite(&mut self, statements: &mut ArenaVec<'a, Statement<'a>>) {
+        for statement in statements.iter_mut() {
+            self.visit_statement(statement);
+        }
+        if let Some(locals) = hoisted_var_statement(
+            self.allocator,
+            std::mem::take(&mut self.local_bindings),
+            self.range,
+        ) {
+            statements.insert(0, locals);
         }
     }
 
@@ -335,7 +378,16 @@ impl<'a> DispatcherVarHoister<'a> {
         for identifier in pattern.get_binding_identifiers() {
             let name = identifier.name.to_string();
             if self.seen.insert(name.clone()) {
-                self.bindings.push((name, identifier.span));
+                let confined = identifier
+                    .symbol_id
+                    .get()
+                    .and_then(|symbol| self.identities.var_ranges.get(&symbol))
+                    .is_some_and(|range| self.range.contains_inclusive(*range));
+                if confined {
+                    self.local_bindings.push((name, identifier.span));
+                } else {
+                    self.bindings.push((name, identifier.span));
+                }
             }
         }
     }
@@ -389,7 +441,7 @@ impl<'a> DispatcherVarHoister<'a> {
     }
 }
 
-impl<'a> VisitMut<'a> for DispatcherVarHoister<'a> {
+impl<'a> VisitMut<'a> for DispatcherVarHoister<'a, '_> {
     fn visit_statement(&mut self, statement: &mut Statement<'a>) {
         if let Statement::VariableDeclaration(declaration) = statement
             && declaration.kind == VariableDeclarationKind::Var

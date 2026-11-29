@@ -4,6 +4,7 @@ use super::{
 use crate::frontend::symbol_is_runtime;
 use fict_diagnostics::{Diagnostic, GuaranteeClass, SourceSpan};
 use fict_hir::BindingId;
+use oxc::semantic::Scoping;
 use oxc::{
     allocator::{Allocator, CloneIn, Vec as ArenaVec},
     ast::{
@@ -26,13 +27,12 @@ pub(super) struct SemanticIdentities {
     symbols: BTreeMap<SymbolId, BindingId>,
     references: BTreeMap<ReferenceId, BindingId>,
     writes: BTreeSet<ReferenceId>,
+    pub(super) var_ranges: BTreeMap<SymbolId, Span>,
     reserved_names: BTreeSet<String>,
 }
 
 impl SemanticIdentities {
     pub(super) fn build(program: &Program<'_>) -> Result<Self, Vec<Diagnostic>> {
-        let mut reserved_names = ReservedNameCollector::default();
-        reserved_names.visit_program(program);
         let built = SemanticBuilder::new()
             .with_check_syntax_error(true)
             .with_enum_eval(true)
@@ -44,7 +44,14 @@ impl SemanticIdentities {
             ));
         }
         let scoping = built.semantic.scoping();
+        let mut reserved_names = ReservedNameCollector {
+            scoping,
+            names: BTreeSet::new(),
+            var_ranges: BTreeMap::new(),
+        };
+        reserved_names.visit_program(program);
         let mut identities = Self {
+            var_ranges: reserved_names.var_ranges,
             reserved_names: reserved_names.names,
             ..Self::default()
         };
@@ -208,17 +215,40 @@ impl SemanticIdentities {
     }
 }
 
-#[derive(Default)]
-struct ReservedNameCollector {
+struct ReservedNameCollector<'s> {
+    scoping: &'s Scoping,
     names: BTreeSet<String>,
+    var_ranges: BTreeMap<SymbolId, Span>,
 }
-
-impl<'a> Visit<'a> for ReservedNameCollector {
+impl ReservedNameCollector<'_> {
+    fn record(&mut self, symbol: Option<SymbolId>, span: Span) {
+        if let Some(symbol) = symbol
+            && self
+                .scoping
+                .symbol_flags(symbol)
+                .contains(oxc::syntax::symbol::SymbolFlags::FunctionScopedVariable)
+        {
+            self.var_ranges
+                .entry(symbol)
+                .and_modify(|range| *range = range.merge(span))
+                .or_insert(span);
+        }
+    }
+}
+impl<'a> Visit<'a> for ReservedNameCollector<'_> {
     fn visit_binding_identifier(&mut self, identifier: &BindingIdentifier<'a>) {
+        self.record(identifier.symbol_id.get(), identifier.span);
         self.names.insert(identifier.name.to_string());
     }
 
     fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
+        self.record(
+            identifier
+                .reference_id
+                .get()
+                .and_then(|id| self.scoping.get_reference(id).symbol_id()),
+            identifier.span,
+        );
         self.names.insert(identifier.name.to_string());
     }
 }

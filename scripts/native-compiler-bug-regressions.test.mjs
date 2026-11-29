@@ -3658,3 +3658,20 @@ test('hook control-flow outputs retain composite declaration and initializer ord
     ],
   )
 })
+
+test('reactive return dispatchers allocate branch-local var per invocation', async () => {
+  await checkDomUpdates(
+    `import {$state} from 'fict';function App(){let v=$state(1);if(v===1){var x='one';return <button onClick={()=>v=2}>{x}</button>}return <span>{String(x)}</span>}`,
+    'host.textContent',
+    ['button'],
+    ['one', 'undefined'],
+  )
+  const result = native.transformSync({
+    filename: 'switch.tsx',
+    code: `import {$state} from 'fict';export function App(){let v=$state(1);let tag='';switch(v){case 1:tag+='a';case 2:tag+='b';return <i>{tag}</i>;default:return <b/>}}`,
+  })
+  assert.ok(
+    result.diagnostics.some(d => d.code === 'FICT-R006' && d.severity === 'error'),
+    JSON.stringify(result.diagnostics),
+  )
+})

@@ -67,6 +67,42 @@ pub(crate) fn lower_conditional_returns(
         let Some(hint) = &block.source_hint else {
             continue;
         };
+        // Replaying writes to setup locals would carry the previous branch into the next run.
+        if hint.origin.primary_span.is_some_and(|span| {
+            construct.blocks.iter().any(|block| {
+                function.blocks[block.as_usize()]
+                    .instructions
+                    .iter()
+                    .any(|instruction| {
+                        let place = match &instruction.kind {
+                            HirInstructionKind::ReadWrite { place, .. }
+                            | HirInstructionKind::Write { place, .. }
+                                if instruction.result.is_some() =>
+                            {
+                                place
+                            }
+                            _ => return false,
+                        };
+                        let local = match place.base {
+                            PlaceBase::Local(id) => id,
+                            PlaceBase::Ssa(name) => name.local,
+                            _ => return false,
+                        };
+                        let local = &function.locals[local.as_usize()];
+                        place.projections.is_empty()
+                            && matches!(
+                                local.declaration_kind,
+                                fict_hir::DeclarationKind::Let | fict_hir::DeclarationKind::Var
+                            )
+                            && local
+                                .origin
+                                .primary_span
+                                .is_some_and(|decl| decl.start() < span.start())
+                    })
+            })
+        }) {
+            continue;
+        }
         // A loop with a returning body can have the CFG shape of an if, but its
         // source cannot be lowered by the conditional-return emitter.
         if !matches!(

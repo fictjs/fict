@@ -1437,7 +1437,7 @@ test('reactive conditional returns preserve branch statements and local scope', 
           ':' +
           total +
           ':' +
-          details.extra,
+          details?.extra,
       )
       return <p data-id="conditional-return">{label}</p>
     }
@@ -1473,7 +1473,7 @@ test('reactive conditional returns preserve branch statements and local scope', 
   assert.deepEqual(compiled.events, [
     'before:BEFORE',
     'on:LOCAL:1:1:3:REST',
-    'off:string:LOCAL:1:1:3:REST',
+    'off:string:LOCAL:undefined:undefined:undefined:undefined',
   ])
 
   compiled.update()
@@ -1485,7 +1485,7 @@ test('reactive conditional returns preserve branch statements and local scope', 
   assert.deepEqual(compiled.events, [
     'before:BEFORE',
     'on:LOCAL:1:1:3:REST',
-    'off:string:LOCAL:1:1:3:REST',
+    'off:string:LOCAL:undefined:undefined:undefined:undefined',
     'on:LOCAL:1:1:3:REST',
   ])
 

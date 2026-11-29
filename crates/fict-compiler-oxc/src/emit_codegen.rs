@@ -4200,7 +4200,7 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
                 &mut body.statements,
                 self.conditional_returns,
                 &mut self.matched_conditional_returns,
-                function.r#async,
+                self.semantic_identities,
             );
         }
     }
@@ -4268,7 +4268,7 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
             &mut function.body.statements,
             self.conditional_returns,
             &mut self.matched_conditional_returns,
-            function.r#async,
+            self.semantic_identities,
         );
     }
     fn visit_return_statement(&mut self, statement: &mut ReturnStatement<'a>) {
