@@ -146,6 +146,11 @@ pub fn analyze_reactive_scopes(
         .iter()
         .map(|edge| (edge.alias, edge.source))
         .collect();
+    let request_objects: BTreeSet<_> = file
+        .resource_input_snapshots
+        .values()
+        .filter_map(|plan| plan.initializer)
+        .collect();
     let mut kinds = BTreeMap::new();
     for definition in &ssa.definitions {
         let Some(shape) = shape_by_name.get(&definition.name) else {
@@ -217,6 +222,16 @@ pub fn analyze_reactive_scopes(
                     }) =>
             {
                 Some(ReactiveBindingKind::Alias)
+            }
+            // A named resource input can read a store supplied by the hook caller.
+            // Its field plan establishes a live initializer even without a local state seed.
+            ShapeSource::ObjectLiteral(value)
+                if function.values[value.as_usize()]
+                    .origin
+                    .primary_span
+                    .is_some_and(|span| request_objects.contains(&span)) =>
+            {
+                Some(ReactiveBindingKind::Derived)
             }
             ShapeSource::Entry
             | ShapeSource::Parameter
