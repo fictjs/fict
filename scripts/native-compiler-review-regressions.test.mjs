@@ -793,3 +793,22 @@ test('unproven store fields and memo results dispatch to the receiver map', asyn
     }
   }
 })
+
+test('SVG title and style serialize live children as DOM nodes on the server', () => {
+  const dependencies = {
+    'fict/internal': require('../packages/runtime/dist/internal.cjs'),
+    '@fictjs/ssr': require('../packages/ssr/dist/index.node.cjs'),
+  }
+  for (const fineGrainedDom of [true, false]) {
+    const result = transform(
+      `import {$state} from 'fict';import {renderToString} from '@fictjs/ssr';
+      function App(){let n=$state(2);return <svg><title>{n}</title><style>{n}</style></svg>}
+      export const html=()=>renderToString(()=> <App/>)`,
+      { fineGrainedDom },
+    )
+    const html = loadCommonJs(result, dependencies).html()
+    assert.doesNotMatch(html, /&lt;!----&gt;/)
+    for (const tag of ['title', 'style'])
+      assert.match(html.replace(/<!--[\s\S]*?-->/g, ''), new RegExp('<' + tag + '>2</' + tag + '>'))
+  }
+})

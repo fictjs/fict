@@ -3709,7 +3709,13 @@ fn serialize_children(
             JsxChild::Node(node) => {
                 previous_static_text = false;
                 let component = matches!(node.as_ref(), JsxNode::Element(element) if !matches!(element.name, JsxElementName::Intrinsic(_)));
-                let runtime_node = child_namespace == DomNamespace::Parent || component;
+                // Some server HTML parsers tokenize SVG title/style contents as HTML
+                // raw text. Build these nodes through the namespace-aware DOM path
+                // so their text, child elements, and range markers survive parsing.
+                let svg_text_host = child_namespace == DomNamespace::Svg
+                    && matches!(node.as_ref(), JsxNode::Element(element) if matches!(&element.name, JsxElementName::Intrinsic(tag) if matches!(tag.as_str(), "title" | "style")));
+                let runtime_node =
+                    child_namespace == DomNamespace::Parent || component || svg_text_host;
                 if runtime_node {
                     html.push_str("<!---->");
                     let mut marker_path = parent_path.clone();
