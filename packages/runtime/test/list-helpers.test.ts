@@ -411,8 +411,11 @@ describe('List Helpers', () => {
 
     it('dispatches to a receiver’s own map unless it is a plain Array', async () => {
       class Doubling extends Array<number> {
-        override map<U>(fn: (value: number) => U): U[] {
-          return Array.from(this, value => fn(value * 2))
+        override map<U>(
+          fn: (value: number, index: number, array: number[]) => U,
+          thisArg?: unknown,
+        ): U[] {
+          return Array.from(this, (value, index) => fn.call(thisArg, value * 2, index, this))
         }
       }
       // A store-style proxy binds inherited methods without changing the receiver family.
@@ -434,7 +437,9 @@ describe('List Helpers', () => {
         itemSig => {
           const span = document.createElement('span')
           span.textContent = String(itemSig())
-          onDestroy(() => destroyed.push(span.textContent!))
+          onDestroy(() => {
+            destroyed.push(span.textContent!)
+          })
           return [span]
         },
         false,
@@ -468,8 +473,8 @@ describe('List Helpers', () => {
       await tick()
       expect(container.textContent).toBe('34')
       expect(take()).toEqual(['2', '4'])
-      expect(Array.from(container.childNodes).at(0)).toBe(start)
-      expect(Array.from(container.childNodes).at(-1)).toBe(end)
+      expect(container.firstChild).toBe(start)
+      expect(container.lastChild).toBe(end)
 
       listBinding.dispose()
       expect(container.textContent).toBe('')
