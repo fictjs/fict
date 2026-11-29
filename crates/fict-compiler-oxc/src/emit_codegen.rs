@@ -7546,7 +7546,7 @@ fn control_flow_output_expression<'a>(
     )
 }
 
-fn const_statement<'a>(
+pub(super) fn const_statement<'a>(
     allocator: &'a Allocator,
     name: &str,
     initializer: Expression<'a>,
@@ -7630,7 +7630,7 @@ fn push_oxc_utf16_marker(output: &mut String, code_unit: u16) {
         output.push(char::from(HEX[usize::from((code_unit >> shift) & 0x0f)]));
     }
 }
-fn zero_parameter_expression_arrow<'a>(
+pub(super) fn zero_parameter_expression_arrow<'a>(
     allocator: &'a Allocator,
     expression: Expression<'a>,
     span: Span,

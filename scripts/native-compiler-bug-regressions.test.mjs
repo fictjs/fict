@@ -3555,3 +3555,22 @@ test('calls invoke stored and derived functions without treating arguments as si
     ['', '3,4,5'],
   )
 })
+
+test('TypeScript namespace member accesses retain their owner under lexical shadowing', () => {
+  const code =
+    compile(`export namespace N { export let x=1; export function inc(){const N={x:999};x++;return [x,N.x]}}
+    export namespace N { export function read(N){return [x,N.x]} }`)
+  const output = {}
+  new Function('exports', code)(output)
+  assert.deepEqual(output.N.inc(), [2, 999])
+  assert.deepEqual(output.N.read({ x: 4 }), [2, 4])
+  assert.equal(output.N.x, 2)
+  const shadow = {}
+  new Function(
+    'exports',
+    compile(
+      `export namespace N { const N={x:99};export let x=1;export function read(){x++;return [x,N.x]} }`,
+    ),
+  )(shadow)
+  assert.deepEqual(shadow.N.read(), [2, 99])
+})

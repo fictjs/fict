@@ -4,9 +4,9 @@ use fict_diagnostics::{
     Diagnostic, DiagnosticCode, DiagnosticSeverity, GuaranteeClass, SourceSpan,
 };
 use oxc::{
-    allocator::{Allocator, TakeIn},
+    allocator::{Allocator, TakeIn, Vec as ArenaVec},
     ast::{
-        AstBuilder,
+        AstBuilder, NONE,
         ast::{
             AssignmentTarget, AssignmentTargetMaybeDefault, AssignmentTargetProperty,
             BindingIdentifier, BindingPattern, Declaration, Expression, IdentifierName,
@@ -17,7 +17,7 @@ use oxc::{
     },
     ast_visit::{Visit, VisitMut, walk, walk_mut},
     semantic::Scoping,
-    span::Span,
+    span::{GetSpan, Span},
     syntax::{identifier::is_identifier_name, symbol::SymbolId},
 };
 
@@ -397,6 +397,9 @@ struct NamespaceRewriter<'a, 'facts> {
     scoping: &'facts Scoping,
     facts: &'facts NamespaceFacts,
     stack: Vec<usize>,
+    aliases: BTreeMap<usize, String>,
+    outside_getters: Vec<(usize, String)>,
+    reserved: BTreeSet<String>,
     diagnostics: Vec<Diagnostic>,
     changed: bool,
 }
@@ -411,7 +414,34 @@ impl<'a> NamespaceRewriter<'a, '_> {
             .visible_member(&self.stack, identifier, self.scoping)
         {
             NamespaceMemberVisibility::Rewrite(segment, member) => {
-                Some((segment.name.clone(), member.name.clone(), member.span))
+                let scope = self
+                    .scoping
+                    .get_reference(identifier.reference_id.get()?)
+                    .scope_id();
+                let name = if self
+                    .scoping
+                    .find_binding(scope, segment.name.as_str().into())
+                    == Some(segment.group)
+                {
+                    segment.name.clone()
+                } else {
+                    let owner = *self
+                        .stack
+                        .iter()
+                        .rev()
+                        .find(|index| self.facts.segments[**index].group == segment.group)?;
+                    self.aliases
+                        .entry(owner)
+                        .or_insert_with(|| {
+                            let mut name = format!("__fictNamespace{owner}");
+                            while !self.reserved.insert(name.clone()) {
+                                name.push('_');
+                            }
+                            name
+                        })
+                        .clone()
+                };
+                Some((name, member.name.clone(), member.span))
             }
             NamespaceMemberVisibility::None => None,
             NamespaceMemberVisibility::InternalCrossSegment(member) => {
@@ -478,6 +508,43 @@ impl<'a> NamespaceRewriter<'a, '_> {
 }
 
 impl<'a> VisitMut<'a> for NamespaceRewriter<'a, '_> {
+    fn visit_statements(&mut self, statements: &mut ArenaVec<'a, Statement<'a>>) {
+        let mut rewritten = ArenaVec::new_in(&self.allocator);
+        for mut statement in statements.take_in(&self.allocator) {
+            let depth = self.stack.len();
+            self.visit_statement(&mut statement);
+            for (owner, getter) in std::mem::take(&mut self.outside_getters) {
+                let span = statement.span();
+                let path = &self.facts.segments[owner].path[depth..];
+                let builder = AstBuilder::new(self.allocator);
+                let mut value =
+                    Expression::new_identifier(span, self.allocator.alloc_str(&path[0]), &builder);
+                for name in &path[1..] {
+                    value = Expression::new_static_member_expression(
+                        span,
+                        value,
+                        IdentifierName::new(span, self.allocator.alloc_str(name), &builder),
+                        false,
+                        &builder,
+                    );
+                }
+                let read = crate::emit_codegen::zero_parameter_expression_arrow(
+                    self.allocator,
+                    value,
+                    span,
+                );
+                rewritten.push(crate::emit_codegen::const_statement(
+                    self.allocator,
+                    &getter,
+                    read,
+                    span,
+                ));
+            }
+            rewritten.push(statement);
+        }
+        *statements = rewritten;
+    }
+
     fn visit_ts_type(&mut self, _type: &mut TSType<'a>) {
         // Type positions are erased by the downstream TypeScript transform and
         // must not be mistaken for runtime namespace reads.
@@ -493,6 +560,45 @@ impl<'a> VisitMut<'a> for NamespaceRewriter<'a, '_> {
         if let Some(segment) = self.facts.segment_by_span.get(&key).copied() {
             self.stack.push(segment);
             walk_mut::walk_ts_module_declaration(self, namespace);
+            if let Some(alias) = self.aliases.remove(&segment)
+                && let Some(TSModuleDeclarationBody::TSModuleBlock(block)) = &mut namespace.body
+            {
+                let span = namespace.span;
+                let name = &self.facts.segments[segment].name;
+                let builder = AstBuilder::new(self.allocator);
+                let value = if self
+                    .facts
+                    .members
+                    .iter()
+                    .any(|member| member.segment == segment && member.name == *name)
+                {
+                    // Capturing the owner inside a same-named lexical declaration would hit its TDZ.
+                    let mut getter = format!("{alias}Owner");
+                    while !self.reserved.insert(getter.clone()) {
+                        getter.push('_');
+                    }
+                    let read = Expression::new_identifier(
+                        span,
+                        self.allocator.alloc_str(&getter),
+                        &builder,
+                    );
+                    self.outside_getters.push((segment, getter));
+                    Expression::new_call_expression(
+                        span,
+                        read,
+                        NONE,
+                        ArenaVec::new_in(&self.allocator),
+                        false,
+                        &builder,
+                    )
+                } else {
+                    Expression::new_identifier(span, self.allocator.alloc_str(name), &builder)
+                };
+                block.body.insert(
+                    0,
+                    crate::emit_codegen::const_statement(self.allocator, &alias, value, span),
+                );
+            }
             self.stack.pop();
         } else {
             walk_mut::walk_ts_module_declaration(self, namespace);
@@ -638,6 +744,18 @@ pub(crate) fn lower_namespace_compatibility<'a>(
         scoping,
         facts: &collector.facts,
         stack: Vec::new(),
+        aliases: BTreeMap::new(),
+        outside_getters: Vec::new(),
+        reserved: scoping
+            .symbol_names()
+            .map(str::to_owned)
+            .chain(
+                scoping
+                    .root_unresolved_references()
+                    .keys()
+                    .map(|name| name.to_string()),
+            )
+            .collect(),
         diagnostics: Vec::new(),
         changed: false,
     };
