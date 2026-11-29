@@ -2613,6 +2613,57 @@ fn permits_structural_mutation_of_fresh_state_derived_containers() {
 }
 
 #[test]
+fn local_getters_preserve_captured_state_identity_and_fresh_container_boundaries() {
+    for operation in [
+        "const get = () => state.inner; get().n = 2",
+        "function get() { return state.inner }; get().n++",
+        "const get = () => state.inner; const wrap = () => get(); wrap().n++",
+        "const inner = state.inner; const get = () => inner; get().n++",
+        "const get = () => { const inner = state.inner; return inner }; get().n++",
+        "const get = () => state.inner; const read = get; read().n++",
+        "const get = () => state.inner; const inner = get(); inner.n = 2",
+        "const box = () => ({child: state.inner}); box().child.n++",
+    ] {
+        let source = format!(
+            "import {{ $state }} from 'fict'; function App() {{ const state = $state({{inner: {{n: 1}}}}); return <button onClick={{() => {{ {operation} }} }}>{{state.inner.n}}</button> }}"
+        );
+        for strict in [false, true] {
+            let result = compile_source_with_strict(&source, CompilerOptions::default(), strict);
+            let diagnostic = result
+                .diagnostics
+                .iter()
+                .find(|d| d.code.as_str() == "FICT-M")
+                .unwrap_or_else(|| panic!("{operation}: {:?}", result.diagnostics));
+            assert_eq!(
+                diagnostic.severity,
+                if strict {
+                    DiagnosticSeverity::Error
+                } else {
+                    DiagnosticSeverity::Warning
+                }
+            );
+            assert_eq!(result.has_errors(), strict);
+        }
+    }
+    for operation in [
+        "const get = () => ({n: state.inner.n}); get().n = 2",
+        "const box = () => ({child: state.inner}); box().child = {n: 2}",
+        "const get = () => state.inner; const n = get().n",
+        "const get = () => ({n: 1}); get().n++",
+    ] {
+        let source = format!(
+            "import {{ $state }} from 'fict'; function App() {{ const state = $state({{inner: {{n: 1}}}}); return <button onClick={{() => {{ {operation} }} }}>{{state.inner.n}}</button> }}"
+        );
+        let result = compile_source_with_strict(&source, CompilerOptions::default(), true);
+        assert!(
+            !result.has_errors(),
+            "{operation}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
 fn distinguishes_non_retaining_local_reads_from_returned_state_identity() {
     let safe = compile_source_with_strict(
         r#"

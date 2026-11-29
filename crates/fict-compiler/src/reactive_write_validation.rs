@@ -62,6 +62,8 @@ struct StateIdentityAnalysis<'a> {
     capture_write_bindings: BTreeSet<BindingId>,
     reassigned_bindings: BTreeSet<BindingId>,
     state_receiver_bindings: BTreeMap<BindingId, StateReceiverKind>,
+    state_alias_bindings: BTreeMap<BindingId, ()>,
+    local_functions: BTreeMap<BindingId, FunctionId>,
     written_globals: BTreeSet<String>,
     value_visits: Cell<usize>,
 }
@@ -314,6 +316,7 @@ impl<'a> StateIdentityAnalysis<'a> {
                     .or_insert(receiver);
             }
         }
+        let mut projected_aliases = BTreeMap::<_, Vec<_>>::new();
         let mut alias_sources = BTreeMap::<BindingId, Option<BindingId>>::new();
         for (function_index, analysis) in analyses.iter().enumerate() {
             let function = &hir.functions[function_index];
@@ -337,15 +340,16 @@ impl<'a> StateIdentityAnalysis<'a> {
                 else {
                     continue;
                 };
-                if !place.projections.is_empty() {
-                    continue;
-                }
                 let Some(source) = place_root_local(place)
                     .and_then(|local| function.locals.get(local.as_usize()))
                     .and_then(|local| local.binding)
                 else {
                     continue;
                 };
+                projected_aliases.entry(source).or_default().push(target);
+                if !place.projections.is_empty() {
+                    continue;
+                }
                 alias_sources
                     .entry(target)
                     .and_modify(|current| {
@@ -362,21 +366,16 @@ impl<'a> StateIdentityAnalysis<'a> {
                 receiver_dependents.entry(source).or_default().push(target);
             }
         }
-        let mut pending = state_receiver_bindings
-            .iter()
-            .filter_map(|(binding, receiver)| {
-                (*receiver != StateReceiverKind::Unknown).then_some((*binding, *receiver))
-            })
-            .collect::<VecDeque<_>>();
-        while let Some((source, receiver)) = pending.pop_front() {
-            for target in receiver_dependents.get(&source).into_iter().flatten() {
-                if state_receiver_bindings.contains_key(target) {
-                    continue;
-                }
-                state_receiver_bindings.insert(*target, receiver);
-                pending.push_back((*target, receiver));
-            }
-        }
+        let mut state_alias_bindings = state_receiver_bindings
+            .keys()
+            .map(|&binding| (binding, ()))
+            .collect();
+        fict_reactivity::propagate_binding_aliases(&projected_aliases, &mut state_alias_bindings);
+        fict_reactivity::propagate_binding_aliases(
+            &receiver_dependents,
+            &mut state_receiver_bindings,
+        );
+        let local_functions = fict_reactivity::immutable_local_functions(hir, &reassigned_bindings);
         Self {
             hir,
             analyses,
@@ -386,6 +385,8 @@ impl<'a> StateIdentityAnalysis<'a> {
             capture_write_bindings,
             reassigned_bindings,
             state_receiver_bindings,
+            state_alias_bindings,
+            local_functions,
             written_globals,
             value_visits: Cell::new(0),
         }
@@ -3973,12 +3974,37 @@ fn local_call_returns_state_identity(
     let Some(callee_analysis) = identity.analyses.get(callee.id.as_usize()) else {
         return false;
     };
-    if call.arguments.iter().any(|argument| argument.spread) {
+    if callee.flags.is_async || callee.flags.is_generator {
         return false;
     }
 
-    let mut callee_state_names = BTreeSet::new();
-    for (parameter, argument) in callee.parameters.iter().zip(&call.arguments) {
+    // Captures keep their lexical binding identity even when the caller only captures the getter.
+    let mut callee_state_names: BTreeSet<_> = callee_analysis
+        .ssa
+        .definitions
+        .iter()
+        .filter_map(|definition| {
+            if !matches!(
+                definition.kind,
+                SsaDefinitionKind::Entry | SsaDefinitionKind::Declare
+            ) {
+                return None;
+            }
+            let local = &callee.locals[definition.name.local.as_usize()];
+            let binding = local.binding?;
+            (identity.state_alias_bindings.contains_key(&binding)
+                || (local.kind == LocalKind::Capture
+                    && caller_state_names
+                        .iter()
+                        .any(|name| caller.locals[name.local.as_usize()].binding == Some(binding))))
+            .then_some(definition.name)
+        })
+        .collect();
+    for (parameter, argument) in callee
+        .parameters
+        .iter()
+        .zip(call.arguments.iter().take_while(|arg| !arg.spread))
+    {
         if !value_preserves_state_identity_in(
             identity,
             caller,
@@ -3994,10 +4020,9 @@ fn local_call_returns_state_identity(
             callee_state_names.insert(*entry);
         }
     }
-    if callee_state_names.is_empty() {
+    if callee_state_names.is_empty() && !callee.parameters.is_empty() {
         return false;
     }
-
     callee.blocks.iter().any(|block| {
         let TerminatorKind::Return { value: Some(value) } = block.terminator.kind else {
             return false;
@@ -4021,6 +4046,12 @@ fn resolved_local_callee<'a>(
     call: &fict_hir::CallInstruction,
     use_location: InstructionLocation,
 ) -> Option<&'a HirFunction> {
+    if call.callee_reference.is_none()
+        && let fict_hir::CallHost::Binding(binding) = call.host
+        && let Some(id) = identity.local_functions.get(&binding)
+    {
+        return identity.hir.functions.get(id.as_usize());
+    }
     let resolution = resolve_callback_value(
         identity.hir,
         caller_analysis,
@@ -4329,15 +4360,16 @@ fn value_is_fresh_state_container(
     identity: &StateIdentityAnalysis<'_>,
     function_index: usize,
     value: ValueId,
-    value_memo: &mut BTreeMap<ValueId, bool>,
-    name_memo: &mut BTreeMap<SsaName, bool>,
-    visiting_values: &mut BTreeSet<ValueId>,
-    visiting_names: &mut BTreeSet<SsaName>,
+    value_memo: &mut BTreeMap<(usize, ValueId), bool>,
+    name_memo: &mut BTreeMap<(usize, SsaName), bool>,
+    visiting_values: &mut BTreeSet<(usize, ValueId)>,
+    visiting_names: &mut BTreeSet<(usize, SsaName)>,
 ) -> bool {
-    if let Some(result) = value_memo.get(&value) {
+    let key = (function_index, value);
+    if let Some(result) = value_memo.get(&key) {
         return *result;
     }
-    if !visiting_values.insert(value) {
+    if !visiting_values.insert(key) {
         return false;
     }
     let function = &identity.hir.functions[function_index];
@@ -4427,6 +4459,45 @@ fn value_is_fresh_state_container(
                     visiting_values,
                     visiting_names,
                 ),
+                HirInstructionKind::Call(call) if call.callee_reference.is_none() => {
+                    let Some(callee) =
+                        identity
+                            .instruction_location(function.id, value)
+                            .and_then(|location| {
+                                resolved_local_callee(
+                                    identity,
+                                    function,
+                                    &identity.analyses[function_index],
+                                    call,
+                                    location,
+                                )
+                            })
+                    else {
+                        return false;
+                    };
+                    let mut returns = callee
+                        .blocks
+                        .iter()
+                        .filter_map(|block| match block.terminator.kind {
+                            TerminatorKind::Return { value: Some(value) } => Some(value),
+                            _ => None,
+                        })
+                        .peekable();
+                    !callee.flags.is_async
+                        && !callee.flags.is_generator
+                        && returns.peek().is_some()
+                        && returns.all(|value| {
+                            value_is_fresh_state_container(
+                                identity,
+                                callee.id.as_usize(),
+                                value,
+                                value_memo,
+                                name_memo,
+                                visiting_values,
+                                visiting_names,
+                            )
+                        })
+                }
                 HirInstructionKind::Call(call) => {
                     call.callee_reference.as_ref().is_some_and(|place| {
                         let Some(method) = state_method_name(function, place) else {
@@ -4447,8 +4518,8 @@ fn value_is_fresh_state_container(
             }),
         _ => false,
     };
-    visiting_values.remove(&value);
-    value_memo.insert(value, result);
+    visiting_values.remove(&key);
+    value_memo.insert(key, result);
     result
 }
 
@@ -4457,15 +4528,16 @@ fn name_is_fresh_state_container(
     identity: &StateIdentityAnalysis<'_>,
     function_index: usize,
     name: SsaName,
-    value_memo: &mut BTreeMap<ValueId, bool>,
-    name_memo: &mut BTreeMap<SsaName, bool>,
-    visiting_values: &mut BTreeSet<ValueId>,
-    visiting_names: &mut BTreeSet<SsaName>,
+    value_memo: &mut BTreeMap<(usize, ValueId), bool>,
+    name_memo: &mut BTreeMap<(usize, SsaName), bool>,
+    visiting_values: &mut BTreeSet<(usize, ValueId)>,
+    visiting_names: &mut BTreeSet<(usize, SsaName)>,
 ) -> bool {
-    if let Some(result) = name_memo.get(&name) {
+    let key = (function_index, name);
+    if let Some(result) = name_memo.get(&key) {
         return *result;
     }
-    if !visiting_names.insert(name) {
+    if !visiting_names.insert(key) {
         return false;
     }
     let function = &identity.hir.functions[function_index];
@@ -4483,8 +4555,8 @@ fn name_is_fresh_state_container(
                 visiting_names,
             )
         });
-    visiting_names.remove(&name);
-    name_memo.insert(name, result);
+    visiting_names.remove(&key);
+    name_memo.insert(key, result);
     result
 }
 
