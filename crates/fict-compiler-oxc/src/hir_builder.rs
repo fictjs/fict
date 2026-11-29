@@ -9023,7 +9023,6 @@ struct PlacementContext {
     variables: Vec<VariableContext>,
     expression_statements: Vec<SourceSpan>,
     default_exports: Vec<SourceSpan>,
-    static_block_depth: u32,
 }
 
 impl PlacementContext {
@@ -9067,9 +9066,6 @@ impl PlacementContext {
             AstKind::ExpressionStatement(statement) => self.expression_statements.push(
                 source_span(statement.expression.get_inner_expression().span()),
             ),
-            AstKind::StaticBlock(_) => {
-                self.static_block_depth = self.static_block_depth.saturating_add(1);
-            }
             AstKind::ExportDefaultDeclaration(declaration) => {
                 self.default_exports
                     .push(declaration.declaration.as_expression().map_or_else(
@@ -9104,9 +9100,6 @@ impl PlacementContext {
             }
             AstKind::ExpressionStatement(_) => {
                 self.expression_statements.pop();
-            }
-            AstKind::StaticBlock(_) => {
-                self.static_block_depth = self.static_block_depth.saturating_sub(1);
             }
             AstKind::ExportDefaultDeclaration(_) => {
                 self.default_exports.pop();
@@ -9161,7 +9154,8 @@ impl PlacementContext {
 fn is_control_context(kind: AstKind<'_>) -> bool {
     matches!(
         kind,
-        AstKind::IfStatement(_)
+        AstKind::StaticBlock(_)
+            | AstKind::IfStatement(_)
             | AstKind::DoWhileStatement(_)
             | AstKind::WhileStatement(_)
             | AstKind::ForStatement(_)
@@ -9261,7 +9255,6 @@ impl<'a> Visit<'a> for CallCollector<'_, '_> {
             .unwrap_or_default();
         let owner = *self.stack.last().expect("module expression owner");
         if self.context.control_depth == control_baseline
-            && self.context.static_block_depth == 0
             && !self.concise_arrow_functions.contains(&owner)
         {
             self.effect_statements

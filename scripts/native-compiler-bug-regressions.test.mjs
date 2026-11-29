@@ -3197,3 +3197,22 @@ for (const fineGrainedDom of [true, false]) {
     )
   })
 }
+
+test('class static initializers cannot allocate owner-scoped hooks', () => {
+  for (const [declaration, expected] of [
+    ['let x=$state(0)', 'FICT-PLACEMENT-STATE-CONTROL'],
+    ['$effect(()=>{})', 'FICT-PLACEMENT-EFFECT-CONTROL'],
+    ['const x=$memo(()=>1)', 'FICT-PLACEMENT-MEMO-CONTROL'],
+    ['const x=$async(()=>1)', 'FICT-PLACEMENT-ASYNC-CONTROL'],
+  ]) {
+    const result = native.transformSync({
+      filename: 'static-block.tsx',
+      code: `import {$state,$effect,$memo,$async} from 'fict'; export function App(){class C{static{${declaration}}}return <div/>}`,
+    })
+    assert.ok(!result.code)
+    assert.ok(
+      result.diagnostics.some(d => d.code === expected),
+      JSON.stringify(result.diagnostics),
+    )
+  }
+})
