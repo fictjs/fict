@@ -1419,6 +1419,7 @@ fn lower_function(
         &structured_hook_locals,
         structured_hook_roots,
     );
+    let mut iteration_receiver_targets = Vec::new();
     let mut operations: Vec<_> = sites[derived_start..]
         .iter()
         .map(|site| EmitOperation::CreateDerived {
@@ -1849,6 +1850,17 @@ fn lower_function(
                         origin: instruction.origin,
                     });
                 }
+                HirInstructionKind::Iteration { projected_writes, .. } => {
+                    for (place, origin) in projected_writes {
+                        if let Some(slot) = place_local(place.base).and_then(|local| slot_by_local.get(&local))
+                            && let Some(span) = origin.primary_span
+                        {
+                            ensure_writable_hook_return(&slots, *slot)?;
+                            iteration_receiver_targets.push(span);
+                        }
+                    }
+                    preserve(&mut operations, block.id, instruction_index, instruction);
+                }
                 HirInstructionKind::PatternAssignment {
                     value,
                     writes,
@@ -2012,6 +2024,7 @@ fn lower_function(
         context,
         props,
         slots,
+        iteration_receiver_targets,
         temporaries,
         regions: regions.top_level_regions.clone(),
         control_flow,

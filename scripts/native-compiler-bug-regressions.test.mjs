@@ -3575,6 +3575,37 @@ test('TypeScript namespace member accesses retain their owner under lexical shad
   assert.deepEqual(shadow.N.read(), [2, 99])
 })
 
+test('iteration writes through derived store receivers update the current object and DOM', async () => {
+  for (const [declaration, loop] of [
+    ['const inner = s.inner', 'for (inner.n of [2]) {}'],
+    ['const { inner } = s', 'for ([inner.n] of [[2]]) {}'],
+    ['const inner = s.inner', 'for (inner.n in {2: true}) {}'],
+    ['const { inner } = s', 'for ({value: inner.n} of [{value: 2}]) {}'],
+  ]) {
+    await checkDomUpdates(
+      `import { $store } from 'fict/plus'
+       let read
+       function App() {
+         const s = $store({inner: {n: 1}})
+         ${declaration}
+         read = () => Number(s.inner.n)
+         return <main><b>{s.inner.n}</b>
+           <button id="replace" onClick={() => { s.inner = {n: 3} }}/>
+           <button id="write" onClick={() => { ${loop} }}/>
+         </main>
+       }`,
+      "[host.querySelector('b').textContent, read()]",
+      ['#write', '#replace', '#write'],
+      [
+        ['1', 1],
+        ['2', 2],
+        ['3', 3],
+        ['2', 2],
+      ],
+    )
+  }
+})
+
 test('projected iteration writes produce the public state mutation diagnostic', () => {
   for (const body of [
     'for(s.a of [2]){}',

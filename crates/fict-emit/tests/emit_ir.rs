@@ -107,6 +107,7 @@ fn program() -> EmitProgram {
             origin: origin(),
             context: None,
             props: None,
+            iteration_receiver_targets: Vec::new(),
             slots: vec![ReactiveSlot {
                 id: EmitSlotId::new(0),
                 kind: ReactiveSlotKind::Signal,

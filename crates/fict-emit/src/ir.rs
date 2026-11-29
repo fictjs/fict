@@ -1109,6 +1109,8 @@ pub struct EmitFunction {
     pub context: Option<EmitContext>,
     pub props: Option<EmitPropsPlan>,
     pub slots: Vec<ReactiveSlot>,
+    /// Member targets in iteration patterns whose receiver is stored in an accessor.
+    pub iteration_receiver_targets: Vec<SourceSpan>,
     pub temporaries: Vec<EmitTemporary>,
     pub regions: Vec<RegionId>,
     pub control_flow: StructurizeAnalysis,

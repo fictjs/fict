@@ -162,7 +162,7 @@ impl SemanticIdentities {
     pub(super) fn iteration_writes(
         &self,
         program: &Program<'_>,
-        writable: &BTreeSet<BindingId>,
+        emit: &fict_emit::EmitProgram,
     ) -> BTreeSet<(u32, u32)> {
         struct Targets<'s> {
             identities: &'s SemanticIdentities,
@@ -181,10 +181,22 @@ impl SemanticIdentities {
                 }
             }
         }
+        let writable = emit
+            .functions
+            .iter()
+            .flat_map(|function| &function.slots)
+            .filter(|slot| slot.kind == fict_emit::ReactiveSlotKind::Signal)
+            .filter_map(|slot| slot.binding)
+            .collect();
         let mut targets = Targets {
             identities: self,
-            writable,
-            spans: BTreeSet::new(),
+            writable: &writable,
+            spans: emit
+                .functions
+                .iter()
+                .flat_map(|function| &function.iteration_receiver_targets)
+                .map(|span| (span.start(), span.end()))
+                .collect(),
         };
         targets.visit_program(program);
         targets.spans

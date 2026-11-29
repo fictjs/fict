@@ -240,16 +240,7 @@ pub fn emit_program_with_trace(
         creations: &creations.expressions,
         derived_creations: &creations.derived_bindings,
         semantic_identities: &identities,
-        iteration_writes: identities.iteration_writes(
-            &program,
-            &emit
-                .functions
-                .iter()
-                .flat_map(|f| &f.slots)
-                .filter(|s| s.kind == ReactiveSlotKind::Signal)
-                .filter_map(|s| s.binding)
-                .collect(),
-        ),
+        iteration_writes: identities.iteration_writes(&program, emit),
         jsx_getter_reads: &jsx_getter_reads,
         jsx_getter_calls: &emit.jsx_getter_calls,
         vnode_prop_helper: emit
