@@ -368,6 +368,8 @@ pub(super) fn data_input(value: &Expression<'_>) -> bool {
         Expression::Identifier(_) | Expression::StringLiteral(_) | Expression::NullLiteral(_)
         | Expression::BooleanLiteral(_) | Expression::NumericLiteral(_) | Expression::BigIntLiteral(_) => true,
         Expression::StaticMemberExpression(member) => data_input(&member.object),
+        Expression::BinaryExpression(binary) => !matches!(binary.operator, OxcBinaryOperator::In | OxcBinaryOperator::Instanceof)
+            && data_input(&binary.left) && data_input(&binary.right),
         Expression::ObjectExpression(object) => object.properties.iter().all(|entry| {
             matches!(entry, OxcObjectPropertyKind::ObjectProperty(property) if !property.computed
                 && !property.method && property.kind == PropertyKind::Init && data_input(&property.value))
@@ -565,24 +567,30 @@ fn resource_input_fields(
         }
         return tracked;
     }
+    if resource_field_is_live(scoping, value, live) {
+        return true;
+    }
+    if !value.is_literal() {
+        snapshots.push(path.clone());
+    }
+    false
+}
+
+fn resource_field_is_live(
+    scoping: &Scoping,
+    value: &Expression<'_>,
+    live: &impl Fn(SymbolId, Span) -> bool,
+) -> bool {
+    let value = value.get_inner_expression();
+    if let Expression::BinaryExpression(binary) = value {
+        return resource_field_is_live(scoping, &binary.left, live)
+            || resource_field_is_live(scoping, &binary.right, live);
+    }
     let mut root = value;
     while let Expression::StaticMemberExpression(member) = root {
         root = member.object.get_inner_expression();
     }
-    if let Expression::Identifier(id) = root
-        && let Some(symbol) = identifier_symbol(scoping, id)
-        && live(symbol, value.span())
-    {
-        return true;
-    }
-    // Only literals and plain data shapes passed the earlier syntax check.
-    if matches!(
-        value,
-        Expression::Identifier(_) | Expression::StaticMemberExpression(_)
-    ) {
-        snapshots.push(path.clone());
-    }
-    false
+    matches!(root, Expression::Identifier(id) if identifier_symbol(scoping, id).is_some_and(|symbol| live(symbol, value.span())))
 }
 
 impl ReactiveEscapeCollector<'_, '_, '_> {

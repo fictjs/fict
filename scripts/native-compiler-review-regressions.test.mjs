@@ -836,3 +836,23 @@ test('named and aliased resource arguments in hooks track store parameters', asy
     )
   }
 })
+
+test('computed resource keys retain adjacent ordinary field snapshots', async () => {
+  const declarations = `import {resource} from 'fict/plus';
+    let reads=0;const config={get token(){return ++reads}};
+    const api=resource({fetch:async(_,args)=>args.id+':'+args.token});`
+  for (const fine of [true, false]) {
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations,
+          body: `let id=$state('A');const args={id:id+'!',token:config.token};
+        const r=api.read(args);return <button onClick={()=>{id='B'}}>{r.data}</button>`,
+          steps: [record, click, record],
+        },
+        fine,
+      ),
+      ['A!:1', 'B!:1'],
+    )
+  }
+})
