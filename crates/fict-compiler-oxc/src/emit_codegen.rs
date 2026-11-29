@@ -1007,6 +1007,7 @@ struct CreationRewrite {
 }
 #[derive(Debug, Clone)]
 struct DerivedCreationRewrite {
+    hook_source: Option<fict_hir::ImportedReactiveKind>,
     rewrite: CreationRewrite,
     origin: SourceSpan,
     inline_compiler_names: bool,
@@ -1410,6 +1411,10 @@ fn creation_rewrites(
                     .insert(
                         binding,
                         DerivedCreationRewrite {
+                            hook_source: match operation {
+                                EmitOperation::CreateDerived { hook_source, .. } => *hook_source,
+                                _ => None,
+                            },
                             rewrite,
                             origin: span,
                             inline_compiler_names: emit.optimize

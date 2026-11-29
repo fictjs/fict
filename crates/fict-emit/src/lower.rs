@@ -1375,6 +1375,17 @@ fn lower_function(
         .iter()
         .map(|site| EmitOperation::CreateDerived {
             slot: site.slot,
+            hook_source: site.local.and_then(|local| {
+                let binding = function.locals[local.as_usize()].binding?;
+                let index = hir
+                    .runtime_bindings
+                    .binary_search_by_key(&binding, |fact| fact.binding)
+                    .ok()?;
+                match hir.runtime_bindings[index].kind {
+                    fict_hir::RuntimeBindingKind::HookValueProjection(kind) => Some(kind),
+                    _ => None,
+                }
+            }),
             source_result: site.result,
             helper: (!function.flags.no_memo)
                 .then(|| creation_helper(function.kind, FictMacroKind::Memo)),
@@ -1394,7 +1405,22 @@ fn lower_function(
                 ),
         );
     }
-    let hook_return_accessor_reads = hook_return_accessor_reads(function);
+    let mut hook_return_accessor_reads = hook_return_accessor_reads(function);
+    for site in &sites[derived_start..] {
+        if let Some(HirInstructionKind::SyntaxFragment { fragment, inputs }) = function
+            .instruction_for_result(site.result)
+            .map(|i| &i.kind)
+            && hir.syntax_fragments[fragment.as_usize()]
+                .summary
+                .pattern
+                .is_some()
+            && let [source] = inputs.as_slice()
+            && hook_return_by_result.contains_key(source)
+        {
+            // Destructured hook callers preserve the handle during setup and read it in the getter.
+            hook_return_accessor_reads.insert(*source);
+        }
+    }
     let mut declared_templates = BTreeSet::new();
     let cleanup = regions
         .top_level_regions

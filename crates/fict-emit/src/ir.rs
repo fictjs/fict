@@ -307,6 +307,7 @@ pub enum EmitOperation {
     /// Turn a derived declaration into an accessor; omit `helper` for `use no memo`.
     CreateDerived {
         slot: EmitSlotId,
+        hook_source: Option<fict_hir::ImportedReactiveKind>,
         source_result: ValueId,
         helper: Option<RuntimeHelper>,
         origin: Origin,

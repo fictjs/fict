@@ -266,6 +266,20 @@ fn hook_pattern_bindings(
             else {
                 continue;
             };
+            if let Some(kind) = shape.direct_accessor {
+                if function
+                    .instruction_for_result(*input)
+                    .is_some_and(|i| matches!(i.kind, HirInstructionKind::Call(_)))
+                {
+                    bindings.extend(pattern.declared_bindings.iter().map(|binding| {
+                        fict_hir::RuntimeBindingFact {
+                            binding: *binding,
+                            kind: fict_hir::RuntimeBindingKind::HookValueProjection(kind),
+                        }
+                    }));
+                }
+                continue;
+            }
             if hook_info_is_empty(&shape) {
                 continue;
             }

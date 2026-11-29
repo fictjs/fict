@@ -268,6 +268,8 @@ pub struct ImportBinding {
 pub enum RuntimeBindingKind {
     /// An accessor or store received by destructuring a certified hook result.
     HookBinding(ImportedReactiveKind),
+    /// A derived projection obtained by destructuring a direct hook invocation.
+    HookValueProjection(ImportedReactiveKind),
     /// A setup call result that must never re-run as an inferred memo.
     SetupValue,
     /// A stable factory method; reads do not require a derived memo.

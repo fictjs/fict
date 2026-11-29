@@ -213,6 +213,9 @@ pub fn analyze_reactive_scopes(
             ShapeSource::Alias(_) if shape.kind == ShapeKind::Reactive => {
                 Some(ReactiveBindingKind::Alias)
             }
+            ShapeSource::RuntimeBinding(fict_hir::RuntimeBindingKind::HookValueProjection(_)) => {
+                Some(ReactiveBindingKind::Derived)
+            }
             ShapeSource::Parameter
                 if function.kind == fict_hir::FunctionKind::Component
                     && function.binding.is_some_and(|binding| {

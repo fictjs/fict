@@ -192,8 +192,8 @@ impl SemanticIdentities {
         collector.bindings
     }
 
-    fn destructure_temporary_name(&self, span: Span) -> String {
-        let preferred = format!("__fict_destructure_{}", span.start);
+    fn pattern_temporary_name(&self, purpose: &str, span: Span) -> String {
+        let preferred = format!("__fict_{purpose}_{}", span.start);
         if !self.reserved_names.contains(&preferred) {
             return preferred;
         }
@@ -292,8 +292,36 @@ pub(super) fn rewrite_derived_declarator<'a>(
         matched.insert(identity.binding);
         return vec![declarator];
     }
+    let mut rewritten = Vec::new();
+    let mut initializer = initializer;
+    if let Some(kind) = bindings
+        .iter()
+        .find_map(|id| plans.get(&id.binding)?.hook_source)
+    {
+        let name = identities.pattern_temporary_name("hook", declarator.span);
+        let builder = AstBuilder::new(allocator);
+        let temporary = allocator.alloc_str(&name);
+        rewritten.push(VariableDeclarator::new(
+            declarator.span,
+            declarator.kind,
+            BindingPattern::new_binding_identifier(declarator.span, temporary, &builder),
+            NONE,
+            Some(initializer),
+            false,
+            &builder,
+        ));
+        initializer = Expression::new_identifier(declarator.span, temporary, &builder);
+        if matches!(
+            kind,
+            fict_hir::ImportedReactiveKind::Signal
+                | fict_hir::ImportedReactiveKind::Memo
+                | fict_hir::ImportedReactiveKind::Async
+        ) {
+            initializer = invoke_zero_parameter_getter(allocator, initializer, declarator.span);
+        }
+    }
     if bindings.len() > 1 {
-        return rewrite_shared_pattern_declarator(
+        rewritten.extend(rewrite_shared_pattern_declarator(
             allocator,
             declarator,
             bindings,
@@ -301,12 +329,12 @@ pub(super) fn rewrite_derived_declarator<'a>(
             plans,
             identities,
             matched,
-        );
+        ));
+        return rewritten;
     }
     // Replaying the authored pattern inside the accessor preserves nested keys, rest elements,
     // and the binding-local name without reverse-engineering its destructuring path.
     let pattern = declarator.id;
-    let mut rewritten = Vec::with_capacity(bindings.len());
     for identity in bindings {
         let getter = pattern_getter_expression(
             allocator,
@@ -368,7 +396,7 @@ fn rewrite_shared_pattern_declarator<'a>(
         .get(&shared_binding_id)
         .expect("shared pattern binding has a derived creation plan")
         .clone();
-    let temporary = identities.destructure_temporary_name(declarator.span);
+    let temporary = identities.pattern_temporary_name("destructure", declarator.span);
     let getter = pattern_tuple_getter_expression(
         allocator,
         declarator.id,

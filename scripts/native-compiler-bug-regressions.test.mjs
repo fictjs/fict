@@ -3337,3 +3337,31 @@ test('reactive destructuring applies defaults only to undefined', async () => {
     ['1|2', '4|5'],
   )
 })
+
+test('destructuring a direct store hook retains member subscriptions', async () => {
+  await checkDomUpdates(
+    `
+    import { $store } from 'fict/plus'
+    function useData() { return $store({ count: 1 }) }
+    function App() {
+      const data = useData()
+      const { count } = data
+      const doubled = data.count * 2
+      return <button onClick={()=>data.count++}>{count}|{doubled}</button>
+    }`,
+    'host.textContent',
+    ['button'],
+    ['1|2', '2|4'],
+  )
+  await checkDomUpdates(
+    `import {$state} from 'fict';let update, mounts=0;
+      function useSource(){mounts++;let state=$state({count:1});update=()=>state={count:4};return state}
+      function App(){const {count}=useSource();const doubled=count*2;return <button onClick={()=>update()}>{count}|{doubled}</button>}`,
+    '[host.textContent,mounts]',
+    ['button'],
+    [
+      ['1|2', 1],
+      ['4|8', 1],
+    ],
+  )
+})
