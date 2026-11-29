@@ -433,7 +433,7 @@ fn remaps_owned_module_exports_after_typescript_runtime_erasure() {
         &module_plan.exports[1],
         ModuleExport::Local {
             exported,
-            target: ModuleLocalExport::Binding(binding),
+            target: ModuleLocalExport::DefaultReference(binding),
             ..
         } if exported == "default" && *binding == value.id
     ));
