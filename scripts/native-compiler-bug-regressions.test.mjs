@@ -3365,3 +3365,17 @@ test('destructuring a direct store hook retains member subscriptions', async () 
     ],
   )
 })
+
+test('changing an intrinsic key remounts the subtree and resets local state', async () => {
+  await checkDomUpdates(
+    `
+    import { $state } from 'fict'
+    let mounts = 0
+    function Inner(){ mounts++; let n=$state(0); return <button id="inc" onClick={()=>n++}>{mounts}|{n}</button> }
+    function App(){ let k=$state(1); return <main><div key={k}><Inner/></div><button id="again" onClick={()=>k=1}/><button id="swap" onClick={()=>k=2}/></main> }
+  `,
+    "host.querySelector('#inc').textContent",
+    ['#inc', '#again', '#swap'],
+    ['1|0', '1|1', '1|1', '2|0'],
+  )
+})

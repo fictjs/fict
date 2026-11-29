@@ -142,6 +142,7 @@ struct CrossFunctionFacts<'a> {
     structured_hook_roots: &'a BTreeMap<BindingId, StructuredHookRootSite>,
     structured_hook_members: &'a BTreeMap<(BindingId, ImportedHookPropertyMatch), Origin>,
     list_live_bindings: &'a BTreeSet<BindingId>,
+    list_keys: &'a BTreeSet<fict_hir::SourceSpan>,
     jsx_getters: &'a jsx_consumers::JsxGetterFacts,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,6 +261,18 @@ fn lower_program(
     let structured_hook_roots = collect_structured_hook_root_sites(hir, local_hook_returns)?;
     let structured_hook_members = collect_structured_hook_member_uses(hir, &structured_hook_roots);
     let list_live_bindings = hir.jsx_list_live_bindings();
+    let mut list_keys = BTreeSet::new();
+    for template in &hir.templates {
+        let trusted =
+            trusted_jsx_list_values(&template.root, &reactive_bindings, &list_live_bindings);
+        template.root.visit_values(|value, list| {
+            if trusted.contains_key(&value)
+                && let Some(span) = list.and_then(|list| list.key?.primary_span)
+            {
+                list_keys.insert(span);
+            }
+        });
+    }
     let mut jsx_getters = list_live_bindings.clone();
     jsx_getters.extend(reactive_bindings.keys().copied());
     jsx_getters.extend(
@@ -293,6 +306,7 @@ fn lower_program(
         structured_hook_roots: &structured_hook_roots,
         structured_hook_members: &structured_hook_members,
         list_live_bindings: &list_live_bindings,
+        list_keys: &list_keys,
         jsx_getters: &jsx_getters,
     };
     let mut functions = Vec::with_capacity(hir.functions.len());
@@ -796,6 +810,7 @@ fn lower_function(
         structured_hook_roots,
         structured_hook_members,
         list_live_bindings,
+        list_keys,
         jsx_getters,
     } = *facts;
     let function = &hir.functions[function_id.as_usize()];
@@ -1835,7 +1850,7 @@ fn lower_function(
                 }
                 HirInstructionKind::Jsx { template } if allow_jsx => {
                     if options.fine_grained_dom && !jsx_contains_direct_yield(function, instruction)
-                        && !spread_overrides_children(&hir.templates[template.as_usize()].root)
+                        && !requires_vnode(&hir.templates[template.as_usize()].root, &|value| jsx_getters.value_needs_getter(hir, function, value) && !function.values[value.as_usize()].origin.primary_span.is_some_and(|span| list_keys.contains(&span)))
                     {
                         lower_jsx_instruction(
                             hir,
@@ -3382,15 +3397,20 @@ fn serialize_node(
 }
 // With no authored child nodes, a later spread can replace an explicit children
 // property or omit it. Let ordinary JSX property merging select the final owner.
-fn spread_overrides_children(node: &JsxNode) -> bool {
+fn requires_vnode(node: &JsxNode, reactive: &impl Fn(ValueId) -> bool) -> bool {
     let children = match node {
         JsxNode::Element(element) => {
+            if matches!(element.name, JsxElementName::Intrinsic(_)) && element.attributes.iter().any(|attr|
+                matches!(attr, JsxAttribute::Named { name, value: JsxAttributeValue::Expression { value, .. }, .. }
+                    if name == "key" && reactive(*value))) {
+                return true;
+            }
             if matches!(element.name, JsxElementName::Intrinsic(_))
                 && !element.children.iter().any(renderable_child)
                 && let Some(last) = element.attributes.iter().rposition(|attribute| matches!(attribute, JsxAttribute::Named {name, ..} if name == "children"))
                 && element.attributes[last+1..].iter().any(|attribute| matches!(attribute, JsxAttribute::Spread {..}))
             { return true; }
-            if element.attributes.iter().any(|attribute| matches!(attribute, JsxAttribute::Named {value: JsxAttributeValue::Node(node), ..} if spread_overrides_children(node))) {
+            if element.attributes.iter().any(|attribute| matches!(attribute, JsxAttribute::Named {value: JsxAttributeValue::Node(node), ..} if requires_vnode(node, reactive))) {
                 return true;
             }
             &element.children
@@ -3399,7 +3419,7 @@ fn spread_overrides_children(node: &JsxNode) -> bool {
     };
     children
         .iter()
-        .any(|child| matches!(child, JsxChild::Node(node) if spread_overrides_children(node)))
+        .any(|child| matches!(child, JsxChild::Node(node) if requires_vnode(node, reactive)))
 }
 
 fn attribute_as_child((value, origin): &(JsxAttributeValue, Origin)) -> Option<JsxChild> {
