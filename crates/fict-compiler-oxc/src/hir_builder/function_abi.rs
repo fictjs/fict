@@ -1,3 +1,10 @@
+use oxc::{
+    ast::{
+        AstKind,
+        ast::{BindingPattern, Expression, ObjectPropertyKind},
+    },
+    span::GetSpan,
+};
 use std::collections::BTreeSet;
 
 use fict_diagnostics::{Diagnostic, SourceSpan};
@@ -21,7 +28,7 @@ impl Builder<'_, '_> {
         tags: &[(RawJsxName, SourceSpan)],
         aliases: &StaticHookAliases,
     ) {
-        let component_symbols: BTreeSet<_> = tags
+        let component_paths: BTreeSet<_> = tags
             .iter()
             .filter_map(|(name, _)| {
                 let path = match name {
@@ -33,14 +40,51 @@ impl Builder<'_, '_> {
                     }
                     _ => return None,
                 };
-                let resolved = aliases.resolve(&path);
-                resolved
-                    .properties
-                    .is_empty()
-                    .then(|| resolved.binding_root())
-                    .flatten()
+                Some(aliases.resolve(&path))
             })
             .collect();
+        let mut jsx_sites = BTreeSet::new();
+        for node in self.semantic.nodes().iter() {
+            match node.kind() {
+                AstKind::ExportDefaultDeclaration(decl) => {
+                    let span = decl.declaration.as_expression().map_or_else(
+                        || decl.declaration.span(),
+                        |expr| expr.get_inner_expression().span(),
+                    );
+                    jsx_sites.insert(super::source_span(span));
+                }
+                AstKind::VariableDeclarator(decl) => {
+                    let (
+                        BindingPattern::BindingIdentifier(binding),
+                        Some(Expression::ObjectExpression(object)),
+                    ) = (
+                        &decl.id,
+                        decl.init.as_ref().map(Expression::get_inner_expression),
+                    )
+                    else {
+                        continue;
+                    };
+                    let Some(symbol) = binding.symbol_id.get() else {
+                        continue;
+                    };
+                    for property in &object.properties {
+                        let ObjectPropertyKind::ObjectProperty(prop) = property else {
+                            continue;
+                        };
+                        if let Some(key) = prop.key.static_name()
+                            && component_paths.contains(
+                                &StaticAliasPath::root(symbol).with_property(key.into_owned()),
+                            )
+                        {
+                            jsx_sites.insert(super::source_span(
+                                prop.value.get_inner_expression().span(),
+                            ));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         let jsx_owners: BTreeSet<_> = jsx.iter().map(|root| root.owner).collect();
         let context_owners: BTreeSet<_> = calls
             .iter()
@@ -52,7 +96,8 @@ impl Builder<'_, '_> {
                 && self.functions[function.id.as_usize()].kind == FunctionKind::Plain
                 && (function
                     .binding
-                    .is_some_and(|symbol| component_symbols.contains(&symbol))
+                    .is_some_and(|symbol| component_paths.contains(&StaticAliasPath::root(symbol)))
+                    || (jsx_sites.contains(&function.span) && jsx_owners.contains(&function.id))
                     || (is_component_name(function.display_name.as_deref())
                         && (jsx_owners.contains(&function.id)
                             || context_owners.contains(&function.id))))

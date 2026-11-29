@@ -3508,3 +3508,26 @@ test('hook spreads keep tuple offsets and overwrite object slots in source order
   })
   assert.ok(unknown.diagnostics.some(d => d.code === 'FICT-H002'))
 })
+
+test('JSX component roles determine prop reactivity independently of binding spelling', async () => {
+  await checkDomUpdates(
+    `
+    import {$state} from 'fict'
+    function _Card({n}){const d=n*2;return <i>{d}</i>}
+    function $Card({n}){const d=n*2;return <i>{d}</i>}
+    const UI={ Card({n}){const d=n*2;return <i>{d}</i>} }
+    function App(){let n=$state(1);return <main><_Card n={n}/><$Card n={n}/><UI.Card n={n}/><button onClick={()=>n=5}/></main>}
+  `,
+    'host.textContent',
+    ['button'],
+    ['222', '101010'],
+  )
+  for (const decl of ['function({n})', '({n})=>']) {
+    const result = native.transformSync({
+      filename: 'default.tsx',
+      code: `import {$state} from 'fict'; export default ${decl}{let s=$state(0); const d=n*2;return <i>{d+s}</i>}`,
+    })
+    assert.ok(result.code, JSON.stringify(result.diagnostics))
+    assert.ok(!result.code.includes('const d = n * 2'))
+  }
+})

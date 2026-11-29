@@ -216,14 +216,7 @@ pub fn analyze_reactive_scopes(
             ShapeSource::RuntimeBinding(fict_hir::RuntimeBindingKind::HookValueProjection(_)) => {
                 Some(ReactiveBindingKind::Derived)
             }
-            ShapeSource::Parameter
-                if function.kind == fict_hir::FunctionKind::Component
-                    && function.binding.is_some_and(|binding| {
-                        file.bindings[binding.as_usize()]
-                            .display_name
-                            .starts_with(char::is_uppercase)
-                    }) =>
-            {
+            ShapeSource::Parameter if function.kind == fict_hir::FunctionKind::Component => {
                 Some(ReactiveBindingKind::Alias)
             }
             // A named resource input can read a store supplied by the hook caller.
