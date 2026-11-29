@@ -275,6 +275,7 @@ test('immutable hook aliases publish their return contracts across modules', () 
   const provider = transform(`import {$state} from 'fict';
     function useCount(){let n=$state(2);return {n,inc:()=>n++}}
     const useSecond=useCount; export const useThird=useSecond;`)
+  assert.deepEqual(provider.diagnostics, [])
   assert.equal(provider.moduleMetadata.hooks?.useThird?.objectProps.n, 'signal')
   const consumer = transform(
     `import {useThird} from 'source';export const useAgain=useThird;
@@ -289,6 +290,7 @@ test('immutable hook aliases publish their return contracts across modules', () 
       },
     ],
   )
+  assert.deepEqual(consumer.diagnostics, [])
   assert.deepEqual(consumer.moduleMetadata.hooks.useAgain, provider.moduleMetadata.hooks.useThird)
   assert.deepEqual(consumer.moduleMetadata.hooks.useWrapper, provider.moduleMetadata.hooks.useThird)
 })

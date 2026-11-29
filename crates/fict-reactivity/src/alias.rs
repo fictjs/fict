@@ -11,6 +11,7 @@ use crate::{
     SsaDefinitionLocation, verify_dependencies, verify_ssa,
 };
 
+pub(crate) mod bindings;
 mod root_resolution;
 
 /// Proven assignment alias between structural SSA identities.

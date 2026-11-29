@@ -19,7 +19,10 @@ use fict_metadata::{
     HookReturnInfo, MetadataResolutionStatus, ModuleReactiveMetadata, ReactiveExportKind,
     ResolvedMetadataInput,
 };
-use fict_reactivity::{DependencyBase, ReactiveBindingKind};
+use fict_reactivity::{
+    DependencyBase, ReactiveBindingKind, immutable_binding_aliases, propagate_binding_aliases,
+    reassigned_bindings,
+};
 
 use crate::{CorePassOptions, CorePassOutput, FunctionPassAnalysis, run_core_passes};
 
@@ -754,13 +757,14 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
             Some((binding, hook_annotation(frontend, function)?))
         })
         .collect();
-    let aliases = immutable_hook_aliases(core, &reassigned);
+    let aliases = immutable_binding_aliases(&core.hir, &reassigned);
     let mut seeds = annotated_hooks.clone();
     for binding in &core.hir.bindings {
         if let Some(shape) = binding
             .import
             .as_ref()
             .and_then(|import| import.hook_return.as_ref())
+            && !shape.is_empty()
         {
             seeds.insert(binding.id, HookReturnInfo::from(shape));
         }
@@ -786,19 +790,7 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
                 next.insert(binding, info.clone());
             }
         }
-        let mut queue: Vec<_> = next.keys().copied().collect();
-        while let Some(source) = queue.pop() {
-            let Some(targets) = aliases.get(&source) else {
-                continue;
-            };
-            let shape = next[&source].clone();
-            for &alias in targets {
-                if let std::collections::btree_map::Entry::Vacant(entry) = next.entry(alias) {
-                    entry.insert(shape.clone());
-                    queue.push(alias);
-                }
-            }
-        }
+        propagate_binding_aliases(&aliases, &mut next);
         if next == hooks {
             break;
         }
@@ -825,64 +817,6 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
     }
     facts.namespaces = collect_local_namespaces(frontend, &facts.exports, &facts.hooks);
     facts
-}
-
-/// A const initialized from a stable callable has the same return contract,
-/// including aliases captured from enclosing functions or supplied by an import.
-fn immutable_hook_aliases(
-    core: &CorePassOutput,
-    reassigned: &BTreeSet<BindingId>,
-) -> BTreeMap<BindingId, Vec<BindingId>> {
-    let mut aliases = BTreeMap::<_, Vec<_>>::new();
-    for analysis in &core.functions {
-        let function = &core.hir.functions[analysis.function.as_usize()];
-        for edge in &analysis.aliases.edges {
-            let (Some(source), Some(alias)) = (
-                function.locals[edge.source.local.as_usize()].binding,
-                function.locals[edge.alias.local.as_usize()].binding,
-            ) else {
-                continue;
-            };
-            if source != alias
-                && core.hir.bindings[alias.as_usize()].kind == fict_hir::BindingKind::Const
-                && !reassigned.contains(&source)
-                && !reassigned.contains(&alias)
-            {
-                aliases.entry(source).or_default().push(alias);
-            }
-        }
-    }
-    aliases
-}
-
-fn reassigned_bindings(file: &HirFile) -> BTreeSet<BindingId> {
-    file.functions
-        .iter()
-        .flat_map(|function| {
-            function
-                .blocks
-                .iter()
-                .flat_map(|block| &block.instructions)
-                .flat_map(|instruction| match &instruction.kind {
-                    HirInstructionKind::Write { place, .. }
-                    | HirInstructionKind::ReadWrite { place, .. }
-                        if place.projections.is_empty() =>
-                    {
-                        match place.base {
-                            PlaceBase::Local(local) => vec![local],
-                            PlaceBase::Ssa(name) => vec![name.local],
-                            PlaceBase::Global(_) | PlaceBase::Value(_) => Vec::new(),
-                        }
-                    }
-                    HirInstructionKind::Iteration { targets, .. } => targets.clone(),
-                    HirInstructionKind::PatternAssignment { writes, .. } => {
-                        writes.iter().map(|write| write.local).collect()
-                    }
-                    _ => Vec::new(),
-                })
-                .filter_map(|local| function.locals.get(local.as_usize())?.binding)
-        })
-        .collect()
 }
 
 fn collect_local_namespaces(

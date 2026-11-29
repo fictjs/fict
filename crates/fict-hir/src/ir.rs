@@ -190,6 +190,13 @@ pub struct ImportedHookMember {
 }
 
 impl ImportedHookReturn {
+    /// Whether this hook exposes any reactive return slot.
+    pub fn is_empty(&self) -> bool {
+        self.direct_accessor.is_none()
+            && self.object_properties.is_empty()
+            && self.array_properties.is_empty()
+    }
+
     /// Resolve one statically known return property.
     #[must_use]
     pub fn resolve_property(&self, projection: &Projection) -> Option<ImportedHookPropertyMatch> {

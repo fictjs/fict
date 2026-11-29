@@ -524,21 +524,42 @@ fn verify_local_hook_returns(
     program: &EmitProgram,
     diagnostics: &mut DiagnosticBundle,
 ) {
-    for (binding, shape) in &program.local_hook_returns {
-        let function_exists = hir
-            .functions
-            .iter()
-            .any(|function| function.binding == Some(*binding));
-        let has_shape = shape.direct_accessor.is_some()
-            || !shape.object_properties.is_empty()
-            || !shape.array_properties.is_empty();
+    let shapes = &program.local_hook_returns;
+    if shapes.is_empty() {
+        return;
+    }
+    let mut known: BTreeMap<_, _> = hir
+        .functions
+        .iter()
+        .filter_map(|function| {
+            let binding = function.binding?;
+            Some((binding, shapes.get(&binding)?))
+        })
+        .collect();
+    for binding in &hir.bindings {
+        if let Some(shape) = binding
+            .import
+            .as_ref()
+            .and_then(|import| import.hook_return.as_ref())
+        {
+            known.insert(binding.id, shape);
+        }
+    }
+    if shapes.keys().any(|binding| !known.contains_key(binding)) {
+        let aliases = fict_reactivity::immutable_binding_aliases(
+            hir,
+            &fict_reactivity::reassigned_bindings(hir),
+        );
+        fict_reactivity::propagate_binding_aliases(&aliases, &mut known);
+    }
+    for (binding, shape) in shapes {
         let canonical = [&shape.object_properties, &shape.array_properties]
             .into_iter()
             .all(|properties| properties.windows(2).all(|pair| pair[0].key < pair[1].key));
-        if !function_exists || !has_shape || !canonical {
+        if known.get(binding).copied() != Some(shape) || shape.is_empty() || !canonical {
             diagnostics.push(emit_error(
                 "FICT-EMIT-LOCAL-HOOK",
-                "same-module hook metadata must identify one function and use a canonical non-empty shape",
+                "hook metadata must match a function, import or immutable alias and use a canonical non-empty shape",
             ));
         }
     }

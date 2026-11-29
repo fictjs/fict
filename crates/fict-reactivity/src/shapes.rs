@@ -1,3 +1,4 @@
+use crate::reassigned_locals;
 use std::collections::{BTreeMap, BTreeSet};
 
 use fict_diagnostics::{
@@ -1185,26 +1186,6 @@ fn place_local(base: PlaceBase) -> Option<fict_hir::LocalId> {
         PlaceBase::Ssa(name) => Some(name.local),
         PlaceBase::Global(_) | PlaceBase::Value(_) => None,
     }
-}
-
-fn reassigned_locals(function: &fict_hir::HirFunction) -> BTreeSet<LocalId> {
-    function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .flat_map(|instruction| match &instruction.kind {
-            HirInstructionKind::Write { place, .. }
-            | HirInstructionKind::ReadWrite { place, .. }
-                if place.projections.is_empty() =>
-            {
-                place_local(place.base).into_iter().collect()
-            }
-            HirInstructionKind::PatternAssignment { writes, .. } => {
-                writes.iter().map(|write| write.local).collect()
-            }
-            _ => Vec::new(),
-        })
-        .collect()
 }
 
 fn shape_error(code: &'static str, message: impl Into<String>) -> Diagnostic {

@@ -1,3 +1,4 @@
+use fict_reactivity::reassigned_locals;
 mod hook_accessor_reads;
 use hook_accessor_reads::hook_return_accessor_reads;
 
@@ -4547,25 +4548,6 @@ fn place_local(base: PlaceBase) -> Option<LocalId> {
         PlaceBase::Ssa(name) => Some(name.local),
         PlaceBase::Global(_) | PlaceBase::Value(_) => None,
     }
-}
-fn reassigned_locals(function: &HirFunction) -> BTreeSet<LocalId> {
-    function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .flat_map(|instruction| match &instruction.kind {
-            HirInstructionKind::Write { place, .. }
-            | HirInstructionKind::ReadWrite { place, .. }
-                if place.projections.is_empty() =>
-            {
-                place_local(place.base).into_iter().collect()
-            }
-            HirInstructionKind::PatternAssignment { writes, .. } => {
-                writes.iter().map(|write| write.local).collect()
-            }
-            _ => Vec::new(),
-        })
-        .collect()
 }
 /// Collect cross-function writes that prevent an implicit derived getter.
 pub fn collect_captured_write_bindings(hir: &HirFile) -> BTreeSet<BindingId> {
