@@ -4481,7 +4481,9 @@ mod tests {
             result.code
         );
         assert!(
-            result.code.contains("const onClick = prop(() => __fictProps.onClick);"),
+            result
+                .code
+                .contains("const onClick = prop(() => __fictProps.onClick);"),
             "{}",
             result.code
         );
@@ -4492,7 +4494,11 @@ mod tests {
             "{}",
             result.code
         );
-        assert!(result.code.contains("invoke().call(null)"), "{}", result.code);
+        assert!(
+            result.code.contains("invoke().call(null)"),
+            "{}",
+            result.code
+        );
     }
 
     #[test]
@@ -4523,10 +4529,20 @@ mod tests {
 
     #[test]
     fn lowers_mutated_component_props_to_local_snapshots() {
-        let result = compile(request(
+        let mut input = request(
             "import { $state } from 'fict'; function Child({ reactive, local, count = 1, user: { name }, alias }) { local = 'changed'; count++; name = name.toUpperCase(); ({ alias } = { alias: 'reassigned' }); return <p>{reactive}:{local}:{count}:{name}:{alias}</p>; } export function App() { let reactive = $state('A'); return <Child reactive={reactive} local='initial' user={{ name: 'ann' }} alias='initial' />; }",
             "mutated-component-props.tsx",
-        ));
+        );
+        input.options.strict_guarantee = false;
+        let result = compile(input);
+        assert_eq!(
+            result
+                .diagnostics
+                .iter()
+                .filter(|d| d.code.as_str() == "FICT-P001")
+                .count(),
+            4
+        );
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert!(
@@ -7872,7 +7888,9 @@ mod tests {
             artifact.code
         );
         assert!(
-            artifact.code.contains("const fn = () => __scopeProps[\"fn\"]"),
+            artifact
+                .code
+                .contains("const fn = () => __scopeProps[\"fn\"]"),
             "{}",
             artifact.code
         );

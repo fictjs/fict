@@ -3303,3 +3303,16 @@ test('destructured callbacks and render props read the latest function', async (
     ],
   )
 })
+
+test('reassigned destructured props report the snapshot at the declaration', () => {
+  for (const strictGuarantee of [true, false]) {
+    const result = native.transformSync({
+      filename: 'props.tsx',
+      options: { strictGuarantee },
+      code: 'export function Child({ a }) { a = a + 10; return <span>{a}</span> }',
+    })
+    const diagnostic = result.diagnostics.find(d => d.code === 'FICT-P001')
+    assert.equal(diagnostic?.severity, strictGuarantee ? 'error' : 'warning')
+    assert.equal(Boolean(result.code), !strictGuarantee)
+  }
+})

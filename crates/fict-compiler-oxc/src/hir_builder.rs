@@ -392,6 +392,7 @@ struct PropsPatternIssue {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PropsPatternIssueKind {
+    Reassigned,
     Array,
     ArrayRest,
     Computed,
@@ -2455,6 +2456,19 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 || function.parameters.len() != 1
             {
                 continue;
+            }
+            if let Some(object) = &function.parameters[0].object {
+                for prop in &object.properties {
+                    if self.semantic.scoping().symbol_is_mutated(prop.binding) {
+                        self.diagnostics.push(props_pattern_diagnostic(
+                            PropsPatternIssue {
+                                kind: PropsPatternIssueKind::Reassigned,
+                                span: prop.origin,
+                            },
+                            severity,
+                        ));
+                    }
+                }
             }
             for issue in &function.parameters[0].props_issues {
                 self.diagnostics
@@ -46705,6 +46719,11 @@ fn error(code: &'static str, message: &'static str, span: SourceSpan) -> Diagnos
 
 fn props_pattern_diagnostic(issue: PropsPatternIssue, severity: DiagnosticSeverity) -> Diagnostic {
     let (code, message, help) = match issue.kind {
+        PropsPatternIssueKind::Reassigned => (
+            "FICT-P001",
+            "Reassigning a destructured prop detaches it from subsequent prop updates.",
+            "keep the prop binding immutable and derive a separate local value",
+        ),
         PropsPatternIssueKind::Array => (
             "FICT-P001",
             "Props destructuring falls back to non-reactive binding.",
