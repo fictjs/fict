@@ -274,7 +274,7 @@ impl<'a> Evaluation<'a, '_> {
 
     fn arguments(
         &mut self,
-        arguments: &[Argument<'a>],
+        arguments: &'a [Argument<'a>],
         locals: &Locals<'a>,
     ) -> Option<Vec<Value<'a>>> {
         arguments
