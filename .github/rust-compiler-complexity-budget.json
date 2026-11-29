@@ -41,14 +41,14 @@
       "maxLines": 750
     },
     "fict-emit": {
-      "reviewedLines": 12246,
-      "maxLines": 12352,
-      "rationale": "Reviewed hook values, callable state, template selection and defaulted destructuring in the lowering plan."
+      "reviewedLines": 12485,
+      "maxLines": 12517,
+      "rationale": "Conditional return lowering tracks which setup bindings can be written through aliases and synchronous calls, and iteration lowering records accessor-backed receivers."
     },
     "fict-hir": {
-      "reviewedLines": 7210,
-      "maxLines": 7300,
-      "rationale": "Explicit setup-call, hook-binding, component-root and readonly receiver facts support the corrected public contracts without implicit codegen guesses."
+      "reviewedLines": 7335,
+      "maxLines": 7367,
+      "rationale": "HIR owns shared static method-name resolution and array mutator classification used by frontend, shallow-state validation and conditional return lowering."
     },
     "fict-metadata": {
       "reviewedLines": 610,
