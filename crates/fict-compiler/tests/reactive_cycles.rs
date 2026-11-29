@@ -346,3 +346,27 @@ fn cycle_error_is_unsuppressible_and_points_to_the_first_scc_binding() {
         fict_diagnostics::DiagnosticSeverity::Error
     );
 }
+
+#[test]
+fn memo_producers_and_invoked_local_readers_form_cycle_edges() {
+    for setup in [
+        "const a = $memo(() => n + b); const b = $memo(() => a + 1);",
+        "function readB() {return b} const a = n + readB(); const b = a + 1;",
+        "const a = $memo(() => n + a);",
+        "function read() {return a + 1} const a = $memo(read);",
+    ] {
+        assert_cycle_error(&format!(
+            "import {{$state,$memo}} from 'fict'; export function App(){{let n=$state(1);{setup} return <i>{{a}}</i>}}"
+        ));
+    }
+    let result = compile_source(
+        "import {$state,$memo} from 'fict'; export function App(){let n=$state(1);const a=$memo(()=>()=>b); const b=$memo(()=>n+1); return <i>{a()}</i>}",
+        CompilerOptions::default(),
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.code.as_str() == "FICT-R-CYCLE")
+    );
+}

@@ -1,3 +1,5 @@
+mod cycle_reads;
+
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -275,6 +277,7 @@ pub fn run_core_passes(
 
     timed(&mut context, "verify-optimized-hir", || verify_hir(&hir))?;
     enforce_initial_budgets(&hir, options.budgets)?;
+    let cycle_reads = cycle_reads::CycleReads::new(&hir);
     let mut functions = Vec::with_capacity(hir.functions.len());
     let mut fixed_point_iterations = optimization_iterations;
     let mut total_regions = 0_usize;
@@ -292,10 +295,11 @@ pub fn run_core_passes(
         let shapes = timed(&mut context, "shapes", || {
             analyze_shapes(&hir, function_id, &ssa, &dependencies, &aliases)
         })?;
-        let scopes = timed(&mut context, "reactive-scopes", || {
+        let mut scopes = timed(&mut context, "reactive-scopes", || {
             analyze_reactive_scopes(&hir, function_id, &ssa, &dependencies, &aliases, &shapes)
         })?;
         let cycles = timed(&mut context, "reactive-cycles", || {
+            cycle_reads.attach(function, &mut scopes);
             analyze_reactive_cycles(function, &scopes)
         })?;
         let regions = timed(&mut context, "regions", || {
