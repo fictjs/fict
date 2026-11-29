@@ -3645,6 +3645,11 @@ test('HTML parsing and compiled table paths agree in both DOM backends', async (
     '<table>{true && <tr><td/></tr>}</table>',
     '<table>{[1].map(function(n){return <tr key={n}><td/></tr>})}</table>',
     '<table>{<><tr><td/></tr></>}</table>',
+    '<table><>{[1].map(n=><tr key={n}><td/></tr>)}</></table>',
+    '<table><><>{true && <col/>}</></></table>',
+    '<a href="#outer">{true && <a href="#inner">inner</a>}</a>',
+    '<button>{flag ? <span><button/></span> : null}</button>',
+    '<form>{items.map(item => <form key={item}/>)}</form>',
   ]) {
     for (const fineGrainedDom of [true, false]) {
       const result = native.transformSync({
@@ -3692,6 +3697,33 @@ test('HTML parsing and compiled table paths agree in both DOM backends', async (
         [true, '2', []],
       ],
     )
+  }
+})
+
+test('valid fragment rows and conditional links retain their server nodes under strict hydration', async () => {
+  for (const fineGrainedDom of [true, false]) {
+    const code = compile(
+      `import { hydrate } from 'fict'
+       import { renderToString } from '@fictjs/ssr'
+       let host, original; const issues = []
+       function App(){return <main>
+         <table><><tr><td>static</td></tr></></table>
+         <table><tbody><>{[1].map(n => <tr key={n}><td>{n}</td></tr>)}</></tbody></table>
+         <a href="#outer">{false && <a href="#inner"/>}{true ? <span>safe</span> : <a/>}</a>
+       </main>}
+       export function mount(el){host=el;el.innerHTML=renderToString(() => <App/>)
+         original=[...el.querySelectorAll('td,a,span')]
+         return hydrate(() => <App/>,el,{strictHydration:true,onHydrationIssue:i=>issues.push(i.code)})}
+       export function observe(){return [original.every((node,i)=>node===host.querySelectorAll('td,a,span')[i]),
+         [...host.querySelectorAll('td,a')].map(node=>node.textContent),issues]}`,
+      { fineGrainedDom },
+    )
+    const observations = await executeDomCommonJs(code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [{ kind: 'record', label: 'hydrated' }],
+    })
+    assert.deepEqual(observations[0].value, [true, ['static', '1', 'safe'], []])
   }
 })
 

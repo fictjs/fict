@@ -6,6 +6,7 @@ use oxc::{
         Expression, JSXAttributeItem, JSXChild, JSXElement, JSXElementName, Program, Statement,
     },
     ast_visit::{Visit, walk::walk_jsx_element},
+    syntax::operator::LogicalOperator,
 };
 
 use super::source_span;
@@ -37,128 +38,244 @@ fn tag<'a>(element: &'a JSXElement<'_>) -> Option<&'a str> {
     }
 }
 
-fn auto_closes_paragraph(child: &JSXChild<'_>) -> bool {
-    match child {
-        JSXChild::Fragment(fragment) => fragment.children.iter().any(auto_closes_paragraph),
-        JSXChild::Element(element) => match tag(element) {
-            Some(
-                "address" | "article" | "aside" | "blockquote" | "details" | "dialog" | "div"
-                | "dl" | "fieldset" | "figcaption" | "figure" | "footer" | "form" | "h1" | "h2"
-                | "h3" | "h4" | "h5" | "h6" | "header" | "hgroup" | "hr" | "main" | "menu" | "nav"
-                | "ol" | "p" | "pre" | "search" | "section" | "summary" | "table" | "ul" | "li"
-                | "dd" | "dt",
-            ) => true,
-            None | Some("svg" | "math" | "object" | "template" | "button") => false,
-            _ => element.children.iter().any(auto_closes_paragraph),
-        },
-        _ => false,
-    }
+#[derive(Clone, Copy)]
+enum NestingRule<'a> {
+    Paragraph,
+    Nested(&'a str),
+    TableRowOrColumn,
 }
 
-fn contains_nested_tag(child: &JSXChild<'_>, forbidden: &str) -> bool {
-    match child {
-        JSXChild::Fragment(fragment) => fragment
-            .children
-            .iter()
-            .any(|nested| contains_nested_tag(nested, forbidden)),
-        JSXChild::Element(element) => match tag(element) {
-            Some(name) if name == forbidden => true,
-            None | Some("svg" | "math" | "object" | "template") => false,
-            _ => element
+impl NestingRule<'_> {
+    fn child_matches(self, child: &JSXChild<'_>) -> bool {
+        match child {
+            JSXChild::Element(element) => self.element_matches(element),
+            JSXChild::Fragment(fragment) => fragment
                 .children
                 .iter()
-                .any(|nested| contains_nested_tag(nested, forbidden)),
-        },
-        _ => false,
+                .any(|child| self.child_matches(child)),
+            JSXChild::ExpressionContainer(container) => container
+                .expression
+                .as_expression()
+                .is_some_and(|expr| self.expression_matches(expr)),
+            _ => false,
+        }
     }
-}
 
-fn child_produces_rows(child: &JSXChild<'_>) -> bool {
-    match child {
-        JSXChild::Element(element) => matches!(tag(element), Some("tr" | "col")),
-        JSXChild::Fragment(fragment) => fragment.children.iter().any(child_produces_rows),
-        JSXChild::ExpressionContainer(container) => container
-            .expression
-            .as_expression()
-            .is_some_and(directly_produces_rows),
-        _ => false,
-    }
-}
-
-fn statement_produces_rows(statement: &Statement<'_>) -> bool {
-    match statement {
-        Statement::ReturnStatement(ret) => {
-            ret.argument.as_ref().is_some_and(directly_produces_rows)
-        }
-        Statement::BlockStatement(block) => block.body.iter().any(statement_produces_rows),
-        Statement::IfStatement(stmt) => {
-            statement_produces_rows(&stmt.consequent)
-                || stmt
-                    .alternate
-                    .as_ref()
-                    .is_some_and(|alt| statement_produces_rows(alt))
-        }
-        Statement::SwitchStatement(stmt) => stmt
-            .cases
-            .iter()
-            .any(|case| case.consequent.iter().any(statement_produces_rows)),
-        Statement::TryStatement(stmt) => {
-            stmt.block.body.iter().any(statement_produces_rows)
-                || stmt
-                    .handler
-                    .as_ref()
-                    .is_some_and(|handler| handler.body.body.iter().any(statement_produces_rows))
-                || stmt
-                    .finalizer
-                    .as_ref()
-                    .is_some_and(|finalizer| finalizer.body.iter().any(statement_produces_rows))
-        }
-        Statement::LabeledStatement(stmt) => statement_produces_rows(&stmt.body),
-        _ => false,
-    }
-}
-
-fn directly_produces_rows(expression: &Expression<'_>) -> bool {
-    match expression.get_inner_expression() {
-        Expression::JSXElement(element) => matches!(tag(element), Some("tr" | "col")),
-        Expression::JSXFragment(fragment) => fragment.children.iter().any(child_produces_rows),
-        Expression::ConditionalExpression(expr) => {
-            directly_produces_rows(&expr.consequent) || directly_produces_rows(&expr.alternate)
-        }
-        Expression::LogicalExpression(expr) => {
-            directly_produces_rows(&expr.left) || directly_produces_rows(&expr.right)
-        }
-        Expression::CallExpression(call)
-            if call.callee.get_member_expr().is_some_and(|member| {
-                matches!(member.static_property_name(), Some("map" | "flatMap"))
-            }) =>
-        {
-            match call
-                .arguments
-                .first()
-                .and_then(|arg| arg.as_expression())
-                .map(Expression::get_inner_expression)
+    fn element_matches(self, element: &JSXElement<'_>) -> bool {
+        let Some(name) = tag(element) else {
+            return false;
+        };
+        match self {
+            Self::TableRowOrColumn => return matches!(name, "tr" | "col"),
+            Self::Nested(forbidden) if name == forbidden => return true,
+            Self::Paragraph
+                if matches!(
+                    name,
+                    "address"
+                        | "article"
+                        | "aside"
+                        | "blockquote"
+                        | "details"
+                        | "dialog"
+                        | "div"
+                        | "dl"
+                        | "fieldset"
+                        | "figcaption"
+                        | "figure"
+                        | "footer"
+                        | "form"
+                        | "h1"
+                        | "h2"
+                        | "h3"
+                        | "h4"
+                        | "h5"
+                        | "h6"
+                        | "header"
+                        | "hgroup"
+                        | "hr"
+                        | "main"
+                        | "menu"
+                        | "nav"
+                        | "ol"
+                        | "p"
+                        | "pre"
+                        | "search"
+                        | "section"
+                        | "summary"
+                        | "table"
+                        | "ul"
+                        | "li"
+                        | "dd"
+                        | "dt"
+                ) =>
             {
-                Some(Expression::ArrowFunctionExpression(callback)) => {
-                    callback
-                        .get_expression()
-                        .is_some_and(directly_produces_rows)
-                        || callback.body.statements.iter().any(statement_produces_rows)
-                }
-                Some(Expression::FunctionExpression(callback)) => callback
-                    .body
-                    .as_ref()
-                    .is_some_and(|body| body.statements.iter().any(statement_produces_rows)),
-                _ => false,
+                return true;
             }
+            Self::Paragraph if name == "button" => return false,
+            _ => {}
         }
+        !matches!(name, "svg" | "math" | "object" | "template")
+            && element
+                .children
+                .iter()
+                .any(|child| self.child_matches(child))
+    }
+
+    fn statement_matches(self, statement: &Statement<'_>) -> bool {
+        match statement {
+            Statement::ReturnStatement(ret) => ret
+                .argument
+                .as_ref()
+                .is_some_and(|expr| self.expression_matches(expr)),
+            Statement::BlockStatement(block) => {
+                block.body.iter().any(|stmt| self.statement_matches(stmt))
+            }
+            Statement::IfStatement(stmt) => {
+                let test = known_truthiness(&stmt.test);
+                (test != Some(false) && self.statement_matches(&stmt.consequent))
+                    || (test != Some(true)
+                        && stmt
+                            .alternate
+                            .as_ref()
+                            .is_some_and(|alt| self.statement_matches(alt)))
+            }
+            Statement::SwitchStatement(stmt) => stmt.cases.iter().any(|case| {
+                case.consequent
+                    .iter()
+                    .any(|stmt| self.statement_matches(stmt))
+            }),
+            Statement::TryStatement(stmt) => {
+                stmt.block
+                    .body
+                    .iter()
+                    .any(|stmt| self.statement_matches(stmt))
+                    || stmt.handler.as_ref().is_some_and(|handler| {
+                        handler
+                            .body
+                            .body
+                            .iter()
+                            .any(|stmt| self.statement_matches(stmt))
+                    })
+                    || stmt.finalizer.as_ref().is_some_and(|finalizer| {
+                        finalizer
+                            .body
+                            .iter()
+                            .any(|stmt| self.statement_matches(stmt))
+                    })
+            }
+            Statement::LabeledStatement(stmt) => self.statement_matches(&stmt.body),
+            _ => false,
+        }
+    }
+
+    fn expression_matches(self, expression: &Expression<'_>) -> bool {
+        match expression.get_inner_expression() {
+            Expression::JSXElement(element) => self.element_matches(element),
+            Expression::JSXFragment(fragment) => fragment
+                .children
+                .iter()
+                .any(|child| self.child_matches(child)),
+            Expression::ConditionalExpression(expr) => {
+                let test = known_truthiness(&expr.test);
+                (test != Some(false) && self.expression_matches(&expr.consequent))
+                    || (test != Some(true) && self.expression_matches(&expr.alternate))
+            }
+            Expression::LogicalExpression(expr) => match expr.operator {
+                LogicalOperator::And => {
+                    known_truthiness(&expr.left) != Some(false)
+                        && self.expression_matches(&expr.right)
+                }
+                LogicalOperator::Or => {
+                    self.expression_matches(&expr.left)
+                        || (known_truthiness(&expr.left) != Some(true)
+                            && self.expression_matches(&expr.right))
+                }
+                LogicalOperator::Coalesce => {
+                    self.expression_matches(&expr.left)
+                        || ((!expr.left.get_inner_expression().is_literal()
+                            || expr.left.get_inner_expression().is_null())
+                            && known_truthiness(&expr.left) != Some(true)
+                            && self.expression_matches(&expr.right))
+                }
+            },
+            Expression::ArrayExpression(array) => array.elements.iter().any(|element| {
+                element
+                    .as_expression()
+                    .is_some_and(|expr| self.expression_matches(expr))
+            }),
+            Expression::SequenceExpression(seq) => seq
+                .expressions
+                .last()
+                .is_some_and(|expr| self.expression_matches(expr)),
+            Expression::CallExpression(call)
+                if call.callee.get_member_expr().is_some_and(|member| {
+                    matches!(member.static_property_name(), Some("map" | "flatMap"))
+                }) =>
+            {
+                match call
+                    .arguments
+                    .first()
+                    .and_then(|arg| arg.as_expression())
+                    .map(Expression::get_inner_expression)
+                {
+                    Some(Expression::ArrowFunctionExpression(callback)) => {
+                        callback.get_expression().map_or_else(
+                            || {
+                                callback
+                                    .body
+                                    .statements
+                                    .iter()
+                                    .any(|stmt| self.statement_matches(stmt))
+                            },
+                            |expr| self.expression_matches(expr),
+                        )
+                    }
+                    Some(Expression::FunctionExpression(callback)) => {
+                        callback.body.as_ref().is_some_and(|body| {
+                            body.statements
+                                .iter()
+                                .any(|stmt| self.statement_matches(stmt))
+                        })
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+}
+
+fn known_truthiness(expression: &Expression<'_>) -> Option<bool> {
+    match expression.get_inner_expression() {
+        Expression::BooleanLiteral(value) => Some(value.value),
+        Expression::NullLiteral(_) => Some(false),
+        Expression::StringLiteral(value) => Some(!value.value.is_empty()),
+        Expression::NumericLiteral(value) => Some(value.value != 0.0),
+        Expression::JSXElement(_)
+        | Expression::JSXFragment(_)
+        | Expression::ObjectExpression(_)
+        | Expression::ArrayExpression(_) => Some(true),
+        _ => None,
+    }
+}
+
+// A static row can be normalized to a tbody. A dynamic row needs its markers inside that section.
+fn dynamic_table_child(child: &JSXChild<'_>) -> bool {
+    match child {
+        JSXChild::Fragment(fragment) => fragment.children.iter().any(dynamic_table_child),
+        JSXChild::ExpressionContainer(_) => NestingRule::TableRowOrColumn.child_matches(child),
         _ => false,
     }
 }
 
 impl<'a> Visit<'a> for NativeSpreadCollector {
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
-        if tag(element) == Some("p") && element.children.iter().any(auto_closes_paragraph) {
+        if tag(element) == Some("p")
+            && element
+                .children
+                .iter()
+                .any(|child| NestingRule::Paragraph.child_matches(child))
+        {
             self.invalid.push((
                 source_span(element.opening_element.span),
                 "a block element closes its enclosing HTML paragraph; put it outside the paragraph",
@@ -168,7 +285,7 @@ impl<'a> Visit<'a> for NativeSpreadCollector {
             && element
                 .children
                 .iter()
-                .any(|child| contains_nested_tag(child, kind))
+                .any(|child| NestingRule::Nested(kind).child_matches(child))
         {
             let message = match kind {
                 "a" => "nested <a> elements are closed by the HTML parser; keep links separate",
@@ -180,8 +297,7 @@ impl<'a> Visit<'a> for NativeSpreadCollector {
             self.invalid
                 .push((source_span(element.opening_element.span), message));
         }
-        if tag(element) == Some("table") && element.children.iter().any(|child| matches!(child,
-            JSXChild::ExpressionContainer(container) if container.expression.as_expression().is_some_and(directly_produces_rows))) {
+        if tag(element) == Some("table") && element.children.iter().any(dynamic_table_child) {
             self.invalid.push((source_span(element.opening_element.span), "dynamic table rows or columns require an explicit tbody or colgroup for consistent hydration"));
         }
         if matches!(
