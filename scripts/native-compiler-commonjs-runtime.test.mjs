@@ -411,3 +411,22 @@ test('star exports propagate late additions and ambiguities through a require cy
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('explicit __esModule values remain ordinary exports across CommonJS imports and stars', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fict-cjs-marker-'))
+  try {
+    for (const [name, source] of Object.entries({
+      provider: 'export const __esModule=false;export default 7',
+      barrel: 'export * from "./provider.cjs"',
+      entry:
+        'import value,* as ns from "./provider.cjs";import {__esModule as marker} from "./barrel.cjs";export const result=[value,ns.__esModule,marker]',
+    })) {
+      const file = path.join(dir, name + '.cjs')
+      writeFileSync(file, compileCommonJs(source, file))
+    }
+    assert.deepEqual(require(path.join(dir, 'entry.cjs')).result, [7, false, false])
+    assert.deepEqual(Object.keys(require(path.join(dir, 'barrel.cjs'))), ['__esModule'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

@@ -596,7 +596,7 @@ fn inject_commonjs_prelude<'a>(
             adapter.namespace_cache_local
         ));
         sources.push(format!(
-            "const {} = (value, metadata) => {{ const needsNamespace = !metadata || !metadata.importedNames || metadata.importedNames.includes(\"default\"); if (!needsNamespace || (value && value.__esModule)) return value; const objectLike = value !== null && (typeof value === \"object\" || typeof value === \"function\"); if (objectLike) {{ const cached = {}.get(value); if (cached) return cached; }} const wrapper = Object.create(null); if (objectLike) {{ Object.defineProperty(wrapper, Symbol.for(\"fict.cjs.namespace-source\"), {{ value }}); for (const key in value) {{ if (key === \"default\" || !Object.prototype.hasOwnProperty.call(value, key)) continue; const descriptor = Object.getOwnPropertyDescriptor(value, key); if (descriptor && (descriptor.get || descriptor.set)) Object.defineProperty(wrapper, key, descriptor); else wrapper[key] = value[key]; }} }} Object.defineProperty(wrapper, \"default\", {{ enumerable: true, value }}); if (objectLike) {}.set(value, wrapper); return wrapper; }};",
+            "const {} = (value, metadata) => {{ const needsNamespace = !metadata || !metadata.importedNames || metadata.importedNames.includes(\"default\"); if (!needsNamespace || (value && (value[Symbol.for(\"fict.cjs.es-module\")] || value.__esModule))) return value; const objectLike = value !== null && (typeof value === \"object\" || typeof value === \"function\"); if (objectLike) {{ const cached = {}.get(value); if (cached) return cached; }} const wrapper = Object.create(null); if (objectLike) {{ Object.defineProperty(wrapper, Symbol.for(\"fict.cjs.namespace-source\"), {{ value }}); for (const key in value) {{ if (key === \"default\" || !Object.prototype.hasOwnProperty.call(value, key)) continue; const descriptor = Object.getOwnPropertyDescriptor(value, key); if (descriptor && (descriptor.get || descriptor.set)) Object.defineProperty(wrapper, key, descriptor); else wrapper[key] = value[key]; }} }} Object.defineProperty(wrapper, \"default\", {{ enumerable: true, value }}); if (objectLike) {}.set(value, wrapper); return wrapper; }};",
             adapter.static_import_local,
             adapter.namespace_cache_local,
             adapter.namespace_cache_local
@@ -605,7 +605,7 @@ fn inject_commonjs_prelude<'a>(
     if adapter.uses_exports {
         sources.push(format!("const {} = exports;", adapter.exports_local));
         sources.push(format!(
-            "Object.defineProperty({}, \"__esModule\", {{ value: true }});",
+            "Object.defineProperties({}, {{ [Symbol.for(\"fict.cjs.es-module\")]: {{ value: true }}, __esModule: {{ value: true, configurable: true }} }});",
             adapter.exports_local
         ));
     }

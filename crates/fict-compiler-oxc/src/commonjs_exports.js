@@ -27,8 +27,13 @@ function linkStarExports(target, entries) {
     // they are deliberately absent from its enumerable properties.
     const metadata = source[marker]
     function link(key, pending) {
-      if (key === 'default' || key === '__esModule') return
-      if (!stars.has(key) && Object.prototype.hasOwnProperty.call(target, key)) return
+      if (key === 'default') return
+      const compatibilityName = key === '__esModule'
+      if (compatibilityName && !source[Symbol.for('fict.cjs.es-module')]) return
+      if (!stars.has(key) && Object.prototype.hasOwnProperty.call(target, key)) {
+        // An authored enumerable export takes precedence over star bindings.
+        if (!compatibilityName || Object.prototype.propertyIsEnumerable.call(target, key)) return
+      }
       const next = origin(source, key)
       if (stars.has(key)) {
         const previous = stars.get(key)
