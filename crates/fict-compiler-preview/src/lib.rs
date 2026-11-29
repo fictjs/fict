@@ -606,6 +606,7 @@ pub fn attach_preview_plan(
             RuntimeHelper::PushContext,
             RuntimeHelper::PopContext,
             RuntimeHelper::HydrateComponent,
+            RuntimeHelper::CreateElement,
             RuntimeHelper::SetComponentMeta,
             RuntimeHelper::RegisterResume,
         ]);

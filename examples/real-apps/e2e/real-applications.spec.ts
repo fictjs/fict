@@ -72,6 +72,10 @@ test('resumable SSR application serves state and resumes interactions from a pro
 
   const errors = collectPageErrors(page)
   await page.goto(resumableSsrUrl)
+  const serverRow = await page
+    .getByTestId('deployment-rows')
+    .getByRole('row', { name: /DEP-835/ })
+    .evaluateHandle(row => row)
   await expect(page.getByTestId('capacity-east-value')).toHaveText('65%')
   await page.getByTestId('capacity-east-increment').click()
   await expect(page.getByTestId('capacity-east-value')).toHaveText('70%')
@@ -85,6 +89,10 @@ test('resumable SSR application serves state and resumes interactions from a pro
   const visibleDeploymentRows = page.getByTestId('deployment-rows').locator('tr:visible')
   await expect(visibleDeploymentRows).toHaveCount(1)
   await expect(visibleDeploymentRows).toContainText('DEP-835')
+  expect(await visibleDeploymentRows.evaluate((row, original) => row === original, serverRow)).toBe(
+    true,
+  )
+  await serverRow.dispose()
   expect(errors).toEqual([])
 })
 
