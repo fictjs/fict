@@ -18,21 +18,18 @@ use fict_hir::{
     HirObjectParameterProperty, HirObjectParameterRest, HirParameter, HirPatternWrite, HirScope,
     HirTerminator, HirValue, ImportPhase, ImportedHookMember, ImportedHookReturn,
     ImportedReactiveKind, ImportedReactiveMember, ImportedReactiveMemberMatch,
-    ImportedReactiveProperty, InstructionSemantics, IterationKind, JavaScriptString, JsxAttribute,
-    JsxAttributeValue, JsxChild, JsxElement, JsxElementName, JsxExpressionKind, JsxListExpression,
-    JsxListReceiver, JsxNode, JsxTemplate, LiteralValue, LocalId, LocalKind, ModuleExport,
-    ModuleLocalExport, ModulePlan, MutationEffect, NumberLiteral, ObjectEntry, ObjectPropertyKind,
-    Origin, PatternSummary, PropertyKey, Purity, ReactiveCallKind, ReactiveScopeHost,
-    ReactiveScopeKind, RegionId, ScopeId, ScopeKind, StateMethodCallSemantics, StateReceiverKind,
+    InstructionSemantics, IterationKind, JavaScriptString, JsxAttribute, JsxAttributeValue,
+    JsxChild, JsxElement, JsxElementName, JsxExpressionKind, JsxListExpression, JsxListReceiver,
+    JsxNode, JsxTemplate, LiteralValue, LocalId, LocalKind, ModuleExport, ModuleLocalExport,
+    ModulePlan, MutationEffect, NumberLiteral, ObjectEntry, ObjectPropertyKind, Origin,
+    PatternSummary, PropertyKey, Purity, ReactiveCallKind, ReactiveScopeHost, ReactiveScopeKind,
+    RegionId, ScopeId, ScopeKind, StateMethodCallSemantics, StateReceiverKind,
     StructuredSourceHint, StructuredSourceKind, SyntaxFragment, SyntaxFragmentId,
     SyntaxFragmentKind, SyntaxSummary, TaggedTemplateQuasi, TemplateId, TerminatorKind,
     UnaryOperator, UpdateOperator, ValueId, ValueKind, classify_state_method_call,
     classify_state_method_result, verify_hir, verify_module_plan,
 };
-use fict_metadata::{
-    HookReturnInfo, MetadataResolutionStatus, ModuleReactiveMetadata, ReactiveExportKind,
-    ResolvedMetadataInput,
-};
+use fict_metadata::{MetadataResolutionStatus, ModuleReactiveMetadata, ResolvedMetadataInput};
 use oxc::{
     allocator::Vec as ArenaVec,
     ast::{
@@ -1898,46 +1895,13 @@ fn apply_resolved_import_metadata(
         };
         import.reactive = exported
             .and_then(|exported| parent.exports.get(exported))
-            .map(imported_reactive_kind);
+            .map(ImportedReactiveKind::from);
         import.hook_return = exported
             .and_then(|exported| parent.hooks.get(exported))
-            .map(imported_hook_return);
+            .map(ImportedHookReturn::from);
         let namespace = metadata.import_namespace(import);
         import.reactive_members = namespace.map_or_else(Vec::new, flatten_reactive_members);
         import.hook_members = namespace.map_or_else(Vec::new, flatten_hook_members);
-    }
-}
-
-fn imported_hook_return(info: &HookReturnInfo) -> ImportedHookReturn {
-    ImportedHookReturn {
-        direct_accessor: info.direct_accessor.as_ref().map(imported_reactive_kind),
-        object_properties: info
-            .object_props
-            .iter()
-            .map(|(key, kind)| ImportedReactiveProperty {
-                key: key.clone(),
-                kind: imported_reactive_kind(kind),
-            })
-            .collect(),
-        array_properties: info
-            .array_props
-            .iter()
-            .map(|(key, kind)| ImportedReactiveProperty {
-                key: key.clone(),
-                kind: imported_reactive_kind(kind),
-            })
-            .collect(),
-    }
-}
-
-const fn imported_reactive_kind(kind: &ReactiveExportKind) -> ImportedReactiveKind {
-    match kind {
-        ReactiveExportKind::Signal => ImportedReactiveKind::Signal,
-        ReactiveExportKind::Memo => ImportedReactiveKind::Memo,
-        ReactiveExportKind::Async => ImportedReactiveKind::Async,
-        ReactiveExportKind::AsyncAccessor => ImportedReactiveKind::AsyncAccessor,
-        ReactiveExportKind::Resource => ImportedReactiveKind::Resource,
-        ReactiveExportKind::Store => ImportedReactiveKind::Store,
     }
 }
 
@@ -1950,7 +1914,7 @@ fn flatten_reactive_members(metadata: &ModuleReactiveMetadata) -> Vec<ImportedRe
             member_path.push(exported.clone());
             members.push(ImportedReactiveMember {
                 path: member_path,
-                kind: imported_reactive_kind(kind),
+                kind: ImportedReactiveKind::from(kind),
             });
         }
         for (name, namespace) in &metadata.namespaces {
@@ -1972,7 +1936,7 @@ fn flatten_hook_members(metadata: &ModuleReactiveMetadata) -> Vec<ImportedHookMe
             member_path.push(exported.clone());
             members.push(ImportedHookMember {
                 path: member_path,
-                return_shape: imported_hook_return(shape),
+                return_shape: ImportedHookReturn::from(shape),
             });
         }
         for (name, namespace) in &metadata.namespaces {

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use fict_hir::{ImportedHookReturn, ImportedReactiveKind, ImportedReactiveProperty};
 use serde::{Deserialize, Serialize};
 
 use crate::{MODULE_REACTIVE_METADATA_VERSION, MetadataValidationError};
@@ -36,6 +37,67 @@ pub struct HookReturnInfo {
     /// Direct accessor returned by the hook.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct_accessor: Option<ReactiveExportKind>,
+}
+
+impl From<&ReactiveExportKind> for ImportedReactiveKind {
+    fn from(kind: &ReactiveExportKind) -> Self {
+        match kind {
+            ReactiveExportKind::Signal => Self::Signal,
+            ReactiveExportKind::Memo => Self::Memo,
+            ReactiveExportKind::Async => Self::Async,
+            ReactiveExportKind::AsyncAccessor => Self::AsyncAccessor,
+            ReactiveExportKind::Resource => Self::Resource,
+            ReactiveExportKind::Store => Self::Store,
+        }
+    }
+}
+
+impl From<ImportedReactiveKind> for ReactiveExportKind {
+    fn from(kind: ImportedReactiveKind) -> Self {
+        match kind {
+            ImportedReactiveKind::Signal => Self::Signal,
+            ImportedReactiveKind::Memo => Self::Memo,
+            ImportedReactiveKind::Async => Self::Async,
+            ImportedReactiveKind::AsyncAccessor => Self::AsyncAccessor,
+            ImportedReactiveKind::Resource => Self::Resource,
+            ImportedReactiveKind::Store => Self::Store,
+        }
+    }
+}
+
+impl From<&HookReturnInfo> for ImportedHookReturn {
+    fn from(info: &HookReturnInfo) -> Self {
+        let properties = |props: &BTreeMap<String, ReactiveExportKind>| {
+            props
+                .iter()
+                .map(|(key, kind)| ImportedReactiveProperty {
+                    key: key.clone(),
+                    kind: kind.into(),
+                })
+                .collect()
+        };
+        Self {
+            direct_accessor: info.direct_accessor.as_ref().map(Into::into),
+            object_properties: properties(&info.object_props),
+            array_properties: properties(&info.array_props),
+        }
+    }
+}
+
+impl From<&ImportedHookReturn> for HookReturnInfo {
+    fn from(info: &ImportedHookReturn) -> Self {
+        let properties = |props: &[ImportedReactiveProperty]| {
+            props
+                .iter()
+                .map(|property| (property.key.clone(), property.kind.into()))
+                .collect()
+        };
+        Self {
+            direct_accessor: info.direct_accessor.map(Into::into),
+            object_props: properties(&info.object_properties),
+            array_props: properties(&info.array_properties),
+        }
+    }
 }
 
 /// Deterministic module metadata exchanged with JavaScript graph hosts.

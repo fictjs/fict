@@ -26,7 +26,7 @@ pub(super) fn static_truthiness(
         visiting.remove(&value);
         return result;
     }
-    let result = match &defining_instruction(function, value)?.kind {
+    let result = match &function.instruction_for_result(value)?.kind {
         HirInstructionKind::Literal(literal) => match literal {
             LiteralValue::Null | LiteralValue::Undefined => Some(false),
             LiteralValue::Boolean(value) => Some(*value),
@@ -85,7 +85,7 @@ pub(super) fn static_nullish(
         visiting.remove(&value);
         return result;
     }
-    let result = match &defining_instruction(function, value)?.kind {
+    let result = match &function.instruction_for_result(value)?.kind {
         HirInstructionKind::Literal(LiteralValue::Null | LiteralValue::Undefined) => Some(true),
         HirInstructionKind::Literal(_)
         | HirInstructionKind::Array { .. }
@@ -114,8 +114,9 @@ pub(super) fn known_materialized_value_read(
     value: ValueId,
     bindings: &BTreeMap<BindingId, ReactiveExportKind>,
 ) -> Option<ReactiveExportKind> {
-    let Some(HirInstructionKind::Read { place }) =
-        defining_instruction(function, value).map(|instruction| &instruction.kind)
+    let Some(HirInstructionKind::Read { place }) = function
+        .instruction_for_result(value)
+        .map(|instruction| &instruction.kind)
     else {
         return None;
     };
@@ -133,7 +134,7 @@ pub(super) fn known_materialized_value_read(
 }
 
 pub(super) fn stable_read_initializer(function: &HirFunction, value: ValueId) -> Option<ValueId> {
-    let HirInstructionKind::Read { place } = &defining_instruction(function, value)?.kind else {
+    let HirInstructionKind::Read { place } = &function.instruction_for_result(value)?.kind else {
         return None;
     };
     if !place.projections.is_empty() {

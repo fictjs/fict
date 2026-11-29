@@ -11,9 +11,9 @@ use fict_diagnostics::{
 use fict_hir::{
     ArrayElement, BinaryOperator, BindingId, CallHost, DeclarationKind, FictMacroKind, FunctionId,
     FunctionKind, HirFile, HirFunction, HirInstructionKind, ImportedHookReturn, ImportedName,
-    ImportedReactiveKind, ImportedReactiveProperty, LiteralValue, ModuleExport, ModuleLocalExport,
-    ModulePlan, ObjectEntry, ObjectPropertyKind, PlaceBase, Projection, PropertyKey,
-    ReactiveCallKind, TerminatorKind, ValueId,
+    ImportedReactiveKind, LiteralValue, ModuleExport, ModuleLocalExport, ModulePlan, ObjectEntry,
+    ObjectPropertyKind, PlaceBase, Projection, PropertyKey, ReactiveCallKind, TerminatorKind,
+    ValueId,
 };
 use fict_metadata::{
     HookReturnInfo, MetadataResolutionStatus, ModuleReactiveMetadata, ReactiveExportKind,
@@ -294,7 +294,9 @@ fn hook_pattern_bindings(
                     kind: properties.get(&property.key).map_or(
                         fict_hir::RuntimeBindingKind::SetupValue,
                         |kind| {
-                            fict_hir::RuntimeBindingKind::HookBinding(imported_reactive_kind(kind))
+                            fict_hir::RuntimeBindingKind::HookBinding(ImportedReactiveKind::from(
+                                kind,
+                            ))
                         },
                     ),
                 });
@@ -577,7 +579,7 @@ pub(crate) fn generate_module_metadata(
     generation.local_hook_returns = local
         .hooks
         .iter()
-        .map(|(binding, hook)| (*binding, imported_hook_return(hook)))
+        .map(|(binding, hook)| (*binding, ImportedHookReturn::from(hook)))
         .collect();
     generation.diagnostics = local.diagnostics;
     generation
@@ -622,41 +624,8 @@ pub(crate) fn infer_local_hook_returns(
     collect_local_facts(core, frontend)
         .hooks
         .iter()
-        .map(|(binding, hook)| (*binding, imported_hook_return(hook)))
+        .map(|(binding, hook)| (*binding, ImportedHookReturn::from(hook)))
         .collect()
-}
-
-fn imported_hook_return(info: &HookReturnInfo) -> ImportedHookReturn {
-    ImportedHookReturn {
-        direct_accessor: info.direct_accessor.as_ref().map(imported_reactive_kind),
-        object_properties: info
-            .object_props
-            .iter()
-            .map(|(key, kind)| ImportedReactiveProperty {
-                key: key.clone(),
-                kind: imported_reactive_kind(kind),
-            })
-            .collect(),
-        array_properties: info
-            .array_props
-            .iter()
-            .map(|(key, kind)| ImportedReactiveProperty {
-                key: key.clone(),
-                kind: imported_reactive_kind(kind),
-            })
-            .collect(),
-    }
-}
-
-const fn imported_reactive_kind(kind: &ReactiveExportKind) -> ImportedReactiveKind {
-    match kind {
-        ReactiveExportKind::Signal => ImportedReactiveKind::Signal,
-        ReactiveExportKind::Memo => ImportedReactiveKind::Memo,
-        ReactiveExportKind::Async => ImportedReactiveKind::Async,
-        ReactiveExportKind::AsyncAccessor => ImportedReactiveKind::AsyncAccessor,
-        ReactiveExportKind::Resource => ImportedReactiveKind::Resource,
-        ReactiveExportKind::Store => ImportedReactiveKind::Store,
-    }
 }
 
 fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> LocalMetadataFacts {
@@ -679,7 +648,7 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
                 .and_then(|binding| core.hir.bindings[binding.as_usize()].import.as_ref())
                 .and_then(|import| import.reactive)
         {
-            local_kinds.insert(local.id, imported_reactive_export_kind(kind));
+            local_kinds.insert(local.id, ReactiveExportKind::from(kind));
             continue;
         }
         let async_alias = root
@@ -742,7 +711,7 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
                         .as_ref()?
                         .reactive
                 })
-                .map(imported_reactive_export_kind)
+                .map(ReactiveExportKind::from)
         }) {
             local_kinds.insert(local.id, kind);
         }
@@ -799,7 +768,7 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
             .as_ref()
             .and_then(|import| import.hook_return.as_ref())
         {
-            seeds.insert(binding.id, hook_info_from_imported(shape));
+            seeds.insert(binding.id, HookReturnInfo::from(shape));
         }
     }
     let mut hooks = seeds.clone();
@@ -1038,7 +1007,7 @@ fn classify_creator_value(
     if !visited.insert(value) {
         return None;
     }
-    let instruction = defining_instruction(function, value)?;
+    let instruction = function.instruction_for_result(value)?;
     match &instruction.kind {
         HirInstructionKind::Call(call) => classify_call_with_import(file, function, call),
         HirInstructionKind::Sequence { values } => values
@@ -1078,7 +1047,7 @@ fn classify_call_with_import(
         Some(_) | None => import.hook_return.as_ref(),
     };
     if let Some(kind) = hook.and_then(|hook| hook.direct_accessor) {
-        return Some(imported_reactive_export_kind(kind));
+        return Some(ReactiveExportKind::from(kind));
     }
     let imported = match &import.imported {
         ImportedName::Named(imported) => imported.as_str(),
@@ -1088,17 +1057,6 @@ fn classify_call_with_import(
         ImportedName::Default => return None,
     };
     runtime_creator_kind(&import.source, imported)
-}
-
-const fn imported_reactive_export_kind(kind: ImportedReactiveKind) -> ReactiveExportKind {
-    match kind {
-        ImportedReactiveKind::Signal => ReactiveExportKind::Signal,
-        ImportedReactiveKind::Memo => ReactiveExportKind::Memo,
-        ImportedReactiveKind::Async => ReactiveExportKind::Async,
-        ImportedReactiveKind::AsyncAccessor => ReactiveExportKind::AsyncAccessor,
-        ImportedReactiveKind::Resource => ReactiveExportKind::Resource,
-        ImportedReactiveKind::Store => ReactiveExportKind::Store,
-    }
 }
 
 fn namespace_call_member<'function>(
@@ -1205,14 +1163,14 @@ fn infer_hook_return(
     }
     let imported_hooks: BTreeMap<_, _> = known_hooks
         .iter()
-        .map(|(binding, info)| (*binding, imported_hook_return(info)))
+        .map(|(binding, info)| (*binding, ImportedHookReturn::from(info)))
         .collect();
     let async_locals =
         fict_reactivity::async_dependent_locals(file, function, &analysis.scopes, &imported_hooks);
     let mut materialized_bindings = known_bindings.clone();
     for fact in &file.runtime_bindings {
         if let fict_hir::RuntimeBindingKind::HookBinding(kind) = fact.kind {
-            materialized_bindings.insert(fact.binding, imported_reactive_export_kind(kind));
+            materialized_bindings.insert(fact.binding, ReactiveExportKind::from(kind));
         }
     }
     let writes = fict_emit::collect_captured_write_bindings(file);
@@ -1303,7 +1261,7 @@ fn collect_hook_branch_shapes(
         visiting.remove(&value);
         return;
     }
-    let Some(instruction) = defining_instruction(function, value) else {
+    let Some(instruction) = function.instruction_for_result(value) else {
         branches.push(HookBranchShape::Direct(HookSlotShape::Plain));
         visiting.remove(&value);
         return;
@@ -1450,8 +1408,9 @@ fn hook_slot_for_value(
         visiting.remove(&value);
         return HookSlotShape::Accessor(kind);
     }
-    if let Some(HirInstructionKind::Read { place }) =
-        defining_instruction(function, value).map(|instruction| &instruction.kind)
+    if let Some(HirInstructionKind::Read { place }) = function
+        .instruction_for_result(value)
+        .map(|instruction| &instruction.kind)
         && let [projection] = place.projections.as_slice()
     {
         let initializer = match place.base {
@@ -1510,7 +1469,10 @@ fn hook_slot_for_value(
         visiting.remove(&value);
         return shape;
     }
-    let shape = match defining_instruction(function, value).map(|instruction| &instruction.kind) {
+    let shape = match function
+        .instruction_for_result(value)
+        .map(|instruction| &instruction.kind)
+    {
         Some(HirInstructionKind::Object { .. } | HirInstructionKind::Array { .. }) => {
             // The public hook contract describes a direct accessor or one flat
             // object/tuple level. A nested accessor cannot be silently erased.
@@ -1832,33 +1794,7 @@ fn hook_info_for_call(
         }
         Some(_) | None => import.hook_return.as_ref(),
     }?;
-    Some(hook_info_from_imported(hook))
-}
-
-fn hook_info_from_imported(hook: &ImportedHookReturn) -> HookReturnInfo {
-    HookReturnInfo {
-        direct_accessor: hook.direct_accessor.map(imported_reactive_export_kind),
-        object_props: hook
-            .object_properties
-            .iter()
-            .map(|property| {
-                (
-                    property.key.clone(),
-                    imported_reactive_export_kind(property.kind),
-                )
-            })
-            .collect(),
-        array_props: hook
-            .array_properties
-            .iter()
-            .map(|property| {
-                (
-                    property.key.clone(),
-                    imported_reactive_export_kind(property.kind),
-                )
-            })
-            .collect(),
-    }
+    Some(HookReturnInfo::from(hook))
 }
 
 fn classify_value(
@@ -1872,7 +1808,7 @@ fn classify_value(
     if !visited.insert(value) {
         return None;
     }
-    let instruction = defining_instruction(function, value)?;
+    let instruction = function.instruction_for_result(value)?;
     if let HirInstructionKind::Read { place } = &instruction.kind
         && place.projections.is_empty()
         && let Some(local) = match place.base {
@@ -1935,17 +1871,6 @@ fn classify_value(
         }
         _ => None,
     }
-}
-
-fn defining_instruction(
-    function: &HirFunction,
-    value: ValueId,
-) -> Option<&fict_hir::HirInstruction> {
-    function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .find(|instruction| instruction.result == Some(value))
 }
 
 fn reactive_binding_kind(kind: ReactiveBindingKind) -> Option<ReactiveExportKind> {
