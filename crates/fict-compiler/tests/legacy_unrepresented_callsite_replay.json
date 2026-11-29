@@ -29,8 +29,8 @@
     "zeroInvocationCallsites": 2,
     "matchedCallsiteExecutions": 1444,
     "replayFixtures": 1222,
-    "reviewedRevision": "ddcde9d93b79b83b2caa73b46701f5b8cec35e26",
-    "reviewedCompilerBuildId": "fict-rust-p1-oxc0.139.0-m2-7b0602d05a8728f2407ab47c9b28fb58d250a269b2f4197086d8b4e0c9b72f01"
+    "reviewedRevision": "69ba8f63e487081de1f24d17655ee28acd74b40f",
+    "reviewedCompilerBuildId": "fict-rust-p1-oxc0.139.0-m2-5bf26ad28531de5c5b1dbed7ca9b1717db9dfc87d2518c589c5824e65a489105"
   },
   "transitionCounts": {
     "ok-to-error": 7,
@@ -8345,8 +8345,8 @@
       "expected": {
         "status": "ok",
         "diagnostics": [],
-        "codeSha256": "dd3eeeaddea1f60912d5814f85890e987261dd09328236652921719985225409",
-        "deterministicResultSha256": "7f26ce037379588ff674ecfb9c34cf3007ac121f3d93241bb6eede6323815838"
+        "codeSha256": "bc052ec4788507820094aee39fe3f766707d0f1aa81915f8fb2c4574e370146f",
+        "deterministicResultSha256": "f3b048cf62c0dfc2aea7c813ad6932101c2bf073f6af123ce74cf46513660a3f"
       },
       "statusTransition": null,
       "transitionPolicy": null
