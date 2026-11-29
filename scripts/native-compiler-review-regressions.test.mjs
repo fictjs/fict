@@ -771,3 +771,25 @@ test('retained keyed components read the current memoized row local and index', 
     assert.deepEqual(result, ['A:0B:1', 'C:0D:1'])
   }
 })
+
+test('unproven store fields and memo results dispatch to the receiver map', async () => {
+  const declarations = `import {$store} from 'fict';
+    function collection(v){return {value:v,map(fn){return [fn(this.value)]}}}`
+  for (const [setup, receiver] of [
+    ['const state=$store({items:collection(7)})', 'state.items'],
+    ['const items=$memo(()=>collection(7))', 'items'],
+  ]) {
+    for (const fine of [true, false]) {
+      assert.deepEqual(
+        await renderCase(
+          {
+            declarations,
+            body: setup + ';return <div>{' + receiver + '.map(x=><i key={x}>{x}</i>)}</div>',
+          },
+          fine,
+        ),
+        ['7'],
+      )
+    }
+  }
+})

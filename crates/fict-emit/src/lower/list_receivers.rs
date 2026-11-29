@@ -78,7 +78,7 @@ fn trusted_receiver(
                         | ReactiveSlotKind::AsyncAccessor
                 )
             })
-            .then_some(false),
+            .then_some(true),
         JsxListReceiver::Binding {
             root,
             projected: true,
@@ -86,6 +86,6 @@ fn trusted_receiver(
         } => reactive
             .get(&root)
             .is_some_and(|site| site.kind == ReactiveSlotKind::Store)
-            .then_some(false),
+            .then_some(true),
     }
 }
