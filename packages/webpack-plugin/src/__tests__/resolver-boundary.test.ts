@@ -17,6 +17,7 @@ import {
   createFixture,
   createWebpackConfiguration,
   fixtureWatchOptions,
+  replaceWatchedFile,
   runApp,
   runCompiler,
   waitForWatchingReady,
@@ -1784,7 +1785,7 @@ describe('@fictjs/webpack-plugin resolver package boundaries', () => {
         stats => buildAssetMatches(stats, /\bcount\s*\*\s*2/),
         { description: 'the plain external-package bundle' },
       )
-      await writeFile(sidecarPath, plainMetadata)
+      await replaceWatchedFile(sidecarPath, plainMetadata)
       const plainStats = await plainBuild
       const plainBundle = await readBundle(root)
       expect(plainBundle).toMatch(/\bcount\s*\*\s*2/)
@@ -1975,7 +1976,7 @@ describe('@fictjs/webpack-plugin resolver package boundaries', () => {
         stats => buildAssetMatches(stats, /\bcount\s*\*\s*2/),
         { description: 'the plain aliased-package bundle' },
       )
-      await writeFile(sidecarPath, plainMetadata)
+      await replaceWatchedFile(sidecarPath, plainMetadata)
       const plainStats = await plainBuild
       const plainBundle = await readBundle(root)
       expect(plainBundle).toMatch(/\bcount\s*\*\s*2/)
@@ -1987,7 +1988,7 @@ describe('@fictjs/webpack-plugin resolver package boundaries', () => {
         stats => buildAssetMatches(stats, /count\(\)\s*\*\s*2/),
         { description: 'the signal aliased-package bundle' },
       )
-      await writeFile(sidecarPath, signalMetadata)
+      await replaceWatchedFile(sidecarPath, signalMetadata)
       const signalStats = await signalBuild
       expect(await readBundle(root)).toMatch(/count\(\)\s*\*\s*2/)
       expect(builtFixtureFiles(signalStats, root)).toContain(entryPath)

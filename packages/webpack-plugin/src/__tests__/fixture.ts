@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rename, utimes, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -61,6 +61,13 @@ export async function backdateFixtureInputs(filenames: readonly string[]): Promi
   // compilation start. Baseline filesystem-cache tests must not depend on fixture creation timing.
   const stableTimestamp = new Date(Date.now() - 10_000)
   await Promise.all(filenames.map(filename => utimes(filename, stableTimestamp, stableTimestamp)))
+}
+
+export async function replaceWatchedFile(filename: string, source: string): Promise<void> {
+  // A polling rebuild can start between truncation and the first write to the watched file.
+  const pending = `${filename}.next`
+  await writeFile(pending, source)
+  await rename(pending, filename)
 }
 
 export function createWebpackConfiguration(

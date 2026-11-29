@@ -12,6 +12,7 @@ import {
   createFixture,
   createWebpackConfiguration,
   fixtureWatchOptions,
+  replaceWatchedFile,
   runCompiler,
   waitForWatchingReady,
 } from './fixture'
@@ -231,7 +232,7 @@ describe('@fictjs/webpack-plugin package metadata', () => {
         stats => buildAssetMatches(stats, /\bcount\s*\*\s*2/),
         { description: 'the plain sidecar bundle' },
       )
-      await writeFile(sidecarPath, hookMetadata(false))
+      await replaceWatchedFile(sidecarPath, hookMetadata(false))
       const sidecarStats = await sidecarBuild
       const plainBundle = await readBundle(root)
       expect(plainBundle).toMatch(/\bcount\s*\*\s*2/)
@@ -245,7 +246,7 @@ describe('@fictjs/webpack-plugin package metadata', () => {
         stats => buildAssetMatches(stats, /count\(\)\s*\*\s*2/),
         { description: 'the reactive manifest bundle' },
       )
-      await writeFile(packagePath, packageJson('./reactive-again.fict.meta.json'))
+      await replaceWatchedFile(packagePath, packageJson('./reactive-again.fict.meta.json'))
       const manifestStats = await manifestBuild
       expect(await readBundle(root)).toMatch(/count\(\)\s*\*\s*2/)
       expect(builtFixtureFiles(manifestStats, root)).toContain(entryPath)
@@ -376,7 +377,7 @@ describe('@fictjs/webpack-plugin package metadata', () => {
       const rebuilt = builds.nextMatching(stats => buildAssetMatches(stats, /\bcount\s*\*\s*2/), {
         description: 'the plain managed-package bundle',
       })
-      await writeFile(realSidecarPath, hookMetadata(false))
+      await replaceWatchedFile(realSidecarPath, hookMetadata(false))
       const changedStats = await rebuilt
       const changedBundle = await readBundle(root)
       expect(changedBundle).toMatch(/\bcount\s*\*\s*2/)
