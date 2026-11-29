@@ -336,7 +336,17 @@ function serializeElement(element: Element, serializedParent: Element | null): s
   if (childSource !== element) {
     assertSafeTemplateContent(childSource)
   }
-  html += serializeHtmlChildren(childSource)
+  const children = serializeHtmlChildren(childSource)
+  // HTML parsing discards the first LF immediately after these opening tags.
+  if (
+    isHtml &&
+    children.startsWith('\n') &&
+    (normalizedTagName === 'pre' ||
+      normalizedTagName === 'listing' ||
+      normalizedTagName === 'textarea')
+  )
+    html += '\n'
+  html += children
   if (
     isHtml &&
     (HTML_RAW_TEXT_ELEMENTS.has(normalizedTagName) || HTML_RCDATA_ELEMENTS.has(normalizedTagName))
@@ -835,7 +845,12 @@ function serializeText(value: string, parentElement: Element | null): string {
   const rawTextTagName = getRawTextTagName(parentElement)
   if (rawTextTagName) return escapeRawTextEndTag(value, rawTextTagName)
 
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  // Character references survive the HTML parser's newline normalization.
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/\r/g, '&#13;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
 }
 
 function escapeRawTextEndTag(value: string, tagName: string): string {

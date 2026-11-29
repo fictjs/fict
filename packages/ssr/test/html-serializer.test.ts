@@ -930,3 +930,27 @@ describe('foreign-namespace resumable host validation', () => {
     expect(serializeHtmlNode(host)).toBe('<fict-host><circle></circle></fict-host>')
   })
 })
+
+describe('text newline round trips', () => {
+  it('preserves CR and CRLF in ordinary and escapable text', () => {
+    const { document } = parseHTML('<html></html>')
+    for (const tag of ['p', 'title', 'textarea']) {
+      const el = document.createElement(tag)
+      el.textContent = 'a\r\nb\rc & <'
+      expect(serializeHtmlNode(el)).toBe(`<${tag}>a&#13;\nb&#13;c &amp; &lt;</${tag}>`)
+    }
+  })
+
+  it('protects exactly the initial LF consumed by the parser', () => {
+    const { document } = parseHTML('<html></html>')
+    for (const tag of ['pre', 'listing', 'textarea', 'p']) {
+      const el = document.createElement(tag)
+      el.textContent = '\nfirst\nsecond'
+      const prefix = tag === 'p' ? '' : '\n'
+      expect(serializeHtmlNode(el)).toBe(`<${tag}>${prefix}\nfirst\nsecond</${tag}>`)
+    }
+    const pre = document.createElement('pre')
+    pre.append(document.createComment('start'), document.createTextNode('\nfirst'))
+    expect(serializeHtmlNode(pre)).toBe('<pre><!--start-->\nfirst</pre>')
+  })
+})
