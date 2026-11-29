@@ -62,10 +62,16 @@ struct StateIdentityAnalysis<'a> {
     capture_write_bindings: BTreeSet<BindingId>,
     reassigned_bindings: BTreeSet<BindingId>,
     state_receiver_bindings: BTreeMap<BindingId, StateReceiverKind>,
-    state_alias_bindings: BTreeMap<BindingId, ()>,
+    state_alias_owners: BTreeMap<BindingId, FunctionId>,
     local_functions: BTreeMap<BindingId, FunctionId>,
     written_globals: BTreeSet<String>,
     value_visits: Cell<usize>,
+}
+
+#[derive(Default)]
+struct IdentityTraversal {
+    values: BTreeSet<(FunctionId, ValueId)>,
+    callees: BTreeSet<FunctionId>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -280,21 +286,20 @@ impl<'a> StateIdentityAnalysis<'a> {
             definition_locations.push(definitions);
         }
         let mut state_receiver_bindings = BTreeMap::new();
+        let mut state_alias_owners = BTreeMap::new();
         for (function_index, analysis) in analyses.iter().enumerate() {
-            let Some(function) = hir.functions.get(function_index) else {
-                continue;
-            };
+            let function = &hir.functions[function_index];
             for fact in &analysis.scopes.bindings {
                 if fact.kind != ReactiveBindingKind::State {
                     continue;
                 }
-                let Some(binding) = function
-                    .locals
-                    .get(fact.name.local.as_usize())
-                    .and_then(|local| local.binding)
-                else {
+                let local = &function.locals[fact.name.local.as_usize()];
+                let Some(binding) = local.binding else {
                     continue;
                 };
+                if local.kind != LocalKind::Capture {
+                    state_alias_owners.insert(binding, function.id);
+                }
                 let receiver = definition_source_value(function, fact.location)
                     .and_then(|value| function.instruction_for_result(value))
                     .and_then(|instruction| match &instruction.kind {
@@ -366,11 +371,7 @@ impl<'a> StateIdentityAnalysis<'a> {
                 receiver_dependents.entry(source).or_default().push(target);
             }
         }
-        let mut state_alias_bindings = state_receiver_bindings
-            .keys()
-            .map(|&binding| (binding, ()))
-            .collect();
-        fict_reactivity::propagate_binding_aliases(&projected_aliases, &mut state_alias_bindings);
+        fict_reactivity::propagate_binding_aliases(&projected_aliases, &mut state_alias_owners);
         fict_reactivity::propagate_binding_aliases(
             &receiver_dependents,
             &mut state_receiver_bindings,
@@ -385,7 +386,7 @@ impl<'a> StateIdentityAnalysis<'a> {
             capture_write_bindings,
             reassigned_bindings,
             state_receiver_bindings,
-            state_alias_bindings,
+            state_alias_owners,
             local_functions,
             written_globals,
             value_visits: Cell::new(0),
@@ -3000,14 +3001,13 @@ fn place_depends_on_state(
         PlaceBase::Local(local) => ssa_name_before(analysis, WriteLocation { local, ..location })
             .is_some_and(|name| name_resolves_to_set(name, state_names)),
         PlaceBase::Ssa(name) => name_resolves_to_set(name, state_names),
-        PlaceBase::Value(value) => value_preserves_state_identity_in(
+        PlaceBase::Value(value) => value_preserves_state_identity(
             identity,
             function,
             analysis,
             value,
             state_names,
             state_this_functions,
-            &mut BTreeSet::new(),
         ),
         PlaceBase::Global(_) => false,
     }
@@ -3626,7 +3626,7 @@ fn value_preserves_state_identity(
         value,
         state_names,
         state_this_functions,
-        &mut BTreeSet::new(),
+        &mut IdentityTraversal::default(),
     )
 }
 
@@ -3637,13 +3637,13 @@ fn value_preserves_state_identity_in(
     value: ValueId,
     state_names: &BTreeSet<SsaName>,
     state_this_functions: &BTreeSet<FunctionId>,
-    visiting: &mut BTreeSet<(FunctionId, ValueId)>,
+    visiting: &mut IdentityTraversal,
 ) -> bool {
     identity
         .value_visits
         .set(identity.value_visits.get().saturating_add(1));
     let visit_key = (function.id, value);
-    if !visiting.insert(visit_key) {
+    if !visiting.values.insert(visit_key) {
         return false;
     }
     let result = match function
@@ -3661,7 +3661,7 @@ fn value_preserves_state_identity_in(
         }
         Some(ValueKind::InstructionResult) => {
             let Some(instruction) = identity.instruction_for_result(function, value) else {
-                visiting.remove(&visit_key);
+                visiting.values.remove(&visit_key);
                 return false;
             };
             let location = identity.instruction_location(function.id, value);
@@ -3690,7 +3690,7 @@ fn value_preserves_state_identity_in(
                         place,
                         state_names,
                     ) {
-                        visiting.remove(&visit_key);
+                        visiting.values.remove(&visit_key);
                         return false;
                     }
                     let base_preserves = place_preserves_state_identity(
@@ -3721,29 +3721,6 @@ fn value_preserves_state_identity_in(
                     state_this_functions,
                     visiting,
                 ),
-                HirInstructionKind::Conditional {
-                    consequent,
-                    alternate,
-                    ..
-                } => {
-                    value_preserves_state_identity_in(
-                        identity,
-                        function,
-                        analysis,
-                        *consequent,
-                        state_names,
-                        state_this_functions,
-                        visiting,
-                    ) || value_preserves_state_identity_in(
-                        identity,
-                        function,
-                        analysis,
-                        *alternate,
-                        state_names,
-                        state_this_functions,
-                        visiting,
-                    )
-                }
                 HirInstructionKind::Sequence { values } => values.last().is_some_and(|value| {
                     value_preserves_state_identity_in(
                         identity,
@@ -3755,7 +3732,12 @@ fn value_preserves_state_identity_in(
                         visiting,
                     )
                 }),
-                HirInstructionKind::Binary {
+                HirInstructionKind::Conditional {
+                    consequent: left,
+                    alternate: right,
+                    ..
+                }
+                | HirInstructionKind::Binary {
                     operator:
                         fict_hir::BinaryOperator::LogicalAnd
                         | fict_hir::BinaryOperator::LogicalOr
@@ -3794,7 +3776,7 @@ fn value_preserves_state_identity_in(
                             visiting,
                         );
                         let Some(method) = state_method_name(function, place) else {
-                            visiting.remove(&visit_key);
+                            visiting.values.remove(&visit_key);
                             return receiver_preserves;
                         };
                         if state_method_returns_scalar(call.state_receiver_kind, &method) {
@@ -3909,7 +3891,7 @@ fn value_preserves_state_identity_in(
         }
         None => false,
     };
-    visiting.remove(&visit_key);
+    visiting.values.remove(&visit_key);
     result
 }
 
@@ -3922,7 +3904,7 @@ fn place_preserves_state_identity(
     location: Option<InstructionLocation>,
     state_names: &BTreeSet<SsaName>,
     state_this_functions: &BTreeSet<FunctionId>,
-    visiting: &mut BTreeSet<(FunctionId, ValueId)>,
+    visiting: &mut IdentityTraversal,
 ) -> bool {
     match place.base {
         PlaceBase::Local(local) => location
@@ -3961,7 +3943,7 @@ fn local_call_returns_state_identity(
     call_location: Option<InstructionLocation>,
     caller_state_names: &BTreeSet<SsaName>,
     state_this_functions: &BTreeSet<FunctionId>,
-    visiting: &mut BTreeSet<(FunctionId, ValueId)>,
+    visiting: &mut IdentityTraversal,
 ) -> bool {
     let Some(call_location) = call_location else {
         return false;
@@ -3978,7 +3960,7 @@ fn local_call_returns_state_identity(
         return false;
     }
 
-    // Captures keep their lexical binding identity even when the caller only captures the getter.
+    // A getter can expose an outer capture. State allocated anywhere inside this call is fresh.
     let mut callee_state_names: BTreeSet<_> = callee_analysis
         .ssa
         .definitions
@@ -3992,7 +3974,10 @@ fn local_call_returns_state_identity(
             }
             let local = &callee.locals[definition.name.local.as_usize()];
             let binding = local.binding?;
-            (identity.state_alias_bindings.contains_key(&binding)
+            (identity
+                .state_alias_owners
+                .get(&binding)
+                .is_some_and(|owner| *owner != callee.id && !visiting.callees.contains(owner))
                 || (local.kind == LocalKind::Capture
                     && caller_state_names
                         .iter()
@@ -4020,10 +4005,10 @@ fn local_call_returns_state_identity(
             callee_state_names.insert(*entry);
         }
     }
-    if callee_state_names.is_empty() && !callee.parameters.is_empty() {
+    if !visiting.callees.insert(callee.id) {
         return false;
     }
-    callee.blocks.iter().any(|block| {
+    let preserves = callee.blocks.iter().any(|block| {
         let TerminatorKind::Return { value: Some(value) } = block.terminator.kind else {
             return false;
         };
@@ -4036,7 +4021,9 @@ fn local_call_returns_state_identity(
             state_this_functions,
             visiting,
         )
-    })
+    });
+    visiting.callees.remove(&callee.id);
+    preserves
 }
 
 fn resolved_local_callee<'a>(

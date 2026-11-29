@@ -2618,6 +2618,7 @@ fn local_getters_preserve_captured_state_identity_and_fresh_container_boundaries
         "const get = () => state.inner; get().n = 2",
         "function get() { return state.inner }; get().n++",
         "const get = () => state.inner; const wrap = () => get(); wrap().n++",
+        "const get = () => state.inner; const wrap = _ => get(); wrap(0).n++",
         "const inner = state.inner; const get = () => inner; get().n++",
         "const get = () => { const inner = state.inner; return inner }; get().n++",
         "const get = () => state.inner; const read = get; read().n++",

@@ -69,6 +69,48 @@ test('returned callback diagnostics survive an unrelated immutable history', () 
 })
 
 for (const strictGuarantee of [false, true]) {
+  test(`bindings returned by hooks with their own state can be reassigned (strictGuarantee=${strictGuarantee})`, async () => {
+    const code = compile(
+      `
+      import { $state, render } from 'fict'
+      let root
+      function usePair() { const count = $state(0); return [count] }
+      function useCount() { const count = $state(1); return count }
+      function useCounter() { const count = $state(0); return { count } }
+      function useWrapped() {
+        const count = $state(2)
+        const read = () => count
+        const wrap = () => read()
+        return wrap()
+      }
+      function App() {
+        let pair = usePair()
+        let count = useCount()
+        let wrapped = useWrapped()
+        const counter = useCounter()
+        const alias = (0, counter)
+        pair = [1]
+        count = 2
+        wrapped = 3
+        alias.count = 3
+        alias.count++
+        return <span>{pair[0]}:{count}:{wrapped}:{alias.count}</span>
+      }
+      export function mount(host) { root = host; return render(() => <App />, host) }
+      export function observe() { return root.textContent }
+    `,
+      { strictGuarantee },
+    )
+    assert.deepEqual(
+      await executeDomCommonJs(code, {
+        mountExport: 'mount',
+        observeExport: 'observe',
+        steps: [{ kind: 'record', label: 'mounted' }],
+      }),
+      [{ label: 'mounted', value: '1:2:3:4' }],
+    )
+  })
+
   test(`immutable history preserves callback effects (strictGuarantee=${strictGuarantee})`, async () => {
     const code = compile(
       `
