@@ -387,3 +387,27 @@ test('preserves dynamic import semantics from compiled CommonJS output', async (
     rmSync(fixtureRoot, { force: true, recursive: true })
   }
 })
+
+test('star exports propagate late additions and ambiguities through a require cycle', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fict-star-cycle-'))
+  try {
+    for (const [name, source] of Object.entries({
+      a: 'export * from "./b.cjs";export * from "./c.cjs";export * from "./d.cjs"',
+      b: 'export * from "./a.cjs"',
+      c: 'export let n=3;export const clash=1;export function inc(){n++}',
+      d: 'export const clash=2',
+    })) {
+      const file = path.join(dir, name + '.cjs')
+      writeFileSync(file, compileCommonJs(source, file))
+    }
+    const a = require(path.join(dir, 'a.cjs')),
+      b = require(path.join(dir, 'b.cjs'))
+    assert.deepEqual(Object.keys(b).sort(), ['inc', 'n'])
+    assert.equal(a.n, 3)
+    b.inc()
+    assert.equal(b.n, 4)
+    assert.ok(!Object.hasOwn(a, 'clash'))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
