@@ -35518,7 +35518,7 @@ fn enforces_effect_and_memo_control_flow_placement() {
             "FICT-E001",
         ),
         (
-            "import { $memo } from 'fict'; { $memo(() => value); }",
+            "import { $memo } from 'fict'; const memo = $memo(() => value);",
             "FICT-M001",
         ),
     ] {

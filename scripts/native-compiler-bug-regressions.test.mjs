@@ -3229,3 +3229,27 @@ test('Unicode prop, rest and control-flow bindings survive EmitIR verification',
       return () => 状态
     }`)
 })
+
+test('memo slots are allocated at setup before JSX consumers run', () => {
+  for (const body of [
+    'return <div>{$memo(() => 1)}</div>',
+    'return <div title={$memo(() => 1)}/>',
+    'return <button onClick={() => { const x = $memo(() => 1) }}/>',
+    '{ const x = $memo(() => 1) } return <div/>',
+  ]) {
+    const result = native.transformSync({
+      filename: 'memo.tsx',
+      code: `import {$memo} from 'fict'; export function App(){${body}}`,
+    })
+    assert.ok(result.diagnostics.some(d => d.code === 'FICT-PLACEMENT-MEMO-CONTROL'))
+    assert.ok(!result.code)
+  }
+  const exported = native.transformSync({
+    filename: 'module.ts',
+    code: "import {$memo} from 'fict'; export default $memo(() => 1)",
+  })
+  assert.ok(exported.code, JSON.stringify(exported.diagnostics))
+  compile(
+    "import {$memo,$state} from 'fict'; export function App(){ let n=$state(1); const x=$memo(()=>n+1); return <div>{x}</div> }",
+  )
+})

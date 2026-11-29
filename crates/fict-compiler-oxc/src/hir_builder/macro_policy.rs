@@ -275,7 +275,13 @@ impl Builder<'_, '_> {
                     }
                 }
                 FictMacroKind::Memo => {
-                    if call.conditional_or_loop {
+                    if call.inside_jsx
+                        || !call.immediate_statement
+                        || (self.is_placement_nested(call.owner)
+                            && self.functions[call.owner.as_usize()].kind
+                                != FunctionKind::RuntimeScope)
+                        || (call.direct_variable != Some(true) && !call.immediate_default_export)
+                    {
                         self.diagnostics.push(
                             error(
                                 "FICT-PLACEMENT-MEMO-CONTROL",
