@@ -116,6 +116,7 @@ mod inline_jsx_functions;
 mod jsx_spread_children;
 mod lifecycle_cleanup;
 mod list_receivers;
+mod literal_members;
 use list_receivers::raw_jsx_list_expression;
 mod eager_jsx;
 mod implicit_reads;

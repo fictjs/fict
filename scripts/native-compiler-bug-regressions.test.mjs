@@ -3896,6 +3896,21 @@ test('HTML nesting follows the rendered value of stable local bindings', () => {
     ['let child = <a/>; child = <b/>; return <a>{child}</a>', false],
     ['const f = () => <a/>; return <a onClick={f}><span/></a>', false],
     ['const link = <a/>; return <a>{false && link}</a>', false],
+    ['const parts={link:<a/>}; return <a>{parts.link}</a>', true],
+    ['const parts=[<a/>]; const alias=parts; return <a>{alias[0]}</a>', true],
+    ['const parts={items:[<a/>]}; const link=parts.items[0]; return <a>{link}</a>', true],
+    ['const parts={rows:[1].map(i=><tr key={i}/>)}; return <table>{parts.rows}</table>', true],
+    ['const parts={link:<a/>,label:<span/>}; return <a>{parts.label}</a>', false],
+    ['const parts={link:<a/>}; parts.link=<b/>; return <a>{parts.link}</a>', false],
+    ['const parts=[<a/>]; const alias=parts; alias[0]=<b/>; return <a>{parts[0]}</a>', false],
+    [
+      'const parts={items:[<a/>]}; const items=parts.items; items.pop(); return <a>{parts.items[0]}</a>',
+      false,
+    ],
+    ['const parts={link:<a/>,...unknown}; return <a>{parts.link}</a>', false],
+    ['const parts=[...unknown,<a/>]; return <a>{parts[1]}</a>', false],
+    ['const parts={link:<a/>, link:<b/>}; return <a>{parts.link}</a>', false],
+    ['const parts={link:<a/>}; return <section>{parts.link}</section>', false],
   ]
   for (const [body, invalid] of cases) {
     for (const fineGrainedDom of [false, true]) {

@@ -11,6 +11,7 @@ use oxc::{
     },
     ast_visit::{Visit, walk::walk_jsx_element},
     semantic::{Semantic, SymbolId},
+    span::GetSpan,
     syntax::operator::LogicalOperator,
 };
 
@@ -21,9 +22,9 @@ use super::{identifier_symbol, source_span};
 /// This intentionally follows the authored tag category instead of resolved binding names:
 /// lowercase/custom-element and namespaced tags are native, while component/member/`this` tags
 /// belong to component props lowering.
-pub(super) fn collect(
-    program: &Program<'_>,
-    semantic: &Semantic<'_>,
+pub(super) fn collect<'a>(
+    program: &Program<'a>,
+    semantic: &Semantic<'a>,
 ) -> (Vec<SourceSpan>, Vec<(SourceSpan, &'static str)>) {
     let mut collector = NativeSpreadCollector {
         semantic,
@@ -65,14 +66,16 @@ struct NestingCheck<'s, 'r> {
     rule: NestingRule<'r>,
     semantic: &'s Semantic<'s>,
     pending: Vec<(SymbolId, RenderUse)>,
+    members: BTreeSet<(u32, u32, RenderUse)>,
 }
 
-impl NestingCheck<'_, '_> {
-    fn matches(semantic: &Semantic<'_>, rule: NestingRule<'_>, children: &[JSXChild<'_>]) -> bool {
+impl<'s> NestingCheck<'s, '_> {
+    fn matches(semantic: &Semantic<'s>, rule: NestingRule<'_>, children: &[JSXChild<'s>]) -> bool {
         let mut check = NestingCheck {
             rule,
             semantic,
             pending: Vec::new(),
+            members: BTreeSet::new(),
         };
         if children.iter().any(|child| match rule {
             NestingRule::TableRowOrColumn => check.dynamic_table_child(child),
@@ -118,7 +121,7 @@ impl NestingCheck<'_, '_> {
         false
     }
 
-    fn child_matches(&mut self, child: &JSXChild<'_>) -> bool {
+    fn child_matches(&mut self, child: &JSXChild<'s>) -> bool {
         match child {
             JSXChild::Element(element) => self.element_matches(element),
             JSXChild::Fragment(fragment) => fragment
@@ -133,7 +136,7 @@ impl NestingCheck<'_, '_> {
         }
     }
 
-    fn element_matches(&mut self, element: &JSXElement<'_>) -> bool {
+    fn element_matches(&mut self, element: &JSXElement<'s>) -> bool {
         let Some(name) = tag(element) else {
             return false;
         };
@@ -193,7 +196,7 @@ impl NestingCheck<'_, '_> {
                 .any(|child| self.child_matches(child))
     }
 
-    fn statement_matches(&mut self, statement: &Statement<'_>) -> bool {
+    fn statement_matches(&mut self, statement: &Statement<'s>) -> bool {
         match statement {
             Statement::ReturnStatement(ret) => ret
                 .argument
@@ -240,9 +243,12 @@ impl NestingCheck<'_, '_> {
         }
     }
 
-    fn expression_matches(&mut self, expression: &Expression<'_>) -> bool {
+    fn expression_matches(&mut self, expression: &Expression<'s>) -> bool {
         match expression.get_inner_expression() {
             Expression::Identifier(id) => self.reference(id, RenderUse::Value),
+            member if member.is_member_expression() => {
+                self.member_matches(member, RenderUse::Value)
+            }
             Expression::JSXElement(element) => self.element_matches(element),
             Expression::JSXFragment(fragment) => fragment
                 .children
@@ -295,9 +301,22 @@ impl NestingCheck<'_, '_> {
         }
     }
 
-    fn callback_matches(&mut self, expression: &Expression<'_>) -> bool {
+    fn member_matches(&mut self, member: &Expression<'s>, usage: RenderUse) -> bool {
+        let span = member.span();
+        self.members.insert((span.start, span.end, usage))
+            && super::literal_members::value(self.semantic, member).is_some_and(|value| match usage
+            {
+                RenderUse::Value => self.expression_matches(value),
+                RenderUse::Callback => self.callback_matches(value),
+            })
+    }
+
+    fn callback_matches(&mut self, expression: &Expression<'s>) -> bool {
         match expression.get_inner_expression() {
             Expression::Identifier(id) => self.reference(id, RenderUse::Callback),
+            member if member.is_member_expression() => {
+                self.member_matches(member, RenderUse::Callback)
+            }
             Expression::ArrowFunctionExpression(callback) => match callback.get_expression() {
                 Some(expr) => self.expression_matches(expr),
                 None => callback
@@ -317,7 +336,7 @@ impl NestingCheck<'_, '_> {
         }
     }
     // A static row can be normalized to a tbody. A dynamic row needs its markers inside that section.
-    fn dynamic_table_child(&mut self, child: &JSXChild<'_>) -> bool {
+    fn dynamic_table_child(&mut self, child: &JSXChild<'s>) -> bool {
         match child {
             JSXChild::Fragment(fragment) => fragment
                 .children
@@ -343,7 +362,7 @@ fn known_truthiness(expression: &Expression<'_>) -> Option<bool> {
     }
 }
 
-impl<'a> Visit<'a> for NativeSpreadCollector<'_> {
+impl<'a> Visit<'a> for NativeSpreadCollector<'a> {
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
         if tag(element) == Some("p")
             && NestingCheck::matches(self.semantic, NestingRule::Paragraph, &element.children)
