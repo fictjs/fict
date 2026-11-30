@@ -3860,3 +3860,37 @@ test('conditional return replay detects writes through aliases and synchronous c
     ['off', '2:local', 'off', '3:local'],
   )
 })
+
+test('HTML nesting follows the rendered value of stable local bindings', () => {
+  const cases = [
+    ['const inner = <a/>; const alias = inner; return <a>{alias}</a>', true],
+    ['const rows = [1].map(n => <tr key={n}><td/></tr>); return <table>{rows}</table>', true],
+    [
+      'function row(n){ return <tr key={n}/> } const rows = [1].map(row); return <table>{rows}</table>',
+      true,
+    ],
+    [
+      'const rows = [1].map(n => <tr key={n}/>); return <table><tbody>{rows}</tbody></table>',
+      false,
+    ],
+    ['const inner = <a/>; {const inner = <span/>; return <a>{inner}</a>}', false],
+    ['let child = <a/>; child = <b/>; return <a>{child}</a>', false],
+    ['const f = () => <a/>; return <a onClick={f}><span/></a>', false],
+    ['const link = <a/>; return <a>{false && link}</a>', false],
+  ]
+  for (const [body, invalid] of cases) {
+    for (const fineGrainedDom of [false, true]) {
+      const result = native.transformSync({
+        code: `export function App() { ${body} }`,
+        filename: '/bound-nesting.tsx',
+        options: { fineGrainedDom, strictGuarantee: true },
+      })
+      assert.equal(
+        result.diagnostics.some(d => d.code === 'FICT-J006'),
+        invalid,
+        body,
+      )
+      if (!invalid) assert.ok(result.code, JSON.stringify(result.diagnostics))
+    }
+  }
+})

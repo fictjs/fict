@@ -2,22 +2,31 @@ use std::collections::BTreeSet;
 
 use fict_diagnostics::SourceSpan;
 use oxc::{
-    ast::ast::{
-        Expression, JSXAttributeItem, JSXChild, JSXElement, JSXElementName, Program, Statement,
+    ast::{
+        AstKind,
+        ast::{
+            BindingPattern, Expression, JSXAttributeItem, JSXChild, JSXElement, JSXElementName,
+            Program, Statement,
+        },
     },
     ast_visit::{Visit, walk::walk_jsx_element},
+    semantic::{Semantic, SymbolId},
     syntax::operator::LogicalOperator,
 };
 
-use super::source_span;
+use super::{identifier_symbol, source_span};
 
 /// Return the first spread attribute on every intrinsic JSX element.
 ///
 /// This intentionally follows the authored tag category instead of resolved binding names:
 /// lowercase/custom-element and namespaced tags are native, while component/member/`this` tags
 /// belong to component props lowering.
-pub(super) fn collect(program: &Program<'_>) -> (Vec<SourceSpan>, Vec<(SourceSpan, &'static str)>) {
+pub(super) fn collect(
+    program: &Program<'_>,
+    semantic: &Semantic<'_>,
+) -> (Vec<SourceSpan>, Vec<(SourceSpan, &'static str)>) {
     let mut collector = NativeSpreadCollector {
+        semantic,
         spans: BTreeSet::new(),
         invalid: Vec::new(),
     };
@@ -25,7 +34,8 @@ pub(super) fn collect(program: &Program<'_>) -> (Vec<SourceSpan>, Vec<(SourceSpa
     (collector.spans.into_iter().collect(), collector.invalid)
 }
 
-struct NativeSpreadCollector {
+struct NativeSpreadCollector<'s> {
+    semantic: &'s Semantic<'s>,
     spans: BTreeSet<SourceSpan>,
     invalid: Vec<(SourceSpan, &'static str)>,
 }
@@ -45,8 +55,70 @@ enum NestingRule<'a> {
     TableRowOrColumn,
 }
 
-impl NestingRule<'_> {
-    fn child_matches(self, child: &JSXChild<'_>) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum RenderUse {
+    Value,
+    Callback,
+}
+
+struct NestingCheck<'s, 'r> {
+    rule: NestingRule<'r>,
+    semantic: &'s Semantic<'s>,
+    pending: Vec<(SymbolId, RenderUse)>,
+}
+
+impl NestingCheck<'_, '_> {
+    fn matches(semantic: &Semantic<'_>, rule: NestingRule<'_>, children: &[JSXChild<'_>]) -> bool {
+        let mut check = NestingCheck {
+            rule,
+            semantic,
+            pending: Vec::new(),
+        };
+        if children.iter().any(|child| match rule {
+            NestingRule::TableRowOrColumn => check.dynamic_table_child(child),
+            _ => check.child_matches(child),
+        }) {
+            return true;
+        }
+        // Follow bindings iteratively. Aliases may be cyclic or much deeper than the JSX tree.
+        let mut seen = BTreeSet::new();
+        while let Some((symbol, usage)) = check.pending.pop() {
+            if !seen.insert((symbol, usage)) || semantic.scoping().symbol_is_mutated(symbol) {
+                continue;
+            }
+            match semantic.symbol_declaration(symbol).kind() {
+                AstKind::VariableDeclarator(decl) if matches!(&decl.id, BindingPattern::BindingIdentifier(id) if id.symbol_id.get() == Some(symbol)) => {
+                    if decl.init.as_ref().is_some_and(|expr| match usage {
+                        RenderUse::Value => check.expression_matches(expr),
+                        RenderUse::Callback => check.callback_matches(expr),
+                    }) {
+                        return true;
+                    }
+                }
+                AstKind::Function(func)
+                    if usage == RenderUse::Callback
+                        && func.body.as_ref().is_some_and(|body| {
+                            body.statements
+                                .iter()
+                                .any(|stmt| check.statement_matches(stmt))
+                        }) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn reference(&mut self, id: &oxc::ast::ast::IdentifierReference<'_>, usage: RenderUse) -> bool {
+        if let Some(symbol) = identifier_symbol(self.semantic.scoping(), id) {
+            self.pending.push((symbol, usage));
+        }
+        false
+    }
+
+    fn child_matches(&mut self, child: &JSXChild<'_>) -> bool {
         match child {
             JSXChild::Element(element) => self.element_matches(element),
             JSXChild::Fragment(fragment) => fragment
@@ -61,14 +133,14 @@ impl NestingRule<'_> {
         }
     }
 
-    fn element_matches(self, element: &JSXElement<'_>) -> bool {
+    fn element_matches(&mut self, element: &JSXElement<'_>) -> bool {
         let Some(name) = tag(element) else {
             return false;
         };
-        match self {
-            Self::TableRowOrColumn => return matches!(name, "tr" | "col"),
-            Self::Nested(forbidden) if name == forbidden => return true,
-            Self::Paragraph
+        match self.rule {
+            NestingRule::TableRowOrColumn => return matches!(name, "tr" | "col"),
+            NestingRule::Nested(forbidden) if name == forbidden => return true,
+            NestingRule::Paragraph
                 if matches!(
                     name,
                     "address"
@@ -111,7 +183,7 @@ impl NestingRule<'_> {
             {
                 return true;
             }
-            Self::Paragraph if name == "button" => return false,
+            NestingRule::Paragraph if name == "button" => return false,
             _ => {}
         }
         !matches!(name, "svg" | "math" | "object" | "template")
@@ -121,7 +193,7 @@ impl NestingRule<'_> {
                 .any(|child| self.child_matches(child))
     }
 
-    fn statement_matches(self, statement: &Statement<'_>) -> bool {
+    fn statement_matches(&mut self, statement: &Statement<'_>) -> bool {
         match statement {
             Statement::ReturnStatement(ret) => ret
                 .argument
@@ -168,8 +240,9 @@ impl NestingRule<'_> {
         }
     }
 
-    fn expression_matches(self, expression: &Expression<'_>) -> bool {
+    fn expression_matches(&mut self, expression: &Expression<'_>) -> bool {
         match expression.get_inner_expression() {
+            Expression::Identifier(id) => self.reference(id, RenderUse::Value),
             Expression::JSXElement(element) => self.element_matches(element),
             Expression::JSXFragment(fragment) => fragment
                 .children
@@ -212,34 +285,45 @@ impl NestingRule<'_> {
                     matches!(member.static_property_name(), Some("map" | "flatMap"))
                 }) =>
             {
-                match call
-                    .arguments
+                call.arguments
                     .first()
                     .and_then(|arg| arg.as_expression())
-                    .map(Expression::get_inner_expression)
-                {
-                    Some(Expression::ArrowFunctionExpression(callback)) => {
-                        callback.get_expression().map_or_else(
-                            || {
-                                callback
-                                    .body
-                                    .statements
-                                    .iter()
-                                    .any(|stmt| self.statement_matches(stmt))
-                            },
-                            |expr| self.expression_matches(expr),
-                        )
-                    }
-                    Some(Expression::FunctionExpression(callback)) => {
-                        callback.body.as_ref().is_some_and(|body| {
-                            body.statements
-                                .iter()
-                                .any(|stmt| self.statement_matches(stmt))
-                        })
-                    }
-                    _ => false,
-                }
+                    .is_some_and(|expr| self.callback_matches(expr))
             }
+            Expression::CallExpression(call) => self.callback_matches(&call.callee),
+            _ => false,
+        }
+    }
+
+    fn callback_matches(&mut self, expression: &Expression<'_>) -> bool {
+        match expression.get_inner_expression() {
+            Expression::Identifier(id) => self.reference(id, RenderUse::Callback),
+            Expression::ArrowFunctionExpression(callback) => match callback.get_expression() {
+                Some(expr) => self.expression_matches(expr),
+                None => callback
+                    .body
+                    .statements
+                    .iter()
+                    .any(|stmt| self.statement_matches(stmt)),
+            },
+            Expression::FunctionExpression(callback) => {
+                callback.body.as_ref().is_some_and(|body| {
+                    body.statements
+                        .iter()
+                        .any(|stmt| self.statement_matches(stmt))
+                })
+            }
+            _ => false,
+        }
+    }
+    // A static row can be normalized to a tbody. A dynamic row needs its markers inside that section.
+    fn dynamic_table_child(&mut self, child: &JSXChild<'_>) -> bool {
+        match child {
+            JSXChild::Fragment(fragment) => fragment
+                .children
+                .iter()
+                .any(|child| self.dynamic_table_child(child)),
+            JSXChild::ExpressionContainer(_) => self.child_matches(child),
             _ => false,
         }
     }
@@ -259,22 +343,10 @@ fn known_truthiness(expression: &Expression<'_>) -> Option<bool> {
     }
 }
 
-// A static row can be normalized to a tbody. A dynamic row needs its markers inside that section.
-fn dynamic_table_child(child: &JSXChild<'_>) -> bool {
-    match child {
-        JSXChild::Fragment(fragment) => fragment.children.iter().any(dynamic_table_child),
-        JSXChild::ExpressionContainer(_) => NestingRule::TableRowOrColumn.child_matches(child),
-        _ => false,
-    }
-}
-
-impl<'a> Visit<'a> for NativeSpreadCollector {
+impl<'a> Visit<'a> for NativeSpreadCollector<'_> {
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
         if tag(element) == Some("p")
-            && element
-                .children
-                .iter()
-                .any(|child| NestingRule::Paragraph.child_matches(child))
+            && NestingCheck::matches(self.semantic, NestingRule::Paragraph, &element.children)
         {
             self.invalid.push((
                 source_span(element.opening_element.span),
@@ -282,10 +354,7 @@ impl<'a> Visit<'a> for NativeSpreadCollector {
             ));
         }
         if let Some(kind @ ("a" | "button" | "form")) = tag(element)
-            && element
-                .children
-                .iter()
-                .any(|child| NestingRule::Nested(kind).child_matches(child))
+            && NestingCheck::matches(self.semantic, NestingRule::Nested(kind), &element.children)
         {
             let message = match kind {
                 "a" => "nested <a> elements are closed by the HTML parser; keep links separate",
@@ -297,7 +366,13 @@ impl<'a> Visit<'a> for NativeSpreadCollector {
             self.invalid
                 .push((source_span(element.opening_element.span), message));
         }
-        if tag(element) == Some("table") && element.children.iter().any(dynamic_table_child) {
+        if tag(element) == Some("table")
+            && NestingCheck::matches(
+                self.semantic,
+                NestingRule::TableRowOrColumn,
+                &element.children,
+            )
+        {
             self.invalid.push((source_span(element.opening_element.span), "dynamic table rows or columns require an explicit tbody or colgroup for consistent hydration"));
         }
         if matches!(

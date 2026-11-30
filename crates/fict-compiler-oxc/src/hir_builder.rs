@@ -3138,7 +3138,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         } else {
             DiagnosticSeverity::Warning
         };
-        let (spreads, invalid) = native_jsx_spreads::collect(program);
+        let (spreads, invalid) = native_jsx_spreads::collect(program, self.semantic);
         for (span, message) in invalid {
             self.diagnostics.push(error("FICT-J006", message, span));
         }
