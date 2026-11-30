@@ -3913,3 +3913,44 @@ test('HTML nesting follows the rendered value of stable local bindings', () => {
     }
   }
 })
+
+test('eager JSX values hydrate in their insertion scope and preserve pre-hydration input', async () => {
+  for (const fineGrainedDom of [true, false]) {
+    for (const strictHydration of [true, false]) {
+      const code = compile(
+        `import {hydrate,$state} from 'fict';import {renderToString} from '@fictjs/ssr';
+        let host,original,inputRef,issues=[];
+        function App(){
+          let n=$state(0);
+          function row(i){return <tr key={i}><td>{i}</td></tr>}
+          function makeInput(){const node=<input name="draft" ref={el=>inputRef=el}/>;return node}
+          const create=makeInput, renderRow=row;
+          const field=create(), label=<div>first</div>, rows=[1,2].map(renderRow);
+          return <div>{label}<button onClick={()=>n++}>{n}</button>{field}<table><tbody>{rows}</tbody></table></div>
+        }
+        export function mount(el){host=el;el.innerHTML=renderToString(()=><App/>);
+          original=[...el.querySelectorAll('*')];el.querySelector('input').value='typed before hydration';
+          return hydrate(()=><App/>,el,{strictHydration:${strictHydration},onHydrationIssue:i=>issues.push(i.code)})}
+        export function observe(){return [original.every((node,i)=>node===host.querySelectorAll('*')[i]),
+          inputRef===host.querySelector('input'),host.querySelector('input').value,host.textContent,issues]}`,
+        { fineGrainedDom },
+      )
+      const observations = await executeDomCommonJs(code, {
+        mountExport: 'mount',
+        observeExport: 'observe',
+        steps: [
+          { kind: 'record', label: 'hydrated' },
+          { kind: 'click', selector: 'button' },
+          { kind: 'record', label: 'updated' },
+        ],
+      })
+      assert.deepEqual(
+        observations.map(x => x.value),
+        [
+          [true, true, 'typed before hydration', 'first012', []],
+          [true, true, 'typed before hydration', 'first112', []],
+        ],
+      )
+    }
+  }
+})

@@ -506,7 +506,10 @@ export function createElementInParentNamespace(node: FictNode, parent: Node): DO
 export function __fictElementNamespaceMatches(
   tagName: string,
   expectedNamespace: ElementNamespaceContext,
+  beforeInsertion = false,
 ): boolean {
+  // Early JSX values must claim their server DOM in the consumer's insertion scope.
+  if (beforeInsertion && (__fictIsSSR() || isHydratingActive())) return false
   const namespace = getCurrentRoot()?.renderNamespace ?? null
   // A root with no inherited DOM context keeps the compiler's standalone
   // intrinsic semantics. Explicit HTML/foreign contexts must be compared.

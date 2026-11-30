@@ -413,6 +413,7 @@ pub enum EmitOperation {
         template: TemplateId,
         source_result: ValueId,
         target: EmitTemporaryId,
+        before_insertion: bool,
         namespace_helper: Option<RuntimeHelper>,
         reactive_helper: Option<RuntimeHelper>,
         fragment_helper: Option<RuntimeHelper>,

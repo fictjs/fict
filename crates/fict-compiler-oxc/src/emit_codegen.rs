@@ -2030,6 +2030,7 @@ struct TemplateSource {
 }
 #[derive(Debug, Clone)]
 struct CloneRewrite {
+    before_insertion: bool,
     factory: String,
     root: String,
     namespace: DomNamespace,
@@ -2241,6 +2242,7 @@ fn template_rewrites(emit: &EmitProgram) -> TemplateRewrites {
                 EmitOperation::CloneTemplate {
                     template,
                     target,
+                    before_insertion,
                     namespace_helper,
                     reactive_helper,
                     fragment_helper,
@@ -2304,6 +2306,7 @@ fn template_rewrites(emit: &EmitProgram) -> TemplateRewrites {
                         .insert(
                             location,
                             CloneRewrite {
+                                before_insertion: *before_insertion,
                                 factory: factory.clone(),
                                 root: (*root).to_owned(),
                                 namespace: *namespace,

@@ -117,6 +117,7 @@ mod jsx_spread_children;
 mod lifecycle_cleanup;
 mod list_receivers;
 use list_receivers::raw_jsx_list_expression;
+mod eager_jsx;
 mod implicit_reads;
 mod local_derivations;
 mod local_projection;
@@ -2284,6 +2285,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             }
         }
         let mut jsx = JsxCollector {
+            semantic: self.semantic,
             scoping: self.semantic.scoping(),
             known_arrays: &known_arrays.symbols,
             aliases: &static_hook_aliases,
@@ -4840,6 +4842,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             owner,
             root,
             contains_fragment: jsx.contains_fragment,
+            before_insertion: jsx.before_insertion,
             origin: Origin::source(jsx.span),
         });
         self.push_value(
@@ -6488,6 +6491,7 @@ fn authored_free_names(semantic: &Semantic<'_>) -> Vec<String> {
 
 #[derive(Debug, Clone)]
 struct JsxFact {
+    before_insertion: bool,
     owner: FunctionId,
     span: SourceSpan,
     root: RawJsxNode,
@@ -6711,6 +6715,7 @@ fn collect_reactive_component_accessor_spans(
 }
 
 struct JsxCollector<'facts> {
+    semantic: &'facts Semantic<'facts>,
     scoping: &'facts Scoping,
     known_arrays: &'facts BTreeSet<SymbolId>,
     aliases: &'facts StaticHookAliases,
@@ -7204,6 +7209,7 @@ impl<'a> Visit<'a> for JsxCollector<'_> {
         walk_jsx_element(&mut fragments, element);
         self.roots.push(JsxFact {
             owner,
+            before_insertion: eager_jsx::before_insertion(self.semantic, element.node_id.get()),
             span: source_span(element.span),
             root: raw_jsx_element(self.scoping, self.known_arrays, self.aliases, element),
             contains_fragment: fragments.found,
@@ -7221,6 +7227,7 @@ impl<'a> Visit<'a> for JsxCollector<'_> {
         }
         self.roots.push(JsxFact {
             owner,
+            before_insertion: eager_jsx::before_insertion(self.semantic, fragment.node_id.get()),
             span: source_span(fragment.span),
             root: raw_jsx_fragment(self.scoping, self.known_arrays, self.aliases, fragment),
             contains_fragment: true,

@@ -303,6 +303,8 @@ pub struct JsxTemplate {
     /// Whether the complete source expression contains short-fragment syntax, including inside
     /// embedded child/attribute expressions represented by adapter-owned values.
     pub contains_fragment: bool,
+    /// Whether evaluating this expression can precede the DOM scope that will insert its result.
+    pub before_insertion: bool,
     /// Source provenance for the complete template.
     pub origin: Origin,
 }

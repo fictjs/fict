@@ -228,6 +228,7 @@ impl<'a> AstRewriter<'a, '_> {
         self.context_declarations = context_snapshot;
         self.active_vnode_reactive_local
             .clone_from(&clone.reactive_helper);
+        let before_insertion = clone.before_insertion;
         let optimized = self.lower_template_clone_optimized(clone, jsx, span);
         self.active_vnode_reactive_local = previous_reactive;
         self.merge_rewrite_match_state(fallback_matches);
@@ -252,6 +253,11 @@ impl<'a> AstRewriter<'a, '_> {
                 &builder,
             )),
         ]);
+        if before_insertion {
+            arguments.push(Argument::from(Expression::new_boolean_literal(
+                span, true, &builder,
+            )));
+        }
         let condition =
             Expression::new_call_expression(span, callee, NONE, arguments, false, &builder);
         Expression::new_conditional_expression(span, condition, optimized, fallback, &builder)
