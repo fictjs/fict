@@ -1,3 +1,6 @@
+mod getter_identity;
+
+use getter_identity::{local_call_returns_state_identity, name_preserves_returned_identity};
 use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -3651,13 +3654,41 @@ fn value_preserves_state_identity_in(
         .get(value.as_usize())
         .map(|value| &value.kind)
     {
-        Some(ValueKind::Ssa(name)) => name_resolves_to_set(*name, state_names),
+        Some(ValueKind::Ssa(name)) => name_preserves_returned_identity(
+            identity,
+            function,
+            analysis,
+            *name,
+            state_names,
+            state_this_functions,
+            visiting,
+        ),
         Some(ValueKind::Parameter(local)) => state_names
             .iter()
             .any(|candidate| candidate.local == *local),
         Some(ValueKind::Literal(_) | ValueKind::Function(_)) => false,
-        Some(ValueKind::SyntaxFragment(_)) => {
-            value_depends_on_reactive(analysis, value, state_names)
+        Some(ValueKind::SyntaxFragment(fragment)) => {
+            if visiting.callees.contains(&function.id)
+                && identity.hir.syntax_fragments[fragment.as_usize()]
+                    .summary
+                    .pattern
+                    .is_some()
+                && let Some(instruction) = identity.instruction_for_result(function, value)
+                && let HirInstructionKind::SyntaxFragment { inputs, .. } = &instruction.kind
+                && let [source] = inputs.as_slice()
+            {
+                value_preserves_state_identity_in(
+                    identity,
+                    function,
+                    analysis,
+                    *source,
+                    state_names,
+                    state_this_functions,
+                    visiting,
+                )
+            } else {
+                value_depends_on_reactive(analysis, value, state_names)
+            }
         }
         Some(ValueKind::InstructionResult) => {
             let Some(instruction) = identity.instruction_for_result(function, value) else {
@@ -3919,8 +3950,26 @@ fn place_preserves_state_identity(
                     },
                 )
             })
-            .is_some_and(|name| name_resolves_to_set(name, state_names)),
-        PlaceBase::Ssa(name) => name_resolves_to_set(name, state_names),
+            .is_some_and(|name| {
+                name_preserves_returned_identity(
+                    identity,
+                    function,
+                    analysis,
+                    name,
+                    state_names,
+                    state_this_functions,
+                    visiting,
+                )
+            }),
+        PlaceBase::Ssa(name) => name_preserves_returned_identity(
+            identity,
+            function,
+            analysis,
+            name,
+            state_names,
+            state_this_functions,
+            visiting,
+        ),
         PlaceBase::Value(value) => value_preserves_state_identity_in(
             identity,
             function,
@@ -3932,98 +3981,6 @@ fn place_preserves_state_identity(
         ),
         PlaceBase::Global(_) => false,
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn local_call_returns_state_identity(
-    identity: &StateIdentityAnalysis<'_>,
-    caller: &HirFunction,
-    caller_analysis: &FunctionPassAnalysis,
-    call: &fict_hir::CallInstruction,
-    call_location: Option<InstructionLocation>,
-    caller_state_names: &BTreeSet<SsaName>,
-    state_this_functions: &BTreeSet<FunctionId>,
-    visiting: &mut IdentityTraversal,
-) -> bool {
-    let Some(call_location) = call_location else {
-        return false;
-    };
-    let Some(callee) =
-        resolved_local_callee(identity, caller, caller_analysis, call, call_location)
-    else {
-        return false;
-    };
-    let Some(callee_analysis) = identity.analyses.get(callee.id.as_usize()) else {
-        return false;
-    };
-    if callee.flags.is_async || callee.flags.is_generator {
-        return false;
-    }
-
-    // A getter can expose an outer capture. State allocated anywhere inside this call is fresh.
-    let mut callee_state_names: BTreeSet<_> = callee_analysis
-        .ssa
-        .definitions
-        .iter()
-        .filter_map(|definition| {
-            if !matches!(
-                definition.kind,
-                SsaDefinitionKind::Entry | SsaDefinitionKind::Declare
-            ) {
-                return None;
-            }
-            let local = &callee.locals[definition.name.local.as_usize()];
-            let binding = local.binding?;
-            (identity
-                .state_alias_owners
-                .get(&binding)
-                .is_some_and(|owner| *owner != callee.id && !visiting.callees.contains(owner))
-                || (local.kind == LocalKind::Capture
-                    && caller_state_names
-                        .iter()
-                        .any(|name| caller.locals[name.local.as_usize()].binding == Some(binding))))
-            .then_some(definition.name)
-        })
-        .collect();
-    for (parameter, argument) in callee
-        .parameters
-        .iter()
-        .zip(call.arguments.iter().take_while(|arg| !arg.spread))
-    {
-        if !value_preserves_state_identity_in(
-            identity,
-            caller,
-            caller_analysis,
-            argument.value,
-            caller_state_names,
-            state_this_functions,
-            visiting,
-        ) {
-            continue;
-        }
-        if let Some(entry) = identity.entry_names[callee.id.as_usize()].get(&parameter.local) {
-            callee_state_names.insert(*entry);
-        }
-    }
-    if !visiting.callees.insert(callee.id) {
-        return false;
-    }
-    let preserves = callee.blocks.iter().any(|block| {
-        let TerminatorKind::Return { value: Some(value) } = block.terminator.kind else {
-            return false;
-        };
-        value_preserves_state_identity_in(
-            identity,
-            callee,
-            callee_analysis,
-            value,
-            &callee_state_names,
-            state_this_functions,
-            visiting,
-        )
-    });
-    visiting.callees.remove(&callee.id);
-    preserves
 }
 
 fn resolved_local_callee<'a>(
@@ -4532,6 +4489,16 @@ fn name_is_fresh_state_container(
         .get(&name)
         .and_then(|location| definition_source_value(function, *location))
         .is_some_and(|source| {
+            if let ValueKind::SyntaxFragment(fragment) = function.values[source.as_usize()].kind
+                && let Some(binding) = function.locals[name.local.as_usize()].binding
+                && identity.hir.syntax_fragments[fragment.as_usize()]
+                    .summary
+                    .pattern
+                    .as_ref()
+                    .is_some_and(|pattern| pattern.rest_bindings.contains(&binding))
+            {
+                return true;
+            }
             value_is_fresh_state_container(
                 identity,
                 function_index,

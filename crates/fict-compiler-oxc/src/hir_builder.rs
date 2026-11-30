@@ -759,6 +759,7 @@ impl<'a> Visit<'a> for VariableDeclarationCollector {
                         structured_control_flow::expression_has_effects(initializer)
                     }),
                     bindings: pattern.symbols,
+                    rest_bindings: pattern.rest_symbols,
                     simple_binding,
                     property_bindings: flat_pattern_bindings(&declarator.id),
                     has_defaults: pattern.has_defaults,
@@ -781,6 +782,7 @@ impl<'a> Visit<'a> for VariableDeclarationCollector {
             && let Some(symbol) = declaration.id.symbol_id.get()
         {
             self.facts.push(VariableDeclarationFact {
+                rest_bindings: Vec::new(),
                 // TypeScript lowers an internal import-equals alias to `var`, including
                 // its pre-declaration `undefined` behavior. Model the emitted runtime
                 // storage instead of treating the source-level alias as an ESM import.
@@ -4885,6 +4887,11 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 SyntaxSummary {
                     referenced_bindings,
                     pattern: Some(PatternSummary {
+                        rest_bindings: declaration
+                            .rest_bindings
+                            .iter()
+                            .filter_map(|symbol| self.symbol_to_binding.get(symbol).copied())
+                            .collect(),
                         property_bindings: declaration
                             .property_bindings
                             .iter()
@@ -5295,6 +5302,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             SyntaxSummary {
                 referenced_bindings: self.read_referenced_bindings(assignment.pattern_span),
                 pattern: Some(PatternSummary {
+                    rest_bindings: Vec::new(),
                     property_bindings: Vec::new(),
                     declared_bindings: Vec::new(),
                     assigned_bindings,
@@ -5777,6 +5785,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             SyntaxSummary {
                 referenced_bindings: self.referenced_bindings(target.span),
                 pattern: Some(PatternSummary {
+                    rest_bindings: Vec::new(),
                     property_bindings: Vec::new(),
                     declared_bindings,
                     assigned_bindings,
@@ -5868,6 +5877,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             SyntaxSummary {
                 referenced_bindings: self.referenced_bindings(target.span),
                 pattern: Some(PatternSummary {
+                    rest_bindings: Vec::new(),
                     property_bindings: Vec::new(),
                     declared_bindings,
                     assigned_bindings: Vec::new(),
@@ -7946,6 +7956,7 @@ fn callee_continues_optional_chain(expression: &Expression<'_>) -> bool {
 
 #[derive(Debug, Clone)]
 struct VariableDeclarationFact {
+    rest_bindings: Vec<SymbolId>,
     declaration_kind: DeclarationKind,
     declarator_span: SourceSpan,
     pattern_span: SourceSpan,

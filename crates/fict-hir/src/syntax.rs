@@ -184,6 +184,8 @@ pub struct PatternPropertyBinding {
 pub struct PatternSummary {
     /// Bindings declared by the pattern in source order.
     pub declared_bindings: Vec<BindingId>,
+    /// Declared bindings initialized with fresh containers by object or array rest.
+    pub rest_bindings: Vec<BindingId>,
     /// Existing bindings written by an assignment pattern in source order.
     pub assigned_bindings: Vec<BindingId>,
     /// Simple, flat property bindings; nested/default/rest targets are excluded.

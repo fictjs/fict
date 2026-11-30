@@ -352,6 +352,16 @@ impl Verifier<'_> {
                 );
                 let declared: BTreeSet<_> = pattern.declared_bindings.iter().copied().collect();
                 let mut seen = BTreeSet::new();
+                for binding in &pattern.rest_bindings {
+                    if !pattern.has_rest || !declared.contains(binding) || !seen.insert(*binding) {
+                        self.error(
+                            "FICT-HIR-SYNTAX",
+                            "rest bindings must refer to unique declarations in a rest pattern",
+                            Some(fragment.origin),
+                        );
+                    }
+                }
+                seen.clear();
                 for property in &pattern.property_bindings {
                     if !declared.contains(&property.binding) || !seen.insert(property.binding) {
                         self.error(

@@ -80,6 +80,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                     SyntaxSummary {
                         referenced_bindings: Vec::new(),
                         pattern: Some(PatternSummary {
+                            rest_bindings: rest_bindings.clone(),
                             property_bindings: Vec::new(),
                             declared_bindings,
                             assigned_bindings: Vec::new(),

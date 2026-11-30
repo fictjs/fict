@@ -2624,6 +2624,10 @@ fn local_getters_preserve_captured_state_identity_and_fresh_container_boundaries
         "const get = () => state.inner; const read = get; read().n++",
         "const get = () => state.inner; const inner = get(); inner.n = 2",
         "const box = () => ({child: state.inner}); box().child.n++",
+        "function get(){const {inner} = state; return inner} get().n++",
+        "function get(){const {...rest} = state; return rest} get().inner.n++",
+        "const get = () => state.inner; function wrap(){const value = get(); return value} wrap().n++",
+        "const get = () => state; function wrap(){const {inner: value} = get(); return value} wrap().n++",
     ] {
         let source = format!(
             "import {{ $state }} from 'fict'; function App() {{ const state = $state({{inner: {{n: 1}}}}); return <button onClick={{() => {{ {operation} }} }}>{{state.inner.n}}</button> }}"
@@ -2651,6 +2655,9 @@ fn local_getters_preserve_captured_state_identity_and_fresh_container_boundaries
         "const box = () => ({child: state.inner}); box().child = {n: 2}",
         "const get = () => state.inner; const n = get().n",
         "const get = () => ({n: 1}); get().n++",
+        "const get = () => ({n: 1}); function wrap(){const value = get(); return value} wrap().n++",
+        "function get(){const {inner} = {inner: {n: state.inner.n + 1}}; return inner} get().n++",
+        "function get(){const {...rest} = state; return rest} get().inner = {n: 1}",
     ] {
         let source = format!(
             "import {{ $state }} from 'fict'; function App() {{ const state = $state({{inner: {{n: 1}}}}); return <button onClick={{() => {{ {operation} }} }}>{{state.inner.n}}</button> }}"
