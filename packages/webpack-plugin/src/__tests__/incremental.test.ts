@@ -13,6 +13,7 @@ import {
   createFixture,
   createWebpackConfiguration,
   fixtureWatchOptions,
+  replaceWatchedFile,
   runApp,
   runCompiler,
   waitForWatchingReady,
@@ -133,11 +134,28 @@ describe('@fictjs/webpack-plugin incremental metadata', () => {
       builds.push(error, stats)
     })!
 
-    const assertSourceMap = (stats: Stats): void => {
-      const sourceMap = JSON.parse(buildAssetSource(stats, 'bundle.cjs.map')) as {
-        mappings?: unknown
-        sources?: unknown
+    const readSourceMap = (stats: Stats) =>
+      JSON.parse(buildAssetSource(stats, 'bundle.cjs.map')) as {
+        mappings: string
+        sources: string[]
+        sourcesContent: (string | null)[]
       }
+
+    const nextSignalBuild = (value: number, description: string) =>
+      builds.nextMatching(
+        stats => {
+          const map = readSourceMap(stats)
+          const hook = map.sources.findIndex(source => /use-counter\.ts$/.test(source))
+          return (
+            map.sourcesContent[hook] === signalHook(value) &&
+            buildAssetMatches(stats, /count\(\)\s*\*\s*2/)
+          )
+        },
+        { description },
+      )
+
+    const assertSourceMap = (stats: Stats): void => {
+      const sourceMap = readSourceMap(stats)
       expect(sourceMap.mappings).toEqual(expect.any(String))
       expect(sourceMap.mappings).not.toBe('')
       expect(sourceMap.sources).toEqual(
@@ -148,18 +166,24 @@ describe('@fictjs/webpack-plugin incremental metadata', () => {
       )
     }
 
+    // The queue rejects on a compiler error. Ignore successful builds queued before the edit.
+    const nextFailedBuild = (description: string) =>
+      builds.nextMatching(() => false, { description })
+
     try {
       const initialStats = await firstBuild
       expect(runApp(root)).toBe(2)
       assertSourceMap(initialStats)
       await waitForWatchingReady(watching, { files: [entryPath, hookPath] })
 
-      const rapidBuild = builds.nextMatching(
-        stats => buildAssetMatches(stats, /count\(\)\s*\*\s*2/),
-        { description: 'the final signal-hook output after rapid edits' },
-      )
-      await writeFile(hookPath, plainHook(6))
-      await writeFile(hookPath, signalHook(5))
+      // A redundant invalidation may leave an earlier signal build waiting in the queue.
+      await new Promise<void>((resolve, reject) => {
+        watching.invalidate(error => (error ? reject(error) : resolve()))
+      })
+
+      const rapidBuild = nextSignalBuild(5, 'the final signal-hook output after rapid edits')
+      await replaceWatchedFile(hookPath, plainHook(6))
+      await replaceWatchedFile(hookPath, signalHook(5))
       const rapidStats = await rapidBuild
       expect(runApp(root)).toBe(10)
       // Polling may coalesce both writes and never observe the transient plain hook. The explicit
@@ -168,30 +192,24 @@ describe('@fictjs/webpack-plugin incremental metadata', () => {
       assertSourceMap(rapidStats)
       await waitForWatchingReady(watching, { files: [entryPath, hookPath] })
 
-      const failedBuild = builds.next()
-      await writeFile(hookPath, 'export function useCounter( {')
+      const failedBuild = nextFailedBuild('the syntax error from the invalid hook')
+      await replaceWatchedFile(hookPath, 'export function useCounter( {')
       await expect(failedBuild).rejects.toThrow(/FICT-PARSE|Module build failed|Unexpected token/)
       await waitForWatchingReady(watching)
 
-      const recoveredBuild = builds.nextMatching(
-        stats => buildAssetMatches(stats, /count\(\)\s*\*\s*2/),
-        { description: 'the compiler-error recovery output' },
-      )
-      await writeFile(hookPath, signalHook(4))
+      const recoveredBuild = nextSignalBuild(4, 'the compiler-error recovery output')
+      await replaceWatchedFile(hookPath, signalHook(4))
       const recoveredStats = await recoveredBuild
       expect(runApp(root)).toBe(8)
       assertSourceMap(recoveredStats)
       await waitForWatchingReady(watching, { files: [entryPath, hookPath] })
 
-      const deletedBuild = builds.next()
+      const deletedBuild = nextFailedBuild('the missing hook after deletion')
       await unlink(hookPath)
       await expect(deletedBuild).rejects.toThrow(/FICT-H003|Module build failed|Module not found/)
 
-      const recreatedBuild = builds.nextMatching(
-        stats => buildAssetMatches(stats, /count\(\)\s*\*\s*2/),
-        { description: 'the delete/recreate recovery output' },
-      )
-      await writeFile(hookPath, signalHook(7))
+      const recreatedBuild = nextSignalBuild(7, 'the delete/recreate recovery output')
+      await replaceWatchedFile(hookPath, signalHook(7))
       const recreatedStats = await recreatedBuild
       expect(runApp(root)).toBe(14)
       expect(builtFixtureFiles(recreatedStats, root)).toContain(entryPath)
