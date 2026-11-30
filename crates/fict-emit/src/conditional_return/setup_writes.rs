@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fict_hir::{
     BindingId, BlockId, CallHost, DeclarationKind, DeleteTarget, FunctionId, HirFile, HirFunction,
-    HirInstructionKind as Instruction, LocalId, Place, PlaceBase, ValueId, ValueKind,
-    is_mutating_array_method, state_method_name,
+    HirInstructionKind as Instruction, LocalId, Place, PlaceBase, StateReceiverKind, ValueId,
+    ValueKind, is_mutating_array_method, state_method_name,
 };
 
 /// Source binding identities survive closure capture and are distinct across shadowing scopes.
@@ -148,18 +148,85 @@ impl ReplayBindings {
                             .any(|(place, _)| writes_place(place))
                 }
                 Instruction::Call(call) => {
+                    let reads = &self.reads[function.id.as_usize()];
+                    let function_value =
+                        |value: ValueId| match function.values[value.as_usize()].kind {
+                            ValueKind::Function(id) => Some(id),
+                            _ => reads
+                                .get(&value)
+                                .and_then(|binding| self.functions.get(binding))
+                                .copied(),
+                        };
                     if let Some(place) = &call.callee_reference {
-                        return writes_place(place)
-                            && state_method_name(function, place)
-                                .is_some_and(|name| is_mutating_array_method(&name));
+                        let Some(method) = state_method_name(function, place) else {
+                            return false;
+                        };
+                        let name = method.as_str();
+                        if let PlaceBase::Global(global) = place.base
+                            && place.projections.len() == 1
+                            && matches!(
+                                (hir.globals[global.as_usize()].name.as_str(), name),
+                                (
+                                    "Object",
+                                    "assign"
+                                        | "defineProperty"
+                                        | "defineProperties"
+                                        | "setPrototypeOf"
+                                ) | (
+                                    "Reflect",
+                                    "set" | "defineProperty" | "deleteProperty" | "setPrototypeOf"
+                                )
+                            )
+                        {
+                            return call.arguments.first().is_some_and(|arg| {
+                                !arg.spread
+                                    && reads
+                                        .get(&arg.value)
+                                        .is_some_and(|binding| receivers.contains(binding))
+                            });
+                        }
+                        let outer_receiver = writes_place(place);
+                        let family = call.state_receiver_kind;
+                        if outer_receiver
+                            && (is_mutating_array_method(name)
+                                || matches!(
+                                    (family, name),
+                                    (
+                                        StateReceiverKind::Map | StateReceiverKind::WeakMap,
+                                        "set" | "delete"
+                                    ) | (
+                                        StateReceiverKind::Set | StateReceiverKind::WeakSet,
+                                        "add" | "delete"
+                                    ) | (StateReceiverKind::Map | StateReceiverKind::Set, "clear")
+                                ))
+                        {
+                            return true;
+                        }
+                        if let Some(parameters) = synchronous_callback_parameters(family, name)
+                            && let Some(arg) = call.arguments.first().filter(|arg| !arg.spread)
+                            && let Some(id) = function_value(arg.value)
+                        {
+                            let callback = &hir.functions[id.as_usize()];
+                            if !callback.flags.is_generator {
+                                let mut inputs = receivers.clone();
+                                if outer_receiver {
+                                    self.add_aliases(
+                                        &mut inputs,
+                                        parameters.iter().filter_map(|&index| {
+                                            let param = callback.parameters.get(index)?;
+                                            callback.locals[param.local.as_usize()].binding
+                                        }),
+                                    );
+                                }
+                                pending.push((id, inputs));
+                            }
+                        }
+                        return false;
                     }
                     let callee = match call.host {
                         CallHost::Binding(binding) => self.functions.get(&binding).copied(),
                         CallHost::Function(id) => Some(id),
-                        _ => match function.values[call.callee.as_usize()].kind {
-                            ValueKind::Function(id) => Some(id),
-                            _ => None,
-                        },
+                        _ => function_value(call.callee),
                     };
                     if let Some(id) = callee {
                         let callee = &hir.functions[id.as_usize()];
@@ -229,4 +296,23 @@ fn place_binding(function: &HirFunction, place: &Place) -> Option<BindingId> {
         _ => return None,
     };
     function.locals[local.as_usize()].binding
+}
+
+/// Callback arguments that can expose an object from the receiver of a synchronous method.
+fn synchronous_callback_parameters(
+    family: StateReceiverKind,
+    method: &str,
+) -> Option<&'static [usize]> {
+    use StateReceiverKind::{Array, Map, Set, TypedArray};
+    match (family, method) {
+        (
+            Array | TypedArray,
+            "forEach" | "every" | "some" | "map" | "flatMap" | "filter" | "find" | "findIndex"
+            | "findLast" | "findLastIndex",
+        ) => Some(&[0, 2]),
+        (Array | TypedArray, "reduce" | "reduceRight") => Some(&[1, 3]),
+        (Array | TypedArray, "sort" | "toSorted") => Some(&[0, 1]),
+        (Map | Set, "forEach") => Some(&[0, 1, 2]),
+        _ => None,
+    }
 }

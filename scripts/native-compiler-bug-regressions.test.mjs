@@ -3824,6 +3824,13 @@ test('conditional return replay detects writes through aliases and synchronous c
     ['const rows = []', 'const values = rows; values.push(1)'],
     ['const rows = []', "rows['push'](1)"],
     ['const rows = []', '', 'rows.splice(0, 0, 1)'],
+    ['const totals={n:0}', '[1].forEach(()=>{totals.n++})'],
+    ['const totals={n:0}; const bump=()=>{totals.n++}', '[1].map(bump)'],
+    ['const totals={n:0}', 'Object.assign(totals,{n:totals.n+1})'],
+    ['const totals={n:0}; const alias=totals', "Reflect.set(alias,'n',1)"],
+    ['const totals=new Map()', "totals.set('sum',1)"],
+    ['const totals=new Set()', 'totals.add(1)'],
+    ['const rows=[{n:0}]', 'rows.forEach(item=>{item.n++})'],
   ]) {
     const code = `import {$state} from 'fict'; export function App() {
       let flag = $state(false); ${setup}
@@ -3846,6 +3853,18 @@ test('conditional return replay detects writes through aliases and synchronous c
         assert.equal(Boolean(result.code), !strictGuarantee)
       }
     }
+  }
+  for (const branch of [
+    '[1].forEach(()=>{const local={n:0};local.n++})',
+    '[1].forEach(()=>totals.n)',
+    'Object.assign({},totals)',
+    'const local=new Map();local.set("n",1)',
+    'const Object={assign:()=>0};Object.assign(totals)',
+    'const queue={forEach(cb){return ()=>cb()}};queue.forEach(()=>{totals.n++})',
+    'setTimeout(()=>{totals.n++},0)',
+  ]) {
+    compile(`import {$state} from 'fict';export function App(){let on=$state(false);const totals={n:0};
+      if(on){${branch};return <i>on</i>}return <button onClick={()=>on=true}>off</button>}`)
   }
   await checkDomUpdates(
     `import {$state} from 'fict'; function App(){
