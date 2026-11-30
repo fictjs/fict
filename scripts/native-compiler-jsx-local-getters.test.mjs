@@ -380,3 +380,30 @@ for (const profile of profiles) {
     )
   })
 }
+
+test('template JSX locals in a collection retain their DOM methods during server rendering', async () => {
+  const result = binding.transformSync({
+    filename: 'imperative-jsx.tsx',
+    moduleKind: 'commonjs',
+    options: { fineGrainedDom: true, strictGuarantee: true },
+    code: `import {render} from 'fict'; import {renderToString} from '@fictjs/ssr';
+      let host,serverText;
+      function App(){
+        const fields=[<input name="draft"/>], field=fields[0];
+        const slots={label:<label title="name"/>};
+        return <output>{field.getAttribute('name')}:{slots.label.getAttribute('title')}</output>
+      }
+      export function mount(el){
+        host=el; el.innerHTML=renderToString(()=><App/>); serverText=el.textContent;
+        el.replaceChildren(); return render(()=><App/>,el)
+      }
+      export function observe(){return [serverText,host.textContent]}`,
+  })
+  assert.deepEqual(result.diagnostics, [])
+  const [observation] = await executeDomCommonJs(result.code, {
+    mountExport: 'mount',
+    observeExport: 'observe',
+    steps: [{ kind: 'record', label: 'rendered' }],
+  })
+  assert.deepEqual(observation.value, ['draft:name', 'draft:name'])
+})

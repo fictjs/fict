@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use oxc::{
     ast::{
         AstKind,
-        ast::{BindingPattern, Expression, Statement, VariableDeclarator},
+        ast::{BindingPattern, Expression, MemberExpression, Statement, VariableDeclarator},
     },
     semantic::{Semantic, SymbolId},
     span::GetSpan,
@@ -23,8 +23,30 @@ pub(super) fn before_insertion(semantic: &Semantic<'_>, jsx: NodeId) -> bool {
         if !seen.insert(site) {
             continue;
         }
+        let mut slots = Vec::new();
         for ancestor in nodes.ancestors(site) {
             let declared = match ancestor.kind() {
+                AstKind::ArrayExpression(_) => {
+                    slots.push(Slot::Item);
+                    continue;
+                }
+                AstKind::ObjectProperty(prop) => {
+                    slots.push(Slot::Property(
+                        prop.key.static_name().map(|name| name.into_owned()),
+                    ));
+                    continue;
+                }
+                AstKind::CallExpression(call) => {
+                    if call.callee.get_member_expr().is_some_and(|member| {
+                        matches!(
+                            member.static_property_name(),
+                            Some("map" | "flatMap" | "from")
+                        )
+                    }) {
+                        slots.push(Slot::Item);
+                    }
+                    continue;
+                }
                 AstKind::VariableDeclarator(var) => {
                     let span = nodes.get_node(site).kind().span();
                     if !var
@@ -49,19 +71,27 @@ pub(super) fn before_insertion(semantic: &Semantic<'_>, jsx: NodeId) -> bool {
                     let Some(binding) = id.symbol_id.get() else {
                         return true;
                     };
-                    if immediately_returned(semantic, var, binding) {
+                    if slots.is_empty() && immediately_returned(semantic, var, binding) {
                         // A helper may itself be invoked before the parent's insertion scope.
                         continue;
                     }
-                    if !observes_dom(semantic, binding) {
+                    if !observes_dom(semantic, binding, &slots) {
                         return true;
                     }
                     break;
                 }
                 AstKind::AssignmentExpression(assignment) => {
-                    if let Some((binding, false)) =
+                    let mut target = assignment.left.as_member_expression();
+                    while let Some(member) = target {
+                        slots.push(Slot::Property(member_key(member)));
+                        target = member
+                            .object()
+                            .get_inner_expression()
+                            .as_member_expression();
+                    }
+                    if let Some((binding, _)) =
                         super::assignment_target_symbol(semantic.scoping(), &assignment.left)
-                        && !observes_dom(semantic, binding)
+                        && !observes_dom(semantic, binding, &slots)
                     {
                         return true;
                     }
@@ -84,7 +114,7 @@ pub(super) fn before_insertion(semantic: &Semantic<'_>, jsx: NodeId) -> bool {
                 )
             });
             let binding = match parent.map(|node| node.kind()) {
-                Some(AstKind::CallExpression(_)) => continue,
+                Some(AstKind::CallExpression(_) | AstKind::ObjectProperty(_)) => continue,
                 Some(AstKind::VariableDeclarator(var)) => match &var.id {
                     BindingPattern::BindingIdentifier(id) => id.symbol_id.get(),
                     _ => None,
@@ -120,15 +150,83 @@ pub(super) fn before_insertion(semantic: &Semantic<'_>, jsx: NodeId) -> bool {
     false
 }
 
-// Preserve the template backend's DOM object contract for imperative JSX locals.
-fn observes_dom(semantic: &Semantic<'_>, binding: SymbolId) -> bool {
-    semantic.symbol_references(binding).any(|reference| {
-        reference.is_read()
-            && matches!(
-                semantic.nodes().parent_kind(reference.node_id()),
-                AstKind::StaticMemberExpression(_) | AstKind::ComputedMemberExpression(_)
-            )
-    })
+enum Slot {
+    Item,
+    Property(Option<String>),
+}
+
+fn member_key(member: &MemberExpression<'_>) -> Option<String> {
+    match member {
+        MemberExpression::ComputedMemberExpression(member) => {
+            super::static_member_name(&member.expression)
+        }
+        _ => member.static_property_name().map(str::to_owned),
+    }
+}
+
+// Only a member read on the JSX value itself observes the template backend's DOM object.
+// Container reads such as fields.length and slots.field may run before insertion.
+fn observes_dom(semantic: &Semantic<'_>, binding: SymbolId, slots: &[Slot]) -> bool {
+    let nodes = semantic.nodes();
+    let mut pending = vec![(binding, slots.len())];
+    let mut seen = BTreeSet::new();
+    while let Some((symbol, depth)) = pending.pop() {
+        if !seen.insert((symbol, depth)) {
+            continue;
+        }
+        for reference in semantic.symbol_references(symbol).filter(|r| r.is_read()) {
+            let mut remaining = depth;
+            let mut span = nodes.get_node(reference.node_id()).kind().span();
+            for parent in nodes.ancestors(reference.node_id()) {
+                let key = match parent.kind() {
+                    AstKind::StaticMemberExpression(member) if member.object.span() == span => {
+                        Some(member.property.name.to_string())
+                    }
+                    AstKind::ComputedMemberExpression(member) if member.object.span() == span => {
+                        super::static_member_name(&member.expression)
+                    }
+                    AstKind::VariableDeclarator(var)
+                        if var.init.as_ref().is_some_and(|init| init.span() == span) =>
+                    {
+                        if let BindingPattern::BindingIdentifier(alias) = &var.id
+                            && let Some(alias) = alias.symbol_id.get()
+                        {
+                            pending.push((alias, remaining));
+                        }
+                        break;
+                    }
+                    AstKind::ParenthesizedExpression(_)
+                    | AstKind::TSAsExpression(_)
+                    | AstKind::TSSatisfiesExpression(_)
+                    | AstKind::TSNonNullExpression(_) => {
+                        span = parent.kind().span();
+                        continue;
+                    }
+                    AstKind::CallExpression(call)
+                        if !slots.is_empty() && call.callee.span() == span =>
+                    {
+                        span = call.span;
+                        continue;
+                    }
+                    _ => break,
+                };
+                if remaining == 0 {
+                    return true;
+                }
+                let matches = match (&slots[remaining - 1], key.as_deref()) {
+                    (Slot::Item, Some(key)) => key == "at" || key.parse::<usize>().is_ok(),
+                    (Slot::Property(Some(expected)), Some(key)) => expected == key,
+                    _ => true,
+                };
+                if !matches {
+                    break;
+                }
+                remaining -= 1;
+                span = parent.kind().span();
+            }
+        }
+    }
+    false
 }
 
 fn immediately_returned(

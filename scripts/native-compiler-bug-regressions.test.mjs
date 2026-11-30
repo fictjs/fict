@@ -3954,3 +3954,39 @@ test('eager JSX values hydrate in their insertion scope and preserve pre-hydrati
     }
   }
 })
+
+test('hydration preserves form drafts prepared in collections and object slots', async () => {
+  for (const fineGrainedDom of [true, false]) {
+    for (const strictHydration of [true, false]) {
+      const code = compile(
+        `import {hydrate} from 'fict'; import {renderToString} from '@fictjs/ssr';
+        let host, inputs, issues=[];
+        function App(){
+          const fields=['counted'].map(name=><input key={name} name={name}/>);
+          const slots={field:<input name="slot"/>, make(){return <input name="method"/>}};
+          const assigned={}; assigned.field=<input name="assigned"/>;
+          const made=slots.make();
+          return <form><output>{fields.length}</output>{fields.length ? fields : null}
+            {slots.field}{made}{assigned.field}</form>
+        }
+        export function mount(el){
+          host=el; el.innerHTML=renderToString(()=><App/>);
+          inputs=[...el.querySelectorAll('input')];
+          for(const input of inputs) input.value=input.name+' draft';
+          return hydrate(()=><App/>,el,{strictHydration:${strictHydration},onHydrationIssue:i=>issues.push(i.code)})
+        }
+        export function observe(){return [[...host.querySelectorAll('input')].map((el,i)=>[el===inputs[i],el.value]),issues]}`,
+        { fineGrainedDom },
+      )
+      const observations = await executeDomCommonJs(code, {
+        mountExport: 'mount',
+        observeExport: 'observe',
+        steps: [{ kind: 'record', label: 'hydrated' }],
+      })
+      assert.deepEqual(observations[0].value, [
+        ['counted', 'slot', 'method', 'assigned'].map(name => [true, name + ' draft']),
+        [],
+      ])
+    }
+  }
+})
