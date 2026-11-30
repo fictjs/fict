@@ -81,6 +81,19 @@ struct ReceiverDeclarationCollector<'semantic> {
 }
 
 impl<'a> Visit<'a> for ReceiverDeclarationCollector<'_> {
+    fn visit_function(&mut self, function: &Function<'a>, flags: ScopeFlags) {
+        if function.r#type == FunctionType::FunctionDeclaration
+            && let Some(symbol) = function.id.as_ref().and_then(|id| id.symbol_id.get())
+            && !self.scoping.symbol_is_mutated(symbol)
+        {
+            self.facts.push(ReceiverDeclarationFact {
+                symbol,
+                source: ReceiverDeclarationSource::Known(StateReceiverKind::Function),
+            });
+        }
+        walk_function(self, function, flags);
+    }
+
     fn visit_variable_declaration(&mut self, declaration: &VariableDeclaration<'a>) {
         if matches!(
             declaration.kind,

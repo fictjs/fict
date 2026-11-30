@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fict_hir::{
-    BindingId, BlockId, CallHost, DeclarationKind, DeleteTarget, FunctionId, HirFile, HirFunction,
-    HirInstructionKind as Instruction, LocalId, Place, PlaceBase, StateReceiverKind, ValueId,
-    ValueKind, is_mutating_array_method, state_method_name,
+    ArrayElement, BindingId, BlockId, CallHost, CallInstruction, DeclarationKind, DeleteTarget,
+    FunctionId, HirFile, HirFunction, HirInstructionKind as Instruction, LocalId, Place, PlaceBase,
+    StateReceiverKind, TerminatorKind, ValueId, ValueKind, is_mutating_array_method,
+    state_method_name,
 };
 
 /// Source binding identities survive closure capture and are distinct across shadowing scopes.
@@ -148,109 +149,7 @@ impl ReplayBindings {
                             .any(|(place, _)| writes_place(place))
                 }
                 Instruction::Call(call) => {
-                    let reads = &self.reads[function.id.as_usize()];
-                    let function_value =
-                        |value: ValueId| match function.values[value.as_usize()].kind {
-                            ValueKind::Function(id) => Some(id),
-                            _ => reads
-                                .get(&value)
-                                .and_then(|binding| self.functions.get(binding))
-                                .copied(),
-                        };
-                    if let Some(place) = &call.callee_reference {
-                        let Some(method) = state_method_name(function, place) else {
-                            return false;
-                        };
-                        let name = method.as_str();
-                        if let PlaceBase::Global(global) = place.base
-                            && place.projections.len() == 1
-                            && matches!(
-                                (hir.globals[global.as_usize()].name.as_str(), name),
-                                (
-                                    "Object",
-                                    "assign"
-                                        | "defineProperty"
-                                        | "defineProperties"
-                                        | "setPrototypeOf"
-                                ) | (
-                                    "Reflect",
-                                    "set" | "defineProperty" | "deleteProperty" | "setPrototypeOf"
-                                )
-                            )
-                        {
-                            return call.arguments.first().is_some_and(|arg| {
-                                !arg.spread
-                                    && reads
-                                        .get(&arg.value)
-                                        .is_some_and(|binding| receivers.contains(binding))
-                            });
-                        }
-                        let outer_receiver = writes_place(place);
-                        let family = call.state_receiver_kind;
-                        if outer_receiver
-                            && (is_mutating_array_method(name)
-                                || matches!(
-                                    (family, name),
-                                    (
-                                        StateReceiverKind::Map | StateReceiverKind::WeakMap,
-                                        "set" | "delete"
-                                    ) | (
-                                        StateReceiverKind::Set | StateReceiverKind::WeakSet,
-                                        "add" | "delete"
-                                    ) | (StateReceiverKind::Map | StateReceiverKind::Set, "clear")
-                                ))
-                        {
-                            return true;
-                        }
-                        if let Some(parameters) = synchronous_callback_parameters(family, name)
-                            && let Some(arg) = call.arguments.first().filter(|arg| !arg.spread)
-                            && let Some(id) = function_value(arg.value)
-                        {
-                            let callback = &hir.functions[id.as_usize()];
-                            if !callback.flags.is_generator {
-                                let mut inputs = receivers.clone();
-                                if outer_receiver {
-                                    self.add_aliases(
-                                        &mut inputs,
-                                        parameters.iter().filter_map(|&index| {
-                                            let param = callback.parameters.get(index)?;
-                                            callback.locals[param.local.as_usize()].binding
-                                        }),
-                                    );
-                                }
-                                pending.push((id, inputs));
-                            }
-                        }
-                        return false;
-                    }
-                    let callee = match call.host {
-                        CallHost::Binding(binding) => self.functions.get(&binding).copied(),
-                        CallHost::Function(id) => Some(id),
-                        _ => function_value(call.callee),
-                    };
-                    if let Some(id) = callee {
-                        let callee = &hir.functions[id.as_usize()];
-                        if !callee.flags.is_generator {
-                            let mut inputs = receivers.clone();
-                            self.add_aliases(
-                                &mut inputs,
-                                callee.parameters.iter().zip(&call.arguments).filter_map(
-                                    |(param, arg)| {
-                                        let source =
-                                            self.reads[function.id.as_usize()].get(&arg.value)?;
-                                        receivers
-                                            .contains(source)
-                                            .then_some(
-                                                callee.locals[param.local.as_usize()].binding,
-                                            )
-                                            .flatten()
-                                    },
-                                ),
-                            );
-                            pending.push((id, inputs));
-                        }
-                    }
-                    false
+                    self.inspect_call(hir, function, call, receivers, pending)
                 }
                 _ => false,
             }
@@ -287,6 +186,201 @@ impl ReplayBindings {
         }
         false
     }
+
+    fn inspect_call(
+        &self,
+        hir: &HirFile,
+        caller: &HirFunction,
+        call: &CallInstruction,
+        roots: &BTreeSet<BindingId>,
+        pending: &mut Vec<(FunctionId, BTreeSet<BindingId>)>,
+    ) -> bool {
+        let reads = &self.reads[caller.id.as_usize()];
+        let is_outer = |value: ValueId| reads.get(&value).is_some_and(|id| roots.contains(id));
+        let arg = |index| {
+            call.arguments
+                .get(..=index)
+                .filter(|prefix| prefix.iter().all(|arg| !arg.spread))
+                .and_then(|prefix| prefix.last())
+                .map(|arg| arg.value)
+        };
+        let function_value = |value: ValueId| match caller.values[value.as_usize()].kind {
+            ValueKind::Function(id) => Some(id),
+            _ => reads
+                .get(&value)
+                .and_then(|id| self.functions.get(id))
+                .copied(),
+        };
+        let mut enqueue = |id: FunctionId, indices: &[usize]| {
+            let callee = &hir.functions[id.as_usize()];
+            if !callee.flags.is_generator {
+                let mut inputs = roots.clone();
+                self.add_aliases(
+                    &mut inputs,
+                    indices.iter().filter_map(|&i| parameter_binding(callee, i)),
+                );
+                pending.push((id, inputs));
+            }
+        };
+        let outer_arguments = |offset| {
+            call.arguments
+                .iter()
+                .skip(offset)
+                .take_while(|arg| !arg.spread)
+                .enumerate()
+                .filter_map(|(i, arg)| is_outer(arg.value).then_some(i))
+                .collect::<Vec<_>>()
+        };
+        let Some(place) = &call.callee_reference else {
+            let callee = match call.host {
+                CallHost::Binding(binding) => self.functions.get(&binding).copied(),
+                CallHost::Function(id) => Some(id),
+                _ => function_value(call.callee),
+            };
+            if let Some(id) = callee {
+                enqueue(id, &outer_arguments(0));
+            }
+            return false;
+        };
+        let Some(method) = state_method_name(caller, place) else {
+            return false;
+        };
+        let method = method.as_str();
+        let global = match place.base {
+            PlaceBase::Global(id) if place.projections.len() == 1 => {
+                Some(hir.globals[id.as_usize()].name.as_str())
+            }
+            _ => None,
+        };
+        if matches!(
+            (global, method),
+            (
+                Some("Object"),
+                "assign" | "defineProperty" | "defineProperties" | "setPrototypeOf"
+            ) | (
+                Some("Reflect"),
+                "set" | "defineProperty" | "deleteProperty" | "setPrototypeOf"
+            )
+        ) {
+            return arg(0).is_some_and(is_outer);
+        }
+        if (global, method, call.state_receiver_kind)
+            == (Some("Array"), "from", StateReceiverKind::Array)
+        {
+            if let Some(id) = arg(1).and_then(function_value) {
+                let outer_items = arg(0).is_some_and(|source| {
+                    is_outer(source)
+                        || array_elements(caller, source)
+                            .iter()
+                            .any(|element| match element {
+                                ArrayElement::Value(value) | ArrayElement::Spread { value, .. } => {
+                                    is_outer(*value)
+                                }
+                                ArrayElement::Hole(_) => false,
+                            })
+                });
+                enqueue(id, if outer_items { &[0] } else { &[] });
+            }
+            return false;
+        }
+        if let CallHost::Function(id) = call.host {
+            enqueue(id, &outer_arguments(0));
+            return false;
+        }
+        let binding = place_binding(caller, place);
+        if method == "call"
+            && call.state_receiver_kind == StateReceiverKind::Function
+            && place.projections.len() == 1
+            && let Some(id) = binding.and_then(|id| self.functions.get(&id)).copied()
+            && !call.arguments.first().is_some_and(|arg| arg.spread)
+        {
+            enqueue(id, &outer_arguments(1));
+            return false;
+        }
+        let outer_receiver = binding.is_some_and(|id| roots.contains(&id));
+        let receiver = match place.base {
+            PlaceBase::Value(value) if place.projections.len() == 1 => {
+                caller.instruction_for_result(value).map(|i| &i.kind)
+            }
+            _ => None,
+        };
+        let family = match (call.state_receiver_kind, receiver) {
+            (
+                StateReceiverKind::Unknown,
+                Some(Instruction::New {
+                    collection_kind, ..
+                }),
+            ) => *collection_kind,
+            (family, _) => family,
+        };
+        if outer_receiver
+            && (is_mutating_array_method(method)
+                || matches!(
+                    (family, method),
+                    (
+                        StateReceiverKind::Map | StateReceiverKind::WeakMap,
+                        "set" | "delete"
+                    ) | (
+                        StateReceiverKind::Set | StateReceiverKind::WeakSet,
+                        "add" | "delete"
+                    ) | (StateReceiverKind::Map | StateReceiverKind::Set, "clear")
+                ))
+        {
+            return true;
+        }
+        let Some(parameters) = synchronous_callback_parameters(family, method) else {
+            return false;
+        };
+        let Some(callback) = arg(0).and_then(function_value) else {
+            return false;
+        };
+        let mut inputs = if outer_receiver {
+            parameters.to_vec()
+        } else {
+            Vec::new()
+        };
+        if matches!(method, "reduce" | "reduceRight") {
+            let initial_is_outer = if call.arguments.len() == 1 {
+                outer_receiver
+                    || matches!(receiver, Some(Instruction::Array { elements }) if
+                    (if method == "reduce" { elements.first() } else { elements.last() })
+                        .is_some_and(|element| matches!(element, ArrayElement::Value(value) if is_outer(*value))))
+            } else {
+                arg(1).is_some_and(is_outer)
+            };
+            // A later iteration also receives the previous callback result as its accumulator.
+            let callee = &hir.functions[callback.as_usize()];
+            let returns_outer = callee.blocks.iter().any(|block| {
+                let TerminatorKind::Return { value: Some(value) } = block.terminator.kind else {
+                    return false;
+                };
+                self.reads[callback.as_usize()]
+                    .get(&value)
+                    .is_some_and(|binding| {
+                        roots.contains(binding)
+                            || inputs
+                                .iter()
+                                .any(|&i| parameter_binding(callee, i) == Some(*binding))
+                    })
+            });
+            if initial_is_outer || returns_outer {
+                inputs.push(0);
+            }
+        }
+        enqueue(callback, &inputs);
+        false
+    }
+}
+
+fn array_elements(function: &HirFunction, value: ValueId) -> &[ArrayElement] {
+    match function.instruction_for_result(value).map(|i| &i.kind) {
+        Some(Instruction::Array { elements }) => elements,
+        _ => &[],
+    }
+}
+
+fn parameter_binding(function: &HirFunction, index: usize) -> Option<BindingId> {
+    function.locals[function.parameters.get(index)?.local.as_usize()].binding
 }
 
 fn place_binding(function: &HirFunction, place: &Place) -> Option<BindingId> {

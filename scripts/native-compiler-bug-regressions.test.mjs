@@ -3831,6 +3831,14 @@ test('conditional return replay detects writes through aliases and synchronous c
     ['const totals=new Map()', "totals.set('sum',1)"],
     ['const totals=new Set()', 'totals.add(1)'],
     ['const rows=[{n:0}]', 'rows.forEach(item=>{item.n++})'],
+    ['const totals={n:0}', '[1].reduce((acc,n)=>{acc.n+=n;return acc},totals)'],
+    ['const totals={n:0}', '[1].reduceRight((acc,n)=>{acc.n+=n;return acc},totals)'],
+    ['const rows=[{n:0},{n:1}]', 'rows.reduce((acc,row)=>{acc.n+=row.n;return acc})'],
+    ['const rows=[{n:0},{n:1}]', 'rows.reduce((acc,row)=>{acc.n++;return row},{n:0})'],
+    ['const totals={n:0}', 'Array.from([1],()=>{totals.n++})'],
+    ['const totals={n:0}', 'Array.from([totals],row=>{row.n++})'],
+    ['const totals={n:0}; function bump(obj){obj.n++}', 'bump.call(null,totals)'],
+    ['const totals={n:0}', 'new Map([[1,1]]).forEach(()=>{totals.n++})'],
   ]) {
     const code = `import {$state} from 'fict'; export function App() {
       let flag = $state(false); ${setup}
@@ -3857,6 +3865,11 @@ test('conditional return replay detects writes through aliases and synchronous c
   for (const branch of [
     '[1].forEach(()=>{const local={n:0};local.n++})',
     '[1].forEach(()=>totals.n)',
+    '[1].reduce((acc,n)=>{acc.n+=n;return acc},{n:0})',
+    '[1].reduce((acc,n)=>acc.n+n,totals)',
+    'Array.from([1],()=>totals.n)',
+    'const Array={from:(xs,cb)=>()=>cb()}; Array.from([1],()=>totals.n++)',
+    'function bump(obj){obj.n++}; bump.call=()=>0; bump.call(null,totals)',
     'Object.assign({},totals)',
     'const local=new Map();local.set("n",1)',
     'const Object={assign:()=>0};Object.assign(totals)',
