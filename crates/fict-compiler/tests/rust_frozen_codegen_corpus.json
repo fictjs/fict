@@ -15,7 +15,7 @@
       "@babel/plugin-transform-typescript": "7.28.5"
     },
     "rustAuditRelease": "1.0.0-rc.0",
-    "rustAuditRevision": "ddcde9d93b79b83b2caa73b46701f5b8cec35e26",
+    "rustAuditRevision": "2a42d911ff1b80b12282b38743abc8b3523feafe",
     "auditInputSha256": "676b022516c01b525d7e2a316e5b072eae2ee1532b2bb103573543900f13b67f",
     "requestPolicySha256": "6b459d227b9b70c163861d31104547f8e1569526ae5fb78c36cb7a11f313bec8",
     "legacyTestSourceSha256": "65e6c3961af46d92d88d40d4ee0bb50901538ea15b4468dc8c79c73eef9da8bb",
@@ -25,8 +25,8 @@
     "corpusFixtures": 1950,
     "scannedLegacyTestFiles": 107,
     "legacyTestFilesWithAuditRows": 73,
-    "reviewedRevision": "ddcde9d93b79b83b2caa73b46701f5b8cec35e26",
-    "reviewedCompilerBuildId": "fict-rust-p1-oxc0.139.0-m2-7b0602d05a8728f2407ab47c9b28fb58d250a269b2f4197086d8b4e0c9b72f01"
+    "reviewedRevision": "2a42d911ff1b80b12282b38743abc8b3523feafe",
+    "reviewedCompilerBuildId": "fict-rust-p1-oxc0.139.0-m2-290f833c365531687401a0f9c95167c4c175e5037214dfe2cce51a590163a631"
   },
   "deviationPolicies": {
     "genuine-capability-expansion": "Rust accepts a Babel-rejected input and an executable oracle proves the newly supported behavior.",
@@ -32702,7 +32702,7 @@
       "expected": {
         "status": "ok",
         "diagnostics": [],
-        "codeSha256": "cd4dece95511fa28d9c5d2cdd79c5f58558d6164ec15b97a43346fe64fb1c788"
+        "codeSha256": "1585e43684b04daf2e629771594be02b001731ce2235d908004855757e8adbd4"
       },
       "deviationPolicy": null
     },
@@ -35678,7 +35678,7 @@
       "expected": {
         "status": "ok",
         "diagnostics": [],
-        "codeSha256": "e756e60c504ae7484ac16069d68e16f6a21bff4b7d05944205276798406f103d"
+        "codeSha256": "9952923091c9ebde9866deca615f890ba010375046283b941f0a58d9d9d270a4"
       },
       "deviationPolicy": null
     },
@@ -35702,7 +35702,7 @@
       "expected": {
         "status": "ok",
         "diagnostics": [],
-        "codeSha256": "41160988e5509088a9e8a416b0178cd029028994f36d25f867df58230e495268"
+        "codeSha256": "b6d629b3ab3eeea49a0646f7ef6daaa80a394fcb4682a4dc64a74637b536a7af"
       },
       "deviationPolicy": null
     },
@@ -35750,7 +35750,7 @@
       "expected": {
         "status": "ok",
         "diagnostics": [],
-        "codeSha256": "489c2fe944d979607ae67b6b896639bc872fcd2f7ffdef6bebc6a2e0f4a6027f"
+        "codeSha256": "438d070648c7b8b442b8a401d6c85f992b493c7a911181a81f06fd0173bec2eb"
       },
       "deviationPolicy": null
     },
@@ -45035,7 +45035,7 @@
       "expected": {
         "status": "ok",
         "diagnostics": [],
-        "codeSha256": "ecd6ac69404e5a702fe2df92d20c6ecef206175904333b9e1cf68b0701c1f3e6"
+        "codeSha256": "9bf166daf7265a58194922b26b66f9dce0f6d143fa0b28c51d737dbd967a925e"
       },
       "deviationPolicy": null
     },
@@ -45441,7 +45441,7 @@
       "expected": {
         "status": "ok",
         "diagnostics": [],
-        "codeSha256": "0f0b868ab5d75304d43037c54f8ee67fb9baa5ee8775571c30e8790c63d8b1a5"
+        "codeSha256": "bc451222d6eb7a6838f38a51c8e3a38be461440f872d57b898ae1d7fc6fc6593"
       },
       "deviationPolicy": null
     },

@@ -18,7 +18,7 @@
     "legacyLockfileSha256": "2b385eb419b90cf4f512a80ae925c2e2899bdb0e8d8c202cba8e09a9343b5af6",
     "legacyTestSourceSha256": "65e6c3961af46d92d88d40d4ee0bb50901538ea15b4468dc8c79c73eef9da8bb",
     "assertionInventorySha256": "96ad04d4812624987fec46895ca7a54c5cc6b8de3f5552252cba4362051eb186",
-    "rustCodegenCorpusSha256": "1ced9b4494bcbfd24f24c0980367c019a56948e85383eab014fa4e0b7c2ed1f9",
+    "rustCodegenCorpusSha256": "6857ea741dc3cead76a77953a5715dffbc561faa8a0110f8aaa1b91c560eac07",
     "generatorSha256": "9522182c44f3ab9eb1bb507ef7c17646a04fc537db5eca2db1329d028c8e72cc",
     "captureConfigSha256": "5b383415eefeff180428cf22bad269597133a0d190ce35a57b4567434113bc65",
     "selectedTestFiles": 29,
