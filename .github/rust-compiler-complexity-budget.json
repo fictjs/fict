@@ -19,18 +19,18 @@
   "defaultFileMaxLines": 2000,
   "crates": {
     "fict-compiler": {
-      "reviewedLines": 32717,
-      "maxLines": 32749,
-      "rationale": "Getter return provenance follows local SSA definitions in a dedicated module. Regression tests cover destructuring, fresh rest containers and chained getter results."
+      "reviewedLines": 32768,
+      "maxLines": 32800,
+      "rationale": "Getter return provenance follows incoming SSA definitions and resolved local methods. Regression cases cover shared and fresh return values."
     },
     "fict-compiler-napi": {
       "reviewedLines": 1389,
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 129960,
-      "maxLines": 129992,
-      "rationale": "The JSX frontend follows stable rendered bindings for HTML nesting and records which prepared JSX values need the consumer's hydration scope."
+      "reviewedLines": 130291,
+      "maxLines": 130323,
+      "rationale": "JSX insertion follows reads of individual slots. HTML nesting and local method calls share a resolver for stable object and array literals."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,
@@ -41,9 +41,9 @@
       "maxLines": 750
     },
     "fict-emit": {
-      "reviewedLines": 12575,
-      "maxLines": 12607,
-      "rationale": "Conditional return analysis follows synchronous collection callbacks and records which setup receivers can be mutated by standard collection operations."
+      "reviewedLines": 12669,
+      "maxLines": 12701,
+      "rationale": "Conditional replay follows synchronous callback inputs, including reducer seeds, preceding results and local call arguments."
     },
     "fict-hir": {
       "reviewedLines": 7335,
