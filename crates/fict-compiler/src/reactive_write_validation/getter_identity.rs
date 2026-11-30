@@ -18,10 +18,36 @@ pub(super) fn name_preserves_returned_identity(
     if !visiting.callees.contains(&function.id) {
         return false;
     }
-    identity.definition_locations[function.id.as_usize()]
-        .get(&name)
-        .and_then(|location| definition_source_value(function, *location))
-        .is_some_and(|source| {
+    let mut pending = vec![name];
+    let mut seen = BTreeSet::new();
+    while let Some(candidate) = pending.pop() {
+        if state_names.contains(&candidate) {
+            return true;
+        }
+        if !seen.insert(candidate) {
+            continue;
+        }
+        let Some(&location) = identity.definition_locations[function.id.as_usize()].get(&candidate)
+        else {
+            continue;
+        };
+        if let SsaDefinitionLocation::Phi(block) = location {
+            // A loop can feed its own phi. Walk each incoming name at most once.
+            if let Ok(index) = analysis
+                .ssa
+                .phis
+                .binary_search_by_key(&(block, candidate.local), |phi| {
+                    (phi.block, phi.target.local)
+                })
+            {
+                pending.extend(
+                    analysis.ssa.phis[index]
+                        .sources
+                        .iter()
+                        .map(|(_, source)| *source),
+                );
+            }
+        } else if definition_source_value(function, location).is_some_and(|source| {
             value_preserves_state_identity_in(
                 identity,
                 function,
@@ -31,7 +57,11 @@ pub(super) fn name_preserves_returned_identity(
                 state_this_functions,
                 visiting,
             )
-        })
+        }) {
+            return true;
+        }
+    }
+    false
 }
 
 #[allow(clippy::too_many_arguments)]

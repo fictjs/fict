@@ -3795,7 +3795,9 @@ fn value_preserves_state_identity_in(
                     )
                 }
                 HirInstructionKind::Call(call) => {
-                    if let Some(place) = call.callee_reference.as_ref() {
+                    if let Some(place) = call.callee_reference.as_ref()
+                        && !matches!(call.host, fict_hir::CallHost::Function(_))
+                    {
                         let receiver_preserves = place_preserves_state_identity(
                             identity,
                             function,
@@ -3990,6 +3992,9 @@ fn resolved_local_callee<'a>(
     call: &fict_hir::CallInstruction,
     use_location: InstructionLocation,
 ) -> Option<&'a HirFunction> {
+    if let fict_hir::CallHost::Function(id) = call.host {
+        return identity.hir.functions.get(id.as_usize());
+    }
     if call.callee_reference.is_none()
         && let fict_hir::CallHost::Binding(binding) = call.host
         && let Some(id) = identity.local_functions.get(&binding)
@@ -4403,7 +4408,10 @@ fn value_is_fresh_state_container(
                     visiting_values,
                     visiting_names,
                 ),
-                HirInstructionKind::Call(call) if call.callee_reference.is_none() => {
+                HirInstructionKind::Call(call)
+                    if call.callee_reference.is_none()
+                        || matches!(call.host, fict_hir::CallHost::Function(_)) =>
+                {
                     let Some(callee) =
                         identity
                             .instruction_location(function.id, value)

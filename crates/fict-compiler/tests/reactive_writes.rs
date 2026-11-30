@@ -2628,6 +2628,10 @@ fn local_getters_preserve_captured_state_identity_and_fresh_container_boundaries
         "function get(){const {...rest} = state; return rest} get().inner.n++",
         "const get = () => state.inner; function wrap(){const value = get(); return value} wrap().n++",
         "const get = () => state; function wrap(){const {inner: value} = get(); return value} wrap().n++",
+        "function get(p){let v;if(p){v=state.inner}else{v={n:0}}return v} get(true).n++",
+        "function get(p){let v;while(p){v=state.inner;break}return v} get(1).n++",
+        "const selectors={get(){return state.inner}}; selectors.get().n++",
+        "const selectors={get:()=>state.inner}; selectors['get']().n++",
     ] {
         let source = format!(
             "import {{ $state }} from 'fict'; function App() {{ const state = $state({{inner: {{n: 1}}}}); return <button onClick={{() => {{ {operation} }} }}>{{state.inner.n}}</button> }}"
@@ -2647,7 +2651,12 @@ fn local_getters_preserve_captured_state_identity_and_fresh_container_boundaries
                     DiagnosticSeverity::Warning
                 }
             );
-            assert_eq!(result.has_errors(), strict);
+            assert_eq!(
+                result.has_errors(),
+                strict,
+                "{operation}: {:?}",
+                result.diagnostics
+            );
         }
     }
     for operation in [
@@ -2658,6 +2667,10 @@ fn local_getters_preserve_captured_state_identity_and_fresh_container_boundaries
         "const get = () => ({n: 1}); function wrap(){const value = get(); return value} wrap().n++",
         "function get(){const {inner} = {inner: {n: state.inner.n + 1}}; return inner} get().n++",
         "function get(){const {...rest} = state; return rest} get().inner = {n: 1}",
+        "function get(p){let v;if(p){v={n:state.inner.n+1}}else{v={n:0}}return v} get(true).n++",
+        "function get(p){let v={n:0};while(p-- > 0){v={n:p}}return v} get(1).n++",
+        "const selectors={get(){return {n:state.inner.n+1}}}; selectors.get().n++",
+        "const selectors={get(){return state.inner}}; selectors.get=()=>({n:1}); selectors.get().n++",
     ] {
         let source = format!(
             "import {{ $state }} from 'fict'; function App() {{ const state = $state({{inner: {{n: 1}}}}); return <button onClick={{() => {{ {operation} }} }}>{{state.inner.n}}</button> }}"

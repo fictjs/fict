@@ -5149,6 +5149,14 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 callback_index: 0,
                 kind,
             })
+        } else if callee_reference.is_some()
+            && let AstKind::CallExpression(expr) = self.semantic.nodes().get_node(call.node).kind()
+            && let Some(method) = literal_members::value(self.semantic, &expr.callee)
+            && let Some(&id) = self
+                .function_by_span
+                .get(&(method.span().start, method.span().end))
+        {
+            CallHost::Function(id)
         } else if let Some(binding) = call.binding {
             CallHost::Binding(binding)
         } else {
