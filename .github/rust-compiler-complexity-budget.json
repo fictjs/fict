@@ -12,25 +12,25 @@
     "fileOverrideRatchetReductionLines": 100
   },
   "total": {
-    "reviewedLines": 200156,
-    "maxLines": 201156,
-    "rationale": "Reviewed the compiler audit fixes and their Rust regression tests. Hook layout inference, derived declarations, DOM table normalization and call lowering have dedicated modules."
+    "reviewedLines": 201371,
+    "maxLines": 202371,
+    "rationale": "Reviewed the JSX insertion and nesting analyses, getter return provenance, replayed collection writes and their regression tests."
   },
   "defaultFileMaxLines": 2000,
   "crates": {
     "fict-compiler": {
-      "reviewedLines": 32489,
-      "maxLines": 32632,
-      "rationale": "Reviewed hook result layout, cycle analysis and the compatibility cases for the new diagnostics."
+      "reviewedLines": 32717,
+      "maxLines": 32749,
+      "rationale": "Getter return provenance follows local SSA definitions in a dedicated module. Regression tests cover destructuring, fresh rest containers and chained getter results."
     },
     "fict-compiler-napi": {
       "reviewedLines": 1389,
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 129440,
-      "maxLines": 129883,
-      "rationale": "Reviewed JSX depth accounting, namespace qualification, DOM lowering and conditional return scopes."
+      "reviewedLines": 129960,
+      "maxLines": 129992,
+      "rationale": "The JSX frontend follows stable rendered bindings for HTML nesting and records which prepared JSX values need the consumer's hydration scope."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,
@@ -41,9 +41,9 @@
       "maxLines": 750
     },
     "fict-emit": {
-      "reviewedLines": 12485,
-      "maxLines": 12517,
-      "rationale": "Conditional return lowering tracks which setup bindings can be written through aliases and synchronous calls, and iteration lowering records accessor-backed receivers."
+      "reviewedLines": 12575,
+      "maxLines": 12607,
+      "rationale": "Conditional return analysis follows synchronous collection callbacks and records which setup receivers can be mutated by standard collection operations."
     },
     "fict-hir": {
       "reviewedLines": 7335,
