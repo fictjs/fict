@@ -34208,7 +34208,10 @@ fn matches_configured_reactive_scope_callee_forms_without_alias_or_shadow_leaks(
         .iter()
         .filter_map(|(authored, call)| match call.host {
             CallHost::ReactiveScope(host) => Some((*authored, host)),
-            CallHost::Unknown | CallHost::Binding(_) | CallHost::Function(_) => None,
+            CallHost::Unknown
+            | CallHost::ReflectApply
+            | CallHost::Binding(_)
+            | CallHost::Function(_) => None,
         })
         .collect();
     assert_eq!(configured.len(), 5, "{configured:#?}");

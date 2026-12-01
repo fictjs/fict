@@ -988,7 +988,7 @@ fn call_is_external(
     match call.host {
         fict_hir::CallHost::Binding(_) | fict_hir::CallHost::ReactiveScope(_) => true,
         fict_hir::CallHost::Function(_) => false,
-        fict_hir::CallHost::Unknown => {
+        fict_hir::CallHost::Unknown | fict_hir::CallHost::ReflectApply => {
             if matches!(
                 function
                     .values
@@ -1716,7 +1716,7 @@ impl HandlerBindingCollector<'_> {
             fict_hir::CallHost::ReactiveScope(host) => {
                 self.bindings.extend(host.callee);
             }
-            fict_hir::CallHost::Unknown => {}
+            fict_hir::CallHost::Unknown | fict_hir::CallHost::ReflectApply => {}
         }
     }
 
@@ -1826,6 +1826,7 @@ fn collect_prop_calls_in_function(
         let binding = match call.host {
             fict_hir::CallHost::Binding(binding) => Some(binding),
             fict_hir::CallHost::Unknown
+            | fict_hir::CallHost::ReflectApply
             | fict_hir::CallHost::Function(_)
             | fict_hir::CallHost::ReactiveScope(_) => None,
         };

@@ -1758,7 +1758,7 @@ impl Verifier<'_> {
                 ),
                 None => {}
             },
-            CallHost::Unknown => {}
+            CallHost::Unknown | CallHost::ReflectApply => {}
         }
     }
 

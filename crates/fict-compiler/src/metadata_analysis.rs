@@ -982,7 +982,7 @@ fn classify_call_with_import(
     let binding = match call.host {
         CallHost::Binding(binding) => binding,
         CallHost::ReactiveScope(host) => host.callee?,
-        CallHost::Function(_) | CallHost::Unknown => return None,
+        CallHost::Function(_) | CallHost::Unknown | CallHost::ReflectApply => return None,
     };
     let import = file.bindings.get(binding.as_usize())?.import.as_ref()?;
     let hook = match call.callee_reference.as_ref() {
@@ -1636,7 +1636,7 @@ fn hook_info_for_call(
         CallHost::Function(function) => file.functions.get(function.as_usize())?.binding?,
         CallHost::Binding(binding) => binding,
         CallHost::ReactiveScope(host) => host.callee?,
-        CallHost::Unknown => return None,
+        CallHost::Unknown | CallHost::ReflectApply => return None,
     };
     if let Some(info) = known_hooks.get(&binding) {
         return Some(info.clone());

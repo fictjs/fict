@@ -1737,6 +1737,7 @@ struct Builder<'source, 'semantic> {
     state_receivers: BTreeMap<SymbolId, StateReceiverKind>,
     array_receiver_spans: BTreeSet<[u32; 2]>,
     alias_receiver_calls: BTreeMap<(u32, u32), StateReceiverKind>,
+    reflect_apply_intact: bool,
     transformed_list_calls: BTreeSet<(u32, u32)>,
     control_flow_plans: BTreeMap<FunctionId, structured_control_flow::FunctionControlFlowPlan>,
     iteration_projections: BTreeMap<(u32, u32), Vec<PatternProjectedTargetFact>>,
@@ -1971,6 +1972,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             state_receivers: BTreeMap::new(),
             array_receiver_spans: options.array_receiver_spans.iter().copied().collect(),
             alias_receiver_calls: BTreeMap::new(),
+            reflect_apply_intact: false,
             transformed_list_calls: BTreeSet::new(),
             control_flow_plans: BTreeMap::new(),
             iteration_projections: BTreeMap::new(),
@@ -2400,6 +2402,9 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &calls.calls,
             &proven_receivers,
             &static_hook_aliases,
+        );
+        self.reflect_apply_intact = static_hook_aliases.path_is_intact(
+            &StaticAliasPath::unresolved_global("Reflect".into()).with_property("apply".into()),
         );
         let memo_contracts = factory_callbacks.memo_contracts(
             program,
@@ -5155,6 +5160,11 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             && let Some(&id) = self.function_by_span.get(&(method.start, method.end))
         {
             CallHost::Function(id)
+        } else if self.reflect_apply_intact && call.callee_reference.as_ref().is_some_and(|place| {
+            matches!(&place.base, PlannedPlaceBase::UnresolvedGlobal {name,..} if name == "Reflect") &&
+            matches!(place.projections.as_slice(), [PlannedProjection::Static { name,.. }] if name == "apply")
+        }) {
+            CallHost::ReflectApply
         } else if let Some(binding) = call.binding {
             CallHost::Binding(binding)
         } else {

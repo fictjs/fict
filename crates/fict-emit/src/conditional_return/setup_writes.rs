@@ -197,6 +197,7 @@ impl ReplayBindings {
     ) -> bool {
         let reads = &self.reads[caller.id.as_usize()];
         let is_outer = |value: ValueId| reads.get(&value).is_some_and(|id| roots.contains(id));
+        let has_outer_items = |value| array_has_outer_items(caller, value, &is_outer);
         let arg = |index| {
             call.arguments
                 .get(..=index)
@@ -268,17 +269,7 @@ impl ReplayBindings {
             == (Some("Array"), "from", StateReceiverKind::Array)
         {
             if let Some(id) = arg(1).and_then(function_value) {
-                let outer_items = arg(0).is_some_and(|source| {
-                    is_outer(source)
-                        || array_elements(caller, source)
-                            .iter()
-                            .any(|element| match element {
-                                ArrayElement::Value(value) | ArrayElement::Spread { value, .. } => {
-                                    is_outer(*value)
-                                }
-                                ArrayElement::Hole(_) => false,
-                            })
-                });
+                let outer_items = arg(0).is_some_and(has_outer_items);
                 enqueue(id, if outer_items { &[0] } else { &[] });
             }
             return false;
@@ -288,13 +279,28 @@ impl ReplayBindings {
             return false;
         }
         let binding = place_binding(caller, place);
-        if method == "call"
+        if method == "apply"
+            && matches!(call.host, CallHost::ReflectApply)
+            && let Some(id) = arg(0).and_then(function_value)
+        {
+            enqueue(
+                id,
+                &apply_parameters(caller, &hir.functions[id.as_usize()], arg(2), &is_outer),
+            );
+            return false;
+        }
+        if matches!(method, "call" | "apply")
             && call.state_receiver_kind == StateReceiverKind::Function
             && place.projections.len() == 1
             && let Some(id) = binding.and_then(|id| self.functions.get(&id)).copied()
             && !call.arguments.first().is_some_and(|arg| arg.spread)
         {
-            enqueue(id, &outer_arguments(1));
+            let indices = if method == "apply" {
+                apply_parameters(caller, &hir.functions[id.as_usize()], arg(1), &is_outer)
+            } else {
+                outer_arguments(1)
+            };
+            enqueue(id, &indices);
             return false;
         }
         let outer_receiver = binding.is_some_and(|id| roots.contains(&id));
@@ -336,6 +342,16 @@ impl ReplayBindings {
         };
         let mut inputs = if outer_receiver {
             parameters.to_vec()
+        } else if let PlaceBase::Value(value) = place.base
+            && place.projections.len() == 1
+            && has_outer_items(value)
+        {
+            // The fresh array can be mutated. Only its elements may be shared with setup.
+            match method {
+                "reduce" | "reduceRight" => vec![1],
+                "sort" | "toSorted" => vec![0, 1],
+                _ => vec![0],
+            }
         } else {
             Vec::new()
         };
@@ -370,6 +386,71 @@ impl ReplayBindings {
         enqueue(callback, &inputs);
         false
     }
+}
+
+fn array_has_outer_items(
+    function: &HirFunction,
+    value: ValueId,
+    is_outer: &impl Fn(ValueId) -> bool,
+) -> bool {
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        if is_outer(value) {
+            return true;
+        }
+        for element in array_elements(function, value) {
+            match element {
+                ArrayElement::Value(item) if is_outer(*item) => return true,
+                ArrayElement::Spread { value, .. } => pending.push(*value),
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+fn apply_parameters(
+    caller: &HirFunction,
+    callee: &HirFunction,
+    list: Option<ValueId>,
+    is_outer: &impl Fn(ValueId) -> bool,
+) -> Vec<usize> {
+    let Some(list) = list else { return Vec::new() };
+    let count = callee.parameters.len();
+    if is_outer(list) {
+        return (0..count).collect();
+    }
+    let mut indices = BTreeSet::new();
+    let mut position = 0;
+    let mut unknown_width = false;
+    let mut pending: Vec<_> = array_elements(caller, list).iter().rev().collect();
+    while let Some(element) = pending.pop() {
+        match element {
+            ArrayElement::Spread { value, .. } => {
+                if let Some(Instruction::Array { elements }) =
+                    caller.instruction_for_result(*value).map(|i| &i.kind)
+                {
+                    pending.extend(elements.iter().rev());
+                } else {
+                    if is_outer(*value) {
+                        indices.extend(position..count);
+                    }
+                    unknown_width = true;
+                }
+            }
+            _ => {
+                if matches!(element, ArrayElement::Value(v) if is_outer(*v)) {
+                    if unknown_width {
+                        indices.extend(position..count);
+                    } else {
+                        indices.insert(position);
+                    }
+                }
+                position += 1;
+            }
+        }
+    }
+    indices.into_iter().collect()
 }
 
 fn array_elements(function: &HirFunction, value: ValueId) -> &[ArrayElement] {

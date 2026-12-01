@@ -398,6 +398,7 @@ pub fn analyze_dependencies(
                             let nested = match call.host {
                                 CallHost::Function(nested) => Some(nested),
                                 CallHost::Unknown
+                                | CallHost::ReflectApply
                                 | CallHost::Binding(_)
                                 | CallHost::ReactiveScope(_) => function
                                     .values
@@ -1212,8 +1213,10 @@ fn classify_callbacks_and_call_escapes(
                     disposition,
                 });
             }
-        } else if matches!(call.host, CallHost::Unknown | CallHost::Binding(_))
-            && call.macro_kind.is_none()
+        } else if matches!(
+            call.host,
+            CallHost::Unknown | CallHost::ReflectApply | CallHost::Binding(_)
+        ) && call.macro_kind.is_none()
         {
             add_value_escapes(
                 argument.value,
@@ -1281,7 +1284,10 @@ fn callback_disposition(
             CallbackDisposition::Reactive(host.kind)
         }
         CallHost::Function(_) => CallbackDisposition::Internal,
-        CallHost::Unknown | CallHost::Binding(_) | CallHost::ReactiveScope(_) => {
+        CallHost::Unknown
+        | CallHost::ReflectApply
+        | CallHost::Binding(_)
+        | CallHost::ReactiveScope(_) => {
             match (call.macro_kind, call.reactive_kind, argument_index) {
                 (Some(FictMacroKind::Effect), _, 0) => CallbackDisposition::Effect,
                 (Some(FictMacroKind::Memo), _, 0) => CallbackDisposition::Memo,

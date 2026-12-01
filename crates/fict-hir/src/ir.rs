@@ -1003,6 +1003,8 @@ pub struct ReactiveScopeHost {
 pub enum CallHost {
     /// Host cannot be proven and must be handled conservatively.
     Unknown,
+    /// The intact global Reflect.apply invokes its first argument with an argument list.
+    ReflectApply,
     /// Resolved callee or proven namespace/factory receiver binding.
     Binding(BindingId),
     /// Known nested HIR function.
