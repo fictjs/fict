@@ -83,6 +83,60 @@ pub(super) fn local_call_returns_state_identity(
     else {
         return false;
     };
+    function_returns_state_identity(
+        identity,
+        caller,
+        caller_analysis,
+        callee,
+        &call.arguments,
+        caller_state_names,
+        state_this_functions,
+        visiting,
+    )
+}
+
+/// A property assignment invokes a setter. Only getters in its receiver path supply
+/// the object being mutated. A plain read consumes all of its projections.
+pub(super) fn getter_in_place<'a>(
+    identity: &'a StateIdentityAnalysis<'a>,
+    function: &HirFunction,
+    place: &Place,
+    receiver_only: bool,
+) -> Option<(&'a HirFunction, usize)> {
+    let binding = function.locals[place_root_local(place)?.as_usize()].binding?;
+    let getters = identity.hir.local_getters.get(&binding)?;
+    let count = place
+        .projections
+        .len()
+        .saturating_sub(usize::from(receiver_only));
+    let mut path = Vec::new();
+    for projection in &place.projections[..count] {
+        path.push(match projection {
+            fict_hir::Projection::StaticProperty { name, .. } => name.clone(),
+            fict_hir::Projection::Index { index, .. } => index.to_string(),
+            _ => return None,
+        });
+        if let Some(id) = getters.get(&path) {
+            return Some((
+                identity.hir.functions.get(id.as_usize())?,
+                place.projections.len() - path.len(),
+            ));
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn function_returns_state_identity(
+    identity: &StateIdentityAnalysis<'_>,
+    caller: &HirFunction,
+    caller_analysis: &FunctionPassAnalysis,
+    callee: &HirFunction,
+    arguments: &[fict_hir::CallArgument],
+    caller_state_names: &BTreeSet<SsaName>,
+    state_this_functions: &BTreeSet<FunctionId>,
+    visiting: &mut IdentityTraversal,
+) -> bool {
     let Some(callee_analysis) = identity.analyses.get(callee.id.as_usize()) else {
         return false;
     };
@@ -118,7 +172,7 @@ pub(super) fn local_call_returns_state_identity(
     for (parameter, argument) in callee
         .parameters
         .iter()
-        .zip(call.arguments.iter().take_while(|arg| !arg.spread))
+        .zip(arguments.iter().take_while(|arg| !arg.spread))
     {
         if !value_preserves_state_identity_in(
             identity,

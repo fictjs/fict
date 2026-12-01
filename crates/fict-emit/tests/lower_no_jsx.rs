@@ -188,6 +188,7 @@ fn fixture(kind: FunctionKind) -> HirFile {
         runtime_bindings: Vec::new(),
         resource_input_snapshots: Default::default(),
         synchronous_reads: Default::default(),
+        local_getters: Default::default(),
         functions: vec![function],
         templates: Vec::new(),
         syntax_fragments: Vec::new(),

@@ -1,6 +1,9 @@
 mod getter_identity;
 
-use getter_identity::{local_call_returns_state_identity, name_preserves_returned_identity};
+use getter_identity::{
+    function_returns_state_identity, getter_in_place, local_call_returns_state_identity,
+    name_preserves_returned_identity,
+};
 use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -1857,6 +1860,30 @@ impl WriteValidationContext<'_> {
         write_origin: Origin,
         diagnostics: &mut DiagnosticBundle,
     ) {
+        if let Some((getter, depth)) = getter_in_place(self.identity, function, place, true)
+            && (depth > 1
+                || !returns_fresh_container(
+                    self.identity,
+                    getter,
+                    &mut BTreeMap::new(),
+                    &mut BTreeMap::new(),
+                    &mut BTreeSet::new(),
+                    &mut BTreeSet::new(),
+                ))
+            && function_returns_state_identity(
+                self.identity,
+                function,
+                &self.analyses[function.id.as_usize()],
+                getter,
+                &[],
+                &self.state_provenance_names[function.id.as_usize()],
+                self.state_this_functions,
+                &mut IdentityTraversal::default(),
+            )
+        {
+            self.report_expression_write(write_origin, diagnostics);
+            return;
+        }
         if let Some(local) = place_root_local(place) {
             self.validate_local_write(
                 function,
@@ -1915,6 +1942,10 @@ impl WriteValidationContext<'_> {
         ) {
             return;
         }
+        self.report_expression_write(write_origin, diagnostics);
+    }
+
+    fn report_expression_write(&self, write_origin: Origin, diagnostics: &mut DiagnosticBundle) {
         let mut diagnostic = Diagnostic::new(
             DiagnosticCode::new("FICT-M").expect("reactive mutation diagnostic literal"),
             if self.strict_guarantee {
@@ -3939,6 +3970,18 @@ fn place_preserves_state_identity(
     state_this_functions: &BTreeSet<FunctionId>,
     visiting: &mut IdentityTraversal,
 ) -> bool {
+    if let Some((getter, _)) = getter_in_place(identity, function, place, false) {
+        return function_returns_state_identity(
+            identity,
+            function,
+            analysis,
+            getter,
+            &[],
+            state_names,
+            state_this_functions,
+            visiting,
+        );
+    }
     match place.base {
         PlaceBase::Local(local) => location
             .and_then(|location| {
@@ -4427,29 +4470,29 @@ fn value_is_fresh_state_container(
                     else {
                         return false;
                     };
-                    let mut returns = callee
-                        .blocks
-                        .iter()
-                        .filter_map(|block| match block.terminator.kind {
-                            TerminatorKind::Return { value: Some(value) } => Some(value),
-                            _ => None,
-                        })
-                        .peekable();
-                    !callee.flags.is_async
-                        && !callee.flags.is_generator
-                        && returns.peek().is_some()
-                        && returns.all(|value| {
-                            value_is_fresh_state_container(
-                                identity,
-                                callee.id.as_usize(),
-                                value,
-                                value_memo,
-                                name_memo,
-                                visiting_values,
-                                visiting_names,
-                            )
-                        })
+                    returns_fresh_container(
+                        identity,
+                        callee,
+                        value_memo,
+                        name_memo,
+                        visiting_values,
+                        visiting_names,
+                    )
                 }
+                HirInstructionKind::Read { place } => getter_in_place(
+                    identity, function, place, false,
+                )
+                .is_some_and(|(getter, depth)| {
+                    depth == 0
+                        && returns_fresh_container(
+                            identity,
+                            getter,
+                            value_memo,
+                            name_memo,
+                            visiting_values,
+                            visiting_names,
+                        )
+                }),
                 HirInstructionKind::Call(call) => {
                     call.callee_reference.as_ref().is_some_and(|place| {
                         let Some(method) = state_method_name(function, place) else {
@@ -4473,6 +4516,38 @@ fn value_is_fresh_state_container(
     visiting_values.remove(&key);
     value_memo.insert(key, result);
     result
+}
+
+fn returns_fresh_container(
+    identity: &StateIdentityAnalysis<'_>,
+    callee: &HirFunction,
+    value_memo: &mut BTreeMap<(usize, ValueId), bool>,
+    name_memo: &mut BTreeMap<(usize, SsaName), bool>,
+    visiting_values: &mut BTreeSet<(usize, ValueId)>,
+    visiting_names: &mut BTreeSet<(usize, SsaName)>,
+) -> bool {
+    let mut returns = callee
+        .blocks
+        .iter()
+        .filter_map(|block| match block.terminator.kind {
+            TerminatorKind::Return { value: Some(value) } => Some(value),
+            _ => None,
+        })
+        .peekable();
+    !callee.flags.is_async
+        && !callee.flags.is_generator
+        && returns.peek().is_some()
+        && returns.all(|value| {
+            value_is_fresh_state_container(
+                identity,
+                callee.id.as_usize(),
+                value,
+                value_memo,
+                name_memo,
+                visiting_values,
+                visiting_names,
+            )
+        })
 }
 
 #[allow(clippy::too_many_arguments)]

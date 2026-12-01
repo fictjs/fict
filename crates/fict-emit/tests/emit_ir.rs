@@ -31,6 +31,7 @@ fn hir() -> HirFile {
         runtime_bindings: Vec::new(),
         resource_input_snapshots: Default::default(),
         synchronous_reads: Default::default(),
+        local_getters: Default::default(),
         functions: vec![HirFunction {
             id: FunctionId::new(0),
             parent: FunctionId::new(0),

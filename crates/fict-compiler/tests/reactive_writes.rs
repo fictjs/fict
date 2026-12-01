@@ -2632,6 +2632,11 @@ fn local_getters_preserve_captured_state_identity_and_fresh_container_boundaries
         "function get(p){let v;while(p){v=state.inner;break}return v} get(1).n++",
         "const selectors={get(){return state.inner}}; selectors.get().n++",
         "const selectors={get:()=>state.inner}; selectors['get']().n++",
+        "const select={get value(){return state.inner}}; select.value.n++",
+        "const select={get value(){return state.inner}}; const inner=select.value; inner.n++",
+        "const select={get value(){return {child:state.inner}}}; select.value.child.n++",
+        "const select={get(){return state.inner}}; const {get}=select; get().n++",
+        "const select=[()=>state.inner]; select[0]().n++",
     ] {
         let source = format!(
             "import {{ $state }} from 'fict'; function App() {{ const state = $state({{inner: {{n: 1}}}}); return <button onClick={{() => {{ {operation} }} }}>{{state.inner.n}}</button> }}"
@@ -2670,6 +2675,11 @@ fn local_getters_preserve_captured_state_identity_and_fresh_container_boundaries
         "function get(p){let v;if(p){v={n:state.inner.n+1}}else{v={n:0}}return v} get(true).n++",
         "function get(p){let v={n:0};while(p-- > 0){v={n:p}}return v} get(1).n++",
         "const selectors={get(){return {n:state.inner.n+1}}}; selectors.get().n++",
+        "const select={get value(){return {n:state.inner.n}}}; select.value.n++",
+        "const select={get value(){return {n:state.inner.n}}}; const value=select.value; value.n++",
+        "const select={get value(){return state.inner}}; const n=select.value.n",
+        "const select={get value(){return state.inner}}; Object.defineProperty(select,'value',{value:{n:0}}); select.value.n++",
+        "const select={get value(){return state.inner},set value(v){}}; select.value={n:2}",
         "const selectors={get(){return state.inner}}; selectors.get=()=>({n:1}); selectors.get().n++",
     ] {
         let source = format!(

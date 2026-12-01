@@ -5149,12 +5149,10 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 callback_index: 0,
                 kind,
             })
-        } else if callee_reference.is_some()
-            && let AstKind::CallExpression(expr) = self.semantic.nodes().get_node(call.node).kind()
-            && let Some(method) = literal_members::value(self.semantic, &expr.callee)
-            && let Some(&id) = self
-                .function_by_span
-                .get(&(method.span().start, method.span().end))
+        } else if let AstKind::CallExpression(expr) =
+            self.semantic.nodes().get_node(call.node).kind()
+            && let Some(method) = literal_members::callable_span(self.semantic, &expr.callee)
+            && let Some(&id) = self.function_by_span.get(&(method.start, method.end))
         {
             CallHost::Function(id)
         } else if let Some(binding) = call.binding {
@@ -6442,6 +6440,11 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             runtime_bindings: self.runtime_bindings,
             resource_input_snapshots: self.resource_input_snapshots,
             synchronous_reads: self.synchronous_reads,
+            local_getters: literal_members::getters(
+                self.semantic,
+                &self.symbol_to_binding,
+                &self.function_by_span,
+            ),
             functions: self.functions,
             templates: self.templates,
             syntax_fragments: self.syntax_fragments,

@@ -6,16 +6,75 @@ use oxc::{
     ast::{AstKind, ast::*},
     ast_visit::Visit,
     semantic::{Semantic, SymbolId},
-    span::GetSpan,
+    span::{GetSpan, Span},
 };
 
 use super::{identifier_symbol, static_from_entries_key_name};
+
+pub(super) fn getters(
+    semantic: &Semantic<'_>,
+    bindings: &BTreeMap<SymbolId, fict_hir::BindingId>,
+    functions: &BTreeMap<(u32, u32), fict_hir::FunctionId>,
+) -> fict_hir::LocalGetterMap {
+    let mut getters = fict_hir::LocalGetterMap::new();
+    let names: BTreeSet<_> = semantic
+        .nodes()
+        .iter()
+        .filter_map(|node| match node.kind() {
+            AstKind::ObjectProperty(p) if p.kind == PropertyKind::Get => p.key.static_name(),
+            _ => None,
+        })
+        .collect();
+    if names.is_empty() {
+        return getters;
+    }
+    for node in semantic.nodes().iter() {
+        let (receiver, key) = match node.kind() {
+            AstKind::StaticMemberExpression(m) => (&m.object, m.property.name.to_string()),
+            AstKind::ComputedMemberExpression(m) => {
+                let Some(key) = static_from_entries_key_name(&m.expression) else {
+                    continue;
+                };
+                (&m.object, key)
+            }
+            _ => continue,
+        };
+        if !names.contains(key.as_str()) {
+            continue;
+        }
+        let Some(mut path) = super::static_alias_source_path(semantic.scoping(), receiver) else {
+            continue;
+        };
+        let super::StaticAliasRoot::Binding(symbol) = path.root else {
+            continue;
+        };
+        let Some(&binding) = bindings.get(&symbol) else {
+            continue;
+        };
+        path.properties.push(key.clone());
+        if getters
+            .get(&binding)
+            .is_some_and(|paths| paths.contains_key(&path.properties))
+        {
+            continue;
+        }
+        if let Some(getter) = select(semantic, receiver, vec![key], PropertyKind::Get)
+            && let Some(&id) = functions.get(&(getter.span().start, getter.span().end))
+        {
+            getters
+                .entry(binding)
+                .or_default()
+                .insert(path.properties, id);
+        }
+    }
+    getters
+}
 
 pub(super) fn value<'r, 'a: 'r>(
     semantic: &Semantic<'a>,
     expression: &'r Expression<'a>,
 ) -> Option<&'r Expression<'a>> {
-    select(semantic, expression, Vec::new())
+    select(semantic, expression, Vec::new(), PropertyKind::Init)
 }
 
 pub(super) fn destructured_value<'r, 'a: 'r>(
@@ -28,13 +87,69 @@ pub(super) fn destructured_value<'r, 'a: 'r>(
         semantic,
         decl.init.as_ref()?,
         path.into_iter().rev().collect(),
+        PropertyKind::Init,
     )
+}
+
+/// Only specialize calls through a literal slot. Ordinary lexical calls keep their binding host.
+pub(super) fn callable_span(semantic: &Semantic<'_>, expression: &Expression<'_>) -> Option<Span> {
+    let source = match expression.get_inner_expression() {
+        Expression::Identifier(id) => {
+            let symbol = identifier_symbol(semantic.scoping(), id)?;
+            if semantic.scoping().symbol_is_mutated(symbol) {
+                return None;
+            }
+            let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(symbol).kind()
+            else {
+                return None;
+            };
+            if matches!(decl.id, BindingPattern::BindingIdentifier(_)) {
+                return None;
+            }
+            destructured_value(semantic, decl, symbol)?
+        }
+        member if member.is_member_expression() => value(semantic, member)?,
+        _ => return None,
+    };
+    Some(local_function(semantic, source)?.span())
+}
+
+fn local_function<'a>(
+    semantic: &Semantic<'a>,
+    mut source: &'a Expression<'a>,
+) -> Option<AstKind<'a>> {
+    let mut seen = BTreeSet::new();
+    loop {
+        match source.get_inner_expression() {
+            Expression::FunctionExpression(f) => return Some(AstKind::Function(f)),
+            Expression::ArrowFunctionExpression(f) => {
+                return Some(AstKind::ArrowFunctionExpression(f));
+            }
+            Expression::Identifier(id) => {
+                let binding = identifier_symbol(semantic.scoping(), id)?;
+                if !seen.insert(binding) || semantic.scoping().symbol_is_mutated(binding) {
+                    return None;
+                }
+                match semantic.symbol_declaration(binding).kind() {
+                    AstKind::Function(f) => return Some(AstKind::Function(f)),
+                    AstKind::VariableDeclarator(decl)
+                        if matches!(decl.id, BindingPattern::BindingIdentifier(_)) =>
+                    {
+                        source = decl.init.as_ref()?
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        }
+    }
 }
 
 fn select<'r, 'a: 'r>(
     semantic: &Semantic<'a>,
     expression: &'r Expression<'a>,
     mut keys: Vec<String>,
+    kind: PropertyKind,
 ) -> Option<&'r Expression<'a>> {
     let mut current = expression.get_inner_expression();
     let mut bindings = BTreeMap::new();
@@ -74,7 +189,12 @@ fn select<'r, 'a: 'r>(
                         return None;
                     };
                     if prop.key.static_name()?.as_ref() == key {
-                        if prop.kind != PropertyKind::Init
+                        let expected = if keys.len() == 1 {
+                            kind
+                        } else {
+                            PropertyKind::Init
+                        };
+                        if prop.kind != expected
                             || (key == "__proto__"
                                 && !prop.computed
                                 && !prop.method
@@ -89,6 +209,9 @@ fn select<'r, 'a: 'r>(
                 selected?
             }
             Expression::ArrayExpression(array) => {
+                if keys.len() == 1 && kind != PropertyKind::Init {
+                    return None;
+                }
                 let index: usize = key.parse().ok()?;
                 if index.to_string() != *key
                     || index >= array.elements.len()
@@ -105,14 +228,13 @@ fn select<'r, 'a: 'r>(
         current = slot.get_inner_expression();
         let selected = keys.pop()?;
         if keys.is_empty() {
-            let callable = matches!(
-                current,
-                Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_)
-            );
-            let method = callable.then_some(selected.as_str());
+            let callable = local_function(semantic, current);
+            let method = callable.is_some().then_some(selected.as_str());
             return bindings
                 .into_iter()
-                .all(|(binding, depth)| only_reads_slots(semantic, binding, depth, method, current))
+                .all(|(binding, depth)| {
+                    only_reads_slots(semantic, binding, depth, method, callable)
+                })
                 .then_some(current);
         }
     }
@@ -166,7 +288,7 @@ fn only_reads_slots(
     symbol: SymbolId,
     depth: usize,
     method: Option<&str>,
-    value: &Expression<'_>,
+    callable: Option<AstKind<'_>>,
 ) -> bool {
     let mut pending = vec![(symbol, depth)];
     let mut seen = BTreeSet::new();
@@ -189,12 +311,18 @@ fn only_reads_slots(
                     | AstKind::TSNonNullExpression(_)
                     | AstKind::TSSatisfiesExpression(_) => {}
                     AstKind::StaticMemberExpression(member) if member.object.span() == span => {
+                        if remaining == 0 {
+                            break;
+                        }
                         remaining = remaining.saturating_sub(1);
-                        property = Some(member.property.name.as_str());
+                        property = Some(member.property.name.to_string());
                     }
                     AstKind::ComputedMemberExpression(member) if member.object.span() == span => {
+                        if remaining == 0 {
+                            break;
+                        }
                         remaining = remaining.saturating_sub(1);
-                        property = Some(member.static_property_name().map_or("", |s| s.as_str()));
+                        property = static_from_entries_key_name(&member.expression);
                     }
                     AstKind::VariableDeclarator(decl)
                         if decl.init.as_ref().is_some_and(|init| init.span() == span) =>
@@ -214,11 +342,20 @@ fn only_reads_slots(
                     }
                     AstKind::CallExpression(call)
                         if call.callee.span() == span
+                            && remaining == 0
                             && property.is_some()
-                            && property == method =>
+                            && property.as_deref() == method =>
                     {
                         let mut receiver = UsesThis(false);
-                        receiver.visit_expression(value);
+                        match callable {
+                            Some(AstKind::Function(f)) => {
+                                receiver.visit_function(f, oxc::syntax::scope::ScopeFlags::empty())
+                            }
+                            Some(AstKind::ArrowFunctionExpression(f)) => {
+                                receiver.visit_arrow_function_expression(f)
+                            }
+                            _ => return false,
+                        }
                         if receiver.0 {
                             return false;
                         }

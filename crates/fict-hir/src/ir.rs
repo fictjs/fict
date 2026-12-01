@@ -1532,6 +1532,10 @@ pub struct ResourceInputPlan {
     pub snapshot_fields: Vec<Vec<usize>>,
 }
 
+/// Statically resolved accessor functions, indexed by lexical receiver and property path.
+pub type LocalGetterMap =
+    std::collections::BTreeMap<BindingId, std::collections::BTreeMap<Vec<String>, FunctionId>>;
+
 /// Complete OXC-independent HIR for one source file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HirFile {
@@ -1559,6 +1563,8 @@ pub struct HirFile {
     pub resource_input_snapshots: std::collections::BTreeMap<crate::SourceSpan, ResourceInputPlan>,
     /// Lexical bindings read by proven synchronous calls and accessors inside an expression.
     pub synchronous_reads: std::collections::BTreeMap<crate::SourceSpan, SynchronousReads>,
+    /// Reading these stable literal properties invokes the corresponding local getter.
+    pub local_getters: LocalGetterMap,
     /// Functions in deterministic ID order.
     pub functions: Vec<HirFunction>,
     /// JSX templates in deterministic ID order.
