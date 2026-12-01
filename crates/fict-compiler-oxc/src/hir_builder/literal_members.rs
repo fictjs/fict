@@ -15,8 +15,28 @@ pub(super) fn value<'r, 'a: 'r>(
     semantic: &Semantic<'a>,
     expression: &'r Expression<'a>,
 ) -> Option<&'r Expression<'a>> {
+    select(semantic, expression, Vec::new())
+}
+
+pub(super) fn destructured_value<'r, 'a: 'r>(
+    semantic: &Semantic<'a>,
+    decl: &'r VariableDeclarator<'a>,
+    symbol: SymbolId,
+) -> Option<&'r Expression<'a>> {
+    let path = binding_path(&decl.id, symbol)?;
+    select(
+        semantic,
+        decl.init.as_ref()?,
+        path.into_iter().rev().collect(),
+    )
+}
+
+fn select<'r, 'a: 'r>(
+    semantic: &Semantic<'a>,
+    expression: &'r Expression<'a>,
+    mut keys: Vec<String>,
+) -> Option<&'r Expression<'a>> {
     let mut current = expression.get_inner_expression();
-    let mut keys = Vec::new();
     let mut bindings = BTreeMap::new();
     loop {
         if let Some(member) = current.as_member_expression() {
@@ -42,10 +62,7 @@ pub(super) fn value<'r, 'a: 'r>(
                 else {
                     return None;
                 };
-                if !matches!(&decl.id, BindingPattern::BindingIdentifier(id) if id.symbol_id.get() == Some(symbol))
-                {
-                    return None;
-                }
+                keys.extend(binding_path(&decl.id, symbol)?.into_iter().rev());
                 current = decl.init.as_ref()?.get_inner_expression();
                 continue;
             }
@@ -101,6 +118,47 @@ pub(super) fn value<'r, 'a: 'r>(
     }
 }
 
+fn binding_path(pattern: &BindingPattern<'_>, symbol: SymbolId) -> Option<Vec<String>> {
+    static_bindings(pattern)?
+        .into_iter()
+        .find_map(|(id, path)| (id == symbol).then_some(path))
+}
+
+/// Each path names the literal slots traversed to initialize that binding.
+/// Rest and dynamic keys may leak a container through an untracked alias.
+fn static_bindings(pattern: &BindingPattern<'_>) -> Option<Vec<(SymbolId, Vec<String>)>> {
+    let mut bindings = Vec::new();
+    let mut pending = vec![(pattern, Vec::new())];
+    while let Some((pattern, path)) = pending.pop() {
+        match pattern {
+            BindingPattern::BindingIdentifier(id) => bindings.push((id.symbol_id.get()?, path)),
+            BindingPattern::ObjectPattern(obj) if obj.rest.is_none() => {
+                for prop in &obj.properties {
+                    let key = if prop.computed {
+                        static_from_entries_key_name(prop.key.as_expression()?)?
+                    } else {
+                        prop.key.static_name()?.into_owned()
+                    };
+                    let mut child = path.clone();
+                    child.push(key);
+                    pending.push((&prop.value, child));
+                }
+            }
+            BindingPattern::ArrayPattern(arr) if arr.rest.is_none() => {
+                for (index, entry) in arr.elements.iter().enumerate() {
+                    if let Some(entry) = entry {
+                        let mut child = path.clone();
+                        child.push(index.to_string());
+                        pending.push((entry, child));
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(bindings)
+}
+
 // A const binding protects the container identity, but aliases, property writes and
 // receiver-mutating calls can still replace its slots.
 fn only_reads_slots(
@@ -144,13 +202,14 @@ fn only_reads_slots(
                         if remaining == 0 {
                             break;
                         }
-                        let BindingPattern::BindingIdentifier(alias) = &decl.id else {
+                        let Some(aliases) = static_bindings(&decl.id) else {
                             return false;
                         };
-                        let Some(alias) = alias.symbol_id.get() else {
-                            return false;
-                        };
-                        pending.push((alias, remaining));
+                        for (alias, path) in aliases {
+                            if remaining > path.len() {
+                                pending.push((alias, remaining - path.len()));
+                            }
+                        }
                         break;
                     }
                     AstKind::CallExpression(call)

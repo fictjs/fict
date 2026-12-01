@@ -90,8 +90,14 @@ impl<'s> NestingCheck<'s, '_> {
                 continue;
             }
             match semantic.symbol_declaration(symbol).kind() {
-                AstKind::VariableDeclarator(decl) if matches!(&decl.id, BindingPattern::BindingIdentifier(id) if id.symbol_id.get() == Some(symbol)) => {
-                    if decl.init.as_ref().is_some_and(|expr| match usage {
+                AstKind::VariableDeclarator(decl) => {
+                    let source = if matches!(&decl.id, BindingPattern::BindingIdentifier(id) if id.symbol_id.get() == Some(symbol))
+                    {
+                        decl.init.as_ref()
+                    } else {
+                        super::literal_members::destructured_value(semantic, decl, symbol)
+                    };
+                    if source.is_some_and(|expr| match usage {
                         RenderUse::Value => check.expression_matches(expr),
                         RenderUse::Callback => check.callback_matches(expr),
                     }) {
