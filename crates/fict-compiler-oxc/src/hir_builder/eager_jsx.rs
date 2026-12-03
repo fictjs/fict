@@ -247,7 +247,18 @@ fn module_callable(semantic: &Semantic<'_>, callee: &Expression<'_>) -> bool {
         && seen.insert(binding)
     {
         if scoping.symbol_scope_id(binding) == scoping.root_scope_id() {
-            return !semantic.nodes().ancestors(semantic.symbol_declaration(binding).id()).any(|node| {
+            let declaration = semantic.symbol_declaration(binding);
+            if matches!(callee.get_inner_expression(), Expression::Identifier(id)
+                if super::identifier_symbol(scoping, id) == Some(binding))
+                && !scoping.symbol_is_mutated(binding)
+                && let AstKind::Function(function) = declaration.kind()
+                && let Some(body) = &function.body
+                && matches!(body.statements.as_slice(), [Statement::ReturnStatement(ret)]
+                    if ret.argument.as_ref().is_none_or(|value| value.get_inner_expression().is_literal()))
+            {
+                return false;
+            }
+            return !semantic.nodes().ancestors(declaration.id()).any(|node| {
                 matches!(node.kind(), AstKind::ImportDeclaration(d) if d.source.value == "fict" || d.source.value.starts_with("fict/") || d.source.value.starts_with("@fictjs/runtime"))
             });
         }
