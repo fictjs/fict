@@ -12,25 +12,25 @@
     "fileOverrideRatchetReductionLines": 100
   },
   "total": {
-    "reviewedLines": 201371,
-    "maxLines": 202371,
-    "rationale": "Reviewed the JSX insertion and nesting analyses, getter return provenance, replayed collection writes and their regression tests."
+    "reviewedLines": 202547,
+    "maxLines": 203547,
+    "rationale": "Reviewed destructured JSX nesting, state identity through accessors and calls, setup writes through arrays, and hydration of queued and imported JSX."
   },
   "defaultFileMaxLines": 2000,
   "crates": {
     "fict-compiler": {
-      "reviewedLines": 32768,
-      "maxLines": 32800,
-      "rationale": "Getter return provenance follows incoming SSA definitions and resolved local methods. Regression cases cover shared and fresh return values."
+      "reviewedLines": 32907,
+      "maxLines": 32939,
+      "rationale": "Shallow-state validation follows accessors, array callables and destructured methods back to captured state. Regression tests cover fresh containers and shared state."
     },
     "fict-compiler-napi": {
       "reviewedLines": 1389,
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 130291,
-      "maxLines": 130323,
-      "rationale": "JSX insertion follows reads of individual slots. HTML nesting and local method calls share a resolver for stable object and array literals."
+      "reviewedLines": 130745,
+      "maxLines": 130777,
+      "rationale": "The frontend resolves destructured JSX and method bindings, follows array insertion sites, and marks factory calls whose results become JSX children."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,
@@ -41,9 +41,9 @@
       "maxLines": 750
     },
     "fict-emit": {
-      "reviewedLines": 12669,
-      "maxLines": 12701,
-      "rationale": "Conditional replay follows synchronous callback inputs, including reducer seeds, preceding results and local call arguments."
+      "reviewedLines": 12752,
+      "maxLines": 12784,
+      "rationale": "Conditional replay follows setup object identity through array elements, spread arrays and applied calls, including locally resolved method receivers."
     },
     "fict-hir": {
       "reviewedLines": 7335,

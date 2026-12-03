@@ -2,7 +2,7 @@ mod getter_identity;
 
 use getter_identity::{
     function_returns_state_identity, getter_in_place, local_call_returns_state_identity,
-    name_preserves_returned_identity,
+    name_preserves_returned_identity, returns_fresh_container,
 };
 use std::{
     cell::Cell,
@@ -4516,38 +4516,6 @@ fn value_is_fresh_state_container(
     visiting_values.remove(&key);
     value_memo.insert(key, result);
     result
-}
-
-fn returns_fresh_container(
-    identity: &StateIdentityAnalysis<'_>,
-    callee: &HirFunction,
-    value_memo: &mut BTreeMap<(usize, ValueId), bool>,
-    name_memo: &mut BTreeMap<(usize, SsaName), bool>,
-    visiting_values: &mut BTreeSet<(usize, ValueId)>,
-    visiting_names: &mut BTreeSet<(usize, SsaName)>,
-) -> bool {
-    let mut returns = callee
-        .blocks
-        .iter()
-        .filter_map(|block| match block.terminator.kind {
-            TerminatorKind::Return { value: Some(value) } => Some(value),
-            _ => None,
-        })
-        .peekable();
-    !callee.flags.is_async
-        && !callee.flags.is_generator
-        && returns.peek().is_some()
-        && returns.all(|value| {
-            value_is_fresh_state_container(
-                identity,
-                callee.id.as_usize(),
-                value,
-                value_memo,
-                name_memo,
-                visiting_values,
-                visiting_names,
-            )
-        })
 }
 
 #[allow(clippy::too_many_arguments)]
