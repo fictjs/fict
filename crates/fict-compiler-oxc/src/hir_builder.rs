@@ -118,7 +118,7 @@ mod lifecycle_cleanup;
 mod list_receivers;
 mod literal_members;
 use list_receivers::raw_jsx_list_expression;
-mod eager_jsx;
+pub(crate) mod eager_jsx;
 mod implicit_reads;
 mod local_derivations;
 mod local_projection;
@@ -6513,7 +6513,7 @@ fn authored_free_names(semantic: &Semantic<'_>) -> Vec<String> {
 
 #[derive(Debug, Clone)]
 struct JsxFact {
-    before_insertion: bool,
+    before_insertion: Option<bool>,
     owner: FunctionId,
     span: SourceSpan,
     root: RawJsxNode,

@@ -133,14 +133,23 @@ function requireRuntime(request) {
   )
 }
 
-function loadCommonJs(code) {
-  const module = { exports: {} }
-  new Function('require', 'module', 'exports', `"use strict";\n${code}`)(
-    requireRuntime,
-    module,
-    module.exports,
-  )
-  return module.exports
+function loadCommonJs(code, dependencies = {}) {
+  const cache = new Map()
+  function evaluate(source, module) {
+    new Function('require', 'module', 'exports', `"use strict";\n${source}`)(
+      request => {
+        if (!Object.hasOwn(dependencies, request)) return requireRuntime(request)
+        if (cache.has(request)) return cache.get(request).exports
+        const child = { exports: {} }
+        cache.set(request, child)
+        return evaluate(dependencies[request], child)
+      },
+      module,
+      module.exports,
+    )
+    return module.exports
+  }
+  return evaluate(code, { exports: {} })
 }
 
 function query(root, selector, context) {
@@ -170,7 +179,7 @@ export async function executeDomCommonJs(code, scenario) {
   let dispose
   let disposed = false
   try {
-    const module = loadCommonJs(code)
+    const module = loadCommonJs(code, scenario.modules)
     const mount = module[scenario.mountExport]
     const observe = module[scenario.observeExport]
     assert.equal(typeof mount, 'function', `missing export ${scenario.mountExport}`)

@@ -4025,8 +4025,10 @@ test('hydration preserves form drafts prepared in collections and object slots',
           const slots={field:<input name="slot"/>, make(){return <input name="method"/>}};
           const assigned={}; assigned.field=<input name="assigned"/>;
           const made=slots.make();
+          const queued=[]; queued.push(<input name="push"/>); queued.unshift(<input name="unshift"/>);
+          queued.splice(1,0,<input name="splice"/>);
           return <form><output>{fields.length}</output>{fields.length ? fields : null}
-            {slots.field}{made}{assigned.field}</form>
+            {slots.field}{made}{assigned.field}{queued}</form>
         }
         export function mount(el){
           host=el; el.innerHTML=renderToString(()=><App/>);
@@ -4043,8 +4045,61 @@ test('hydration preserves form drafts prepared in collections and object slots',
         steps: [{ kind: 'record', label: 'hydrated' }],
       })
       assert.deepEqual(observations[0].value, [
-        ['counted', 'slot', 'method', 'assigned'].map(name => [true, name + ' draft']),
+        ['counted', 'slot', 'method', 'assigned', 'unshift', 'splice', 'push'].map(name => [
+          true,
+          name + ' draft',
+        ]),
         [],
+      ])
+    }
+  }
+})
+
+test('cross-module JSX factories preserve evaluation order, form drafts and DOM observations', async () => {
+  for (const fineGrainedDom of [true, false]) {
+    const options = { fineGrainedDom }
+    const helpers = compile(
+      `export const events=[];
+      export function field(name){events.push(name);return <input name={name}/>}
+      export const factories={name:'method', make(){return field(this.name)}};
+      export function nested(){return <div><input name="nested"/></div>}
+    `,
+      options,
+    )
+    for (const strictHydration of [true, false]) {
+      const app = compile(
+        `import {hydrate} from 'fict';import {renderToString} from '@fictjs/ssr';
+        import {field, factories, nested, events} from './fields';
+        let host,original,issues=[],probe;
+        function App(){
+          const make=field; const first=make('first'); events.push('between');
+          const second=factories.make(); const third=nested(); const queue=[];
+          queue.push(field('queued'));
+          return <div>{first}{second}{third}{queue}</div>
+        }
+        export function mount(el){host=el;
+          ${fineGrainedDom ? "renderToString(()=>{const node=field('probe');probe=node.getAttribute('name');return null});events.length=0;" : ''}
+          el.innerHTML=renderToString(()=><App/>);original=[...el.querySelectorAll('*')];
+          for(const el of host.querySelectorAll('input'))el.value=el.name+' draft';
+          return hydrate(()=><App/>,host,{strictHydration:${strictHydration},onHydrationIssue:i=>issues.push(i.code)})
+        }
+        export function observe(){return [original.every((el,i)=>el===host.querySelectorAll('*')[i]),
+          [...host.querySelectorAll('input')].map(el=>el.value),events,issues,probe??null]}
+      `,
+        options,
+      )
+      const [observation] = await executeDomCommonJs(app, {
+        modules: { './fields': helpers },
+        mountExport: 'mount',
+        observeExport: 'observe',
+        steps: [{ kind: 'record', label: 'hydrated' }],
+      })
+      assert.deepEqual(observation.value, [
+        true,
+        ['first draft', 'method draft', 'nested draft', 'queued draft'],
+        ['first', 'between', 'method', 'queued', 'first', 'between', 'method', 'queued'],
+        [],
+        fineGrainedDom ? 'probe' : null,
       ])
     }
   }

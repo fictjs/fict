@@ -28,12 +28,17 @@ pub(super) struct SemanticIdentities {
     references: BTreeMap<ReferenceId, BindingId>,
     writes: BTreeSet<ReferenceId>,
     pub(super) var_ranges: BTreeMap<SymbolId, Span>,
+    pub(super) prepared_calls: BTreeSet<(u32, u32)>,
     reserved_names: BTreeSet<String>,
 }
 
 impl SemanticIdentities {
-    pub(super) fn build(program: &Program<'_>) -> Result<Self, Vec<Diagnostic>> {
+    pub(super) fn build(
+        program: &Program<'_>,
+        collect_prepared_calls: bool,
+    ) -> Result<Self, Vec<Diagnostic>> {
         let built = SemanticBuilder::new()
+            .with_build_nodes(collect_prepared_calls)
             .with_check_syntax_error(true)
             .with_enum_eval(true)
             .build(program);
@@ -51,6 +56,11 @@ impl SemanticIdentities {
         };
         reserved_names.visit_program(program);
         let mut identities = Self {
+            prepared_calls: if collect_prepared_calls {
+                crate::hir_builder::eager_jsx::prepared_calls(&built.semantic)
+            } else {
+                BTreeSet::new()
+            },
             var_ranges: reserved_names.var_ranges,
             reserved_names: reserved_names.names,
             ..Self::default()

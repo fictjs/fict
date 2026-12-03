@@ -135,7 +135,14 @@ pub fn emit_program_with_trace(
     if !diagnostics.is_empty() {
         return failed_output(diagnostics);
     }
-    let identities = match SemanticIdentities::build(&program) {
+    let runtime_local = |helper| {
+        emit.imports
+            .iter()
+            .find(|intent| intent.helper == helper)
+            .map(|intent| intent.local.as_str())
+    };
+    let namespace_helper = runtime_local(RuntimeHelper::ElementNamespaceMatches);
+    let identities = match SemanticIdentities::build(&program, namespace_helper.is_some()) {
         Ok(identities) => identities,
         Err(findings) => return failed_output(findings),
     };
@@ -235,6 +242,7 @@ pub fn emit_program_with_trace(
         })
         .collect();
     let mut rewriter = AstRewriter {
+        namespace_helper,
         resources: resource_read::Rewrites::new(emit),
         allocator: &allocator,
         creations: &creations.expressions,
@@ -243,21 +251,9 @@ pub fn emit_program_with_trace(
         iteration_writes: identities.iteration_writes(&program, emit),
         jsx_getter_reads: &jsx_getter_reads,
         jsx_getter_calls: &emit.jsx_getter_calls,
-        vnode_prop_helper: emit
-            .imports
-            .iter()
-            .find(|intent| intent.helper == RuntimeHelper::PropGetter)
-            .map(|intent| intent.local.as_str()),
-        vnode_fragment_helper: emit
-            .imports
-            .iter()
-            .find(|intent| intent.helper == RuntimeHelper::Fragment)
-            .map(|intent| intent.local.as_str()),
-        vnode_children_helper: emit
-            .imports
-            .iter()
-            .find(|intent| intent.helper == RuntimeHelper::Prop)
-            .map(|intent| intent.local.as_str()),
+        vnode_prop_helper: runtime_local(RuntimeHelper::PropGetter),
+        vnode_fragment_helper: runtime_local(RuntimeHelper::Fragment),
+        vnode_children_helper: runtime_local(RuntimeHelper::Prop),
         props: &props_rewrites.parameters,
         prop_reads: &props_rewrites.reads,
         reads: &reads,
@@ -682,7 +678,7 @@ pub fn emit_program_with_trace(
             .iter()
             .map(|intent| (intent.local.clone(), intent.helper))
             .collect();
-        let identities = match SemanticIdentities::build(&program) {
+        let identities = match SemanticIdentities::build(&program, false) {
             Ok(identities) => identities,
             Err(findings) => return failed_output(findings),
         };
@@ -2030,7 +2026,7 @@ struct TemplateSource {
 }
 #[derive(Debug, Clone)]
 struct CloneRewrite {
-    before_insertion: bool,
+    before_insertion: Option<bool>,
     factory: String,
     root: String,
     namespace: DomNamespace,
@@ -3801,6 +3797,7 @@ fn render_preview_module_statements(
     Ok(source)
 }
 struct AstRewriter<'a, 'emit> {
+    namespace_helper: Option<&'emit str>,
     resources: resource_read::Rewrites<'emit>,
     jsx_getter_reads: &'emit BTreeSet<(u32, u32)>,
     vnode_prop_helper: Option<&'emit str>,
@@ -4499,6 +4496,15 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
         }
         let Expression::Identifier(identifier) = expression else {
             walk_mut::walk_expression(self, expression);
+            if let Some(helper) = self.namespace_helper
+                && self.semantic_identities.prepared_calls.contains(&location)
+                && matches!(expression, Expression::CallExpression(_))
+                && !self.creations.contains_key(&location)
+                && !expression_contains_direct_await(expression)
+                && !expression_contains_direct_yield(expression)
+            {
+                self.wrap_prepared_call(expression, helper);
+            }
             return;
         };
         let location = (identifier.span.start, identifier.span.end);

@@ -16,6 +16,47 @@ struct RewriteMatchState {
     list_reads: BTreeSet<(u32, u32)>,
 }
 impl<'a> AstRewriter<'a, '_> {
+    pub(super) fn wrap_prepared_call(&self, expression: &mut Expression<'a>, helper: &str) {
+        let span = expression.span();
+        let builder = AstBuilder::new(self.allocator);
+        let prepare = Expression::new_static_member_expression(
+            span,
+            Expression::new_identifier(span, self.allocator.alloc_str(helper), &builder),
+            IdentifierName::new(span, "prepareChild", &builder),
+            false,
+            &builder,
+        );
+        // A runtime with the original namespace guard still evaluates the authored call once.
+        let read = Expression::new_call_expression(
+            span,
+            Expression::new_identifier(span, "read", &builder),
+            NONE,
+            ArenaVec::new_in(&self.allocator),
+            false,
+            &builder,
+        );
+        let fallback = expression_arrow(self.allocator, "read", read, span);
+        let callee = Expression::new_logical_expression(
+            span,
+            prepare,
+            OxcLogicalOperator::Coalesce,
+            fallback,
+            &builder,
+        );
+        let callback = zero_parameter_expression_arrow(
+            self.allocator,
+            expression.take_in(&self.allocator),
+            span,
+        );
+        *expression = Expression::new_call_expression(
+            span,
+            callee,
+            NONE,
+            ArenaVec::from_array_in([Argument::from(callback)], &self.allocator),
+            false,
+            &builder,
+        );
+    }
     pub(super) fn stage_vnode_key(
         &mut self,
         value: Expression<'a>,
@@ -253,9 +294,9 @@ impl<'a> AstRewriter<'a, '_> {
                 &builder,
             )),
         ]);
-        if before_insertion {
+        if let Some(prepared) = before_insertion {
             arguments.push(Argument::from(Expression::new_boolean_literal(
-                span, true, &builder,
+                span, prepared, &builder,
             )));
         }
         let condition =

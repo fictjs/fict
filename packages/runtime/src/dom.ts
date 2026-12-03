@@ -503,18 +503,42 @@ export function createElementInParentNamespace(node: FictNode, parent: Node): DO
 }
 
 /** @internal Compiler/runtime namespace guard for polymorphic component roots. */
-export function __fictElementNamespaceMatches(
+function elementNamespaceMatches(
   tagName: string,
   expectedNamespace: ElementNamespaceContext,
-  beforeInsertion = false,
+  beforeInsertion?: boolean,
 ): boolean {
   // Early JSX values must claim their server DOM in the consumer's insertion scope.
-  if (beforeInsertion && (__fictIsSSR() || isHydratingActive())) return false
-  const namespace = getCurrentRoot()?.renderNamespace ?? null
+  const owner = getCurrentRoot()
+  if ((beforeInsertion ?? owner === preparingOwner) && (__fictIsSSR() || isHydratingActive()))
+    return false
+  const namespace = owner?.renderNamespace ?? null
   // A root with no inherited DOM context keeps the compiler's standalone
   // intrinsic semantics. Explicit HTML/foreign contexts must be compared.
   return namespace === null || resolveNamespace(tagName, namespace) === expectedNamespace
 }
+
+let preparingOwner: ReturnType<typeof getCurrentRoot> | null = null
+
+// A render helper can live in another compiled module. Its caller knows when
+// the result is being prepared for a later JSX insertion. Keep that information
+// scoped to this synchronous evaluation and its current render owner.
+function prepareChild<T>(read: () => T): T {
+  const previousOwner = preparingOwner
+  preparingOwner = getCurrentRoot()
+  try {
+    return read()
+  } finally {
+    preparingOwner = previousOwner
+  }
+}
+
+export const __fictElementNamespaceMatches = /* @__PURE__ */ Object.assign(
+  elementNamespaceMatches,
+  {
+    prepareChild,
+  },
+)
 
 registerCreateElement(createElement)
 

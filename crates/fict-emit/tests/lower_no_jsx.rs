@@ -547,7 +547,7 @@ fn lowers_intrinsic_templates_with_escaping_paths_and_static_bindings() {
             origin: origin(),
         }),
         contains_fragment: false,
-        before_insertion: false,
+        before_insertion: None,
         origin: origin(),
     }];
     verify_hir(&hir).expect("valid JSX fixture");
@@ -841,7 +841,7 @@ fn lowers_binding_aware_component_props_spreads_and_children_in_source_order() {
             origin: origin(),
         }),
         contains_fragment: false,
-        before_insertion: false,
+        before_insertion: None,
         origin: origin(),
     }];
     verify_hir(&hir).expect("valid component JSX fixture");

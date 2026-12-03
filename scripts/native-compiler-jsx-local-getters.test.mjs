@@ -391,7 +391,9 @@ test('template JSX locals in a collection retain their DOM methods during server
       function App(){
         const fields=[<input name="draft"/>], field=fields[0];
         const slots={label:<label title="name"/>};
-        return <output>{field.getAttribute('name')}:{slots.label.getAttribute('title')}</output>
+        const nodes=[]; let seen;
+        nodes.push=node=>{seen=node.getAttribute('name')}; nodes.push(<input name="custom"/>);
+        return <output>{field.getAttribute('name')}:{slots.label.getAttribute('title')}:{seen}</output>
       }
       export function mount(el){
         host=el; el.innerHTML=renderToString(()=><App/>); serverText=el.textContent;
@@ -405,5 +407,5 @@ test('template JSX locals in a collection retain their DOM methods during server
     observeExport: 'observe',
     steps: [{ kind: 'record', label: 'rendered' }],
   })
-  assert.deepEqual(observation.value, ['draft:name', 'draft:name'])
+  assert.deepEqual(observation.value, ['draft:name:custom', 'draft:name:custom'])
 })
