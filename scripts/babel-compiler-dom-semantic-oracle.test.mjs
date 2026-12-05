@@ -50,6 +50,14 @@ const expectedRequiredPropsCorpusFixtureIds = [
   'packages/compiler/test/warnings-as-errors.test.ts:487:transform',
 ]
 const expectedRustDeviationIds = ['props-warnings-structured-hook-branch']
+// Rust certifies the createPortal render callback as owned by the caller's root,
+// so Babel 0.28's escape warnings for reactive portal content are intentionally gone.
+const reviewedRustDiagnosticDeviations = new Map([
+  [
+    'input-form-keyboard-focus-ref-portal',
+    { babel: ['FICT-R002:warning', 'FICT-R005:warning'], rust: [] },
+  ],
+])
 const expectedR006FallbackFixtureIds = [
   'packages/compiler/test/default-options.test.ts:170:transform',
   'packages/compiler/test/control-flow.test.ts:670:runTransform',
@@ -177,9 +185,13 @@ for (const fixtureInput of inputs.fixtures) {
       false,
       `${fixture.id}: ${JSON.stringify(result.diagnostics)}`,
     )
+    const reviewedDiagnostics = reviewedRustDiagnosticDeviations.get(fixture.id)
+    if (reviewedDiagnostics)
+      assert.deepEqual(diagnosticSignature(expected.babelDiagnostics), reviewedDiagnostics.babel)
     assert.deepEqual(
       diagnosticSignature(result.diagnostics),
-      diagnosticSignature(fixture.rustDiagnostics ?? expected.babelDiagnostics),
+      reviewedDiagnostics?.rust ??
+        diagnosticSignature(fixture.rustDiagnostics ?? expected.babelDiagnostics),
       `${fixture.id} diagnostics`,
     )
     assertRustDomTrace(

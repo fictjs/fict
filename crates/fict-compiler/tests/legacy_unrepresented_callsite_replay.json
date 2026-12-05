@@ -18,7 +18,7 @@
     "legacyLockfileSha256": "2b385eb419b90cf4f512a80ae925c2e2899bdb0e8d8c202cba8e09a9343b5af6",
     "legacyTestSourceSha256": "65e6c3961af46d92d88d40d4ee0bb50901538ea15b4468dc8c79c73eef9da8bb",
     "assertionInventorySha256": "96ad04d4812624987fec46895ca7a54c5cc6b8de3f5552252cba4362051eb186",
-    "rustCodegenCorpusSha256": "e36a84dfebb70cd91f6ff65847f8daff0663346bac43da39c2f46e86b440f16e",
+    "rustCodegenCorpusSha256": "2f9cf868210adc6a7e7832cf0a1a5add085f27867aeb91c32abb6add5054fb75",
     "generatorSha256": "9522182c44f3ab9eb1bb507ef7c17646a04fc537db5eca2db1329d028c8e72cc",
     "captureConfigSha256": "5b383415eefeff180428cf22bad269597133a0d190ce35a57b4567434113bc65",
     "selectedTestFiles": 29,
@@ -27312,20 +27312,9 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "d66f8396cad6fa778cbeb511eef5258dc529601c2194147420eacabdbe40a2cc",
-        "deterministicResultSha256": "dca8abae12a900fcf4ade43fa7dc8b7f45cb53a49379eef6d52d94446efb2c85"
+        "deterministicResultSha256": "9a517492ba78228d7dad28322f791ca5dc402a407fea519c137cfb24aa768a15"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -32897,20 +32886,9 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "fd9f4e06ce8e676e8df6037f31ba52b4a85d47f6ae9b98af34cd8dd743609c2b",
-        "deterministicResultSha256": "212de5a53b5cea1dcbc51a6c20bc9b7bc40721b1d63e8722a73a721f106714f3"
+        "deterministicResultSha256": "35d82ce0168559a6c0313a9265728808ed05671f661a8335c3df5927b2fe50b5"
       },
       "statusTransition": null,
       "transitionPolicy": null

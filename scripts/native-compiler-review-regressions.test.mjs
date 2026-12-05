@@ -1106,3 +1106,32 @@ test('memo callbacks on array literals are certified like callbacks on state arr
     JSON.stringify(effectful.diagnostics),
   )
 })
+
+test('portals render reactive content from the component that creates them', async () => {
+  const declarations =
+    "import {createPortal} from 'fict';const layer=document.createElement('aside');document.body.append(layer);"
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations,
+          body: 'let n=$state(1);createPortal(()=><i>{n * 2}</i>,layer);return <button onClick={()=>n++}>{n}</button>',
+          observe: 'root.textContent+"|"+layer.textContent',
+          steps: [record, click, record],
+        },
+        fine,
+      ),
+      ['1|2', '2|4'],
+    )
+  const reactiveTarget = transform(
+    "import {$state,createPortal} from 'fict';function App(){let target=$state(document.body);createPortal(()=><i/>,target);return <p/>}",
+  )
+  assert.ok(
+    reactiveTarget.diagnostics.some(d => d.code === 'FICT-S002' && d.severity === 'error'),
+    JSON.stringify(reactiveTarget.diagnostics),
+  )
+  const deferred = transform(
+    "import {$state,createPortal} from 'fict';function App(){let n=$state(1);createPortal(async()=>{await 0;return <i>{n}</i>},document.body);return <p/>}",
+  )
+  assert.ok(!deferred.code, JSON.stringify(deferred.diagnostics))
+})

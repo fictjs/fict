@@ -125,6 +125,7 @@ impl RuntimeImports {
                 Some(RuntimeCallbackHost::Computation)
             }
             "mergeProps" => Some(RuntimeCallbackHost::Props),
+            "createPortal" => Some(RuntimeCallbackHost::Portal),
             "batch" | "startTransition" | "runInScope" | "onMount" | "onCleanup" | "onDestroy" => {
                 Some(RuntimeCallbackHost::Managed)
             }
@@ -145,6 +146,9 @@ pub(super) enum RuntimeCallbackHost {
     ResourceRead,
     Props,
     Signal,
+    /// Renders its callback inside a render effect owned by the caller's root.
+    /// The target is read once, so reactive values are not accepted as arguments.
+    Portal,
 }
 
 impl ReactiveEscapeCollector<'_, '_, '_> {

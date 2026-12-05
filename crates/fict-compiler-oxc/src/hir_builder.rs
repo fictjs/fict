@@ -43674,9 +43674,8 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
                 RuntimeCallbackHost::Snapshot
                 | RuntimeCallbackHost::Managed
                 | RuntimeCallbackHost::Computation
-                | RuntimeCallbackHost::AsyncComputation => {
-                    self.runtime_callbacks_are_synchronous(arguments)
-                }
+                | RuntimeCallbackHost::AsyncComputation
+                | RuntimeCallbackHost::Portal => self.runtime_callbacks_are_synchronous(arguments),
                 RuntimeCallbackHost::Render => false,
             };
         }
