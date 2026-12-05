@@ -12,9 +12,9 @@
     "fileOverrideRatchetReductionLines": 100
   },
   "total": {
-    "reviewedLines": 202953,
-    "maxLines": 203953,
-    "rationale": "Reviewed callback dependency inference: modeled array, string and global helpers, captured derived values, and the conservative fallback for unmodeled callbacks."
+    "reviewedLines": 202985,
+    "maxLines": 203985,
+    "rationale": "Reviewed callback dependency inference, its conservative fallback for unmodeled callbacks, and memo purity certification for array literal receivers."
   },
   "defaultFileMaxLines": 2000,
   "crates": {
@@ -28,9 +28,9 @@
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 131151,
-      "maxLines": 131183,
-      "rationale": "Synchronous callback reads cover more built-in hosts and captured derived values. Callbacks the evaluation cannot model fall back to their lexically invoked reactive reads."
+      "reviewedLines": 131183,
+      "maxLines": 131215,
+      "rationale": "Memo purity treats array literals as fresh array receivers. Synchronous callback reads cover more built-in hosts and captured derived values, with a lexical fallback."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,

@@ -832,6 +832,40 @@ struct SignalMethodCalls<'a> {
     contracts: memo_side_effects::RuntimeCallContracts,
 }
 
+impl SignalMethodCalls<'_> {
+    /// An array literal is a fresh array whose built-in methods only read it, exactly like
+    /// a signal holding an array. Chained calls keep the family their method returns.
+    fn receiver(&self, expression: &Expression<'_>) -> StateReceiverKind {
+        match expression.get_inner_expression() {
+            Expression::ArrayExpression(_) => StateReceiverKind::Array,
+            Expression::CallExpression(call)
+                if !call.optional
+                    && let Some(member) = call.callee.get_member_expr()
+                    && let Some(method) = member.static_property_name()
+                    && matches!(
+                        member.object().get_inner_expression(),
+                        Expression::ArrayExpression(_) | Expression::CallExpression(_)
+                    ) =>
+            {
+                let receiver = self.receiver(member.object());
+                if receiver == StateReceiverKind::Unknown
+                    || !self
+                        .aliases
+                        .builtin_prototype_method_is_intact(receiver, method)
+                {
+                    return self
+                        .facts
+                        .expression_receiver(self.scoping, self.aliases, expression);
+                }
+                classify_state_method_result(receiver, method)
+            }
+            _ => self
+                .facts
+                .expression_receiver(self.scoping, self.aliases, expression),
+        }
+    }
+}
+
 impl<'a> Visit<'a> for SignalMethodCalls<'_> {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         let span = (call.span.start, call.span.end);
@@ -847,9 +881,7 @@ impl<'a> Visit<'a> for SignalMethodCalls<'_> {
         if let Some(member) = call.callee.get_member_expr()
             && let Some(method) = member.static_property_name()
         {
-            let receiver =
-                self.facts
-                    .expression_receiver(self.scoping, self.aliases, member.object());
+            let receiver = self.receiver(member.object());
             if classify_state_method_call(receiver, method)
                 == StateMethodCallSemantics::ReadOnlyReceiver
                 && self

@@ -1079,3 +1079,30 @@ test('synchronous callback fallback leaves setup calls, generators and created c
     )
   }
 })
+
+test('memo callbacks on array literals are certified like callbacks on state arrays', async () => {
+  for (const [init, expected] of [
+    ['[1,2,3].filter(x=>x>n).length', ['2', '1']],
+    ['[1,2].map(x=>x*n).join(",")', ['1,2', '2,4']],
+    ['[{k:1,t:"a"},{k:2,t:"b"}].find(r=>r.k===n)?.t', ['a', 'b']],
+  ])
+    for (const fine of [true, false])
+      assert.deepEqual(
+        await renderCase(
+          {
+            body: `let n=$state(1);const v=$memo(()=>${init});return <button onClick={()=>n++}>{v}</button>`,
+            steps: [record, click, record],
+          },
+          fine,
+        ),
+        expected,
+        init,
+      )
+  const effectful = transform(
+    'import {$state,$memo} from "fict";function App(){let n=$state(1);const v=$memo(()=>[1,2].map(x=>{console.log(x);return x*n}));return <i>{v}</i>}',
+  )
+  assert.ok(
+    effectful.diagnostics.some(d => d.code === 'FICT-M003'),
+    JSON.stringify(effectful.diagnostics),
+  )
+})
