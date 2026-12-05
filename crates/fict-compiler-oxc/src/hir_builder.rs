@@ -107,6 +107,7 @@ mod factory_exposure;
 mod function_abi;
 mod function_partition;
 mod historical_aliases;
+mod hook_accessors;
 mod projection_budget;
 mod prop_receivers;
 use projection_budget::{
@@ -3533,8 +3534,10 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 reactive_functions: &self.reactive_functions,
             },
         );
+        let hook_accessors = self.hook_accessors(calls);
         let mut collector = ReactiveEscapeCollector {
             semantic: self.semantic,
+            hook_accessors: &hook_accessors,
             lifecycle_calls: BTreeSet::new(),
             factory_callbacks: &factory_callbacks,
             scoping: self.semantic.scoping(),
@@ -42305,6 +42308,7 @@ struct ReactiveEscapeCollector<'facts, 'semantic, 'reactive> {
     call_facts: &'facts BTreeMap<(u32, u32), &'facts CallFact>,
     macro_bindings: &'facts BTreeMap<BindingId, FictMacroKind>,
     local_hook_bindings: &'facts BTreeSet<BindingId>,
+    hook_accessors: &'facts hook_accessors::HookAccessors<'facts, 'facts>,
     stateful_hook_calls: &'facts BTreeSet<(u32, u32)>,
     runtime_imports: &'facts runtime_callbacks::RuntimeImports,
     known_arrays: &'facts BTreeSet<SymbolId>,
@@ -42833,6 +42837,11 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
                 || self.is_non_escaping_string_replacer(&call.callee, index, *argument, arguments)
                 || self.is_non_escaping_json_replacer_array(&call.callee, index, *argument)
                 || self.is_non_escaping_json_replacer_push_argument(call, *argument)
+                || (local_hook
+                    && !argument.spread
+                    && self
+                        .hook_accessors
+                        .certifies_argument(call, index, argument.expression))
             {
                 continue;
             }

@@ -453,6 +453,9 @@ warningLevels: {
 **Impact:** Dependency boundaries may become implicit and harder to reason about.
 Non-escaping callbacks for common synchronous iterator patterns like `map`/`filter`/`forEach` are not flagged.
 Async hosts such as `Promise.then` / `catch` / `finally` are treated as boundary crossings.
+An inline synchronous getter passed to a same-module hook is not flagged when the hook
+only calls it from a function or object getter it returns, or from a top-level `$memo` or
+`$effect` callback; see the hook rules in `compiler-spec.md`.
 
 **Fix:** Keep the closure within a known JSX/event/synchronous callback ownership
 contract, or capture a primitive snapshot before creating an external callback.

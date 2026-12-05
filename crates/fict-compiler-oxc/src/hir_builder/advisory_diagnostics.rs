@@ -82,6 +82,7 @@ impl Builder<'_, '_> {
             .filter(|call| self.reactive_callback_kind(call) == Some(FictMacroKind::Memo))
             .map(|call| (call.span.start(), call.span.end()))
             .collect();
+        let accessor_parameters = self.hook_accessors(calls).parameter_symbols();
         let side_effectful_memos = memo_side_effects::collect(
             program,
             self.semantic.scoping(),
@@ -98,7 +99,9 @@ impl Builder<'_, '_> {
             let Some(callback) = call.callback else {
                 continue;
             };
-            if self.callback_has_reactive_read(callback, reactive_symbols) {
+            if self.callback_has_reactive_read(callback, reactive_symbols)
+                || self.callback_has_reactive_read(callback, &accessor_parameters)
+            {
                 continue;
             }
             let callback_span = self.function_facts[callback.as_usize()].span;
@@ -131,7 +134,7 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn reactive_callback_kind(&self, call: &CallFact) -> Option<FictMacroKind> {
+    pub(super) fn reactive_callback_kind(&self, call: &CallFact) -> Option<FictMacroKind> {
         call.binding
             .and_then(|binding| self.macro_bindings.get(&binding).copied())
             .or_else(|| match call.runtime_creation_kind? {

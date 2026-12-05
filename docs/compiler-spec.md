@@ -567,6 +567,34 @@ function Counter() {
 }
 ```
 
+A same-module hook may also take an inline synchronous getter such as
+`useDouble(() => count)`. The compiler accepts it without `FICT-R005` when the hook
+only calls that parameter, with no arguments, from consumers it owns: a function it
+returns directly, a getter or method of the object literal it returns directly, or the
+callback of a top-level `$memo` or `$effect`. Forwarding the parameter unchanged to
+another hook in the same module that meets the same rule is also accepted. These
+reads are tracked by the consumer, so `$memo`/`$effect` callbacks that call the
+parameter do not report `FICT-M001`/`FICT-E001`. Any other use keeps `FICT-R005`,
+including storing the getter, calling it during hook setup, from a timer or other
+external callback, or from an object that is kept before it is returned. An async or
+generator getter and a hook imported from another module also keep `FICT-R005`.
+
+```tsx
+function useDouble(read) {
+  return {
+    get value() {
+      return read() * 2
+    },
+  }
+}
+
+function Counter() {
+  let count = $state(1)
+  const double = useDouble(() => count)
+  return <button onClick={() => count++}>{double.value}</button>
+}
+```
+
 Only same-module hooks proven to be straight-line computations without reactive
 allocations, derived reactive locals, unknown calls or control-flow regions may
 participate in inferred memos. Imported hooks have setup semantics even when their

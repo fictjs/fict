@@ -130,6 +130,10 @@ known Fict/iterator boundary when that is the intended behavior. Primitive coerc
 functions and `console` output methods read their arguments without keeping them, so
 `String(count)` or `console.log(count)` is accepted.
 
+To give a hook in the same module a live value, pass a getter: `useDouble(() => count)`.
+This is accepted when the hook only calls the getter from a function or object getter it
+returns, or from a top-level `$memo` or `$effect` callback, so every read stays tracked.
+
 ---
 
 ## Rule 4: Props Destructuring Stays Reactive

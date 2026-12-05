@@ -1168,3 +1168,65 @@ test('primitive coercions, Math and console read state without a snapshot escape
     )
   }
 })
+
+test('same-module hooks read state getters through owned accessors', async () => {
+  const declarations =
+    'const log=[];' +
+    'function useDouble(get){return {get value(){return get()*2}}}' +
+    'const useTriple=get=>()=>get()*3;' +
+    'function useQuad(get){const double=useDouble(get);const quad=$memo(()=>double.value+get()*2);$effect(()=>{log.push(get())});return quad}'
+  for (const fine of [true, false]) {
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations,
+          body: 'let n=$state(1);const d=useDouble(()=>n);const t=useTriple(function(){return n});const q=useQuad(()=>n);return <button onClick={()=>n++}>{d.value}:{t()}:{q()}</button>',
+          observe: 'root.textContent+"|"+log.join(",")',
+          steps: [record, click, record],
+        },
+        fine,
+      ),
+      ['2:3:4|1', '4:6:8|1,2'],
+    )
+    const result = transform(
+      `import {$state,$effect,$memo} from 'fict';${declarations};function App(){let n=$state(1);return <p>{useQuad(()=>n)()}</p>}`,
+      { fineGrainedDom: fine },
+    )
+    assert.deepEqual(
+      result.diagnostics.map(d => d.code),
+      [],
+    )
+  }
+  for (const [label, hook, argument] of [
+    [
+      'module storage',
+      'let saved;function useHook(get){saved=get;return {get v(){return get()}}}',
+      '()=>n',
+    ],
+    [
+      'timer',
+      'function useHook(get){setTimeout(()=>get(),0);return {get v(){return get()}}}',
+      '()=>n',
+    ],
+    ['setup snapshot', 'function useHook(get){const v=get();return {get v(){return v}}}', '()=>n'],
+    ['async getter', 'function useHook(get){return {get v(){return get()}}}', 'async()=>n'],
+    [
+      'unknown forward',
+      'function useInner(get){return {get v(){return get()}}}function useHook(get){queueMicrotask(get);return useInner(get)}',
+      '()=>n',
+    ],
+    [
+      'retained result',
+      'const registry=[];function useHook(get){const o={get v(){return get()}};registry.push(o);return o}',
+      '()=>n',
+    ],
+  ]) {
+    const result = transform(
+      `import {$state} from 'fict';${hook};function App(){let n=$state(1);const d=useHook(${argument});return <p>{d.v}</p>}`,
+    )
+    assert.ok(
+      result.diagnostics.some(d => d.code === 'FICT-R005' && d.severity === 'error'),
+      `${label}: ${JSON.stringify(result.diagnostics)}`,
+    )
+  }
+})
