@@ -42,6 +42,22 @@ Any binding that depends on reactive state becomes a memo accessor by default, w
 
 A `var` that can be read before initialization (including through a hoisted function), is redeclared or reassigned, or has a conditional initializer retains ordinary hoisted storage. Declare a derived value with `const` or `let` before its uses when you need reactive behavior in these cases.
 
+A reassigned `let` or `var` is ordinary storage. When one of its writes reads reactive state, the
+stored value is a one-time snapshot. Reading that local from a reactive consumer reports
+`FICT-R006` under the default `strictGuarantee`, because the consumer would never see a new value.
+Reactive consumers are JSX children and attributes other than event handlers and `ref`,
+`$memo`/`$effect` callbacks, a component's returned value, a value a hook returns unchanged
+(directly or in a returned object or array literal), and derived `const` values those consumers
+read. The rule covers straight-line assignments, loop accumulation and writes from synchronous
+callbacks such as `forEach`. Locals read only by setup code or event handlers keep ordinary
+JavaScript semantics, and so do snapshots taken with `untrack(() => value)`.
+
+```js
+let total = 0
+for (const item of items) total += item.price // FICT-R006 when {total} is rendered
+const total = items.reduce((sum, item) => sum + item.price, 0) // live derived value
+```
+
 ### Example
 
 ```js

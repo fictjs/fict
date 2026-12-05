@@ -128,6 +128,7 @@ mod memo_side_effects;
 mod namespace_aliases;
 mod native_jsx_spreads;
 mod reactive_jsx_writes;
+mod reactive_let_snapshots;
 mod resource_declarations;
 mod runtime_callbacks;
 use collection_receivers::collect_proven_receiver_kinds;
@@ -2418,6 +2419,11 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &calls.calls,
             &reactive_symbols.reactive,
             &memo_contracts,
+        );
+        self.validate_reactive_let_snapshots(
+            &calls.calls,
+            &reactive_symbols.reactive,
+            &reactive_symbols.state,
         );
         self.validate_memo_side_effects(program, &calls.calls, &memo_contracts);
         self.validate_inline_jsx_functions(program, &runtime_imports, &static_hook_aliases);

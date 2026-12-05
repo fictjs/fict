@@ -12,12 +12,26 @@
   "policyCounts": {
     "rust-structured-rejection-diagnostics": 176,
     "diagnostic-severity-reclassification": 22,
-    "rust-warning-addition": 106,
+    "rust-warning-addition": 109,
     "rust-warning-removal": 87,
     "rust-warning-set-change": 8
   },
-  "deviationCount": 399,
+  "deviationCount": 402,
   "deviations": [
+    {
+      "id": "packages/compiler/test/alias-reactivity.test.ts:48:transform",
+      "babelStatus": "ok",
+      "rustStatus": "ok",
+      "babelDiagnostics": [],
+      "rustDiagnostics": [
+        {
+          "code": "FICT-R006",
+          "severity": "warning",
+          "guaranteeClass": "fallback"
+        }
+      ],
+      "policy": "rust-warning-addition"
+    },
     {
       "id": "packages/compiler/test/alias-reactivity.test.ts:70:transform",
       "babelStatus": "error",
@@ -101,6 +115,30 @@
         }
       ],
       "policy": "rust-structured-rejection-diagnostics"
+    },
+    {
+      "id": "packages/compiler/test/async-generator-derived.test.ts:22:transform",
+      "babelStatus": "ok",
+      "rustStatus": "ok",
+      "babelDiagnostics": [
+        {
+          "code": "FICT-S002",
+          "severity": "warning"
+        }
+      ],
+      "rustDiagnostics": [
+        {
+          "code": "FICT-R006",
+          "severity": "warning",
+          "guaranteeClass": "fallback"
+        },
+        {
+          "code": "FICT-S002",
+          "severity": "warning",
+          "guaranteeClass": "fallback"
+        }
+      ],
+      "policy": "rust-warning-addition"
     },
     {
       "id": "packages/compiler/test/async-generator-derived.test.ts:54:transform",
@@ -3334,6 +3372,20 @@
         }
       ],
       "policy": "rust-warning-removal"
+    },
+    {
+      "id": "packages/compiler/test/semantic-validation.test.ts:2008:transform",
+      "babelStatus": "ok",
+      "rustStatus": "ok",
+      "babelDiagnostics": [],
+      "rustDiagnostics": [
+        {
+          "code": "FICT-R006",
+          "severity": "warning",
+          "guaranteeClass": "fallback"
+        }
+      ],
+      "policy": "rust-warning-addition"
     },
     {
       "id": "packages/compiler/test/semantic-validation.test.ts:2034:transform:strictGuarantee=true",

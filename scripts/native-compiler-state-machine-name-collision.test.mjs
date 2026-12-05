@@ -124,13 +124,11 @@ test('logical reactive updates do not capture user locals or parameters', () => 
        let present = $state(3)
        present ??= 999
        let local = $state(0)
-       let localResult
        {
          const __fict_previous = 5
          local ||= __fict_previous
-         localResult = local
        }
-       return [falsy, truthy, missing, present, localResult]
+       return [falsy, truthy, missing, present, local]
      }`,
     [7],
   )

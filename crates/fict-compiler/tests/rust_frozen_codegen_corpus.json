@@ -98,7 +98,13 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [],
+        "diagnostics": [
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          }
+        ],
         "codeSha256": "711c1175289fe2ca43201a21b61394a60297d2d69c21dd77dd6708a19b2814ea"
       },
       "deviationPolicy": null
@@ -435,6 +441,11 @@
       "expected": {
         "status": "ok",
         "diagnostics": [
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          },
           {
             "code": "FICT-S002",
             "severity": "warning",
@@ -30345,7 +30356,13 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [],
+        "diagnostics": [
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          }
+        ],
         "codeSha256": "a017d3b2619b73b019a2cb02b83e19455634704aeb200da67a6e4f84d8ed3954"
       },
       "deviationPolicy": null

@@ -487,6 +487,12 @@ statement branches around value-only returns also fail closed, even when the com
 JSX of its own. Opt-out output keeps those expressions as setup-time snapshots.
 The diagnostic is also required when `lazyConditional: false` disables the EmitIR
 `ConditionalReturn` capability for an otherwise supported reactive return.
+A reassigned `let` or `var` that stores a reactive read is ordinary storage, so the diagnostic is
+also reported when such a local is read by JSX (other than event handlers and `ref`), a
+`$memo`/`$effect` callback, a component's returned value, or a value a hook returns unchanged.
+This covers assignments, loop accumulation (`total += item * count`) and synchronous callbacks
+such as `forEach`. Writes inside control flow that already forms a reactive region are reported
+by the control-flow form of this diagnostic instead.
 
 **Impact:** Opt-out builds permit this unsupported shape; they do not guarantee that it remains
 reactive. A predicate may be evaluated only during component setup. For example,
@@ -494,7 +500,9 @@ reactive. A predicate may be evaluated only during component setup. For example,
 shapes can execute broader code paths or remount branch output, so DOM identity is not
 guaranteed either. Use opt-out only to investigate a boundary, not as a reactivity fix.
 
-**Fix:** Use supported `if-return` / `switch-return` / equivalent `try` return shapes, or
+**Fix:** For a reassigned local, compute the value as a derived `const` (for example with
+`reduce`) or directly in JSX, or take an explicit `untrack(() => value)` snapshot. Otherwise use
+supported `if-return` / `switch-return` / equivalent `try` return shapes, or
 expression-only branching in JSX (`cond ? <A/> : <B/>`, logical expressions). In hooks, read a
 region output inside a returned closure/accessor or rewrite the branch as a derived expression;
 do not return the region output as an immediate object, array, or scalar value. Keep arbitrary

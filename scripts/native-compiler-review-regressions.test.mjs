@@ -26,7 +26,7 @@ async function renderCase(
   { body, declarations = '', observe = 'root.textContent', steps = [record], options = {} },
   fineGrainedDom,
 ) {
-  const source = `import {$state,$effect,$memo,$async,render} from 'fict';
+  const source = `import {$state,$effect,$memo,$async,render,untrack} from 'fict';
     let root;
     ${declarations}
     function App(){${body}}
@@ -1229,4 +1229,82 @@ test('same-module hooks read state getters through owned accessors', async () =>
       `${label}: ${JSON.stringify(result.diagnostics)}`,
     )
   }
+})
+
+test('mutable locals that store reactive reads fail closed when reactive consumers read them', async () => {
+  const rejected = [
+    ['assignment', 'let n=$state(1);let t=0;t=n*2;return <p>{t}</p>'],
+    ['loop accumulation', 'let n=$state(1);let t=0;for(const x of [1,2])t+=x*n;return <p>{t}</p>'],
+    [
+      'forEach accumulation',
+      'let xs=$state([1,2]);let t=0;xs.forEach(x=>{t+=x});return <p>{t}</p>',
+    ],
+    ['local closure', 'let n=$state(1);let t=0;const add=()=>{t+=n};add();return <p>{t}</p>'],
+    ['attribute', 'let n=$state(1);let t=0;t=n*2;return <p title={String(t)}/>'],
+    ['derived const', 'let n=$state(1);let t=0;t=n*2;const d=t+1;return <p>{d}</p>'],
+    ['memo', 'let n=$state(1);let t=0;t=n*2;const m=$memo(()=>t+1);return <p>{m()}</p>'],
+    ['effect write', 'let n=$state(1);let prev=0;$effect(()=>{prev=n});return <p>{prev}</p>'],
+    [
+      'initializer update',
+      'const xs=$state([1,2]);let count=xs.length;count++;return <p>{count}</p>',
+    ],
+  ]
+  for (const [label, body] of rejected) {
+    const result = transform(`import {$state,$memo,$effect} from 'fict';function App(){${body}}`)
+    assert.ok(
+      result.diagnostics.some(
+        d =>
+          d.code === 'FICT-R006' && d.severity === 'error' && d.message.startsWith('Mutable local'),
+      ),
+      `${label}: ${JSON.stringify(result.diagnostics)}`,
+    )
+  }
+  for (const [label, hook] of [
+    ['returned local', 'return t'],
+    ['returned object', 'return {t}'],
+    ['returned array', 'return [t]'],
+  ]) {
+    const result = transform(
+      `import {$state} from 'fict';function useT(){let n=$state(1);let t=0;t=n*2;${hook}}function App(){const v=useT();return <p>{String(v)}</p>}`,
+    )
+    assert.ok(
+      result.diagnostics.some(d => d.code === 'FICT-R006' && d.severity === 'error'),
+      `${label}: ${JSON.stringify(result.diagnostics)}`,
+    )
+  }
+  const branch = transform(
+    `import {$state} from 'fict';function App(){let n=$state(1);let t='a';if(n>1)t='b'+n;return <p>{t}</p>}`,
+  )
+  assert.equal(
+    branch.diagnostics.filter(d => d.code === 'FICT-R006').length,
+    1,
+    JSON.stringify(branch.diagnostics),
+  )
+
+  const declarations =
+    'function useCounter(start){let n=$state(start);return {get n(){return n},inc:()=>n++}}' +
+    'function useCache(){let n=$state(1);let cache=0;const read=()=>{cache=n*2;return cache};return {get v(){return read()},inc:()=>n++}}' +
+    'function useText(){let n=$state(1);let t=0;t=n*2;return String(t)}'
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations,
+          body:
+            'let n=$state(1);' +
+            'let snap=0;snap=untrack(()=>n)*2;' +
+            'let sum=0;for(const x of [1,2])sum+=x;' +
+            'let seen=0;seen=n;Math.max(seen,0);' +
+            'let counter=useCounter(10);const other=useCounter(20);counter=other;' +
+            'let y=n*2;y=5;' +
+            'const cache=useCache();const text=useText();' +
+            'return <button onClick={()=>{n++;counter.inc();cache.inc();seen}}>{snap}:{sum+n}:{counter.n}:{y}:{cache.v}:{text}</button>',
+          observe: 'root.textContent',
+          steps: [record, click, record],
+          options: {},
+        },
+        fine,
+      ),
+      ['2:4:20:5:2:2', '2:5:21:5:4:2'],
+    )
 })

@@ -5777,12 +5777,22 @@ mod tests {
         let source = "import { $state } from 'fict'; export function App() { let value = $state(1); let total = 0; for (let index = 0; index < 2; index += 1) total += value; return <div>{total}</div>; }";
         let result = compile(request(source, "loop-body-read.tsx"));
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert!(
-            result
-                .diagnostics
-                .iter()
-                .all(|diagnostic| { diagnostic.code.as_str() != "FICT-R006" }),
+            result.diagnostics.iter().all(|diagnostic| {
+                !diagnostic
+                    .message
+                    .starts_with("Reactive control-flow reads")
+            }),
+            "{:?}",
+            result.diagnostics
+        );
+        // The loop control is static; the accumulated mutable local is the snapshot.
+        assert!(
+            result.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code.as_str() == "FICT-R006"
+                    && diagnostic.severity == DiagnosticSeverity::Error
+                    && diagnostic.message.starts_with("Mutable local `total`")
+            }),
             "{:?}",
             result.diagnostics
         );

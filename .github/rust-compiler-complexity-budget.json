@@ -12,9 +12,9 @@
     "fileOverrideRatchetReductionLines": 100
   },
   "total": {
-    "reviewedLines": 203331,
-    "maxLines": 204331,
-    "rationale": "Reviewed callback dependency inference with its conservative fallback, memo purity for array literal receivers, portal render callbacks, state snapshots read by primitive coercions, Math and console, and same-module hook accessor parameters."
+    "reviewedLines": 203847,
+    "maxLines": 204847,
+    "rationale": "Reviewed callback dependency inference with its conservative fallback, memo purity for array literal receivers, portal render callbacks, state snapshots read by primitive coercions, Math and console, same-module hook accessor parameters, and fail-closed reactive snapshots in reassigned locals."
   },
   "defaultFileMaxLines": 2000,
   "crates": {
@@ -28,9 +28,9 @@
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 131529,
-      "maxLines": 131561,
-      "rationale": "Memo purity treats array literals as fresh array receivers. Synchronous callback reads cover more built-in hosts and captured derived values, with a lexical fallback. createPortal is an owned render host, and intact primitive coercions, Math and console consume state snapshots without S002. Same-module hooks that read a getter parameter only from returned accessors or top-level $memo/$effect callbacks accept inline synchronous getters without R005."
+      "reviewedLines": 132035,
+      "maxLines": 132067,
+      "rationale": "Memo purity treats array literals as fresh array receivers. Synchronous callback reads cover more built-in hosts and captured derived values, with a lexical fallback. createPortal is an owned render host, and intact primitive coercions, Math and console consume state snapshots without S002. Same-module hooks that read a getter parameter only from returned accessors or top-level $memo/$effect callbacks accept inline synchronous getters without R005. Reassigned locals that store a reactive read report R006 when JSX, memo/effect callbacks or returned values read them, excluding region control flow, overwritten setup writes and whole hook results."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,
