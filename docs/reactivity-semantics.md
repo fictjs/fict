@@ -5,9 +5,11 @@ This document defines the semantic contract between Fict developers and the comp
 For fail-closed CI boundaries and unsupported/fallback classifications, see `docs/reactivity-guarantee-matrix.md`.
 
 Note: examples that pass reactive values directly to arbitrary function arguments (for example
-`console.log(count)`) illustrate lowering semantics. With default `strictGuarantee: true`, those
+`someFn(count)`) illustrate lowering semantics. With default `strictGuarantee: true`, those
 patterns surface `FICT-S002`/`FICT-R002` as build errors unless you pass explicit getters/snapshots
-or intentionally opt out in a non-production build (`strictGuarantee: false`). Production
+or intentionally opt out in a non-production build (`strictGuarantee: false`). Unshadowed globals
+that only read their arguments are exempt: `String`, `Number`, `Boolean`, `parseInt`,
+`parseFloat`, `isNaN`, `isFinite`, the `Math` functions and `console` output methods. Production
 compilation (`NODE_ENV=production`) force-enables `strictGuarantee`.
 
 ## Core Principle: Getter-Based Reactivity
@@ -124,7 +126,9 @@ The callee receives a plain value. Reactivity is handled by the caller expanding
 With default `strictGuarantee: true`, arbitrary call-site expansion is fail-closed when the compiler
 cannot prove the boundary is safe. Passing reactive state or derived values to an unknown function
 surfaces `FICT-S002` / `FICT-R002`; pass an explicit snapshot (`count()`) or keep the call inside a
-known Fict/iterator boundary when that is the intended behavior.
+known Fict/iterator boundary when that is the intended behavior. Primitive coercions, `Math`
+functions and `console` output methods read their arguments without keeping them, so
+`String(count)` or `console.log(count)` is accepted.
 
 ---
 

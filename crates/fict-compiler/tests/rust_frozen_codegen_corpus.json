@@ -2863,13 +2863,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "fe61cd709ffdf67315ebff368f48541364777791a931ee8aa175450ccabb8bdd"
       },
       "deviationPolicy": null
@@ -3063,13 +3057,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "fe61cd709ffdf67315ebff368f48541364777791a931ee8aa175450ccabb8bdd"
       },
       "deviationPolicy": null
@@ -3093,13 +3081,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "fe61cd709ffdf67315ebff368f48541364777791a931ee8aa175450ccabb8bdd"
       },
       "deviationPolicy": null
@@ -3483,13 +3465,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "4eb8bdfaa8fc6d506d1be7e1f83544a5c461898f8b21a9b95dec70d881882067"
       },
       "deviationPolicy": null
@@ -13741,13 +13717,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "f09b2c5402923e3489e2069870098b7e26674d5f80b79b8f8338581d67e17fe8"
       },
       "deviationPolicy": null
@@ -13771,13 +13741,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "0b735b442c35de871c37365d9c88fb2d2bcb1301a5aaf96363114817f04b774a"
       },
       "deviationPolicy": null
@@ -14256,18 +14220,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "f633eda545888626f645fbac17a48c841fccbb145371560e38569aec1ae095cd"
       },
       "deviationPolicy": null
@@ -21400,23 +21353,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "a8e9fa50062dfc36bf28371d20a5396d78e8b072e300d7deecaf2f54135c9187"
       },
       "deviationPolicy": null
@@ -22946,13 +22883,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "e7d91cdccb7cdb3f68f71b6ba8368ebbd1da94b37a756cd373bf26c258142f7c"
       },
       "deviationPolicy": null
@@ -31429,13 +31360,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "cdbadb1d89091667d4df8085bcd4019bcaa096d99c105e54fe19bb53c224a6cc"
       },
       "deviationPolicy": null
@@ -32077,38 +32002,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "371b82065c5d8840b5fc3721b2fa79e4cf01d30e1ec27ddcaf4cf0232d36a504"
       },
       "deviationPolicy": null
@@ -32402,13 +32296,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "943812a7973ccef512c48a35ca3a4513dfc9a7b2518f403d1eeb403a995b6687"
       },
       "deviationPolicy": null
@@ -33498,13 +33386,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "4991b9a3e1802ee9d948fc3695d11f81894bc2d04a476d6070798b7a765370a5"
       },
       "deviationPolicy": null
@@ -33948,13 +33830,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "dcba9fd9a5633eff6e4ee54b67945a5b892927bd4f5fab65267653df714394b1"
       },
       "deviationPolicy": null
@@ -34008,13 +33884,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "97545aea87f072cd188926ffc36d39a7028bd3c194c42bb4ec181cc693475497"
       },
       "deviationPolicy": null
@@ -34530,13 +34400,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "473da6de61eb4fa1c7e1ef3241a314ec41c0ea8c679035c3e3c363d1e9233cf4"
       },
       "deviationPolicy": null
@@ -36618,11 +36482,6 @@
             "guaranteeClass": "fallback"
           },
           {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          },
-          {
             "code": "FICT-R004",
             "severity": "error",
             "guaranteeClass": "fallback"
@@ -36660,11 +36519,6 @@
           {
             "code": "FICT-R004",
             "severity": "error",
-            "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
             "guaranteeClass": "fallback"
           }
         ],
@@ -36822,11 +36676,6 @@
             "code": "FICT-R005",
             "severity": "warning",
             "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
           }
         ],
         "codeSha256": "0f8156e293cd1a958fab5410d593da5ea7abb1c42703ad32c0daff9ddbc48ef3"
@@ -36865,11 +36714,6 @@
             "code": "FICT-R004",
             "severity": "warning",
             "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
           }
         ],
         "codeSha256": "f04e9e5dec4d448e0c12341c81812940cd4ebffca29ae4a467f9f74191320961"
@@ -36906,11 +36750,6 @@
           },
           {
             "code": "FICT-R004",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-S002",
             "severity": "warning",
             "guaranteeClass": "fallback"
           }
@@ -37262,11 +37101,6 @@
             "code": "FICT-R004",
             "severity": "warning",
             "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
           }
         ],
         "codeSha256": "88bcf1872aaf4e5b1e2b9f39f572488f9ab5c3b16bbe6263a8265c37350749db"
@@ -37413,13 +37247,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "e16a506f7101d15154a63a7e75d76167947ce111d8afcdc527db937556cc6054"
       },
       "deviationPolicy": null
@@ -37610,13 +37438,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "c46130171299826558ff1002cd8659ac4bb94199f17c82b53121d4c491e45116"
       },
       "deviationPolicy": null
@@ -48487,13 +48309,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "df1d574e2880c6c844275e96b8c2846bd322db513253859a5b5096e1a5561a19"
       },
       "deviationPolicy": null
@@ -49097,11 +48913,6 @@
             "code": "FICT-PLACEMENT-STATE-CONTROL",
             "severity": "error",
             "guaranteeClass": "unsupported"
-          },
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
           }
         ],
         "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -49227,13 +49038,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "4991b9a3e1802ee9d948fc3695d11f81894bc2d04a476d6070798b7a765370a5"
       },
       "deviationPolicy": null
@@ -49402,13 +49207,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "bbc2608580426d773c45863561d14255aaa44c6beda9988af9dd394c4d5f2c80"
       },
       "deviationPolicy": null
@@ -49713,11 +49512,6 @@
             "code": "FICT-C004",
             "severity": "warning",
             "guaranteeClass": "advisory"
-          },
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
           }
         ],
         "codeSha256": "127cbb57176bd184d50c2a1b61dee5c65cbf831ee0c6690e47fc2ff67ff0091f"
@@ -50738,11 +50532,6 @@
             "code": "FICT-R004",
             "severity": "error",
             "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
           }
         ],
         "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -50773,11 +50562,6 @@
           {
             "code": "FICT-R004",
             "severity": "error",
-            "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-S002",
-            "severity": "warning",
             "guaranteeClass": "fallback"
           }
         ],
@@ -50816,11 +50600,6 @@
           },
           {
             "code": "FICT-R004",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-S002",
             "severity": "warning",
             "guaranteeClass": "fallback"
           }

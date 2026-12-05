@@ -2067,7 +2067,7 @@ for (const [expression, expected] of [
 
 test('bug 14: snapshot help is actionable even inside an effect', () => {
   const result = native.transformSync({
-    code: `import {$state,$effect} from 'fict';function App(){let count=$state(0);$effect(()=>console.log(count));return <p>{count}</p>}`,
+    code: `import {$state,$effect} from 'fict';function report(value){}function App(){let count=$state(0);$effect(()=>report(count));return <p>{count}</p>}`,
     filename: '/diagnostic-snapshot.tsx',
     options: { dev: false, strictGuarantee: true },
   })

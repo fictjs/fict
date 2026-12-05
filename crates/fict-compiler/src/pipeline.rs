@@ -7328,7 +7328,7 @@ mod tests {
                 .iter()
                 .filter(|diagnostic| diagnostic.code.as_str() == "FICT-S002")
                 .count(),
-            2,
+            1,
             "{:?}",
             result.diagnostics
         );
@@ -7368,7 +7368,7 @@ mod tests {
                 .iter()
                 .filter(|diagnostic| diagnostic.code.as_str() == "FICT-S002")
                 .count(),
-            1,
+            0,
             "{:?}",
             result.diagnostics
         );

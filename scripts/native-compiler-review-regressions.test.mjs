@@ -1135,3 +1135,36 @@ test('portals render reactive content from the component that creates them', asy
   )
   assert.ok(!deferred.code, JSON.stringify(deferred.diagnostics))
 })
+
+test('primitive coercions, Math and console read state without a snapshot escape', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations: 'let runs=0;',
+          body: 'let n=$state(1);const label=String(n)+":"+Math.max(n,2)+":"+parseInt(String(n*3));$effect(()=>{console.debug(n);runs+=Boolean(n)?1:0});return <button onClick={()=>n++}>{label}</button>',
+          observe: 'root.textContent+"|"+runs',
+          steps: [record, click, record],
+        },
+        fine,
+      ),
+      ['1:2:3|1', '2:2:6|2'],
+    )
+  for (const [label, code] of [
+    [
+      'local callee',
+      'function report(value){}function App(){let n=$state(1);report(n);return <p/>}',
+    ],
+    [
+      'shadowed global',
+      "import {format as String} from './format';function App(){let n=$state(1);String(n);return <p/>}",
+    ],
+    ['console alias', 'const log=console.log;function App(){let n=$state(1);log(n);return <p/>}'],
+  ]) {
+    const result = transform(`import {$state} from 'fict';${code}`)
+    assert.ok(
+      result.diagnostics.some(d => d.code === 'FICT-S002' && d.severity === 'error'),
+      `${label}: ${JSON.stringify(result.diagnostics)}`,
+    )
+  }
+})

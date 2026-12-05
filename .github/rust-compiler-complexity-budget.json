@@ -12,9 +12,9 @@
     "fileOverrideRatchetReductionLines": 100
   },
   "total": {
-    "reviewedLines": 202985,
-    "maxLines": 203985,
-    "rationale": "Reviewed callback dependency inference, its conservative fallback for unmodeled callbacks, and memo purity certification for array literal receivers."
+    "reviewedLines": 203018,
+    "maxLines": 204018,
+    "rationale": "Reviewed callback dependency inference with its conservative fallback, memo purity for array literal receivers, portal render callbacks, and state snapshots read by primitive coercions, Math and console."
   },
   "defaultFileMaxLines": 2000,
   "crates": {
@@ -28,9 +28,9 @@
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 131183,
-      "maxLines": 131215,
-      "rationale": "Memo purity treats array literals as fresh array receivers. Synchronous callback reads cover more built-in hosts and captured derived values, with a lexical fallback."
+      "reviewedLines": 131216,
+      "maxLines": 131248,
+      "rationale": "Memo purity treats array literals as fresh array receivers. Synchronous callback reads cover more built-in hosts and captured derived values, with a lexical fallback. createPortal is an owned render host, and intact primitive coercions, Math and console consume state snapshots without S002."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,

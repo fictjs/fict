@@ -131,6 +131,10 @@ function CounterSafe() {
 
 **Why:** A `$state` variable is passed to an arbitrary function, which captures a snapshot value.
 
+Unshadowed globals that only read their arguments do not report it: `String`, `Number`,
+`Boolean`, `parseInt`, `parseFloat`, `isNaN`, `isFinite`, the `Math` functions and the
+`console` output methods (`log`, `info`, `warn`, `error`, `debug`, `trace`, `dir`, `table`).
+
 This also applies to reactive value arguments of stateful hooks. Their state,
 effects and regions belong to setup and cannot be recreated by an inferred memo.
 Use `useCounter(untrack(() => count))` for an initial primitive snapshot, or define

@@ -42695,6 +42695,7 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
             return;
         }
         let state_arguments_allowed = fact.reactive_kind == Some(ReactiveCallKind::ResourceRead)
+            || consumes_state_snapshot(self.scoping, self.callback_aliases, &call.callee)
             || stateful_hook
             || store
             || local_hook
@@ -44645,6 +44646,35 @@ fn is_safe_global_call(
     direct_global
         && static_alias_source_path(scoping, callee)
             .is_some_and(|path| is_safe_global_path(&path) && aliases.path_is_intact(&path))
+}
+
+/// An intact global that reads its arguments synchronously and keeps none of them:
+/// primitive coercion, `Math`, and console output. A state argument is the snapshot
+/// the call asks for, so it cannot escape the component.
+fn consumes_state_snapshot(
+    scoping: &Scoping,
+    aliases: &StaticHookAliases,
+    callee: &Expression<'_>,
+) -> bool {
+    is_safe_global_call(scoping, aliases, callee)
+        && static_alias_source_path(scoping, callee).is_some_and(|path| {
+            let StaticAliasRoot::UnresolvedGlobal(root) = &path.root else {
+                return false;
+            };
+            matches!(
+                (root.as_str(), path.properties.len()),
+                (
+                    "String"
+                        | "Number"
+                        | "Boolean"
+                        | "parseInt"
+                        | "parseFloat"
+                        | "isNaN"
+                        | "isFinite",
+                    0,
+                ) | ("Math" | "console", 1)
+            )
+        })
 }
 
 fn is_safe_global_path(path: &StaticAliasPath) -> bool {
