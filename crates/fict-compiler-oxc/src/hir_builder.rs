@@ -3606,7 +3606,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                     "reactive value escapes scope when passed to an unknown function; dependency tracking may be imprecise".to_owned(),
                     "keep live reads in a tracked consumer; for an intentional primitive snapshot, read with untrack before the external call",
                 ),
-                EscapeDiagnosticKind::CallbackCapture(symbols) => {
+                EscapeDiagnosticKind::CallbackCapture(symbols, asynchronous) => {
                     let names = symbols
                         .iter()
                         .filter_map(|symbol| symbol_names.get(symbol))
@@ -3618,7 +3618,11 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                         format!(
                             "function captures reactive variable(s): {names}; the callback may escape its reactive owner"
                         ),
-                        "for onMount or $effect listeners, return matching removeEventListener or clearInterval/clearTimeout cleanup; for array callbacks, declare the built-in receiver type; external callbacks that need only an initial primitive can capture an untracked snapshot",
+                        if asynchronous {
+                            "for request results that update UI, use resource from fict/plus and read its data in the component; external callbacks that need only an initial primitive can capture an untracked snapshot"
+                        } else {
+                            "for onMount or $effect listeners, return matching removeEventListener or clearInterval/clearTimeout cleanup; for array callbacks, declare the built-in receiver type; external callbacks that need only an initial primitive can capture an untracked snapshot"
+                        },
                     )
                 }
             };
@@ -42281,7 +42285,23 @@ enum EscapeDiagnosticKind {
     HookSnapshot,
     StateSnapshot,
     ReactiveValue,
-    CallbackCapture(BTreeSet<SymbolId>),
+    /// Captured reactive symbols, and whether the callback continues after a Promise boundary.
+    CallbackCapture(BTreeSet<SymbolId>, bool),
+}
+
+/// Whether `callback` runs after a Promise boundary: it is async, or it is a `then`, `catch`
+/// or `finally` continuation.
+fn promise_callback(call: Option<&CallExpression<'_>>, callback: &Expression<'_>) -> bool {
+    let asynchronous = match callback.get_inner_expression() {
+        Expression::ArrowFunctionExpression(arrow) => arrow.r#async,
+        Expression::FunctionExpression(function) => function.r#async,
+        _ => false,
+    };
+    asynchronous
+        || call.is_some_and(|call| {
+            matches!(call.callee.get_inner_expression(), Expression::StaticMemberExpression(member)
+                if matches!(member.property.name.as_str(), "then" | "catch" | "finally"))
+        })
 }
 
 #[derive(Debug)]
@@ -42862,7 +42882,10 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
                 continue;
             }
             self.diagnostics.push(EscapeDiagnosticFact {
-                kind: EscapeDiagnosticKind::CallbackCapture(captured),
+                kind: EscapeDiagnosticKind::CallbackCapture(
+                    captured,
+                    promise_callback(Some(call), argument.expression),
+                ),
                 span: argument.span,
             });
             break;
@@ -42917,7 +42940,10 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         let captured = self.callback_captures(argument);
         if !captured.is_empty() {
             self.diagnostics.push(EscapeDiagnosticFact {
-                kind: EscapeDiagnosticKind::CallbackCapture(captured),
+                kind: EscapeDiagnosticKind::CallbackCapture(
+                    captured,
+                    promise_callback(None, expression),
+                ),
                 span: argument.span,
             });
         }

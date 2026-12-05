@@ -459,6 +459,10 @@ only calls it from a function or object getter it returns, or from a top-level `
 
 **Fix:** Keep the closure within a known JSX/event/synchronous callback ownership
 contract, or capture a primitive snapshot before creating an external callback.
+When the callback is async or a `then`/`catch`/`finally` continuation, such as
+`onMount(async () => { rows = await load() })`, the help points to
+[`resource`](./api-reference.md#resource): read request results that update UI from a
+resource in the component instead of writing state after the Promise settles.
 Wrapping an unknown callback host in `untrack` does not make its retained closures
 safe. APIs that must observe live values need a Fict-aware tracking and lifetime
 contract; passing a getter or using a similarly named external helper is not that

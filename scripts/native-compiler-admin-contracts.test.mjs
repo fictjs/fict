@@ -504,3 +504,24 @@ test('open signal lists keep keyed rows and dispatch non-Array values to their o
     )
   }
 })
+
+test('callbacks that write state after a Promise boundary point to resource', () => {
+  const compile = body =>
+    native
+      .transformSync({
+        code: `import {$state,onMount} from 'fict';function App(){let rows=$state([]);${body};return <i>{rows.length}</i>}`,
+        filename: 'promise-state.tsx',
+        options: { strictGuarantee: true },
+      })
+      .diagnostics.filter(d => d.code === 'FICT-R005')
+  for (const body of [
+    'onMount(async()=>{const response=await fetch("/rows");rows=await response.json()})',
+    'onMount(()=>{fetch("/rows").then(response=>response.json()).then(data=>{rows=data})})',
+  ]) {
+    const [diagnostic] = compile(body)
+    assert.equal(diagnostic?.severity, 'error', body)
+    assert.match(diagnostic.help, /use resource from fict\/plus/, body)
+  }
+  const [listener] = compile('onMount(()=>{window.addEventListener("resize",()=>{rows=[]})})')
+  assert.match(listener.help, /return matching removeEventListener/)
+})
