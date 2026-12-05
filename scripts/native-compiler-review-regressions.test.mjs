@@ -995,3 +995,87 @@ test('default expressions publish the representation of their evaluated value', 
   )
   assert.equal(named.moduleMetadata.exports.default, 'signal')
 })
+
+test('synchronous callbacks invalidate derived values and branches through every captured reactive binding', async () => {
+  const total = (init, extra = '') =>
+    `let n=$state(0);${extra}const total=${init};return <button onClick={()=>n++}>{total}</button>`
+  const cases = [
+    // Callback shapes beyond the modeled reductions.
+    [total('[{k:0,t:"a"},{k:1,t:"b"}].find(r=>r.k===n)?.t'), ['a', 'b']],
+    [total('rows.find(r=>r.k===n)?.t', 'const rows=[{k:0,t:"a"},{k:1,t:"b"}];'), ['a', 'b']],
+    [total('["a","b"].map((x,i)=>i===n?x.toUpperCase():x).join("")'), ['Ab', 'aB']],
+    [total('[3,1,2].toSorted((a,b)=>(a-b)*(n?-1:1)).join("")'), ['123', '321']],
+    [total('[3,1,2].sort((a,b)=>(a-b)*(n?-1:1)).join("")'), ['123', '321']],
+    [total('Array.from([1,2],x=>x*(n+1)).join(",")'), ['1,2', '2,4']],
+    [total('String([1,2].every(x=>x<=n+1))'), ['false', 'true']],
+    [total('[1,2,3].findLast(x=>x<=n+1)'), ['1', '2']],
+    [total('"a-b".replace(/[ab]/g,m=>m+n)'), ['a0-b0', 'a1-b1']],
+    [total('[1].map(f)[0]', 'const f=x=>x+n;'), ['1', '2']],
+    [total('Math.max(...[0].map(x=>x+n))'), ['0', '1']],
+    // Derived values, explicit memos and hook results captured by a callback.
+    [total('[1,2,3].filter(x=>x>d).length', 'const d=n*2;'), ['3', '1']],
+    [total('[1,2,3].filter(x=>x>d).length', 'const d=$memo(()=>n*2);'), ['3', '1']],
+    // Branch tests read through the same callbacks.
+    [
+      'let n=$state(0);const d=n+1;if([2].some(x=>x===d))return <button onClick={()=>n++}>yes</button>;return <button onClick={()=>n++}>no</button>',
+      ['no', 'yes'],
+    ],
+    [
+      'let n=$state(0);if([{k:1,ok:true}].find(r=>r.k===n)?.ok)return <button onClick={()=>n++}>yes</button>;return <button onClick={()=>n++}>no</button>',
+      ['no', 'yes'],
+    ],
+    [
+      'let n=$state(0);const d=n;switch([0,1].findIndex(x=>x===d)){case 0:return <button onClick={()=>n++}>zero</button>;default:return <button onClick={()=>n++}>other</button>}',
+      ['zero', 'other'],
+    ],
+  ]
+  const hook = [
+    'function useN(){let n=$state(0);return {n,inc:()=>n+=2}}',
+    'const h=useN();const total=[1,2,3].filter(x=>x>h.n).length;return <button onClick={h.inc}>{total}</button>',
+    ['3', '1'],
+  ]
+  for (const fine of [true, false]) {
+    for (const [body, expected] of cases)
+      assert.deepEqual(
+        await renderCase({ body, steps: [record, click, record] }, fine),
+        expected,
+        body,
+      )
+    assert.deepEqual(
+      await renderCase(
+        { declarations: hook[0], body: hook[1], steps: [record, click, record] },
+        fine,
+      ),
+      hook[2],
+    )
+  }
+})
+
+test('synchronous callback fallback leaves setup calls, generators and created callbacks alone', async () => {
+  const declarations = 'let made=0;function createApi(get){made++;return {read:()=>get()}}'
+  for (const fine of [true, false]) {
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations,
+          body: 'let n=$state(1);const api=createApi(()=>n);return <button onClick={()=>n++}>{made}:{api.read()}</button>',
+          steps: [record, click, record],
+          options: { strictGuarantee: false },
+        },
+        fine,
+      ),
+      ['1:1', '1:2'],
+    )
+    assert.deepEqual(
+      await renderCase(
+        {
+          body: 'let n=$state(1);function* g(){yield n}const it=g();const v=it.next().value;return <button onClick={()=>n++}>{v}</button>',
+          steps: [record, click, record],
+          options: { strictGuarantee: false },
+        },
+        fine,
+      ),
+      ['1', '1'],
+    )
+  }
+})

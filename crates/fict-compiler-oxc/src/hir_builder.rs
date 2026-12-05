@@ -2352,6 +2352,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         self.synchronous_reads = implicit_reads::collect(
             self.semantic,
             &reactive_symbols.state,
+            &reactive_symbols.reactive,
             &self.function_facts,
             &self.functions,
             &static_hook_aliases,

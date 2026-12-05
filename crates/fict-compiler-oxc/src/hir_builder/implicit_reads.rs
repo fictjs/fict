@@ -8,6 +8,10 @@ enum Value<'a> {
     Scalar,
     Undefined,
     Unknown,
+    /// A value read from a reactive binding. Its own read is already captured, and any
+    /// further member it yields is tracked at runtime by the memo that replays the
+    /// expression, so members stay reactive data rather than ending the inference.
+    Reactive,
     Props,
     Array(Option<&'a ArrayExpression<'a>>),
     Object(&'a ObjectExpression<'a>),
@@ -29,12 +33,21 @@ struct Evaluation<'a, 's> {
 pub(super) fn collect<'a>(
     semantic: &Semantic<'a>,
     states: &BTreeSet<SymbolId>,
+    reactive: &BTreeSet<SymbolId>,
     functions: &[FunctionFact],
     hir: &[HirFunction],
     aliases: &StaticHookAliases,
     bindings: &BTreeMap<SymbolId, BindingId>,
 ) -> BTreeMap<SourceSpan, fict_hir::SynchronousReads> {
     let mut roots = states.clone();
+    // Derived bindings, memos, stores and hook results are reactive values as well. A
+    // callback that reads one of them observes it exactly like a state read.
+    roots.extend(
+        reactive
+            .iter()
+            .copied()
+            .filter(|symbol| is_opaque_reactive_binding(semantic, *symbol)),
+    );
     let mut props = BTreeSet::new();
     for f in functions
         .iter()
@@ -84,16 +97,35 @@ pub(super) fn collect<'a>(
             repeatable: true,
             budget: 192,
         };
-        if eval.expr(expr, &BTreeMap::new()).is_some() && !eval.captured.is_empty() {
+        let (captured, repeatable) = if eval.expr(expr, &BTreeMap::new()).is_some() {
+            (eval.captured, eval.repeatable)
+        } else {
+            // The evaluation could not prove which callbacks run. Fail closed: every
+            // reactive binding reachable from a function in the expression is treated as
+            // read. Replaying the expression then has the same contract as an expression
+            // that reads those bindings directly; side effects already observed during the
+            // partial evaluation still withhold the repeatable certification.
+            let repeatable = eval.repeatable;
+            let mut scan = LexicalCaptures {
+                semantic,
+                roots: &roots,
+                captured: BTreeSet::new(),
+                followed: BTreeSet::new(),
+                invoked: 0,
+            };
+            scan.visit_expression(expr);
+            (scan.captured, repeatable)
+        };
+        let captured: BTreeSet<_> = captured
+            .iter()
+            .filter_map(|s| bindings.get(s).copied())
+            .collect();
+        if !captured.is_empty() {
             reads.insert(
                 source_span(expr.get_inner_expression().span()),
                 fict_hir::SynchronousReads {
-                    bindings: eval
-                        .captured
-                        .iter()
-                        .filter_map(|s| bindings.get(s).copied())
-                        .collect(),
-                    repeatable: eval.repeatable,
+                    bindings: captured.into_iter().collect(),
+                    repeatable,
                 },
             );
         }
@@ -132,7 +164,7 @@ impl<'a> Evaluation<'a, '_> {
                     return Some(if self.props.contains(&symbol) {
                         Value::Props
                     } else {
-                        Value::Unknown
+                        Value::Reactive
                     });
                 }
                 if scoping.symbol_is_mutated(symbol) {
@@ -225,51 +257,156 @@ impl<'a> Evaluation<'a, '_> {
                 }
                 Some(Value::Scalar)
             }
-            Expression::CallExpression(call) => {
-                if let Some(member) = call.callee.get_inner_expression().as_member_expression() {
-                    let method = member.static_property_name()?;
-                    let receiver = member.object();
-                    let object = self.expr(receiver, locals)?;
-                    if let Value::Array(array) = object {
-                        if !self.aliases.receiver_method_is_intact(
-                            scoping,
-                            receiver,
-                            StateReceiverKind::Array,
-                            method,
-                        ) {
-                            return None;
-                        }
-                        let args = self.arguments(&call.arguments, locals)?;
-                        return match method {
-                            "filter" | "map" | "some" | "every" | "find" | "findIndex"
-                            | "reduce" | "reduceRight" => {
-                                self.array_callback(array, method, &args, locals)
-                            }
-                            "join" => Some(Value::Scalar),
-                            _ => None,
-                        };
-                    }
-                    let f = self.member(Some(receiver), object, method, locals)?;
-                    let args = self.arguments(&call.arguments, locals)?;
-                    self.invoke(f, &args, locals)
-                } else {
-                    let f = self.expr(&call.callee, locals)?;
-                    let args = self.arguments(&call.arguments, locals)?;
-                    self.invoke(f, &args, locals)
-                }
-            }
+            Expression::CallExpression(call) => self.call(call, locals),
+            Expression::ChainExpression(chain) => match &chain.expression {
+                ChainElement::CallExpression(call) => self.call(call, locals),
+                element => self.member_expression(element.as_member_expression()?, locals),
+            },
             e if e.as_member_expression().is_some() => {
-                let member = e.as_member_expression()?;
-                let value = self.expr(member.object(), locals)?;
-                self.member(
-                    Some(member.object()),
-                    value,
-                    member.static_property_name()?,
-                    locals,
-                )
+                self.member_expression(e.as_member_expression()?, locals)
             }
             _ => None,
         }
+    }
+
+    fn member_expression(
+        &mut self,
+        member: &'a MemberExpression<'a>,
+        locals: &Locals<'a>,
+    ) -> Option<Value<'a>> {
+        let value = self.expr(member.object(), locals)?;
+        if member.optional() && matches!(value, Value::Undefined) {
+            return Some(Value::Undefined);
+        }
+        if let MemberExpression::ComputedMemberExpression(computed) = member
+            && let Expression::NumericLiteral(index) = computed.expression.get_inner_expression()
+            && index.value.fract() == 0.0
+        {
+            return match value {
+                Value::Array(Some(array)) => Some(
+                    array
+                        .elements
+                        .get(index.value as usize)
+                        .and_then(ArrayExpressionElement::as_expression)
+                        .map_or(Value::Undefined, stored_value),
+                ),
+                Value::Array(None) => Some(Value::Unknown),
+                Value::Reactive | Value::Props => Some(Value::Reactive),
+                _ => None,
+            };
+        }
+        self.member(
+            Some(member.object()),
+            value,
+            member.static_property_name()?,
+            locals,
+        )
+    }
+
+    fn call(&mut self, call: &'a CallExpression<'a>, locals: &Locals<'a>) -> Option<Value<'a>> {
+        let scoping = self.semantic.scoping();
+        if let Some(name) = pure_global_call(scoping, &call.callee)
+            && self.global_is_intact(&name)
+        {
+            if name == "Array.from" {
+                let args = self.arguments(&call.arguments, locals)?;
+                let source = match args.first()? {
+                    Value::Array(array) => *array,
+                    Value::Scalar | Value::Object(_) | Value::Reactive | Value::Unknown => None,
+                    _ => return None,
+                };
+                return match args.get(1) {
+                    Some(_) => self.array_callback(source, "map", &args[1..], locals),
+                    None => Some(Value::Array(source)),
+                };
+            }
+            self.arguments(&call.arguments, locals)?;
+            return Some(Value::Scalar);
+        }
+        let Some(member) = call.callee.get_inner_expression().as_member_expression() else {
+            let f = self.expr(&call.callee, locals)?;
+            let args = self.arguments(&call.arguments, locals)?;
+            return self.invoke(f, &args, locals);
+        };
+        let method = member.static_property_name()?;
+        let receiver = member.object();
+        let object = self.expr(receiver, locals)?;
+        if member.optional() && matches!(object, Value::Undefined) {
+            return Some(Value::Undefined);
+        }
+        match object {
+            Value::Array(array) => {
+                if !self.aliases.receiver_method_is_intact(
+                    scoping,
+                    receiver,
+                    StateReceiverKind::Array,
+                    method,
+                ) {
+                    return None;
+                }
+                let args = self.arguments(&call.arguments, locals)?;
+                match method {
+                    "filter" | "map" | "flatMap" | "forEach" | "some" | "every" | "find"
+                    | "findIndex" | "findLast" | "findLastIndex" | "reduce" | "reduceRight"
+                    | "toSorted" => self.array_callback(array, method, &args, locals),
+                    // Sorting in place is only replayable on a receiver created by this
+                    // expression; a named array would be reordered again by every replay.
+                    "sort"
+                        if matches!(
+                            receiver.get_inner_expression(),
+                            Expression::ArrayExpression(_)
+                        ) =>
+                    {
+                        self.array_callback(array, method, &args, locals)
+                    }
+                    "join" | "includes" | "indexOf" | "lastIndexOf" | "at" if args.len() <= 2 => {
+                        Some(Value::Scalar)
+                    }
+                    "slice" | "toReversed" | "concat" if args.len() <= 2 => {
+                        Some(Value::Array(None))
+                    }
+                    _ => None,
+                }
+            }
+            Value::Scalar
+                if PURE_PRIMITIVE_METHODS.contains(&method)
+                    && ["String", "Number", "Boolean"].iter().all(|constructor| {
+                        self.aliases.path_is_intact(
+                            &StaticAliasPath::unresolved_global((*constructor).to_string())
+                                .with_property("prototype".to_string())
+                                .with_property(method.to_string()),
+                        )
+                    }) =>
+            {
+                let args = self.arguments(&call.arguments, locals)?;
+                // `replace` and `replaceAll` invoke a function replacement synchronously.
+                for callback in args.iter().filter(|arg| matches!(arg, Value::Function(..))) {
+                    self.invoke(*callback, &[Value::Scalar, Value::Scalar], locals)?;
+                }
+                Some(if method == "split" {
+                    Value::Array(None)
+                } else {
+                    Value::Scalar
+                })
+            }
+            _ => {
+                let f = self.member(Some(receiver), object, method, locals)?;
+                let args = self.arguments(&call.arguments, locals)?;
+                self.invoke(f, &args, locals)
+            }
+        }
+    }
+
+    fn global_is_intact(&self, name: &str) -> bool {
+        let mut parts = name.split('.');
+        let Some(root) = parts.next() else {
+            return false;
+        };
+        let mut path = StaticAliasPath::unresolved_global(root.to_string());
+        for part in parts {
+            path = path.with_property(part.to_string());
+        }
+        self.aliases.path_is_intact(&path)
     }
 
     fn arguments(
@@ -293,9 +430,19 @@ impl<'a> Evaluation<'a, '_> {
         let callback = *args.first()?;
         let receiver = Value::Array(array);
         let reduce = matches!(method, "reduce" | "reduceRight");
-        let mut accumulator = args.get(1).copied();
+        // A comparator receives two elements rather than an element, index and receiver.
+        let compare = matches!(method, "sort" | "toSorted");
+        let mut accumulator = args.get(1).copied().filter(|_| reduce);
         let mut previous = None;
+        // The shared shape of every element, used for the element `find` returns.
+        let mut element: Option<Value<'a>> = None;
+        let mut mixed = false;
         let mut visit = |item| {
+            match element {
+                Some(shape) if !same_input(shape, item) => mixed = true,
+                None => element = Some(item),
+                _ => {}
+            }
             if reduce && accumulator.is_none() {
                 accumulator = Some(item);
                 return Some(());
@@ -307,17 +454,26 @@ impl<'a> Evaluation<'a, '_> {
                 return Some(());
             }
             previous = Some((item, seed));
-            let inputs = [seed, item, Value::Scalar, receiver];
-            accumulator = Some(self.invoke(callback, &inputs[usize::from(!reduce)..], locals)?);
+            let result = if compare {
+                self.invoke(callback, &[item, item], locals)?
+            } else {
+                let inputs = [seed, item, Value::Scalar, receiver];
+                self.invoke(callback, &inputs[usize::from(!reduce)..], locals)?
+            };
+            if reduce {
+                accumulator = Some(result);
+            }
             Some(())
         };
         if let Some(array) = array {
             let mut values = array.elements.iter();
-            while let Some(element) = if method == "reduceRight" {
-                values.next_back()
-            } else {
-                values.next()
-            } {
+            while let Some(element) =
+                if matches!(method, "reduceRight" | "findLast" | "findLastIndex") {
+                    values.next_back()
+                } else {
+                    values.next()
+                }
+            {
                 visit(stored_value(element.as_expression()?))?;
             }
         } else {
@@ -327,10 +483,14 @@ impl<'a> Evaluation<'a, '_> {
             }
         }
         Some(match method {
-            "filter" => receiver,
-            "map" => Value::Array(None),
+            "filter" | "toSorted" | "sort" => receiver,
+            "map" | "flatMap" => Value::Array(None),
             "reduce" | "reduceRight" => accumulator?,
-            "find" => Value::Unknown,
+            "find" | "findLast" => match element {
+                Some(shape) if !mixed => shape,
+                _ => Value::Unknown,
+            },
+            "forEach" => Value::Undefined,
             _ => Value::Scalar,
         })
     }
@@ -343,8 +503,9 @@ impl<'a> Evaluation<'a, '_> {
         locals: &Locals<'a>,
     ) -> Option<Value<'a>> {
         match value {
-            Value::Props => Some(Value::Unknown),
+            Value::Props | Value::Reactive => Some(Value::Reactive),
             Value::Array(_) if key == "length" => Some(Value::Scalar),
+            Value::Scalar if key == "length" => Some(Value::Scalar),
             Value::Object(o) => {
                 if receiver
                     .and_then(|receiver| {
@@ -432,7 +593,7 @@ impl<'a> Evaluation<'a, '_> {
             if let Some(initializer) = &parameter.initializer {
                 match value {
                     Value::Undefined => value = self.expr(initializer, &locals)?,
-                    Value::Unknown => {
+                    Value::Unknown | Value::Reactive => {
                         self.expr(initializer, &locals)?;
                     }
                     _ => {}
@@ -527,6 +688,7 @@ fn same_input(left: Value<'_>, right: Value<'_>) -> bool {
     match (left, right) {
         (Value::Scalar, Value::Scalar)
         | (Value::Unknown, Value::Unknown)
+        | (Value::Reactive, Value::Reactive)
         | (Value::Undefined, Value::Undefined) => true,
         (Value::Object(a), Value::Object(b)) => {
             std::ptr::eq(a, b)
@@ -536,5 +698,237 @@ fn same_input(left: Value<'_>, right: Value<'_>) -> bool {
                     })
         }
         _ => false,
+    }
+}
+
+/// Pure methods of the primitive wrappers. None of them reads anything except its
+/// receiver and arguments, apart from a function replacement passed to `replace`.
+const PURE_PRIMITIVE_METHODS: &[&str] = &[
+    "at",
+    "charAt",
+    "charCodeAt",
+    "codePointAt",
+    "concat",
+    "endsWith",
+    "includes",
+    "indexOf",
+    "lastIndexOf",
+    "localeCompare",
+    "normalize",
+    "padEnd",
+    "padStart",
+    "repeat",
+    "replace",
+    "replaceAll",
+    "slice",
+    "split",
+    "startsWith",
+    "substring",
+    "toExponential",
+    "toFixed",
+    "toLocaleLowerCase",
+    "toLocaleUpperCase",
+    "toLowerCase",
+    "toPrecision",
+    "toString",
+    "toUpperCase",
+    "trim",
+    "trimEnd",
+    "trimStart",
+    "valueOf",
+];
+
+const PURE_GLOBAL_FUNCTIONS: &[&str] = &[
+    "Boolean",
+    "Number",
+    "String",
+    "isFinite",
+    "isNaN",
+    "parseFloat",
+    "parseInt",
+];
+
+const PURE_MATH_FUNCTIONS: &[&str] = &[
+    "abs", "acos", "asin", "atan", "atan2", "cbrt", "ceil", "cos", "exp", "floor", "hypot", "log",
+    "log10", "log2", "max", "min", "pow", "round", "sign", "sin", "sqrt", "tan", "trunc",
+];
+
+/// Name an unshadowed global function whose result depends only on its arguments.
+fn pure_global_call(scoping: &Scoping, callee: &Expression<'_>) -> Option<String> {
+    let unresolved = |expression: &Expression<'_>| match expression.get_inner_expression() {
+        Expression::Identifier(id) if identifier_symbol(scoping, id).is_none() => {
+            Some(id.name.as_str().to_string())
+        }
+        _ => None,
+    };
+    match callee.get_inner_expression() {
+        Expression::StaticMemberExpression(member) => {
+            let object = unresolved(&member.object)?;
+            let property = member.property.name.as_str();
+            let pure = match object.as_str() {
+                "Math" => PURE_MATH_FUNCTIONS.contains(&property),
+                "Number" => matches!(property, "isFinite" | "isInteger" | "isNaN"),
+                "Array" => matches!(property, "from" | "isArray"),
+                _ => false,
+            };
+            pure.then(|| format!("{object}.{property}"))
+        }
+        callee => {
+            let name = unresolved(callee)?;
+            PURE_GLOBAL_FUNCTIONS
+                .contains(&name.as_str())
+                .then_some(name)
+        }
+    }
+}
+
+/// A reactive binding whose current value the evaluation reads as a whole: an
+/// unreassigned `const` or `let` initialized by something other than a function or a
+/// literal. Functions and literals are evaluated structurally, so the reads of their
+/// bodies and accessors are attributed at each use. A `var` keeps hoisted storage that
+/// can be read before its initializer runs, and a reassigned `let` is plain storage.
+fn is_opaque_reactive_binding(semantic: &Semantic<'_>, symbol: SymbolId) -> bool {
+    if semantic.scoping().symbol_is_mutated(symbol) {
+        return false;
+    }
+    let AstKind::VariableDeclarator(declarator) = semantic.symbol_declaration(symbol).kind() else {
+        return false;
+    };
+    matches!(
+        declarator.kind,
+        VariableDeclarationKind::Const | VariableDeclarationKind::Let
+    ) && declarator.init.as_ref().is_some_and(|init| {
+        !matches!(
+            init.get_inner_expression(),
+            Expression::ArrowFunctionExpression(_)
+                | Expression::FunctionExpression(_)
+                | Expression::ObjectExpression(_)
+                | Expression::ArrayExpression(_)
+                | Expression::NumericLiteral(_)
+                | Expression::StringLiteral(_)
+                | Expression::BooleanLiteral(_)
+        )
+    })
+}
+
+/// Methods that, on the receivers Fict treats as synchronous callback hosts, invoke a
+/// callback argument before returning.
+const SYNCHRONOUS_CALLBACK_METHODS: &[&str] = &[
+    "every",
+    "filter",
+    "find",
+    "findIndex",
+    "findLast",
+    "findLastIndex",
+    "flatMap",
+    "forEach",
+    "map",
+    "reduce",
+    "reduceRight",
+    "replace",
+    "replaceAll",
+    "some",
+    "sort",
+    "toSorted",
+];
+
+/// Conservative fallback for an expression the evaluation could not model: the reactive
+/// bindings read by functions the expression invokes synchronously. A function only
+/// created or passed to an unknown call is inert here, exactly as in the evaluation.
+struct LexicalCaptures<'a, 's> {
+    semantic: &'s Semantic<'a>,
+    roots: &'s BTreeSet<SymbolId>,
+    captured: BTreeSet<SymbolId>,
+    followed: BTreeSet<SymbolId>,
+    invoked: u32,
+}
+
+impl<'a> LexicalCaptures<'a, '_> {
+    /// Visit a function value the expression invokes: an inline function body, or the
+    /// declaration of a local function or constant named in that position.
+    fn invoke(&mut self, callee: &Expression<'a>) {
+        self.invoked += 1;
+        // Only a synchronous body runs during the call. A generator body waits for its
+        // iterator, and an async body may continue after the expression has completed;
+        // the evaluation treats neither as invoked either.
+        match callee.get_inner_expression() {
+            Expression::ArrowFunctionExpression(function) if !function.r#async => {
+                walk_arrow_function_expression(self, function)
+            }
+            Expression::FunctionExpression(function)
+                if !function.r#async && !function.generator =>
+            {
+                if let Some(body) = &function.body {
+                    self.visit_function_body(body);
+                }
+            }
+            Expression::Identifier(id) => self.follow(id),
+            _ => {}
+        }
+        self.invoked -= 1;
+    }
+
+    fn follow(&mut self, identifier: &IdentifierReference<'a>) {
+        let Some(symbol) = identifier_symbol(self.semantic.scoping(), identifier) else {
+            return;
+        };
+        if self.roots.contains(&symbol) || !self.followed.insert(symbol) {
+            return;
+        }
+        match self.semantic.symbol_declaration(symbol).kind() {
+            AstKind::Function(function) if !function.r#async && !function.generator => {
+                if let Some(body) = &function.body {
+                    self.visit_function_body(body);
+                }
+            }
+            AstKind::VariableDeclarator(declarator) => {
+                if let Some(init) = &declarator.init {
+                    self.invoke(init);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
+    fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
+        if self.invoked != 0
+            && let Some(symbol) = identifier_symbol(self.semantic.scoping(), identifier)
+            && self.roots.contains(&symbol)
+        {
+            self.captured.insert(symbol);
+        }
+    }
+
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        let callee = call.callee.get_inner_expression();
+        let host = match callee {
+            Expression::StaticMemberExpression(member) => {
+                SYNCHRONOUS_CALLBACK_METHODS.contains(&member.property.name.as_str())
+            }
+            _ => pure_global_call(self.semantic.scoping(), callee).as_deref() == Some("Array.from"),
+        };
+        match callee {
+            Expression::ArrowFunctionExpression(_)
+            | Expression::FunctionExpression(_)
+            | Expression::Identifier(_) => self.invoke(callee),
+            _ => self.visit_expression(&call.callee),
+        }
+        for argument in &call.arguments {
+            match argument.as_expression() {
+                Some(argument) if host => self.invoke(argument),
+                Some(argument) => self.visit_expression(argument),
+                None => self.visit_argument(argument),
+            }
+        }
+    }
+
+    fn visit_function(&mut self, _function: &Function<'a>, _flags: ScopeFlags) {
+        // Created, not invoked.
+    }
+
+    fn visit_arrow_function_expression(&mut self, _function: &ArrowFunctionExpression<'a>) {
+        // Created, not invoked.
     }
 }

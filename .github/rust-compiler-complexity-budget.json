@@ -12,9 +12,9 @@
     "fileOverrideRatchetReductionLines": 100
   },
   "total": {
-    "reviewedLines": 202547,
-    "maxLines": 203547,
-    "rationale": "Reviewed destructured JSX nesting, state identity through accessors and calls, setup writes through arrays, and hydration of queued and imported JSX."
+    "reviewedLines": 202953,
+    "maxLines": 203953,
+    "rationale": "Reviewed callback dependency inference: modeled array, string and global helpers, captured derived values, and the conservative fallback for unmodeled callbacks."
   },
   "defaultFileMaxLines": 2000,
   "crates": {
@@ -28,9 +28,9 @@
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 130745,
-      "maxLines": 130777,
-      "rationale": "The frontend resolves destructured JSX and method bindings, follows array insertion sites, and marks factory calls whose results become JSX children."
+      "reviewedLines": 131151,
+      "maxLines": 131183,
+      "rationale": "Synchronous callback reads cover more built-in hosts and captured derived values. Callbacks the evaluation cannot model fall back to their lexically invoked reactive reads."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,
