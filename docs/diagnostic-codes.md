@@ -547,8 +547,11 @@ return <div>{count}</div>
 
 **Severity:** Error
 
-**Why:** A local assigned from state, including a destructured or transitive alias, is a
-compiler-managed read view. Replacing or updating that local would not update the original state
+**Why:** A local declared from state, including a destructured or transitive alias, is a
+compiler-managed read view. A local that was declared with another value and later stores
+state (`let latest = 0` and then `latest = count` in an event handler) stays an ordinary local:
+that assignment and later replacements are allowed, while projected mutations of the stored
+state still use `FICT-M`. Replacing or updating that local would not update the original state
 and can otherwise leave rendered output stale or defer the failure to a runtime `TypeError`.
 
 **Impact:** Direct assignment, compound assignment, update, assignment-pattern, and captured

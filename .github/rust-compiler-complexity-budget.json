@@ -12,16 +12,16 @@
     "fileOverrideRatchetReductionLines": 100
   },
   "total": {
-    "reviewedLines": 203847,
-    "maxLines": 204847,
-    "rationale": "Reviewed callback dependency inference with its conservative fallback, memo purity for array literal receivers, portal render callbacks, state snapshots read by primitive coercions, Math and console, same-module hook accessor parameters, and fail-closed reactive snapshots in reassigned locals."
+    "reviewedLines": 203897,
+    "maxLines": 204897,
+    "rationale": "Reviewed callback dependency inference with its conservative fallback, memo purity for array literal receivers, portal render callbacks, state snapshots read by primitive coercions, Math and console, same-module hook accessor parameters, fail-closed reactive snapshots in reassigned locals, and ordinary locals that store state from closures."
   },
   "defaultFileMaxLines": 2000,
   "crates": {
     "fict-compiler": {
-      "reviewedLines": 32907,
-      "maxLines": 32939,
-      "rationale": "Shallow-state validation follows accessors, array callables and destructured methods back to captured state. Regression tests cover fresh containers and shared state."
+      "reviewedLines": 32967,
+      "maxLines": 32999,
+      "rationale": "Shallow-state validation follows accessors, array callables and destructured methods back to captured state. Regression tests cover fresh containers and shared state. Only authored declarations make a captured local a read-only alias; projected writes through a captured local still follow its current state provenance."
     },
     "fict-compiler-napi": {
       "reviewedLines": 1389,
@@ -99,8 +99,8 @@
       "rationale": "Reserve is limited to orchestration fixes while stage-specific analysis and validation moves to owned modules."
     },
     "crates/fict-compiler/src/reactive_write_validation.rs": {
-      "reviewedLines": 4554,
-      "maxLines": 4750,
+      "reviewedLines": 4789,
+      "maxLines": 4850,
       "owner": "Reactive write validation",
       "rationale": "Keep cross-pass validation bounded while provenance, alias, and replay rules are decomposed by invariant."
     },

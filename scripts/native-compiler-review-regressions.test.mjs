@@ -116,7 +116,7 @@ test('C35 wrapped effects run with the same write policy as direct effects', asy
         [0, 1],
       )
     const result = transform(
-      'import {$state,$effect} from "fict";let seen;function App(){let n=$state(0);' +
+      'import {$state,$effect} from "fict";function App(){let n=$state(0);let seen=n;' +
         open +
         '$effect(()=>{seen=n})' +
         close +
@@ -125,6 +125,18 @@ test('C35 wrapped effects run with the same write policy as direct effects', asy
     assert.deepEqual(
       result.diagnostics.map(d => d.code),
       ['FICT-R-ALIAS-WRITE'],
+    )
+    // A module local that only stores the value is not an alias declared from state.
+    const stored = transform(
+      'import {$state,$effect} from "fict";let seen;function App(){let n=$state(0);' +
+        open +
+        '$effect(()=>{seen=n})' +
+        close +
+        ';return <i>{n}</i>}',
+    )
+    assert.deepEqual(
+      stored.diagnostics.map(d => d.code),
+      [],
     )
   }
 })
@@ -1307,4 +1319,45 @@ test('mutable locals that store reactive reads fail closed when reactive consume
       ),
       ['2:4:20:5:2:2', '2:5:21:5:4:2'],
     )
+})
+
+test('ordinary locals may store state from closures without becoming read-only aliases', async () => {
+  for (const fine of [true, false])
+    assert.deepEqual(
+      await renderCase(
+        {
+          body:
+            'let n=$state(1);let last=0;let timer=null;' +
+            'const remember=()=>{last=n};' +
+            'return <button onClick={event=>{remember();timer=n;event.currentTarget.title=String(last)+":"+String(timer);n++}}>{n}</button>',
+          observe: 'root.textContent+"|"+root.querySelector("button").title',
+          steps: [record, click, record, click, record],
+        },
+        fine,
+      ),
+      ['1|', '2|1:1', '3|2:2'],
+    )
+  for (const [label, code, expected] of [
+    [
+      'declared alias',
+      'let n=$state(1);let a=n;return <button onClick={()=>{a=2}}>x</button>',
+      'FICT-R-ALIAS-WRITE',
+    ],
+    [
+      'stored array mutation',
+      'let n=$state([1]);let t=null;return <button onClick={()=>{t=n;t.push(2)}}>x</button>',
+      'FICT-M',
+    ],
+    [
+      'stored object mutation',
+      'let n=$state({a:1});let t=null;return <button onClick={()=>{t=n;t.a=2}}>x</button>',
+      'FICT-M',
+    ],
+  ]) {
+    const result = transform(`import {$state} from 'fict';function App(){${code}}`)
+    assert.ok(
+      result.diagnostics.some(d => d.code === expected && d.severity === 'error'),
+      `${label}: ${JSON.stringify(result.diagnostics)}`,
+    )
+  }
 })

@@ -1678,6 +1678,22 @@ pub(crate) fn validate_reactive_writes(
             if state_bindings.contains(&binding) {
                 continue;
             }
+            // An alias established by a later assignment (`let t = 0; ... t = count`) only
+            // makes that SSA version read-only. It must not turn the whole binding, and with
+            // it the assignment itself inside a closure, into a read-only alias.
+            if site.kind == ReadonlyKind::Alias
+                && !analysis.ssa.phis.iter().any(|phi| phi.target == *name)
+                && !analysis.ssa.definitions.iter().any(|definition| {
+                    definition.name == *name
+                        && definition_is_authored_declaration(
+                            function,
+                            definition.location,
+                            name.local,
+                        )
+                })
+            {
+                continue;
+            }
             readonly_bindings
                 .entry(binding)
                 .and_modify(|current| select_earlier_site(current, *site))
@@ -1977,9 +1993,12 @@ impl WriteValidationContext<'_> {
         let Some(binding) = local_fact.binding else {
             return;
         };
-        let Some(site) =
-            self.readonly_site_at(location, binding, local_fact.kind == LocalKind::Capture)
-        else {
+        let Some(site) = self.readonly_site_at(
+            location,
+            binding,
+            local_fact.kind == LocalKind::Capture,
+            projection_depth,
+        ) else {
             return;
         };
         if matches!(
@@ -2080,9 +2099,16 @@ impl WriteValidationContext<'_> {
         location: WriteLocation,
         binding: BindingId,
         captured: bool,
+        projection_depth: usize,
     ) -> Option<ReadonlySite> {
         if captured {
-            return self.readonly_bindings.get(&binding).copied();
+            // Replacing a captured local follows its declared contract. A projected write
+            // (`local.push(item)`, `local.key = value`) also mutates whatever the local holds
+            // at this point, including state stored by an earlier assignment in the closure.
+            let declared = self.readonly_bindings.get(&binding).copied();
+            if declared.is_some() || projection_depth == 0 {
+                return declared;
+            }
         }
         let analysis = self.analyses.get(location.function.as_usize())?;
         let previous = ssa_name_before(analysis, location)?;
@@ -4151,6 +4177,30 @@ fn definition_origin(
             .map(|local| local.origin)
     })
     .unwrap_or_else(|| Origin::generated(None, fict_hir::GeneratedOrigin::Bookkeeping))
+}
+
+fn definition_is_authored_declaration(
+    function: &HirFunction,
+    location: SsaDefinitionLocation,
+    local: LocalId,
+) -> bool {
+    let SsaDefinitionLocation::Instruction { block, instruction } = location else {
+        return false;
+    };
+    function
+        .blocks
+        .get(block.as_usize())
+        .and_then(|block| block.instructions.get(instruction as usize))
+        .is_some_and(|instruction| {
+            matches!(
+                instruction.kind,
+                HirInstructionKind::Declare {
+                    local: declared,
+                    declaration_kind,
+                    ..
+                } if declared == local && declaration_kind != DeclarationKind::Generated
+            )
+        })
 }
 
 fn definition_is_readonly_derived_declaration(
