@@ -474,6 +474,36 @@ describe('DOM Module', () => {
       },
     )
 
+    it('claims an empty insert after a static prefix without reporting extra nodes', async () => {
+      container.innerHTML = '<p>hi <!---->|<!----></p>'
+      const name = createSignal<string | null>(null)
+      const suffix = createSignal('')
+      const prefix = container.firstChild!.firstChild
+      const issues: HydrationIssue[] = []
+
+      const teardown = hydrateComponent(
+        () => {
+          const root = template('<p>hi <!---->|<!----></p>')()
+          insert(root as ParentNode & Node, name, resolvePath(root, [1])!, createElement)
+          insert(root as ParentNode & Node, suffix, resolvePath(root, [3])!, createElement)
+          return root
+        },
+        container,
+        { strictHydration: true, onHydrationIssue: issue => issues.push(issue) },
+      )
+
+      expect(issues).toEqual([])
+      expect(container.firstChild!.firstChild).toBe(prefix)
+      expect(container.innerHTML).toBe('<p>hi <!---->|<!----></p>')
+
+      name('Ada')
+      suffix('!')
+      await tick()
+
+      expect(container.textContent).toBe('hi Ada|!')
+      teardown()
+    })
+
     it('splits server text coalesced after a static prefix before an insert marker', async () => {
       container.innerHTML = '<span>US East<!---->:65<!----></span>'
       const label = createSignal('US East')

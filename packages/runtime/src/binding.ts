@@ -1454,13 +1454,18 @@ export function insert(
     if (hydratedText.data.startsWith(expectedStaticPrefix)) {
       if (expectedStaticPrefix.length === 0) {
         currentText = hydratedText
+        currentNodes = [currentText]
       } else {
         const dynamicText = hydratedText.data.slice(expectedStaticPrefix.length)
-        hydratedText.data = expectedStaticPrefix
-        currentText = markerOwnerDocument.createTextNode(dynamicText)
-        marker.parentNode?.insertBefore(currentText, marker)
+        // A nullish, boolean or empty value rendered no text on the server. Only
+        // split off a node when the server merged dynamic text into the prefix.
+        if (dynamicText.length > 0) {
+          hydratedText.data = expectedStaticPrefix
+          currentText = markerOwnerDocument.createTextNode(dynamicText)
+          marker.parentNode?.insertBefore(currentText, marker)
+          currentNodes = [currentText]
+        }
       }
-      currentNodes = [currentText]
     }
   }
 
