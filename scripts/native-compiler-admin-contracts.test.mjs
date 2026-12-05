@@ -446,7 +446,61 @@ test('a manual list keeps ordinary map behavior when the array or method can esc
         return <ul>{records().map(row=><li key={row.id}>{row.id}</li>)}</ul>}`,
     })
     assert.ok(result.code, extra)
-    assert.doesNotMatch(result.code, /createKeyedList/, extra)
-    assert.match(result.code, /\.map/, extra)
+    // An unproven getter value may still use keyed rows only through the runtime check that
+    // dispatches to a non-Array or own `map`.
+    if (/createKeyedList/.test(result.code)) assert.match(result.code, /"html", true\);/, extra)
+    else assert.match(result.code, /\.map/, extra)
+  }
+})
+
+test('open signal lists keep keyed rows and dispatch non-Array values to their own map', async () => {
+  const code = `import {render} from 'fict';import {createSignal} from 'fict/advanced'
+    let root, before
+    const rows = createSignal([{id:1,label:'a'},{id:2,label:'b'}])
+    export function append(){ rows([...rows(), {id:3,label:'c'}]) }
+    export function edit(){ const current = rows(); rows([{...current[0], label:'a2'}, ...current.slice(1)]) }
+    export function custom(){ rows({map: render => [{id:9,label:'own'}].map(render)}) }
+    function App(){ return <ul>{rows().map(row => <li key={row.id}>{row.label}</li>)}</ul> }
+    export function mount(container){ root = container; return render(() => <App/>, root) }
+    export function remember(){ before = [...root.querySelectorAll('li')] }
+    export function observe(){
+      const now = [...root.querySelectorAll('li')]
+      return [root.textContent, before ? now.map(node => before.includes(node)) : null]
+    }`
+  for (const fineGrainedDom of [true, false]) {
+    const result = native.transformSync({
+      code,
+      filename: 'open-signal-list.tsx',
+      moduleKind: 'commonjs',
+      options: { strictGuarantee: true, fineGrainedDom },
+    })
+    assert.equal(
+      result.diagnostics.some(d => d.severity === 'error'),
+      false,
+      JSON.stringify(result.diagnostics),
+    )
+    const call = exportName => ({ kind: 'call', exportName })
+    assert.deepEqual(
+      await executeDomCommonJs(result.code, {
+        mountExport: 'mount',
+        observeExport: 'observe',
+        steps: [
+          call('remember'),
+          call('append'),
+          { kind: 'record', label: 'append' },
+          call('remember'),
+          call('edit'),
+          { kind: 'record', label: 'edit' },
+          call('custom'),
+          { kind: 'record', label: 'custom' },
+        ],
+      }),
+      [
+        { label: 'append', value: ['abc', [true, true, false]] },
+        { label: 'edit', value: ['a2bc', [true, true, true]] },
+        { label: 'custom', value: ['own', [false]] },
+      ],
+      `fineGrainedDom: ${fineGrainedDom}`,
+    )
   }
 })

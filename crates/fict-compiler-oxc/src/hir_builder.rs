@@ -6200,6 +6200,9 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 projected,
                 known_array,
             },
+            RawJsxListReceiver::SignalCall { root } => JsxListReceiver::SignalCall {
+                root: self.symbol_to_binding.get(&root).copied()?,
+            },
         };
         Some(JsxListExpression {
             items: Origin::source(list.items),
@@ -6634,6 +6637,9 @@ enum RawJsxListReceiver {
         root: SymbolId,
         projected: bool,
         known_array: bool,
+    },
+    SignalCall {
+        root: SymbolId,
     },
 }
 
@@ -8479,7 +8485,7 @@ struct StaticHookAliases {
     non_escaping_object_from_entries_calls: BTreeSet<(u32, u32)>,
     non_escaping_local_array_mutation_arguments: BTreeSet<(u32, u32)>,
     non_escaping_local_call_arguments: BTreeSet<(u32, u32)>,
-    list_receivers: BTreeMap<(u32, u32), SymbolId>,
+    list_receivers: list_receivers::ListReceiverFacts,
     exclusive_json_replacer_arrays: BTreeSet<SymbolId>,
 }
 
@@ -39107,7 +39113,7 @@ impl StaticHookAliasCollector<'_> {
             non_escaping_object_from_entries_calls: BTreeSet::new(),
             non_escaping_local_array_mutation_arguments: BTreeSet::new(),
             non_escaping_local_call_arguments: BTreeSet::new(),
-            list_receivers: BTreeMap::new(),
+            list_receivers: list_receivers::ListReceiverFacts::default(),
             exclusive_json_replacer_arrays: BTreeSet::new(),
         };
         let reflective_mutations = self
@@ -39218,7 +39224,7 @@ impl StaticHookAliasCollector<'_> {
             non_escaping_local_array_mutation_arguments: self
                 .non_escaping_local_array_mutation_arguments,
             non_escaping_local_call_arguments: self.non_escaping_local_call_arguments,
-            list_receivers: BTreeMap::new(),
+            list_receivers: list_receivers::ListReceiverFacts::default(),
             exclusive_json_replacer_arrays: BTreeSet::new(),
         }
     }

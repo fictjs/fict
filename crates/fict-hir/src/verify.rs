@@ -1645,7 +1645,8 @@ impl Verifier<'_> {
                         self.function(list.callback, *origin);
                         match list.receiver {
                             crate::JsxListReceiver::ArrayLiteral => {}
-                            crate::JsxListReceiver::Binding { root, .. } => {
+                            crate::JsxListReceiver::Binding { root, .. }
+                            | crate::JsxListReceiver::SignalCall { root } => {
                                 self.binding(root, *origin);
                             }
                         }

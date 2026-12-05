@@ -11,18 +11,27 @@ enum Container<'a> {
     Store(Option<&'a str>),
 }
 
+/// Keyed list receivers: closed arrays whose values are proven plain Arrays, and getter calls of
+/// signals whose value the runtime must check before using keyed rows.
+#[derive(Debug, Default)]
+pub(super) struct ListReceiverFacts {
+    pub(super) closed: BTreeMap<(u32, u32), SymbolId>,
+    pub(super) signal_calls: BTreeMap<(u32, u32), SymbolId>,
+}
+
 pub(super) fn collect(
     semantic: &Semantic<'_>,
     imports: &runtime_callbacks::RuntimeImports,
     aliases: &StaticHookAliases,
     exports: &[ModuleExport],
-) -> BTreeMap<(u32, u32), SymbolId> {
-    let mut facts = BTreeMap::new();
+) -> ListReceiverFacts {
+    let mut result = ListReceiverFacts::default();
     if !aliases.builtin_prototype_method_is_intact(StateReceiverKind::Array, "map")
         || !aliases.builtin_prototype_method_is_intact(StateReceiverKind::Array, "constructor")
     {
-        return facts;
+        return result;
     }
+    let facts = &mut result.closed;
     let exported = exported_symbols(exports);
     let scoping = semantic.scoping();
     for symbol in scoping.symbol_ids() {
@@ -32,7 +41,7 @@ pub(super) fn collect(
         let BindingPattern::BindingIdentifier(id) = &decl.id else {
             continue;
         };
-        if id.symbol_id.get() != Some(symbol) || exported.contains(&symbol) {
+        if id.symbol_id.get() != Some(symbol) {
             continue;
         }
         let Some(Expression::CallExpression(call)) =
@@ -43,6 +52,33 @@ pub(super) fn collect(
         let Some((module, name)) = imports.resolve(scoping, aliases, &call.callee) else {
             continue;
         };
+        // Any reading call of an unreassigned signal getter can feed keyed rows: the runtime
+        // keeps them only while the value is a plain Array and otherwise calls its own `map`.
+        if matches!(
+            module,
+            "fict/advanced"
+                | "@fictjs/runtime/advanced"
+                | "fict/internal"
+                | "@fictjs/runtime/internal"
+        ) && matches!(name.as_str(), "createSignal" | "signal")
+            && !scoping.symbol_is_mutated(symbol)
+        {
+            for reference in semantic.symbol_references(symbol) {
+                let node = semantic.nodes().get_node(reference.node_id());
+                if let AstKind::CallExpression(read) = semantic.nodes().parent_kind(node.id())
+                    && !read.optional
+                    && read.arguments.is_empty()
+                    && read.callee.span() == node.kind().span()
+                {
+                    result
+                        .signal_calls
+                        .insert((read.span.start, read.span.end), symbol);
+                }
+            }
+        }
+        if exported.contains(&symbol) {
+            continue;
+        }
         let [argument] = call.arguments.as_slice() else {
             continue;
         };
@@ -109,7 +145,7 @@ pub(super) fn collect(
             );
         }
     }
-    facts
+    result
 }
 
 fn dense(value: &Expression<'_>) -> bool {
@@ -298,9 +334,12 @@ pub(super) fn raw_jsx_list_expression(
         _ => return None,
     };
     let receiver_span = items.span();
-    if !aliases
-        .list_receivers
-        .contains_key(&(receiver_span.start, receiver_span.end))
+    let receiver_key = (receiver_span.start, receiver_span.end);
+    if !aliases.list_receivers.closed.contains_key(&receiver_key)
+        && !aliases
+            .list_receivers
+            .signal_calls
+            .contains_key(&receiver_key)
         && !aliases.receiver_method_is_intact(scoping, items, StateReceiverKind::Array, "map")
     {
         return None;
@@ -437,12 +476,19 @@ fn classify_raw_list_receiver(
     expression: &Expression<'_>,
 ) -> Option<RawJsxListReceiver> {
     let span = expression.span();
-    if let Some(&root) = aliases.list_receivers.get(&(span.start, span.end)) {
+    if let Some(&root) = aliases.list_receivers.closed.get(&(span.start, span.end)) {
         return Some(RawJsxListReceiver::Binding {
             root,
             projected: false,
             known_array: true,
         });
+    }
+    if let Some(&root) = aliases
+        .list_receivers
+        .signal_calls
+        .get(&(span.start, span.end))
+    {
+        return Some(RawJsxListReceiver::SignalCall { root });
     }
     match expression.get_inner_expression() {
         Expression::ArrayExpression(_) => Some(RawJsxListReceiver::ArrayLiteral),

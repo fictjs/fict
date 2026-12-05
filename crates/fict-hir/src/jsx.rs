@@ -88,6 +88,12 @@ pub enum JsxListReceiver {
         /// Whether frontend syntax proves the binding is an immutable Array value.
         known_array: bool,
     },
+    /// A reading call of an unreassigned signal getter. Its value is unproven, so the runtime
+    /// keeps keyed rows only for a plain Array and otherwise dispatches to the value's `map`.
+    SignalCall {
+        /// Semantically resolved getter binding.
+        root: BindingId,
+    },
 }
 
 /// Binding-aware source plan for a direct keyed JSX map callback.

@@ -24,6 +24,7 @@ fn trusted_receiver(
 ) -> Option<bool> {
     match receiver {
         JsxListReceiver::ArrayLiteral => Some(false),
+        JsxListReceiver::SignalCall { .. } => Some(true),
         JsxListReceiver::Binding {
             known_array: true, ..
         } => Some(false),
