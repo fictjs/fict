@@ -681,7 +681,7 @@ Key rules: nested component definitions (FICT-C003), missing list keys (FICT-J00
 <details>
 <summary><strong>Is Fict production-ready?</strong></summary>
 
-Alpha. Core is stable, but expect edge cases. Test thoroughly for critical apps.
+Core is at its first 1.0 release candidate. The [API freeze](./docs/api-freeze-v1.md) lists the public APIs and the compiler/runtime compatibility guarantees the stable release keeps. Until it is promoted to stable, test critical apps thoroughly, and see [Known Limitations](#known-limitations).
 
 </details>
 
