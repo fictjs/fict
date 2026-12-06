@@ -19,6 +19,11 @@ import {
   type AsyncSource,
 } from '@fictjs/runtime/internal'
 
+const isDev =
+  typeof __DEV__ !== 'undefined'
+    ? __DEV__
+    : typeof process === 'undefined' || process.env?.NODE_ENV !== 'production'
+
 /**
  * The result of reading a resource.
  *
@@ -134,6 +139,10 @@ export interface Resource<T, Args> {
   /**
    * Read the resource data, triggering a fetch if needed.
    * Can accept static args or an explicitly marked reactive getter.
+   *
+   * Only a getter wrapped with `reactive(() => args)`, a signal or a memo is
+   * called. Any other function is passed to the fetcher as the arguments
+   * value, and development builds warn about it.
    *
    * @param argsAccessor - Arguments or an explicitly marked getter returning arguments
    */
@@ -388,8 +397,18 @@ export function resource<T, Args = void>(
     return requestCache
   }
 
-  const readArgs = (argsAccessor: (() => Args) | Args): Args =>
-    isReactive(argsAccessor) ? (argsAccessor as () => Args)() : (argsAccessor as Args)
+  let warnedPlainGetter = false
+  const readArgs = (argsAccessor: (() => Args) | Args): Args => {
+    if (isReactive(argsAccessor)) return (argsAccessor as () => Args)()
+    if (isDev && !warnedPlainGetter && typeof argsAccessor === 'function') {
+      // An unmarked function is the argument value itself, not a getter.
+      warnedPlainGetter = true
+      console.warn(
+        '[fict] resource read() or mutate() received a function that is not reactive(); it is passed to the fetcher as the argument value. Wrap a live getter with reactive(() => args), or pass the arguments object.',
+      )
+    }
+    return argsAccessor as Args
+  }
 
   const hasCustomKey = typeof optionsOrFetcher === 'object' && optionsOrFetcher.key !== undefined
 

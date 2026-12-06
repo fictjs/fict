@@ -1389,3 +1389,40 @@ describe('resource', () => {
     expect(fetcher).toHaveBeenCalledTimes(4)
   })
 })
+
+describe('resource arguments given as a plain function', () => {
+  it('passes the function as the argument value and warns once in development', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const received: unknown[] = []
+      const query = resource({
+        key: () => 'one',
+        fetch: async (_: unknown, args: unknown) => {
+          received.push(args)
+          return 1
+        },
+      })
+      const getter = () => ({ id: 1 })
+      const dispose = createRoot(() => {
+        query.read(getter as unknown as { id: number })
+        query.read(getter as unknown as { id: number })
+      }).dispose
+      await Promise.resolve()
+      expect(received[0]).toBe(getter)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0]?.[0])).toContain('reactive(() => args)')
+
+      warn.mockClear()
+      const marked = resource({ fetch: async (_: unknown, args: { id: number }) => args.id })
+      const disposeMarked = createRoot(() => {
+        marked.read(reactive(() => ({ id: 2 })))
+        marked.read({ id: 3 })
+      }).dispose
+      expect(warn).not.toHaveBeenCalled()
+      dispose()
+      disposeMarked()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})
