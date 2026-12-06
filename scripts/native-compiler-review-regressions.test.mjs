@@ -1415,3 +1415,45 @@ test('memos may update bindings they declare in loops', async () => {
     )
   }
 })
+
+test('string concatenation and numeric arithmetic keep the state receiver family', async () => {
+  const body =
+    "let text=$state('ab');let count=$state(1.25);" +
+    "return <button onClick={()=>{text+='/';text=text+count;count*=2;count=count-0.5}}>" +
+    '{text.padStart(6,"_")}|{text.toUpperCase()}|{count.toFixed(1)}</button>'
+  for (const fine of [true, false]) {
+    assert.deepEqual(
+      transform(`import {$state} from 'fict';function App(){${body}}`, {
+        fineGrainedDom: fine,
+      }).diagnostics.map(d => d.code),
+      [],
+    )
+    assert.deepEqual(await renderCase({ body, steps: [record, click, record] }, fine), [
+      '____ab|AB|1.3',
+      'ab/1.25|AB/1.25|2.0',
+    ])
+  }
+  for (const [label, code] of [
+    // A number plus an unknown value may become a string.
+    [
+      'number plus unknown',
+      'let n=$state(1);return <p onClick={()=>{n+=next()}}>{n.toFixed(1)}</p>',
+    ],
+    [
+      'string minus number',
+      "let q=$state('ab');return <p onClick={()=>{q=q-1}}>{q.padStart(3)}</p>",
+    ],
+    [
+      'array concatenation',
+      "let xs=$state([1]);return <p onClick={()=>{xs=xs+''}}>{xs.map(x=>x).length}</p>",
+    ],
+  ]) {
+    const result = transform(
+      `import {$state} from 'fict';import {next} from 'external';function App(){${code}}`,
+    )
+    assert.ok(
+      result.diagnostics.some(d => d.code === 'FICT-M' && d.severity === 'error'),
+      `${label}: ${JSON.stringify(result.diagnostics)}`,
+    )
+  }
+})

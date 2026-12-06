@@ -588,7 +588,10 @@ current nested value rather than replace the signal. Certification is receiver-a
 the property name alone; an opaque alias with a method named `get` is still unproven. A direct,
 syntactically recognized built-in `$state<T>` receiver contract or same-family initializer and
 replacement chain can retain the proof, while an unproven or different-family replacement
-invalidates it. Assertions, binding annotations, local type aliases, and shadowed built-in names do
+invalidates it. Concatenation keeps a string family: after `text += suffix` or
+`text = text + suffix`, `text.trim()` is still certified, whatever `suffix` holds. Arithmetic keeps
+a number family when the result is numeric, such as `count *= 2` or `count = count - step`;
+`count += value` keeps it only when `value` is also known to be a number. Assertions, binding annotations, local type aliases, and shadowed built-in names do
 not create this proof. A direct built-in `$state<T>` contract is caller-owned and is not checked at
 runtime; a value that violates it is outside `strictGuarantee`. Whole-value assignment to the
 original state binding remains supported; projected writes through that root use the same `FICT-M`

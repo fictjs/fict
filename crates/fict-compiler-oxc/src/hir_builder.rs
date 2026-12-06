@@ -9568,10 +9568,32 @@ impl<'a> Visit<'a> for StateReceiverMutationCollector<'_, '_> {
         if let Some(identifier) = direct_assignment_target_identifier(&assignment.left)
             && let Some(symbol) = identifier_symbol(self.scoping, identifier)
         {
-            let receiver = if assignment.operator == OxcAssignmentOperator::Assign {
-                classify_state_receiver_assignment(self.scoping, &assignment.right, self.receivers)
-            } else {
-                StateReceiverKind::Unknown
+            let right =
+                classify_state_receiver_assignment(self.scoping, &assignment.right, self.receivers);
+            let receiver = match assignment.operator {
+                OxcAssignmentOperator::Assign => right,
+                // `text += suffix` keeps the family `text = text + suffix` would produce.
+                OxcAssignmentOperator::Addition => classify_binary_state_receiver(
+                    BinaryOperator::Add,
+                    self.receivers
+                        .get(&symbol)
+                        .copied()
+                        .unwrap_or(StateReceiverKind::Unknown),
+                    right,
+                ),
+                OxcAssignmentOperator::Subtraction
+                | OxcAssignmentOperator::Multiplication
+                | OxcAssignmentOperator::Division
+                | OxcAssignmentOperator::Remainder
+                | OxcAssignmentOperator::Exponential => classify_binary_state_receiver(
+                    BinaryOperator::Subtract,
+                    self.receivers
+                        .get(&symbol)
+                        .copied()
+                        .unwrap_or(StateReceiverKind::Unknown),
+                    right,
+                ),
+                _ => StateReceiverKind::Unknown,
             };
             self.record(symbol, receiver);
         } else if matches!(
@@ -45926,6 +45948,11 @@ fn classify_state_receiver_assignment(
         Expression::AssignmentExpression(expression) => {
             classify_state_receiver_assignment(scoping, &expression.right, receivers)
         }
+        Expression::BinaryExpression(expression) => classify_binary_state_receiver(
+            binary_operator(expression.operator),
+            classify_state_receiver_assignment(scoping, &expression.left, receivers),
+            classify_state_receiver_assignment(scoping, &expression.right, receivers),
+        ),
         Expression::CallExpression(call) => classify_state_receiver_call(scoping, call, receivers),
         Expression::ChainExpression(chain) => match &chain.expression {
             ChainElement::CallExpression(call) => {
@@ -45938,6 +45965,35 @@ fn classify_state_receiver_assignment(
             | ChainElement::PrivateFieldExpression(_)
             | ChainElement::StaticMemberExpression(_) => StateReceiverKind::Unknown,
         },
+        _ => StateReceiverKind::Unknown,
+    }
+}
+
+/// The primitive family an operator produces from operands of known families. `+` yields a
+/// string when either operand is a string, since the other is converted with ToString; the other
+/// arithmetic operators always yield a numeric primitive. Anything else stays unknown.
+fn classify_binary_state_receiver(
+    operator: BinaryOperator,
+    left: StateReceiverKind,
+    right: StateReceiverKind,
+) -> StateReceiverKind {
+    let either = |kind| left == kind || right == kind;
+    match operator {
+        BinaryOperator::Add if either(StateReceiverKind::String) => StateReceiverKind::String,
+        BinaryOperator::Add
+            if left == StateReceiverKind::Number && right == StateReceiverKind::Number =>
+        {
+            StateReceiverKind::Number
+        }
+        BinaryOperator::Subtract
+        | BinaryOperator::Multiply
+        | BinaryOperator::Divide
+        | BinaryOperator::Remainder
+        | BinaryOperator::Exponent
+            if either(StateReceiverKind::Number) =>
+        {
+            StateReceiverKind::Number
+        }
         _ => StateReceiverKind::Unknown,
     }
 }
