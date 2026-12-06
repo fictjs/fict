@@ -107,6 +107,24 @@ impl SnapshotFacts {
         }
     }
 
+    /// A proven primitive argument is a copy of the current value: the callee can neither retain
+    /// nor mutate the state, and a state-reading call in a component is recompiled as a memo or
+    /// effect that reruns with the next value. Stateful hook arguments are judged separately.
+    pub(super) fn is_primitive_argument(
+        &self,
+        scoping: &Scoping,
+        aliases: &StaticHookAliases,
+        argument: EscapeArgument<'_, '_>,
+    ) -> bool {
+        !argument.spread
+            && expression_result_is_definitely_primitive(
+                scoping,
+                aliases,
+                &self.primitive_symbols,
+                argument.expression.get_inner_expression(),
+            )
+    }
+
     pub(super) fn permits_argument(
         &self,
         scoping: &Scoping,

@@ -94,7 +94,8 @@ fn primitive_snapshot_bindings_can_cross_unknown_value_boundaries() {
 #[test]
 fn untrack_does_not_hide_retained_callbacks_async_work_or_mutable_values() {
     for (initial, setup, expression, code) in [
-        ("1", "", "consume(count)", "FICT-S002"),
+        // A proven primitive argument is a copy; an object may be kept or mutated.
+        ("{}", "", "consume(count)", "FICT-S002"),
         ("{}", "", "untrack(() => consume(count))", "FICT-S002"),
         (
             "1",
@@ -129,7 +130,7 @@ fn untrack_does_not_hide_retained_callbacks_async_work_or_mutable_values() {
             "FICT-R005",
         ),
         (
-            "1",
+            "{}",
             "",
             "untrack(async () => { await ready(); consume(count) })",
             "FICT-S002",
@@ -157,13 +158,16 @@ fn untrack_does_not_hide_retained_callbacks_async_work_or_mutable_values() {
 
 #[test]
 fn unrelated_or_shadowed_untrack_does_not_grant_snapshot_permissions() {
+    // Fict's untrack returns a primitive snapshot `consume` may receive; an unrelated function
+    // returns an unknown value. Hook state can be written by another module, so it is never
+    // proven primitive.
     for source in [
         "import {$state} from 'fict'; import {untrack, consume} from 'external';
          export function Counter() { let count = $state(1);
-           untrack(() => consume(count)); return <div/>; }",
+           consume(untrack(() => count)); return <div/>; }",
         "import {$state, untrack} from 'fict'; import {consume} from 'external';
          export function Counter(untrack) { let count = $state(1);
-           untrack(() => consume(count)); return <div/>; }",
+           consume(untrack(() => count)); return <div/>; }",
         "import {$state, untrack} from 'fict'; import {consume} from 'external';
          export function useCounter() { let count = $state(1);
            untrack(() => consume(count)); return {count}; }",
@@ -174,7 +178,7 @@ fn unrelated_or_shadowed_untrack_does_not_grant_snapshot_permissions() {
             result
                 .diagnostics
                 .iter()
-                .any(|diagnostic| diagnostic.code.as_str() == "FICT-S002"),
+                .any(|diagnostic| matches!(diagnostic.code.as_str(), "FICT-S002" | "FICT-R002")),
             "{:?}",
             result.diagnostics
         );

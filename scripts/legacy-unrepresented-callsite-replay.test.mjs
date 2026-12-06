@@ -36,6 +36,9 @@ const transitionPolicies = new Map([
   ['legacy-unrepresented-2fc407522ca3e0b64240', 'strict-reactivity-fail-closed'],
   ['legacy-unrepresented-89ad8d469c7325eab972', 'structured-hook-return'],
   ['legacy-unrepresented-d6ea61baf1cd3c5034bf', 'intentional-runtime-error'],
+  ['legacy-unrepresented-245ae804ee6c86996d04', 'proven-primitive-argument'],
+  ['legacy-unrepresented-e077fa8cb940c8291ba7', 'proven-primitive-argument'],
+  ['legacy-unrepresented-eafc4c46f10e2c1461f9', 'proven-primitive-argument'],
 ])
 const zeroInvocationPolicies = new Map([
   ['packages/compiler/test/spec-advanced.test.ts:23:18:transform', 'unused-helper-body'],
@@ -187,6 +190,14 @@ test('the unrepresented legacy callsite replay is complete and policy reviewed',
           'memo-slots': 'FICT-PLACEMENT-MEMO-CONTROL',
         }[anchor]
         assert.ok(fixture.expected.diagnostics.some(d => d.code === code && d.severity === 'error'))
+      } else if (reference.startsWith('scripts/native-compiler-runtime.test.mjs#')) {
+        const [file, title] = reference.split('#')
+        assert.ok(
+          readFileSync(path.join(repositoryRoot, file), 'utf8').includes(`test('${title}'`),
+          fixture.id,
+        )
+        assert.equal(fixture.transitionPolicy.policy, 'proven-primitive-argument', fixture.id)
+        assert.deepEqual(fixture.expected.diagnostics, [], fixture.id)
       } else {
         assert.equal(
           rustDeviationPolicies.get(reference),
@@ -211,5 +222,5 @@ test('the unrepresented legacy callsite replay is complete and policy reviewed',
   }
   assert.equal(missingMetadataInputs, 44)
   assert.deepEqual(observedTransitions, transitionPolicies)
-  assert.deepEqual(replay.transitionCounts, { 'ok-to-error': 7, 'error-to-ok': 5 })
+  assert.deepEqual(replay.transitionCounts, { 'ok-to-error': 7, 'error-to-ok': 8 })
 })

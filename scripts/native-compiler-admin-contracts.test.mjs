@@ -422,10 +422,18 @@ test('state arguments to a local data parser are reactive and opaque consumers r
     trace.map(x => x.value),
     ['posts', 'users'],
   )
+  // A string state reaches an opaque consumer as a copy; an object state could be kept or mutated.
+  assert.deepEqual(
+    compile(code.replace('const route=parse(hash)', 'const route=external(hash)')).diagnostics,
+    [],
+  )
   assert.ok(
-    compile(code.replace('const route=parse(hash)', 'const route=external(hash)')).diagnostics.some(
-      d => d.code === 'FICT-S002',
-    ),
+    compile(
+      code.replace(
+        "let hash=$state('posts/1');const route=parse(hash)",
+        "let hash=$state({path:'posts/1'});const route=external(hash)",
+      ),
+    ).diagnostics.some(d => d.code === 'FICT-S002'),
   )
 })
 

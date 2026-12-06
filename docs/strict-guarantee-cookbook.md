@@ -144,8 +144,31 @@ const value = settings[userSelectedKey]
 ### Black-Box Function Escapes
 
 Passing a reactive value to an arbitrary function does not establish a reactive
-subscription. For an intentional one-time primitive value, put the call inside
-the synchronous callback of Fict's `untrack`:
+subscription inside that function. When the state is always a primitive, the
+function receives a copy and the compiler reruns the call when the state changes,
+so an imported formatter stays live:
+
+<!-- strict-example: live-helper -->
+
+```tsx
+import { $state } from 'fict'
+import { externalFormat } from 'external'
+
+export function LiveExample() {
+  let count = $state(1)
+  return <button onClick={() => count++}>{externalFormat(count)}</button>
+}
+```
+
+<!-- /strict-example -->
+
+The compiler proves this from the component-local state and every assignment to
+it. A state that may hold an object reports `FICT-S002`, because the function
+could keep or mutate it: pass the primitive fields it needs, such as
+`externalFormat(String(user.name))`.
+
+For an intentional one-time value, put the call inside the synchronous callback
+of Fict's `untrack`:
 
 <!-- strict-example: primitive-snapshot -->
 

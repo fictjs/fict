@@ -1165,14 +1165,18 @@ test('primitive coercions, Math and console read state without a snapshot escape
   for (const [label, code] of [
     [
       'local callee',
-      'function report(value){}function App(){let n=$state(1);report(n);return <p/>}',
+      'function report(value){}function App(){let n=$state({v:1});report(n);return <p/>}',
     ],
     [
       'shadowed global',
-      "import {format as String} from './format';function App(){let n=$state(1);String(n);return <p/>}",
+      "import {format as String} from './format';function App(){let n=$state({v:1});String(n);return <p/>}",
     ],
-    ['console alias', 'const log=console.log;function App(){let n=$state(1);log(n);return <p/>}'],
+    [
+      'console alias',
+      'const log=console.log;function App(){let n=$state({v:1});log(n);return <p/>}',
+    ],
   ]) {
+    // An object state is not a copy: only the intact read-only globals may receive it.
     const result = transform(`import {$state} from 'fict';${code}`)
     assert.ok(
       result.diagnostics.some(d => d.code === 'FICT-S002' && d.severity === 'error'),

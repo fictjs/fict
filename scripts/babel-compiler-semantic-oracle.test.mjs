@@ -41,6 +41,19 @@ test('Babel 0.28 semantic oracle has exact independent provenance', () => {
 })
 
 const oracleById = new Map(oracle.fixtures.map(fixture => [fixture.id, fixture]))
+// Babel 0.28 reported every state argument as an escape. Rust accepts a proven primitive
+// argument: the callee receives a copy it can neither retain as state nor mutate.
+const primitiveArgumentFixtures = new Set([
+  'update-expression-order',
+  'derived-invalidation',
+  'effect-reexecution',
+  'destructuring-evaluation',
+  'try-finally-order',
+])
+const withoutPrimitiveArgumentEscapes = diagnostics =>
+  diagnostics.filter(
+    diagnostic => diagnostic !== 'FICT-S002:warning' && diagnostic !== 'FICT-R002:warning',
+  )
 for (const fixture of inputs.fixtures) {
   test(`Rust matches Babel 0.28 observable semantics: ${fixture.id}`, async () => {
     const expected = oracleById.get(fixture.id)
@@ -68,11 +81,18 @@ for (const fixture of inputs.fixtures) {
     )
     const babelDiagnostics = diagnosticSignature(expected.babelDiagnostics)
     const rustDiagnostics = diagnosticSignature(result.diagnostics)
-    if (fixture.diagnosticDeviation === undefined) {
+    if (fixture.diagnosticDeviation === undefined && primitiveArgumentFixtures.has(fixture.id)) {
+      assert.notDeepEqual(babelDiagnostics, [], fixture.id)
+      assert.deepEqual(
+        rustDiagnostics,
+        withoutPrimitiveArgumentEscapes(babelDiagnostics),
+        `${fixture.id} diagnostics`,
+      )
+    } else if (fixture.diagnosticDeviation === undefined) {
       assert.deepEqual(rustDiagnostics, babelDiagnostics, `${fixture.id} diagnostics`)
     } else if (fixture.diagnosticDeviation === 'rust-reports-non-jsx-component-control-flow') {
       assert.deepEqual(babelDiagnostics, ['FICT-S002:warning'], fixture.id)
-      assert.deepEqual(rustDiagnostics, ['FICT-R006:warning', 'FICT-S002:warning'], fixture.id)
+      assert.deepEqual(rustDiagnostics, ['FICT-R006:warning'], fixture.id)
     } else if (fixture.diagnosticDeviation === 'rust-removes-spurious-hook-member-escape-warning') {
       assert.deepEqual(babelDiagnostics, ['FICT-R005:warning', 'FICT-R005:warning'], fixture.id)
       assert.deepEqual(rustDiagnostics, [], fixture.id)
@@ -96,11 +116,8 @@ for (const fixture of inputs.fixtures) {
         ],
         fixture.id,
       )
-      assert.deepEqual(
-        rustDiagnostics,
-        ['FICT-S002:warning', 'FICT-S002:warning', 'FICT-S002:warning'],
-        fixture.id,
-      )
+      // The remaining pushes of primitive state are accepted as proven primitive arguments.
+      assert.deepEqual(rustDiagnostics, [], fixture.id)
     } else {
       assert.equal(
         fixture.diagnosticDeviation,
@@ -108,11 +125,7 @@ for (const fixture of inputs.fixtures) {
         fixture.id,
       )
       assert.deepEqual(babelDiagnostics, ['FICT-S002:warning', 'FICT-S002:warning'], fixture.id)
-      assert.deepEqual(
-        rustDiagnostics,
-        ['FICT-M:warning', 'FICT-S002:warning', 'FICT-S002:warning'],
-        fixture.id,
-      )
+      assert.deepEqual(rustDiagnostics, ['FICT-M:warning'], fixture.id)
     }
     assert.deepEqual(
       await executeCommonJsAsync(result.code, fixture.invocation),

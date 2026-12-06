@@ -140,11 +140,12 @@ fn selector_contract_does_not_cover_unknown_or_deferred_callbacks() {
 
 #[test]
 fn external_runtime_names_do_not_allow_implicit_state_snapshots() {
+    // A proven primitive is a copy for any callee; an object state needs a real runtime host.
     for host in ["createSelector", "createMemo", "createEffect", "render"] {
         let result = compile(request(
             &format!("import {{{host}}} from 'external'"),
-            "",
-            &format!("{host}(count)"),
+            "let record = $state({ count });",
+            &format!("{host}(record)"),
         ));
         assert!(
             result
@@ -214,11 +215,11 @@ fn synchronous_runtime_hosts_do_not_own_reactive_async_continuations() {
 
     for expression in [
         "Promise.resolve().then(() => [captured, count])",
-        "createSelector(() => count, count)",
+        "createSelector(() => count, record)",
     ] {
         let result = compile(request(
             "import {untrack, createSelector} from 'fict'",
-            "const captured = untrack(() => count);",
+            "const captured = untrack(() => count); let record = $state({ count });",
             expression,
         ));
         assert!(result.has_errors(), "{expression}: {}", result.code);

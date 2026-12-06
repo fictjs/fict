@@ -17,7 +17,7 @@ const boundarySource = `import { $state } from 'fict'
   import { external } from 'external'
   export function App() {
     let count = $state(0)
-    const doubled = count * 2
+    const doubled = { value: count * 2 }
     const result = external(doubled)
     return <p>{result}</p>
   }`

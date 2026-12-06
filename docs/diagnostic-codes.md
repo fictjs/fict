@@ -129,7 +129,15 @@ function CounterSafe() {
 
 **Severity:** Error (default)
 
-**Why:** A `$state` variable is passed to an arbitrary function, which captures a snapshot value.
+**Why:** A `$state` variable that may hold an object is passed to an arbitrary function, which
+can retain or mutate it outside the state's setter.
+
+A proven primitive argument does not report it: when the component-local state and every
+assignment to it keep a primitive, `fmt(count)`, `fmt(count + 1)` or `save(count)` in an event
+handler passes a copy. The compiled call reruns in its memo or effect when `count` changes.
+
+`JSON.stringify` without a replacer function, `Object.keys`, `Object.getOwnPropertyNames` and
+`Array.isArray` read an object state without keeping it, so they do not report it either.
 
 Unshadowed globals that only read their arguments do not report it: `String`, `Number`,
 `Boolean`, `parseInt`, `parseFloat`, `isNaN`, `isFinite`, the `Math` functions and the
@@ -145,19 +153,20 @@ the hook to read an explicit manual signal accessor for live input. See the
 
 **Fix:**
 
-- For a one-time primitive value from component-local state, use
-  `untrack(() => someFn(count))` or capture `untrack(() => count)` first
+- Pass the primitive values the callee needs, for example `label(String(user.name))` or
+  `someFn(Number(count))` when an assignment may store something other than a number
 - For live reads, pass a getter through a known Fict-aware API with a tracking and
   lifetime contract; an unknown host may still report `FICT-R002` / `FICT-R005`
 - Use `$store` from `fict` for shared global state
 
 ```js
-// Risky — passes a snapshot
 let count = $state(0)
-someFn(count) // FICT-S002
+someFn(count) // accepted: count is always a number, someFn receives a copy
 
-// Intentional primitive snapshot, inside the component that owns count:
-untrack(() => someFn(count))
+// Risky — passes an object the callee may keep or mutate
+let user = $state({ name: 'Ada' })
+someFn(user) // FICT-S002
+someFn(String(user.name)) // accepted
 
 // Or use $store for shared global state
 import { $store } from 'fict'

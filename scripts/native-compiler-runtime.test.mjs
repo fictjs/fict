@@ -124,6 +124,137 @@ test('the documented explicit primitive snapshot compiles under strict guarantee
   assert.notEqual(result.code, '')
 })
 
+test('the documented live helper compiles under strict guarantees', () => {
+  const cookbook = readFileSync(path.join(root, 'docs/strict-guarantee-cookbook.md'), 'utf8')
+  const example = cookbook.match(
+    /<!-- strict-example: live-helper -->\s*```tsx\n([\s\S]*?)\n```\s*<!-- \/strict-example -->/,
+  )?.[1]
+  assert.ok(example, 'missing executable cookbook live helper example')
+  const result = binding.transformSync({
+    code: example,
+    filename: '/cookbook/live-helper.tsx',
+    options: { strictGuarantee: true },
+  })
+  assert.deepEqual(result.diagnostics, [])
+  assert.notEqual(result.code, '')
+})
+
+test('proven primitive state passed to unknown functions stays live without S002', async () => {
+  for (const [name, options] of [
+    ['template', { fineGrainedDom: true }],
+    ['vnode', { fineGrainedDom: false }],
+  ]) {
+    const compiled = await compileAndImport(
+      `import { $state, $memo, $effect, render } from 'fict'
+       function Counter(props) {
+         let count = $state(1)
+         let word = $state('ab')
+         let user = $state({ name: 'Ada' })
+         const derived = props.format(count + 1)
+         const memo = $memo(() => props.format(word))
+         $effect(() => props.observe(count))
+         return <div>
+           <span data-id="jsx">{props.format(count)}</span>
+           <span data-id="attr" title={props.format(word + count)}>{derived}</span>
+           <span data-id="memo">{memo}</span>
+           <span data-id="json">{JSON.stringify(user)}{String(Array.isArray(user))}</span>
+           <span data-id="field">{props.format(String(user.name))}</span>
+           <button data-id="inc" onClick={() => { count++; word += 'c'; props.save(count) }}>advance</button>
+           <button data-id="user" onClick={() => (user = { name: 'Bo' })}>rename</button>
+         </div>
+       }
+       export const mount = (container, props) => render(() =>
+         <Counter format={props.format} observe={props.observe} save={props.save} />, container)`,
+      `primitive-arguments-${name}`,
+      { options: { ...options, strictGuarantee: true, dev: false } },
+    )
+    const events = []
+    const container = document.createElement('div')
+    document.body.append(container)
+    const text = id => container.querySelector(`[data-id="${id}"]`)
+    let dispose
+    try {
+      dispose = compiled.mount(container, {
+        format: value => `#${value}`,
+        observe: value => events.push(['observe', value]),
+        save: value => events.push(['save', value]),
+      })
+      const snapshot = () => [
+        text('jsx').textContent,
+        text('attr').title,
+        text('attr').textContent,
+        text('memo').textContent,
+        text('json').textContent,
+        text('field').textContent,
+      ]
+      assert.deepEqual(snapshot(), ['#1', '#ab1', '#2', '#ab', '{"name":"Ada"}false', '#Ada'])
+      text('inc').click()
+      text('user').click()
+      await flushRuntime()
+      assert.deepEqual(snapshot(), ['#2', '#abc2', '#3', '#abc', '{"name":"Bo"}false', '#Bo'])
+      assert.deepEqual(events, [
+        ['observe', 1],
+        ['save', 2],
+        ['observe', 2],
+      ])
+    } finally {
+      dispose?.()
+      container.remove()
+    }
+  }
+
+  const strictCodes = code =>
+    binding
+      .transformSync({
+        code: `import { $state } from 'fict'
+               import { label, useThing, next } from 'external'
+               ${code}`,
+        filename: '/fixtures/state-arguments.tsx',
+        options: { strictGuarantee: true },
+      })
+      .diagnostics.map(diagnostic => [diagnostic.code, diagnostic.help])
+  for (const [source, code] of [
+    // The callee could retain or mutate an object state.
+    [
+      `export function A() { let user = $state({ name: 'Ada' }); return <p>{label(user)}</p> }`,
+      'FICT-S002',
+    ],
+    // An object assignment ends the primitive proof.
+    [
+      `export function A() { let n = $state(1); return <p onClick={() => (n = { v: 1 })}>{label(n)}</p> }`,
+      'FICT-S002',
+    ],
+    // So does a write whose value is unknown.
+    [
+      `export function A() { let n = $state(1); return <p onClick={() => (n = next())}>{label(n)}</p> }`,
+      'FICT-S002',
+    ],
+    // Stateful hook setup runs once; a primitive does not make it live.
+    [
+      `export function A() { let n = $state(1); const r = useThing(n + 1); return <p>{r}</p> }`,
+      'FICT-S002',
+    ],
+    // A replacer function would receive the state's nested values.
+    [
+      `export function A() { let o = $state({ a: 1 }); return <p>{JSON.stringify(o, (k, v) => v)}</p> }`,
+      'FICT-S002',
+    ],
+  ]) {
+    const diagnostics = strictCodes(source)
+    assert.deepEqual(
+      diagnostics.map(([diagnostic]) => diagnostic),
+      [code],
+      source,
+    )
+  }
+  assert.match(
+    strictCodes(
+      `export function A() { let user = $state({ name: 'Ada' }); return <p>{label(user)}</p> }`,
+    )[0][1],
+    /may retain or mutate a value that is not proven primitive; pass the primitive values it needs, for example consumer\(String\(value\.name\)\) or consumer\(Number\(value\)\)/,
+  )
+})
+
 test('the documented selector source compiles under strict guarantees', () => {
   const cookbook = readFileSync(path.join(root, 'docs/strict-guarantee-cookbook.md'), 'utf8')
   const example = cookbook.match(
@@ -1788,9 +1919,10 @@ test('reactive statement expressions re-execute through their declared effect ca
     filename: '/fixtures/reactive-statement-effect.tsx',
     options: { strictGuarantee: false },
   })
+  // The pushed string concatenation is a primitive copy, not an escape.
   assert.deepEqual(
     transformed.diagnostics.map(({ code, severity }) => [code, severity]),
-    [['FICT-R002', 'warning']],
+    [],
   )
   assert.match(transformed.code, /__fictUseEffect/)
 
@@ -3810,9 +3942,10 @@ test('getterCache does not reuse reads assigned inside optional calls', async ()
     filename: '/fixtures/getter-cache-optional-call.tsx',
     options: { strictGuarantee: false },
   })
+  // count is never assigned, so the optional call receives a primitive copy.
   assert.deepEqual(
     result.diagnostics.map(diagnostic => [diagnostic.code, diagnostic.severity]),
-    [['FICT-S002', 'warning']],
+    [],
   )
   assert.doesNotMatch(result.code, /callback\?\.\(__cached_count_\d+ = count\(\)\)/)
 

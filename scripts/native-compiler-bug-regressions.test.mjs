@@ -2067,13 +2067,14 @@ for (const [expression, expected] of [
 
 test('bug 14: snapshot help is actionable even inside an effect', () => {
   const result = native.transformSync({
-    code: `import {$state,$effect} from 'fict';function report(value){}function App(){let count=$state(0);$effect(()=>report(count));return <p>{count}</p>}`,
+    code: `import {$state,$effect} from 'fict';function report(value){}function App(){let count=$state({n:0});$effect(()=>report(count));return <p>{count.n}</p>}`,
     filename: '/diagnostic-snapshot.tsx',
     options: { dev: false, strictGuarantee: true },
   })
   const finding = result.diagnostics.find(d => d.code === 'FICT-S002')
   assert.ok(finding, JSON.stringify(result.diagnostics))
-  assert.match(finding.help, /primitive snapshot.*untrack/)
+  assert.match(finding.help, /pass the primitive values it needs.*String\(value\.name\)/)
+  assert.doesNotMatch(finding.help, /untrack/)
   assert.doesNotMatch(finding.help, /place the read inside/)
   compile(
     `import {$state,$effect,untrack} from 'fict';function App(){let count=$state(0);$effect(()=>{const snapshot=count;untrack(()=>console.log(snapshot))});return <p>{count}</p>}`,

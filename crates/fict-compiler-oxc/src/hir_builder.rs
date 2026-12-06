@@ -3599,7 +3599,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 EscapeDiagnosticKind::StateSnapshot => (
                     "FICT-S002",
                     "state variable is passed as an argument; this passes a value snapshot and may escape component scope".to_owned(),
-                    "for an intentional primitive snapshot, use untrack(() => consumer(value)); live reads require a runtime API with a documented accessor and lifetime contract",
+                    "the callee may retain or mutate a value that is not proven primitive; pass the primitive values it needs, for example consumer(String(value.name)) or consumer(Number(value))",
                 ),
                 EscapeDiagnosticKind::ReactiveValue => (
                     "FICT-R002",
@@ -10101,7 +10101,9 @@ fn expression_returns_definitely_primitive(
         }
         _ => return false,
     };
+    // Primitive coercions, `Math` functions and console output always return primitives.
     resolves_to_intact_global_method(scoping, aliases, &call.callee, "Reflect", "setPrototypeOf")
+        || consumes_state_snapshot(scoping, aliases, &call.callee)
 }
 
 fn expression_primitive_result_dependencies(
@@ -42618,6 +42620,13 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
             .iter()
             .filter(|argument| self.direct_state_symbol(**argument).is_some())
             .filter(|argument| {
+                !self.snapshots.is_primitive_argument(
+                    self.scoping,
+                    self.callback_aliases,
+                    **argument,
+                )
+            })
+            .filter(|argument| {
                 !self.snapshots.permits_argument(
                     self.scoping,
                     self.callback_aliases,
@@ -42732,6 +42741,7 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         }
         let state_arguments_allowed = fact.reactive_kind == Some(ReactiveCallKind::ResourceRead)
             || consumes_state_snapshot(self.scoping, self.callback_aliases, &call.callee)
+            || reads_state_object(self.scoping, self.callback_aliases, call)
             || stateful_hook
             || store
             || local_hook
@@ -42801,6 +42811,11 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
                         *argument,
                     )
                     || self.direct_state_symbol(*argument).is_some()
+                    || self.snapshots.is_primitive_argument(
+                        self.scoping,
+                        self.callback_aliases,
+                        *argument,
+                    )
                     || (local_array_arguments_are_non_escaping
                         && self
                             .callback_aliases
@@ -44722,6 +44737,48 @@ fn consumes_state_snapshot(
                 ) | ("Math" | "console", 1)
             )
         })
+}
+
+/// An intact global that walks its first argument synchronously and returns only primitives or
+/// fresh key arrays: `JSON.stringify` without a replacer function, `Object.keys`,
+/// `Object.getOwnPropertyNames` and `Array.isArray`. The state object is neither retained nor
+/// handed to a callback.
+fn reads_state_object(
+    scoping: &Scoping,
+    aliases: &StaticHookAliases,
+    call: &CallExpression<'_>,
+) -> bool {
+    if !is_safe_global_call(scoping, aliases, &call.callee) {
+        return false;
+    }
+    let Some(path) = static_alias_source_path(scoping, &call.callee) else {
+        return false;
+    };
+    let StaticAliasRoot::UnresolvedGlobal(root) = &path.root else {
+        return false;
+    };
+    let [method] = path.properties.as_slice() else {
+        return false;
+    };
+    let literal_options = call.arguments.iter().skip(1).all(|argument| {
+        matches!(
+            argument
+                .as_expression()
+                .map(Expression::get_inner_expression),
+            Some(
+                Expression::NullLiteral(_)
+                    | Expression::NumericLiteral(_)
+                    | Expression::StringLiteral(_)
+            )
+        )
+    });
+    match (root.as_str(), method.as_str()) {
+        ("JSON", "stringify") => literal_options,
+        ("Object", "keys" | "getOwnPropertyNames") | ("Array", "isArray") => {
+            call.arguments.len() == 1
+        }
+        _ => false,
+    }
 }
 
 fn is_safe_global_path(path: &StaticAliasPath) -> bool {
