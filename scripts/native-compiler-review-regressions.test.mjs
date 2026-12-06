@@ -1365,3 +1365,53 @@ test('ordinary locals may store state from closures without becoming read-only a
     )
   }
 })
+
+test('memos may update bindings they declare in loops', async () => {
+  const body =
+    'let items=$state([1,2]);' +
+    'const total=$memo(()=>{let sum=0;for(const item of items)sum+=item;return sum});' +
+    'const doubled=$memo(()=>{const out=[];for(let i=0;i<items.length;i++)out.push(items[i]*2);return out});' +
+    'const counts=$memo(()=>{const acc={odd:0,even:0};for(const item of items){if(item%2)acc.odd++;else acc.even++}return acc});' +
+    'return <button onClick={()=>items=[...items,3]}>{total}|{doubled.join(",")}|{counts.odd}:{counts.even}</button>'
+  for (const fine of [true, false]) {
+    assert.deepEqual(
+      transform(`import {$state,$memo} from 'fict';function App(){${body}}`, {
+        fineGrainedDom: fine,
+      }).diagnostics.map(d => d.code),
+      [],
+    )
+    assert.deepEqual(await renderCase({ body, steps: [record, click, record] }, fine), [
+      '3|2,4|1:1',
+      '6|2,4,6|2:1',
+    ])
+  }
+  for (const [label, code] of [
+    // Outer bindings, state and nested values of a local container are not the memo's own.
+    [
+      'outer counter',
+      'let hits=0;function App(){let n=$state(1);const t=$memo(()=>{hits++;return n});return <p>{t}</p>}',
+    ],
+    [
+      'outer array',
+      'const log=[];function App(){let n=$state(1);const t=$memo(()=>{log.push(n);return n});return <p>{t}</p>}',
+    ],
+    [
+      'state write',
+      'function App(){let n=$state(1);let c=$state(0);const t=$memo(()=>{c=n;return c});return <p>{t}</p>}',
+    ],
+    [
+      'nested element write',
+      'function App(){let rows=$state([{a:1}]);const t=$memo(()=>{const out=[];for(const row of rows)out.push(row);out[0].a=2;return out.length});return <p>{t}</p>}',
+    ],
+    [
+      'rebound local',
+      'function App(){let rows=$state([1]);const t=$memo(()=>{let out=[];out=rows;out.push(1);return out.length});return <p>{t}</p>}',
+    ],
+  ]) {
+    const result = transform(`import {$state,$memo} from 'fict';${code}`)
+    assert.ok(
+      result.diagnostics.some(d => d.code === 'FICT-M003' && d.severity === 'error'),
+      `${label}: ${JSON.stringify(result.diagnostics)}`,
+    )
+  }
+})

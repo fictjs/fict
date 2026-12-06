@@ -4,8 +4,9 @@ use fict_diagnostics::SourceSpan;
 use oxc::{
     ast::ast::{
         AccessorProperty, Argument, ArrayExpressionElement, ArrowFunctionExpression,
-        CallExpression, Class, ClassElement, Expression, Function, ObjectPropertyKind, Program,
-        PropertyDefinition,
+        BindingIdentifier, CallExpression, Class, ClassElement, Expression, Function,
+        IdentifierReference, ObjectPropertyKind, Program, PropertyDefinition,
+        SimpleAssignmentTarget, VariableDeclaration, VariableDeclarationKind,
     },
     ast_visit::{Visit, walk::walk_call_expression},
     semantic::{Scoping, SymbolId},
@@ -202,6 +203,7 @@ fn callback_has_side_effects_arrow(
     runtime_calls: &RuntimeCallContracts,
 ) -> bool {
     let mut analyzer = MemoSideEffectAnalyzer::new(scoping, runtime_calls);
+    analyzer.collect_locals(|locals| locals.visit_function_body(&function.body));
     analyzer.visit_arrow_body(function);
     analyzer.found
 }
@@ -212,13 +214,52 @@ fn callback_has_side_effects_function(
     runtime_calls: &RuntimeCallContracts,
 ) -> bool {
     let mut analyzer = MemoSideEffectAnalyzer::new(scoping, runtime_calls);
+    if let Some(body) = &function.body {
+        analyzer.collect_locals(|locals| locals.visit_function_body(body));
+    }
     analyzer.visit_function_body_if_present(function);
     analyzer.found
+}
+
+/// Bindings declared inside a memo callback, and the `const` ones initialized with a fresh array
+/// or object literal. Writing them changes nothing outside the evaluation.
+#[derive(Default)]
+struct MemoLocals {
+    declared: BTreeSet<SymbolId>,
+    fresh: BTreeSet<SymbolId>,
+}
+
+impl<'a> Visit<'a> for MemoLocals {
+    fn visit_binding_identifier(&mut self, identifier: &BindingIdentifier<'a>) {
+        if let Some(symbol) = identifier.symbol_id.get() {
+            self.declared.insert(symbol);
+        }
+    }
+
+    fn visit_variable_declaration(&mut self, declaration: &VariableDeclaration<'a>) {
+        if declaration.kind == VariableDeclarationKind::Const {
+            for declarator in &declaration.declarations {
+                if let oxc::ast::ast::BindingPattern::BindingIdentifier(identifier) = &declarator.id
+                    && let Some(symbol) = identifier.symbol_id.get()
+                    && declarator.init.as_ref().is_some_and(|init| {
+                        matches!(
+                            init.get_inner_expression(),
+                            Expression::ArrayExpression(_) | Expression::ObjectExpression(_)
+                        )
+                    })
+                {
+                    self.fresh.insert(symbol);
+                }
+            }
+        }
+        oxc::ast_visit::walk::walk_variable_declaration(self, declaration);
+    }
 }
 
 struct MemoSideEffectAnalyzer<'semantic> {
     scoping: &'semantic Scoping,
     runtime_calls: &'semantic RuntimeCallContracts,
+    locals: MemoLocals,
     found: bool,
 }
 
@@ -227,7 +268,56 @@ impl<'semantic> MemoSideEffectAnalyzer<'semantic> {
         Self {
             scoping,
             runtime_calls,
+            locals: MemoLocals::default(),
             found: false,
+        }
+    }
+
+    fn collect_locals(&mut self, collect: impl FnOnce(&mut MemoLocals)) {
+        collect(&mut self.locals);
+    }
+
+    fn reference_symbol(&self, identifier: &IdentifierReference<'_>) -> Option<SymbolId> {
+        identifier
+            .reference_id
+            .get()
+            .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
+    }
+
+    fn is_local(&self, identifier: &IdentifierReference<'_>) -> bool {
+        self.reference_symbol(identifier)
+            .is_some_and(|symbol| self.locals.declared.contains(&symbol))
+    }
+
+    /// A direct member of a fresh local container: `out[i]` or `acc.total`, never `out[0].field`.
+    fn is_fresh_receiver(&self, object: &Expression<'_>) -> bool {
+        matches!(
+            object.get_inner_expression(),
+            Expression::Identifier(identifier)
+                if self
+                    .reference_symbol(identifier)
+                    .is_some_and(|symbol| self.locals.fresh.contains(&symbol))
+        )
+    }
+
+    /// Visits what a local write evaluates and reports whether its target is memo-local.
+    fn visit_local_target(&mut self, target: &SimpleAssignmentTarget<'_>) -> bool {
+        match target {
+            SimpleAssignmentTarget::AssignmentTargetIdentifier(identifier) => {
+                self.is_local(identifier)
+            }
+            SimpleAssignmentTarget::StaticMemberExpression(member)
+                if self.is_fresh_receiver(&member.object) =>
+            {
+                true
+            }
+            SimpleAssignmentTarget::ComputedMemberExpression(member)
+                if self.is_fresh_receiver(&member.object) =>
+            {
+                self.visit_expression(&member.expression);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -302,6 +392,16 @@ impl<'semantic> MemoSideEffectAnalyzer<'semantic> {
     }
 
     fn is_effectful_call(&self, call: &CallExpression<'_>) -> bool {
+        if let Expression::StaticMemberExpression(member) = call.callee.get_inner_expression()
+            && matches!(
+                member.property.name.as_str(),
+                "push" | "pop" | "shift" | "unshift" | "splice" | "sort" | "reverse"
+            )
+            && self.is_fresh_receiver(&member.object)
+        {
+            // A built-in array mutator on a literal array the memo created.
+            return false;
+        }
         let span = (call.span.start, call.span.end);
         if self.runtime_calls.writes.contains(&span) {
             return true;
@@ -417,13 +517,23 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_> {
 
     fn visit_assignment_expression(
         &mut self,
-        _expression: &oxc::ast::ast::AssignmentExpression<'a>,
+        expression: &oxc::ast::ast::AssignmentExpression<'a>,
     ) {
-        self.found = true;
+        let local = expression
+            .left
+            .as_simple_assignment_target()
+            .is_some_and(|target| self.visit_local_target(target));
+        if !local {
+            self.found = true;
+            return;
+        }
+        self.visit_expression(&expression.right);
     }
 
-    fn visit_update_expression(&mut self, _expression: &oxc::ast::ast::UpdateExpression<'a>) {
-        self.found = true;
+    fn visit_update_expression(&mut self, expression: &oxc::ast::ast::UpdateExpression<'a>) {
+        if !self.visit_local_target(&expression.argument) {
+            self.found = true;
+        }
     }
 
     fn visit_await_expression(&mut self, _expression: &oxc::ast::ast::AwaitExpression<'a>) {

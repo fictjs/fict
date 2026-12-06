@@ -41879,13 +41879,13 @@
         "status": "ok",
         "diagnostics": [
           {
-            "code": "FICT-M003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "code": "FICT-M001",
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "f2d2ab940bbdf4bdd92c4419eb845ceba5d103bce580f5f747200b03c298d89c",
-        "deterministicResultSha256": "9ae5176580ed8e11e82cd07f241a88b7f601c2b19002bde9738d94c13ebf5ef8"
+        "deterministicResultSha256": "3ea2eff6c3245542d0b55fc4ec4dd64405888e811e2a123f6c27c45aa014ddf6"
       },
       "statusTransition": null,
       "transitionPolicy": null

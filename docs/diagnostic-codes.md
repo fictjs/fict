@@ -224,6 +224,20 @@ $effect(() => {
 
 **Impact:** Memos can be re-evaluated at any time when dependencies change. Side effects in memos lead to unpredictable behavior.
 
+Writes to bindings the memo declares itself are not side effects. A loop may update a local
+accumulator, and a `const` array or object literal created in the memo may be filled with
+`push`, `out[i] = value` or `acc.total = value`:
+
+```js
+const total = $memo(() => {
+  let sum = 0
+  for (const item of items) sum += item.price
+  return sum
+})
+```
+
+Writing nested values of such a local (`out[0].field = value`), state or outer variables is still reported.
+
 **Fix:** Move side effects to `$effect`:
 
 ```js
