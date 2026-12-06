@@ -533,3 +533,85 @@ test('callbacks that write state after a Promise boundary point to resource', ()
   const [listener] = compile('onMount(()=>{window.addEventListener("resize",()=>{rows=[]})})')
   assert.match(listener.help, /return matching removeEventListener/)
 })
+
+for (const fineGrainedDom of [true, false]) {
+  for (const hydrated of [false, true]) {
+    test(`reactive-wrapped keyed VNodes retain DOM and drafts for prop and open store lists (DOM=${fineGrainedDom}, hydration=${hydrated})`, async () => {
+      const code = `import { $state, $store, render, hydrate } from 'fict'
+        import { renderToString } from '@fictjs/ssr'
+        function buildData(n) { return [{ id: 1, label: 'A' + n }, { id: 2, label: 'B' }] }
+        function PropList({ items }) {
+          return <ul class="prop">{items.map(r => <li key={r.id}>{r.label}<input /></li>)}</ul>
+        }
+        function App() {
+          let rows = $state([{ id: 1, label: 'A0' }, { id: 2, label: 'B' }])
+          const store = $store({ records: buildData(0) })
+          return <main>
+            <button onClick={() => {
+              rows = [{ id: 1, label: 'A1' }, { id: 2, label: 'B' }]
+              store.records = buildData(1)
+            }}>Update</button>
+            <PropList items={rows} />
+            <ul class="store">{store.records.map(r => <li key={r.id}>{r.label}<input /></li>)}</ul>
+          </main>
+        }
+        let root, propLi, propInput, storeLi, storeInput
+        export function mount(container) {
+          root = container
+          let stop
+          if (${hydrated}) {
+            root.innerHTML = renderToString(() => <App />)
+            propLi = root.querySelectorAll('.prop li')[1]
+            propInput = root.querySelectorAll('.prop input')[1]
+            storeLi = root.querySelectorAll('.store li')[1]
+            storeInput = root.querySelectorAll('.store input')[1]
+            stop = hydrate(() => <App />, root, { strictHydration: true })
+          } else {
+            stop = render(() => <App />, root)
+            propLi = root.querySelectorAll('.prop li')[1]
+            propInput = root.querySelectorAll('.prop input')[1]
+            storeLi = root.querySelectorAll('.store li')[1]
+            storeInput = root.querySelectorAll('.store input')[1]
+          }
+          propInput.value = 'prop-draft'
+          storeInput.value = 'store-draft'
+          storeInput.focus()
+          return stop
+        }
+        export function observe() {
+          const pLis = root.querySelectorAll('.prop li')
+          const pIn = root.querySelectorAll('.prop input')[1]
+          const sLis = root.querySelectorAll('.store li')
+          const sIn = root.querySelectorAll('.store input')[1]
+          return [
+            pLis[0].textContent,
+            pLis[1] === propLi,
+            pIn === propInput && pIn.value === 'prop-draft',
+            sLis[0].textContent,
+            sLis[1] === storeLi,
+            sIn === storeInput && sIn.value === 'store-draft' && document.activeElement === sIn,
+          ]
+        }`
+      const result = native.transformSync({
+        code,
+        filename: '/reactive-keyed-vnodes.tsx',
+        moduleKind: 'commonjs',
+        options: { strictGuarantee: true, fineGrainedDom },
+      })
+      assert.deepEqual(result.diagnostics, [])
+      const trace = await executeDomCommonJs(result.code, {
+        mountExport: 'mount',
+        observeExport: 'observe',
+        steps: [
+          { kind: 'record', label: 'before' },
+          { kind: 'click', selector: 'button' },
+          { kind: 'record', label: 'after' },
+        ],
+      })
+      assert.deepEqual(trace, [
+        { label: 'before', value: ['A0', true, true, 'A0', true, true] },
+        { label: 'after', value: ['A1', true, true, 'A1', true, true] },
+      ])
+    })
+  }
+}

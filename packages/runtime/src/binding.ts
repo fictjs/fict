@@ -1334,7 +1334,7 @@ function materializeArrayItems(
 ): Node[] {
   const fragment = ownerDocument.createDocumentFragment()
   for (const value of values) {
-    if (typeof value === 'function' && isReactive(value)) {
+    if (isReactive(value)) {
       createChildBinding(fragment, value as () => FictNode, createElementFn)
     } else {
       for (const node of toNodeArray(createElementFn(value), ownerDocument)) {
@@ -1381,21 +1381,25 @@ function materializeChild(
     if (value.every(item => isNodeLike(item, owner))) return value as Node[]
     if (create) return materializeArrayItems(value, create, owner)
   } else if (create) {
-    return typeof value === 'function' && isReactive(value)
-      ? materializeArrayItems([value], create, owner)
-      : create(value)
+    return isReactive(value) ? materializeArrayItems([value], create, owner) : create(value)
   }
   return owner.createTextNode(String(value))
+}
+
+function resolveReactiveNode(node: FictNode, ancestors?: Set<() => unknown>): FictNode {
+  return isReactive(node)
+    ? ancestors?.has(node)
+      ? null
+      : resolveReactiveNode(node() as FictNode, new Set(ancestors).add(node))
+    : Array.isArray(node)
+      ? node.map(child => resolveReactiveNode(child, ancestors))
+      : node
 }
 
 function containsKeyedVNode(node: FictNode): boolean {
   return Array.isArray(node)
     ? node.some(containsKeyedVNode)
-    : node != null &&
-        typeof node === 'object' &&
-        'type' in node &&
-        'key' in node &&
-        node.key !== undefined
+    : node != null && typeof node === 'object' && 'type' in node && node.key !== undefined
 }
 
 /**
@@ -1467,6 +1471,11 @@ export function insert(
         }
       }
     }
+  }
+
+  const readValue = (): FictNode => {
+    const value = getValue()
+    return Array.isArray(value) ? resolveReactiveNode(value) : value
   }
 
   const clearCurrentNodes = (keepKeys = false) => {
@@ -1541,7 +1550,7 @@ export function insert(
         hydrateFragment(markerOwnerDocument, () => {
           // A helper or children getter can itself create template nodes, so
           // evaluation must run inside the same range as materialization.
-          const value = getValue()
+          const value = readValue()
           primitive = isPrimitiveChild(value)
           if (primitive) {
             if (value != null && typeof value !== 'boolean') {
@@ -1553,9 +1562,7 @@ export function insert(
           } else if (createFn) {
             // The DOM array path preserves live hydration nodes and gives
             // reactive functions their own child binding without reparenting.
-            untrack(() =>
-              createFn!(typeof value === 'function' && isReactive(value) ? [value] : value),
-            )
+            untrack(() => createFn!(isReactive(value) ? [value] : value))
           }
         }),
       )
@@ -1592,7 +1599,7 @@ export function insert(
       const evaluationRoot = pushRoot(root)
       let value: FictNode
       try {
-        value = getValue()
+        value = readValue()
       } catch (error) {
         rollbackRootAfterFailure(root)
         throw error
@@ -2034,17 +2041,8 @@ export function createChildBinding(
     prepared = work
     try {
       withRootContext(root, () => {
-        const resolve = (node: FictNode, ancestors: Set<() => unknown>): FictNode => {
-          if (isReactive(node)) {
-            if (ancestors.has(node)) return null
-            const next = new Set(ancestors)
-            next.add(node)
-            return resolve(node() as FictNode, next)
-          }
-          return Array.isArray(node) ? node.map(child => resolve(child, ancestors)) : node
-        }
         const evaluate = () => {
-          const value = resolve(getValue(), new Set())
+          const value = resolveReactiveNode(getValue())
           if (disposed || isRootDisposed(hostRoot)) return
           work.plan = untrack(() => reconciler.prepare(value))
         }

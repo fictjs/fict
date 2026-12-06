@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { createSignal, reactive } from '../src/advanced'
-import { createChildBinding, spread } from '../src/binding'
+import { createChildBinding, insert, spread } from '../src/binding'
 import { createElement, hydrateComponent } from '../src/dom'
 import { batch, createRoot, createEffect, onCleanup, onMount, render } from '../src/index'
 import type { FictNode, FictVNode } from '../src/types'
@@ -496,6 +496,85 @@ describe('VNode reconciliation', () => {
     const inputs = Array.from(host.querySelectorAll('input'))
     batch(() => nodes([nodes()[1]!, nodes()[0]!, nodes()[2]!]))
     expect(Array.from(host.querySelectorAll('input'))).toEqual([inputs[1], inputs[0], inputs[2]])
+    stop()
+  })
+
+  it('reconciles reactive-wrapped keyed VNodes inside insert() arrays', () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const rows = createSignal([
+      { id: 1, label: 'A0' },
+      { id: 2, label: 'B' },
+    ])
+    const dynamicKey = createSignal('k1')
+    const stop = render(() => {
+      const ul = document.createElement('ul')
+      const marker = document.createComment('fict:insert')
+      ul.append(marker)
+      insert(
+        ul,
+        () => [
+          ...rows().map(row =>
+            dynamic(() => ({
+              type: 'li',
+              key: row.id,
+              props: {
+                children: [dynamic(() => row.label), { type: 'input', props: {} }],
+              },
+            })),
+          ),
+          dynamic(() => ({
+            type: 'li',
+            key: dynamicKey(),
+            props: { children: dynamicKey() },
+          })),
+        ],
+        marker,
+        createElement,
+      )
+      return ul
+    }, host)
+    try {
+      const initialItems = Array.from(host.querySelectorAll('li'))
+      const secondInput = initialItems[1]!.querySelector('input')!
+      secondInput.value = 'draft'
+      secondInput.focus()
+
+      batch(() =>
+        rows([
+          { id: 2, label: 'B' },
+          { id: 1, label: 'A1' },
+        ]),
+      )
+      const reorderedItems = Array.from(host.querySelectorAll('li'))
+      expect(reorderedItems[0]).toBe(initialItems[1])
+      expect(reorderedItems[1]).toBe(initialItems[0])
+      expect(reorderedItems[1]!.textContent).toBe('A1')
+      expect(reorderedItems[0]!.querySelector('input')).toBe(secondInput)
+      expect(secondInput.value).toBe('draft')
+      expect(document.activeElement).toBe(secondInput)
+      expect(reorderedItems[2]).toBe(initialItems[2])
+
+      batch(() => dynamicKey('k2'))
+      const keyChangedItems = Array.from(host.querySelectorAll('li'))
+      expect(keyChangedItems[0]).toBe(initialItems[1])
+      expect(keyChangedItems[2]).not.toBe(initialItems[2])
+      expect(keyChangedItems[2]!.textContent).toBe('k2')
+    } finally {
+      stop()
+      host.remove()
+    }
+  })
+
+  it('guards cyclic reactive entries inside insert() arrays', () => {
+    const host = document.createElement('div')
+    const cyclic: FictNode = reactive(() => cyclic) as unknown as FictNode
+    const stop = render(() => {
+      const div = document.createElement('div')
+      insert(div, () => [cyclic, 'ok'], createElement)
+      return div
+    }, host)
+    expect(host.textContent).toBe('ok')
     stop()
   })
 })
