@@ -48,7 +48,14 @@ export function arrayReceiverSpans(
     while (declaration && ts.isBindingElement(declaration))
       declaration = declaration.parent.parent as TS.Declaration
     if (!declaration) return false
-    if (ts.isParameter(declaration)) return declaration.type !== undefined
+    // A JavaScript file declares a parameter type with a JSDoc @param tag,
+    // which checkJs enforces like a TypeScript annotation.
+    if (ts.isParameter(declaration))
+      return (
+        declaration.type !== undefined ||
+        ((declaration.getSourceFile().flags & ts.NodeFlags.JavaScriptFile) !== 0 &&
+          ts.getJSDocType(declaration) !== undefined)
+      )
     return (
       ts.isVariableDeclaration(declaration) &&
       !!declaration.initializer &&

@@ -135,7 +135,11 @@ export function Example(rows: any) {
 The parameter's declared array property supplies the receiver contract, including
 when the callback captures a second prop through an alias. A Vite TypeScript
 project also resolves imported prop types and the element type of a resource
-result. An untyped or custom method still needs its own lifetime contract.
+result. In a JavaScript module, a JSDoc `@param` type is the parameter's
+declaration, such as `/** @param {{ items: string[] }} props */`. TypeScript
+must load the module, so set `allowJs` in the `tsconfig.json` the plugin finds,
+or point the plugin's `tsconfigPath` at a `jsconfig.json` that sets `allowJs`.
+An untyped or custom method still needs its own lifetime contract.
 
 <!-- receiver-proof: prop-alias-callback guaranteed -->
 

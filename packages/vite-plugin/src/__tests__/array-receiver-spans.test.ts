@@ -40,3 +40,44 @@ it('certifies standard methods through imported generic props with OXC byte posi
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+it('certifies JavaScript parameters that a JSDoc @param tag declares', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'fict-jsdoc-receivers-'))
+  try {
+    const file = path.join(root, 'app.jsx')
+    const source = `/** @param {{ items: number[], prefix: string }} props */
+      export function List({ items, prefix }) { return items.map(i => prefix + i) }
+      /** @param {{ rows: string[] }} props */
+      export function Rows(props) { return props.rows.map(r => r) }
+      /** @param {any} loose */
+      export function Loose(loose) { return loose.map(x => x) }
+      export function Untyped({ items }) { return items.map(i => i) }
+      /** @param {number[]} items */
+      export const Inferred = (items, other = items) => other.map(i => i)`
+    writeFileSync(file, source)
+    const spans = arrayReceiverSpans(
+      ts,
+      ts.createProgram([file], { allowJs: true, jsx: ts.JsxEmit.Preserve }),
+      file,
+      source,
+    )
+    expect(
+      spans.map(([start, end]) => Buffer.from(source).subarray(start, end).toString()),
+    ).toEqual(['items', 'props.rows'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it('ignores JSDoc parameter tags in TypeScript modules', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'fict-jsdoc-ts-receivers-'))
+  try {
+    const file = path.join(root, 'app.ts')
+    const source = `/** @param {number[]} items */
+      export function List(items) { return items.map(i => i) }`
+    writeFileSync(file, source)
+    expect(arrayReceiverSpans(ts, ts.createProgram([file], {}), file, source)).toEqual([])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
