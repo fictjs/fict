@@ -800,7 +800,7 @@ state = { ...state, user: { ...state.user, name: 'Alice' } }
 
 **Fix:** A read in a JSX child such as `<td>{record[field.source]}</td>` tracks
 both the current record and the selected key. A computed write to a shallow
-record requires replacing the record, or using `$store` for key-level mutation. Store proxies track the actual key at runtime, including nested objects and immutable property aliases. Certified array indexing is also supported. Merely narrowing a key with a conditional or TypeScript type does not establish a static property path.
+record requires replacing the record, or using `$store` for key-level mutation. Store proxies track the actual key at runtime, including nested objects and immutable property aliases. Certified array indexing is also supported. A container that a `$memo` or `$effect` callback, an event handler or another nested function creates as an object or array literal and never rebinds, such as `const acc = {}; for (const word of words) acc[word] = (acc[word] ?? 0) + 1`, is a plain local value rebuilt on each run, so computed keys on it are not reported; a computed key on a value read out of it, such as `local.record[key]`, still is. Merely narrowing a key with a conditional or TypeScript type does not establish a static property path.
 
 ### FICT-H002: Unsupported or inconsistent hook return accessor shape
 

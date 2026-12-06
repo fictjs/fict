@@ -1457,3 +1457,52 @@ test('string concatenation and numeric arithmetic keep the state receiver family
     )
   }
 })
+
+test('dynamic keys on a container a callback creates are not FICT-H', async () => {
+  const body =
+    "let words=$state(['a','b','a']);let log=$state('');" +
+    'const counts=$memo(()=>{const acc={};for(const w of words)acc[w]=(acc[w]??0)+1;' +
+    'const total=[];for(let i=0;i<words.length;i++){const w=words[i];total[i]=acc[w]}return [acc,total]});' +
+    "return <button onClick={()=>{const seen={};for(const w of words){seen[w]=(seen[w]??0)+1}words=[...words,'b'];log=JSON.stringify(seen)}}>" +
+    '{JSON.stringify(counts[0])}|{counts[1].join()}|{log}</button>'
+  for (const fine of [true, false]) {
+    assert.deepEqual(
+      transform(`import {$state,$memo} from 'fict';function App(){${body}}`, {
+        fineGrainedDom: fine,
+      }).diagnostics.map(d => d.code),
+      [],
+    )
+    assert.deepEqual(await renderCase({ body, steps: [record, click, record] }, fine), [
+      '{"a":2,"b":1}|2,1,2|',
+      '{"a":2,"b":2}|2,2,2,2|{"a":2,"b":1}',
+    ])
+  }
+  for (const [label, code] of [
+    // A local alias of state is the state value, not a fresh container.
+    [
+      'alias of state',
+      "let o=$state({a:1});let k=$state('a');const t=$memo(()=>{const m=o;return m[k]});return <p>{t}</p>",
+    ],
+    // A computed key on a value read out of the container is still checked.
+    [
+      'state inside the container',
+      "let o=$state({a:{b:1}});let k=$state('a');let j=$state('b');const t=$memo(()=>{const m={o};return m.o[k][j]});return <p>{t}</p>",
+    ],
+    // A rebound binding may hold state after the loop.
+    [
+      'rebound let',
+      "let xs=$state(['a']);const t=$memo(()=>{let acc={};for(const x of xs)acc[x]=1;acc=xs;return acc[0]});return <p>{t}</p>",
+    ],
+    // Component bodies may lower their bindings into accessors.
+    [
+      'component body',
+      "let xs=$state(['a']);let k=$state('a');const acc={};acc[k]=xs.length;return <p>{acc[k]}</p>",
+    ],
+  ]) {
+    const result = transform(`import {$state,$memo} from 'fict';function App(){${code}}`)
+    assert.ok(
+      result.diagnostics.some(d => d.code === 'FICT-H' && d.severity === 'error'),
+      `${label}: ${JSON.stringify(result.diagnostics)}`,
+    )
+  }
+})

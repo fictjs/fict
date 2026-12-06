@@ -3119,6 +3119,13 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             }
         }
         extend_store_aliases(program, self.semantic.scoping(), &mut stores);
+        let mut fresh_locals = FreshLocalContainerCollector {
+            semantic: self.semantic,
+            function_by_span: &self.function_by_span,
+            functions: &self.functions,
+            symbols: BTreeSet::new(),
+        };
+        fresh_locals.visit_program(program);
         let mut dynamic = DynamicReactivePropertyCollector {
             semantic: self.semantic,
             scoping: self.semantic.scoping(),
@@ -3126,6 +3133,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             receivers,
             aliases,
             stores: &stores,
+            fresh_locals: &fresh_locals.symbols,
             spans: BTreeSet::new(),
         };
         dynamic.visit_program(program);
@@ -44923,7 +44931,59 @@ struct DynamicReactivePropertyCollector<'semantic, 'reactive> {
     receivers: &'reactive BTreeMap<SymbolId, StateReceiverKind>,
     aliases: &'reactive StaticHookAliases,
     stores: &'reactive BTreeSet<StaticAliasPath>,
+    fresh_locals: &'reactive BTreeSet<SymbolId>,
     spans: BTreeSet<(u32, u32)>,
+}
+
+/// Bindings that hold a plain object or array literal created inside a nested
+/// function (a memo or effect callback, an event handler, a helper) and never
+/// rebound. Writes such as `acc[key] = value` give the binding a reactive
+/// dependency, but the container itself is rebuilt on every run and is no
+/// signal, so a computed key on it tracks nothing. Component and hook bodies
+/// are excluded: their bindings may be lowered into accessors.
+struct FreshLocalContainerCollector<'semantic, 'facts> {
+    semantic: &'semantic Semantic<'semantic>,
+    function_by_span: &'facts BTreeMap<(u32, u32), FunctionId>,
+    functions: &'facts [HirFunction],
+    symbols: BTreeSet<SymbolId>,
+}
+
+impl<'a> Visit<'a> for FreshLocalContainerCollector<'_, '_> {
+    fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
+        if let BindingPattern::BindingIdentifier(identifier) = &declarator.id
+            && let Some(symbol) = identifier.symbol_id.get()
+            && declarator.init.as_ref().is_some_and(|init| {
+                matches!(
+                    init.get_inner_expression(),
+                    Expression::ObjectExpression(_) | Expression::ArrayExpression(_)
+                )
+            })
+            && !self.semantic.scoping().symbol_is_mutated(symbol)
+            && self
+                .semantic
+                .nodes()
+                .ancestors(declarator.node_id.get())
+                .find(|ancestor| {
+                    matches!(
+                        ancestor.kind(),
+                        AstKind::Function(_) | AstKind::ArrowFunctionExpression(_)
+                    )
+                })
+                .and_then(|owner| {
+                    let span = owner.kind().span();
+                    self.function_by_span.get(&(span.start, span.end))
+                })
+                .is_some_and(|function| {
+                    !matches!(
+                        self.functions[function.as_usize()].kind,
+                        FunctionKind::Module | FunctionKind::Component | FunctionKind::Hook
+                    )
+                })
+        {
+            self.symbols.insert(symbol);
+        }
+        walk_variable_declarator(self, declarator);
+    }
 }
 
 /// A JSX child getter evaluates both the object and its computed key in the
@@ -44983,6 +45043,9 @@ impl<'a> Visit<'a> for DynamicReactivePropertyCollector<'_, '_> {
                 if identifier_symbol(self.scoping, identifier)
                     .and_then(|symbol| self.receivers.get(&symbol))
                     == Some(&StateReceiverKind::Array))
+            && !matches!(member.object.get_inner_expression(), Expression::Identifier(identifier)
+                if identifier_symbol(self.scoping, identifier)
+                    .is_some_and(|symbol| self.fresh_locals.contains(&symbol)))
             && expression_root_symbol(self.scoping, &member.object)
                 .is_some_and(|symbol| self.reactive_symbols.contains(&symbol))
         {
