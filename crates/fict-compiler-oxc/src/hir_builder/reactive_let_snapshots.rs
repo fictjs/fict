@@ -18,6 +18,8 @@ impl Builder<'_, '_> {
         calls: &[CallFact],
         reactive_symbols: &BTreeSet<SymbolId>,
         state_symbols: &BTreeSet<SymbolId>,
+        imports: &runtime_callbacks::RuntimeImports,
+        aliases: &StaticHookAliases,
     ) {
         let owners: BTreeMap<(u32, u32), bool> = self
             .function_facts
@@ -41,8 +43,21 @@ impl Builder<'_, '_> {
             })
             .map(|call| (call.span.start(), call.span.end()))
             .collect();
-        let analysis =
-            LetSnapshots::new(self.semantic, reactive_symbols, state_symbols, owned_calls);
+        let analysis = LetSnapshots {
+            semantic: self.semantic,
+            owned_calls,
+            roots: reactive_symbols.union(state_symbols).copied().collect(),
+            state: state_symbols,
+            reader_calls: calls
+                .iter()
+                .filter(|call| {
+                    call.hook.is_none() && self.synchronous_reads.contains_key(&call.span)
+                })
+                .map(|call| call.span)
+                .collect(),
+            imports,
+            aliases,
+        };
         let mut diagnostics = Vec::new();
         for node in self.semantic.nodes().iter() {
             let AstKind::VariableDeclarator(declarator) = node.kind() else {
@@ -54,14 +69,6 @@ impl Builder<'_, '_> {
             ) {
                 continue;
             }
-            let BindingPattern::BindingIdentifier(identifier) = &declarator.id else {
-                continue;
-            };
-            let symbol = identifier.symbol_id();
-            if state_symbols.contains(&symbol) || !self.semantic.scoping().symbol_is_mutated(symbol)
-            {
-                continue;
-            }
             let Some(owner) = analysis.enclosing_function(node.id()) else {
                 continue;
             };
@@ -69,27 +76,34 @@ impl Builder<'_, '_> {
             let Some(hook) = owners.get(&(owner_span.start, owner_span.end)).copied() else {
                 continue;
             };
-            let Some(write) = analysis.reactive_write(symbol, declarator, owner, hook) else {
-                continue;
-            };
-            if !analysis.has_consumer(symbol, owner, hook, &mut BTreeSet::new()) {
-                continue;
-            }
-            diagnostics.push(
-                Diagnostic::new(
-                    DiagnosticCode::new("FICT-R006").expect("diagnostic literal"),
-                    DiagnosticSeverity::Warning,
-                    format!(
-                        "Mutable local `{}` stores a reactive read, but it is plain storage; reactive consumers that read it keep a one-time snapshot.",
-                        identifier.name
+            for identifier in declarator.id.get_binding_identifiers() {
+                let symbol = identifier.symbol_id();
+                if state_symbols.contains(&symbol)
+                    || !self.semantic.scoping().symbol_is_mutated(symbol)
+                    || !analysis.has_consumer(symbol, owner, hook, &mut BTreeSet::new())
+                {
+                    continue;
+                }
+                let Some(write) = analysis.reactive_write(identifier, declarator, owner, hook)
+                else {
+                    continue;
+                };
+                diagnostics.push(
+                    Diagnostic::new(
+                        DiagnosticCode::new("FICT-R006").expect("diagnostic literal"),
+                        DiagnosticSeverity::Warning,
+                        format!(
+                            "Mutable local `{}` stores a reactive read, but it is plain storage; reactive consumers that read it keep a one-time snapshot.",
+                            identifier.name
+                        ),
+                    )
+                    .with_primary_span(source_span(write))
+                    .with_guarantee_class(GuaranteeClass::Fallback)
+                    .with_help(
+                        "compute the value as a derived `const` (for example with reduce) or in JSX, or read an intentional snapshot with untrack(() => ...)",
                     ),
-                )
-                .with_primary_span(source_span(write))
-                .with_guarantee_class(GuaranteeClass::Fallback)
-                .with_help(
-                    "compute the value as a derived `const` (for example with reduce) or in JSX, or read an intentional snapshot with untrack(() => ...)",
-                ),
-            );
+                );
+            }
         }
         self.diagnostics.extend(diagnostics);
     }
@@ -98,53 +112,18 @@ impl Builder<'_, '_> {
 struct LetSnapshots<'s, 'a> {
     semantic: &'s Semantic<'a>,
     owned_calls: BTreeSet<(u32, u32)>,
-    reactive: &'s BTreeSet<SymbolId>,
+    roots: BTreeSet<SymbolId>,
     state: &'s BTreeSet<SymbolId>,
-    /// Reads of possibly reactive symbols outside `untrack`, sorted by source position.
-    reactive_reads: Vec<(u32, SymbolId, NodeId)>,
+    reader_calls: BTreeSet<SourceSpan>,
+    imports: &'s runtime_callbacks::RuntimeImports,
+    aliases: &'s StaticHookAliases,
 }
 
-impl<'s, 'a> LetSnapshots<'s, 'a> {
-    fn new(
-        semantic: &'s Semantic<'a>,
-        reactive: &'s BTreeSet<SymbolId>,
-        state: &'s BTreeSet<SymbolId>,
-        owned_calls: BTreeSet<(u32, u32)>,
-    ) -> Self {
-        let mut analysis = Self {
-            semantic,
-            owned_calls,
-            reactive,
-            state,
-            reactive_reads: Vec::new(),
-        };
-        let mut reads = Vec::new();
-        for symbol in reactive.union(state) {
-            for reference in semantic.symbol_references(*symbol) {
-                if !reference.is_read() || analysis.is_untracked(reference.node_id()) {
-                    continue;
-                }
-                let span = semantic.nodes().get_node(reference.node_id()).kind().span();
-                reads.push((span.start, *symbol, reference.node_id()));
-            }
-        }
-        reads.sort();
-        analysis.reactive_reads = reads;
-        analysis
-    }
-
-    fn is_untracked(&self, node: NodeId) -> bool {
-        self.semantic.nodes().ancestors(node).any(|ancestor| {
-            let AstKind::CallExpression(call) = ancestor.kind() else {
-                return false;
-            };
-            let Expression::Identifier(callee) = call.callee.get_inner_expression() else {
-                return false;
-            };
-            callee.name == "untrack"
-                && identifier_symbol(self.semantic.scoping(), callee)
-                    .is_some_and(|symbol| self.semantic.scoping().symbol_flags(symbol).is_import())
-        })
+impl<'a> LetSnapshots<'_, 'a> {
+    fn is_untrack(&self, call: &CallExpression<'_>) -> bool {
+        self.imports
+            .host(self.semantic.scoping(), self.aliases, &call.callee)
+            == Some(runtime_callbacks::RuntimeCallbackHost::Snapshot)
     }
 
     /// Whether reading `symbol` is a live reactive read. The builder's reactive set is a
@@ -154,20 +133,20 @@ impl<'s, 'a> LetSnapshots<'s, 'a> {
         if self.state.contains(&symbol) {
             return true;
         }
-        if !self.reactive.contains(&symbol) || !visiting.insert(symbol) {
+        if !self.roots.contains(&symbol) || !visiting.insert(symbol) {
             return false;
         }
         let source = match self.semantic.symbol_declaration(symbol).kind() {
             AstKind::VariableDeclarator(declarator) => match (&declarator.id, &declarator.init) {
                 (BindingPattern::BindingIdentifier(_), Some(init)) => {
                     match init.get_inner_expression() {
-                        Expression::CallExpression(_) => true,
+                        Expression::CallExpression(call) => !self.is_untrack(call),
                         Expression::ArrowFunctionExpression(_)
                         | Expression::FunctionExpression(_) => false,
                         _ => {
                             (declarator.kind == VariableDeclarationKind::Const
                                 || !self.semantic.scoping().symbol_is_mutated(symbol))
-                                && self.reads_source(init.span(), visiting)
+                                && self.reads_source(init, visiting)
                         }
                     }
                 }
@@ -184,27 +163,42 @@ impl<'s, 'a> LetSnapshots<'s, 'a> {
     /// The first live write of `symbol` whose value reads reactive state.
     fn reactive_write(
         &self,
-        symbol: SymbolId,
-        declarator: &VariableDeclarator<'_>,
+        identifier: &BindingIdentifier<'_>,
+        declarator: &VariableDeclarator<'a>,
         owner: NodeId,
         hook: bool,
     ) -> Option<Span> {
         let nodes = self.semantic.nodes();
+        let symbol = identifier.symbol_id();
         let overwritten_before = self.last_statement_assignment(symbol, owner);
         let killed = |node: NodeId, span: Span| {
             overwritten_before.is_some_and(|position| span.end <= position)
                 && self.enclosing_function(node) == Some(owner)
         };
-        let declarator_node = self.semantic.symbol_declaration(symbol).id();
-        if let Some(init) = &declarator.init
-            && !killed(declarator_node, declarator.span)
-            && !self.is_container_reference(init)
-            && self.reads_source(init.span(), &mut BTreeSet::new())
-        {
-            return Some(declarator.span);
+        if !killed(declarator.node_id.get(), declarator.span) {
+            let init = literal_members::destructured_value(self.semantic, declarator, symbol)
+                .or(declarator.init.as_ref());
+            if init.is_some_and(|init| {
+                !self.is_container_reference(init) && self.reads_source(init, &mut BTreeSet::new())
+            }) {
+                return Some(declarator.span);
+            }
+            // Defaults and computed keys belong only to the binding's own pattern path.
+            for ancestor in nodes
+                .ancestors(identifier.node_id.get())
+                .take_while(|n| n.id() != declarator.node_id.get())
+            {
+                let input = match ancestor.kind() {
+                    AstKind::AssignmentPattern(p) => Some(&p.right),
+                    AstKind::BindingProperty(p) if p.computed => p.key.as_expression(),
+                    _ => None,
+                };
+                if input.is_some_and(|expr| self.reads_source(expr, &mut BTreeSet::new())) {
+                    return Some(ancestor.kind().span());
+                }
+            }
         }
-        let mut writes: Vec<Span> = self
-            .semantic
+        self.semantic
             .symbol_references(symbol)
             .filter(|reference| reference.is_write())
             .filter_map(|reference| {
@@ -225,9 +219,7 @@ impl<'s, 'a> LetSnapshots<'s, 'a> {
                     && self.write_is_reactive(assignment, reference.node_id()))
                 .then_some(assignment.span)
             })
-            .collect();
-        writes.sort_by_key(|span| (span.start, span.end));
-        writes.into_iter().next()
+            .min_by_key(|span| (span.start, span.end))
     }
 
     /// Start of the last unconditional `symbol = ...` statement in the owner body. Setup writes
@@ -278,14 +270,14 @@ impl<'s, 'a> LetSnapshots<'s, 'a> {
                 AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => {
                     return false;
                 }
-                AstKind::IfStatement(statement) => Some(statement.test.span()),
-                AstKind::ConditionalExpression(expression) => Some(expression.test.span()),
-                AstKind::SwitchStatement(statement) => Some(statement.discriminant.span()),
-                AstKind::WhileStatement(statement) => Some(statement.test.span()),
-                AstKind::DoWhileStatement(statement) => Some(statement.test.span()),
-                AstKind::ForStatement(statement) => statement.test.as_ref().map(GetSpan::span),
-                AstKind::ForOfStatement(statement) => Some(statement.right.span()),
-                AstKind::ForInStatement(statement) => Some(statement.right.span()),
+                AstKind::IfStatement(statement) => Some(&statement.test),
+                AstKind::ConditionalExpression(expression) => Some(&expression.test),
+                AstKind::SwitchStatement(statement) => Some(&statement.discriminant),
+                AstKind::WhileStatement(statement) => Some(&statement.test),
+                AstKind::DoWhileStatement(statement) => Some(&statement.test),
+                AstKind::ForStatement(statement) => statement.test.as_ref(),
+                AstKind::ForOfStatement(statement) => Some(&statement.right),
+                AstKind::ForInStatement(statement) => Some(&statement.right),
                 AstKind::TryStatement(statement) if !hook => {
                     if self.contains_reactive_control(statement.span) {
                         return true;
@@ -309,24 +301,24 @@ impl<'s, 'a> LetSnapshots<'s, 'a> {
     fn contains_reactive_control(&self, span: Span) -> bool {
         self.semantic.nodes().iter().any(|node| {
             let test = match node.kind() {
-                AstKind::IfStatement(statement) => statement.test.span(),
-                AstKind::SwitchStatement(statement) => statement.discriminant.span(),
-                AstKind::ConditionalExpression(expression) => expression.test.span(),
-                AstKind::WhileStatement(statement) => statement.test.span(),
-                AstKind::DoWhileStatement(statement) => statement.test.span(),
+                AstKind::IfStatement(statement) => &statement.test,
+                AstKind::SwitchStatement(statement) => &statement.discriminant,
+                AstKind::ConditionalExpression(expression) => &expression.test,
+                AstKind::WhileStatement(statement) => &statement.test,
+                AstKind::DoWhileStatement(statement) => &statement.test,
                 _ => return false,
             };
-            span.start <= test.start
-                && test.end <= span.end
+            span.start <= test.span().start
+                && test.span().end <= span.end
                 && self.reads_source(test, &mut BTreeSet::new())
         })
     }
 
-    fn write_is_reactive(&self, assignment: &AssignmentExpression<'_>, reference: NodeId) -> bool {
+    fn write_is_reactive(&self, assignment: &AssignmentExpression<'a>, reference: NodeId) -> bool {
         if self.is_container_reference(&assignment.right) {
             return false;
         }
-        if self.reads_source(assignment.right.span(), &mut BTreeSet::new()) {
+        if self.reads_source(&assignment.right, &mut BTreeSet::new()) {
             return true;
         }
         // A synchronous iteration callback (`items.forEach(item => { total += item })`) stores
@@ -339,12 +331,12 @@ impl<'s, 'a> LetSnapshots<'s, 'a> {
         let (_, parent) = self.skip_parentheses(callback);
         matches!(parent, AstKind::CallExpression(call)
             if call.arguments.iter().any(|argument| argument.span() == callback_span)
-                && self.reads_source(call.callee.span(), &mut BTreeSet::new()))
+                && self.reads_source(&call.callee, &mut BTreeSet::new()))
     }
 
     /// Whether `expression` is a whole hook or factory result, such as `state = other` for
     /// `const other = useCounter()`. Storing the object keeps its accessors live; only the
-    /// value macros `$state`, `$memo` and `$async` read a value.
+    /// value macros and calls known to synchronously read captured state store a value.
     fn is_container_reference(&self, expression: &Expression<'_>) -> bool {
         let Expression::Identifier(identifier) = expression.get_inner_expression() else {
             return false;
@@ -363,25 +355,32 @@ impl<'s, 'a> LetSnapshots<'s, 'a> {
         matches!(
             declarator.init.as_ref().map(Expression::get_inner_expression),
             Some(Expression::CallExpression(call))
-                if !matches!(call.callee.get_inner_expression(),
+                if !self.reader_calls.contains(&source_span(call.span))
+                    && !matches!(call.callee.get_inner_expression(),
                     Expression::Identifier(callee)
                         if matches!(callee.name.as_str(), "$state" | "$memo" | "$async"))
         )
     }
 
-    /// Whether `span` reads a live reactive source outside functions nested in it.
-    fn reads_source(&self, span: Span, visiting: &mut BTreeSet<SymbolId>) -> bool {
-        let start = self
-            .reactive_reads
-            .partition_point(|(position, ..)| *position < span.start);
-        self.reactive_reads[start..]
-            .iter()
-            .take_while(|(position, ..)| *position < span.end)
-            .any(|(_, symbol, node)| {
-                !self.enclosing_function(*node).is_some_and(|function| {
-                    let function = self.semantic.nodes().get_node(function).kind().span();
-                    span.start <= function.start && function.end <= span.end
-                }) && self.is_source(*symbol, visiting)
+    fn reads_source(&self, expr: &Expression<'a>, visiting: &mut BTreeSet<SymbolId>) -> bool {
+        let nodes = self.semantic.nodes();
+        if nodes.ancestor_kinds(expr.node_id()).any(|kind| {
+            matches!(kind, AstKind::CallExpression(call)
+            if self.is_untrack(call) && call.arguments.first().and_then(Argument::as_expression)
+                .and_then(explicit_snapshots::synchronous_callback_body)
+                .is_some_and(|body| body.span.contains_inclusive(expr.span())))
+        }) {
+            return false;
+        }
+        let scope = nodes.get_node(expr.node_id()).scope_id();
+        let scoping = self.semantic.scoping();
+        implicit_reads::lexical_reads(self.semantic, &self.roots, expr, true)
+            .into_iter()
+            .any(|symbol| {
+                scoping
+                    .scope_ancestors(scope)
+                    .any(|s| s == scoping.symbol_scope_id(symbol))
+                    && self.is_source(symbol, visiting)
             })
     }
 

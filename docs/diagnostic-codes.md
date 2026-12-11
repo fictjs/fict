@@ -517,9 +517,11 @@ The diagnostic is also required when `lazyConditional: false` disables the EmitI
 A reassigned `let` or `var` that stores a reactive read is ordinary storage, so the diagnostic is
 also reported when such a local is read by JSX (other than event handlers and `ref`), a
 `$memo`/`$effect` callback, a component's returned value, or a value a hook returns unchanged.
-This covers assignments, loop accumulation (`total += item * count`) and synchronous callbacks
-such as `forEach`. Writes inside control flow that already forms a reactive region are reported
-by the control-flow form of this diagnostic instead.
+This covers bindings introduced by object or array destructuring, reads through local synchronous
+functions, loop accumulation (`total += item * count`) and callbacks such as `forEach`. An
+explicit snapshot uses the `untrack` export from Fict, including its import aliases. Writes inside control
+flow that already forms a reactive region are reported by the control-flow form of this diagnostic
+instead.
 
 **Impact:** Opt-out builds permit this unsupported shape; they do not guarantee that it remains
 reactive. A predicate may be evaluated only during component setup. For example,

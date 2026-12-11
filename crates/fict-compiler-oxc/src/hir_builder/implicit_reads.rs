@@ -106,15 +106,7 @@ pub(super) fn collect<'a>(
             // that reads those bindings directly; side effects already observed during the
             // partial evaluation still withhold the repeatable certification.
             let repeatable = eval.repeatable;
-            let mut scan = LexicalCaptures {
-                semantic,
-                roots: &roots,
-                captured: BTreeSet::new(),
-                followed: BTreeSet::new(),
-                invoked: 0,
-            };
-            scan.visit_expression(expr);
-            (scan.captured, repeatable)
+            (lexical_reads(semantic, &roots, expr, false), repeatable)
         };
         let captured: BTreeSet<_> = captured
             .iter()
@@ -840,7 +832,33 @@ struct LexicalCaptures<'a, 's> {
     roots: &'s BTreeSet<SymbolId>,
     captured: BTreeSet<SymbolId>,
     followed: BTreeSet<SymbolId>,
+    pending: Vec<SymbolId>,
+    include_direct: bool,
     invoked: u32,
+}
+
+/// Collect reads at the evaluation site and/or inside the synchronous functions it calls.
+pub(super) fn lexical_reads<'a>(
+    semantic: &Semantic<'a>,
+    roots: &BTreeSet<SymbolId>,
+    expression: &Expression<'a>,
+    include_direct: bool,
+) -> BTreeSet<SymbolId> {
+    let mut scan = LexicalCaptures {
+        semantic,
+        roots,
+        captured: BTreeSet::new(),
+        followed: BTreeSet::new(),
+        pending: Vec::new(),
+        include_direct,
+        invoked: 0,
+    };
+    scan.visit_expression(expression);
+    scan.invoked = 1;
+    while let Some(symbol) = scan.pending.pop() {
+        scan.follow(symbol);
+    }
+    scan.captured
 }
 
 impl<'a> LexicalCaptures<'a, '_> {
@@ -858,25 +876,32 @@ impl<'a> LexicalCaptures<'a, '_> {
             Expression::FunctionExpression(function)
                 if !function.r#async && !function.generator =>
             {
+                if self.include_direct {
+                    self.visit_formal_parameters(&function.params);
+                }
                 if let Some(body) = &function.body {
                     self.visit_function_body(body);
                 }
             }
-            Expression::Identifier(id) => self.follow(id),
+            Expression::Identifier(id) => {
+                if let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
+                    && (self.include_direct || !self.roots.contains(&symbol))
+                    && self.followed.insert(symbol)
+                {
+                    self.pending.push(symbol);
+                }
+            }
             _ => {}
         }
         self.invoked -= 1;
     }
 
-    fn follow(&mut self, identifier: &IdentifierReference<'a>) {
-        let Some(symbol) = identifier_symbol(self.semantic.scoping(), identifier) else {
-            return;
-        };
-        if self.roots.contains(&symbol) || !self.followed.insert(symbol) {
-            return;
-        }
+    fn follow(&mut self, symbol: SymbolId) {
         match self.semantic.symbol_declaration(symbol).kind() {
             AstKind::Function(function) if !function.r#async && !function.generator => {
+                if self.include_direct {
+                    self.visit_formal_parameters(&function.params);
+                }
                 if let Some(body) = &function.body {
                     self.visit_function_body(body);
                 }
@@ -893,8 +918,11 @@ impl<'a> LexicalCaptures<'a, '_> {
 
 impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
     fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
-        if self.invoked != 0
-            && let Some(symbol) = identifier_symbol(self.semantic.scoping(), identifier)
+        if (self.include_direct || self.invoked != 0)
+            && let Some(reference) = identifier.reference_id.get()
+            && let reference = self.semantic.scoping().get_reference(reference)
+            && reference.is_read()
+            && let Some(symbol) = reference.symbol_id()
             && self.roots.contains(&symbol)
         {
             self.captured.insert(symbol);
@@ -909,17 +937,18 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
             }
             _ => pure_global_call(self.semantic.scoping(), callee).as_deref() == Some("Array.from"),
         };
-        match callee {
-            Expression::ArrowFunctionExpression(_)
-            | Expression::FunctionExpression(_)
-            | Expression::Identifier(_) => self.invoke(callee),
-            _ => self.visit_expression(&call.callee),
+        // Inference handles direct call targets and arguments separately. A snapshot
+        // must include their reads as well as those inside the invoked function.
+        if self.include_direct || !matches!(callee, Expression::Identifier(_)) {
+            self.visit_expression(&call.callee);
         }
+        self.invoke(callee);
         for argument in &call.arguments {
-            match argument.as_expression() {
-                Some(argument) if host => self.invoke(argument),
-                Some(argument) => self.visit_expression(argument),
-                None => self.visit_argument(argument),
+            if self.include_direct || !host || argument.as_expression().is_none() {
+                self.visit_argument(argument);
+            }
+            if host && let Some(argument) = argument.as_expression() {
+                self.invoke(argument);
             }
         }
     }

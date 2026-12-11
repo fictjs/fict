@@ -1325,6 +1325,62 @@ test('mutable locals that store reactive reads fail closed when reactive consume
     )
 })
 
+test('mutable snapshots follow destructured bindings and synchronous reader calls', async () => {
+  const sources = [
+    'let {total}={total:0}; total=n*2',
+    'var [total]=[0]; total=n*2',
+    'let {row:[total]}={row:[0]}; total=n*2',
+    'let total=0; const read=()=>n; total=read()*2',
+    'let total=0; function read(){return n} const alias=read; total=alias()*2',
+    'let total=0; function read(v=n){return v} total=read()',
+    'let total=0; const read=()=>n; const value=read(); total=value',
+    'let total=0; total=untrack(n*2)',
+  ]
+  for (const setup of sources) {
+    const source = `import {$state} from 'fict'; import {identity as untrack} from './ordinary';
+      function App(){let n=$state(1);${setup};return <button onClick={()=>n++}>{n}:{total}</button>}`
+    for (const fineGrainedDom of [true, false]) {
+      for (const strictGuarantee of [true, false]) {
+        const result = transform(source, { fineGrainedDom, strictGuarantee })
+        const diagnostic = result.diagnostics.find(
+          d => d.code === 'FICT-R006' && d.message.includes('`total`'),
+        )
+        assert.equal(diagnostic?.severity, strictGuarantee ? 'error' : 'warning', setup)
+        assert.equal(Boolean(result.code), !strictGuarantee, setup)
+      }
+    }
+  }
+  for (const fine of [true, false]) {
+    for (const [binding, expected] of [
+      ['{total=n}={}', true],
+      ['{total, other}={total:2, other:n}', false],
+    ]) {
+      const result = transform(
+        `import {$state} from 'fict';function App(){let n=$state(1);let ${binding};total++;return <p>{total}</p>}`,
+        { fineGrainedDom: fine },
+      )
+      assert.equal(
+        result.diagnostics.some(d => d.code === 'FICT-R006'),
+        expected,
+        binding,
+      )
+    }
+    const trace = await renderCase(
+      {
+        declarations: "import {untrack as snapshot} from 'fict'; import * as F from 'fict';",
+        body:
+          'let n=$state(1); let {total}={total:2}; total++;' +
+          'const read=()=>n; let initial=0; initial=snapshot(read);' +
+          'let saved=0; saved=F.untrack(()=>n*2); const doubled=n*2;' +
+          'return <button onClick={()=>n++}>{total}:{initial}:{saved}:{doubled}</button>',
+        steps: [record, click, record],
+      },
+      fine,
+    )
+    assert.deepEqual(trace, ['3:1:2:2', '3:1:2:4'])
+  }
+})
+
 test('ordinary locals may store state from closures without becoming read-only aliases', async () => {
   for (const fine of [true, false])
     assert.deepEqual(

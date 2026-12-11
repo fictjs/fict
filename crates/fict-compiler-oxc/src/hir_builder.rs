@@ -2425,6 +2425,8 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &calls.calls,
             &reactive_symbols.reactive,
             &reactive_symbols.state,
+            &runtime_imports,
+            &static_hook_aliases,
         );
         self.validate_memo_side_effects(program, &calls.calls, &memo_contracts);
         self.validate_inline_jsx_functions(program, &runtime_imports, &static_hook_aliases);
