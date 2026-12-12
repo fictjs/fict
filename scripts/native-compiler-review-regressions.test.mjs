@@ -2258,3 +2258,36 @@ test('shadowed builtin methods cannot use a local method purity proof', async ()
     'const total=$memo(()=>{const box={max(a,b){return a+b}};return box.max(n,n)})',
   )
 })
+
+test('memo callbacks follow forwarded parameters, aliases and captured arguments', async () => {
+  for (const body of [
+    'const run=fn=>{const f=fn;f()};run(()=>hits++)',
+    'const run=fn=>fn();const f=fn=>run(fn);f(()=>hits++)',
+    'const run=fn=>fn();const f=fn=>run(fn);f(()=>hits++);f(()=>0)',
+    'const run=fn=>{const f=()=>fn();f()};run(()=>hits++)',
+    'const run=fn=>fn();const f=fn=>run(()=>fn());f(()=>hits++)',
+    'const run=fn=>fn();const f=fn=>run.bind(null,fn)();f(()=>hits++)',
+    'const box={map(fn){const f=fn;return f(n)}};box.map(v=>hits++)',
+    'const run=f=>f();const box={map(fn){return run(fn)}};box.map(v=>hits++)',
+    'const pass=fn=>fn();const run=fn=>{const f=fn;pass(f)};run.call(null,()=>hits++)',
+    'const pass=fn=>fn();const run=fn=>{const f=fn;pass(f)};run.apply(null,[()=>hits++])',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const run=fn=>0;const f=fn=>run(fn);f(()=>hits++)',
+    'const run=fn=>{const f=fn;return f};run(()=>hits++)',
+    'const run=fn=>{const f=()=>fn();return f};run(()=>hits++)',
+    'const run=fn=>fn();const f=fn=>run(fn);f(()=>1)',
+    'const run=fn=>fn();const f=fn=>run(()=>fn());f(()=>1)',
+    'const box={map(fn){const f=fn;return f(n)}};box.map(v=>v)',
+    'const run=(f,k)=>k?run(f,k-1):f();run(()=>1,2)',
+    'const run=(f,k)=>k?run(f,k-1):f();run(()=>1,0);const ignore=fn=>()=>fn();ignore(()=>hits++)',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})

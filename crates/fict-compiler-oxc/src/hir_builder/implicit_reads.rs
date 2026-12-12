@@ -825,25 +825,6 @@ fn is_opaque_reactive_binding(semantic: &Semantic<'_>, symbol: SymbolId) -> bool
 
 /// Methods that, on the receivers Fict treats as synchronous callback hosts, invoke a
 /// callback argument before returning.
-const SYNCHRONOUS_CALLBACK_METHODS: &[&str] = &[
-    "every",
-    "filter",
-    "find",
-    "findIndex",
-    "findLast",
-    "findLastIndex",
-    "flatMap",
-    "forEach",
-    "map",
-    "reduce",
-    "reduceRight",
-    "replace",
-    "replaceAll",
-    "some",
-    "sort",
-    "toSorted",
-];
-
 /// Conservative fallback for an expression the evaluation could not model: the reactive
 /// bindings read by functions the expression invokes synchronously. A function only
 /// created or passed to an unknown call is inert here, exactly as in the evaluation.
@@ -997,7 +978,10 @@ pub(super) fn callback_index(scoping: &Scoping, callee: &Expression<'_>) -> Opti
         callee
             .get_member_expr()
             .and_then(|m| m.static_property_name())
-            .filter(|name| SYNCHRONOUS_CALLBACK_METHODS.contains(name))
+            .filter(|name| {
+                invocation::ARRAY_CALLBACK_METHODS.contains(name)
+                    || matches!(*name, "sort" | "replace" | "replaceAll")
+            })
             .map(|name| usize::from(matches!(name, "replace" | "replaceAll")))
     }
 }

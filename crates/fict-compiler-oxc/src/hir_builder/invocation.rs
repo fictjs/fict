@@ -1,7 +1,77 @@
-//! Which parameter initializers can run at a synchronous call site.
+//! Match parameters and callbacks at synchronous call sites.
 use super::*;
 use oxc::ast::ast::FormalParameters;
 use oxc::syntax::node::NodeId;
+
+pub(super) const ARRAY_CALLBACK_METHODS: &[&str] = &[
+    "map",
+    "filter",
+    "flatMap",
+    "forEach",
+    "some",
+    "every",
+    "find",
+    "findIndex",
+    "findLast",
+    "findLastIndex",
+    "reduce",
+    "reduceRight",
+    "toSorted",
+];
+
+/// Treat a parameter as a callback only where it is actually invoked.
+/// Values and uses can arrive in either order when two callers share a
+/// forwarding function. Match each edge once, including in recursive calls.
+#[derive(Default)]
+pub(super) struct Callbacks<'a>(BTreeMap<SymbolId, Parameter<'a>>);
+
+#[derive(Default)]
+struct Parameter<'a> {
+    values: BTreeMap<NodeId, &'a Expression<'a>>,
+    uses: BTreeSet<Option<NodeId>>,
+}
+
+impl<'a> Callbacks<'a> {
+    pub(super) fn bind(
+        &mut self,
+        semantic: &Semantic<'a>,
+        params: &'a FormalParameters<'a>,
+        site: Option<NodeId>,
+    ) -> Vec<(&'a Expression<'a>, Option<NodeId>)> {
+        let mut calls = Vec::new();
+        for (param, arg) in params
+            .items
+            .iter()
+            .zip(arguments(semantic, site).into_iter().flatten())
+        {
+            if let BindingPattern::BindingIdentifier(id) = &param.pattern
+                && !semantic.scoping().symbol_is_mutated(id.symbol_id())
+            {
+                let binding = self.0.entry(id.symbol_id()).or_default();
+                if binding.values.insert(arg.node_id(), arg).is_none() {
+                    calls.extend(binding.uses.iter().map(|&site| (arg, site)));
+                }
+            }
+        }
+        calls
+    }
+
+    pub(super) fn invoked(
+        &mut self,
+        semantic: &Semantic<'a>,
+        value: &Expression<'a>,
+        site: Option<NodeId>,
+    ) -> Option<impl Iterator<Item = &'a Expression<'a>> + '_> {
+        let Expression::Identifier(id) = value else {
+            return None;
+        };
+        let binding = self
+            .0
+            .get_mut(&identifier_symbol(semantic.scoping(), id)?)?;
+        let first = binding.uses.insert(site);
+        Some(binding.values.values().copied().filter(move |_| first))
+    }
+}
 
 /// A bound call prepends the stored arguments (excluding thisArg). Stop at
 /// the first spread, where positional correspondence becomes unknown.

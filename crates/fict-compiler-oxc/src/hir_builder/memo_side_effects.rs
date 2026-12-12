@@ -22,7 +22,7 @@ use oxc::{
 };
 
 use super::{
-    identifier_symbol,
+    identifier_symbol, invocation,
     literal_members::{access, callable},
     source_span,
 };
@@ -81,20 +81,6 @@ const EFFECTFUL_CALLS: &[&str] = &[
     "cancelAnimationFrame",
 ];
 
-const USER_CODE_INVOKING_BUILTINS: &[&str] = &[
-    "JSON.parse",
-    "JSON.stringify",
-    "Object.values",
-    "Object.entries",
-    "Array.from",
-    "String",
-    "Number",
-    "parseInt",
-    "parseFloat",
-    "isNaN",
-    "isFinite",
-];
-
 const MUTATING_MEMBER_PROPERTIES: &[&str] = &[
     "set",
     "add",
@@ -109,24 +95,9 @@ const MUTATING_MEMBER_PROPERTIES: &[&str] = &[
     "replaceWith",
 ];
 
-const ARRAY_CALLBACK_METHODS: &[&str] = &[
-    "map",
-    "filter",
-    "flatMap",
-    "forEach",
-    "some",
-    "every",
-    "find",
-    "findIndex",
-    "findLast",
-    "findLastIndex",
-    "reduce",
-    "reduceRight",
-    "toSorted",
-];
-
 pub(super) fn local_array_method(method: &str) -> bool {
-    fict_hir::is_mutating_array_method(method) || ARRAY_CALLBACK_METHODS.contains(&method)
+    fict_hir::is_mutating_array_method(method)
+        || invocation::ARRAY_CALLBACK_METHODS.contains(&method)
 }
 
 #[derive(Default)]
@@ -252,27 +223,18 @@ struct MemoSideEffectAnalyzer<'s, 'a> {
         Option<NodeId>,
     )>,
     found: bool,
-    arguments: std::collections::BTreeMap<SymbolId, &'a Expression<'a>>,
+    arguments: invocation::Callbacks<'a>,
 }
 
 impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
     fn inspect_body(
         &mut self,
-        params: &FormalParameters<'a>,
+        params: &'a FormalParameters<'a>,
         body: &FunctionBody<'a>,
         site: Option<NodeId>,
     ) {
-        // An ordinary method named map may call one of its parameters. Follow
-        // the actual function only when that parameter is invoked.
-        self.arguments.clear();
-        if let Some(args) = super::invocation::arguments(self.semantic, site) {
-            for (param, arg) in params.items.iter().zip(args) {
-                if let BindingPattern::BindingIdentifier(id) = &param.pattern
-                    && !self.semantic.scoping().symbol_is_mutated(id.symbol_id())
-                {
-                    self.arguments.insert(id.symbol_id(), arg);
-                }
-            }
+        for (argument, use_site) in self.arguments.bind(self.semantic, params, site) {
+            self.enqueue_call(argument, use_site);
         }
         self.locals.visit_formal_parameters(params);
         self.locals.visit_function_body(body);
@@ -292,16 +254,16 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
 
     // The same function can be called both with and without a defaulted argument.
     fn enqueue_call(&mut self, callee: &Expression<'a>, site: Option<NodeId>) -> bool {
-        let callee = match callee.get_inner_expression() {
-            Expression::Identifier(id) => identifier_symbol(self.semantic.scoping(), id)
-                .and_then(|symbol| self.arguments.get(&symbol).copied())
-                .unwrap_or(callee),
-            _ => callee,
-        };
-        let choices = alternatives(self.semantic, callee);
+        let mut choices = alternatives(self.semantic, callee);
         let mut resolved = !choices.is_empty();
-        for value in choices {
-            resolved &= self.enqueue_target(value, site);
+        while let Some(value) = choices.pop() {
+            if let Some(args) = self.arguments.invoked(self.semantic, value, site) {
+                for arg in args {
+                    choices.extend(alternatives(self.semantic, arg));
+                }
+            } else {
+                resolved &= self.enqueue_target(value, site);
+            }
         }
         resolved
     }
@@ -493,7 +455,7 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
             if callback.is_none_or(|arg| self.is_undefined_argument(arg)) {
                 return false;
             }
-        } else if !ARRAY_CALLBACK_METHODS.contains(&method) {
+        } else if !invocation::ARRAY_CALLBACK_METHODS.contains(&method) {
             return false;
         }
         !callback
@@ -626,40 +588,25 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
     }
 
     fn is_user_code_invoking_builtin(&self, name: &str, call: &CallExpression<'_>) -> bool {
-        if !USER_CODE_INVOKING_BUILTINS.contains(&name) {
-            return false;
-        }
-        if call
-            .arguments
-            .iter()
-            .any(|argument| matches!(argument, Argument::SpreadElement(_)))
-        {
-            return true;
-        }
-        let arguments = call
-            .arguments
-            .iter()
-            .filter_map(Argument::as_expression)
-            .collect::<Vec<_>>();
-        match name {
-            "JSON.parse" => arguments.get(1).is_some(),
-            "JSON.stringify" => arguments
-                .iter()
-                .any(|argument| !is_plain_memo_data_value(argument)),
-            "Object.values" | "Object.entries" => arguments
-                .first()
+        let mut values = call.arguments.iter().filter_map(Argument::as_expression);
+        let can_invoke = match name {
+            "JSON.parse" => call.arguments.len() > 1,
+            "JSON.stringify" => !values.all(is_plain_memo_data_value),
+            "Object.values" | "Object.entries" => values
+                .next()
                 .is_some_and(|source| !is_plain_memo_data_value(source)),
             "Array.from" => {
-                arguments.get(1).is_some()
-                    || arguments
-                        .first()
+                call.arguments.len() > 1
+                    || values
+                        .next()
                         .is_some_and(|source| !is_plain_array_from_source(source))
             }
-            "String" | "Number" | "parseInt" | "parseFloat" | "isNaN" | "isFinite" => arguments
-                .iter()
-                .any(|argument| !is_plain_primitive_memo_value(argument)),
-            _ => false,
-        }
+            "String" | "Number" | "parseInt" | "parseFloat" | "isNaN" | "isFinite" => {
+                !values.all(is_plain_primitive_memo_value)
+            }
+            _ => return false,
+        };
+        can_invoke || call.arguments.iter().any(Argument::is_spread)
     }
 
     fn visit_class_property(&mut self, property: &PropertyDefinition<'a>) {
