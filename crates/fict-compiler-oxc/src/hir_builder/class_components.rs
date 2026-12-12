@@ -153,6 +153,7 @@ impl<'a> Visit<'a> for Schedule<'a> {
 enum Change {
     Local(SymbolId, NodeId),
     Field(NodeId, String, Option<NodeId>),
+    Visibility((NodeId, String), bool),
 }
 
 pub(super) struct ClassBindingCollector<'s> {
@@ -161,6 +162,7 @@ pub(super) struct ClassBindingCollector<'s> {
     pub(super) bindings: BTreeMap<SymbolId, SourceSpan>,
     rejected: BTreeSet<SourceSpan>,
     changes: Vec<Change>,
+    hidden: BTreeSet<(NodeId, String)>,
     results: BTreeMap<NodeId, NodeId>,
     getters: BTreeMap<NodeId, NodeId>,
     methods: BTreeMap<NodeId, BTreeMap<String, NodeId>>,
@@ -178,6 +180,7 @@ impl<'s> ClassBindingCollector<'s> {
             bindings: BTreeMap::new(),
             rejected: BTreeSet::new(),
             changes: Vec::new(),
+            hidden: BTreeSet::new(),
             results: BTreeMap::new(),
             getters: BTreeMap::new(),
             methods: BTreeMap::new(),
@@ -357,6 +360,28 @@ impl<'s> ClassBindingCollector<'s> {
                 }
                 None
             }
+            ("Object" | "Reflect", "defineProperty") => {
+                let key =
+                    static_from_entries_key_name(literal_members::stored(self.semantic, arg(1)?))?;
+                self.define(dest, key, self.value(arg(2)?));
+                (global == "Object").then_some(dest)
+            }
+            ("Object", "defineProperties" | "create") => {
+                let target = if method == "create" {
+                    let id = c.node_id.get();
+                    self.parents.insert(id, dest);
+                    self.fields.insert(id, BTreeMap::new());
+                    id
+                } else {
+                    dest
+                };
+                if let Some(descriptors) = arg(1) {
+                    for (key, desc) in self.copy(self.value(descriptors)) {
+                        self.define(target, key, desc);
+                    }
+                }
+                Some(target)
+            }
             ("Object", "assign") => {
                 for source in c.arguments.iter().skip(1) {
                     for (key, value) in self.copy(self.value(source.as_expression()?)) {
@@ -368,6 +393,66 @@ impl<'s> ClassBindingCollector<'s> {
             ("Object", "freeze" | "seal" | "preventExtensions") => Some(dest),
             _ => None,
         }
+    }
+
+    fn define(&mut self, dest: NodeId, key: String, desc: NodeId) {
+        if !self.fields.contains_key(&desc) {
+            return;
+        }
+        let prior = self
+            .fields
+            .get(&dest)
+            .and_then(|fields| fields.get(&key))
+            .copied();
+        let slot = (dest, key.clone());
+        let was_hidden = self.hidden.contains(&slot);
+        // Updating an existing property preserves omitted attributes. A new
+        // descriptor starts non-enumerable, unlike an ordinary assignment.
+        let hidden = self
+            .member(desc, "enumerable")
+            .map(|e| match self.semantic.nodes().get_node(e).kind() {
+                AstKind::BooleanLiteral(v) => !v.value,
+                AstKind::NumericLiteral(v) => v.value == 0.0,
+                AstKind::StringLiteral(v) => v.value.is_empty(),
+                AstKind::NullLiteral(_) | AstKind::IdentifierReference(_) => true,
+                _ => false,
+            })
+            .unwrap_or(prior.is_none() || was_hidden);
+        if hidden != was_hidden {
+            self.changes
+                .push(Change::Visibility(slot.clone(), was_hidden));
+            if hidden {
+                self.hidden.insert(slot);
+            } else {
+                self.hidden.remove(&slot);
+            }
+        }
+        let value = if let Some(getter) = self.member(desc, "get") {
+            let marker = match self.semantic.nodes().get_node(desc).kind() {
+                AstKind::ObjectExpression(o) => o
+                    .properties
+                    .iter()
+                    .find_map(|p| match p {
+                        OxcObjectPropertyKind::ObjectProperty(p)
+                            if p.key.static_name().as_deref() == Some("get") =>
+                        {
+                            Some(p.node_id.get())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(desc),
+                _ => desc,
+            };
+            self.getters.insert(marker, getter);
+            marker
+        } else if self.member(desc, "set").is_some() {
+            prior
+                .filter(|id| self.getters.contains_key(id))
+                .unwrap_or(MISSING)
+        } else {
+            self.member(desc, "value").or(prior).unwrap_or(MISSING)
+        };
+        self.put(dest, key, value);
     }
 
     fn check(&mut self, element: &JSXElement<'s>) {
@@ -393,6 +478,10 @@ impl<'s> ClassBindingCollector<'s> {
     }
 
     fn remove(&mut self, dest: NodeId, key: String) {
+        let slot = (dest, key.clone());
+        if self.hidden.remove(&slot) {
+            self.changes.push(Change::Visibility(slot, true));
+        }
         if let Some(old) = self.fields.get_mut(&dest).and_then(|f| f.remove(&key)) {
             self.changes.push(Change::Field(dest, key, Some(old)));
         }
@@ -412,6 +501,13 @@ impl<'s> ClassBindingCollector<'s> {
             match change {
                 Change::Local(symbol, old) => {
                     self.values.insert(symbol, old);
+                }
+                Change::Visibility(slot, was_hidden) => {
+                    if was_hidden {
+                        self.hidden.insert(slot);
+                    } else {
+                        self.hidden.remove(&slot);
+                    }
                 }
                 Change::Field(dest, key, old) => {
                     let slots = self.fields.entry(dest).or_default();
@@ -453,6 +549,7 @@ impl<'s> ClassBindingCollector<'s> {
             .get(&source)
             .into_iter()
             .flat_map(|f| f.keys())
+            .filter(|k| !self.hidden.contains(&(source, (*k).clone())))
             .map(|k| (k.clone(), self.member(source, k).unwrap_or(MISSING)))
             .collect()
     }

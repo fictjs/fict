@@ -7247,3 +7247,93 @@ test('resolve reflected components on the selected receiver and drop deleted slo
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('resolve descriptor components without copying nonenumerable or inherited fields', () => {
+  for (const [declarations, tag] of [
+    ['const UI={};Object.defineProperty(UI,"View",{value:class{}})', 'UI.View'],
+    ["const UI={};Reflect.defineProperty(UI,'View',{value:class{}})", 'UI.View'],
+    ["const UI=Object.defineProperty({},'View',{value:class{}})", 'UI.View'],
+    [
+      'const UI=Object.defineProperties({},{Other:{value:()=>null},View:{value:class{}}})',
+      'UI.View',
+    ],
+    ['const UI={};const defs={View:{value:class{}}};Object.defineProperties(UI,defs)', 'UI.View'],
+    ["const d={value:class{}};const UI={};Object.defineProperty(UI,'View',d)", 'UI.View'],
+    ["const UI={};Object.defineProperty(UI,'View',{get(){return class{}}})", 'UI.View'],
+    ["const UI={C:class{}};Object.defineProperty(UI,'View',{get(){return this.C}})", 'UI.View'],
+    [
+      "const o={};Object.defineProperty(o,'View',{enumerable:true,value:class{}});const UI={...o}",
+      'UI.View',
+    ],
+    ["const o={};Object.defineProperty(o,'View',{value:class{}});const {View}=o", 'View'],
+    [
+      "const o={View:()=>null};Object.defineProperty(o,'View',{value:class{}});const UI={...o}",
+      'UI.View',
+    ],
+    ['const UI=Object.create({View:class{}})', 'UI.View'],
+    ['const UI=Object.create(null,{View:{value:class{}}})', 'UI.View'],
+    [
+      "const o={};Object.defineProperty(o,'View',{value:class{},configurable:true});Object.defineProperty(o,'View',{enumerable:true});const UI={...o}",
+      'UI.View',
+    ],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ["const UI={View:class{}};Object.defineProperty(UI,'View',{value:()=>null})", 'UI.View'],
+    ['const UI={View:class{}};Object.defineProperties(UI,{View:{value:()=>null}})', 'UI.View'],
+    [
+      "const o={};Object.defineProperty(o,'View',{value:class{}});const UI={View:()=>null,...o}",
+      'UI.View',
+    ],
+    [
+      "const o={};Object.defineProperty(o,'View',{value:class{}});const UI=Object.assign({View:()=>null},o)",
+      'UI.View',
+    ],
+    ["const o={};Object.defineProperty(o,'View',{value:class{}});const {...UI}=o", 'UI.View'],
+    [
+      "const o={View:class{}};Object.defineProperty(o,'View',{enumerable:false});const UI={...o}",
+      'UI.View',
+    ],
+    ['const UI=Object.create({View:class{}},{View:{value:()=>null}})', 'UI.View'],
+    ['const o=Object.create({View:class{}});const UI={...o}', 'UI.View'],
+    [
+      "const Object={defineProperty(){}};const UI={};Object.defineProperty(UI,'View',{value:class{}})",
+      'UI.View',
+    ],
+  ])
+    assertClassComponent(declarations, tag, false)
+})
+
+test('retain visibility on descriptor updates and distinguish setter replacements', () => {
+  for (const [declarations, tag] of [
+    [
+      "const o={};Object.defineProperty(o,'View',{value:class{},enumerable:1});const UI={...o}",
+      'UI.View',
+    ],
+    [
+      "const UI={get View(){return class{}}};Object.defineProperty(UI,'View',{set(x){}})",
+      'UI.View',
+    ],
+    [
+      "const UI={View:class{}};function f(){Object.defineProperty(UI,'View',{enumerable:false})};const A={...UI}",
+      'A.View',
+    ],
+    [
+      "const o={};Object.defineProperty(o,'View',{value:1,configurable:true});delete o.View;o.View=class{};const UI={...o}",
+      'UI.View',
+    ],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ["const UI={View:class{}};Object.defineProperty(UI,'View',{set(x){}})", 'UI.View'],
+    [
+      "const o={};Object.defineProperty(o,'View',{value:class{},enumerable:0});const UI={...o}",
+      'UI.View',
+    ],
+    [
+      "const o={};Object.defineProperty(o,'View',{value:class{},configurable:true});function f(){Object.defineProperty(o,'View',{enumerable:true})};const UI={...o}",
+      'UI.View',
+    ],
+  ])
+    assertClassComponent(declarations, tag, false)
+})
