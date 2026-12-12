@@ -377,12 +377,16 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     fn reads_source(&self, expr: &Expression<'a>, visiting: &mut BTreeSet<SymbolId>) -> bool {
         let nodes = self.semantic.nodes();
-        // A literal signal used exclusively through zero-argument reads has no
-        // writer or escaped handle. Copying that value before reassigning a plain
-        // local cannot go stale. A function-valued state can itself read signals.
-        if let Expression::CallExpression(read) = expr.get_inner_expression()
-            && read.arguments.is_empty()
-            && let Expression::Identifier(id) = read.callee.get_inner_expression()
+        // Assignment defaults and zero-argument reads of a literal signal
+        // cannot go stale if the handle has no writer or other escape.
+        let value = expr.get_inner_expression();
+        let read = match value {
+            Expression::CallExpression(call) if call.arguments.is_empty() => {
+                call.callee.get_inner_expression()
+            }
+            _ => value,
+        };
+        if let Expression::Identifier(id) = read
             && let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
             && self.state.contains(&symbol)
             && let AstKind::VariableDeclarator(decl) =
@@ -398,6 +402,12 @@ impl<'a> LetSnapshots<'_, 'a> {
                 let (target, parent) = self.skip_parentheses(reference.node_id());
                 matches!(parent, AstKind::CallExpression(call)
                     if call.arguments.is_empty() && call.callee.node_id() == target)
+                    || (reference.node_id() == value.node_id()
+                        && matches!(
+                            parent,
+                            AstKind::AssignmentTargetWithDefault(_)
+                                | AstKind::AssignmentTargetPropertyIdentifier(_)
+                        ))
             })
         {
             return false;

@@ -2238,3 +2238,10 @@ test('call and apply pass actual arguments to callback and default checks', asyn
     'const total=$memo(()=>{const box={call(x=fail()){return x}};function fail(){throw Error()};return box.call(2)*n})',
   )
 })
+
+test('a literal state used only as a pattern default has no live writer', async () => {
+  for (const pattern of ['[t=fixed]=[]', '({t=fixed}={})', '({v:t=fixed}={})']) {
+    await assertLiveDouble('let fixed=$state(2);let t;' + pattern + ';const total=t*n')
+    assertStrictDiagnostic('let total;' + pattern.replace('t=fixed', 'total=n'), 'FICT-R006')
+  }
+})
