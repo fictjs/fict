@@ -833,8 +833,8 @@ struct LexicalCaptures<'a, 's> {
     roots: &'s BTreeSet<SymbolId>,
     captured: BTreeSet<SymbolId>,
     arguments: invocation::Callbacks<'a>,
-    followed: BTreeSet<(NodeId, Option<NodeId>)>,
-    pending: Vec<(NodeId, Option<NodeId>)>,
+    followed: BTreeSet<(NodeId, invocation::Site)>,
+    pending: Vec<(NodeId, invocation::Site)>,
     include_direct: bool,
     invoked: bool,
 }
@@ -856,7 +856,9 @@ pub(super) fn getter_reads<'a>(
     roots: &BTreeSet<SymbolId>,
     getter: &Expression<'a>,
 ) -> BTreeSet<SymbolId> {
-    scan_reads(semantic, roots, false, |scan| scan.invoke(getter, None))
+    scan_reads(semantic, roots, false, |scan| {
+        scan.invoke(getter, invocation::Site::default())
+    })
 }
 
 fn scan_reads<'a>(
@@ -903,11 +905,11 @@ fn scan_reads<'a>(
 impl<'a> LexicalCaptures<'a, '_> {
     // Queue bodies by node and call site. Recursive getters and methods must
     // terminate, but two invocations may evaluate different parameter defaults.
-    fn invoke(&mut self, callee: &Expression<'a>, site: Option<NodeId>) {
-        let mut pending = vec![callee];
-        while let Some(source) = pending.pop() {
-            for callee in self.arguments.targets(self.semantic, source, site) {
-                if !self.followed.insert((callee.node_id(), site)) {
+    fn invoke(&mut self, callee: &Expression<'a>, site: invocation::Site) {
+        let mut pending = vec![(callee, site)];
+        while let Some((source, site)) = pending.pop() {
+            for (callee, site) in self.arguments.targets(self.semantic, source, site) {
+                if !self.followed.insert((callee.node_id(), site.clone())) {
                     continue;
                 }
                 match callee {
@@ -927,24 +929,11 @@ impl<'a> LexicalCaptures<'a, '_> {
                                 if let Some(value) =
                                     literal_members::destructured_value(self.semantic, d, symbol)
                                 {
-                                    pending.push(value);
+                                    pending.push((value, site));
                                 }
-                            } else if self.followed.insert((decl.id(), site)) {
+                            } else if self.followed.insert((decl.id(), site.clone())) {
                                 self.pending.push((decl.id(), site));
                             }
-                        }
-                    }
-                    Expression::CallExpression(call) => {
-                        // Creating a bound function is inert. Its target runs only here,
-                        // when the returned value is itself invoked.
-                        if let Some(member) = call.callee.get_member_expr()
-                            && member.static_property_name() == Some("bind")
-                        {
-                            pending.push(member.object());
-                        } else if let Some(value) =
-                            literal_members::returned(self.semantic, &call.callee)
-                        {
-                            pending.push(value);
                         }
                     }
                     expr if expr.is_member_expression() => {
@@ -954,9 +943,9 @@ impl<'a> LexicalCaptures<'a, '_> {
                         if let Some(target) =
                             literal_members::access(self.semantic, member, PropertyKind::Init)
                         {
-                            pending.push(target);
+                            pending.push((target, site));
                         } else if matches!(member.static_property_name(), Some("call" | "apply")) {
-                            pending.push(member.object());
+                            pending.push((member.object(), site));
                         }
                     }
                     _ => {}
@@ -996,7 +985,7 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
                 .arguments
                 .copied_getters(self.semantic, &spread.argument)
             {
-                self.invoke(getter, None);
+                self.invoke(getter, invocation::Site::default());
             }
         }
         oxc::ast_visit::walk::walk_object_property_kind(self, entry);
@@ -1004,7 +993,7 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
 
     fn visit_member_expression(&mut self, member: &MemberExpression<'a>) {
         for getter in self.arguments.getters(self.semantic, member) {
-            self.invoke(getter, Some(member.node_id()));
+            self.invoke(getter, invocation::Site::new(member.node_id()));
         }
         oxc::ast_visit::walk::walk_member_expression(self, member);
     }
@@ -1025,7 +1014,7 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
         let callee = call.callee.get_inner_expression();
         let callback = callback_index(self.semantic.scoping(), callee);
         for getter in self.arguments.reflected_getters(self.semantic, call) {
-            self.invoke(getter, Some(call.node_id()));
+            self.invoke(getter, invocation::Site::new(call.node_id()));
         }
         if let Some(path) = static_alias_source_path(
             self.semantic.scoping(),
@@ -1041,7 +1030,7 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
                 .filter_map(Argument::as_expression)
             {
                 for getter in self.arguments.copied_getters(self.semantic, arg) {
-                    self.invoke(getter, None);
+                    self.invoke(getter, invocation::Site::default());
                 }
                 if method != "assign" {
                     break;
@@ -1053,14 +1042,14 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
         if self.include_direct || !matches!(callee, Expression::Identifier(_)) {
             self.visit_expression(&call.callee);
         }
-        self.invoke(callee, Some(call.node_id.get()));
+        self.invoke(callee, invocation::Site::new(call.node_id.get()));
         for (index, argument) in call.arguments.iter().enumerate() {
             let invoked = callback == Some(index);
             if self.include_direct || !invoked || argument.as_expression().is_none() {
                 self.visit_argument(argument);
             }
             if invoked && let Some(argument) = argument.as_expression() {
-                self.invoke(argument, None);
+                self.invoke(argument, invocation::Site::default());
             }
         }
     }

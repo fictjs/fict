@@ -57,9 +57,26 @@ struct Use {
     action: Action,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// The same implementation can be reached at one call through differently
+/// bound functions. Keep those argument lists separate throughout resolution.
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Site {
+    node: Option<NodeId>,
+    bindings: Vec<NodeId>,
+}
+
+impl Site {
+    pub(super) fn new(node: NodeId) -> Self {
+        Self {
+            node: Some(node),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Action {
-    Invoke(Option<NodeId>),
+    Invoke(Site),
     Bind,
     Get(NodeId),
     Copy,
@@ -224,8 +241,8 @@ impl<'a> Callbacks<'a> {
         &mut self,
         semantic: &Semantic<'a>,
         callee: &'r Expression<'a>,
-        site: Option<NodeId>,
-    ) -> Vec<&'r Expression<'a>>
+        site: Site,
+    ) -> Vec<(&'r Expression<'a>, Site)>
     where
         'a: 'r,
     {
@@ -239,7 +256,7 @@ impl<'a> Callbacks<'a> {
         !choices.is_empty()
             && choices
                 .iter()
-                .all(|value| literal_members::callable(semantic, value).is_some())
+                .all(|(value, _)| literal_members::callable(semantic, value).is_some())
     }
 
     fn resolve<'r>(
@@ -247,138 +264,165 @@ impl<'a> Callbacks<'a> {
         semantic: &Semantic<'a>,
         callee: &'r Expression<'a>,
         action: Action,
-    ) -> Vec<&'r Expression<'a>>
+    ) -> Vec<(&'r Expression<'a>, Site)>
     where
         'a: 'r,
     {
-        let mut pending = vec![callee];
         let mut values = Vec::new();
         let mut seen = BTreeSet::new();
-        'targets: while let Some(expression) = pending.pop() {
-            let value = literal_members::stored(semantic, expression);
-            if !seen.insert(value.node_id()) {
-                continue;
-            }
-            if matches!(value, Expression::Identifier(_)) {
-                let (selected, complete) = self.project(
-                    semantic,
-                    value,
-                    Use {
-                        path: Vec::new(),
-                        action,
-                    },
-                );
-                pending.extend(selected);
-                if complete {
+        let mut groups = vec![(callee, action)];
+        while let Some((callee, action)) = groups.pop() {
+            let mut pending = vec![callee];
+            'targets: while let Some(expression) = pending.pop() {
+                let value = literal_members::stored(semantic, expression);
+                if !seen.insert((value.node_id(), action.clone())) {
                     continue;
                 }
-            }
-            if let Some((source, key)) = literal_members::invoked_slot(semantic, value) {
-                use literal_members::Slot;
-                let mut sources = vec![Slot::Receiver(source)];
-                let mut copies = BTreeSet::new();
-                let mut isolated = true;
-                while let Some(slot) = sources.pop() {
-                    let source = match slot {
-                        Slot::Receiver(source) => source,
-                        Slot::Field(prop) => {
-                            if prop.kind == PropertyKind::Get {
-                                pending.extend(literal_members::results(semantic, &prop.value));
-                            } else {
-                                pending.push(&prop.value);
-                            }
-                            continue 'targets;
-                        }
-                    };
-                    if !copies.insert(source.node_id()) {
-                        continue;
-                    }
-                    // Use the position at which this source was copied. Later
-                    // writes to it cannot change the value stored in a copy.
-                    let (writes, replaced) = literal_members::replacements(semantic, source, &key);
-                    pending.extend(writes);
-                    if replaced {
-                        continue 'targets;
-                    }
-                    if literal_members::copy_sources(semantic, source, &key, &mut sources) {
-                        isolated &= literal_members::single_use(semantic, source);
-                        continue;
-                    }
+                if matches!(value, Expression::Identifier(_)) {
                     let (selected, complete) = self.project(
                         semantic,
-                        source,
+                        value,
                         Use {
-                            path: vec![key.clone()],
-                            action,
+                            path: Vec::new(),
+                            action: action.clone(),
                         },
                     );
                     pending.extend(selected);
                     if complete {
-                        continue 'targets;
+                        continue;
                     }
-                    let slot = |kind| {
-                        literal_members::lookup(semantic, source, vec![key.clone()], kind, false)
-                    };
-                    if let Some(getter) = slot(PropertyKind::Get) {
-                        pending.extend(literal_members::results(semantic, getter));
-                        continue 'targets;
-                    }
-                    if let Some(field) = slot(PropertyKind::Init) {
-                        pending.push(field);
-                        let bound = action == Action::Bind
-                            || matches!(
-                                semantic.nodes().parent_kind(value.node_id()),
-                                AstKind::StaticMemberExpression(b) if b.property.name == "bind"
-                            );
-                        if isolated
-                            && (literal_members::single_use(semantic, source)
-                                || (bound
-                                    && !literal_members::may_have_changed(semantic, source, &key)))
-                        {
+                }
+                if let Some((source, key)) = literal_members::invoked_slot(semantic, value) {
+                    use literal_members::Slot;
+                    let mut sources = vec![Slot::Receiver(source)];
+                    let mut copies = BTreeSet::new();
+                    let mut isolated = true;
+                    while let Some(slot) = sources.pop() {
+                        let source = match slot {
+                            Slot::Receiver(source) => source,
+                            Slot::Field(prop) => {
+                                if prop.kind == PropertyKind::Get {
+                                    pending.extend(literal_members::results(semantic, &prop.value));
+                                } else {
+                                    pending.push(&prop.value);
+                                }
+                                continue 'targets;
+                            }
+                        };
+                        if !copies.insert(source.node_id()) {
+                            continue;
+                        }
+                        // Use the position at which this source was copied. Later
+                        // writes to it cannot change the value stored in a copy.
+                        let (writes, replaced) =
+                            literal_members::replacements(semantic, source, &key);
+                        pending.extend(writes);
+                        if replaced {
                             continue 'targets;
                         }
-                        break;
+                        if literal_members::copy_sources(semantic, source, &key, &mut sources) {
+                            isolated &= literal_members::single_use(semantic, source);
+                            continue;
+                        }
+                        let (selected, complete) = self.project(
+                            semantic,
+                            source,
+                            Use {
+                                path: vec![key.clone()],
+                                action: action.clone(),
+                            },
+                        );
+                        pending.extend(selected);
+                        if complete {
+                            continue 'targets;
+                        }
+                        let slot = |kind| {
+                            literal_members::lookup(
+                                semantic,
+                                source,
+                                vec![key.clone()],
+                                kind,
+                                false,
+                            )
+                        };
+                        if let Some(getter) = slot(PropertyKind::Get) {
+                            pending.extend(literal_members::results(semantic, getter));
+                            continue 'targets;
+                        }
+                        if let Some(field) = slot(PropertyKind::Init) {
+                            pending.push(field);
+                            let bound = action == Action::Bind
+                                || matches!(
+                                    semantic.nodes().parent_kind(value.node_id()),
+                                    AstKind::StaticMemberExpression(b) if b.property.name == "bind"
+                                );
+                            if isolated
+                                && (literal_members::single_use(semantic, source)
+                                    || (bound
+                                        && !literal_members::may_have_changed(
+                                            semantic, source, &key,
+                                        )))
+                            {
+                                continue 'targets;
+                            }
+                            break;
+                        }
+                    }
+                } else if matches!(value, Expression::Identifier(_)) {
+                    // Destructured bindings may project through multiple levels.
+                    pending.extend(literal_members::lookup(
+                        semantic,
+                        value,
+                        Vec::new(),
+                        PropertyKind::Init,
+                        false,
+                    ));
+                }
+                match value {
+                    Expression::CallExpression(call)
+                        if let Some(member) = call.callee.get_member_expr()
+                            && member.static_property_name() == Some("bind")
+                            && literal_members::access(semantic, member, PropertyKind::Init)
+                                .is_none() =>
+                    {
+                        if let Action::Invoke(site) = &action {
+                            let id = call.node_id.get();
+                            if !site.bindings.contains(&id) {
+                                let mut bound = site.clone();
+                                bound.bindings.push(id);
+                                groups.push((member.object(), Action::Invoke(bound)));
+                            }
+                        } else {
+                            pending.push(member.object());
+                        }
+                    }
+                    Expression::CallExpression(call)
+                        if let Some(result) = literal_members::returned(semantic, &call.callee) =>
+                    {
+                        pending.push(result);
+                    }
+                    Expression::SequenceExpression(e) => pending.extend(e.expressions.last()),
+                    Expression::ConditionalExpression(e) => {
+                        pending.extend([&e.alternate, &e.consequent])
+                    }
+                    Expression::LogicalExpression(e)
+                        if literal_members::callable(semantic, &e.left).is_some() =>
+                    {
+                        pending.push(if e.operator == OxcLogicalOperator::And {
+                            &e.right
+                        } else {
+                            &e.left
+                        })
+                    }
+                    Expression::LogicalExpression(e) => pending.extend([&e.right, &e.left]),
+                    _ => {
+                        let site = match &action {
+                            Action::Invoke(site) => site.clone(),
+                            _ => Site::default(),
+                        };
+                        values.push((value, site));
                     }
                 }
-            } else if matches!(value, Expression::Identifier(_)) {
-                // Destructured bindings may project through multiple levels.
-                pending.extend(literal_members::lookup(
-                    semantic,
-                    value,
-                    Vec::new(),
-                    PropertyKind::Init,
-                    false,
-                ));
-            }
-            match value {
-                Expression::CallExpression(call)
-                    if let Some(member) = call.callee.get_member_expr()
-                        && member.static_property_name() == Some("bind")
-                        && literal_members::access(semantic, member, PropertyKind::Init)
-                            .is_none() =>
-                {
-                    pending.push(member.object());
-                }
-                Expression::CallExpression(call)
-                    if let Some(result) = literal_members::returned(semantic, &call.callee) =>
-                {
-                    pending.push(result);
-                }
-                Expression::SequenceExpression(e) => pending.extend(e.expressions.last()),
-                Expression::ConditionalExpression(e) => {
-                    pending.extend([&e.alternate, &e.consequent])
-                }
-                Expression::LogicalExpression(e)
-                    if literal_members::callable(semantic, &e.left).is_some() =>
-                {
-                    pending.push(if e.operator == OxcLogicalOperator::And {
-                        &e.right
-                    } else {
-                        &e.left
-                    })
-                }
-                Expression::LogicalExpression(e) => pending.extend([&e.right, &e.left]),
-                _ => values.push(value),
             }
         }
         values
@@ -389,71 +433,61 @@ impl<'a> Callbacks<'a> {
 /// the first spread, where positional correspondence becomes unknown.
 type Arguments<'a> = (Actual<'a>, Vec<&'a Expression<'a>>);
 
-fn arguments<'a>(semantic: &Semantic<'a>, site: Option<NodeId>) -> Option<Arguments<'a>> {
-    let call = match semantic.nodes().get_node(site?).kind() {
-        AstKind::StaticMemberExpression(m) => return Some((Some(&m.object), Vec::new())),
-        AstKind::ComputedMemberExpression(m) => return Some((Some(&m.object), Vec::new())),
-        AstKind::CallExpression(call) => call,
-        _ => return None,
-    };
-    if let Some((source, _)) = literal_members::reflected(semantic, call) {
-        let receiver = call
-            .arguments
-            .get(2)
-            .and_then(Argument::as_expression)
-            .unwrap_or(source);
-        return Some((Some(receiver), Vec::new()));
-    }
-    let mut receiver = call.callee.get_member_expr().map(MemberExpression::object);
-    let mut direct = call.arguments.as_slice();
-    let mut target = &call.callee;
+fn arguments<'a>(semantic: &Semantic<'a>, site: Site) -> Option<Arguments<'a>> {
+    let nodes = semantic.nodes();
+    let mut receiver = None;
     let mut applied = None;
-    if let Some(member) = target.get_member_expr()
-        && let Some(method @ ("call" | "apply")) = member.static_property_name()
-        && literal_members::access(semantic, member, PropertyKind::Init).is_none()
-    {
-        target = member.object();
-        if matches!(direct.first(), Some(Argument::SpreadElement(_))) {
-            return None;
-        }
-        receiver = direct.first().and_then(Argument::as_expression);
-        direct = direct.get(1..).unwrap_or_default();
-        if method == "apply" {
-            if let Some(Expression::ArrayExpression(array)) = direct
-                .first()
+    let mut direct: &[Argument<'a>] = &[];
+    if let Some(node) = site.node {
+        let call = match nodes.get_node(node).kind() {
+            AstKind::StaticMemberExpression(m) => return Some((Some(&m.object), Vec::new())),
+            AstKind::ComputedMemberExpression(m) => return Some((Some(&m.object), Vec::new())),
+            AstKind::CallExpression(call) => call,
+            _ => return None,
+        };
+        if let Some((source, _)) = literal_members::reflected(semantic, call) {
+            let receiver = call
+                .arguments
+                .get(2)
                 .and_then(Argument::as_expression)
-                .map(Expression::get_inner_expression)
-            {
-                applied = Some(array);
+                .unwrap_or(source);
+            return Some((Some(receiver), Vec::new()));
+        }
+        receiver = call.callee.get_member_expr().map(MemberExpression::object);
+        direct = call.arguments.as_slice();
+        if let Some(member) = call.callee.get_member_expr()
+            && let Some(method @ ("call" | "apply")) = member.static_property_name()
+            && literal_members::access(semantic, member, PropertyKind::Init).is_none()
+        {
+            if matches!(direct.first(), Some(Argument::SpreadElement(_))) {
+                return None;
             }
-            direct = &[];
+            receiver = direct.first().and_then(Argument::as_expression);
+            direct = direct.get(1..).unwrap_or_default();
+            if method == "apply" {
+                if let Some(Expression::ArrayExpression(array)) = direct
+                    .first()
+                    .and_then(Argument::as_expression)
+                    .map(Expression::get_inner_expression)
+                {
+                    applied = Some(array);
+                }
+                direct = &[];
+            }
         }
     }
     let mut groups = vec![direct];
-    let mut seen = BTreeSet::new();
-    // A factory can store a bound function. Follow its result without
-    // passing factory arguments to the returned function or running it again.
-    while let Expression::CallExpression(bound) = literal_members::stored(semantic, target) {
-        if !seen.insert(bound.node_id.get()) {
+    // Resolution encounters the outermost bind first. Reverse the groups to
+    // prepend the innermost arguments and keep the first bound receiver.
+    for id in site.bindings {
+        let AstKind::CallExpression(bound) = nodes.get_node(id).kind() else {
             return None;
-        }
-        let Some(member) = bound
-            .callee
-            .get_member_expr()
-            .filter(|m| m.static_property_name() == Some("bind"))
-        else {
-            let Some(value) = literal_members::returned(semantic, &bound.callee) else {
-                break;
-            };
-            target = value;
-            continue;
         };
         if matches!(bound.arguments.first(), Some(Argument::SpreadElement(_))) {
             return None;
         }
         receiver = bound.arguments.first().and_then(Argument::as_expression);
         groups.push(bound.arguments.get(1..).unwrap_or_default());
-        target = member.object();
     }
     let mut args = Vec::new();
     for argument in groups.into_iter().rev().flatten() {
@@ -473,7 +507,7 @@ fn arguments<'a>(semantic: &Semantic<'a>, site: Option<NodeId>) -> Option<Argume
     Some((receiver, args))
 }
 
-type Call<'a> = (&'a Expression<'a>, Option<NodeId>);
+type Call<'a> = (&'a Expression<'a>, Site);
 #[derive(Clone, Copy)]
 enum Pattern<'a> {
     This(NodeId),
@@ -510,7 +544,7 @@ fn inputs<'a>(
                 };
                 if let Some(getter) = lookup(PropertyKind::Get, false) {
                     values.push((Input::This(getter.node_id()), Some(source)));
-                    calls.push((getter, None));
+                    calls.push((getter, Site::default()));
                 }
                 let (writes, replaced) = literal_members::replacements(semantic, source, &key);
                 work.extend(writes.iter().map(|&value| (pattern, Some(value))));
@@ -559,7 +593,7 @@ fn inputs<'a>(
                     if let Some(source) = arg {
                         for getter in literal_members::copied_getters(semantic, source) {
                             values.push((Input::This(getter.node_id()), Some(source)));
-                            calls.push((getter, None));
+                            calls.push((getter, Site::default()));
                         }
                     }
                     work.push((&rest.argument, arg));
@@ -606,7 +640,7 @@ pub(super) fn parameters<'a, V: Visit<'a>>(
     callbacks: fn(&mut V) -> &mut Callbacks<'a>,
     semantic: &Semantic<'a>,
     params: &'a FormalParameters<'a>,
-    site: Option<NodeId>,
+    site: Site,
     defined: Option<&BTreeSet<SymbolId>>,
 ) -> Vec<Call<'a>> {
     let (receiver, args) = arguments(semantic, site).unwrap_or_default();
@@ -695,20 +729,23 @@ fn bind<'a, V: Visit<'a>>(
                 }
                 if let Some(value) = value {
                     for usage in &binding.uses {
-                        let site = match usage.action {
-                            Action::Invoke(Some(site)) if !usage.path.is_empty() => {
-                                revisit.insert(site);
+                        let site = match &usage.action {
+                            Action::Invoke(site)
+                                if !usage.path.is_empty()
+                                    && let Some(node) = site.node =>
+                            {
+                                revisit.insert(node);
                                 continue;
                             }
-                            Action::Invoke(site) => site,
-                            Action::Get(site) => Some(site),
-                            _ => None,
+                            Action::Invoke(site) => site.clone(),
+                            Action::Get(site) => Site::new(*site),
+                            _ => Site::default(),
                         };
                         calls.extend(
                             usage
                                 .select(semantic, value)
                                 .into_iter()
-                                .map(|target| (target, site)),
+                                .map(|target| (target, site.clone())),
                         );
                     }
                 }

@@ -143,9 +143,9 @@ fn first_side_effectful_callback<'a>(
     runtime_calls: &RuntimeCallContracts,
 ) -> Option<SourceSpan> {
     invocation::Callbacks::default()
-        .targets(semantic, expression, None)
+        .targets(semantic, expression, invocation::Site::default())
         .into_iter()
-        .find_map(|expression| {
+        .find_map(|(expression, site)| {
             let function = callable(semantic, expression)?;
             let (params, body) = match function {
                 AstKind::ArrowFunctionExpression(f) => (&f.params, &*f.body),
@@ -161,7 +161,7 @@ fn first_side_effectful_callback<'a>(
                 pending: Vec::new(),
                 arguments: Default::default(),
             };
-            analyzer.inspect_body(params, body, None);
+            analyzer.inspect_body(params, body, site);
             while !analyzer.found
                 && let Some((params, body, site)) = analyzer.pending.pop()
             {
@@ -184,11 +184,11 @@ struct MemoSideEffectAnalyzer<'s, 'a> {
     semantic: &'s Semantic<'a>,
     runtime_calls: &'s RuntimeCallContracts,
     locals: MemoLocals,
-    visited: BTreeSet<(NodeId, Option<NodeId>)>,
+    visited: BTreeSet<(NodeId, invocation::Site)>,
     pending: Vec<(
         &'a FormalParameters<'a>,
         &'a FunctionBody<'a>,
-        Option<NodeId>,
+        invocation::Site,
     )>,
     found: bool,
     arguments: invocation::Callbacks<'a>,
@@ -199,7 +199,7 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         &mut self,
         params: &'a FormalParameters<'a>,
         body: &FunctionBody<'a>,
-        site: Option<NodeId>,
+        site: invocation::Site,
     ) {
         self.locals.visit_formal_parameters(params);
         self.locals.visit_function_body(body);
@@ -217,27 +217,27 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
     }
 
     fn enqueue_callback(&mut self, callee: &Expression<'a>) -> bool {
-        self.enqueue_call(callee, None)
+        self.enqueue_call(callee, invocation::Site::default())
     }
 
     // The same function can be called both with and without a defaulted argument.
-    fn enqueue_call(&mut self, callee: &Expression<'a>, site: Option<NodeId>) -> bool {
+    fn enqueue_call(&mut self, callee: &Expression<'a>, site: invocation::Site) -> bool {
         let choices = self.arguments.targets(self.semantic, callee, site);
         let mut resolved = !choices.is_empty();
-        for value in choices {
+        for (value, site) in choices {
             resolved &= self.enqueue_target(value, site);
         }
         resolved
     }
 
-    fn enqueue_target(&mut self, callee: &Expression<'a>, site: Option<NodeId>) -> bool {
+    fn enqueue_target(&mut self, callee: &Expression<'a>, site: invocation::Site) -> bool {
         let Some(function) = callable(self.semantic, callee) else {
             return false;
         };
         let Some((params, body)) = invocation::synchronous(function) else {
             return false;
         };
-        if self.visited.insert((function.node_id(), site)) {
+        if self.visited.insert((function.node_id(), site.clone())) {
             self.pending.push((params, body, site));
         }
         true
@@ -591,7 +591,7 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
 impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
     fn visit_member_expression(&mut self, member: &MemberExpression<'a>) {
         for getter in self.arguments.getters(self.semantic, member) {
-            self.enqueue_call(getter, Some(member.node_id()));
+            self.enqueue_call(getter, invocation::Site::new(member.node_id()));
         }
         walk_member_expression(self, member);
     }
@@ -681,11 +681,11 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
             self.found = true;
             return;
         }
-        if self.enqueue_call(callee, Some(call.node_id.get())) {
+        if self.enqueue_call(callee, invocation::Site::new(call.node_id.get())) {
             return;
         }
         for getter in self.arguments.reflected_getters(self.semantic, call) {
-            self.enqueue_call(getter, Some(call.node_id()));
+            self.enqueue_call(getter, invocation::Site::new(call.node_id()));
         }
         if self
             .runtime_calls
@@ -713,9 +713,9 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
         }
         if let Some(member) = callee.get_member_expr() {
             if let Some(method) = access(self.semantic, member, PropertyKind::Init) {
-                self.enqueue_call(method, Some(call.node_id.get()));
+                self.enqueue_call(method, invocation::Site::new(call.node_id.get()));
             } else if matches!(member.static_property_name(), Some("call" | "apply"))
-                && self.enqueue_call(member.object(), Some(call.node_id.get()))
+                && self.enqueue_call(member.object(), invocation::Site::new(call.node_id.get()))
             {
                 return;
             } else if member.static_property_name() == Some("bind")

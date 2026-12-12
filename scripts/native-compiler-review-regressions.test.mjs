@@ -3099,3 +3099,77 @@ test('stored factory results preserve the first receiver binding across nested c
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('bound arguments survive aliases, object fields, forwarded callbacks and array calls', async () => {
+  for (const body of [
+    'const x={get v(){return hits++},read(){return this.v}};const f=x.read.bind(x);[1].map(f)',
+    'const x={get v(){return hits++}};const f=function(){return this.v};[1].map(f.bind(x))',
+    'const x={get v(){return hits++}};const f=function(){return this.v};const b=f.bind(x);[1].map(b,{v:1})',
+    'const x={get v(){return hits++}};const box={read(){return this.v}};const f=box.read.bind(x);[1].map(f)',
+    'const f=g=>g();[1].map(f.bind(null,()=>hits++))',
+    'const f=g=>g();const b=f.bind(null,()=>hits++);[1].map(b)',
+    'const f=g=>g();const make=()=>f.bind(null,()=>hits++);[1].map(make())',
+    'const f=g=>g();const make=()=>f.bind(null,()=>hits++);const b=make();[1].map(b)',
+    'const f=g=>g();const b=f.bind(null,()=>hits++);[1,2].sort(b)',
+    'const f=g=>g();const b=f.bind(null,()=>hits++);[1,2].reduce(b,0)',
+    'const f=g=>g();const b=f.bind(null,()=>hits++);const run=cb=>[1].map(cb);run(b)',
+    'const f=g=>g();const b=f.bind(null,()=>hits++);const run=cb=>cb();run(b)',
+    'const f=g=>g();const b=f.bind(null,()=>hits++);const run=cb=>cb.call(null);run(b)',
+    'const f=g=>g();const b=f.bind(null,()=>hits++);const run=cb=>cb.apply(null,[]);run(b)',
+    'const f=g=>g();const b=f.bind(null,()=>hits++);const run=({fn})=>fn();run({fn:b})',
+    'const f=g=>g();const b=f.bind(null,()=>hits++);const o={f:b};o.f()',
+    'const f=g=>g();const b=f.bind(null,()=>hits++);const o={get f(){return b}};o.f()',
+    'const f=g=>g();const b=f.bind(null,()=>hits++);const o={f:b};const {f:write}=o;write()',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const x={get v(){return hits++}};function read(){return this.v};[1].map(read.bind({v:1}),x)',
+    'const x={get v(){return hits++}};const box={read(){return this.v}};const f=box.read.bind({v:1});[1].map(f,x)',
+    'const f=(a=hits++)=>a;const b=f.bind(null,1);[1].map(b)',
+    'const f=(a=hits++)=>a;const b=f.bind(null,1);const run=cb=>cb();run(b)',
+    'const f=g=>g();const b=f.bind(null,()=>1);const run=cb=>cb(()=>hits++);run(b)',
+    'const f=g=>g();const b=f.bind(null,()=>1);const o={f:b};o.f(()=>hits++)',
+    'const f=g=>g();const b=f.bind(null,()=>1);const o={get f(){return b}};o.f(()=>hits++)',
+    'const f=g=>g();const b=f.bind(null,()=>1);const o={f:b};const {f:write}=o;write(()=>hits++)',
+    'const f=(a=hits++)=>a;const b=f.bind(null,1);[1,2].sort(b)',
+    'const f=(a=hits++)=>a;const b=f.bind(null,1);[1,2].reduce(b,0)',
+    'const f=(a=hits++)=>a;const make=()=>f.bind(null,1);const b=make();[1].map(b)',
+    'const f=(a=hits++)=>a;const b=f.bind(null,1);const run=cb=>[1].map(cb);run(b)',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('bound callback paths distinguish multiple bindings at a shared invocation', async () => {
+  for (const body of [
+    'const work=(g,h)=>g()+h();const f=work.bind(null,()=>1);const run=cb=>cb.bind(null,()=>hits++)();run(f)',
+    'const f=g=>g();const run=cb=>cb();run(f.bind(null,()=>1));run(f.bind(null,()=>hits++))',
+    'const f=g=>g();const run=cb=>cb();run(f.bind(null,()=>hits++));run(f.bind(null,()=>1))',
+    'const f=g=>g();const run=cb=>cb();const pass=fn=>run(fn);pass(f.bind(null,()=>hits++));pass(f.bind(null,()=>1))',
+    'const f=g=>g();const run=cb=>cb();const pass=fn=>run(fn);pass(f.bind(null,()=>1));pass(f.bind(null,()=>hits++))',
+    'const work=(g,h)=>h();const first=work.bind(null,()=>1);const next=first.bind(null,()=>hits++);next()',
+    'const f=g=>g();const o={f:f.bind(null,()=>hits++)};const c={...o};c.f()',
+    'const f=g=>g();const o={f:f.bind(null,()=>hits++)};const cb=Reflect.get(o,"f");cb()',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const work=(g,h)=>g();const f=work.bind(null,()=>1);const run=cb=>cb.bind(null,()=>hits++)();run(f)',
+    'const f=g=>g();const run=cb=>cb();run(f.bind(null,()=>1));run(f.bind(null,()=>1))',
+    'const f=g=>g();const run=cb=>cb();const pass=fn=>run(fn);pass(f.bind(null,()=>1));pass(f.bind(null,()=>1))',
+    'const work=(g,h)=>g();const first=work.bind(null,()=>1);const next=first.bind(null,()=>hits++);next()',
+    'const f=g=>g();const o={f:f.bind(null,()=>1)};const c={...o};c.f(()=>hits++)',
+    'const f=g=>g();const o={f:f.bind(null,()=>1)};const cb=Reflect.get(o,"f");cb(()=>hits++)',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
