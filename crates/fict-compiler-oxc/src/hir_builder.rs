@@ -15360,6 +15360,34 @@ impl StaticHookAliasCollector<'_> {
             .or_else(|| self.current_callable_spans.last().copied())
     }
 
+    fn visit_class_initializer(&mut self, span: Span, is_static: bool, value: &Expression<'_>) {
+        let snapshot = (!is_static).then(|| self.deferred_class_state_snapshot());
+        let owner = if is_static {
+            None
+        } else {
+            self.current_class_spans.last().copied()
+        };
+        if let Some(class_span) = owner {
+            self.class_instance_initializer_spans
+                .entry(class_span)
+                .or_default()
+                .insert((value.span().start, value.span().end));
+        }
+        self.class_effect_contexts
+            .push(owner.map(|span| ClassEffectContext {
+                span,
+                captures_same_depth: true,
+            }));
+        self.dynamic_this_roots
+            .push((!is_static).then(|| StaticAliasPath::dynamic_this(span)));
+        self.visit_expression(value);
+        self.dynamic_this_roots.pop();
+        self.class_effect_contexts.pop();
+        if let Some(snapshot) = snapshot {
+            self.restore_deferred_class_state(snapshot);
+        }
+    }
+
     fn deferred_class_state_snapshot(&self) -> DeferredClassStateSnapshot {
         DeferredClassStateSnapshot {
             aliases: self.aliases.clone(),
@@ -39620,32 +39648,7 @@ impl<'a> Visit<'a> for StaticHookAliasCollector<'_> {
             self.visit_ts_type_annotation(type_annotation);
         }
         if let Some(value) = &property.value {
-            let state_snapshot = (!property.r#static).then(|| self.deferred_class_state_snapshot());
-            if !property.r#static
-                && let Some(class_span) = self.current_class_spans.last().copied()
-            {
-                self.class_instance_initializer_spans
-                    .entry(class_span)
-                    .or_default()
-                    .insert((value.span().start, value.span().end));
-            }
-            self.class_effect_contexts.push(
-                (!property.r#static)
-                    .then(|| self.current_class_spans.last().copied())
-                    .flatten()
-                    .map(|span| ClassEffectContext {
-                        span,
-                        captures_same_depth: true,
-                    }),
-            );
-            self.dynamic_this_roots
-                .push((!property.r#static).then(|| StaticAliasPath::dynamic_this(property.span)));
-            self.visit_expression(value);
-            self.dynamic_this_roots.pop();
-            self.class_effect_contexts.pop();
-            if let Some(snapshot) = state_snapshot {
-                self.restore_deferred_class_state(snapshot);
-            }
+            self.visit_class_initializer(property.span, property.r#static, value);
         }
         self.leave_node(kind);
     }
@@ -39660,32 +39663,7 @@ impl<'a> Visit<'a> for StaticHookAliasCollector<'_> {
             self.visit_ts_type_annotation(type_annotation);
         }
         if let Some(value) = &property.value {
-            let state_snapshot = (!property.r#static).then(|| self.deferred_class_state_snapshot());
-            if !property.r#static
-                && let Some(class_span) = self.current_class_spans.last().copied()
-            {
-                self.class_instance_initializer_spans
-                    .entry(class_span)
-                    .or_default()
-                    .insert((value.span().start, value.span().end));
-            }
-            self.class_effect_contexts.push(
-                (!property.r#static)
-                    .then(|| self.current_class_spans.last().copied())
-                    .flatten()
-                    .map(|span| ClassEffectContext {
-                        span,
-                        captures_same_depth: true,
-                    }),
-            );
-            self.dynamic_this_roots
-                .push((!property.r#static).then(|| StaticAliasPath::dynamic_this(property.span)));
-            self.visit_expression(value);
-            self.dynamic_this_roots.pop();
-            self.class_effect_contexts.pop();
-            if let Some(snapshot) = state_snapshot {
-                self.restore_deferred_class_state(snapshot);
-            }
+            self.visit_class_initializer(property.span, property.r#static, value);
         }
         self.leave_node(kind);
     }
