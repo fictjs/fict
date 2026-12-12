@@ -17,30 +17,41 @@ impl<'a> LetSnapshots<'_, 'a> {
             if !self.uses_argument(callee, i) {
                 return;
             }
-            index
-                .elements
-                .entry(source.node_id())
-                .or_default()
-                .push((site, None));
+            let uses = index.elements.entry(source.node_id()).or_default();
+            uses.push((site, Use::Value));
+            uses.extend(
+                self.input_symbols(callee, i)
+                    .into_iter()
+                    .map(|s| (site, Use::Binding(s))),
+            );
             let Some(root) = self.literal_id(source) else {
                 return;
             };
-            for (key, id) in self.argument_fields(callee, i, site) {
+            for (key, id, returned) in self.argument_fields(callee, i, site) {
                 let slot = (root, key);
-                if matches!(nodes.get_node(root).kind(), AstKind::ArrayExpression(_)) {
-                    self.index_array(index, source, &slot.1, id, (site, None));
-                    if let AstKind::CallExpression(c) = nodes.parent_kind(id)
-                        && c.callee.get_inner_expression().node_id() == id
-                    {
-                        self.index_aggregate(index, c, Some((source, site)));
+                let array = matches!(nodes.get_node(root).kind(), AstKind::ArrayExpression(_));
+                let fields = self.receiver_slots(receivers, id, source, &slot);
+                for usage in [Use::Argument(id)]
+                    .into_iter()
+                    .chain(returned.then_some(Use::Value))
+                {
+                    if array {
+                        self.index_array(index, source, &slot.1, id, (site, usage));
+                    }
+                    for field in fields.iter().chain([&slot]) {
+                        index
+                            .reads
+                            .entry(field.clone())
+                            .or_default()
+                            .push((site, usage));
                     }
                 }
-                for field in self
-                    .receiver_slots(receivers, id, source, &slot)
-                    .into_iter()
-                    .chain([slot])
+                if array
+                    && returned
+                    && let AstKind::CallExpression(c) = nodes.parent_kind(id)
+                    && c.callee.get_inner_expression().node_id() == id
                 {
-                    index.reads.entry(field).or_default().push((site, None));
+                    self.index_aggregate(index, c, Some((source, site)));
                 }
             }
         });
@@ -120,7 +131,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         callee: &'a Expression<'a>,
         position: usize,
         site: NodeId,
-    ) -> BTreeSet<(String, NodeId)> {
+    ) -> BTreeSet<(String, NodeId, bool)> {
         let nodes = self.semantic.nodes();
         let parameter = |f: &'a Expression<'a>, i: usize| {
             let function = literal_members::callable(self.semantic, f)?;
@@ -146,13 +157,10 @@ impl<'a> LetSnapshots<'_, 'a> {
                     .filter(|r| r.is_read())
                 {
                     let id = r.node_id();
-                    if let Some(home) = owner(self.semantic, pattern.node_id())
-                        && !self.reaches_result(id, home)
-                    {
-                        continue;
-                    }
+                    let returned = owner(self.semantic, pattern.node_id())
+                        .is_none_or(|home| self.reaches_result(id, home));
                     if let Some(key) = path.first() {
-                        reads.insert((key.clone(), id));
+                        reads.insert((key.clone(), id, returned));
                         continue;
                     }
                     let mut access = nodes.parent_id(id);
@@ -168,7 +176,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                                 literal_members::reflected(self.semantic, c)
                                 && source.node_id() == id
                             {
-                                reads.insert((key, access));
+                                reads.insert((key, access, returned));
                             } else if let Some(i) = c.arguments.iter().position(|arg| {
                                 arg.as_expression().is_some_and(|e| e.node_id() == id)
                             }) && let Some(arg) = parameter(&c.callee, i)
@@ -201,7 +209,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                     if let Some(key) = key
                         && !matches!(nodes.parent_kind(access),AstKind::AssignmentExpression(a) if a.left.span()==nodes.get_node(access).kind().span() && a.operator==OxcAssignmentOperator::Assign)
                     {
-                        reads.insert((key, access));
+                        reads.insert((key, access, returned));
                     }
                 }
             }

@@ -105,7 +105,7 @@ impl<'a> LetSnapshots<'_, 'a> {
             })
     }
 
-    pub(super) fn input_symbols(
+    pub(in crate::hir_builder::reactive_let_snapshots) fn input_symbols(
         &self,
         callback: &Expression<'a>,
         position: usize,
@@ -218,9 +218,13 @@ impl<'a> LetSnapshots<'_, 'a> {
                 };
                 for value in values.iter().flatten() {
                     let uses = index.elements.entry(value.node_id()).or_default();
-                    uses.extend(ids.iter().map(|&symbol| (read, Some(symbol))));
+                    uses.extend(ids.iter().map(|&symbol| (read, Use::Binding(symbol))));
                     if method == "toSorted" {
-                        uses.extend(accumulator.iter().map(|&symbol| (read, Some(symbol))));
+                        uses.extend(
+                            accumulator
+                                .iter()
+                                .map(|&symbol| (read, Use::Binding(symbol))),
+                        );
                     }
                 }
             }
@@ -318,7 +322,11 @@ impl<'a> LetSnapshots<'_, 'a> {
             .map(|v| v.node_id())
             .collect::<BTreeSet<_>>();
         for value in values {
-            index.elements.entry(value).or_default().push((read, None));
+            index
+                .elements
+                .entry(value)
+                .or_default()
+                .push((read, Use::Value));
         }
     }
 
@@ -342,7 +350,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         source: &Expression<'a>,
         key: &str,
         id: NodeId,
-        read: (NodeId, Option<SymbolId>),
+        read: (NodeId, Use),
     ) {
         let position = array_index(key);
         let method = match self.semantic.nodes().parent_kind(id) {

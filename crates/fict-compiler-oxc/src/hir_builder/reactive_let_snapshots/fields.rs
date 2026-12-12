@@ -30,10 +30,20 @@ struct Definition<'a> {
     descriptors: Vec<(String, &'a Expression<'a>)>,
 }
 
+#[derive(Clone, Copy)]
+enum Use {
+    Value,
+    Binding(SymbolId),
+    // The helper may store its input even when its return is discarded.
+    Argument(NodeId),
+}
+
+type Reads = Vec<(NodeId, Use)>;
+
 #[derive(Default)]
 pub(super) struct Index {
-    reads: BTreeMap<Slot, Vec<(NodeId, Option<SymbolId>)>>,
-    elements: BTreeMap<NodeId, Vec<(NodeId, Option<SymbolId>)>>,
+    reads: BTreeMap<Slot, Reads>,
+    elements: BTreeMap<NodeId, Reads>,
     element_copies: BTreeMap<NodeId, Vec<(NodeId, String)>>,
     overwrites: BTreeMap<Slot, Vec<u32>>,
     copies: BTreeMap<NodeId, Vec<NodeId>>,
@@ -319,44 +329,40 @@ impl<'a> LetSnapshots<'_, 'a> {
         let mut index = Index::default();
         let receivers = self.receivers();
         for node in nodes.iter() {
-            let mut read =
-                |source: &'a Expression<'a>, key: String, destructured: Option<SymbolId>| {
-                    let Some(root) = self.literal_id(source) else {
-                        return;
-                    };
-                    let slot = (root, key);
-                    if let AstKind::AssignmentExpression(a) = nodes.parent_kind(node.id())
-                        && a.left.span() == node.kind().span()
-                        && a.operator == OxcAssignmentOperator::Assign
-                    {
-                        if owner(self.semantic, root)
-                            .is_some_and(|home| self.is_unconditional_setup(a.node_id.get(), home))
-                        {
-                            index.overwrites.entry(slot).or_default().push(a.span.end);
-                        }
-                        return;
-                    }
-                    if matches!(nodes.get_node(root).kind(), AstKind::ArrayExpression(_)) {
-                        self.index_array(
-                            &mut index,
-                            source,
-                            &slot.1,
-                            node.id(),
-                            (node.id(), destructured),
-                        );
-                    }
-                    for field in self
-                        .receiver_slots(&receivers, node.id(), source, &slot)
-                        .into_iter()
-                        .chain([slot])
-                    {
-                        index
-                            .reads
-                            .entry(field)
-                            .or_default()
-                            .push((node.id(), destructured));
-                    }
+            let mut read = |source: &'a Expression<'a>,
+                            key: String,
+                            destructured: Option<SymbolId>| {
+                let Some(root) = self.literal_id(source) else {
+                    return;
                 };
+                let slot = (root, key);
+                let usage = destructured.map_or(Use::Value, Use::Binding);
+                if let AstKind::AssignmentExpression(a) = nodes.parent_kind(node.id())
+                    && a.left.span() == node.kind().span()
+                    && a.operator == OxcAssignmentOperator::Assign
+                {
+                    if owner(self.semantic, root)
+                        .is_some_and(|home| self.is_unconditional_setup(a.node_id.get(), home))
+                    {
+                        index.overwrites.entry(slot).or_default().push(a.span.end);
+                    }
+                    return;
+                }
+                if matches!(nodes.get_node(root).kind(), AstKind::ArrayExpression(_)) {
+                    self.index_array(&mut index, source, &slot.1, node.id(), (node.id(), usage));
+                }
+                for field in self
+                    .receiver_slots(&receivers, node.id(), source, &slot)
+                    .into_iter()
+                    .chain([slot])
+                {
+                    index
+                        .reads
+                        .entry(field)
+                        .or_default()
+                        .push((node.id(), usage));
+                }
+            };
             match node.kind() {
                 AstKind::SpreadElement(s)
                     if matches!(
@@ -405,7 +411,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                                 .declared
                                 .iter()
                                 .chain(&target.assigned)
-                                .map(|&symbol| (s.right.node_id(), Some(symbol))),
+                                .map(|&symbol| (s.right.node_id(), Use::Binding(symbol))),
                         );
                     }
                 }
@@ -573,15 +579,29 @@ impl<'a> LetSnapshots<'_, 'a> {
                 (end, fields.reads.get(&slot))
             }
         };
-        for &(id, destructured) in reads.into_iter().flatten() {
+        for &(id, usage) in reads.into_iter().flatten() {
             let span = self.semantic.nodes().get_node(id).kind().span();
             if owner(self.semantic, id) == Some(home) && !(start..end).contains(&span.start) {
                 continue;
             }
-            if let Some(symbol) = destructured {
-                pending.push((Storage::Local(symbol), span.end, reader));
-            } else if self.is_consumer_read(id, home, hook, reader, (start, end), pending) {
-                return true;
+            match usage {
+                Use::Binding(symbol) => pending.push((Storage::Local(symbol), span.end, reader)),
+                Use::Argument(access) => {
+                    // Only transfers out of the helper matter on this path.
+                    self.is_consumer_read(
+                        access,
+                        home,
+                        hook,
+                        reader,
+                        (span.end, span.end.saturating_add(1)),
+                        pending,
+                    );
+                }
+                Use::Value => {
+                    if self.is_consumer_read(id, home, hook, reader, (start, end), pending) {
+                        return true;
+                    }
+                }
             }
         }
         false

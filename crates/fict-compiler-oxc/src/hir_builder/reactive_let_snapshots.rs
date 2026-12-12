@@ -498,10 +498,18 @@ impl<'a> LetSnapshots<'_, 'a> {
             };
             // A parameter receives this value only on this invocation.
             // A later call of the same helper has its own arguments.
-            let end = if matches!(
-                self.semantic.symbol_declaration(symbol).kind(),
+            let decl = self.semantic.symbol_declaration(symbol);
+            let parameter = matches!(
+                decl.kind(),
                 AstKind::FormalParameter(_) | AstKind::FormalParameterRest(_)
-            ) {
+            );
+            let replaced = parameter
+                .then(|| {
+                    invocation::owner(self.semantic, decl.id())
+                        .and_then(|f| self.next_overwrite(symbol, f, 0))
+                })
+                .flatten();
+            let end = if parameter {
                 start.saturating_add(1)
             } else {
                 self.next_overwrite(symbol, owner, start)
@@ -514,8 +522,9 @@ impl<'a> LetSnapshots<'_, 'a> {
             {
                 let node = reference.node_id();
                 let pos = self.semantic.nodes().get_node(node).kind().span().start;
-                if super::invocation::owner(self.semantic, node) == Some(owner)
-                    && !(start..end).contains(&pos)
+                if replaced.is_some_and(|end| pos >= end)
+                    || (super::invocation::owner(self.semantic, node) == Some(owner)
+                        && !(start..end).contains(&pos))
                 {
                     continue;
                 }
@@ -616,6 +625,22 @@ impl<'a> LetSnapshots<'_, 'a> {
                     }
                     if self.owned_calls.contains(&(call.span.start, call.span.end)) {
                         return true;
+                    }
+                    if reader.is_none()
+                        && let Some(i) = call
+                            .arguments
+                            .iter()
+                            .position(|a| a.span().contains_inclusive(read))
+                        && !call.arguments.iter().take(i + 1).any(Argument::is_spread)
+                    {
+                        for symbol in self.input_symbols(&call.callee, i) {
+                            for site in self
+                                .setup_sites(ancestor.id(), owner, None)
+                                .range(start..end)
+                            {
+                                pending.push((Storage::Local(symbol), *site, None));
+                            }
+                        }
                     }
                     if let Some(deferred) = reader
                         && (call.callee.span().contains_inclusive(read)
