@@ -6972,3 +6972,42 @@ test('resolve computed class member names from immutable keys', () => {
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('resolve static component fields and skip unconstructed instance writes', () => {
+  for (const [declarations, tag] of [
+    ['const Panel=class{static View=class{}}', 'Panel.View'],
+    ['class UI { static View=class{} }', 'UI.View'],
+    ['class UI { static box={View:class{}} }', 'UI.box.View'],
+    ['class UI { static View=class{} }const A=UI', 'A.View'],
+    ["const k='View';class UI {static [k]=class{}}", 'UI.View'],
+    ['class UI {static View=class{}}const {View}=UI', 'View'],
+    ['class UI {static Base=class{};static View=this.Base}', 'UI.View'],
+    ['class UI {static Base=class{};static View=UI.Base}', 'UI.View'],
+    ['class UI {static {this.View=class{}}}', 'UI.View'],
+    ['class Root {static View=class{}} class UI extends Root {}', 'UI.View'],
+    ['class UI {static View=class{}} const A={...UI}', 'A.View'],
+    ['class UI {static View=class{};static {this.Other=this.View;this.View=()=>null}}', 'UI.Other'],
+    ['class Root{static View=class{}}class UI extends Root{}const {View}=UI', 'View'],
+    ['let View=class{};class UI {field=(View=()=>null)}', 'View'],
+    ['class UI {static {this.View=class{}}; static Other=this.View}', 'UI.Other'],
+    ['class UI {static View=class{};static #View=()=>null}', 'UI.View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['class UI {static View=()=>null;Other=class{}}', 'UI.View'],
+    ['class UI {View=class{}}', 'UI.View'],
+    ['class UI {static #View=class{}}', 'UI.View'],
+    ['class UI {static View=class{}}UI.View=()=>null', 'UI.View'],
+    ['class UI {static View=class{};static {this.View=()=>null}}', 'UI.View'],
+    ['class Root {static View=class{}} class UI extends Root {static View(){}}', 'UI.View'],
+    ['class Root {static View=class{}} class UI extends Root {}const A={...UI}', 'A.View'],
+    ['class UI {static #View=class{};static View=()=>null}', 'UI.View'],
+    ['let View=()=>null;class UI {field=(View=class{})}', 'View'],
+    [
+      'class UI{static View=class{};static Other=this.View;static {this.Other=()=>null}}',
+      'UI.Other',
+    ],
+    ['class Root {static View=class{}} class UI extends Root {static View=()=>null}', 'UI.View'],
+  ])
+    assertClassComponent(declarations, tag, false)
+})
