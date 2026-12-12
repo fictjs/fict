@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { createEffect } from '../src/index'
+import { batch, createEffect } from '../src/index'
 import { createStore } from '../src/internal'
 import { createDiffingSignal } from '../src/store'
 
@@ -186,6 +186,31 @@ describe('createStore descriptor safety', () => {
     await tick()
 
     expect(seen).toEqual([1, 2])
+  })
+
+  it('keeps a caught getter failure subscribed until the property is replaced', () => {
+    const error = new Error('not ready')
+    const [state] = createStore({
+      get value(): undefined {
+        throw error
+      },
+    })
+    const seen: unknown[] = []
+    const stop = createEffect(() => {
+      try {
+        seen.push(state.value)
+      } catch (err) {
+        seen.push(err)
+      }
+    })
+    try {
+      batch(() => {
+        Object.defineProperty(state, 'value', { value: undefined })
+      })
+      expect(seen).toEqual([error, undefined])
+    } finally {
+      stop()
+    }
   })
 
   it('assigns internal store setters without reading throwing getters first', () => {

@@ -343,9 +343,15 @@ function wrap<T>(value: T): T {
       if (prop === PROXY) return true
       if (prop === TARGET) return target
 
-      const value = Reflect.get(target, prop, receiver)
-
-      // Track property access
+      let value: unknown
+      try {
+        value = Reflect.get(target, prop, receiver)
+      } catch (error) {
+        // A caught accessor error still depends on the property. Seed with a
+        // distinct token so even a replacement with undefined can retry.
+        track(target, prop, {}, true)
+        throw error
+      }
       track(target, prop, value, true)
 
       // Recursively wrap objects
