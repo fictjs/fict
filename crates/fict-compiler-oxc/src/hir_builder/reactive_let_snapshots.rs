@@ -120,6 +120,21 @@ struct LetSnapshots<'s, 'a> {
     aliases: &'s StaticHookAliases,
 }
 
+// A closure captures a binding, not its current value. Preserve the live interval
+// through aliases until the getter or callback actually runs.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Reader {
+    property: Option<NodeId>,
+    start: u32,
+    end: u32,
+}
+
+impl Reader {
+    fn live(self, pos: u32) -> bool {
+        (self.start..self.end).contains(&pos)
+    }
+}
+
 impl<'a> LetSnapshots<'_, 'a> {
     fn is_untrack(&self, call: &CallExpression<'_>) -> bool {
         self.imports
@@ -448,7 +463,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                 if self.enclosing_function(node) == Some(owner) && !(start..end).contains(&pos) {
                     continue;
                 }
-                if self.is_consumer_read(node, owner, hook, reader, &mut pending) {
+                if self.is_consumer_read(node, owner, hook, reader, (start, end), &mut pending) {
                     return true;
                 }
             }
@@ -461,8 +476,9 @@ impl<'a> LetSnapshots<'_, 'a> {
         node: NodeId,
         owner: NodeId,
         hook: bool,
-        mut reader: Option<NodeId>,
-        pending: &mut Vec<(SymbolId, u32, Option<NodeId>)>,
+        mut reader: Option<Reader>,
+        (start, end): (u32, u32),
+        pending: &mut Vec<(SymbolId, u32, Option<Reader>)>,
     ) -> bool {
         let nodes = self.semantic.nodes();
         let read = nodes.get_node(node).kind().span();
@@ -499,17 +515,26 @@ impl<'a> LetSnapshots<'_, 'a> {
                     if ancestor.id() == owner {
                         return false;
                     }
+                    let deferred = reader.get_or_insert(Reader {
+                        property: None,
+                        start,
+                        end,
+                    });
+                    deferred.property = Some(nodes.parent_id(ancestor.id()));
                     if let AstKind::Function(f) = ancestor.kind()
                         && f.is_declaration()
                         && let Some(id) = &f.id
                     {
-                        pending.push((id.symbol_id(), 0, Some(ancestor.id())));
+                        pending.push((id.symbol_id(), 0, reader));
                         return false;
                     }
-                    reader = Some(ancestor.id());
                 }
                 AstKind::StaticMemberExpression(m) if m.object.span().contains_inclusive(read) => {
-                    if !self.select_reader(&mut reader, Some(m.property.name.as_str())) {
+                    if !self.select_reader(
+                        &mut reader,
+                        Some(m.property.name.as_str()),
+                        m.span.start,
+                    ) {
                         return false;
                     }
                 }
@@ -519,6 +544,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                     if !self.select_reader(
                         &mut reader,
                         static_from_entries_key_name(&m.expression).as_deref(),
+                        m.span.start,
                     ) {
                         return false;
                     }
@@ -530,7 +556,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                     if self.owned_calls.contains(&(call.span.start, call.span.end)) {
                         return true;
                     }
-                    if reader.is_some()
+                    if let Some(deferred) = reader
                         && (call.callee.span().contains_inclusive(read)
                             || implicit_reads::callback_index(
                                 self.semantic.scoping(),
@@ -539,6 +565,11 @@ impl<'a> LetSnapshots<'_, 'a> {
                             .and_then(|i| call.arguments.get(i))
                             .is_some_and(|arg| arg.span().contains_inclusive(read)))
                     {
+                        if self.enclosing_function(ancestor.id()) == Some(owner)
+                            && !deferred.live(call.span.start)
+                        {
+                            return false;
+                        }
                         reader = None;
                     }
                 }
@@ -564,7 +595,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                         let mut selected = reader;
                         if let Some(path) = literal_members::binding_path(&decl.id, id.symbol_id())
                             && let Some(key) = path.first()
-                            && !self.select_reader(&mut selected, Some(key))
+                            && !self.select_reader(&mut selected, Some(key), decl.span.start)
                         {
                             continue;
                         }
@@ -580,9 +611,10 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     // Accessing a matching getter runs it immediately. A data method still
     // requires a call, and a different property never evaluates this reader.
-    fn select_reader(&self, reader: &mut Option<NodeId>, key: Option<&str>) -> bool {
-        if let Some(id) = *reader
-            && let AstKind::ObjectProperty(property) = self.semantic.nodes().parent_kind(id)
+    fn select_reader(&self, reader: &mut Option<Reader>, key: Option<&str>, pos: u32) -> bool {
+        if let Some(deferred) = reader
+            && let Some(id) = deferred.property.take()
+            && let AstKind::ObjectProperty(property) = self.semantic.nodes().get_node(id).kind()
         {
             if let (Some(actual), Some(expected)) = (key, property.key.static_name())
                 && actual != expected
@@ -590,7 +622,9 @@ impl<'a> LetSnapshots<'_, 'a> {
                 return false;
             }
             if property.kind == PropertyKind::Get {
+                let live = deferred.live(pos);
                 *reader = None;
+                return live;
             }
         }
         true

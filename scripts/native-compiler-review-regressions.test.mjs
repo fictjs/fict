@@ -1904,3 +1904,20 @@ test('mutable snapshot consumers distinguish invoked callbacks and selected gett
   ])
     await assertLiveDouble('let t=0;t=n*2;' + setup)
 })
+
+test('deferred snapshot reads use the value at invocation time', async () => {
+  for (const setup of [
+    'let t=0;const read=()=>t;t=n*2;t=2;const total=read()*n',
+    'let t=2;function read(){return t}const v=read();t=n*2;const total=v*n',
+    'let t=0;t=n*2;const read=()=>t;const alias=read;t=2;const total=alias()*n',
+    'let t=0;const box={get v(){return t}};t=n*2;t=2;const total=box.v*n',
+    'let t=0;t=n*2;const read=()=>t;t=2;const total=[1].map(read)[0]*n',
+  ])
+    await assertLiveDouble(setup)
+  for (const setup of [
+    'let t=0;const read=()=>t;t=n*2;const total=read();t=2',
+    'let t=0;function read(){return t}t=n*2;const total=read()',
+    'let t=0;t=n*2;const box={read(){return t}};const total=box.read.call(null)',
+  ])
+    assertStrictDiagnostic(setup, 'FICT-R006')
+})
