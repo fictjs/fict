@@ -75,10 +75,10 @@
       "rationale": "Share function and arrow scope restoration in callable_scope. Ratchet the central builder down by 911 lines and retain its previous reserve."
     },
     "crates/fict-compiler-oxc/src/hir_builder/execution_state.rs": {
-      "reviewedLines": 9529,
-      "maxLines": 10000,
+      "reviewedLines": 9319,
+      "maxLines": 9790,
       "owner": "OXC execution-state analysis",
-      "rationale": "Bound the extracted fixed-point engine while individual transfer functions and state domains are separated."
+      "rationale": "Share return traversal for callable definitions and generator bodies. Reduce the execution-state ceiling by 210 lines while retaining its prior reserve."
     },
     "crates/fict-compiler-oxc/tests/hir_builder.rs": {
       "reviewedLines": 36334,

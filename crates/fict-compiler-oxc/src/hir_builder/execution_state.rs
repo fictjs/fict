@@ -39,22 +39,55 @@ struct ReturnedCallableDefinition {
     result_sources: BTreeSet<StaticAliasPath>,
 }
 
-struct ReturnedCallableDefinitionCollector<'semantic> {
+// Both analyses follow the same returns. Keep the callable span and the
+// generator body span separate, and distinguish a value from its call result.
+struct ReturnedValueCollector<'semantic> {
     scoping: &'semantic Scoping,
     definition: ReturnedCallableDefinition,
+    generator_spans: BTreeSet<GeneratorBodySpan>,
 }
 
-impl<'semantic> ReturnedCallableDefinitionCollector<'semantic> {
+impl<'semantic> ReturnedValueCollector<'semantic> {
     fn new(scoping: &'semantic Scoping) -> Self {
         Self {
             scoping,
             definition: ReturnedCallableDefinition::default(),
+            generator_spans: BTreeSet::new(),
         }
+    }
+
+    fn from_function(scoping: &'semantic Scoping, function: &Function<'_>) -> Option<Self> {
+        if function.generator || function.r#async {
+            return None;
+        }
+        let body = function.body.as_ref()?;
+        let mut collector = Self::new(scoping);
+        collector.visit_function_body(body);
+        Some(collector)
+    }
+
+    fn from_arrow(
+        scoping: &'semantic Scoping,
+        function: &ArrowFunctionExpression<'_>,
+    ) -> Option<Self> {
+        if function.r#async {
+            return None;
+        }
+        let mut collector = Self::new(scoping);
+        if let Some(expression) = function.get_expression() {
+            collector.collect_expression(expression);
+        } else {
+            collector.visit_function_body(&function.body);
+        }
+        Some(collector)
     }
 
     fn collect_expression(&mut self, expression: &Expression<'_>) {
         match expression.get_inner_expression() {
             Expression::FunctionExpression(function) => {
+                if let Some(body) = ExecutionStateCollector::generator_body_span(function) {
+                    self.generator_spans.insert(body);
+                }
                 self.definition
                     .spans
                     .insert((function.span.start, function.span.end));
@@ -147,126 +180,7 @@ impl<'semantic> ReturnedCallableDefinitionCollector<'semantic> {
     }
 }
 
-impl<'a> Visit<'a> for ReturnedCallableDefinitionCollector<'_> {
-    fn visit_return_statement(&mut self, statement: &ReturnStatement<'a>) {
-        if let Some(argument) = &statement.argument {
-            self.collect_expression(argument);
-        }
-    }
-
-    fn visit_function(&mut self, _function: &Function<'a>, _flags: ScopeFlags) {}
-
-    fn visit_arrow_function_expression(&mut self, _function: &ArrowFunctionExpression<'a>) {}
-
-    fn visit_class(&mut self, _class: &Class<'a>) {}
-}
-
-struct ReturnedGeneratorBodyCollector<'semantic> {
-    scoping: &'semantic Scoping,
-    spans: BTreeSet<GeneratorBodySpan>,
-    sources: BTreeSet<StaticAliasPath>,
-}
-
-impl<'semantic> ReturnedGeneratorBodyCollector<'semantic> {
-    fn new(scoping: &'semantic Scoping) -> Self {
-        Self {
-            scoping,
-            spans: BTreeSet::new(),
-            sources: BTreeSet::new(),
-        }
-    }
-
-    fn collect_expression(&mut self, expression: &Expression<'_>) {
-        match expression.get_inner_expression() {
-            Expression::FunctionExpression(function) => {
-                if let Some(body) = ExecutionStateCollector::generator_body_span(function) {
-                    self.spans.insert(body);
-                }
-            }
-            Expression::ConditionalExpression(expression) => {
-                self.collect_expression(&expression.consequent);
-                self.collect_expression(&expression.alternate);
-            }
-            Expression::LogicalExpression(expression) => {
-                self.collect_expression(&expression.left);
-                self.collect_expression(&expression.right);
-            }
-            Expression::SequenceExpression(expression) => {
-                if let Some(expression) = expression.expressions.last() {
-                    self.collect_expression(expression);
-                }
-            }
-            Expression::AssignmentExpression(expression)
-                if expression.operator == OxcAssignmentOperator::Assign =>
-            {
-                self.collect_expression(&expression.right);
-            }
-            Expression::CallExpression(call) => {
-                let bound = match unwrap_transparent_call_expression(&call.callee) {
-                    Expression::StaticMemberExpression(member)
-                        if member.property.name == "bind" =>
-                    {
-                        Some(&member.object)
-                    }
-                    Expression::ComputedMemberExpression(member)
-                        if static_member_name(&member.expression).as_deref() == Some("bind") =>
-                    {
-                        Some(&member.object)
-                    }
-                    _ => None,
-                };
-                if let Some(bound) = bound {
-                    self.collect_expression(bound);
-                } else if let Some(source) = static_alias_source_path(self.scoping, &call.callee) {
-                    self.sources.insert(source);
-                }
-            }
-            Expression::ObjectExpression(object) => {
-                for property in &object.properties {
-                    match property {
-                        OxcObjectPropertyKind::ObjectProperty(property) => {
-                            if matches!(
-                                property.value.get_inner_expression(),
-                                Expression::ObjectExpression(_) | Expression::ArrayExpression(_)
-                            ) {
-                                self.collect_expression(&property.value);
-                            }
-                        }
-                        OxcObjectPropertyKind::SpreadProperty(spread) => {
-                            self.collect_expression(&spread.argument);
-                        }
-                    }
-                }
-            }
-            Expression::ArrayExpression(array) => {
-                for element in &array.elements {
-                    match element {
-                        ArrayExpressionElement::Elision(_) => {}
-                        ArrayExpressionElement::SpreadElement(spread) => {
-                            self.collect_expression(&spread.argument);
-                        }
-                        element
-                            if matches!(
-                                element.to_expression().get_inner_expression(),
-                                Expression::ObjectExpression(_) | Expression::ArrayExpression(_)
-                            ) =>
-                        {
-                            self.collect_expression(element.to_expression());
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            _ => {
-                if let Some(source) = static_alias_source_path(self.scoping, expression) {
-                    self.sources.insert(source);
-                }
-            }
-        }
-    }
-}
-
-impl<'a> Visit<'a> for ReturnedGeneratorBodyCollector<'_> {
+impl<'a> Visit<'a> for ReturnedValueCollector<'_> {
     fn visit_return_statement(&mut self, statement: &ReturnStatement<'a>) {
         if let Some(argument) = &statement.argument {
             self.collect_expression(argument);
@@ -858,35 +772,6 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
             .insert((span.start, span.end), definition);
     }
 
-    fn returned_callable_definition_from_function(
-        &self,
-        function: &Function<'_>,
-    ) -> Option<ReturnedCallableDefinition> {
-        if function.generator || function.r#async {
-            return None;
-        }
-        let body = function.body.as_ref()?;
-        let mut collector = ReturnedCallableDefinitionCollector::new(self.scoping);
-        collector.visit_function_body(body);
-        Some(collector.definition)
-    }
-
-    fn returned_callable_definition_from_arrow(
-        &self,
-        function: &ArrowFunctionExpression<'_>,
-    ) -> Option<ReturnedCallableDefinition> {
-        if function.r#async {
-            return None;
-        }
-        let mut collector = ReturnedCallableDefinitionCollector::new(self.scoping);
-        if let Some(expression) = function.get_expression() {
-            collector.collect_expression(expression);
-        } else {
-            collector.visit_function_body(&function.body);
-        }
-        Some(collector.definition)
-    }
-
     fn callable_invocation_source(&self, call: &CallExpression<'_>) -> Option<StaticAliasPath> {
         let reflect_apply = StaticAliasPath::unresolved_global("Reflect".to_string())
             .with_property("apply".to_string());
@@ -1388,51 +1273,21 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
 
     fn resolve_returned_generator_bodies(
         &self,
-        collector: ReturnedGeneratorBodyCollector<'_>,
+        collector: &ReturnedValueCollector<'_>,
     ) -> BTreeSet<GeneratorBodySpan> {
-        let mut spans = collector.spans;
-        for source in collector.sources {
-            if let Some(returned) = self.returned_generator_body_spans.get(&source) {
+        let mut spans = collector.generator_spans.clone();
+        let definition = &collector.definition;
+        for source in definition.value_sources.union(&definition.result_sources) {
+            if let Some(returned) = self.returned_generator_body_spans.get(source) {
                 spans.extend(returned.iter().copied());
             }
             spans.extend(
                 self.generator_body_targets
                     .iter()
-                    .filter_map(|(span, target)| (target == &source).then_some(*span)),
+                    .filter_map(|(span, target)| (target == source).then_some(*span)),
             );
         }
         spans
-    }
-
-    fn returned_generator_bodies_from_function(
-        &self,
-        function: &Function<'_>,
-    ) -> BTreeSet<GeneratorBodySpan> {
-        if function.generator || function.r#async {
-            return BTreeSet::new();
-        }
-        let Some(body) = &function.body else {
-            return BTreeSet::new();
-        };
-        let mut collector = ReturnedGeneratorBodyCollector::new(self.scoping);
-        collector.visit_function_body(body);
-        self.resolve_returned_generator_bodies(collector)
-    }
-
-    fn returned_generator_bodies_from_arrow(
-        &self,
-        function: &ArrowFunctionExpression<'_>,
-    ) -> BTreeSet<GeneratorBodySpan> {
-        if function.r#async {
-            return BTreeSet::new();
-        }
-        let mut collector = ReturnedGeneratorBodyCollector::new(self.scoping);
-        if let Some(expression) = function.get_expression() {
-            collector.collect_expression(expression);
-        } else {
-            collector.visit_function_body(&function.body);
-        }
-        self.resolve_returned_generator_bodies(collector)
     }
 
     fn record_returned_generator_factory_initializer(
@@ -1440,15 +1295,17 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
         target: &StaticAliasPath,
         initializer: &Expression<'_>,
     ) {
-        let spans = match initializer.get_inner_expression() {
+        let returned = match initializer.get_inner_expression() {
             Expression::FunctionExpression(function) => {
-                self.returned_generator_bodies_from_function(function)
+                ReturnedValueCollector::from_function(self.scoping, function)
             }
             Expression::ArrowFunctionExpression(function) => {
-                self.returned_generator_bodies_from_arrow(function)
+                ReturnedValueCollector::from_arrow(self.scoping, function)
             }
             _ => return,
         };
+        let Some(returned) = returned else { return };
+        let spans = self.resolve_returned_generator_bodies(&returned);
         if !spans.is_empty() {
             self.returned_generator_body_spans
                 .insert(target.clone(), spans);
@@ -9366,22 +9223,20 @@ impl<'a> Visit<'a> for ExecutionStateCollector<'_> {
     }
 
     fn visit_function(&mut self, function: &Function<'a>, flags: ScopeFlags) {
-        if let Some(definition) = self.returned_callable_definition_from_function(function) {
-            self.record_returned_callable_definition(function.span, definition);
-        }
-        if function.r#type == FunctionType::FunctionDeclaration
-            && !function.generator
-            && !function.r#async
-            && let Some(target) = function
-                .id
-                .as_ref()
-                .and_then(|identifier| identifier.symbol_id.get())
-        {
-            let spans = self.returned_generator_bodies_from_function(function);
-            if !spans.is_empty() {
-                self.returned_generator_body_spans
-                    .insert(StaticAliasPath::root(target), spans);
+        if let Some(returned) = ReturnedValueCollector::from_function(self.scoping, function) {
+            if function.r#type == FunctionType::FunctionDeclaration
+                && let Some(target) = function
+                    .id
+                    .as_ref()
+                    .and_then(|identifier| identifier.symbol_id.get())
+            {
+                let spans = self.resolve_returned_generator_bodies(&returned);
+                if !spans.is_empty() {
+                    self.returned_generator_body_spans
+                        .insert(StaticAliasPath::root(target), spans);
+                }
             }
+            self.record_returned_callable_definition(function.span, returned.definition);
         }
         if function.r#type == FunctionType::FunctionDeclaration
             && !function.generator
@@ -9427,8 +9282,8 @@ impl<'a> Visit<'a> for ExecutionStateCollector<'_> {
     }
 
     fn visit_arrow_function_expression(&mut self, function: &ArrowFunctionExpression<'a>) {
-        if let Some(definition) = self.returned_callable_definition_from_arrow(function) {
-            self.record_returned_callable_definition(function.span, definition);
+        if let Some(returned) = ReturnedValueCollector::from_arrow(self.scoping, function) {
+            self.record_returned_callable_definition(function.span, returned.definition);
         }
         let deferred = self.function_depth > 0;
         self.function_depth = self.function_depth.saturating_add(1);
