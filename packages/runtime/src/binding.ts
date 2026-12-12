@@ -2613,32 +2613,29 @@ function applyRefValue(refValue: unknown, el: Element, attached: boolean): void 
 
 function createRefAssignment(el: Element) {
   let currentRef: unknown
-  let currentRefApplied = false
-
-  const clearCurrentRef = () => {
-    const ref = currentRef
-    currentRef = undefined
-    if (currentRefApplied) {
-      currentRefApplied = false
-      applyRefValue(ref, el, false)
-    }
-  }
+  let appliedRef: unknown
 
   const syncRef = (nextRef: unknown) => {
     if (nextRef === currentRef) return
-    clearCurrentRef()
+    // Publish the pending assignment first so a detach callback can cancel
+    // it by disposing the owner. Release only successfully attached refs.
     currentRef = nextRef
+    const previous = appliedRef
+    appliedRef = undefined
+    applyRefValue(previous, el, false)
+    if (nextRef == null) return
+
     const applyCurrentRef = () => {
-      if (currentRef !== nextRef || currentRefApplied) return
+      if (currentRef !== nextRef || appliedRef === nextRef) return
       applyRefValue(nextRef, el, true)
-      currentRefApplied = true
+      // A callback or object setter may have synchronously unmounted us.
+      if (currentRef === nextRef && appliedRef !== nextRef) appliedRef = nextRef
+      else applyRefValue(nextRef, el, false)
     }
-    if (!queueDeferredRefAssignment(applyCurrentRef)) {
-      applyCurrentRef()
-    }
+    if (!queueDeferredRefAssignment(applyCurrentRef)) applyCurrentRef()
   }
 
-  return { clearCurrentRef, syncRef }
+  return { clearCurrentRef: () => syncRef(undefined), syncRef }
 }
 
 /**

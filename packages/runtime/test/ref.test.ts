@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 
-import { onMount, createRef, render, createElement } from '../src/index'
-import { createSignal } from '../src/advanced'
+import { batch, onMount, createRef, render, createElement } from '../src/index'
+import { createSignal, reactive } from '../src/advanced'
 import { createConditional } from '../src/internal'
 
 const tick = () =>
@@ -90,6 +90,49 @@ describe('Ref Support', () => {
   })
 
   describe('Callback ref', () => {
+    it.each(['detach', 'attach', 'object'])(
+      'cancels ref replacement on synchronous %s disposal',
+      phase => {
+        const changed = createSignal(false)
+        const calls: string[] = []
+        let held: Element | null = null
+        let stop!: () => void
+        const first = (node: Element | null) => {
+          calls.push(node ? 'first' : 'clear first')
+          if (!node && phase === 'detach') stop()
+        }
+        const second = (node: Element | null) => {
+          calls.push(node ? 'second' : 'clear second')
+          held = node
+          if (node && phase !== 'detach') stop()
+        }
+        const replacement =
+          phase === 'object'
+            ? {
+                set current(value: Element | null) {
+                  second(value)
+                },
+              }
+            : second
+        stop = render(
+          () => ({
+            type: 'input',
+            props: { ref: reactive(() => (changed() ? replacement : first)) },
+          }),
+          container,
+        )
+        batch(() => changed(true))
+        stop()
+        expect(container.childNodes).toHaveLength(0)
+        expect(held).toBeNull()
+        expect(calls).toEqual(
+          phase === 'detach'
+            ? ['first', 'clear first']
+            : ['first', 'clear first', 'second', 'clear second'],
+        )
+      },
+    )
+
     it('calls callback with element on mount', () => {
       let capturedEl: HTMLElement | null = null
 
