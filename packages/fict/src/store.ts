@@ -98,9 +98,6 @@ function clearBoundMethod(target: object, prop: string | symbol): void {
   if (methods?.delete(prop) && !methods.size) BOUND_METHOD_CACHE.delete(target)
 }
 
-/** Suppress defineProperty notifications caused by the set trap's Reflect.set receiver path. */
-const DEFINE_NOTIFICATION_SUPPRESSIONS = new WeakMap<object, Set<string | symbol>>()
-
 /** Special key for tracking iteration (Object.keys, for-in, etc.) */
 const ITERATE_KEY = Symbol('iterate')
 
@@ -262,11 +259,10 @@ function notifyWrite(
   }
   if (!result) return
 
-  // A setter may transform its input, replace its own descriptor, or make
-  // the getter throw. Publish the resulting property without calling it.
   const after = Reflect.getOwnPropertyDescriptor(target, prop)
+  if (!descriptorContentChanged(before, after)) return
   publishVisibleValue(target, prop, after)
-  if (descriptorContentChanged(before, after)) triggerDescriptor(target, prop)
+  triggerDescriptor(target, prop)
   if (descriptorShapeChanged(before, after)) triggerIteration(target)
 
   if (Array.isArray(target) && target.length !== oldLength) {
@@ -278,27 +274,6 @@ function notifyWrite(
 function mustReturnExactDataValue(target: object, prop: string | symbol): boolean {
   const descriptor = Object.getOwnPropertyDescriptor(target, prop)
   return !!descriptor && 'value' in descriptor && !descriptor.configurable && !descriptor.writable
-}
-
-function suppressDefineNotification(target: object, prop: string | symbol): () => void {
-  let suppressions = DEFINE_NOTIFICATION_SUPPRESSIONS.get(target)
-  if (!suppressions) {
-    suppressions = new Set()
-    DEFINE_NOTIFICATION_SUPPRESSIONS.set(target, suppressions)
-  }
-  suppressions.add(prop)
-  return () => {
-    const current = DEFINE_NOTIFICATION_SUPPRESSIONS.get(target)
-    if (!current) return
-    current.delete(prop)
-    if (current.size === 0) {
-      DEFINE_NOTIFICATION_SUPPRESSIONS.delete(target)
-    }
-  }
-}
-
-function isDefineNotificationSuppressed(target: object, prop: string | symbol): boolean {
-  return DEFINE_NOTIFICATION_SUPPRESSIONS.get(target)?.has(prop) ?? false
 }
 
 function descriptorShapeChanged(
@@ -462,21 +437,13 @@ export function $store<T extends object>(initialValue: T): T {
       return currentValue
     },
 
-    set(target, prop, newValue, receiver) {
-      const oldLength = Array.isArray(target) ? target.length : undefined
-      const oldDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
-
-      // Only own writable data properties can skip a same-value write.
-      if (oldDescriptor?.writable && oldDescriptor.value === newValue) return true
-
-      const releaseDefineSuppression = suppressDefineNotification(target, prop)
-      let result: boolean
-      try {
-        result = untrack(() => Reflect.set(target, prop, newValue, receiver))
-      } finally {
-        releaseDefineSuppression()
-      }
-      notifyWrite(target, prop, oldDescriptor, oldLength, result)
+    set(target, prop, value, receiver) {
+      // Ordinary writes notify through the receiver's defineProperty trap,
+      // even when a setter replaces itself and then throws. Only a completed
+      // setter may require an extra invalidation for hidden state.
+      const setter = getPropertyDescriptor(target, prop)?.set
+      const result = untrack(() => Reflect.set(target, prop, value, receiver))
+      if (setter && result) publishVisibleValue(target, prop)
       return result
     },
 
@@ -513,9 +480,7 @@ export function $store<T extends object>(initialValue: T): T {
       const oldDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
       const result = Reflect.defineProperty(target, prop, descriptor)
 
-      if (!isDefineNotificationSuppressed(target, prop)) {
-        notifyWrite(target, prop, oldDescriptor, oldLength, result)
-      }
+      notifyWrite(target, prop, oldDescriptor, oldLength, result)
 
       return result
     },

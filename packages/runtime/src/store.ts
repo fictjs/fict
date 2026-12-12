@@ -1,4 +1,4 @@
-import { signal, batch, getActiveSub, type SignalAccessor } from './signal'
+import { signal, batch, getActiveSub, untrack, type SignalAccessor } from './signal'
 
 const PROXY = Symbol('fict:store-proxy')
 const TARGET = Symbol('fict:store-target')
@@ -47,7 +47,6 @@ const descriptorSignalCache = new WeakMap<
 >()
 // Map of target object -> monotonically increasing iterate version
 const iterateVersionCache = new WeakMap<object, number>()
-const defineNotificationSuppressions = new WeakMap<object, Set<string | symbol>>()
 
 function getIterateVersion(target: object): number {
   return iterateVersionCache.get(target) ?? 0
@@ -91,40 +90,6 @@ function getPropertyDescriptor(
 function mustReturnExactDataValue(target: object, prop: string | symbol): boolean {
   const descriptor = Reflect.getOwnPropertyDescriptor(target, prop)
   return !!descriptor && 'value' in descriptor && !descriptor.configurable && !descriptor.writable
-}
-
-function canSkipSameValueSet(
-  target: object,
-  prop: string | symbol,
-  descriptor: PropertyDescriptor | undefined,
-): boolean {
-  return (
-    !!descriptor &&
-    Object.prototype.hasOwnProperty.call(target, prop) &&
-    'value' in descriptor &&
-    descriptor.writable === true
-  )
-}
-
-function suppressDefineNotification(target: object, prop: string | symbol): () => void {
-  let suppressions = defineNotificationSuppressions.get(target)
-  if (!suppressions) {
-    suppressions = new Set()
-    defineNotificationSuppressions.set(target, suppressions)
-  }
-  suppressions.add(prop)
-  return () => {
-    const current = defineNotificationSuppressions.get(target)
-    if (!current) return
-    current.delete(prop)
-    if (current.size === 0) {
-      defineNotificationSuppressions.delete(target)
-    }
-  }
-}
-
-function isDefineNotificationSuppressed(target: object, prop: string | symbol): boolean {
-  return defineNotificationSuppressions.get(target)?.has(prop) ?? false
 }
 
 function descriptorShapeChanged(
@@ -371,65 +336,19 @@ function wrap<T>(value: T): T {
     },
     getOwnPropertyDescriptor(target, prop) {
       const descriptor = Reflect.getOwnPropertyDescriptor(target, prop)
-      // Reflect.set consults the receiver's descriptor as part of assignment;
-      // that internal check is not an observable read by the calling effect.
-      if (!isDefineNotificationSuppressed(target, prop)) {
-        trackDescriptor(target, prop, descriptor)
-      }
+      trackDescriptor(target, prop, descriptor)
       return descriptor
     },
     set(target, prop, value, receiver) {
       if (prop === PROXY || prop === TARGET) return false
 
-      const isArrayLength = Array.isArray(target) && prop === 'length'
-      const isArrayIndex = Array.isArray(target) && isArrayIndexKey(prop)
-      const oldLength =
-        (isArrayLength || isArrayIndex) && Array.isArray(target) ? target.length : undefined
-      const hadKey = Object.prototype.hasOwnProperty.call(target, prop)
-      const descriptor = getPropertyDescriptor(target, prop)
-      if (canSkipSameValueSet(target, prop, descriptor)) {
-        const oldValue = Reflect.get(target, prop, receiver)
-        if (oldValue === value) return true
-      }
-
-      const releaseDefineSuppression = suppressDefineNotification(target, prop)
-      let result: boolean
-      try {
-        result = Reflect.set(target, prop, value, receiver)
-      } finally {
-        releaseDefineSuppression()
-      }
-      // ArraySetLength may delete trailing elements before a nonconfigurable
-      // index makes the operation return false. Publish that partial mutation.
-      const lengthChanged = isArrayLength && target.length !== oldLength
-      if (result || lengthChanged) {
-        if (descriptor && !('value' in descriptor)) {
-          // A setter's input need not equal the value returned by its getter.
-          // Invalidate lazily so assignment does not execute user getters.
-          invalidateProperty(target, prop)
-        } else {
-          trigger(target, prop, isArrayLength ? target.length : value, true)
-        }
-        triggerPresence(target, prop)
-        triggerDescriptor(target, prop)
-        if (!hadKey) {
-          trigger(target, ITERATE_KEY)
-        }
-        if (isArrayIndex) {
-          const nextLength = target.length
-          if (typeof oldLength === 'number' && nextLength !== oldLength) {
-            trigger(target, 'length')
-            triggerDescriptor(target, 'length')
-          }
-        }
-        if (isArrayLength) {
-          const nextLength = target.length
-          if (typeof oldLength === 'number' && nextLength < oldLength) {
-            triggerTruncatedProperties(target, nextLength, oldLength)
-          }
-          if (lengthChanged) trigger(target, ITERATE_KEY)
-        }
-      }
+      // Ordinary writes notify through the receiver's defineProperty trap,
+      // even when a setter replaces itself and then throws. Only a completed
+      // setter may require an extra invalidation for hidden state.
+      // Do not track Reflect.set's implicit descriptor read.
+      const setter = getPropertyDescriptor(target, prop)?.set
+      const result = untrack(() => Reflect.set(target, prop, value, receiver))
+      if (setter && result) invalidateProperty(target, prop)
       return result
     },
     defineProperty(target, prop, descriptor) {
@@ -437,7 +356,6 @@ function wrap<T>(value: T): T {
       const oldLength = Array.isArray(target) ? target.length : undefined
       const oldDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
       const result = Reflect.defineProperty(target, prop, descriptor)
-      if (isDefineNotificationSuppressed(target, prop)) return result
       // ArraySetLength can fail after changing only writable, even when no
       // index was removed. Compare the final descriptor in either case.
       if (!result && !(Array.isArray(target) && prop === 'length')) return false
