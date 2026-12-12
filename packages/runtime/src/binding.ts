@@ -86,7 +86,6 @@ const isDev =
     ? __DEV__
     : typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production'
 
-const TEXT_CACHE = Symbol('fict:text')
 const ATTR_CACHE = Symbol('fict:attr')
 const PROP_CACHE = Symbol('fict:prop')
 const STYLE_CACHE = Symbol('fict:style')
@@ -530,15 +529,11 @@ export function bindTextContent(el: Element, getValue: () => unknown): Cleanup {
 }
 
 /**
- * Patch text node content with per-node value caching.
+ * Compare with the live text so external edits can be repaired.
  * This is the low-level primitive used by compiled render effects.
  */
 export function setText(textNode: Text, value: unknown): void {
   const next = formatTextValue(value)
-  const cache = textNode as unknown as Record<PropertyKey, unknown>
-  const prev = cache[TEXT_CACHE]
-  if (prev === next && textNode.data === next) return
-  cache[TEXT_CACHE] = next
   if (textNode.data !== next) {
     textNode.data = next
     syncSelectValue(textNode)
@@ -550,10 +545,6 @@ export function setText(textNode: Text, value: unknown): void {
  */
 export function setTextContent(el: Element, value: unknown): void {
   const next = formatTextValue(value)
-  const cache = el as unknown as Record<PropertyKey, unknown>
-  const prev = cache[TEXT_CACHE]
-  if (prev === next && el.textContent === next) return
-  cache[TEXT_CACHE] = next
   if (el.textContent !== next) {
     // After a value property has been assigned, changing the text only sets
     // the default. Follow that default until the user edits the live value.
@@ -3340,12 +3331,7 @@ function assignProp(
     const isProperty = isDev
       ? Properties.has(prop)
       : prop in (node as unknown as Record<string, unknown>)
-    const isChildProp = isDev
-      ? ChildProperties.has(prop)
-      : prop === 'innerHTML' ||
-        prop === 'textContent' ||
-        prop === 'innerText' ||
-        prop === 'children'
+    const isChildProp = ChildProperties.has(prop)
 
     if (propAlias || isProperty || isChildProp || isCE) {
       const propName = propAlias || prop

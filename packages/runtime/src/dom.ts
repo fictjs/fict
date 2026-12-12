@@ -1434,13 +1434,7 @@ function applyProps(
     }
 
     // Child properties (innerHTML, textContent, etc.)
-    if (
-      (isDev && ChildProperties.has(key)) ||
-      key === 'innerHTML' ||
-      key === 'textContent' ||
-      key === 'innerText' ||
-      key === 'children'
-    ) {
+    if (ChildProperties.has(key)) {
       createAttributeBinding(el, key, value as MaybeReactive<unknown>, setProperty)
       continue
     }

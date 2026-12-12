@@ -25,6 +25,7 @@ import {
   bindStyle,
   setStyle,
   bindClass,
+  setText,
   setTextContent,
   classList,
   spread,
@@ -657,6 +658,29 @@ describe('Binding Edge Cases', () => {
       await tick()
 
       expect(text.data).toBe('hello')
+    })
+
+    it('checks live text once when repairing an external change', () => {
+      const text = document.createTextNode('')
+      const title = document.createElement('title')
+      setText(text, 'original')
+      setTextContent(title, 'original')
+      text.data = 'external'
+      title.textContent = 'external'
+
+      const readData = vi.spyOn(text, 'data', 'get')
+      const readContent = vi.spyOn(title, 'textContent', 'get')
+      try {
+        setText(text, 'original')
+        setTextContent(title, 'original')
+        expect(readData).toHaveBeenCalledTimes(1)
+        expect(readContent).toHaveBeenCalledTimes(1)
+      } finally {
+        readData.mockRestore()
+        readContent.mockRestore()
+      }
+      expect(text.data).toBe('original')
+      expect(title.textContent).toBe('original')
     })
 
     it('formats element textContent with text binding semantics', async () => {
