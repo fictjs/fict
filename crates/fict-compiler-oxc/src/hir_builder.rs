@@ -15924,6 +15924,10 @@ impl StaticHookAliasCollector<'_> {
         if unreferenced {
             self.record_unreferenced_callable_span(&target, function.span);
         }
+        self.record_function_callable(target, function);
+    }
+
+    fn record_function_callable(&mut self, target: StaticAliasPath, function: &Function<'_>) {
         self.record_local_callable_effect_span(
             target.clone(),
             (function.span.start, function.span.end),
@@ -39299,37 +39303,7 @@ impl<'a> Visit<'a> for StaticHookAliasCollector<'_> {
                 .entry(symbol)
                 .or_insert(self.function_depth);
             self.record_unreferenced_callable_span(&target, function.span);
-            self.record_local_callable_effect_span(
-                target.clone(),
-                (function.span.start, function.span.end),
-            );
-            self.record_local_callable_parameters(target.clone(), &function.params);
-            self.record_local_callable_receiver(
-                target.clone(),
-                StaticAliasPath::dynamic_this(function.span),
-            );
-            if function.generator {
-                self.record_local_generator(target.clone());
-            }
-            let results = if function.generator || function.r#async {
-                Vec::new()
-            } else if let Some(body) = &function.body {
-                let mut collector = LocalCallableResultCollector {
-                    owner: self,
-                    lexical_receiver: Some(StaticAliasPath::dynamic_this(function.span)),
-                    function_depth: self.function_depth.saturating_add(1),
-                    results: Vec::new(),
-                };
-                collector.visit_function_body(body);
-                collector.results
-            } else {
-                Vec::new()
-            };
-            self.record_local_callable_results(target.clone(), results);
-            if let Some(body) = &function.body {
-                let paths = self.returned_function_body_paths(body);
-                self.record_callable_exposures(target, paths);
-            }
+            self.record_function_callable(target, function);
         }
         self.with_callable_scope(function.span, |this| {
             this.class_effect_contexts.push(
