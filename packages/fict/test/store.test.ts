@@ -681,6 +681,77 @@ describe('$store', () => {
     expect(seen).toEqual([false, true])
   })
 
+  it.each(['value', Symbol('key')])(
+    'publishes the inherited value after deleting an own undefined %s',
+    async prop => {
+      const raw = Object.create({ [prop]: 8 }) as Record<string | symbol, number | undefined>
+      raw[prop] = undefined
+      const state = $store(raw)
+      const seen: unknown[] = []
+      const present: boolean[] = []
+      const stop = createEffect(() => {
+        seen.push(state[prop])
+      })
+      const stopIn = createEffect(() => {
+        present.push(prop in state)
+      })
+      try {
+        delete state[prop]
+        await tick()
+        state[prop] = undefined
+        await tick()
+        expect(seen).toEqual([undefined, 8, undefined])
+        expect(present).toEqual([true])
+      } finally {
+        stop()
+        stopIn()
+      }
+    },
+  )
+
+  it('invalidates a newly visible getter without running it during deletion', async () => {
+    const get = vi.fn(function (this: { base: number }) {
+      return this.base + 1
+    })
+    const raw = Object.create({ base: 7 }, { value: { value: undefined, configurable: true } })
+    Object.defineProperty(Object.getPrototypeOf(raw), 'value', { get })
+    const state = $store(raw as { base: number; value?: number })
+    const seen: unknown[] = []
+    const stop = createEffect(() => {
+      seen.push(state.value)
+    })
+    try {
+      delete state.value
+      expect(get).not.toHaveBeenCalled()
+      await tick()
+      state.base = 10
+      await tick()
+      expect(seen).toEqual([undefined, 8, 11])
+      expect(get).toHaveBeenCalledTimes(2)
+    } finally {
+      stop()
+    }
+  })
+
+  it('publishes inherited array entries revealed by truncation', async () => {
+    const raw: Array<number | undefined> = [undefined]
+    Object.setPrototypeOf(raw, Object.create(Array.prototype, { 0: { value: 8, writable: true } }))
+    const items = $store(raw)
+    const seen: unknown[] = []
+    const stop = createEffect(() => {
+      seen.push(items[0])
+    })
+    try {
+      items.length = 0
+      await tick()
+      items[0] = undefined
+      await tick()
+      expect(seen).toEqual([undefined, 8, undefined])
+    } finally {
+      stop()
+    }
+  })
+
   it('keeps inherited properties out of own-property tracking until an own key is added', async () => {
     const raw = Object.create({ value: 1 }) as { value?: number }
     const state = $store(raw)

@@ -181,6 +181,29 @@ function triggerIteration(target: object): void {
   }
 }
 
+// Deleting an own property may expose inherited data or an accessor. Keep
+// getters lazy and let the next tracked read run them with the proxy receiver.
+function publishVisibleValue(
+  target: object,
+  prop: string | symbol,
+  own?: PropertyDescriptor,
+): void {
+  clearBoundMethod(target, prop)
+  const signal = SIGNAL_CACHE.get(target)?.[prop]
+  if (signal) {
+    const descriptor = own ?? getPropertyDescriptor(target, prop)
+    signal(
+      descriptor && !('value' in descriptor) ? createAccessorInvalidation() : descriptor?.value,
+    )
+  }
+  triggerPresence(target, prop)
+}
+
+function notifyRemovedProperty(target: object, prop: string | symbol): void {
+  publishVisibleValue(target, prop)
+  triggerDescriptor(target, prop)
+}
+
 // ArraySetLength may delete a suffix or freeze length before returning false.
 // Reconcile the actual descriptor once, including writes via Reflect.set.
 function notifyArrayLength(target: unknown[], before: PropertyDescriptor | undefined): void {
@@ -193,16 +216,10 @@ function notifyArrayLength(target: unknown[], before: PropertyDescriptor | undef
   const signals = SIGNAL_CACHE.get(target)
   signals?.['length']?.(length)
   if (length < previous) {
-    const removed = (key: string) => {
-      clearBoundMethod(target, key)
-      signals?.[key]?.(undefined)
-      triggerPresence(target, key)
-      triggerDescriptor(target, key)
-    }
     // Keep small removals (e.g. pop) proportional to the suffix. For a large
     // sparse truncation, visit tracked keys instead of billions of holes.
     if (previous - length <= 64) {
-      for (let i = length; i < previous; i++) removed(String(i))
+      for (let i = length; i < previous; i++) notifyRemovedProperty(target, String(i))
     } else {
       const tracked = {
         ...signals,
@@ -212,7 +229,7 @@ function notifyArrayLength(target: unknown[], before: PropertyDescriptor | undef
       for (const key of Object.keys(tracked)) {
         const index = Number(key)
         if (Number.isInteger(index) && String(index) === key && index >= length && index < previous)
-          removed(key)
+          notifyRemovedProperty(target, key)
       }
     }
     triggerIteration(target)
@@ -491,23 +508,8 @@ export function $store<T extends object>(initialValue: T): T {
       const hadKey = Object.prototype.hasOwnProperty.call(target, prop)
       const result = Reflect.deleteProperty(target, prop)
 
-      if (result) {
-        triggerPresence(target, prop)
-        if (hadKey) {
-          triggerDescriptor(target, prop)
-        }
-      }
-
       if (result && hadKey) {
-        const signals = SIGNAL_CACHE.get(target)
-        const signal = signals?.[prop]
-        if (signal) {
-          signal(undefined)
-        }
-
-        // Clear bound method cache
-        clearBoundMethod(target, prop)
-
+        notifyRemovedProperty(target, prop)
         triggerIteration(target)
       }
 
@@ -545,16 +547,7 @@ export function $store<T extends object>(initialValue: T): T {
 
       const nextDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
       const hasKey = Object.prototype.hasOwnProperty.call(target, prop)
-      const signals = SIGNAL_CACHE.get(target)
-      const signal = signals?.[prop]
-      if (signal) {
-        const nextValue =
-          nextDescriptor && 'value' in nextDescriptor
-            ? nextDescriptor.value
-            : createAccessorInvalidation()
-        signal(nextValue)
-      }
-      triggerPresence(target, prop)
+      publishVisibleValue(target, prop, nextDescriptor)
 
       const shapeChanged = descriptorShapeChanged(oldDescriptor, nextDescriptor)
       if (descriptorContentChanged(oldDescriptor, nextDescriptor)) {
@@ -565,11 +558,9 @@ export function $store<T extends object>(initialValue: T): T {
       }
 
       if (Array.isArray(target) && target.length !== oldLength) {
-        signals?.['length']?.(target.length)
+        SIGNAL_CACHE.get(target)?.['length']?.(target.length)
         triggerDescriptor(target, 'length')
       }
-
-      clearBoundMethod(target, prop)
 
       return result
     },
