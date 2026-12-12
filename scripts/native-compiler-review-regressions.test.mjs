@@ -4350,3 +4350,85 @@ test('repeated conditional array copies retain a bounded set of possible callbac
     'let hits=0;',
   )
 })
+
+test('array spreads copy callbacks as of the spread expression', async () => {
+  for (const body of [
+    'const a=[()=>hits++];const b=[...a];a[0]=()=>0;b.map(f=>f())',
+    'const a=[()=>0];a[0]=()=>hits++;const b=[...a];b.map(f=>f())',
+    'const a=[()=>0];a[0]=()=>hits++;const b=[];b.push(...a);b.map(f=>f())',
+    'const a=[()=>1];a[0]=()=>hits++;a.push(...a);a[1]()',
+    'const a=[()=>0];a.push(()=>hits++);const b=[...a];b.map(f=>f())',
+    'const a=[()=>0];a.push(()=>hits++);const b=[...a];b.reverse();b.map(f=>f())',
+    'const a=[()=>0];a[0]=()=>hits++;const b=[...a];a[0]=()=>0;b.map(f=>f())',
+    'const a=[()=>0];a[0]=()=>hits++;const b=[...a];const c=[...b];c.map(f=>f())',
+    'const a=[()=>0];if(n>1)a[0]=()=>hits++;const b=[...a];b.map(f=>f())',
+    'const a=[()=>0];a.shift();const run=f=>f();run(...[...a,()=>hits++])',
+    'const a=[()=>0];a[0]=()=>hits++;const b=[];b.splice(0,0,...a);b[0]()',
+    'const a=[()=>0];a[0]=()=>hits++;const b=[];b.unshift(...a);b.map(f=>f())',
+    'const a=[];const alias=a;a.push(()=>hits++);const b=[...alias,...alias];b.shift();b.map(f=>f())',
+    'const a=[()=>0];const b=[...a];a[0]=()=>hits++;const c=[...b,...a];c.map(f=>f())',
+    'const a=[()=>0];a[0]=()=>hits++;const b=[];b.push(...a);a[0]=()=>0;b.map(f=>f())',
+    'const a=[,];a.push(1);const b=[...a];b.reverse();b.map((x=hits++)=>x)',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const a=[()=>hits++];a[0]=()=>0;const b=[...a];b.map(f=>f())',
+    'const a=[()=>hits++];a[0]=()=>0;a.push(...a);a[1]()',
+    'const a=[()=>hits++];a.pop();const b=[...a];b.map(f=>f())',
+    'const a=[()=>hits++];a[0]=()=>1;const b=[];b.push(...a);b.map(f=>f())',
+    'const a=[()=>0];const b=[...a];a[0]=()=>hits++;b.map(f=>f())',
+    'const a=[()=>hits++];a[0]=()=>1;const b=[...a];a[0]=()=>hits++;b.map(f=>f())',
+    'const a=[()=>hits++];a.shift();const b=[...a,...a];b.push(()=>0);b.map(f=>f())',
+    'const a=[()=>1];a.push(()=>hits++);const b=[...a];b.pop();b.map(f=>f())',
+    'const a=[()=>1];const b=[];b.push(...a);a[0]=()=>hits++;b.map(f=>f())',
+    'const a=[()=>hits++];a[0]=()=>0;const b=[...a];const c=[...b];c.map(f=>f())',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('copied reader arrays retain the values available at copy time', async () => {
+  for (const [setup, expr] of [
+    ['const a=[()=>1];a[0]=()=>n*2;const b=[...a];', 'b.map(f=>f())[0]'],
+    ['const a=[()=>1];a[0]=()=>n*2;const b=[...a];a[0]=()=>1;', 'b.map(f=>f())[0]'],
+    ['const a=[()=>1];a[0]=()=>n*2;const b=[...a];const c=[...b];', 'c.map(f=>f())[0]'],
+    ['const a=[];a.push({f:()=>n*2});const b=[...a];b.reverse();', 'b.map(x=>x.f())[0]'],
+    ['const a=[1];a.pop();const b=[];b.push(...a);const run=(x=n*2)=>x;', 'run(...b)'],
+    ['const a=[1];a.pop();const b=[1];b.splice(0,1,...a);const run=(x=n*2)=>x;', 'run(...b)'],
+    ['const a=[1];a[0]=()=>n*2;const b=[...a];', 'b[0]()'],
+    ['const a=[];a[5500]=()=>n*2;const b=[...a];', 'b[5500]()'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+})
+
+test('spreading an array does not transfer ownership to a retaining function', () => {
+  for (const body of [
+    'const a=[];a[0]={f:()=>n*2};consume(...a);const total=n*2',
+    'const a=[()=>n*2];const b=[...a];consume(...b);const total=n*2',
+  ]) {
+    assertStrictDiagnostic(body, 'FICT-R002')
+    assertStrictDiagnostic(body, 'FICT-R005')
+  }
+})
+
+test('edited array copies keep distant slots and reuse pre-call values', () => {
+  for (const body of [
+    'const a=[];a[4294967294]=()=>hits++;const b=[...a];b[4294967294]()',
+    'const a=[()=>0];const alias=a;a[0]=()=>hits++;' +
+      'a.push(...alias);'.repeat(14) +
+      'a.map(f=>f())',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+})

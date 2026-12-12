@@ -427,27 +427,43 @@ pub(super) fn replacements<'a>(
     source: &Expression<'a>,
     key: &str,
 ) -> Replacements<'a> {
-    match writes_to_slots(semantic, source, Some(key)) {
-        Some(Writes::Field(result)) => result,
-        Some(Writes::Array(mut array)) => {
-            let slot = array_index(key).and_then(|i| array.slots.remove(&i));
-            (slot.into_iter().flatten().flatten().collect(), true)
-        }
-        None => Replacements::default(),
+    if let Some(i) = array_index(key)
+        && let Some(mut array) = array_writes(semantic, source)
+    {
+        return (
+            array
+                .slots
+                .remove(&i)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .collect(),
+            true,
+        );
     }
+    let (mut values, mut replaced) = Replacements::default();
+    for (_, definite, _, write) in writes_to_slots(semantic, source, Some(key)) {
+        if let Write::Value(value) = write {
+            if definite {
+                values.clear();
+                replaced = true;
+            }
+            values.push(value);
+        }
+    }
+    (values, replaced)
 }
 
-enum Writes<'a> {
-    Field(Replacements<'a>),
-    Array(ArrayState<'a>),
-}
+type Edit<'a> = (u32, bool, String, Write<'a>);
+type Copies<'a> = BTreeMap<NodeId, ArrayState<'a>>;
+type Alternatives<'a> = Vec<Option<&'a Expression<'a>>>;
 
 // Missing keys are holes. A present key can carry an explicit undefined,
 // and an array can retain trailing holes after its last occupied index.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct ArrayState<'a> {
     pub len: usize,
-    pub slots: BTreeMap<usize, Vec<Option<&'a Expression<'a>>>>,
+    pub slots: BTreeMap<usize, Alternatives<'a>>,
 }
 
 /// Keep sparse assignments sparse. A large numeric key must never determine
@@ -456,10 +472,70 @@ pub(super) fn array_writes<'a>(
     semantic: &Semantic<'a>,
     source: &Expression<'a>,
 ) -> Option<ArrayState<'a>> {
-    match writes_to_slots(semantic, source, None)? {
-        Writes::Array(state) => Some(state),
-        Writes::Field(_) => None,
+    // A spread takes its snapshot before later writes to the source. Walk
+    // dependencies in postorder by occurrence, never by binding. The same
+    // array can be copied at several different points in the program.
+    enum Step<'r, 'a> {
+        Read(&'r Expression<'a>),
+        Replay(
+            NodeId,
+            &'a ArrayExpression<'a>,
+            Vec<Edit<'a>>,
+            Vec<&'a Expression<'a>>,
+        ),
     }
+    let mut copies = Copies::new();
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![Step::Read(source)];
+    while let Some(step) = pending.pop() {
+        let source = match step {
+            Step::Read(e) => e,
+            Step::Replay(id, array, writes, inputs) => {
+                if !writes.is_empty() || inputs.iter().any(|e| copies.contains_key(&e.node_id())) {
+                    let state = mutated_array(semantic, array, writes, &copies);
+                    copies.insert(id, state);
+                }
+                continue;
+            }
+        };
+        let id = source.node_id();
+        if !seen.insert(id) {
+            continue;
+        }
+        let Expression::ArrayExpression(a) = stored(semantic, source) else {
+            continue;
+        };
+        let AstKind::ArrayExpression(array) = semantic.nodes().get_node(a.node_id.get()).kind()
+        else {
+            continue;
+        };
+        let writes = writes_to_slots(semantic, source, None);
+        let mut inputs = array
+            .elements
+            .iter()
+            .filter_map(|e| match e {
+                ArrayExpressionElement::SpreadElement(s) => Some(&s.argument),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        for (_, _, _, action) in &writes {
+            if let Write::Method(call) = action {
+                inputs.extend(call.arguments.iter().filter_map(|arg| match arg {
+                    Argument::SpreadElement(s)
+                        if stored(semantic, &s.argument).node_id() != array.node_id.get() =>
+                    {
+                        Some(&s.argument)
+                    }
+                    _ => None,
+                }));
+            }
+        }
+        if !inputs.is_empty() || !writes.is_empty() {
+            pending.push(Step::Replay(id, array, writes, inputs.clone()));
+            pending.extend(inputs.into_iter().map(Step::Read));
+        }
+    }
+    copies.remove(&source.node_id())
 }
 
 fn array_index(key: &str) -> Option<usize> {
@@ -473,18 +549,16 @@ fn writes_to_slots<'a>(
     semantic: &Semantic<'a>,
     source: &Expression<'a>,
     key: Option<&str>,
-) -> Option<Writes<'a>> {
+) -> Vec<Edit<'a>> {
     let mut bindings = BTreeMap::new();
     if !matches!(source.get_inner_expression(), Expression::Identifier(_)) {
-        return None;
+        return Vec::new();
     }
-    let array = match base(semantic, source, &mut Vec::new(), &mut bindings) {
-        Some(Expression::ObjectExpression(_)) if key.is_some() => None,
-        Some(Expression::ArrayExpression(a)) if key.is_none_or(|k| array_index(k).is_some()) => {
-            Some(a)
-        }
-        _ => return None,
-    };
+    match base(semantic, source, &mut Vec::new(), &mut bindings) {
+        Some(Expression::ObjectExpression(_)) if key.is_some() => (),
+        Some(Expression::ArrayExpression(_)) if key.is_none() => (),
+        _ => return Vec::new(),
+    }
     let nodes = semantic.nodes();
     let mut writes = Vec::new();
     let mut pending: Vec<_> = bindings
@@ -535,11 +609,18 @@ fn writes_to_slots<'a>(
             {
                 pending.push(id.symbol_id());
             }
-            let Some((node, name, value)) =
-                slot_write(semantic, r.node_id(), key.filter(|_| array.is_none()))
-            else {
+            let Some((node, name, value)) = slot_write(semantic, r.node_id(), key) else {
                 continue;
             };
+            // In a.push(...a), the argument observes the pre-call contents.
+            if nodes
+                .get_node(node)
+                .kind()
+                .span()
+                .contains_inclusive(source.span())
+            {
+                continue;
+            }
             let stmt = nodes.parent_id(node);
             let straight = matches!(nodes.get_node(stmt).kind(), AstKind::ExpressionStatement(_))
                 && matches!(
@@ -552,27 +633,8 @@ fn writes_to_slots<'a>(
             }
         }
     }
-    if writes.is_empty() {
-        return None;
-    }
     writes.sort_by_key(|w| w.0);
-    if let Some(array) = array {
-        let AstKind::ArrayExpression(array) = nodes.get_node(array.node_id.get()).kind() else {
-            return None;
-        };
-        return Some(Writes::Array(mutated_array(semantic, array, writes)));
-    }
-    let (mut values, mut replaced) = Replacements::default();
-    for (_, definite, _, write) in writes {
-        if let Write::Value(value) = write {
-            if definite {
-                values.clear();
-                replaced = true;
-            }
-            values.push(value);
-        }
-    }
-    Some(Writes::Field((values, replaced)))
+    writes
 }
 
 #[derive(Clone, Copy)]
@@ -643,19 +705,23 @@ pub(super) fn sets_array_length(semantic: &Semantic<'_>, node: NodeId) -> bool {
 fn mutated_array<'a>(
     semantic: &Semantic<'a>,
     array: &'a ArrayExpression<'a>,
-    writes: Vec<(u32, bool, String, Write<'a>)>,
+    writes: Vec<Edit<'a>>,
+    copies: &Copies<'a>,
 ) -> ArrayState<'a> {
-    let initial = super::invocation::array_initializer(semantic, array);
-    let len = initial.len();
-    let slots = initial
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, e)| Some((i, vec![Some(e?)])))
-        .collect();
-    let mut state = ArrayState { slots, len };
+    let mut state = ArrayState::default();
+    for item in &array.elements {
+        if let ArrayExpressionElement::SpreadElement(s) = item {
+            state.spread(semantic, &s.argument, copies);
+        } else {
+            if let Some(value) = item.as_expression() {
+                state.slots.insert(state.len, vec![Some(value)]);
+            }
+            state.len += 1;
+        }
+    }
     for (_, definite, key, write) in writes {
         let before = (!definite).then(|| state.clone());
-        state.apply(semantic, &key, write);
+        state.apply(semantic, array.node_id.get(), &key, write, copies);
         if let Some(before) = before {
             state.len = state.len.max(before.len);
             // Repeated edits can reach the same expression along many paths.
@@ -672,7 +738,54 @@ fn mutated_array<'a>(
 }
 
 impl<'a> ArrayState<'a> {
-    fn apply(&mut self, semantic: &Semantic<'a>, key: &str, write: Write<'a>) {
+    fn spread(&mut self, semantic: &Semantic<'a>, input: &'a Expression<'a>, copies: &Copies<'a>) {
+        let Some(source) = copies.get(&input.node_id()) else {
+            for item in super::invocation::array_values(semantic, input, true, usize::MAX)
+                .unwrap_or_else(|| vec![None])
+            {
+                self.slots.insert(self.len, vec![item]);
+                self.len += 1;
+            }
+            return;
+        };
+        self.copy_from(source);
+    }
+
+    fn copy_from(&mut self, source: &Self) {
+        // Holes become explicit undefined entries. Above the precision limit
+        // keep the true indices of distinct values without materializing an
+        // arbitrary sparse length or doubling repeated copies indefinitely.
+        let limit = source.len.min(super::MAX_PRECISE_ARRAY_PROVENANCE_SLOTS);
+        for i in 0..limit {
+            self.slots.insert(
+                self.len + i,
+                source.slots.get(&i).cloned().unwrap_or_else(|| vec![None]),
+            );
+        }
+        let mut seen = BTreeSet::new();
+        for (&i, values) in source.slots.range(limit..) {
+            if i >= u32::MAX as usize {
+                break;
+            }
+            if i + 1 == source.len
+                || values
+                    .iter()
+                    .any(|v| seen.insert(v.map(Expression::node_id)))
+            {
+                self.slots.insert(self.len + i, values.clone());
+            }
+        }
+        self.len += source.len.min(u32::MAX as usize);
+    }
+
+    fn apply(
+        &mut self,
+        semantic: &Semantic<'a>,
+        root: NodeId,
+        key: &str,
+        write: Write<'a>,
+        copies: &Copies<'a>,
+    ) {
         let slots = &mut self.slots;
         let len = self.len;
         let call = match write {
@@ -761,40 +874,36 @@ impl<'a> ArrayState<'a> {
             }
             _ => return,
         };
-        let mut args = Vec::new();
+        let mut args = ArrayState::default();
         if matches!(key, "push" | "unshift" | "splice") {
             for argument in call
                 .arguments
                 .iter()
                 .skip(if key == "splice" { 2 } else { 0 })
             {
-                if let Argument::SpreadElement(s) = argument
-                    && let Some(items) =
-                        super::invocation::array_values(semantic, &s.argument, true, usize::MAX)
-                {
-                    args.extend(items);
+                if let Argument::SpreadElement(s) = argument {
+                    if stored(semantic, &s.argument).node_id() == root {
+                        // Reuse the pre-call state instead of replaying all
+                        // earlier edits again for every push(...self).
+                        args.copy_from(self);
+                    } else {
+                        args.spread(semantic, &s.argument, copies);
+                    }
                 } else {
-                    args.push(argument.as_expression());
+                    args.slots.insert(args.len, vec![argument.as_expression()]);
+                    args.len += 1;
                 }
             }
         }
-        if let Some((start, delete)) = bounds {
-            let end = (start + delete).min(len);
-            let tail = slots.split_off(&end);
-            slots.split_off(&start);
-            let mut next = start;
-            for arg in args {
-                slots.insert(next, vec![arg]);
-                next += 1;
-            }
-            slots.extend(tail.into_iter().map(|(i, v)| (next + (i - end), v)));
-            self.len = next + (len - end);
-        } else {
-            for arg in args {
-                slots.entry(self.len).or_default().push(arg);
-                self.len += 1;
-            }
-        }
+        let (start, delete) = bounds.unwrap_or((len, 0));
+        let end = (start + delete).min(len);
+        let slots = &mut self.slots;
+        let tail = slots.split_off(&end);
+        slots.split_off(&start);
+        let next = start + args.len;
+        slots.extend(args.slots.into_iter().map(|(i, v)| (start + i, v)));
+        slots.extend(tail.into_iter().map(|(i, v)| (next + (i - end), v)));
+        self.len = next + (len - end);
     }
 }
 
