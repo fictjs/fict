@@ -7992,3 +7992,15 @@ test('preserve exhaustive JSX class returns in switches with unknown inputs', ()
     )
   }
 })
+
+test('resolve each JSX loop exit against its enclosing statement', () => {
+  const prefix = 'const C=class {},F=()=>null;'
+  for (const body of [
+    'let View=F;while(true){break;while(true){break}View=C}',
+    'let View=F;while(true){break;switch(1){case 1:break}View=C}',
+    'let View=F;do{continue;for(const t of [0]){break}View=C}while(false)',
+    'let View=F;switch(1){case 1:break;case 2:while(true){break}View=C}',
+  ])
+    assertClassComponent(prefix + body, 'View', false)
+  assertClassComponent(prefix + 'let View=C;while(true){break;for(;;){break}View=F}', 'View')
+})

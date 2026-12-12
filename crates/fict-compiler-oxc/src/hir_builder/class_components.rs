@@ -30,10 +30,9 @@ enum Entry {
 }
 #[derive(Clone, Copy)]
 enum Step {
-    Break,
-    Continue,
-    NextIteration,
-    BreakTarget,
+    Jump(NodeId),
+    NextIteration(NodeId),
+    BreakTarget(NodeId),
     Branch(NodeId, usize, usize),
     Alternate(usize),
     EndUnknownArm(usize),
@@ -134,9 +133,10 @@ impl<'a> Visit<'a> for Schedule<'a> {
             known,
             |v| {
                 v.visit_statement(&s.body);
-                v.current()
-                    .operations
-                    .extend([Step::NextIteration, Step::BreakTarget]);
+                v.current().operations.extend([
+                    Step::NextIteration(s.node_id.get()),
+                    Step::BreakTarget(s.node_id.get()),
+                ]);
             },
             |_| {},
         );
@@ -144,9 +144,13 @@ impl<'a> Visit<'a> for Schedule<'a> {
 
     fn visit_do_while_statement(&mut self, s: &DoWhileStatement<'a>) {
         self.visit_statement(&s.body);
-        self.current().operations.push(Step::NextIteration);
+        self.current()
+            .operations
+            .push(Step::NextIteration(s.node_id.get()));
         self.visit_expression(&s.test);
-        self.current().operations.push(Step::BreakTarget);
+        self.current()
+            .operations
+            .push(Step::BreakTarget(s.node_id.get()));
     }
 
     fn visit_for_statement(&mut self, s: &ForStatement<'a>) {
@@ -162,11 +166,15 @@ impl<'a> Visit<'a> for Schedule<'a> {
             known,
             |v| {
                 v.visit_statement(&s.body);
-                v.current().operations.push(Step::NextIteration);
+                v.current()
+                    .operations
+                    .push(Step::NextIteration(s.node_id.get()));
                 if let Some(update) = &s.update {
                     v.visit_expression(update);
                 }
-                v.current().operations.push(Step::BreakTarget);
+                v.current()
+                    .operations
+                    .push(Step::BreakTarget(s.node_id.get()));
             },
             |_| {},
         );
@@ -223,7 +231,9 @@ impl<'a> Visit<'a> for Schedule<'a> {
                 |_| {},
             );
         }
-        self.current().operations.push(Step::BreakTarget);
+        self.current()
+            .operations
+            .push(Step::BreakTarget(s.node_id.get()));
     }
 
     fn visit_try_statement(&mut self, s: &TryStatement<'a>) {
@@ -284,15 +294,16 @@ impl<'a> Visit<'a> for Schedule<'a> {
                 self.run(node.node_id())
             }
             AstKind::ForOfStatement(_) | AstKind::ForInStatement(_) => {
-                self.current()
-                    .operations
-                    .extend([Step::NextIteration, Step::BreakTarget]);
+                self.current().operations.extend([
+                    Step::NextIteration(node.node_id()),
+                    Step::BreakTarget(node.node_id()),
+                ]);
             }
             AstKind::BreakStatement(b) if b.label.is_none() => {
-                self.current().operations.push(Step::Break)
+                self.current().operations.push(Step::Jump(node.node_id()))
             }
             AstKind::ContinueStatement(c) if c.label.is_none() => {
-                self.current().operations.push(Step::Continue)
+                self.current().operations.push(Step::Jump(node.node_id()))
             }
             AstKind::VariableDeclarator(_)
             | AstKind::ReturnStatement(_)
@@ -461,11 +472,18 @@ impl<'s> ClassBindingCollector<'s> {
                         pending.insert(split - no, Step::EndUnknownArm(from));
                     }
                 }
-                Step::NextIteration | Step::BreakTarget => {}
-                Step::Break | Step::Continue => {
+                Step::NextIteration(_) | Step::BreakTarget(_) => {}
+                Step::Jump(id) => {
+                    // The pending stack also contains loops that have not started yet.
+                    let nodes = self.semantic.nodes();
+                    let next = matches!(nodes.get_node(id).kind(), AstKind::ContinueStatement(_));
                     let Some(at) = pending.iter().rposition(|s| match s {
-                        Step::BreakTarget => matches!(step, Step::Break),
-                        Step::NextIteration => matches!(step, Step::Continue),
+                        Step::BreakTarget(target) if !next => {
+                            nodes.ancestor_ids(id).any(|a| a == *target)
+                        }
+                        Step::NextIteration(target) if next => {
+                            nodes.ancestor_ids(id).any(|a| a == *target)
+                        }
                         Step::Alternate(_)
                         | Step::EndUnknownArm(_)
                         | Step::Finally(_)
