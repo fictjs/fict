@@ -1758,6 +1758,43 @@ describe('Binding Edge Cases', () => {
       expect(el.textContent).toBe('')
     })
 
+    it.each(['value', 'prop:value'])(
+      'keeps textarea submission current after releasing spread %s to children',
+      key => {
+        const form = document.createElement('form')
+        const field = form.appendChild(document.createElement('textarea'))
+        field.name = 'note'
+        const props = createSignal<Record<string, unknown>>({ children: 'initial' })
+        const text = createSignal('restored')
+        const root = createRoot(() => spread(field, () => props()))
+        const check = (expected: string) => {
+          expect(field.value).toBe(expected)
+          expect(new FormData(form).get('note')).toBe(expected)
+        }
+        try {
+          check('initial')
+          batch(() => props({ [key]: 'controlled' }))
+          check('controlled')
+          batch(() => props({ children: reactive(() => text()) }))
+          check('restored')
+          batch(() => text('later'))
+          check('later')
+          batch(() => props({ children: ['two', ' parts'] }))
+          check('two parts')
+          field.value = 'user'
+          batch(() => props({ children: 'new default' }))
+          check('user')
+          expect(field.defaultValue).toBe('new default')
+          batch(() => props({ [key]: '' }))
+          check('')
+          batch(() => props({ children: 'released again' }))
+          check('released again')
+        } finally {
+          root.dispose()
+        }
+      },
+    )
+
     it('keeps assigned child tracking alive across same-root spread updates', () => {
       const el = document.createElement('div')
       const props = createSignal<Record<string, unknown>>({ children: 'first' })

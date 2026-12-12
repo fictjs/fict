@@ -2807,6 +2807,8 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
         const textValue = value == null || typeof value === 'boolean' ? '' : String(value)
         const shouldInsert = value != null && typeof value !== 'boolean'
         setTextNode(textValue, shouldInsert)
+        // The child effect can run after assign() has released the live value.
+        syncTextareaDefault(node)
         return
       }
 
@@ -2862,6 +2864,7 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
         } else {
           node.replaceChildren(...nodes)
         }
+        syncTextareaDefault(node)
         syncSelectValue(node)
         ownedNodes = currentHydratedNodes ?? nodes
         if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
