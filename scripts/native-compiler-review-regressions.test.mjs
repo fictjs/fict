@@ -7707,3 +7707,28 @@ test('resolve actual factory returns and stop writes after a selected exit', () 
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('skip loop bodies and updates on falsy component factory inputs', () => {
+  for (const [declarations, tag] of [
+    ['function make(x){while(x){return ()=>null}return class{}}const View=make(false)', 'View'],
+    ['function make(x){for(;x;)return ()=>null;return class{}}const View=make(false)', 'View'],
+    ['function make(x){for(;x;)return class{};return ()=>null}const View=make(true)', 'View'],
+    ['function make(x){while(x){return class{}}return ()=>null}const View=make(true)', 'View'],
+    ['let View=()=>null;function make(x){for(View=class{};x;View=()=>null){}}make(false)', 'View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['function make(x){while(x){return class{}}return ()=>null}const View=make(false)', 'View'],
+    ['function make(x){for(;x;){return class{}}return ()=>null}const View=make(false)', 'View'],
+    ['let View=()=>null;function set(x){while(x){View=class{};break}}set(false)', 'View'],
+    [
+      'const UI={View:()=>null};function set(flag){for(;flag;UI.View=class{}){flag=false}}set(false)',
+      'UI.View',
+    ],
+    [
+      'const f=x=>{while(x)return class{};return ()=>null};const View=f(globalThis.dynamic)',
+      'View',
+    ],
+  ])
+    assertClassComponent(declarations, tag, false)
+})

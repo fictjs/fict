@@ -122,25 +122,34 @@ impl<'a> Visit<'a> for Schedule<'a> {
 
     fn visit_while_statement(&mut self, s: &WhileStatement<'a>) {
         self.visit_expression(&s.test);
-        if literal_members::branch_truth(self.semantic, &s.test, None) != Some(false) {
-            self.visit_statement(&s.body);
-        }
+        let known = literal_members::branch_truth(self.semantic, &s.test, None);
+        self.branch(
+            s.node_id.get(),
+            known,
+            |v| v.visit_statement(&s.body),
+            |_| {},
+        );
     }
 
     fn visit_for_statement(&mut self, s: &ForStatement<'a>) {
         if let Some(init) = &s.init {
             self.visit_for_statement_init(init);
         }
-        if let Some(test) = &s.test {
+        let known = s.test.as_ref().map_or(Some(true), |test| {
             self.visit_expression(test);
-            if literal_members::branch_truth(self.semantic, test, None) == Some(false) {
-                return;
-            }
-        }
-        self.visit_statement(&s.body);
-        if let Some(update) = &s.update {
-            self.visit_expression(update);
-        }
+            literal_members::branch_truth(self.semantic, test, None)
+        });
+        self.branch(
+            s.node_id.get(),
+            known,
+            |v| {
+                v.visit_statement(&s.body);
+                if let Some(update) = &s.update {
+                    v.visit_expression(update);
+                }
+            },
+            |_| {},
+        );
     }
 
     fn visit_conditional_expression(&mut self, e: &ConditionalExpression<'a>) {
@@ -306,6 +315,10 @@ impl<'s> ClassBindingCollector<'s> {
                 Step::Branch(id, yes, no) => {
                     let choice = match self.semantic.nodes().get_node(id).kind() {
                         AstKind::IfStatement(s) => self.test(&s.test, false),
+                        AstKind::WhileStatement(s) => self.test(&s.test, false),
+                        AstKind::ForStatement(s) => {
+                            s.test.as_ref().and_then(|e| self.test(e, false))
+                        }
                         AstKind::ConditionalExpression(e) => self.test(&e.test, false),
                         AstKind::LogicalExpression(e) => match e.operator {
                             OxcLogicalOperator::Coalesce => self.test(&e.left, true),
@@ -325,12 +338,7 @@ impl<'s> ClassBindingCollector<'s> {
                         }
                     } else {
                         self.choices.remove(&id);
-                        if matches!(
-                            self.semantic.nodes().get_node(id).kind(),
-                            AstKind::IfStatement(_)
-                        ) {
-                            pending.insert(pending.len() - yes - no, Step::EndUnknownArm);
-                        }
+                        pending.insert(pending.len() - yes - no, Step::EndUnknownArm);
                     }
                 }
                 Step::Try(protected, length) => {
