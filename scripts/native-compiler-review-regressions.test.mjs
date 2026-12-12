@@ -5830,3 +5830,50 @@ test('follow stale arguments through helper writes even when the result is disca
     await assertLiveDouble(setup)
   }
 })
+
+test('check local writes through call apply and invoked bound arguments', async () => {
+  for (const setup of [
+    'let total=0;const save=(x,y,z=n*2)=>{total=z};const s=save.bind(null,1);const b=s.bind(null,2);b()',
+    'const a=[];a.push(n*2);let total=0;const save=(x,y,z)=>{total=z};const s=save.bind(null,1);const b=s.bind(null,2);b(...a)',
+    'let total=0;const save=(x,y,z)=>{total=z};const s=save.bind(null,1);const b=s.bind(null,2,n*2);b()',
+    'const a=[];a.push(n*2);let total=0;const save=x=>{total=x};save.apply(null,a)',
+    'let total=0;const save=x=>{total=x};save.call(null,n*2)',
+    'let total=0;const save=x=>{total=x};save.bind(null,n*2)()',
+    'let total=0;const save=x=>{total=x};const s=save.bind(null,n*2);s()',
+    'const a=[];a.push(n*2);let total=0;const save=x=>{total=x};save.call(null,a[0])',
+    'const a=[];a.push(n*2);let total=0;const save=x=>{total=x};Reflect.apply(save,null,a)',
+    'const a=[];a.push(n*2);let total=0;const save=x=>{total=x};save.bind(null,...a)()',
+    'const a=[];a.push(n*2);let total=0;const save=x=>{total=x};const s=save.bind(null,...a);s()',
+    'const a=[];a.push(n*2);let total=0;const save=x=>{total=x};save.apply(null,[a[0]])',
+    'const a=[];a.push(n*2);let total=0;const save=x=>{total=x};Reflect.apply(save,null,[a[0]])',
+    'let total=0;const save=(x=n*2)=>{total=x};save.apply(null,[])',
+    'let total=0;const save=(x=n*2)=>{total=x};save.call(null)',
+    'let total=0;const save=(x=n*2)=>{total=x};Reflect.apply(save,null,[])',
+    'let total=0;const save=(x=n*2)=>{total=x};save.bind(null)()',
+    'let total=0;const save=(x=n*2)=>{total=x};const s=save.bind(null);s()',
+    'const a=[];a.push(n*2);let total=0;const save=(x,y)=>{total=y};save(...[0],a[0])',
+    'const a=[];a.push(n*2);const save=x=>{b.x=x};const b={};save.apply(null,a);const total=b.x',
+    'const a=[1];a.pop();let total=0;const save=(x=n*2)=>{total=x};save(...a)',
+    'let total=0;const save=(x,y=n*2)=>{total=y};const s=save.bind(null,1);s()',
+    'let total=0;const save=(x=n*2)=>{total=x};const invoke=Reflect.apply;invoke(save,null,[])',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'let sum=0;const save=(x,y,z=n*2)=>{sum=z};const s=save.bind(null,1);const b=s.bind(null,2);b(2);const total=sum*n',
+    'let sum=0;const save=(x,y,z=n*2)=>{sum=z};const b=save.bind(null,1).bind(null,1,2);b();const total=sum*n',
+    'let sum=0;const save=(x=n*2)=>{sum=x};save.apply(null,[2]);const total=sum*n',
+    'let sum=0;const save=(x=n*2)=>{sum=x};save.call(null,2);const total=sum*n',
+    'let sum=0;const save=(x=n*2)=>{sum=x};Reflect.apply(save,null,[2]);const total=sum*n',
+    'let sum=0;const save=(x=n*2)=>{sum=x};save.bind(null,2)();const total=sum*n',
+    'let sum=0;const save=(x=n*2)=>{sum=x};const s=save.bind(null,2);s();const total=sum*n',
+    'let sum=2;const save=x=>{sum=x};const s=save.bind(null,n*2);const total=sum*n',
+    'let sum=2;const save=()=>{sum=n*2};const s=save.bind(null);const total=sum*n',
+    'const a=[];a.push(n*2);let sum=0;const save=(x,y)=>{sum=y};save.call(null,a[0],2);const total=sum*n',
+    'const a=[2];a.push(n*2);let sum=0;const save=(x,y)=>{sum=x};save.apply(null,a);const total=sum*n',
+    'const a=[2];a.push(n*2);let sum=0;const save=(x,y)=>{sum=x};const bound=save.bind(null,...a);bound();const total=sum*n',
+    'const a=[2];let sum=0;const save=(x=n*2)=>{sum=x};save(...a);const total=sum*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

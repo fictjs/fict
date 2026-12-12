@@ -7,52 +7,74 @@ use super::*;
 impl<'a> LetSnapshots<'_, 'a> {
     pub(super) fn index_inputs(
         &self,
-        index: &mut Index,
+        index: &mut Index<'a>,
         receivers: &receivers::Receivers,
         call: &'a CallExpression<'a>,
     ) {
         let nodes = self.semantic.nodes();
         let site = call.node_id.get();
-        invocation::expanded_inputs(self.semantic, self.aliases, call, |callee, i, source| {
-            if !self.uses_argument(callee, i) {
-                return;
+        invocation::expanded_inputs(self.semantic, self.aliases, call, |callee, args| {
+            for (i, inputs) in args.iter().enumerate() {
+                if !self.uses_argument(callee, i) {
+                    continue;
+                }
+                let parameters = self.input_symbols(callee, i);
+                for &source in inputs {
+                    let uses = index.elements.entry(source.node_id()).or_default();
+                    uses.push((site, Use::Value));
+                    uses.extend(parameters.iter().map(|&s| (site, Use::Binding(s))));
+                    if let Some((target, key)) =
+                        literal_members::invoked_slot(self.semantic, source)
+                    {
+                        for &s in &parameters {
+                            self.index_array(
+                                index,
+                                target,
+                                &key,
+                                source.node_id(),
+                                (site, Use::Binding(s)),
+                            );
+                        }
+                    }
+                    let Some(root) = self.literal_id(source) else {
+                        continue;
+                    };
+                    for (key, id, returned) in self.argument_fields(callee, i, site) {
+                        let slot = (root, key);
+                        let array =
+                            matches!(nodes.get_node(root).kind(), AstKind::ArrayExpression(_));
+                        let fields = self.receiver_slots(receivers, id, source, &slot);
+                        for usage in [Use::Argument(id)]
+                            .into_iter()
+                            .chain(returned.then_some(Use::Value))
+                        {
+                            if array {
+                                self.index_array(index, source, &slot.1, id, (site, usage));
+                            }
+                            for field in fields.iter().chain([&slot]) {
+                                index
+                                    .reads
+                                    .entry(field.clone())
+                                    .or_default()
+                                    .push((site, usage));
+                            }
+                        }
+                        if array
+                            && returned
+                            && let AstKind::CallExpression(c) = nodes.parent_kind(id)
+                            && c.callee.get_inner_expression().node_id() == id
+                        {
+                            self.index_aggregate(index, c, Some((source, site)));
+                        }
+                    }
+                }
             }
-            let uses = index.elements.entry(source.node_id()).or_default();
-            uses.push((site, Use::Value));
-            uses.extend(
-                self.input_symbols(callee, i)
-                    .into_iter()
-                    .map(|s| (site, Use::Binding(s))),
-            );
-            let Some(root) = self.literal_id(source) else {
-                return;
-            };
-            for (key, id, returned) in self.argument_fields(callee, i, site) {
-                let slot = (root, key);
-                let array = matches!(nodes.get_node(root).kind(), AstKind::ArrayExpression(_));
-                let fields = self.receiver_slots(receivers, id, source, &slot);
-                for usage in [Use::Argument(id)]
-                    .into_iter()
-                    .chain(returned.then_some(Use::Value))
-                {
-                    if array {
-                        self.index_array(index, source, &slot.1, id, (site, usage));
-                    }
-                    for field in fields.iter().chain([&slot]) {
-                        index
-                            .reads
-                            .entry(field.clone())
-                            .or_default()
-                            .push((site, usage));
-                    }
-                }
-                if array
-                    && returned
-                    && let AstKind::CallExpression(c) = nodes.parent_kind(id)
-                    && c.callee.get_inner_expression().node_id() == id
-                {
-                    self.index_aggregate(index, c, Some((source, site)));
-                }
+            if let Some(function) = literal_members::callable(self.semantic, callee) {
+                index
+                    .calls
+                    .entry(function.node_id())
+                    .or_default()
+                    .push(ProjectedCall { call, args });
             }
         });
     }

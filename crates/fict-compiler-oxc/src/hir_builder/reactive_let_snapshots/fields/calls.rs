@@ -128,6 +128,16 @@ impl<'a> LetSnapshots<'_, 'a> {
         positions
     }
 
+    pub(in crate::hir_builder::reactive_let_snapshots) fn projected(
+        &self,
+        function: NodeId,
+    ) -> bool {
+        self.fields
+            .get_or_init(|| self.index())
+            .calls
+            .contains_key(&function)
+    }
+
     // A transfer from an already tracked binding starts with a known
     // source. Other writes must prove a reactive read at an actual site.
     pub(in crate::hir_builder::reactive_let_snapshots) fn setup_sites(
@@ -174,9 +184,24 @@ impl<'a> LetSnapshots<'_, 'a> {
                     .map(|id| id.symbol_id())
                     .filter(|&s| !self.semantic.scoping().symbol_is_mutated(s))
             };
-            for (c, callback) in literal_members::local_calls(self.semantic, function) {
+            let fields = self.fields.get_or_init(|| self.index());
+            let projected = fields.calls.get(&function).map_or(&[][..], Vec::as_slice);
+            let resolved: BTreeSet<_> = projected.iter().map(|p| p.call.node_id()).collect();
+            let direct = literal_members::local_calls(self.semantic, function)
+                .into_iter()
+                .filter(|(c, _)| !resolved.contains(&c.node_id()))
+                .map(|(c, callback)| (c, callback, None));
+            for (c, callback, args) in
+                direct.chain(projected.iter().map(|p| (p.call, None, Some(&p.args))))
+            {
                 let site = c.node_id.get();
-                let arg = |i: usize| c.arguments.get(i)?.as_expression();
+                let arg = |i: usize| match args {
+                    Some(inputs) => match inputs.get(i)?.as_slice() {
+                        [v] => Some(*v),
+                        _ => None,
+                    },
+                    None => c.arguments.get(i)?.as_expression(),
+                };
                 if let Some(i) = callback {
                     if implicit_reads::callback_index(self.semantic, self.aliases, c) != Some(i) {
                         continue;
@@ -251,7 +276,26 @@ impl<'a> LetSnapshots<'_, 'a> {
                                 invocation::definitely_defined(self.semantic, e, None)
                             })
                         });
-                        for input in arg(i).into_iter().chain(default) {
+                        let projected = args.and_then(|a| a.get(i));
+                        let values = projected
+                            .into_iter()
+                            .flatten()
+                            .copied()
+                            .chain(arg(i).filter(|_| projected.is_none()));
+                        for input in values.chain(default) {
+                            // The field transfer reports the original insertion.
+                            // Do not treat that earlier expression as a new read.
+                            if projected.is_some()
+                                && self
+                                    .updates(nodes.parent_kind(input.node_id()))
+                                    .is_some_and(|(_, updates)| {
+                                        updates
+                                            .iter()
+                                            .any(|u| u.key == Property::Element(input.node_id()))
+                                    })
+                            {
+                                continue;
+                            }
                             if p.pattern.get_binding_identifier().is_some() {
                                 pending.push((site, Some(input)));
                             } else if ids

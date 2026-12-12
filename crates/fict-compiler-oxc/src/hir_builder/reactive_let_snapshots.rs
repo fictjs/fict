@@ -121,7 +121,7 @@ enum Storage {
 type Transfers = Vec<(Storage, u32, Option<Reader>)>;
 
 struct LetSnapshots<'s, 'a> {
-    fields: std::cell::OnceCell<fields::Index>,
+    fields: std::cell::OnceCell<fields::Index<'a>>,
     semantic: &'s Semantic<'a>,
     owned_calls: BTreeSet<(u32, u32)>,
     roots: BTreeSet<SymbolId>,
@@ -236,7 +236,9 @@ impl<'a> LetSnapshots<'_, 'a> {
                 let function = invocation::owner(self.semantic, assignment_node)?;
                 let live = if function == owner {
                     direct && used(assignment.span.end)
-                } else if !literal_members::local_calls(self.semantic, function).is_empty() {
+                } else if !literal_members::local_calls(self.semantic, function).is_empty()
+                    || self.projected(function)
+                {
                     // A named helper can run after an overwrite, or receive a
                     // reactive argument on just one of several invocations.
                     self.setup_sites(
@@ -361,6 +363,25 @@ impl<'a> LetSnapshots<'_, 'a> {
     fn skipped_callback(&self, callback: NodeId) -> bool {
         let skipped = |node| {
             let (node, parent) = self.skip_parentheses(node);
+            let nodes = self.semantic.nodes();
+            // Merely creating a bound function does not execute its body.
+            if matches!(parent,AstKind::StaticMemberExpression(m) if m.object.node_id()==node && m.property.name=="bind")
+                && let AstKind::CallExpression(c) = nodes.parent_kind(parent.node_id())
+                && c.callee.node_id() == parent.node_id()
+            {
+                return match nodes.parent_kind(c.node_id()) {
+                    AstKind::VariableDeclarator(d) => {
+                        d.id.get_binding_identifier().is_some_and(|id| {
+                            self.semantic
+                                .symbol_references(id.symbol_id())
+                                .next()
+                                .is_none()
+                        })
+                    }
+                    AstKind::ExpressionStatement(_) => true,
+                    _ => false,
+                };
+            }
             matches!(parent,AstKind::CallExpression(call)
                 if call.arguments.first().is_some_and(|arg|arg.node_id()==node)
                 && super::invocation::skips_iteration(self.semantic,call,None)

@@ -40,8 +40,14 @@ enum Use {
 
 type Reads = Vec<(NodeId, Use)>;
 
+struct ProjectedCall<'a> {
+    call: &'a CallExpression<'a>,
+    args: Vec<Vec<&'a Expression<'a>>>,
+}
+
 #[derive(Default)]
-pub(super) struct Index {
+pub(super) struct Index<'a> {
+    calls: BTreeMap<NodeId, Vec<ProjectedCall<'a>>>,
     reads: BTreeMap<Slot, Reads>,
     elements: BTreeMap<NodeId, Reads>,
     element_copies: BTreeMap<NodeId, Vec<(NodeId, String)>>,
@@ -323,8 +329,8 @@ impl<'a> LetSnapshots<'_, 'a> {
         }
     }
 
-    // Index occurrences only once and only if a reactive value reaches a field.
-    fn index(&self) -> Index {
+    // Share one lazy index for field transfers and projected invocations.
+    fn index(&self) -> Index<'a> {
         let nodes = self.semantic.nodes();
         let mut index = Index::default();
         let receivers = self.receivers();

@@ -1094,7 +1094,7 @@ pub(super) fn expanded_inputs<'a>(
     semantic: &Semantic<'a>,
     aliases: &StaticHookAliases,
     call: &'a CallExpression<'a>,
-    mut visit: impl FnMut(&'a Expression<'a>, usize, &'a Expression<'a>),
+    mut visit: impl FnMut(&'a Expression<'a>, Vec<Vec<&'a Expression<'a>>>),
 ) {
     let member = call.callee.get_member_expr();
     let method = member.and_then(|m| m.static_property_name());
@@ -1102,7 +1102,7 @@ pub(super) fn expanded_inputs<'a>(
         if c.callee.get_member_expr().and_then(|m|m.static_property_name())==Some("bind"));
     if method == Some("bind")
         || (!bound
-            && method != Some("apply")
+            && !matches!(method, Some("apply" | "call"))
             && !call.arguments.iter().any(|a| {
                 a.is_spread()
                     || a.as_expression().is_some_and(|e| {
@@ -1140,21 +1140,20 @@ pub(super) fn expanded_inputs<'a>(
         let values = arguments(&callbacks, semantic, site, forwarded, None)
             .unwrap_or_default()
             .1;
-        for (i, (arg, selection)) in values.into_iter().enumerate() {
-            let Some(arg) = arg else {
-                continue;
-            };
-            if selection == Selection::Direct {
-                visit(callee, i, arg);
-            } else {
-                for value in elements(&callbacks, semantic, Some(arg), selection, forwarded)
-                    .into_iter()
-                    .flatten()
-                {
-                    visit(callee, i, value);
+        let projected = values
+            .into_iter()
+            .map(|(arg, selection)| {
+                if selection == Selection::Direct {
+                    arg.into_iter().collect()
+                } else {
+                    elements(&callbacks, semantic, arg, selection, forwarded)
+                        .into_iter()
+                        .flatten()
+                        .collect()
                 }
-            }
-        }
+            })
+            .collect();
+        visit(callee, projected);
     }
 }
 
