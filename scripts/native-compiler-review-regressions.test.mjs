@@ -2916,3 +2916,48 @@ test('unrelated merged fields preserve method dependencies', async () => {
     await assertLiveDouble(run + 'let t=0;t=run({f(){return 2}});const total=t*n')
   }
 })
+
+test('prove selected callbacks on single-use methods without invoking a bound function', async () => {
+  for (const body of [
+    'const x={f(){hits++}};const y={...x};[1].map(y.f)',
+    'const x={f(){hits++}};const y={...x};y.f.call(null)',
+    'const x={f(){hits++}};const y=Object.assign({},x);y.f.apply(null,[])',
+    'const run=x=>x.f.bind(null)();run({f(){hits++}})',
+    'const run=x=>x.f.bind(null)();run({get f(){return ()=>hits++}})',
+    'const x={f(){}};const y={...x};y.f=()=>hits++;[1].map(y.f)',
+    'const x={f(){}};const a=x;a.f=()=>hits++;[1].map(x.f)',
+    'const x={f(){}};const a=x;a.f=()=>hits++;const b=x.f.bind(null);b()',
+    'const x={f(){}};const a=x;a.f=()=>hits++;x.f.call(null)',
+    'const run=x=>{const b=x.f.bind(null);return b()};run({f(){}});run({f(){hits++}})',
+    'const x={get f(){hits++;return ()=>1}};const y={...x};y.f.bind(null)',
+    'const run=x=>{const y={...x};return y.f.bind(null)()};run({f(){hits++}})',
+    'const x={f(){hits++}};const {...y}=x;[1].map(y.f)',
+    'const x={f(){}};x.f.bind=()=>hits++;x.f.bind(null)',
+    'const run=x=>x.f.bind(null);run({f:{bind(){hits++}}})',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const x={f(){return 2}};const y=x;[1].map(y.f)',
+    'const x={f(){return 2}};const y={...x};[1].map(y.f)',
+    'const x={f(){return 2}};const y=Object.assign({},x);y.f.call(null)',
+    'const x={f(){return 2}};const {...y}=x;y.f.apply(null,[])',
+    'const run=x=>x.f.bind(null)();run({f(){return 2}})',
+    'const run=x=>x.f.bind(null)();run({get f(){return ()=>2}})',
+    'const x={f(){return 2}};const y={...x};const f=y.f.bind(null);f()',
+    'const x={f(){return 2}};const y={...x,b:1};const f=y.f.bind(null);f()',
+    'const x={f(){return 2}};const y={...x};y.f.apply(null,[])',
+    'const run=x=>{const y={...x};return y.f.bind(null)};run({f(){hits++}})',
+    'const run=x=>x.f.bind(null);run({f(){hits++}});run({f(){}})',
+    'const run=x=>x.f.bind(null);const pass=y=>run(y);pass({f(){hits++}});pass({f(){}})',
+    'const run=x=>x.f.bind(null);const pass=y=>run(y);pass({f(){}});pass({f(){hits++}})',
+    'const x={f(){return 2}};const {...y}=x;[1].map(y.f)',
+    'const x={f(){return 2}};const {...y}=x;const f=y.f.bind(null);f()',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})

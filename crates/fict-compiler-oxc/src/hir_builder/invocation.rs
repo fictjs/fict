@@ -41,6 +41,7 @@ struct Use {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Action {
     Invoke(Option<NodeId>),
+    Bind,
     Get,
     Copy,
 }
@@ -54,7 +55,7 @@ impl Use {
         let slot = if self.path.is_empty() {
             Some(source)
         } else {
-            if matches!(self.action, Action::Invoke(_))
+            if matches!(self.action, Action::Invoke(_) | Action::Bind)
                 && let Some(getter) = literal_members::lookup(
                     semantic,
                     source,
@@ -110,7 +111,7 @@ impl<'a> Callbacks<'a> {
             let mut selected = Vec::new();
             let mut complete = !binding.values.is_empty();
             for value in binding.values.values().flatten() {
-                if matches!(usage.action, Action::Invoke(_))
+                if matches!(usage.action, Action::Invoke(_) | Action::Bind)
                     && let [key] = usage.path.as_slice()
                 {
                     let (writes, replaced) = literal_members::replacements(semantic, value, key);
@@ -121,16 +122,14 @@ impl<'a> Callbacks<'a> {
                     }
                 }
                 selected.extend(usage.select(semantic, value));
-                // A possible method on a named object isn't proof that it
-                // still occupies that slot. Retain the ordinary call check.
-                complete &= usage.path.is_empty()
-                    || matches!(
-                        value.get_inner_expression(),
-                        Expression::ObjectExpression(_) | Expression::ArrayExpression(_)
-                    );
+                // A possible body is not sufficient proof of purity for a
+                // named object whose other uses could have changed the slot.
+                complete &= usage.path.is_empty() || literal_members::single_use(semantic, value);
             }
             complete &= selected.len() == binding.values.len();
-            binding.uses.insert(usage);
+            if usage.action != Action::Bind {
+                binding.uses.insert(usage);
+            }
             return (selected, complete);
         }
         (Vec::new(), false)
@@ -204,6 +203,28 @@ impl<'a> Callbacks<'a> {
     where
         'a: 'r,
     {
+        self.resolve(semantic, callee, Action::Invoke(site))
+    }
+
+    /// Determine whether bind has a known function receiver. This query
+    /// must not register a call when a later argument reaches the same site.
+    pub(super) fn can_bind(&mut self, semantic: &Semantic<'a>, receiver: &Expression<'a>) -> bool {
+        let choices = self.resolve(semantic, receiver, Action::Bind);
+        !choices.is_empty()
+            && choices
+                .iter()
+                .all(|value| literal_members::callable(semantic, value).is_some())
+    }
+
+    fn resolve<'r>(
+        &mut self,
+        semantic: &Semantic<'a>,
+        callee: &'r Expression<'a>,
+        action: Action,
+    ) -> Vec<&'r Expression<'a>>
+    where
+        'a: 'r,
+    {
         let mut pending = vec![callee];
         let mut values = Vec::new();
         let mut seen = BTreeSet::new();
@@ -212,7 +233,6 @@ impl<'a> Callbacks<'a> {
             if !seen.insert(value.node_id()) {
                 continue;
             }
-            let action = Action::Invoke(site);
             if matches!(value, Expression::Identifier(_)) {
                 let (selected, complete) = self.project(
                     semantic,
@@ -231,6 +251,7 @@ impl<'a> Callbacks<'a> {
                 use literal_members::Slot;
                 let mut sources = vec![Slot::Receiver(source)];
                 let mut copies = BTreeSet::new();
+                let mut isolated = true;
                 while let Some(slot) = sources.pop() {
                     let source = match slot {
                         Slot::Receiver(source) => source,
@@ -254,6 +275,7 @@ impl<'a> Callbacks<'a> {
                         continue 'targets;
                     }
                     if literal_members::copy_sources(semantic, source, &key, &mut sources) {
+                        isolated &= literal_members::single_use(semantic, source);
                         continue;
                     }
                     let (selected, complete) = self.project(
@@ -277,6 +299,9 @@ impl<'a> Callbacks<'a> {
                     }
                     if let Some(field) = slot(PropertyKind::Init) {
                         pending.push(field);
+                        if isolated && literal_members::single_use(semantic, source) {
+                            continue 'targets;
+                        }
                         break;
                     }
                 }

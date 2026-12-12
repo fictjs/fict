@@ -719,7 +719,7 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
             {
                 return;
             } else if member.static_property_name() == Some("bind")
-                && callable(self.semantic, member.object()).is_some()
+                && self.arguments.can_bind(self.semantic, member.object())
             {
                 // Evaluating the receiver may have run a getter. Binding
                 // its result does not invoke the returned function.

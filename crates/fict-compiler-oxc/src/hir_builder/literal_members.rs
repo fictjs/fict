@@ -306,6 +306,18 @@ pub(super) fn reflected<'r, 'a: 'r>(
     Some((source, static_from_entries_key_name(key)?))
 }
 
+/// Each alias has exactly one use, so there is no other occurrence on
+/// which the receiver could have escaped or the slot could have changed.
+pub(super) fn single_use(semantic: &Semantic<'_>, source: &Expression<'_>) -> bool {
+    let mut bindings = BTreeMap::new();
+    let mut path = Vec::new();
+    base(semantic, source, &mut path, &mut bindings).is_some()
+        && path.is_empty()
+        && bindings
+            .keys()
+            .all(|&id| semantic.symbol_references(id).count() == 1)
+}
+
 pub(super) enum Slot<'r, 'a> {
     Receiver(&'r Expression<'a>),
     Field(&'r ObjectProperty<'a>),
