@@ -182,6 +182,24 @@ fn select<'r, 'a: 'r>(
     lookup(semantic, expression, keys, kind, true)
 }
 
+pub(super) fn access<'r, 'a: 'r>(
+    semantic: &Semantic<'a>,
+    member: &'r MemberExpression<'a>,
+    kind: PropertyKind,
+) -> Option<&'r Expression<'a>> {
+    let key = member_key(member)?;
+    possible_member(semantic, member.object(), &key, kind)
+}
+
+fn member_key(member: &MemberExpression<'_>) -> Option<String> {
+    match member {
+        MemberExpression::ComputedMemberExpression(m) => {
+            static_from_entries_key_name(&m.expression)
+        }
+        _ => member.static_property_name().map(str::to_owned),
+    }
+}
+
 /// A possible body is sufficient to detect effects. It is not proof that a slot
 /// still holds the original function, so never use this to certify a pure call.
 pub(super) fn possible_member<'r, 'a: 'r>(
@@ -204,12 +222,7 @@ fn lookup<'r, 'a: 'r>(
     let mut bindings = BTreeMap::new();
     loop {
         if let Some(member) = current.as_member_expression() {
-            keys.push(match member {
-                MemberExpression::ComputedMemberExpression(member) => {
-                    static_from_entries_key_name(&member.expression)?
-                }
-                _ => member.static_property_name()?.to_owned(),
-            });
+            keys.push(member_key(member)?);
             current = member.object().get_inner_expression();
             continue;
         }

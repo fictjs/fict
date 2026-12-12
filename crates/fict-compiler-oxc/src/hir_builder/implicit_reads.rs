@@ -831,10 +831,10 @@ struct LexicalCaptures<'a, 's> {
     semantic: &'s Semantic<'a>,
     roots: &'s BTreeSet<SymbolId>,
     captured: BTreeSet<SymbolId>,
-    followed: BTreeSet<(SymbolId, Option<NodeId>)>,
-    pending: Vec<(SymbolId, Option<NodeId>)>,
+    followed: BTreeSet<(NodeId, Option<NodeId>)>,
+    pending: Vec<(NodeId, Option<NodeId>)>,
     include_direct: bool,
-    invoked: u32,
+    invoked: bool,
 }
 
 /// Collect reads at the evaluation site and/or inside the synchronous functions it calls.
@@ -851,47 +851,63 @@ pub(super) fn lexical_reads<'a>(
         followed: BTreeSet::new(),
         pending: Vec::new(),
         include_direct,
-        invoked: 0,
+        invoked: false,
     };
     scan.visit_expression(expression);
-    scan.invoked = 1;
-    while let Some((symbol, site)) = scan.pending.pop() {
-        scan.follow(symbol, site);
+    scan.invoked = true;
+    while let Some((node, site)) = scan.pending.pop() {
+        match semantic.nodes().get_node(node).kind() {
+            AstKind::ArrowFunctionExpression(f) if !f.r#async => {
+                invocation::parameters(&mut scan, semantic, &f.params, site, None);
+                scan.visit_function_body(&f.body);
+            }
+            AstKind::Function(f) if !f.r#async && !f.generator => {
+                invocation::parameters(&mut scan, semantic, &f.params, site, None);
+                if let Some(body) = &f.body {
+                    scan.visit_function_body(body);
+                }
+            }
+            AstKind::VariableDeclarator(decl) => {
+                if let Some(init) = &decl.init {
+                    scan.invoke(init, site);
+                }
+            }
+            _ => {}
+        }
     }
     scan.captured
 }
 
 impl<'a> LexicalCaptures<'a, '_> {
-    /// Visit a function value the expression invokes: an inline function body, or the
-    /// declaration of a local function or constant named in that position.
+    // Queue bodies by node and call site. Recursive getters and methods must
+    // terminate, but two invocations may evaluate different parameter defaults.
     fn invoke(&mut self, callee: &Expression<'a>, site: Option<NodeId>) {
-        self.invoked += 1;
-        // Only a synchronous body runs during the call. A generator body waits for its
-        // iterator, and an async body may continue after the expression has completed;
-        // the evaluation treats neither as invoked either.
-        match callee.get_inner_expression() {
-            Expression::ArrowFunctionExpression(function) if !function.r#async => {
-                invocation::parameters(self, self.semantic, &function.params, site, None);
-                self.visit_function_body(&function.body);
-            }
-            Expression::FunctionExpression(function)
-                if !function.r#async && !function.generator =>
-            {
-                invocation::parameters(self, self.semantic, &function.params, site, None);
-                if let Some(body) = &function.body {
-                    self.visit_function_body(body);
-                }
+        let callee = callee.get_inner_expression();
+        if !self.followed.insert((callee.node_id(), site)) {
+            return;
+        }
+        match callee {
+            Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => {
+                self.pending.push((callee.node_id(), site));
             }
             Expression::Identifier(id) => {
-                // The reactive set includes aliases of closures. Follow stable aliases
-                // to the original body, even when the alias is itself a root.
                 if let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
                     && (self.include_direct
                         || !self.roots.contains(&symbol)
                         || !self.semantic.scoping().symbol_is_mutated(symbol))
-                    && self.followed.insert((symbol, site))
                 {
-                    self.pending.push((symbol, site));
+                    let decl = self.semantic.symbol_declaration(symbol);
+                    if let AstKind::VariableDeclarator(d) = decl.kind()
+                        && !matches!(d.id, BindingPattern::BindingIdentifier(_))
+                    {
+                        if let Some(value) =
+                            literal_members::destructured_value(self.semantic, d, symbol)
+                        {
+                            self.invoke(value, site);
+                        }
+                    } else if self.followed.insert((decl.id(), site)) {
+                        self.pending.push((decl.id(), site));
+                    }
                 }
             }
             Expression::SequenceExpression(seq) => {
@@ -917,30 +933,15 @@ impl<'a> LexicalCaptures<'a, '_> {
                 }
             }
             expr if expr.is_member_expression() => {
-                if let Some(member) = expr.as_member_expression()
-                    && matches!(member.static_property_name(), Some("call" | "apply"))
+                let Some(member) = expr.as_member_expression() else {
+                    return;
+                };
+                if let Some(target) =
+                    literal_members::access(self.semantic, member, PropertyKind::Init)
                 {
+                    self.invoke(target, site);
+                } else if matches!(member.static_property_name(), Some("call" | "apply")) {
                     self.invoke(member.object(), None);
-                }
-            }
-            _ => {}
-        }
-        self.invoked -= 1;
-    }
-
-    fn follow(&mut self, symbol: SymbolId, site: Option<NodeId>) {
-        match self.semantic.symbol_declaration(symbol).kind() {
-            AstKind::Function(function) if !function.r#async && !function.generator => {
-                invocation::parameters(self, self.semantic, &function.params, site, None);
-                if let Some(body) = &function.body {
-                    self.visit_function_body(body);
-                }
-            }
-            AstKind::VariableDeclarator(decl) => {
-                if let Some(init) = &decl.init
-                    && matches!(decl.id, BindingPattern::BindingIdentifier(_))
-                {
-                    self.invoke(init, site);
                 }
             }
             _ => {}
@@ -949,8 +950,15 @@ impl<'a> LexicalCaptures<'a, '_> {
 }
 
 impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
+    fn visit_member_expression(&mut self, member: &MemberExpression<'a>) {
+        if let Some(getter) = literal_members::access(self.semantic, member, PropertyKind::Get) {
+            self.invoke(getter, None);
+        }
+        oxc::ast_visit::walk::walk_member_expression(self, member);
+    }
+
     fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
-        if (self.include_direct || self.invoked != 0)
+        if (self.include_direct || self.invoked)
             && let Some(reference) = identifier.reference_id.get()
             && let reference = self.semantic.scoping().get_reference(reference)
             && reference.is_read()

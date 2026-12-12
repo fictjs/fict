@@ -1867,3 +1867,21 @@ test('a read-only low-level state accessor permits a source-ordered local copy',
   ])
     assertStrictDiagnostic(setup, 'FICT-R006')
 })
+
+test('mutable snapshots include reads inside invoked literal members', async () => {
+  for (const setup of [
+    'let total=0;const box={read(){return n}};total=box.read()*2',
+    'let total=0;const box={get value(){return n}};total=box.value*2',
+    'let total=0;const box={get value(){return n}};const alias=box;total=alias["value"]*2',
+    'let total=0;const a=[()=>n];total=a[0]()*2',
+    'let total=0;const box={read(){return n}};const {read}=box;total=read()*2',
+    'let total=0;const box={get v(){return n||box.v}};total=box.v*2',
+  ])
+    assertStrictDiagnostic(setup, 'FICT-R006')
+
+  for (const setup of [
+    'let t=0;const box={get v(){return n},x:2};t=box.x;const total=t*n',
+    'let t=0;const box={read(){return n}};t=untrack(()=>box.read());const total=t*n*2',
+  ])
+    await assertLiveDouble(setup)
+})
