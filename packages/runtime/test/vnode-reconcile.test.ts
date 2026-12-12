@@ -336,6 +336,96 @@ describe('VNode reconciliation', () => {
     }
   })
 
+  it.each(['defaultValue', 'prop:defaultValue'])(
+    'keeps following %s and children across a controlled release until edited',
+    key => {
+      const form = document.createElement('form')
+      const phase = createSignal(0)
+      const frames = [
+        { value: 'A' },
+        { 'prop:value': 'B' },
+        { [key]: 'C' },
+        { children: 'D' },
+        { [key]: 'E' },
+        { [key]: 'F' },
+        { children: 'G' },
+        { [key]: 'H' },
+      ]
+      const stop = render(
+        () =>
+          dynamic(() => ({
+            type: 'textarea',
+            props: { name: 'note', ...frames[phase()] },
+          })),
+        form,
+      )
+      const field = form.querySelector('textarea')!
+      try {
+        for (const [index, expected] of Array.from('ABCDEFGH').entries()) {
+          if (index === 6) field.value = 'user edit'
+          batch(() => phase(index))
+          expect(form.firstElementChild).toBe(field)
+          expect(new FormData(form).get('note')).toBe(index < 6 ? expected : 'user edit')
+          if (index >= 2) expect(field.defaultValue).toBe(expected)
+        }
+        form.reset()
+        expect(new FormData(form).get('note')).toBe('H')
+      } finally {
+        stop()
+      }
+    },
+  )
+
+  it('never follows text children while a textarea is still controlled', () => {
+    const form = document.createElement('form')
+    const label = createSignal('initial')
+    const controlled = createSignal('')
+    const stop = render(
+      () =>
+        dynamic(() => ({
+          type: 'textarea',
+          props: { name: 'note', value: controlled(), children: dynamic(label) },
+        })),
+      form,
+    )
+    try {
+      expect(new FormData(form).get('note')).toBe('')
+      batch(() => controlled('initial'))
+      batch(() => label('later'))
+      expect(new FormData(form).get('note')).toBe('initial')
+      expect(form.querySelector('textarea')!.defaultValue).toBe('later')
+    } finally {
+      stop()
+    }
+  })
+
+  it('preserves a user edit even if a later default happens to match it', () => {
+    const form = document.createElement('form')
+    const label = createSignal('first')
+    const released = createSignal(false)
+    const stop = render(
+      () =>
+        dynamic(() => ({
+          type: 'textarea',
+          props: released() ? { children: dynamic(label) } : { value: 'controlled' },
+        })),
+      form,
+    )
+    try {
+      batch(() => released(true))
+      const field = form.querySelector('textarea')!
+      field.value = 'typed'
+      batch(() => label('typed'))
+      batch(() => label('next'))
+      expect(field.defaultValue).toBe('next')
+      expect(field.value).toBe('typed')
+      form.reset()
+      expect(field.value).toBe('next')
+    } finally {
+      stop()
+    }
+  })
+
   it('uses the latest textarea default when a controlled value is removed', () => {
     const form = document.createElement('form')
     const controlled = createSignal(true)

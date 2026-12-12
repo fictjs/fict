@@ -540,18 +540,34 @@ export function setText(textNode: Text, value: unknown): void {
   }
 }
 
+// Writing .value makes the browser stop mirroring a textarea's default.
+// Mirror it only after control is released, until the live value diverges
+// from our last write. A later default can coincide with a user edit.
+const RELEASED_VALUE = Symbol('fict:released-value')
+type ReleasedTextarea = HTMLTextAreaElement & { [RELEASED_VALUE]?: string }
+
+function syncTextareaDefault(el: Element, release = false, props?: Record<string, unknown>): void {
+  if (el.localName !== 'textarea') return
+  const field = el as ReleasedTextarea
+  if (
+    (props && ('value' in props || 'prop:value' in props)) ||
+    (!release && field.value !== field[RELEASED_VALUE])
+  ) {
+    delete field[RELEASED_VALUE]
+    return
+  }
+  if (field.value !== field.defaultValue) field.value = field.defaultValue
+  field[RELEASED_VALUE] = field.value
+}
+
 /**
  * Patch element textContent with the same formatting semantics as text nodes.
  */
 export function setTextContent(el: Element, value: unknown): void {
   const next = formatTextValue(value)
   if (el.textContent !== next) {
-    // After a value property has been assigned, changing the text only sets
-    // the default. Follow that default until the user edits the live value.
-    const field = el.localName === 'textarea' ? (el as HTMLTextAreaElement) : null
-    const follow = field && field.value === field.defaultValue
     el.textContent = next
-    if (follow && field.value !== field.defaultValue) field.value = field.defaultValue
+    syncTextareaDefault(el)
     syncSelectValue(el)
   }
 }
@@ -3186,12 +3202,12 @@ export function assign(
       prevProps[prop] = assignProp(node, prop, value, prevProps[prop], namespace, skipRef, props)
     }
   }
-  let released: HTMLTextAreaElement | undefined
+  let released = false
   for (const prop of Object.keys(prevProps)) {
     if (propertyIsEnumerable.call(props, prop) || excludedProps?.has(prop)) continue
-    if ((prop === 'value' || prop === 'prop:value') && node.localName === 'textarea') {
-      if (!('value' in props || 'prop:value' in props)) released = node as HTMLTextAreaElement
-    } else write(prop, prop === 'children' ? undefined : null)
+    if ((prop === 'value' || prop === 'prop:value') && node.localName === 'textarea')
+      released = true
+    else write(prop, prop === 'children' ? undefined : null)
     // Clearing a removed content property again would destroy the new range.
     delete prevProps[prop]
   }
@@ -3200,7 +3216,7 @@ export function assign(
     else write(prop, props[prop])
   }
   // Restore after applying any new default, before a child binding takes over.
-  if (released) released.value = released.defaultValue
+  syncTextareaDefault(node, released, props)
 }
 
 /**
@@ -3342,7 +3358,10 @@ function assignProp(
       const target = node as unknown as Record<string, unknown>
       if (
         target[propName] === value &&
-        !(propName === 'value' && (isHTMLSelect(node) || node.localName === 'input'))
+        !(
+          propName === 'value' &&
+          (isHTMLSelect(node) || node.localName === 'input' || node.localName === 'textarea')
+        )
       )
         return value
       setProperty(node, propName, value)
