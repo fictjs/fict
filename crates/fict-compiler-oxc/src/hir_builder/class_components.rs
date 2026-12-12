@@ -21,9 +21,26 @@ struct ArrayShape {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Value(NodeId, usize);
 
+#[derive(Clone, Copy)]
+enum Entry {
+    Deferred,
+    Root,
+    Call(NodeId),
+    Instance(Value),
+}
+#[derive(Clone, Copy)]
+enum Step {
+    Branch(NodeId, usize, usize),
+    Run(NodeId),
+    Replace(Value, NodeId),
+    Result(NodeId, NodeId),
+    Enter(NodeId, Entry),
+    Leave(NodeId, Option<usize>),
+}
+
 #[derive(Default)]
 struct Body {
-    operations: Vec<NodeId>,
+    operations: Vec<Step>,
     nested: Vec<NodeId>,
 }
 
@@ -49,6 +66,34 @@ fn logical_right<'s>(semantic: &Semantic<'s>, e: &LogicalExpression<'s>) -> Opti
 }
 
 impl Schedule<'_> {
+    fn run(&mut self, id: NodeId) {
+        self.current().operations.push(Step::Run(id));
+    }
+
+    fn branch(
+        &mut self,
+        id: NodeId,
+        known: Option<bool>,
+        yes: impl FnOnce(&mut Self),
+        no: impl FnOnce(&mut Self),
+    ) {
+        match known {
+            Some(true) => yes(self),
+            Some(false) => no(self),
+            None => {
+                // Record contiguous arm lengths so each call can skip unselected
+                // writes after binding its arguments. Both arms count toward the budget.
+                let start = self.current().operations.len();
+                self.run(id);
+                yes(self);
+                let mid = self.current().operations.len();
+                no(self);
+                let ops = &mut self.current().operations;
+                ops[start] = Step::Branch(id, mid - start - 1, ops.len() - mid);
+            }
+        }
+    }
+
     fn current(&mut self) -> &mut Body {
         self.bodies
             .entry(self.stack.last().copied().unwrap_or(NodeId::ROOT))
@@ -60,14 +105,16 @@ impl<'a> Visit<'a> for Schedule<'a> {
     fn visit_if_statement(&mut self, s: &IfStatement<'a>) {
         self.visit_expression(&s.test);
         let test = literal_members::branch_truth(self.semantic, &s.test, None);
-        if test != Some(false) {
-            self.visit_statement(&s.consequent);
-        }
-        if test != Some(true)
-            && let Some(other) = &s.alternate
-        {
-            self.visit_statement(other);
-        }
+        self.branch(
+            s.node_id.get(),
+            test,
+            |v| v.visit_statement(&s.consequent),
+            |v| {
+                if let Some(other) = &s.alternate {
+                    v.visit_statement(other);
+                }
+            },
+        );
     }
 
     fn visit_while_statement(&mut self, s: &WhileStatement<'a>) {
@@ -96,22 +143,25 @@ impl<'a> Visit<'a> for Schedule<'a> {
     fn visit_conditional_expression(&mut self, e: &ConditionalExpression<'a>) {
         self.visit_expression(&e.test);
         let test = literal_members::branch_truth(self.semantic, &e.test, None);
-        if test != Some(false) {
-            self.visit_expression(&e.consequent);
-        }
-        if test != Some(true) {
-            self.visit_expression(&e.alternate);
-        }
+        self.branch(
+            e.node_id.get(),
+            test,
+            |v| v.visit_expression(&e.consequent),
+            |v| v.visit_expression(&e.alternate),
+        );
         if test.is_none() {
-            self.current().operations.push(e.node_id.get());
+            self.run(e.node_id.get());
         }
     }
 
     fn visit_logical_expression(&mut self, e: &LogicalExpression<'a>) {
         self.visit_expression(&e.left);
-        if logical_right(self.semantic, e) != Some(false) {
-            self.visit_expression(&e.right);
-        }
+        self.branch(
+            e.node_id.get(),
+            logical_right(self.semantic, e),
+            |v| v.visit_expression(&e.right),
+            |_| {},
+        );
     }
 
     fn visit_property_definition(&mut self, p: &PropertyDefinition<'a>) {
@@ -125,7 +175,7 @@ impl<'a> Visit<'a> for Schedule<'a> {
         if let Some(v) = &p.value {
             self.visit_expression(v);
         }
-        self.current().operations.push(p.node_id.get());
+        self.run(p.node_id.get());
         if !p.r#static {
             self.stack.pop();
         }
@@ -140,10 +190,10 @@ impl<'a> Visit<'a> for Schedule<'a> {
             }
             AstKind::ClassBody(_) => {
                 let class = self.semantic.nodes().parent_id(node.node_id());
-                self.current().operations.push(class);
+                self.run(class);
             }
             // The tag is selected before its attributes and children run.
-            AstKind::JSXElement(_) => self.current().operations.push(node.node_id()),
+            AstKind::JSXElement(_) => self.run(node.node_id()),
             _ => {}
         }
     }
@@ -154,14 +204,14 @@ impl<'a> Visit<'a> for Schedule<'a> {
                 self.stack.pop();
             }
             AstKind::UnaryExpression(u) if u.operator == OxcUnaryOperator::Delete => {
-                self.current().operations.push(node.node_id())
+                self.run(node.node_id())
             }
             AstKind::VariableDeclarator(_)
             | AstKind::AssignmentExpression(_)
             | AstKind::ObjectExpression(_)
             | AstKind::ArrayExpression(_)
             | AstKind::NewExpression(_)
-            | AstKind::CallExpression(_) => self.current().operations.push(node.node_id()),
+            | AstKind::CallExpression(_) => self.run(node.node_id()),
             _ => {}
         }
     }
@@ -180,6 +230,7 @@ pub(super) struct ClassBindingCollector<'s> {
     pub(super) bindings: BTreeMap<SymbolId, SourceSpan>,
     rejected: BTreeSet<SourceSpan>,
     class_choices: BTreeSet<Value>,
+    choices: BTreeMap<NodeId, bool>,
     changes: Vec<Change>,
     hidden: BTreeSet<(Value, String)>,
     serial: usize,
@@ -202,6 +253,7 @@ impl<'s> ClassBindingCollector<'s> {
             bindings: BTreeMap::new(),
             rejected: BTreeSet::new(),
             class_choices: BTreeSet::new(),
+            choices: BTreeMap::new(),
             changes: Vec::new(),
             hidden: BTreeSet::new(),
             serial: 0,
@@ -219,19 +271,6 @@ impl<'s> ClassBindingCollector<'s> {
     }
 
     pub(super) fn analyze(&mut self, program: &Program<'s>, aliases: &StaticHookAliases) {
-        enum Entry {
-            Deferred,
-            Root,
-            Call(NodeId),
-            Instance(Value),
-        }
-        enum Step {
-            Run(NodeId),
-            Replace(Value, NodeId),
-            Result(NodeId, NodeId),
-            Enter(NodeId, Entry),
-            Leave(NodeId, Option<usize>),
-        }
         let mut schedule = Schedule {
             semantic: self.semantic,
             stack: Vec::new(),
@@ -245,6 +284,30 @@ impl<'s> ClassBindingCollector<'s> {
         let mut pending = vec![Step::Enter(NodeId::ROOT, Entry::Root)];
         while let Some(step) = pending.pop() {
             match step {
+                Step::Branch(id, yes, no) => {
+                    let choice = match self.semantic.nodes().get_node(id).kind() {
+                        AstKind::IfStatement(s) => self.test(&s.test, false),
+                        AstKind::ConditionalExpression(e) => self.test(&e.test, false),
+                        AstKind::LogicalExpression(e) => match e.operator {
+                            OxcLogicalOperator::Coalesce => self.test(&e.left, true),
+                            op => self
+                                .test(&e.left, false)
+                                .map(|v| v == (op == OxcLogicalOperator::And)),
+                        },
+                        _ => unreachable!(),
+                    };
+                    if let Some(take) = choice {
+                        self.choices.insert(id, take);
+                        let split = pending.len() - yes;
+                        if take {
+                            pending.drain(split - no..split);
+                        } else {
+                            pending.truncate(split);
+                        }
+                    } else {
+                        self.choices.remove(&id);
+                    }
+                }
                 Step::Result(callee, site) => {
                     let function = self.semantic.nodes().get_node(callee).kind();
                     if let Some(result) = literal_members::return_expression(function) {
@@ -295,7 +358,7 @@ impl<'s> ClassBindingCollector<'s> {
                         self.bind_call(id, site);
                         pending.push(Step::Result(id, site));
                     }
-                    pending.extend(body.operations.iter().rev().copied().map(Step::Run));
+                    pending.extend(body.operations.iter().rev().copied());
                 }
                 Step::Leave(id, checkpoint) => {
                     active.remove(&id);
@@ -1006,7 +1069,7 @@ impl<'s> ClassBindingCollector<'s> {
                 Expression::ConditionalExpression(c)
                     if let Some(test) =
                         literal_members::branch_truth(self.semantic, &c.test, None)
-                            .or_else(|| self.test(&c.test, false)) =>
+                            .or_else(|| self.choices.get(&c.node_id.get()).copied()) =>
                 {
                     if test {
                         &c.consequent
@@ -1015,13 +1078,8 @@ impl<'s> ClassBindingCollector<'s> {
                     }
                 }
                 Expression::LogicalExpression(e)
-                    if let Some(right) =
-                        logical_right(self.semantic, e).or_else(|| match e.operator {
-                            OxcLogicalOperator::Coalesce => self.test(&e.left, true),
-                            op => self
-                                .test(&e.left, false)
-                                .map(|v| v == (op == OxcLogicalOperator::And)),
-                        }) =>
+                    if let Some(right) = logical_right(self.semantic, e)
+                        .or_else(|| self.choices.get(&e.node_id.get()).copied()) =>
                 {
                     if right {
                         &e.right

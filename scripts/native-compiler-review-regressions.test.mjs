@@ -7568,3 +7568,46 @@ test('resolve conditional and short circuit results from factory inputs', () => 
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('apply only the branch selected by each local component setup call', () => {
+  for (const [declarations, tag] of [
+    [
+      'const box={};const setup=flag=>{if(flag)box.View=class{};else box.View=()=>null};setup(true)',
+      'box.View',
+    ],
+    [
+      'const UI={View:()=>null};function set(flag){if(!flag)UI.View=()=>null;else UI.View=class{}}set(true)',
+      'UI.View',
+    ],
+    [
+      'const init=flag=>flag? (UI.View=class{}):(UI.View=()=>null);const UI={};init(true)',
+      'UI.View',
+    ],
+    ['const init=x=>x||(UI.View=()=>null);const UI={View:class{}};init(true)', 'UI.View'],
+    ['const init=x=>x??(UI.View=()=>null);const UI={View:class{}};init(false)', 'UI.View'],
+    ['let View=class{};function set(x){if(x) View=()=>null}set(false)', 'View'],
+    [
+      'const box={};function apply(x,y){if(x){if(y)box.View=()=>null;else box.View=class{}}else box.View=()=>null}apply(true,false)',
+      'box.View',
+    ],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['const box={View:()=>null};function set(x){if(x)box.View=class{}}set(false)', 'box.View'],
+    [
+      'const UI={View:()=>null};function set(x){if(x)UI.View=()=>null;else UI.View=class{}}set(true)',
+      'UI.View',
+    ],
+    [
+      'const init=flag=>flag?(UI.View=()=>null):(UI.View=class{});const UI={};init(true)',
+      'UI.View',
+    ],
+    ['const init=x=>x&&(UI.View=class{});const UI={View:()=>null};init(false)', 'UI.View'],
+    ['const init=x=>x??(UI.View=class{});const UI={View:()=>null};init(false)', 'UI.View'],
+    [
+      'const name=()=>null;let View=name;const set=(on)=>{if(on)View=class{};else View=name};set(true);set(false)',
+      'View',
+    ],
+  ])
+    assertClassComponent(declarations, tag, false)
+})
