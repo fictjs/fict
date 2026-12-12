@@ -193,6 +193,7 @@ function getEventErrorRoot(node: EventTarget | null | undefined): RootContext | 
 
 const PROPERTY_BINDING_KEYS = new Set([
   'value',
+  'defaultValue',
   'checked',
   'selected',
   'disabled',
@@ -554,7 +555,12 @@ export function setTextContent(el: Element, value: unknown): void {
   if (prev === next && el.textContent === next) return
   cache[TEXT_CACHE] = next
   if (el.textContent !== next) {
+    // After a value property has been assigned, changing the text only sets
+    // the default. Follow that default until the user edits the live value.
+    const field = el.localName === 'textarea' ? (el as HTMLTextAreaElement) : null
+    const follow = field && field.value === field.defaultValue
     el.textContent = next
+    if (follow && field.value !== field.defaultValue) field.value = field.defaultValue
     syncSelectValue(el)
   }
 }
@@ -3211,9 +3217,11 @@ export function assign(
       prevProps[prop] = assignProp(node, prop, value, prevProps[prop], namespace, skipRef, props)
     }
   }
+  let released: HTMLTextAreaElement | undefined
   for (const prop of Object.keys(prevProps)) {
     if (propertyIsEnumerable.call(props, prop) || excludedProps?.has(prop)) continue
-    write(prop, prop === 'children' ? undefined : null)
+    if (prop === 'value' && node.localName === 'textarea') released = node as HTMLTextAreaElement
+    else write(prop, prop === 'children' ? undefined : null)
     // Clearing a removed content property again would destroy the new range.
     delete prevProps[prop]
   }
@@ -3221,6 +3229,8 @@ export function assign(
     if (owners) withRootContext(owners[prop], () => write(prop, props[prop]))
     else write(prop, props[prop])
   }
+  // Restore after applying any new default, before a child binding takes over.
+  if (released) released.value = released.defaultValue
 }
 
 /**

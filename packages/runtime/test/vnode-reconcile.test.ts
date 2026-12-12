@@ -252,6 +252,70 @@ describe('VNode reconciliation', () => {
     },
   )
 
+  it.each(['value', 'defaultValue'])('restores textarea submission after releasing %s', key => {
+    const form = document.createElement('form')
+    const phase = createSignal(0)
+    const label = createSignal('child')
+    const stop = render(
+      () =>
+        dynamic(() => ({
+          type: 'textarea',
+          props: {
+            name: 'note',
+            ...(phase() % 2 ? { children: dynamic(label) } : { [key]: 'property' }),
+          },
+        })),
+      form,
+    )
+    const field = form.querySelector('textarea')!
+    const check = (value: string) => {
+      expect(form.querySelector('textarea')).toBe(field)
+      expect(field.value).toBe(value)
+      expect(new FormData(form).get('note')).toBe(value)
+    }
+    try {
+      check('property')
+      batch(() => phase(1))
+      check('child')
+      batch(() => label('updated'))
+      check('updated')
+      batch(() => phase(2))
+      check('property')
+      batch(() => phase(3))
+      check('updated')
+      field.value = 'user edit'
+      batch(() => label('new default'))
+      check('user edit')
+      expect(field.defaultValue).toBe('new default')
+      form.reset()
+      check('new default')
+    } finally {
+      stop()
+    }
+  })
+
+  it('uses the latest textarea default when a controlled value is removed', () => {
+    const form = document.createElement('form')
+    const controlled = createSignal(true)
+    const stop = render(
+      () =>
+        dynamic(() => ({
+          type: 'textarea',
+          props: controlled()
+            ? { name: 'note', value: 'current', defaultValue: 'old' }
+            : { name: 'note', defaultValue: 'new' },
+        })),
+      form,
+    )
+    try {
+      expect(new FormData(form).get('note')).toBe('current')
+      batch(() => controlled(false))
+      expect(new FormData(form).get('note')).toBe('new')
+    } finally {
+      stop()
+    }
+  })
+
   it.each(['div', 'textarea'])(
     'switches a live <%s> between property content and children',
     tag => {
