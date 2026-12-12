@@ -12,10 +12,7 @@ use oxc::{
             VariableDeclarator,
         },
     },
-    ast_visit::{
-        Visit,
-        walk::{walk_member_expression, walk_variable_declarator},
-    },
+    ast_visit::{Visit, walk::walk_member_expression},
     semantic::{Semantic, SymbolId},
     span::GetSpan,
     syntax::{node::NodeId, operator::UnaryOperator, scope::ScopeFlags},
@@ -609,23 +606,11 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
     }
 
     fn visit_variable_declarator(&mut self, decl: &VariableDeclarator<'a>) {
-        if let Some(init) = &decl.init
-            && !matches!(decl.id, BindingPattern::BindingIdentifier(_))
+        for (value, site) in
+            invocation::declaration(self, |v| &mut v.arguments, self.semantic, decl)
         {
-            for id in decl.id.get_binding_identifiers() {
-                for getter in super::literal_members::pattern_input(
-                    self.semantic,
-                    id.node_id.get(),
-                    decl.node_id.get(),
-                    init,
-                )
-                .getters
-                {
-                    self.enqueue_callback(getter);
-                }
-            }
+            self.enqueue_call(value, site);
         }
-        walk_variable_declarator(self, decl);
     }
 
     fn visit_function(&mut self, _function: &Function<'a>, _flags: ScopeFlags) {

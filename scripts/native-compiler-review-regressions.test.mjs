@@ -2442,3 +2442,112 @@ test('reactive reads in selected methods and getters of default receivers affect
     await assertLiveDouble(setup + 'let t=0;t=run({x:2,read(){return 2}});const total=t*n')
   }
 })
+
+test('helper parameter patterns inspect selected getters, invoked fields and reachable defaults', async () => {
+  for (const body of [
+    'const run=({value})=>value;run({get value(){return hits++}})',
+    'const run=({a:{value}})=>value;run({a:{get value(){return hits++}}})',
+    'const run=({write})=>write();run({write(){hits++}})',
+    'const run=([fn])=>fn();run([()=>hits++])',
+    'const run=obj=>{const {write}=obj;write()};run({write(){hits++}})',
+    'const run=obj=>{const {value}=obj;return value};run({get value(){return hits++}})',
+    'const run=({value}={get value(){return hits++}})=>value;run()',
+    'const run=({value})=>value;const box={get value(){return hits++}};run(box)',
+    'const run=({write})=>write();const box={write(){hits++}};run(box)',
+    'const run=({write=()=>hits++})=>write();run({})',
+    'const run=({x=hits++})=>x;run({})',
+    'const run=({a:{b}})=>b;const pass=x=>run(x);pass({a:{get b(){return hits++}}});pass({a:{b:0}})',
+    'const run=obj=>{const {a:{value}}=obj;return value};run({a:{get value(){return hits++}}})',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const run=({write})=>0;run({write(){hits++}})',
+    'const run=({value})=>value;run({value:1,get other(){return hits++}})',
+    'const run=({value}={get value(){return hits++}})=>value;run({value:2})',
+    'const run=({x=hits++})=>x;run({x:2})',
+    'const run=({write=()=>hits++})=>write();run({write:()=>1})',
+    'const run=({write=()=>hits++})=>2;run({})',
+    'const run=([f])=>0;run([()=>hits++])',
+    'const run=({a:{value}})=>value;run({a:{value:2,get other(){return hits++}}})',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('destructured defaults in a called helper track only the selected reactive input', async () => {
+  for (const body of [
+    'const run=({value}={get value(){return n*2}})=>value;',
+    'const run=({read}={read(){return n*2}})=>read();',
+    'const run=({value=n*2}={})=>value;',
+    'const run=({read=()=>n*2}={})=>read();',
+    'const run=(obj={get value(){return n*2}})=>{const {value}=obj;return value};',
+  ]) {
+    assertStrictDiagnostic(body + 'let total=0;total=run()', 'FICT-R006')
+    await assertLiveDouble(body + 'let t=0;t=run({value:2,read(){return 2}});const total=t*n')
+    await assertLiveDouble(body + 'const total=run()')
+  }
+})
+
+test('nested, empty and computed patterns preserve getter and default evaluation', async () => {
+  for (const body of [
+    'const run=({x=hits++})=>x;const pass=obj=>run(obj);pass({});pass({x:2})',
+    'const run=({x=hits++})=>x;const pass=obj=>run(obj);pass({x:2});pass({})',
+    'const run=obj=>{const {f=()=>hits++}=obj;return f()};run({})',
+    'const run=({x:{y}={get y(){return hits++}}})=>y;run({})',
+    'const run=({x:{write}={write(){hits++}}})=>write();run({})',
+    'const run=({p:{x}})=>x;run({get p(){hits++;return {x:2}}})',
+    'const run=({a: {}})=>2;run({get a(){hits++;return {}}})',
+    'const key="a";const run=({[key]:x})=>x;run({get a(){return hits++}})',
+    'const run=({a,...r})=>r.value;run({get value(){return hits++}})',
+    'const run=([f=()=>hits++])=>f();run([])',
+    'const run=([f=()=>hits++])=>f();run([undefined])',
+    'const run=({f})=>f();const pass=obj=>run(obj);pass({f:()=>hits++});pass({f:()=>1})',
+    'const run=({f})=>()=>f();run({f:()=>hits++})()',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const run=({value=()=>hits++})=>value();run({value:()=>1})',
+    'const run=({x=hits++})=>x;const o={x:2};run(o)',
+    'const run=({f=()=>hits++})=>f();const o={f:()=>1};run(o)',
+    'const run=({x=hits++})=>x;const pass=obj=>run(obj);pass({x:2})',
+    'const run=obj=>{const {x=hits++}=obj;return x};run({x:2})',
+    'const run=({x:{y}={get y(){return hits++}}})=>y;run({x:{y:2}})',
+    'const key="a";const run=({[key]:x})=>x;run({get b(){return hits++},a:1})',
+    'const run=([f=()=>hits++])=>f();run([()=>1])',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('pattern defaults are not ruled out by a literal field overwritten before projection', async () => {
+  for (const body of [
+    'const run=({x=hits++})=>x;const o={x:2};o.x=undefined;run(o)',
+    'const run=({x=hits++})=>x;const o={x:2};Object.assign(o,{x:undefined});run(o)',
+    'const run=([x=hits++])=>x;const o=[2];o[0]=undefined;run(o)',
+    'const run=({x=hits++})=>x;const o={x:2};o.x=void 0;run(o)',
+    'const run=({x=hits++})=>x;const o={x:2};o.x=undefined;const {x=hits++}=o',
+    'const run=({x=hits++})=>x;const o={x:2};run(o);Object.assign(o,{x:undefined});run(o)',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const run=({x=hits++})=>x;const o={x:2};const alias=o;run(alias)',
+    'const o={x:2};const {x=hits++}=o',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})

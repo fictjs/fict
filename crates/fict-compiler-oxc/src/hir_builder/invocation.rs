@@ -1,6 +1,6 @@
 //! Match parameters and callbacks at synchronous call sites.
 use super::*;
-use oxc::ast::ast::FormalParameter;
+use oxc::ast::ast::VariableDeclarator;
 use oxc::syntax::node::NodeId;
 
 pub(super) const ARRAY_CALLBACK_METHODS: &[&str] = &[
@@ -28,7 +28,7 @@ pub(super) struct Callbacks<'a>(BTreeMap<SymbolId, Parameter<'a>>);
 #[derive(Default)]
 struct Parameter<'a> {
     values: BTreeMap<Option<NodeId>, Option<&'a Expression<'a>>>,
-    forwards: BTreeMap<NodeId, &'a FormalParameter<'a>>,
+    forwards: BTreeMap<u32, Pattern<'a>>,
     uses: BTreeSet<Use>,
 }
 
@@ -66,14 +66,22 @@ impl<'a> Callbacks<'a> {
         source: &Expression<'a>,
         mut usage: Use,
     ) -> (Vec<&'a Expression<'a>>, bool) {
-        if let Some(Expression::Identifier(id)) =
-            literal_members::base(semantic, source, &mut usage.path, &mut BTreeMap::new())
-            && let Some(symbol) = identifier_symbol(semantic.scoping(), id)
-            && matches!(
-                semantic.symbol_declaration(symbol).kind(),
-                AstKind::FormalParameter(_)
-            )
-        {
+        let direct = source
+            .get_inner_expression()
+            .get_identifier_reference()
+            .and_then(|id| identifier_symbol(semantic.scoping(), id))
+            .filter(|symbol| self.0.contains_key(symbol));
+        let root = direct.or_else(|| {
+            let e = literal_members::base(semantic, source, &mut usage.path, &mut BTreeMap::new())?;
+            let symbol = identifier_symbol(semantic.scoping(), e.get_identifier_reference()?)?;
+            (self.0.contains_key(&symbol)
+                || matches!(
+                    semantic.symbol_declaration(symbol).kind(),
+                    AstKind::FormalParameter(_)
+                ))
+            .then_some(symbol)
+        });
+        if let Some(symbol) = root {
             let binding = self.0.entry(symbol).or_default();
             let mut selected = Vec::new();
             let mut complete = !binding.values.is_empty();
@@ -235,9 +243,118 @@ fn arguments<'a>(semantic: &Semantic<'a>, site: Option<NodeId>) -> Option<Vec<&'
     Some(args)
 }
 
-/// Only skip a default if an actual argument is known to be defined. A spread
-/// makes subsequent positions uncertain. Destructuring inside a supplied
-/// parameter still runs, including defaults on missing fields.
+type Call<'a> = (&'a Expression<'a>, Option<NodeId>);
+type Pattern<'a> = (&'a BindingPattern<'a>, Option<&'a Expression<'a>>);
+type Actual<'a> = Option<&'a Expression<'a>>;
+
+/// Evaluate property reads at projection time. Even an empty nested pattern
+/// reads its parent slot. Data properties only supply a value for later use.
+fn inputs<'a>(
+    visitor: &mut impl Visit<'a>,
+    semantic: &Semantic<'a>,
+    pattern: &'a BindingPattern<'a>,
+    arg: Actual<'a>,
+    calls: &mut Vec<Call<'a>>,
+) -> Vec<(SymbolId, Actual<'a>)> {
+    let mut values = Vec::new();
+    let mut work = vec![(pattern, arg)];
+    while let Some((pattern, arg)) = work.pop() {
+        let mut field = |pattern: &'a BindingPattern<'a>, key: Option<String>| {
+            let mut selected = None;
+            if let (Some(source), Some(key)) = (arg, key) {
+                let lookup = |kind, stable| {
+                    literal_members::lookup(semantic, source, vec![key.clone()], kind, stable)
+                };
+                calls.extend(lookup(PropertyKind::Get, false).map(|getter| (getter, None)));
+                selected = lookup(PropertyKind::Init, false);
+                // A mutable slot may supply a function, but cannot exclude the
+                // default. A literal consumed through a single-use alias can.
+                if selected.is_some()
+                    && matches!(pattern, BindingPattern::AssignmentPattern(_))
+                    && lookup(PropertyKind::Init, true).is_none()
+                {
+                    let mut bindings = BTreeMap::new();
+                    literal_members::base(semantic, source, &mut Vec::new(), &mut bindings);
+                    if bindings
+                        .keys()
+                        .any(|&id| semantic.symbol_references(id).nth(1).is_some())
+                    {
+                        work.push((pattern, None));
+                    }
+                }
+            }
+            work.push((pattern, selected));
+        };
+        match pattern {
+            BindingPattern::BindingIdentifier(id) => values.push((id.symbol_id(), arg)),
+            BindingPattern::AssignmentPattern(p) => {
+                if !arg.is_some_and(|e| definitely_defined(semantic, e, None)) {
+                    visitor.visit_expression(&p.right);
+                    work.push((&p.left, Some(&p.right)));
+                }
+                if arg.is_some() {
+                    work.push((&p.left, arg));
+                }
+            }
+            BindingPattern::ObjectPattern(obj) => {
+                for p in &obj.properties {
+                    let key = if p.computed {
+                        p.key.as_expression().and_then(|e| {
+                            visitor.visit_expression(e);
+                            static_from_entries_key_name(literal_members::stored(semantic, e))
+                        })
+                    } else {
+                        p.key.static_name().map(|s| s.into_owned())
+                    };
+                    field(&p.value, key);
+                }
+                if let Some(rest) = &obj.rest {
+                    if let Some(source) = arg {
+                        calls.extend(
+                            literal_members::copied_getters(semantic, source)
+                                .into_iter()
+                                .map(|getter| (getter, None)),
+                        );
+                    }
+                    work.push((&rest.argument, arg));
+                }
+            }
+            BindingPattern::ArrayPattern(array) => {
+                for (index, p) in array.elements.iter().enumerate() {
+                    if let Some(p) = p {
+                        field(p, Some(index.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    values
+}
+
+pub(super) fn declaration<'a, V: Visit<'a>>(
+    visitor: &mut V,
+    callbacks: fn(&mut V) -> &mut Callbacks<'a>,
+    semantic: &Semantic<'a>,
+    decl: &VariableDeclarator<'a>,
+) -> Vec<Call<'a>> {
+    if !matches!(decl.id, BindingPattern::BindingIdentifier(_))
+        && let AstKind::VariableDeclarator(d) = semantic.nodes().get_node(decl.node_id.get()).kind()
+        && let Some(init) = &d.init
+    {
+        visitor.visit_expression(init);
+        return bind(
+            visitor,
+            callbacks,
+            semantic,
+            (&d.id, None),
+            Some(init),
+            None,
+        );
+    }
+    oxc::ast_visit::walk::walk_variable_declarator(visitor, decl);
+    Vec::new()
+}
+
 pub(super) fn parameters<'a, V: Visit<'a>>(
     visitor: &mut V,
     callbacks: fn(&mut V) -> &mut Callbacks<'a>,
@@ -245,64 +362,80 @@ pub(super) fn parameters<'a, V: Visit<'a>>(
     params: &'a FormalParameters<'a>,
     site: Option<NodeId>,
     defined: Option<&BTreeSet<SymbolId>>,
-) -> Vec<(&'a Expression<'a>, Option<NodeId>)> {
-    let mut calls = Vec::new();
-    let mut revisit = BTreeSet::new();
+) -> Vec<Call<'a>> {
     let mut args = arguments(semantic, site).into_iter().flatten();
-    let mut pending = Vec::new();
+    let mut calls = Vec::new();
     for param in &params.items {
-        let arg = args.next();
-        // A forwarding site can run again with a missing argument. Propagate
-        // the actual values (including absence), never the parameter name.
-        if let Some(Expression::Identifier(id)) = arg.map(|e| literal_members::stored(semantic, e))
-            && let Some(symbol) = identifier_symbol(semantic.scoping(), id)
-            && let Some(source) = callbacks(visitor).0.get_mut(&symbol)
-            && !source.values.is_empty()
-        {
-            source.forwards.insert(param.node_id.get(), param);
-            pending.extend(source.values.values().map(|&value| (param, value)));
-        } else {
-            pending.push((param, arg));
-        }
-        while let Some((target, arg)) = pending.pop() {
-            let default = target
-                .initializer
-                .as_deref()
-                .filter(|_| !arg.is_some_and(|arg| definitely_defined(semantic, arg, defined)));
-            if let Some(default) = default {
-                visitor.visit_expression(default);
-            }
-            let BindingPattern::BindingIdentifier(id) = &target.pattern else {
-                continue;
-            };
-            if semantic.scoping().symbol_is_mutated(id.symbol_id()) {
-                continue;
-            }
-            let binding = callbacks(visitor).0.entry(id.symbol_id()).or_default();
-            // Missing without a default also flows through a forwarding call.
-            let fallback = default.filter(|_| arg.is_some());
-            for value in std::iter::once(arg.or(default)).chain(fallback.map(Some)) {
-                let key = value.map(Expression::node_id);
-                if binding.values.insert(key, value).is_none() {
-                    if let Some(value) = value {
-                        for usage in &binding.uses {
-                            if let Some(site) = usage.site
-                                && !usage.path.is_empty()
-                            {
-                                revisit.insert(site);
-                            } else if let Some(target) = usage.select(semantic, value) {
-                                calls.push((target, usage.site));
-                            }
-                        }
-                    }
-                    pending.extend(binding.forwards.values().map(|&target| (target, value)));
-                }
-            }
-        }
-        visitor.visit_binding_pattern(&param.pattern);
+        let target = (&param.pattern, param.initializer.as_deref());
+        calls.extend(bind(
+            visitor,
+            callbacks,
+            semantic,
+            target,
+            args.next(),
+            defined,
+        ));
     }
     if let Some(rest) = &params.rest {
         visitor.visit_formal_parameter_rest(rest);
+    }
+    calls
+}
+
+fn bind<'a, V: Visit<'a>>(
+    visitor: &mut V,
+    callbacks: fn(&mut V) -> &mut Callbacks<'a>,
+    semantic: &Semantic<'a>,
+    target: Pattern<'a>,
+    arg: Actual<'a>,
+    defined: Option<&BTreeSet<SymbolId>>,
+) -> Vec<Call<'a>> {
+    let mut calls = Vec::new();
+    let mut revisit = BTreeSet::new();
+    let mut pending = Vec::new();
+    // Forward actual values, including absence, across each edge only once.
+    if let Some(Expression::Identifier(id)) = arg.map(|e| literal_members::stored(semantic, e))
+        && let Some(symbol) = identifier_symbol(semantic.scoping(), id)
+        && let Some(source) = callbacks(visitor).0.get_mut(&symbol)
+        && !source.values.is_empty()
+    {
+        source.forwards.insert(target.0.span().start, target);
+        pending.extend(source.values.values().map(|&value| (target, value)));
+    } else {
+        pending.push((target, arg));
+    }
+    while let Some(((pattern, init), arg)) = pending.pop() {
+        let default =
+            init.filter(|_| !arg.is_some_and(|arg| definitely_defined(semantic, arg, defined)));
+        if let Some(default) = default {
+            visitor.visit_expression(default);
+        }
+        // Missing without a default also flows through a forwarding call.
+        let fallback = default.filter(|_| arg.is_some());
+        for actual in std::iter::once(arg.or(default)).chain(fallback.map(Some)) {
+            for (symbol, value) in inputs(visitor, semantic, pattern, actual, &mut calls) {
+                if semantic.scoping().symbol_is_mutated(symbol) {
+                    continue;
+                }
+                let binding = callbacks(visitor).0.entry(symbol).or_default();
+                let key = value.map(Expression::node_id);
+                if binding.values.insert(key, value).is_some() {
+                    continue;
+                }
+                if let Some(value) = value {
+                    for usage in &binding.uses {
+                        if let Some(site) = usage.site
+                            && !usage.path.is_empty()
+                        {
+                            revisit.insert(site);
+                        } else if let Some(target) = usage.select(semantic, value) {
+                            calls.push((target, usage.site));
+                        }
+                    }
+                }
+                pending.extend(binding.forwards.values().map(|&target| (target, value)));
+            }
+        }
     }
     // Another caller may supply an array where a previous one supplied a
     // custom method. Recheck the operation as well as its new target.

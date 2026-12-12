@@ -980,6 +980,14 @@ pub(super) fn callback_index(scoping: &Scoping, callee: &Expression<'_>) -> Opti
 }
 
 impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
+    fn visit_variable_declarator(&mut self, decl: &VariableDeclarator<'a>) {
+        for (value, site) in
+            invocation::declaration(self, |v| &mut v.arguments, self.semantic, decl)
+        {
+            self.invoke(value, site);
+        }
+    }
+
     fn visit_object_property_kind(&mut self, entry: &OxcObjectPropertyKind<'a>) {
         if let OxcObjectPropertyKind::SpreadProperty(spread) = entry {
             for getter in literal_members::copied_getters(self.semantic, &spread.argument) {
