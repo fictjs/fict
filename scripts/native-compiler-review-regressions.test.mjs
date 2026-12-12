@@ -7611,3 +7611,99 @@ test('apply only the branch selected by each local component setup call', () => 
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('resolve actual factory returns and stop writes after a selected exit', () => {
+  for (const [declarations, tag] of [
+    [
+      'function make(on){const UI={View:class{}};if(on)UI.View=()=>null;return UI}const UI=make(false)',
+      'UI.View',
+    ],
+    [
+      'function make(x){let View=()=>null;if(x)View=class{};else View=()=>null;return View}const View=make(true)',
+      'View',
+    ],
+    [
+      'function make(enabled){if(enabled)return class{};return ()=>null}const View=make(true)',
+      'View',
+    ],
+    [
+      'function inner(x){if(x)return class{};return ()=>null}const make=x=>inner(x);const View=make(true)',
+      'View',
+    ],
+    [
+      'const box={View:class{}};function set(skip){if(skip)return;box.View=()=>null}set(true)',
+      'box.View',
+    ],
+    [
+      'const make=(enabled=true)=>{if(!enabled)return ()=>null;return class{}};const View=make()',
+      'View',
+    ],
+    [
+      'const make=x=>{if(x){return {View:class{}}}else{return {View:()=>null}}};const UI=make(true)',
+      'UI.View',
+    ],
+    [
+      'const make=x=>{if(x)return class{};return ()=>null};const First=make(true);const b=make(false)',
+      'First',
+    ],
+    ['function make(){try{return ()=>null}finally{return class{}}}const View=make()', 'View'],
+    [
+      'const box={View:()=>null};function make(){try{return null}finally{box.View=class{}}}make()',
+      'box.View',
+    ],
+    [
+      'function make(){try{try{return ()=>null}finally{return ()=>null}}finally{return class{}}}const View=make()',
+      'View',
+    ],
+    [
+      'function make(){try{return class{}}finally{const x=1}return ()=>null}const View=make()',
+      'View',
+    ],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    [
+      'function make(on){const UI={View:()=>null};if(on)UI.View=class{};return UI}const UI=make(false)',
+      'UI.View',
+    ],
+    [
+      'function make(x){let View=()=>null;if(!x)View=class{};return View}const View=make(true)',
+      'View',
+    ],
+    [
+      'const make=(flag=false)=>{const o={};if(!flag)o.View=()=>null;else o.View=class{};return o};const ui=make()',
+      'ui.View',
+    ],
+    [
+      'function make(enabled){if(enabled)return class{};return ()=>null}const View=make(false)',
+      'View',
+    ],
+    [
+      'const box={View:()=>null};function set(skip){if(skip)return;box.View=class{}}set(true)',
+      'box.View',
+    ],
+    [
+      'function inner(x){if(!x)return class{};return ()=>null}const make=x=>inner(x);const View=make(true)',
+      'View',
+    ],
+    [
+      'const make=x=>{if(x)return class{};return ()=>null};const a=make(true);const View=make(false)',
+      'View',
+    ],
+    [
+      'function make(x){if(x)return class{};return ()=>null}const View=make(globalThis.dynamic)',
+      'View',
+    ],
+    [
+      'function make(x){if(x)return ()=>null;return class{}}const View=make(globalThis.dynamic)',
+      'View',
+    ],
+    ['function make(){try{return class{}}finally{return ()=>null}}const View=make()', 'View'],
+    ['const a=class{}', 'a'],
+    [
+      'const UI={View:()=>null};function make(){return null;try{}finally{UI.View=class{}}}make()',
+      'UI.View',
+    ],
+  ])
+    assertClassComponent(declarations, tag, false)
+})

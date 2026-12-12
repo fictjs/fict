@@ -31,6 +31,9 @@ enum Entry {
 #[derive(Clone, Copy)]
 enum Step {
     Branch(NodeId, usize, usize),
+    EndUnknownArm,
+    Try(usize, usize),
+    Finally(usize),
     Run(NodeId),
     Replace(Value, NodeId),
     Result(NodeId, NodeId),
@@ -164,6 +167,21 @@ impl<'a> Visit<'a> for Schedule<'a> {
         );
     }
 
+    fn visit_try_statement(&mut self, s: &TryStatement<'a>) {
+        let at = self.current().operations.len();
+        self.run(s.node_id.get());
+        self.visit_block_statement(&s.block);
+        if let Some(handler) = &s.handler {
+            self.visit_catch_clause(handler);
+        }
+        if let Some(f) = &s.finalizer {
+            let end = self.current().operations.len();
+            self.visit_block_statement(f);
+            let ops = &mut self.current().operations;
+            ops[at] = Step::Try(end - at - 1, ops.len() - end);
+        }
+    }
+
     fn visit_property_definition(&mut self, p: &PropertyDefinition<'a>) {
         // Computed keys run when the class is defined. Instance initializers
         // run later and cannot replace a component at declaration time.
@@ -207,6 +225,7 @@ impl<'a> Visit<'a> for Schedule<'a> {
                 self.run(node.node_id())
             }
             AstKind::VariableDeclarator(_)
+            | AstKind::ReturnStatement(_)
             | AstKind::AssignmentExpression(_)
             | AstKind::ObjectExpression(_)
             | AstKind::ArrayExpression(_)
@@ -306,11 +325,23 @@ impl<'s> ClassBindingCollector<'s> {
                         }
                     } else {
                         self.choices.remove(&id);
+                        if matches!(
+                            self.semantic.nodes().get_node(id).kind(),
+                            AstKind::IfStatement(_)
+                        ) {
+                            pending.insert(pending.len() - yes - no, Step::EndUnknownArm);
+                        }
                     }
                 }
+                Step::Try(protected, length) => {
+                    pending.insert(pending.len() - protected, Step::Finally(length));
+                }
+                Step::EndUnknownArm | Step::Finally(_) => {}
                 Step::Result(callee, site) => {
-                    let function = self.semantic.nodes().get_node(callee).kind();
-                    if let Some(result) = literal_members::return_expression(function) {
+                    if let AstKind::ArrowFunctionExpression(arrow) =
+                        self.semantic.nodes().get_node(callee).kind()
+                        && let Some(result) = arrow.get_expression()
+                    {
                         let value = self.value(result);
                         self.results.insert(site, value);
                     }
@@ -369,6 +400,37 @@ impl<'s> ClassBindingCollector<'s> {
                 }
                 Step::Run(id) => match self.semantic.nodes().get_node(id).kind() {
                     AstKind::Class(c) => self.class(c),
+                    AstKind::ReturnStatement(r) => {
+                        // A nested body cannot return from its caller. Only a
+                        // definite exit can discard the remaining operations.
+                        let Some(pos) = pending
+                            .iter()
+                            .rposition(|s| matches!(s, Step::Result(..) | Step::Leave(..)))
+                        else {
+                            continue;
+                        };
+                        let Step::Result(_, site) = pending[pos] else {
+                            continue;
+                        };
+                        if pending[pos + 1..]
+                            .iter()
+                            .any(|s| matches!(s, Step::EndUnknownArm))
+                        {
+                            // Multiple possible returns do not prove a class.
+                            pending.remove(pos);
+                        } else {
+                            let value = r.argument.as_ref().map_or(MISSING, |v| self.value(v));
+                            self.results.insert(site, value);
+                            // Only active finally blocks survive a return. Their
+                            // own exits can in turn replace the saved value.
+                            let rest = pending.split_off(pos + 1);
+                            for (i, step) in rest.iter().enumerate() {
+                                if let Step::Finally(length) = step {
+                                    pending.extend_from_slice(&rest[i - length..=i]);
+                                }
+                            }
+                        }
+                    }
                     AstKind::ConditionalExpression(e) => {
                         let left = self.value(&e.consequent);
                         let right = self.value(&e.alternate);
