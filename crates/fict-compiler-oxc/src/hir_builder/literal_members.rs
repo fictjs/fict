@@ -1649,7 +1649,9 @@ pub(super) fn binding_path(pattern: &BindingPattern<'_>, symbol: SymbolId) -> Op
 
 /// Each path names the literal slots traversed to initialize that binding.
 /// Rest and dynamic keys may leak a container through an untracked alias.
-fn static_bindings(pattern: &BindingPattern<'_>) -> Option<Vec<(SymbolId, Vec<String>)>> {
+pub(super) fn static_bindings(
+    pattern: &BindingPattern<'_>,
+) -> Option<Vec<(SymbolId, Vec<String>)>> {
     let mut bindings = Vec::new();
     let mut pending = vec![(pattern, Vec::new())];
     while let Some((pattern, path)) = pending.pop() {

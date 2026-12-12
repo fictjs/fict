@@ -6540,3 +6540,73 @@ test('treat asserted assignment targets like bare bindings and members', async (
     await assertLiveDouble(setup)
   }
 })
+
+function assertClassComponent(declarations, tag, rejected = true) {
+  const code = `${declarations}; export function Parent() { return <${tag} /> }`
+  for (const fineGrainedDom of [true, false]) {
+    for (const strictGuarantee of [true, false]) {
+      const result = transform(code, { fineGrainedDom, strictGuarantee })
+      const errors = result.diagnostics.filter(d => d.severity === 'error')
+      assert.deepEqual(
+        errors.map(d => d.code),
+        rejected ? ['FICT-COMPONENT-CLASS'] : [],
+        code,
+      )
+      assert.equal(Boolean(result.code), !rejected, code)
+    }
+  }
+}
+
+test('reject statically known JSX class values through local aliases and copies', () => {
+  for (const [declarations, tag] of [
+    ['class Base{};const View=Base', 'View'],
+    ['class Base{};const UI={View:Base}', 'UI.View'],
+    ['class Base{};const UI={};UI.View=Base', 'UI.View'],
+    ['const UI={};UI.box={View:class {}}', 'UI.box.View'],
+    ['const UI={box:{View:class {}}};const {View}=UI.box', 'View'],
+    ['const UI={box:{View:class {}}};const box=UI.box', 'box.View'],
+    ['const View=class{};const UI={View};const U=UI', 'U.View'],
+    ['class Base{};let View;View=Base', 'View'],
+    ['class Base{};const View=true?Base:()=>null', 'View'],
+    ['const UI={View:class{}};const {View}=UI', 'View'],
+    ['const [View]=[class {}]', 'View'],
+    ['const {View}={View:class {}}', 'View'],
+    ['const UI={View:class{}};const A={...UI}', 'A.View'],
+    ['const UI={["View"]:class{}}', 'UI.View'],
+    ['const UI={["View" as string]:class{}}', 'UI.View'],
+    ['const UI={View:class{}};const View=UI.View;UI.View=()=>null', 'View'],
+    ['class Base{};const V=Base;const View=(V as any)!', 'View'],
+    ['class Base{};const a=[Base]; const [View]=a', 'View'],
+    ['class Base{};const UI={};const A=UI;A.View=Base', 'UI.View'],
+    ['const UI={};const A=UI;A.View=class{}', 'UI.View'],
+    ['const UI={};const A=UI;UI.View=class{}', 'A.View'],
+    ['const UI={View:class{}};const A={View:()=>null,...UI}', 'A.View'],
+    ['const View=class{};const A={View: View}; const {View:B}=A', 'B'],
+    ['const UI={};UI.View=class {};const V=UI.View', 'V'],
+    ['const UI={View:class{}};const A={...UI};UI.View=()=>null', 'A.View'],
+    ['class View{};const Panel=View; View=()=>null', 'Panel'],
+    ['const UI={};const View=(UI.View=class{})', 'View'],
+    ['const UI=[class{}];const View=UI[0]', 'View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['const A=()=>null;const View=A', 'View'],
+    ['const UI={View:class{}};UI.View=()=>null', 'UI.View'],
+    ['let View=class {};View=()=>null', 'View'],
+    ['const UI={View:class{}};const A={...UI,View:()=>null}', 'A.View'],
+    ['const UI={View:class{},View:()=>null}', 'UI.View'],
+    ['const UI={View:class{},...{View:()=>null}}', 'UI.View'],
+    ['const UI={View:class{}};const A=UI; A.View=()=>null', 'UI.View'],
+    ['class Base{};let View=Base; View=()=>null', 'View'],
+    ['class Base{};const View=(true ? ()=>null : Base)', 'View'],
+    ['class Base{};const View=(false ? Base : ()=>null)', 'View'],
+    ['const UI={Other:class{}, View:()=>null};const A=UI.View', 'A'],
+    ['const UI={View:class{}};const A={...UI};A.View=()=>null', 'A.View'],
+    ['const UI={};UI.View=class{};UI.View=()=>null', 'UI.View'],
+    ['class View{};View=()=>null;const Panel=View', 'Panel'],
+    ['const {A:View}={A:()=>null}', 'View'],
+    ['const C=class{};const View=()=>new C()', 'View'],
+    ['const UI=[class{}];UI[0]=()=>null;const View=UI[0]', 'View'],
+  ])
+    assertClassComponent(declarations, tag, false)
+})

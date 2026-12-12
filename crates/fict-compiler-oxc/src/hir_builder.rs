@@ -2312,8 +2312,10 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         for fact in &jsx.roots {
             collect_transformed_list_call_spans(&fact.root, &mut self.transformed_list_calls);
         }
-        let mut class_bindings = ClassBindingCollector::new(self.semantic.scoping());
-        class_bindings.visit_program(program);
+        let mut class_bindings = ClassBindingCollector::new(self.semantic);
+        if !self.semantic.classes().declarations.is_empty() {
+            class_bindings.visit_program(program);
+        }
         let mut mutations = MutationCollector {
             iteration_projections: BTreeMap::new(),
             scoping: self.semantic.scoping(),
