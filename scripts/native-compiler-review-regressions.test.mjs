@@ -4126,3 +4126,43 @@ test('array readers follow edited spread initializers', async () => {
     assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
   }
 })
+
+test('spread arguments use the length after removals and skip holes when reducing', async () => {
+  for (const body of [
+    'const a=[()=>0,()=>hits++];a.pop();const f=(x,y=()=>hits++)=>y();f(...a)',
+    'const a=[()=>0,()=>hits++];a.pop();const f=(x,y)=>y();f(...a,()=>hits++)',
+    'const a=[1];a.shift();const run=(x=hits++)=>x;run(...a)',
+    'const a=[1];a.shift();const run=(x)=>x();run(...a,()=>hits++)',
+    'const a=[1];a.pop();const run=(x=hits++)=>x;run.apply(null,a)',
+    'const a=[1];a.pop();const run=(x=hits++)=>x;run(...a)',
+    'const a=[0,1];a.splice(0,2);const run=(f=()=>hits++)=>f();run(...a)',
+    'const a=[1];a.pop();const run=f=>f();run.bind(null,...a)(()=>hits++)',
+    'const a=[()=>hits++,()=>1];a.pop();a.push(()=>1);a.reduce((f,g)=>f())',
+    'const a=[,()=>hits++];a.reverse();a.reverse();a.push(()=>0);a.reduce((f)=>f())',
+    'const a=[1];a.pop();const [x=hits++]=a',
+    'const a=[1];a.pop();const run=([x=hits++])=>x;run(a)',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const a=[1];a.pop();const run=(x=hits++)=>x;run(...a,1)',
+    'const a=[()=>1,()=>hits++];a.pop();const run=(x,y)=>y();run(...a,()=>0)',
+    'const a=[()=>hits++,()=>1];a.shift();const run=f=>f();run.apply(null,a)',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('removed arguments expose reactive parameter defaults', async () => {
+  for (const [setup, expr] of [
+    ['const a=[1];a.shift();const run=(x=n*2)=>x;', 'run(...a)'],
+    ['const a=[1];a.pop();const run=(x=n*2)=>x;', 'run.apply(null,a)'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+})

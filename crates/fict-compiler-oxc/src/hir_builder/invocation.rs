@@ -760,25 +760,24 @@ fn spread<'a>(
 ) {
     let source = actual_source(semantic, source, forwarded);
     let remaining = limit.map(|n| n.saturating_sub(out.len()));
-    if let Some(values) = expanded_array(
+    if let Some(array) = literal_members::array_writes(semantic, source) {
+        let limit =
+            remaining.unwrap_or_else(|| MAX_PRECISE_ARRAY_PROVENANCE_SLOTS.max(array.slots.len()));
+        out.extend((0..array.len.min(limit)).map(
+            |i| match array.slots.get(&i).map(Vec::as_slice) {
+                None => (None, Selection::Direct),
+                Some([value]) => (*value, Selection::Direct),
+                _ => (Some(source), Selection::Slot(i)),
+            },
+        ));
+    } else if let Some(values) = expanded_array(
         semantic,
         source,
         true,
         remaining.unwrap_or(usize::MAX),
         forwarded,
     ) {
-        let writes = literal_members::array_writes(semantic, source);
-        let len = values
-            .len()
-            .max(writes.last_key_value().map_or(0, |(&i, _)| i + 1))
-            .min(remaining.unwrap_or(values.len() + writes.len()));
-        out.extend((0..len).map(|i| {
-            if writes.contains_key(&i) {
-                (Some(source), Selection::Slot(i))
-            } else {
-                (values.get(i).copied().flatten(), Selection::Direct)
-            }
-        }));
+        out.extend(values.into_iter().map(|value| (value, Selection::Direct)));
     } else {
         // A forwarded array can arrive after this call is visited.
         let width = input(semantic, literal_members::stored(semantic, source)).and_then(|key| {
@@ -797,8 +796,14 @@ fn spread<'a>(
                 .values
                 .values()
                 .flatten()
-                .filter_map(|e| array_values(semantic, e, true, usize::MAX))
-                .map(|items| items.len())
+                .filter_map(|e| {
+                    literal_members::array_writes(semantic, e)
+                        .map(|a| {
+                            a.len
+                                .min(MAX_PRECISE_ARRAY_PROVENANCE_SLOTS.max(a.slots.len()))
+                        })
+                        .or_else(|| array_values(semantic, e, true, usize::MAX).map(|v| v.len()))
+                })
                 .max()
         });
         let length =
@@ -1039,6 +1044,9 @@ fn inputs<'a, V: Visit<'a>>(
                 let (writes, replaced) = literal_members::replacements(semantic, source, &key);
                 work.extend(writes.iter().map(|&value| (pattern, Some(value))));
                 if replaced {
+                    if writes.is_empty() {
+                        work.push((pattern, None));
+                    }
                     return;
                 }
                 selected = lookup(PropertyKind::Init, false);
@@ -1096,16 +1104,13 @@ fn inputs<'a, V: Visit<'a>>(
                     }
                 }
                 if let Some(tail) = &array.rest {
-                    if let Some(source) = arg
-                        && let Some(items) = array_values(semantic, source, true, usize::MAX)
-                    {
-                        rest.extend(
-                            items
-                                .into_iter()
-                                .enumerate()
-                                .map(|(i, value)| (i, vec![value])),
-                        );
-                        overlay(&mut rest, literal_members::array_writes(semantic, source));
+                    if let Some(source) = arg {
+                        if let Some(state) = literal_members::array_writes(semantic, source) {
+                            rest.extend(state.slots);
+                        } else if let Some(items) = array_values(semantic, source, true, usize::MAX)
+                        {
+                            rest.extend(items.into_iter().enumerate().map(|(i, v)| (i, vec![v])));
+                        }
                     }
                     for (index, items) in
                         rest.into_iter().filter(|(i, _)| *i >= array.elements.len())
@@ -1231,57 +1236,33 @@ fn elements<'a>(
             return select_slots(slots, selection);
         }
     }
-    let mut writes = literal_members::array_writes(semantic, source);
-    if let Selection::Slot(i) = selection {
-        let (written, replaced) = writes.remove(&i).unwrap_or_default();
-        let mut values: Vec<_> = written.into_iter().map(Some).collect();
-        if !replaced {
-            values.push(literal_members::lookup(
-                semantic,
-                source,
-                vec![i.to_string()],
-                PropertyKind::Init,
-                false,
-            ));
+    let holes = selection == Selection::WithHoles;
+    if let Some(mut array) = literal_members::array_writes(semantic, source) {
+        if let Selection::Slot(i) = selection {
+            return array.slots.remove(&i).unwrap_or_else(|| vec![None]);
+        }
+        // find and its variants visit holes. Only one undefined input is
+        // needed to analyze a default, even if the array is very sparse.
+        let missing = holes && array.slots.len() < array.len;
+        let mut values = select_slots(array.slots.into_values(), selection);
+        if missing {
+            values.push(None);
         }
         return values;
     }
-    let holes = selection == Selection::WithHoles;
-    let Some(values) = expanded_array(
-        semantic,
-        source,
-        holes || !writes.is_empty(),
-        usize::MAX,
-        forwarded,
-    ) else {
+    if let Selection::Slot(i) = selection {
+        return vec![literal_members::lookup(
+            semantic,
+            source,
+            vec![i.to_string()],
+            PropertyKind::Init,
+            false,
+        )];
+    }
+    let Some(values) = expanded_array(semantic, source, holes, usize::MAX, forwarded) else {
         return vec![None];
     };
-    if writes.is_empty() {
-        return select_slots(values.into_iter().map(std::iter::once), selection);
-    }
-    // Select the seed by index before combining alternatives from conditional
-    // writes. An assignment may add a sparse slot beyond the original length.
-    let mut slots = values
-        .into_iter()
-        .enumerate()
-        .filter(|(_, v)| holes || v.is_some())
-        .map(|(i, v)| (i, vec![v]))
-        .collect::<BTreeMap<_, _>>();
-    overlay(&mut slots, writes);
-    select_slots(slots.into_values(), selection)
-}
-
-fn overlay<'a>(
-    slots: &mut BTreeMap<usize, Vec<Actual<'a>>>,
-    writes: BTreeMap<usize, literal_members::Replacements<'a>>,
-) {
-    for (i, (written, replaced)) in writes {
-        let slot = slots.entry(i).or_default();
-        if replaced {
-            slot.clear();
-        }
-        slot.extend(written.into_iter().map(Some));
-    }
+    select_slots(values.into_iter().map(std::iter::once), selection)
 }
 
 fn select_slots<'a, T: IntoIterator<Item = Actual<'a>>>(

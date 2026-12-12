@@ -361,7 +361,7 @@ impl<'a> Evaluation<'a, '_> {
                             Expression::ObjectExpression(o) => Some(Value::Object(o)),
                             Expression::ArrayExpression(a)
                                 if literal_members::array_writes(self.semantic, expression)
-                                    .is_empty() =>
+                                    .is_none() =>
                             {
                                 Some(Value::Array(Some(a)))
                             }

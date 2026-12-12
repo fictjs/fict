@@ -427,9 +427,26 @@ pub(super) fn replacements<'a>(
     source: &Expression<'a>,
     key: &str,
 ) -> Replacements<'a> {
-    writes_to_slots(semantic, source, Some(key))
-        .remove(key)
-        .unwrap_or_default()
+    match writes_to_slots(semantic, source, Some(key)) {
+        Some(Writes::Field(result)) => result,
+        Some(Writes::Array(mut array)) => {
+            let slot = array_index(key).and_then(|i| array.slots.remove(&i));
+            (slot.into_iter().flatten().flatten().collect(), true)
+        }
+        None => Replacements::default(),
+    }
+}
+
+enum Writes<'a> {
+    Field(Replacements<'a>),
+    Array(ArrayState<'a>),
+}
+
+// Missing keys are holes. A present key can carry an explicit undefined,
+// and an array can retain trailing holes after its last occupied index.
+pub(super) struct ArrayState<'a> {
+    pub len: usize,
+    pub slots: BTreeMap<usize, Vec<Option<&'a Expression<'a>>>>,
 }
 
 /// Keep sparse assignments sparse. A large numeric key must never determine
@@ -437,11 +454,11 @@ pub(super) fn replacements<'a>(
 pub(super) fn array_writes<'a>(
     semantic: &Semantic<'a>,
     source: &Expression<'a>,
-) -> BTreeMap<usize, Replacements<'a>> {
-    writes_to_slots(semantic, source, None)
-        .into_iter()
-        .filter_map(|(key, values)| Some((array_index(&key)?, values)))
-        .collect()
+) -> Option<ArrayState<'a>> {
+    match writes_to_slots(semantic, source, None)? {
+        Writes::Array(state) => Some(state),
+        Writes::Field(_) => None,
+    }
 }
 
 fn array_index(key: &str) -> Option<usize> {
@@ -455,18 +472,17 @@ fn writes_to_slots<'a>(
     semantic: &Semantic<'a>,
     source: &Expression<'a>,
     key: Option<&str>,
-) -> BTreeMap<String, Replacements<'a>> {
-    let mut result = BTreeMap::<String, Replacements<'a>>::new();
+) -> Option<Writes<'a>> {
     let mut bindings = BTreeMap::new();
     if !matches!(source.get_inner_expression(), Expression::Identifier(_)) {
-        return result;
+        return None;
     }
     let array = match base(semantic, source, &mut Vec::new(), &mut bindings) {
         Some(Expression::ObjectExpression(_)) if key.is_some() => None,
         Some(Expression::ArrayExpression(a)) if key.is_none_or(|k| array_index(k).is_some()) => {
             Some(a)
         }
-        _ => return result,
+        _ => return None,
     };
     let nodes = semantic.nodes();
     let mut writes = Vec::new();
@@ -535,25 +551,27 @@ fn writes_to_slots<'a>(
             }
         }
     }
+    if writes.is_empty() {
+        return None;
+    }
     writes.sort_by_key(|w| w.0);
-    if let Some(array) = array
-        && writes.iter().any(|w| matches!(w.3, Write::Method(_)))
-        && let AstKind::ArrayExpression(array) = nodes.get_node(array.node_id.get()).kind()
-    {
-        return mutated_array(semantic, array, writes);
-    }
-    for (_, definite, name, write) in writes {
-        let Write::Value(value) = write else {
-            continue;
+    if let Some(array) = array {
+        let AstKind::ArrayExpression(array) = nodes.get_node(array.node_id.get()).kind() else {
+            return None;
         };
-        let (values, replaced) = result.entry(name).or_default();
-        if definite {
-            values.clear();
-            *replaced = true;
-        }
-        values.push(value);
+        return Some(Writes::Array(mutated_array(semantic, array, writes)));
     }
-    result
+    let (mut values, mut replaced) = Replacements::default();
+    for (_, definite, _, write) in writes {
+        if let Write::Value(value) = write {
+            if definite {
+                values.clear();
+                replaced = true;
+            }
+            values.push(value);
+        }
+    }
+    Some(Writes::Field((values, replaced)))
 }
 
 #[derive(Clone, Copy)]
@@ -620,15 +638,14 @@ fn mutated_array<'a>(
     semantic: &Semantic<'a>,
     array: &'a ArrayExpression<'a>,
     writes: Vec<(u32, bool, String, Write<'a>)>,
-) -> BTreeMap<String, Replacements<'a>> {
+) -> ArrayState<'a> {
     let initial = super::invocation::array_initializer(semantic, array);
-    let original_len = initial.len();
+    let mut len = initial.len();
     let mut slots: BTreeMap<_, _> = initial
         .into_iter()
         .enumerate()
-        .filter_map(|(i, e)| Some((i, vec![e?])))
+        .filter_map(|(i, e)| Some((i, vec![Some(e?)])))
         .collect();
-    let mut len = original_len;
     for (_, definite, key, write) in writes {
         let call = match write {
             Write::Value(value) => {
@@ -637,7 +654,7 @@ fn mutated_array<'a>(
                     if definite {
                         slot.clear();
                     }
-                    slot.push(value);
+                    slot.push(Some(value));
                     len = len.max(i + 1);
                 }
                 continue;
@@ -705,7 +722,7 @@ fn mutated_array<'a>(
                         if definite && bounds.is_some() {
                             values.clear();
                         }
-                        values.extend(value);
+                        values.push(value);
                     }
                 }
                 continue;
@@ -737,27 +754,19 @@ fn mutated_array<'a>(
             slots.split_off(&start);
             let mut next = start;
             for arg in args {
-                slots.insert(next, arg.into_iter().collect());
+                slots.insert(next, vec![arg]);
                 next += 1;
             }
             slots.extend(tail.into_iter().map(|(i, v)| (next + (i - end), v)));
             len = next + (len - end);
         } else {
             for arg in args {
-                slots.entry(len).or_default().extend(arg);
+                slots.entry(len).or_default().push(arg);
                 len += 1;
             }
         }
     }
-    // Mark removed literal positions explicitly so lookup never falls back
-    // to an initializer whose value is no longer present.
-    for i in 0..original_len {
-        slots.entry(i).or_default();
-    }
-    slots
-        .into_iter()
-        .map(|(i, values)| (i.to_string(), (values, true)))
-        .collect()
+    ArrayState { slots, len }
 }
 
 /// A named argument may already have escaped before its default was tested.
