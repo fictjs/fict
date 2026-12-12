@@ -592,7 +592,7 @@ retains the earlier 0.34.0 results and optimization experiments.
 
 ## Status & Roadmap
 
-Core is preparing its first 1.0 release candidate. The [API freeze](./docs/api-freeze-v1.md) lists the public APIs and compiler/runtime compatibility guarantees. SSR and Router have their own version lines. Use the [release guide](./.github/RELEASE.md) to verify the candidate and its published-package consumer evidence before promoting it to stable.
+Fict 0.37.0 updates the compiler, runtime and integrations together. When upgrading from 0.36, update any installed SSR and Router packages in the same command so they share the application runtime. See [package compatibility](./SCOPE.md#using-core-with-satellites) and the [release guide](./.github/RELEASE.md).
 
 ### ✅ Completed
 
@@ -619,7 +619,7 @@ Core is preparing its first 1.0 release candidate. The [API freeze](./docs/api-f
 
 ## Documentation
 
-Match the guide to the packages in your lockfile. See [documentation versions](./packages/docs-site/docs/guide/versions.md) for the published 0.36 snapshot and the current release candidate.
+Match the guide to the packages in your lockfile. See [documentation versions](./packages/docs-site/docs/guide/versions.md) for the 0.36 and 0.37 snapshots.
 
 | Doc                                                                      | Description                                                    |
 | :----------------------------------------------------------------------- | :------------------------------------------------------------- |
@@ -681,7 +681,7 @@ Key rules: nested component definitions (FICT-C003), missing list keys (FICT-J00
 <details>
 <summary><strong>Is Fict production-ready?</strong></summary>
 
-Core is at its first 1.0 release candidate. The [API freeze](./docs/api-freeze-v1.md) lists the public APIs and the compiler/runtime compatibility guarantees the stable release keeps. Until it is promoted to stable, test critical apps thoroughly, and see [Known Limitations](#known-limitations).
+Fict is on the 0.37 line. Minor releases before 1.0 can introduce breaking changes. Test critical applications against the versions in your lockfile and review [Known Limitations](#known-limitations). The [API freeze](./docs/api-freeze-v1.md) describes the compatibility guarantees planned for Core 1.x.
 
 </details>
 

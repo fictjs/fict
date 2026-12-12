@@ -1,10 +1,14 @@
 # fict
 
-## 1.0.0-rc.0
+## 0.37.0
 
-### Major Changes
+### Breaking Changes
 
-- 824b9c1: Freeze the Core 1.x public API and compiler ABI. Upgrade the Core packages together.
+- If you use SSR or Router, upgrade those packages with `fict`. The 0.37 host requires `@fictjs/runtime@^0.37.0` and excludes the 0.36 versions of both optional companions.
+
+### Minor Changes
+
+- 824b9c1: Upgrade the compiler, runtime and build integrations together to 0.37.0.
   Applications using SSR, the router, or the webpack adapter should upgrade those
   companions to the 0.37 line in the same install.
 
@@ -19,13 +23,92 @@
   A once event handler stays consumed across unrelated prop updates. Replacing handlers
   reuses their disposal registrations.
   TypeScript accepts string and number keys on components with application-defined props.
+  Live VNodes respect later spread overrides and restore the latest underlying value
+  when an override is disposed. Customized built-in elements retain their setters.
+  Reactive option values fall back to the option label when removed. Controlled
+  selects synchronize once per option update, and falsy handlers release listeners.
+  Direct JSX factory calls check required and unknown component props.
+  Independent spreads preserve shared refs until their last owner releases them,
+  keep consumed once handlers inactive when an override is removed, and preserve
+  detached link destinations and label associations. Imperatively created customized built-ins receive
+  reflected values through their setters. Repeated boolean attribute writes repair
+  external DOM changes.
 
 ### Patch Changes
 
+- 5972192: Preserve server DOM and pre-hydration input when a component prepares JSX children or mapped rows before rendering their parent.
+- f4ff365: Keep `$store` getters lazy when assigning to a previously observed setter. A transformed value or a getter error is now observed on the next reactive read.
+- 5b02bfc: Keep `$store` readers in sync with inherited values after deleting an own property or truncating an array, without eagerly running inherited getters.
+- 13b0040: Keep $store array length, deleted indices, membership and key enumeration in sync when non-configurable entries prevent a full truncation. Handle sparse arrays without scanning every position.
+- bfa028a: Evaluate a resource argument accessor once per tracked update. The cache key and fetcher now receive the same object, including when an accessor creates a fresh object.
+- 9416d57: Reduce the resource import size by sharing cache invalidation, removing unused request metadata and simplifying primitive key encoding. Keep distinct keys for negative zero, infinities and numeric types.
+- a526fe3: Keep resource reads synchronized with inline and named data arguments, including resource handles imported through module re-exports. Explicit reactive getters and ordinary function-valued arguments keep their original calling conventions.
+
+  Capture ordinary variables and getters once, including fields mixed with live props in the same request. Refresh uses the captured values.
+
+- eb2ca67: Warn in development when `resource` `read()` or `mutate()` receives a function that is not marked with `reactive()`. Such a function is passed to the fetcher as the argument value rather than called, so a getter written as `read(() => ({ id }))` silently fetched with the function itself. The `read` documentation now says which getters are called.
+- b615c34: Bind inherited store methods to the receiving store so accessing parent and child methods in either order cannot redirect mutations to the other record.
+- ec9a859: Refresh store consumers when freezing or locking a property changes a proxied object or bound method back to its original value. Preserve method identity while the property is only sealed.
+- bae49ed: Notify store readers when a setter redefines its own property before throwing. Preserve the exception and avoid invoking the getter during assignment.
+- 716b938: Give records inheriting from a store their own reactive identity. Keep shadowed keys independent and resume tracking inherited values and presence when an override is removed.
+- b3a2150: Refresh store readers when a getter is replaced or deleted, even if its replacement matches the first result and the getter has since changed through another dependency.
+- ba85ed8: Use Object.is for store property values and descriptors. Readers now observe transitions between positive and negative zero and skip repeated NaN writes, including row updates and reconciled stores.
+- f4e1c1e: Keep inherited descriptor checks during writes and deletions from subscribing the writing effect to the prototype store.
+- Updated dependencies [b24b8aa]
+- Updated dependencies [ffcd963]
+- Updated dependencies [2453a81]
+- Updated dependencies [52ea1a3]
+- Updated dependencies [42ffa65]
 - Updated dependencies [824b9c1]
-  - @fictjs/runtime@1.0.0-rc.0
-- The application shares one compatible runtime with SSR and the router when npm has multiple Core candidates to choose from. Direct JSX factory calls infer required component props.
-- Independent spreads retain shared refs, detached link destinations, and label associations. Consumed once handlers stay inactive after a temporary override. Imperatively created customized built-ins receive reflected values through their setters. Repeated boolean attribute writes restore external DOM changes.
+- Updated dependencies [138e6b6]
+- Updated dependencies [4df969b]
+- Updated dependencies [a441683]
+- Updated dependencies [99114a8]
+- Updated dependencies [57830ff]
+- Updated dependencies [64dea92]
+- Updated dependencies [5972192]
+- Updated dependencies [a23f349]
+- Updated dependencies [42457d9]
+- Updated dependencies [84d8f13]
+- Updated dependencies [287317f]
+- Updated dependencies [176ba3e]
+- Updated dependencies [f614dec]
+- Updated dependencies [77af085]
+- Updated dependencies [c42eace]
+- Updated dependencies [d2c075d]
+- Updated dependencies [5b7dbed]
+- Updated dependencies [84a3c75]
+- Updated dependencies [cc736e2]
+- Updated dependencies [4c6d6cd]
+- Updated dependencies [f0c27a6]
+- Updated dependencies [b83ff6e]
+- Updated dependencies [83935c0]
+- Updated dependencies [a0f9bc7]
+- Updated dependencies [0c73ac3]
+- Updated dependencies [fbec673]
+- Updated dependencies [7891069]
+- Updated dependencies [64d12a3]
+- Updated dependencies [91410b4]
+- Updated dependencies [9740341]
+- Updated dependencies [9028a04]
+- Updated dependencies [d3a9032]
+- Updated dependencies [0cc4f2a]
+- Updated dependencies [a64c53a]
+- Updated dependencies [922a393]
+- Updated dependencies [aa0f07f]
+- Updated dependencies [2170841]
+- Updated dependencies [31d138e]
+- Updated dependencies [ec9a859]
+- Updated dependencies [bae49ed]
+- Updated dependencies [716b938]
+- Updated dependencies [b3a2150]
+- Updated dependencies [ba85ed8]
+- Updated dependencies [f4e1c1e]
+- Updated dependencies [af11127]
+- Updated dependencies [11c905f]
+  - @fictjs/runtime@0.37.0
+  - @fictjs/ssr@0.37.0
+  - @fictjs/router@0.37.0
 
 ## 0.36.0
 

@@ -6,11 +6,12 @@ engineering quality of the compiler/runtime.
 
 ## Versioning
 
-Core 1.0 is in release-candidate preparation. The manifests and Changesets
-prerelease state identify the version under test. Certified candidates publish
-on npm's `next` channel. Stable releases publish on `latest` after the checks
-in the [release guide](../.github/RELEASE.md). Satellite packages keep the
-independent version lines defined in [SCOPE.md](../SCOPE.md).
+The package manifests identify the release under test. During prerelease
+development, Changesets records the active channel in `.changeset/pre.json`.
+Certified candidates publish on npm's `next` channel. Stable releases publish
+on `latest` after the checks in the [release guide](../.github/RELEASE.md).
+Satellite packages keep the independent version lines defined in
+[SCOPE.md](../SCOPE.md).
 
 The `fict` runtime dependency and the SSR and router runtime peers share the
 same compatibility range. This lets npm and pnpm select one runtime for render

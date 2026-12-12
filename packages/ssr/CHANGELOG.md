@@ -1,10 +1,14 @@
 # @fictjs/ssr
 
-## 0.37.0-rc.0
+## 0.37.0
+
+### Breaking Changes
+
+- SSR now requires `@fictjs/runtime@^0.37.0` as a peer. If present, `fict` must also satisfy `^0.37.0`. Upgrade them together so the server render and cleanup use one runtime.
 
 ### Minor Changes
 
-- 824b9c1: Freeze the Core 1.x public API and compiler ABI. Upgrade the Core packages together.
+- 824b9c1: Upgrade the compiler, runtime and build integrations together to 0.37.0.
   Applications using SSR, the router, or the webpack adapter should upgrade those
   companions to the 0.37 line in the same install.
 
@@ -19,18 +23,90 @@
   A once event handler stays consumed across unrelated prop updates. Replacing handlers
   reuses their disposal registrations.
   TypeScript accepts string and number keys on components with application-defined props.
+  Live VNodes respect later spread overrides and restore the latest underlying value
+  when an override is disposed. Customized built-in elements retain their setters.
+  Reactive option values fall back to the option label when removed. Controlled
+  selects synchronize once per option update, and falsy handlers release listeners.
+  Direct JSX factory calls check required and unknown component props.
+  Independent spreads preserve shared refs until their last owner releases them,
+  keep consumed once handlers inactive when an override is removed, and preserve
+  detached link destinations and label associations. Imperatively created customized built-ins receive
+  reflected values through their setters. Repeated boolean attribute writes repair
+  external DOM changes.
 
-- 91410b4: Require a shared Core 1 runtime for SSR and the router. Both expose the application
-  runtime as a peer and accept standalone runtime consumers. The webpack adapter
-  moves its compiler dependency to Core 1 in the new companion line. The testing
-  library retains its existing supported range and also accepts Core 1 candidates.
+- 91410b4: Require a shared 0.37 runtime for SSR and the router. Both expose the
+  application runtime as a peer and accept standalone runtime consumers. The webpack
+  adapter uses the 0.37 compiler. The testing library retains its existing supported range
+  and also accepts Core 1 candidates. The application and its companions select the same
+  runtime when multiple compatible candidates are available.
 
 ### Patch Changes
 
-- Updated dependencies [824b9c1]
-  - @fictjs/runtime@1.0.0-rc.0
-- npm consumers share render ownership and cleanup with the application when multiple compatible runtime candidates are available.
+- 84a3c75: Preserve carriage returns in server-rendered HTML text and the initial newline in `pre`, `listing` and `textarea` elements, so the browser sees the same text before and after hydration.
+- 7891069: Render keyed HTML void elements without inserting hydration markers inside them. Server-rendered lists can now contain uncontrolled inputs.
 
+  The SSR package bundles its void-element check to support the full declared runtime peer range.
+
+- 31d138e: Update the SSR DOM parser to use the fixed `css-what` selector parser through its supported `css-select` dependency.
+- Updated dependencies [b24b8aa]
+- Updated dependencies [ffcd963]
+- Updated dependencies [2453a81]
+- Updated dependencies [52ea1a3]
+- Updated dependencies [42ffa65]
+- Updated dependencies [824b9c1]
+- Updated dependencies [138e6b6]
+- Updated dependencies [4df969b]
+- Updated dependencies [a441683]
+- Updated dependencies [99114a8]
+- Updated dependencies [57830ff]
+- Updated dependencies [64dea92]
+- Updated dependencies [5972192]
+- Updated dependencies [a23f349]
+- Updated dependencies [42457d9]
+- Updated dependencies [84d8f13]
+- Updated dependencies [f4ff365]
+- Updated dependencies [287317f]
+- Updated dependencies [176ba3e]
+- Updated dependencies [f614dec]
+- Updated dependencies [77af085]
+- Updated dependencies [c42eace]
+- Updated dependencies [d2c075d]
+- Updated dependencies [5b7dbed]
+- Updated dependencies [cc736e2]
+- Updated dependencies [4c6d6cd]
+- Updated dependencies [5b02bfc]
+- Updated dependencies [13b0040]
+- Updated dependencies [f0c27a6]
+- Updated dependencies [bfa028a]
+- Updated dependencies [9416d57]
+- Updated dependencies [a526fe3]
+- Updated dependencies [eb2ca67]
+- Updated dependencies [b83ff6e]
+- Updated dependencies [83935c0]
+- Updated dependencies [a0f9bc7]
+- Updated dependencies [0c73ac3]
+- Updated dependencies [fbec673]
+- Updated dependencies [7891069]
+- Updated dependencies [64d12a3]
+- Updated dependencies [9740341]
+- Updated dependencies [9028a04]
+- Updated dependencies [d3a9032]
+- Updated dependencies [0cc4f2a]
+- Updated dependencies [a64c53a]
+- Updated dependencies [922a393]
+- Updated dependencies [aa0f07f]
+- Updated dependencies [2170841]
+- Updated dependencies [b615c34]
+- Updated dependencies [ec9a859]
+- Updated dependencies [bae49ed]
+- Updated dependencies [716b938]
+- Updated dependencies [b3a2150]
+- Updated dependencies [ba85ed8]
+- Updated dependencies [f4e1c1e]
+- Updated dependencies [af11127]
+- Updated dependencies [11c905f]
+  - @fictjs/runtime@0.37.0
+  - fict@0.37.0
 
 ## 0.36.0
 

@@ -1,10 +1,10 @@
 # @fictjs/eslint-plugin
 
-## 1.0.0-rc.0
+## 0.37.0
 
-### Major Changes
+### Minor Changes
 
-- 824b9c1: Freeze the Core 1.x public API and compiler ABI. Upgrade the Core packages together.
+- 824b9c1: Upgrade the compiler, runtime and build integrations together to 0.37.0.
   Applications using SSR, the router, or the webpack adapter should upgrade those
   companions to the 0.37 line in the same install.
 
@@ -19,6 +19,20 @@
   A once event handler stays consumed across unrelated prop updates. Replacing handlers
   reuses their disposal registrations.
   TypeScript accepts string and number keys on components with application-defined props.
+  Live VNodes respect later spread overrides and restore the latest underlying value
+  when an override is disposed. Customized built-in elements retain their setters.
+  Reactive option values fall back to the option label when removed. Controlled
+  selects synchronize once per option update, and falsy handlers release listeners.
+  Direct JSX factory calls check required and unknown component props.
+  Independent spreads preserve shared refs until their last owner releases them,
+  keep consumed once handlers inactive when an override is removed, and preserve
+  detached link destinations and label associations. Imperatively created customized built-ins receive
+  reflected values through their setters. Repeated boolean attribute writes repair
+  external DOM changes.
+
+### Patch Changes
+
+- 563a97e: Give actionable guidance for retained reactive values and callbacks. Recognize inline fallback functions on the official ErrorBoundary in compiler and lint diagnostics.
 
 ## 0.36.0
 

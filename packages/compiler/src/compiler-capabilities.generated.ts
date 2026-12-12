@@ -2,7 +2,7 @@
 
 export const COMPILER_CAPABILITY_MANIFEST = {
   schemaVersion: 2,
-  packageVersion: '1.0.0-rc.0',
+  packageVersion: '0.37.0',
   backend: 'rust',
   scope: 'certified-behavior-variant-options',
   options: {
@@ -29,4 +29,4 @@ export const COMPILER_CAPABILITY_MANIFEST = {
   },
 } as const
 export const COMPILER_CAPABILITY_MANIFEST_DIGEST =
-  'sha256:0b32b22411689f78d9a50898acf1757817c1e365d643d94e5308890d52029961'
+  'sha256:a485aadf48a2322521ee502d54969ea285d158c138dfd027293787fd98bb32d5'

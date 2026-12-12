@@ -13,11 +13,11 @@ Run `npm ls fict @fictjs/runtime @fictjs/compiler @fictjs/vite-plugin` in the
 application to identify the installed versions. A project using pnpm can run
 `pnpm list --depth Infinity` to inspect the same dependencies.
 
-| Package version        | Documentation                                                                                                                                                                         |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0.36.0                 | [Release-tagged README](https://github.com/fictjs/fict/blob/v0.36.0/README.md) and [reference documents](https://github.com/fictjs/fict/tree/v0.36.0/docs)                            |
-| 1.0.0-rc.0 development | This guide follows the release-candidate source. The [release policy](https://github.com/fictjs/fict/blob/main/docs/release-policy.md) describes the evidence required for a release. |
-| Other releases         | Select the corresponding [Git tag](https://github.com/fictjs/fict/tags) to read that version's README and API reference.                                                              |
+| Package version | Documentation                                                                                                                                              |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0.36.0          | [Release-tagged README](https://github.com/fictjs/fict/blob/v0.36.0/README.md) and [reference documents](https://github.com/fictjs/fict/tree/v0.36.0/docs) |
+| 0.37.0          | [Release-tagged README](https://github.com/fictjs/fict/blob/v0.37.0/README.md) and [reference documents](https://github.com/fictjs/fict/tree/v0.37.0/docs) |
+| Other releases  | Select the corresponding [Git tag](https://github.com/fictjs/fict/tags) to read that version's README and API reference.                                   |
 
 Use matching release versions of the compiler integration and runtime. Browser
 DevTools is maintained separately. Its Vite plugin and browser extension can be

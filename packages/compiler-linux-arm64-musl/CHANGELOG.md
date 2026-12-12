@@ -1,6 +1,10 @@
 # @fictjs/compiler-linux-arm64-musl
 
-## 1.0.0-rc.0
+## 0.37.0
+
+### Minor Changes
+
+- Ship the linux-arm64-musl native binding for `@fictjs/compiler@0.37.0`. It carries the matching compiler fixes and supports module metadata schema 2. Install the compiler package to select this binding automatically.
 
 ## 0.36.0
 
