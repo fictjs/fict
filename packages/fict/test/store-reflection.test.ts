@@ -271,3 +271,28 @@ it('updates readers when freezing a public store releases a bound method', () =>
     stop()
   }
 })
+
+it.each(['parent', 'child'])(
+  'binds inherited methods to each store when reading the %s first',
+  first => {
+    const parent = $store({
+      count: 1,
+      increment() {
+        return ++this.count
+      },
+    })
+    const child = $store(Object.create(parent) as typeof parent)
+    child.count = 4
+    const initial = first === 'parent' ? parent.increment : child.increment
+    const parentMethod = parent.increment
+    const childMethod = child.increment
+    expect(parentMethod).not.toBe(childMethod)
+    expect(initial).toBe(first === 'parent' ? parentMethod : childMethod)
+    expect(childMethod()).toBe(5)
+    expect(parent.count).toBe(1)
+    expect(parentMethod()).toBe(2)
+    expect(child.count).toBe(5)
+    expect(parent.increment).toBe(parentMethod)
+    expect(child.increment).toBe(childMethod)
+  },
+)

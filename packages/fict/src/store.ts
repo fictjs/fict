@@ -414,7 +414,12 @@ export function $store<T extends object>(initialValue: T): T {
       }
 
       if (typeof currentValue === 'function') {
-        if (mustReturnExactDataValue(Reflect.getOwnPropertyDescriptor(target, prop))) {
+        // Prototype lookup reaches this trap with the child as receiver.
+        // Only the receiving store can bind and cache the method.
+        if (
+          receiver !== proxy ||
+          mustReturnExactDataValue(Reflect.getOwnPropertyDescriptor(target, prop))
+        ) {
           return currentValue
         }
 
@@ -433,8 +438,8 @@ export function $store<T extends object>(initialValue: T): T {
           ARRAY_MUTATORS.has(String(prop)) &&
           currentValue === Reflect.get(Array.prototype, prop)
             ? (...args: unknown[]) =>
-                untrack(() => batch(() => Reflect.apply(currentValue, receiver ?? proxy, args)))
-            : (currentValue as AnyFn).bind(receiver ?? proxy)
+                untrack(() => batch(() => Reflect.apply(currentValue, proxy, args)))
+            : (currentValue as AnyFn).bind(proxy)
         boundMethods.set(prop, { ref: currentValue as AnyFn, bound })
         return bound
       }
