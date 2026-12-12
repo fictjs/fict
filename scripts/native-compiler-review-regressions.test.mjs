@@ -3651,3 +3651,49 @@ test('rest binding slots preserve invoked arguments, patterns and defaults', asy
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('forwarded spreads retain their lengths, trailing arguments and receiver slots', async () => {
+  for (const body of [
+    'const run=(x,f)=>f();const next=(x,y)=>run(...x,...y);next([1],[()=>hits++])',
+    'const run=f=>f();const next=(x,y)=>run(...x,...y);next([],[()=>hits++])',
+    'const run=(a,b,f)=>f();const next=(x,y)=>run(...x,...y,()=>hits++);next([1],[2])',
+    'const next=x=>[...x].map(fn=>fn());next([()=>hits++])',
+    'const fn=f=>f();const next=x=>fn.apply(null,[...x]);next([()=>hits++])',
+    'const fn=f=>f();const next=x=>fn.apply(null,x);next([()=>hits++])',
+    'const run=(a,b)=>b();const next=(...x)=>run(...x,()=>hits++);next(1)',
+    'const next=x=>fn.apply(...x);const fn=f=>f();next([null,[()=>hits++]])',
+    'const run=f=>f();const next=(...x)=>run(...x,()=>hits++);next()',
+    'const run=(a,b)=>b();const next=x=>run(...x,()=>hits++);next([1])',
+    'const run=f=>f();const next=x=>run(...[...x]);next([()=>hits++])',
+    'const run=f=>f();const next=x=>run(...[...x]);next([()=>hits++]);next([()=>1])',
+    'const run=f=>f();const next=x=>run(...[...x]);next([()=>1]);next([()=>hits++])',
+    'const run=function(){return this.v};const next=x=>run.bind(...x)();next([{get v(){return hits++}}])',
+    'const run=function(){return this.v};const next=x=>run.call(...x);next([{get v(){return hits++}}])',
+    'const run=f=>f();const next=x=>run.apply(...x);next([null,[()=>hits++]])',
+    'const run=(a,b)=>b();const next=x=>run(...x,()=>hits++);next([0]);next([1,()=>1])',
+    'const run=(a,b)=>b();const next=x=>run(...x,()=>hits++);next([1,()=>1]);next([0])',
+    'const run=(a,b)=>b();const next=x=>run(...x,()=>hits++);const pass=y=>next(y);pass([1])',
+    'const run=(a,b)=>b();const next=x=>run(...x,()=>hits++);const pass=y=>next(y);pass([1]);pass([2,()=>1])',
+    'const run=f=>f();const next=x=>run(...x,()=>hits++);next([])',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const run=(x,f)=>f();const next=(x,y)=>run(...x,...y);next([1],[()=>1])',
+    'const run=f=>f();const next=(x,y)=>run(...x,...y);next([()=>1],[()=>hits++])',
+    'const next=x=>[...x].map(fn=>fn());next([()=>1])',
+    'const run=(a,b)=>b();const next=x=>run(...x,()=>hits++);next([1,()=>1])',
+    'const run=f=>f();const next=x=>run(...[...x]);next([()=>1])',
+    'const run=f=>f();const next=x=>run(...x,()=>hits++);next([()=>1])',
+    'const run=function(){return this.v};const next=x=>run.bind(...x)();next([{v:1},{get v(){return hits++}}])',
+    'const run=(x=hits++)=>x;const next=args=>run(...args,1);next([])',
+    'const run=(x=hits++)=>x;const next=args=>run(...[...args]);next([1])',
+    'const run=f=>f();const next=x=>run.apply(...x);next([null,[()=>1]])',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
