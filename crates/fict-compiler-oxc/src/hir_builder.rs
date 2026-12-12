@@ -2081,6 +2081,11 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             .collect();
         let mut known_arrays = KnownArrayCollector::new(self.semantic.scoping());
         known_arrays.visit_program(program);
+        if projection_budget::repeated_spreads_exhausted(self.semantic, &known_arrays.symbols) {
+            self.diagnostics
+                .push(alias_projection_diagnostic("storage"));
+            return;
+        }
         known_arrays
             .symbols
             .extend(collection_receivers::declared_arrays(
@@ -22498,6 +22503,9 @@ impl StaticHookAliasCollector<'_> {
                 targets.insert(target.clone());
             }
         }
+        if detached.is_empty() {
+            return;
+        }
         let aliases = self.aliases.clone();
         let mut detached = detached.into_iter().collect::<Vec<_>>();
         detached.sort_by_key(|(prototype, _)| std::cmp::Reverse(prototype.properties.len()));
@@ -33176,6 +33184,9 @@ impl StaticHookAliasCollector<'_> {
         expression: &Expression<'_>,
     ) {
         let spread_source = self.stored_spread_source_path(expression);
+        if spread_source.is_some() && !self.array_projection_fits(offset) {
+            return;
+        }
         let callable_signatures = spread_source
             .as_ref()
             .map(|source| self.stored_spread_callable_signatures(source));
@@ -33192,6 +33203,16 @@ impl StaticHookAliasCollector<'_> {
             .as_ref()
             .map(|source| self.stored_spread_alias_sources(source))
         {
+            // Cloning an already spread array can double its aliases on
+            // each line. Check before populating the next set of positions.
+            let slots = sources
+                .len()
+                .max(callable_signatures.as_ref().map_or(0, |s| s.entries.len()))
+                .max(bound_callables.as_ref().map_or(0, |s| s.entries.len()))
+                .max(callable_exposures.as_ref().map_or(0, |s| s.entries.len()));
+            if !self.array_projection_fits(offset.saturating_add(slots)) {
+                return;
+            }
             for source in sources {
                 if source.element_wildcard {
                     let property_target = target.with_element_wildcard();
@@ -33305,7 +33326,10 @@ impl StaticHookAliasCollector<'_> {
                     } else {
                         BTreeSet::from([1usize])
                     };
-                    if additions.is_empty() {
+                    if additions.is_empty()
+                        || !self
+                            .array_projection_fits(lengths.len().saturating_mul(additions.len()))
+                    {
                         return BTreeSet::new();
                     }
                     lengths = lengths
@@ -33572,6 +33596,9 @@ impl StaticHookAliasCollector<'_> {
                     self.collect_array_spread_initializer(target, *position, &spread.argument);
                 }
                 let lengths = self.possible_array_initializer_lengths(&spread.argument);
+                if !self.array_projection_fits(positions.len().saturating_mul(lengths.len())) {
+                    return None;
+                }
                 if lengths.is_empty() {
                     self.collect_uncertain_array_suffix(
                         target,

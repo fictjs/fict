@@ -3869,3 +3869,38 @@ test('repeated array spreads preserve positions and the number of reduction step
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('storage analysis bounds repeated spread projections before copying callable aliases', () => {
+  const chain = (value, depth) => {
+    let setup = 'const a0=[' + value + '];'
+    for (let i = 1; i <= depth; i++)
+      setup += 'const a' + i + '=[...a' + (i - 1) + ',...a' + (i - 1) + '];'
+    return setup
+  }
+  for (const body of [
+    chain('()=>hits++', 70) + 'a70.forEach(f=>f())',
+    'const fn=()=>hits++;' + chain('fn', 70) + 'a70.forEach(f=>f())',
+    'const a=[];a.length=5000;const b=[...a,...a]',
+  ]) {
+    for (const strictGuarantee of [true, false]) {
+      const result = transform(
+        "import {$memo} from 'fict';let hits=0;function App(){const total=$memo(()=>{" +
+          body +
+          ';return 1});return <p>{total}</p>}',
+        { strictGuarantee },
+      )
+      assert.ok(!result.code)
+      assert.ok(
+        result.diagnostics.some(d => d.code === 'FICT-PASS-BUDGET' && d.severity === 'error'),
+        JSON.stringify(result.diagnostics),
+      )
+    }
+  }
+  assertStrictDiagnostic(
+    'const total=$memo(()=>{' + chain('()=>hits++', 5) + 'a5.forEach(f=>f());return n*2})',
+    'FICT-M003',
+    'let hits=0;',
+  )
+  const reset = chain('1', 18).replace('const a2=', 'a1.length=0;const a2=')
+  assert.ok(transform('export function size(){' + reset + 'return a18.length}').code)
+})

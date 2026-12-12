@@ -26,6 +26,67 @@ pub(super) fn alias_projection_diagnostic(analysis: &str) -> Diagnostic {
     .with_guarantee_class(GuaranteeClass::Unsupported)
 }
 
+/// Check immutable spread chains before collecting storage aliases. A short
+/// chain can double the number of synthesized indices at each declaration.
+/// Unknown lengths and mutable arrays are checked by the collector itself.
+pub(super) fn repeated_spreads_exhausted(
+    semantic: &super::Semantic<'_>,
+    arrays: &BTreeSet<super::SymbolId>,
+) -> bool {
+    use super::{ArrayExpressionElement, AstKind, Expression, identifier_symbol};
+    let nodes = semantic.nodes();
+    let mut lengths = BTreeMap::new();
+    'arrays: for &symbol in arrays {
+        let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(symbol).kind() else {
+            continue;
+        };
+        let Some(Expression::ArrayExpression(array)) =
+            decl.init.as_ref().map(Expression::get_inner_expression)
+        else {
+            continue;
+        };
+        let mut length = 0usize;
+        for element in &array.elements {
+            let ArrayExpressionElement::SpreadElement(spread) = element else {
+                length = length.saturating_add(1);
+                continue;
+            };
+            let Some(width) = spread
+                .argument
+                .get_identifier_reference()
+                .and_then(|id| identifier_symbol(semantic.scoping(), id))
+                .and_then(|id| lengths.get(&id))
+            else {
+                continue 'arrays;
+            };
+            if length > MAX_SYNTHESIZED_ALIAS_STATES {
+                return true;
+            }
+            length = length.saturating_add(*width);
+        }
+        if semantic
+            .symbol_references(symbol)
+            .all(|r| matches!(nodes.parent_kind(r.node_id()), AstKind::SpreadElement(_)))
+        {
+            lengths.insert(symbol, length);
+        }
+    }
+    false
+}
+
+/// Fail through the same diagnostic as other storage projections. Array
+/// lengths can be much larger than the number of nodes in the source.
+impl super::StaticHookAliasCollector<'_> {
+    pub(super) fn array_projection_fits(&self, count: usize) -> bool {
+        let incomplete = &self.external_storage_flow.incomplete_projection;
+        if count > MAX_SYNTHESIZED_ALIAS_STATES {
+            incomplete.store(true, Ordering::Relaxed);
+            return false;
+        }
+        !incomplete.load(Ordering::Relaxed)
+    }
+}
+
 impl ExternalStorageFlowState {
     // An acyclic sequence can introduce at most the sum of the source projections.
     // Compute this only when a query starts synthesizing deeper paths.
