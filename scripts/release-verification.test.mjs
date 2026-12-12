@@ -324,6 +324,20 @@ test('CI and release pin reviewed Node 24-compatible actions to full commit SHAs
   assert.deepEqual([...seen].sort(), [...reviewedActionPins.keys()].sort())
 })
 
+test('host and non-musl release builds share the target-specific native build settings', () => {
+  assert.equal(
+    rootPackage.scripts['build:compiler:native-host'],
+    'node scripts/native-compiler-packages.mjs build && node scripts/prepare-native-compiler-addon.mjs',
+  )
+  for (const script of ['test:compiler:native-host', 'test:compiler:native-runtime']) {
+    assert.match(rootPackage.scripts[script], /pnpm build:compiler:native-host/)
+  }
+  assert.match(
+    releaseWorkflow,
+    /name: Build target N-API binary\n\s+if: \$\{\{ !matrix\.musl \}\}\n\s+run: node scripts\/native-compiler-packages\.mjs build --target \$\{\{ matrix\.target \}\}/,
+  )
+})
+
 test('musl native releases use a pinned Zig cdylib build path', () => {
   const nativeBuildStart = releaseWorkflow.indexOf('\n  native-build:')
   const nativeRuntimeStart = releaseWorkflow.indexOf('\n  native-runtime:')

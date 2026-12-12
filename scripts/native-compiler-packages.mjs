@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   copyFileSync,
@@ -154,6 +154,19 @@ export function nativeHostTarget({
     )
   }
   return definition.target
+}
+
+export function nativeBuildArgs({ target, hostTarget } = {}) {
+  const definition = nativeTargetDefinition(target ?? hostTarget ?? nativeHostTarget())
+  const args = ['build', '--release', '-p', 'fict-compiler-napi']
+  // Host smoke tests use target/release. Only a release matrix build needs
+  // the explicit target triple and its target-specific output directory.
+  if (target) args.push('--target', definition.rustTarget)
+  // At -O3 the Windows x64 addon exceeds the 20 MiB unpacked package budget.
+  if (definition.target === 'win32-x64-msvc') {
+    args.push('--config', 'profile.release.opt-level=2')
+  }
+  return args
 }
 
 export function nativeArtifactName(target) {
@@ -1663,6 +1676,13 @@ function parseArguments(args) {
 
 function main() {
   const { command, options } = parseArguments(process.argv.slice(2))
+  if (command === 'build') {
+    execFileSync('cargo', nativeBuildArgs({ target: options.target }), {
+      cwd: repositoryRoot,
+      stdio: 'inherit',
+    })
+    return
+  }
   if (command === 'matrix') {
     const matrix = options.kind === 'build' ? nativeBuildMatrix() : nativeRuntimeMatrix()
     if (options.kind !== 'build' && options.kind !== 'runtime') {
@@ -1731,7 +1751,7 @@ function main() {
     return
   }
   throw new Error(
-    'Usage: native-compiler-packages.mjs <check|matrix|bundle|verify-bundle|verify-runtime-evidence>',
+    'Usage: native-compiler-packages.mjs <check|build|matrix|bundle|verify-bundle|verify-runtime-evidence>',
   )
 }
 

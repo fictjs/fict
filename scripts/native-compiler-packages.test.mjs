@@ -41,6 +41,7 @@ import {
   evaluateNativePackageSize,
   loadNativePackageSizeBudget,
   nativeArtifactName,
+  nativeBuildArgs,
   nativeBuildMatrix,
   nativeHostTarget,
   nativeNodeVersionMatchesLane,
@@ -483,6 +484,16 @@ test('rejects incomplete, duplicate, mixed-build, and mixed-bundle runtime evide
       }),
     /runtime evidence does not match the release bundle/,
   )
+})
+
+test('uses the smaller release profile only for Windows x64, on host and in the matrix', () => {
+  const base = ['build', '--release', '-p', 'fict-compiler-napi']
+  for (const { target, rustTarget } of NATIVE_COMPILER_TARGETS) {
+    const overrides = target === 'win32-x64-msvc' ? ['--config', 'profile.release.opt-level=2'] : []
+    assert.deepEqual(nativeBuildArgs({ hostTarget: target }), [...base, ...overrides])
+    assert.deepEqual(nativeBuildArgs({ target }), [...base, '--target', rustTarget, ...overrides])
+  }
+  assert.throws(() => nativeBuildArgs({ target: 'unknown' }), /Unsupported/)
 })
 
 test('maps supported development hosts to their release package target', () => {

@@ -188,7 +188,7 @@ jobs:
 
       - name: Build target N-API binary
         if: ${{ !matrix.musl }}
-        run: cargo build --release -p fict-compiler-napi --target ${{ matrix.rustTarget }}
+        run: node scripts/native-compiler-packages.mjs build --target ${{ matrix.target }}
 
       - name: Build target N-API binary with Zig
         if: matrix.musl
