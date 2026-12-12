@@ -13137,6 +13137,34 @@ fn local_object_prototype_member_paths_from_state(
 }
 
 impl<'semantic> StaticHookAliasCollector<'semantic> {
+    // Inline invocations carry their own storage snapshot. Passing the
+    // context explicitly avoids constructing and discarding another one.
+    fn invocation_defaults(
+        &self,
+        arguments: Vec<LocalInvocationArgumentSegment>,
+        external_storage_context: ExternalStorageInvocationContext,
+    ) -> LocalInvocationFact {
+        LocalInvocationFact {
+            arguments,
+            external_storage_context,
+            parameters: None,
+            parameters_resolved: false,
+            owner_returned_callable_span: self.current_returned_callable_span(),
+            creator_owner: None,
+            argument_offset: 0,
+            raw_callee: None,
+            callee: None,
+            historical_callee: false,
+            function_depth: self.function_depth,
+            bound_receiver: Vec::new(),
+            dynamic_receiver: LocalInvocationDynamicReceiver::ResolveFromCallee,
+            generator: LocalInvocationGenerator::ResolveFromCallee,
+            result_discarded: false,
+            force_argument_exposure: false,
+            construct: false,
+        }
+    }
+
     fn external_storage_invocation_context(&self) -> ExternalStorageInvocationContext {
         let owner_callable_span = (self.function_depth > 1)
             .then(|| self.current_callable_effect_span())
@@ -19633,22 +19661,14 @@ impl StaticHookAliasCollector<'_> {
             for callee in callees {
                 let invocation = LocalInvocationFact {
                     parameters: self.current_invocation_parameters(&raw_callee, &callee),
-                    parameters_resolved: false,
-                    owner_returned_callable_span: self.current_returned_callable_span(),
-                    creator_owner: None,
-                    arguments: arguments.clone(),
-                    argument_offset: 0,
                     raw_callee: Some(raw_callee.clone()),
                     callee: Some(callee.clone()),
-                    historical_callee: false,
-                    function_depth: self.function_depth,
-                    external_storage_context: self.external_storage_invocation_context(),
-                    bound_receiver: Vec::new(),
-                    dynamic_receiver: LocalInvocationDynamicReceiver::ResolveFromCallee,
-                    generator: LocalInvocationGenerator::ResolveFromCallee,
                     result_discarded,
-                    force_argument_exposure: false,
                     construct,
+                    ..self.invocation_defaults(
+                        arguments.clone(),
+                        self.external_storage_invocation_context(),
+                    )
                 };
                 invocations.push(self.with_current_bound_callable(invocation, &callee));
             }
@@ -20860,23 +20880,15 @@ impl StaticHookAliasCollector<'_> {
         let invocation = self.with_current_bound_callable(
             LocalInvocationFact {
                 parameters: self.current_invocation_parameters(&callee, &resolved_callee),
-                parameters_resolved: false,
-                owner_returned_callable_span: self.current_returned_callable_span(),
-                creator_owner: None,
-                arguments: vec![LocalInvocationArgumentSegment::Fixed(Vec::new())],
-                argument_offset: 0,
                 raw_callee: Some(callee.clone()),
                 callee: Some(resolved_callee.clone()),
                 historical_callee: self
                     .path_requires_historical_aliases(&callee, self.function_depth),
-                function_depth: self.function_depth,
-                external_storage_context: self.external_storage_invocation_context(),
                 bound_receiver: receiver,
-                dynamic_receiver: LocalInvocationDynamicReceiver::ResolveFromCallee,
-                generator: LocalInvocationGenerator::ResolveFromCallee,
-                result_discarded: false,
-                force_argument_exposure: false,
-                construct: false,
+                ..self.invocation_defaults(
+                    vec![LocalInvocationArgumentSegment::Fixed(Vec::new())],
+                    self.external_storage_invocation_context(),
+                )
             },
             &resolved_callee,
         );
@@ -21516,45 +21528,27 @@ impl StaticHookAliasCollector<'_> {
             }?;
             let invocation = LocalInvocationFact {
                 parameters: self.current_invocation_parameters(&raw_target, &target),
-                parameters_resolved: false,
-                owner_returned_callable_span: self.current_returned_callable_span(),
-                creator_owner: None,
-                arguments,
                 argument_offset,
                 raw_callee: Some(raw_target),
                 callee: Some(target.clone()),
-                historical_callee: false,
-                function_depth: self.function_depth,
-                external_storage_context: self.external_storage_invocation_context(),
                 bound_receiver: receiver,
-                dynamic_receiver: LocalInvocationDynamicReceiver::ResolveFromCallee,
-                generator: LocalInvocationGenerator::ResolveFromCallee,
-                result_discarded: false,
-                force_argument_exposure: false,
-                construct: false,
+                ..self.invocation_defaults(arguments, self.external_storage_invocation_context())
             };
             return Some(vec![self.with_current_bound_callable(invocation, &target)]);
         }
         Some(vec![LocalInvocationFact {
             parameters: Some(Self::inline_callable_parameters(target)?),
             parameters_resolved: true,
-            owner_returned_callable_span: self.current_returned_callable_span(),
-            creator_owner: None,
-            arguments,
             argument_offset,
-            raw_callee: None,
-            callee: None,
-            historical_callee: false,
-            function_depth: self.function_depth,
-            external_storage_context: self.external_storage_inline_invocation_context(target),
             bound_receiver: receiver,
             dynamic_receiver: LocalInvocationDynamicReceiver::Known(
                 Self::inline_callable_receiver(target),
             ),
             generator: LocalInvocationGenerator::Known(Self::inline_callable_is_generator(target)),
-            result_discarded: false,
-            force_argument_exposure: false,
-            construct: false,
+            ..self.invocation_defaults(
+                arguments,
+                self.external_storage_inline_invocation_context(target),
+            )
         }])
     }
 
@@ -21656,15 +21650,7 @@ impl StaticHookAliasCollector<'_> {
             return Some(LocalInvocationFact {
                 parameters: Some(parameters),
                 parameters_resolved: true,
-                owner_returned_callable_span: self.current_returned_callable_span(),
-                creator_owner: None,
-                arguments,
                 argument_offset: 1,
-                raw_callee: None,
-                callee: None,
-                historical_callee: false,
-                function_depth: self.function_depth,
-                external_storage_context: self.external_storage_inline_indirection_context(callee),
                 bound_receiver: call_receiver,
                 dynamic_receiver: LocalInvocationDynamicReceiver::Known(
                     Self::inline_callable_receiver(target),
@@ -21672,9 +21658,10 @@ impl StaticHookAliasCollector<'_> {
                 generator: LocalInvocationGenerator::Known(Self::inline_callable_is_generator(
                     target,
                 )),
-                result_discarded: false,
-                force_argument_exposure: false,
-                construct: false,
+                ..self.invocation_defaults(
+                    arguments,
+                    self.external_storage_inline_indirection_context(callee),
+                )
             });
         }
         if let Some(raw_callee) = static_alias_source_path(self.scoping, callee) {
@@ -21692,66 +21679,36 @@ impl StaticHookAliasCollector<'_> {
             {
                 let invocation = LocalInvocationFact {
                     parameters: self.current_invocation_parameters(&raw_target, &target),
-                    parameters_resolved: false,
-                    owner_returned_callable_span: self.current_returned_callable_span(),
-                    creator_owner: None,
-                    arguments,
                     argument_offset: 1,
                     raw_callee: Some(raw_target),
                     callee: Some(target.clone()),
-                    historical_callee: false,
-                    function_depth: self.function_depth,
-                    external_storage_context: self.external_storage_invocation_context(),
                     bound_receiver: call_receiver,
-                    dynamic_receiver: LocalInvocationDynamicReceiver::ResolveFromCallee,
-                    generator: LocalInvocationGenerator::ResolveFromCallee,
-                    result_discarded: false,
-                    force_argument_exposure: false,
-                    construct: false,
+                    ..self
+                        .invocation_defaults(arguments, self.external_storage_invocation_context())
                 };
                 return Some(self.with_current_bound_callable(invocation, &target));
             }
             let invocation = LocalInvocationFact {
                 parameters: self.current_invocation_parameters(&raw_callee, &resolved_callee),
-                parameters_resolved: false,
-                owner_returned_callable_span: self.current_returned_callable_span(),
-                creator_owner: None,
-                arguments,
-                argument_offset: 0,
                 raw_callee: Some(raw_callee.clone()),
                 callee: Some(resolved_callee.clone()),
-                historical_callee: false,
-                function_depth: self.function_depth,
-                external_storage_context: self.external_storage_invocation_context(),
                 bound_receiver: self.invocation_reference_receiver(callee),
-                dynamic_receiver: LocalInvocationDynamicReceiver::ResolveFromCallee,
-                generator: LocalInvocationGenerator::ResolveFromCallee,
-                result_discarded: false,
-                force_argument_exposure: false,
-                construct: false,
+                ..self.invocation_defaults(arguments, self.external_storage_invocation_context())
             };
             return Some(self.with_current_bound_callable(invocation, &resolved_callee));
         }
         Self::inline_callable_parameters(callee).map(|parameters| LocalInvocationFact {
             parameters: Some(parameters),
             parameters_resolved: true,
-            owner_returned_callable_span: self.current_returned_callable_span(),
-            creator_owner: None,
-            arguments,
-            argument_offset: 0,
-            raw_callee: None,
-            callee: None,
-            historical_callee: false,
-            function_depth: self.function_depth,
-            external_storage_context: self.external_storage_inline_invocation_context(callee),
             bound_receiver: self.invocation_reference_receiver(callee),
             dynamic_receiver: LocalInvocationDynamicReceiver::Known(
                 Self::inline_callable_receiver(callee),
             ),
             generator: LocalInvocationGenerator::Known(Self::inline_callable_is_generator(callee)),
-            result_discarded: false,
-            force_argument_exposure: false,
-            construct: false,
+            ..self.invocation_defaults(
+                arguments,
+                self.external_storage_inline_invocation_context(callee),
+            )
         })
     }
 
@@ -24266,22 +24223,13 @@ impl StaticHookAliasCollector<'_> {
                 let callee = resolve_static_alias_path(&self.aliases, getter);
                 let invocation = LocalInvocationFact {
                     parameters: self.current_invocation_parameters(getter, &callee),
-                    parameters_resolved: false,
-                    owner_returned_callable_span: self.current_returned_callable_span(),
-                    creator_owner: None,
-                    arguments: Vec::new(),
-                    argument_offset: 0,
                     raw_callee: Some(getter.clone()),
                     callee: Some(callee.clone()),
                     historical_callee: historical,
-                    function_depth: self.function_depth,
-                    external_storage_context: self.external_storage_invocation_context(),
                     bound_receiver: receiver.clone(),
-                    dynamic_receiver: LocalInvocationDynamicReceiver::ResolveFromCallee,
-                    generator: LocalInvocationGenerator::ResolveFromCallee,
                     result_discarded,
-                    force_argument_exposure: false,
-                    construct: false,
+                    ..self
+                        .invocation_defaults(Vec::new(), self.external_storage_invocation_context())
                 };
                 self.with_current_bound_callable(invocation, &callee)
             })
@@ -24886,22 +24834,11 @@ impl StaticHookAliasCollector<'_> {
             let callee = resolve_static_alias_path(&self.aliases, &target);
             let invocation = LocalInvocationFact {
                 parameters: self.current_invocation_parameters(&target, &callee),
-                parameters_resolved: false,
-                owner_returned_callable_span: self.current_returned_callable_span(),
-                creator_owner: None,
-                arguments,
-                argument_offset: 0,
                 raw_callee: Some(target),
                 callee: Some(callee.clone()),
-                historical_callee: false,
-                function_depth: self.function_depth,
-                external_storage_context: self.external_storage_invocation_context(),
                 bound_receiver: receiver,
-                dynamic_receiver: LocalInvocationDynamicReceiver::ResolveFromCallee,
-                generator: LocalInvocationGenerator::ResolveFromCallee,
-                result_discarded: false,
-                force_argument_exposure: false,
                 construct,
+                ..self.invocation_defaults(arguments, self.external_storage_invocation_context())
             };
             return Some(vec![self.with_current_bound_callable(invocation, &callee)]);
         }
@@ -24923,22 +24860,11 @@ impl StaticHookAliasCollector<'_> {
         let resolved_callee = resolve_static_alias_path(&self.aliases, &callee);
         let invocation = LocalInvocationFact {
             parameters: self.current_invocation_parameters(&callee, &resolved_callee),
-            parameters_resolved: false,
-            owner_returned_callable_span: self.current_returned_callable_span(),
-            creator_owner: None,
-            arguments,
-            argument_offset: 0,
             raw_callee: Some(callee),
             callee: Some(resolved_callee.clone()),
-            historical_callee: false,
-            function_depth: self.function_depth,
-            external_storage_context: self.external_storage_invocation_context(),
             bound_receiver: receiver,
-            dynamic_receiver: LocalInvocationDynamicReceiver::ResolveFromCallee,
-            generator: LocalInvocationGenerator::ResolveFromCallee,
-            result_discarded: false,
-            force_argument_exposure: false,
             construct,
+            ..self.invocation_defaults(arguments, self.external_storage_invocation_context())
         };
         Some(vec![
             self.with_current_bound_callable(invocation, &resolved_callee),
@@ -25028,22 +24954,16 @@ impl StaticHookAliasCollector<'_> {
                 .unwrap_or_else(|| setter.clone());
             let invocation = LocalInvocationFact {
                 parameters: self.current_invocation_parameters(&setter, &callee),
-                parameters_resolved: false,
-                owner_returned_callable_span: self.current_returned_callable_span(),
-                creator_owner: None,
-                arguments: arguments.clone(),
-                argument_offset: 0,
                 raw_callee: Some(raw_callee),
                 callee: Some(callee.clone()),
                 historical_callee: historical,
-                function_depth: self.function_depth,
-                external_storage_context: self.external_storage_invocation_context(),
                 bound_receiver: bound_receiver.clone(),
-                dynamic_receiver: LocalInvocationDynamicReceiver::ResolveFromCallee,
                 generator: LocalInvocationGenerator::Known(false),
                 result_discarded: true,
-                force_argument_exposure: false,
-                construct: false,
+                ..self.invocation_defaults(
+                    arguments.clone(),
+                    self.external_storage_invocation_context(),
+                )
             };
             self.local_invocations
                 .push(self.with_current_bound_callable(invocation, &callee));
@@ -25059,22 +24979,11 @@ impl StaticHookAliasCollector<'_> {
         let callee = resolve_static_alias_path(&self.aliases, &getter);
         let invocation = LocalInvocationFact {
             parameters: self.current_invocation_parameters(&getter, &callee),
-            parameters_resolved: false,
-            owner_returned_callable_span: self.current_returned_callable_span(),
-            creator_owner: None,
-            arguments: Vec::new(),
-            argument_offset: 0,
             raw_callee: Some(getter),
             callee: Some(callee.clone()),
-            historical_callee: false,
-            function_depth: self.function_depth,
-            external_storage_context: self.external_storage_invocation_context(),
             bound_receiver: vec![self.collect_local_invocation_path(owner.clone())],
-            dynamic_receiver: LocalInvocationDynamicReceiver::ResolveFromCallee,
-            generator: LocalInvocationGenerator::ResolveFromCallee,
             result_discarded: true,
-            force_argument_exposure: false,
-            construct: false,
+            ..self.invocation_defaults(Vec::new(), self.external_storage_invocation_context())
         };
         self.local_invocations
             .push(self.with_current_bound_callable(invocation, &callee));
@@ -30072,22 +29981,13 @@ impl StaticHookAliasCollector<'_> {
         }
         let invocation = LocalInvocationFact {
             parameters: self.current_invocation_parameters(&callee, &resolved_callee),
-            parameters_resolved: false,
-            owner_returned_callable_span: self.current_returned_callable_span(),
-            creator_owner: None,
-            arguments,
             argument_offset,
             raw_callee: Some(callee),
             callee: Some(resolved_callee.clone()),
-            historical_callee: false,
-            function_depth: self.function_depth,
-            external_storage_context: self.external_storage_invocation_context(),
             bound_receiver,
-            dynamic_receiver: LocalInvocationDynamicReceiver::ResolveFromCallee,
-            generator: LocalInvocationGenerator::ResolveFromCallee,
             result_discarded,
-            force_argument_exposure: false,
             construct,
+            ..self.invocation_defaults(arguments, self.external_storage_invocation_context())
         };
         Some(vec![
             self.with_current_bound_callable(invocation, &resolved_callee),
@@ -30255,22 +30155,15 @@ impl StaticHookAliasCollector<'_> {
                 let invocation = LocalInvocationFact {
                     parameters: self
                         .current_invocation_parameters(&invocation_target, &resolved_callee),
-                    parameters_resolved: false,
-                    owner_returned_callable_span: self.current_returned_callable_span(),
-                    creator_owner: None,
-                    arguments: arguments.clone(),
-                    argument_offset: 0,
                     raw_callee: Some(invocation_target.clone()),
                     callee: Some(resolved_callee.clone()),
-                    historical_callee: false,
-                    function_depth: self.function_depth,
-                    external_storage_context: self.external_storage_invocation_context(),
                     bound_receiver: receiver.clone(),
-                    dynamic_receiver: LocalInvocationDynamicReceiver::ResolveFromCallee,
-                    generator: LocalInvocationGenerator::ResolveFromCallee,
                     result_discarded,
-                    force_argument_exposure: false,
                     construct,
+                    ..self.invocation_defaults(
+                        arguments.clone(),
+                        self.external_storage_invocation_context(),
+                    )
                 };
                 invocations.push(self.with_current_bound_callable(invocation, &resolved_callee));
             }
@@ -30851,21 +30744,13 @@ impl StaticHookAliasCollector<'_> {
             let invocation = LocalInvocationFact {
                 raw_callee: Some(target.clone()),
                 callee: Some(target),
-                historical_callee: false,
                 parameters: Some(callable.parameters.clone()),
                 parameters_resolved: true,
-                owner_returned_callable_span: self.current_returned_callable_span(),
-                creator_owner: None,
-                arguments: arguments.clone(),
-                argument_offset: 0,
-                function_depth: self.function_depth,
-                external_storage_context: self.external_storage_invocation_context(),
-                bound_receiver: Vec::new(),
-                dynamic_receiver: LocalInvocationDynamicReceiver::ResolveFromCallee,
-                generator: LocalInvocationGenerator::ResolveFromCallee,
-                result_discarded: false,
-                force_argument_exposure: false,
                 construct,
+                ..self.invocation_defaults(
+                    arguments.clone(),
+                    self.external_storage_invocation_context(),
+                )
             };
             invocations.push(Self::with_bound_callable(invocation, &callable));
         }
@@ -30923,21 +30808,8 @@ impl StaticHookAliasCollector<'_> {
             return Some(vec![LocalInvocationFact {
                 raw_callee: Some(target.clone()),
                 callee: Some(target),
-                historical_callee: false,
-                parameters: None,
-                parameters_resolved: false,
-                owner_returned_callable_span: self.current_returned_callable_span(),
-                creator_owner: None,
-                arguments,
-                argument_offset: 0,
-                function_depth: self.function_depth,
-                external_storage_context: self.external_storage_invocation_context(),
-                bound_receiver: Vec::new(),
-                dynamic_receiver: LocalInvocationDynamicReceiver::ResolveFromCallee,
-                generator: LocalInvocationGenerator::ResolveFromCallee,
-                result_discarded: false,
-                force_argument_exposure: false,
                 construct,
+                ..self.invocation_defaults(arguments, self.external_storage_invocation_context())
             }]);
         }
         if let Some((source, receiver, bound_arguments)) =
@@ -30972,21 +30844,8 @@ impl StaticHookAliasCollector<'_> {
             return Some(vec![LocalInvocationFact {
                 raw_callee: Some(target.clone()),
                 callee: Some(target),
-                historical_callee: false,
-                parameters: None,
-                parameters_resolved: false,
-                owner_returned_callable_span: self.current_returned_callable_span(),
-                creator_owner: None,
-                arguments,
-                argument_offset: 0,
-                function_depth: self.function_depth,
-                external_storage_context: self.external_storage_invocation_context(),
-                bound_receiver: Vec::new(),
-                dynamic_receiver: LocalInvocationDynamicReceiver::ResolveFromCallee,
-                generator: LocalInvocationGenerator::ResolveFromCallee,
-                result_discarded: false,
-                force_argument_exposure: false,
                 construct,
+                ..self.invocation_defaults(arguments, self.external_storage_invocation_context())
             }]);
         }
         let alternatives = self.local_bound_callable_initializer(callable)?;
