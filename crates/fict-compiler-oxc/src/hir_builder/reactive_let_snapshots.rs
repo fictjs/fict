@@ -271,19 +271,14 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     /// A setup write kills this value only after earlier readers have consumed it.
     fn next_overwrite(&self, symbol: SymbolId, owner: NodeId, start: u32) -> Option<u32> {
-        let nodes = self.semantic.nodes();
         self.semantic
             .symbol_references(symbol)
             .filter(|reference| reference.is_write())
             .filter_map(|reference| {
-                let assignment = nodes.parent_id(reference.node_id());
-                let AstKind::AssignmentExpression(expression) = nodes.get_node(assignment).kind()
-                else {
-                    return None;
-                };
+                let expression = literal_members::assignment(self.semantic, reference.node_id())?;
                 (expression.operator == oxc::syntax::operator::AssignmentOperator::Assign
                     && expression.span.start >= start
-                    && self.is_unconditional_setup(assignment, owner))
+                    && self.is_unconditional_setup(expression.node_id(), owner))
                 .then_some(expression.span.end)
             })
             .min()

@@ -136,7 +136,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         let mut values = Vec::new();
         let target = match kind {
             AstKind::AssignmentExpression(a) => {
-                let m = a.left.as_member_expression()?;
+                let m = assignment_target_member(&a.left)?;
                 let key = literal_members::member_key(self.semantic, m)?;
                 if let Some(updates) =
                     self.receiver_updates(m.object(), &key, a.span.start, true, |i| {
@@ -375,8 +375,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                 };
                 let slot = (root, key);
                 let usage = destructured.map_or(Use::Value, Use::Binding);
-                if let AstKind::AssignmentExpression(a) = nodes.parent_kind(node.id())
-                    && a.left.span() == node.kind().span()
+                if let Some(a) = literal_members::assignment(self.semantic, node.id())
                     && a.operator == OxcAssignmentOperator::Assign
                 {
                     if owner(self.semantic, root)

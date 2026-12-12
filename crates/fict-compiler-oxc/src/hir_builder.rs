@@ -45071,33 +45071,25 @@ fn direct_assignment_target_identifier<'a, 'target>(
 ) -> Option<&'target IdentifierReference<'a>> {
     match target {
         AssignmentTarget::AssignmentTargetIdentifier(identifier) => Some(identifier),
-        AssignmentTarget::TSAsExpression(expression) => {
-            direct_expression_identifier(&expression.expression)
-        }
-        AssignmentTarget::TSSatisfiesExpression(expression) => {
-            direct_expression_identifier(&expression.expression)
-        }
-        AssignmentTarget::TSNonNullExpression(expression) => {
-            direct_expression_identifier(&expression.expression)
-        }
-        AssignmentTarget::TSTypeAssertion(expression) => {
-            direct_expression_identifier(&expression.expression)
-        }
-        AssignmentTarget::ComputedMemberExpression(_)
-        | AssignmentTarget::StaticMemberExpression(_)
-        | AssignmentTarget::PrivateFieldExpression(_)
-        | AssignmentTarget::ArrayAssignmentTarget(_)
-        | AssignmentTarget::ObjectAssignmentTarget(_) => None,
+        _ => target.get_expression()?.get_identifier_reference(),
     }
 }
 
-fn direct_expression_identifier<'a, 'expression>(
-    expression: &'expression Expression<'a>,
-) -> Option<&'expression IdentifierReference<'a>> {
-    match expression.get_inner_expression() {
-        Expression::Identifier(identifier) => Some(identifier),
-        _ => None,
-    }
+fn assignment_target_member<'a, 'target>(
+    target: &'target AssignmentTarget<'a>,
+) -> Option<&'target MemberExpression<'a>> {
+    simple_target_member(target.as_simple_assignment_target()?)
+}
+
+fn simple_target_member<'a, 'target>(
+    target: &'target SimpleAssignmentTarget<'a>,
+) -> Option<&'target MemberExpression<'a>> {
+    target.as_member_expression().or_else(|| {
+        target
+            .get_expression()?
+            .get_inner_expression()
+            .as_member_expression()
+    })
 }
 
 fn collect_array_assignment_targets(
@@ -45232,7 +45224,7 @@ fn collect_wrapped_pattern_target(
     targets: &mut Vec<PatternAssignmentTargetFact>,
     projected_targets: &mut Vec<PatternProjectedTargetFact>,
 ) {
-    if let Some(identifier) = direct_expression_identifier(expression) {
+    if let Some(identifier) = expression.get_identifier_reference() {
         if let Some(symbol) = identifier_symbol(scoping, identifier) {
             targets.push(PatternAssignmentTargetFact {
                 symbol,
@@ -45251,74 +45243,31 @@ fn assignment_target_symbol(
     scoping: &Scoping,
     target: &AssignmentTarget<'_>,
 ) -> Option<(SymbolId, bool)> {
-    match target {
-        AssignmentTarget::AssignmentTargetIdentifier(identifier) => {
-            identifier_symbol(scoping, identifier).map(|symbol| (symbol, false))
-        }
-        AssignmentTarget::StaticMemberExpression(member) => {
-            expression_root_symbol(scoping, &member.object).map(|symbol| (symbol, true))
-        }
-        AssignmentTarget::ComputedMemberExpression(member) => {
-            expression_root_symbol(scoping, &member.object).map(|symbol| (symbol, true))
-        }
-        AssignmentTarget::PrivateFieldExpression(member) => {
-            expression_root_symbol(scoping, &member.object).map(|symbol| (symbol, true))
-        }
-        _ => None,
-    }
+    simple_assignment_target_symbol(scoping, target.as_simple_assignment_target()?)
 }
 
 fn planned_assignment_target_place(
     scoping: &Scoping,
     target: &AssignmentTarget<'_>,
 ) -> Option<PlannedPlace> {
-    match target {
-        AssignmentTarget::AssignmentTargetIdentifier(identifier) => {
-            planned_reference_identifier_place(scoping, identifier)
-        }
-        AssignmentTarget::StaticMemberExpression(member) => {
-            planned_static_member_place(scoping, member)
-        }
-        AssignmentTarget::ComputedMemberExpression(member) => {
-            planned_computed_member_place(scoping, member)
-        }
-        AssignmentTarget::TSAsExpression(expression) => {
-            planned_expression_place(scoping, &expression.expression)
-        }
-        AssignmentTarget::TSSatisfiesExpression(expression) => {
-            planned_expression_place(scoping, &expression.expression)
-        }
-        AssignmentTarget::TSNonNullExpression(expression) => {
-            planned_expression_place(scoping, &expression.expression)
-        }
-        AssignmentTarget::TSTypeAssertion(expression) => {
-            planned_expression_place(scoping, &expression.expression)
-        }
-        AssignmentTarget::PrivateFieldExpression(_)
-        | AssignmentTarget::ArrayAssignmentTarget(_)
-        | AssignmentTarget::ObjectAssignmentTarget(_) => None,
-    }
+    planned_simple_assignment_target_place(scoping, target.as_simple_assignment_target()?)
 }
 
 fn simple_assignment_target_symbol(
     scoping: &Scoping,
     target: &SimpleAssignmentTarget<'_>,
 ) -> Option<(SymbolId, bool)> {
-    match target {
-        SimpleAssignmentTarget::AssignmentTargetIdentifier(identifier) => {
-            identifier_symbol(scoping, identifier).map(|symbol| (symbol, false))
-        }
-        SimpleAssignmentTarget::StaticMemberExpression(member) => {
-            expression_root_symbol(scoping, &member.object).map(|symbol| (symbol, true))
-        }
-        SimpleAssignmentTarget::ComputedMemberExpression(member) => {
-            expression_root_symbol(scoping, &member.object).map(|symbol| (symbol, true))
-        }
-        SimpleAssignmentTarget::PrivateFieldExpression(member) => {
-            expression_root_symbol(scoping, &member.object).map(|symbol| (symbol, true))
-        }
-        _ => None,
+    if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = target {
+        return identifier_symbol(scoping, id).map(|symbol| (symbol, false));
     }
+    if let Some(id) = target
+        .get_expression()
+        .and_then(Expression::get_identifier_reference)
+    {
+        return identifier_symbol(scoping, id).map(|symbol| (symbol, false));
+    }
+    expression_root_symbol(scoping, simple_target_member(target)?.object())
+        .map(|symbol| (symbol, true))
 }
 
 fn planned_simple_assignment_target_place(
@@ -45335,19 +45284,7 @@ fn planned_simple_assignment_target_place(
         SimpleAssignmentTarget::ComputedMemberExpression(member) => {
             planned_computed_member_place(scoping, member)
         }
-        SimpleAssignmentTarget::TSAsExpression(expression) => {
-            planned_expression_place(scoping, &expression.expression)
-        }
-        SimpleAssignmentTarget::TSSatisfiesExpression(expression) => {
-            planned_expression_place(scoping, &expression.expression)
-        }
-        SimpleAssignmentTarget::TSNonNullExpression(expression) => {
-            planned_expression_place(scoping, &expression.expression)
-        }
-        SimpleAssignmentTarget::TSTypeAssertion(expression) => {
-            planned_expression_place(scoping, &expression.expression)
-        }
-        SimpleAssignmentTarget::PrivateFieldExpression(_) => None,
+        _ => planned_expression_place(scoping, target.get_expression()?),
     }
 }
 

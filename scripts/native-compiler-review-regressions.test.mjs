@@ -6499,3 +6499,44 @@ test('preserve local write ordering across parentheses and erased types', async 
     await assertLiveDouble(setup)
   }
 })
+
+test('treat asserted assignment targets like bare bindings and members', async () => {
+  for (const setup of [
+    'const a={};((a.x as any)=n*2);const total=a.x',
+    'const a=[];((a[0] as any)=n*2);const total=a[0]',
+    'let total=0;(total as number)=n*2',
+    'const a={put(v){(this.x as number)=v}};a.put(n*2);const total=a.x',
+    'const a={set y(v){(this.x as number)=v}};a.y=n*2;const total=a.x',
+    'const a={set y(v){this.x=v}};(a.y as number)=n*2;const total=a.x',
+    'const a={};((a.x as number)!)=n*2;const before=a.x;a.x=2;const total=before',
+    'const a={};(a.x satisfies number)=n*2;const total=a.x',
+    'const a={};a.x! =n*2;const total=a.x',
+    'const a=[];(a[0] satisfies number)=n*2;const total=a.at(0)',
+    'const a=[];a[0]! =n*2;const total=a[0]',
+    'const a=[];(a[0]!)=n*2;const total=a[0]',
+    'const a={};(a.x!)=n*2;const total=a.x',
+    'const a={};(a.x as any)=n*2;const total=(a.x as any)',
+    'const a={};(a.x as any)=n*2;const {x}=a;const total=x',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a={};a.x=n*2;(a.x as any)=2;const total=a.x*n',
+    'const a=[];a[0]=n*2;(a[0] as any)=2;const total=a[0]*n',
+    'const a=[];(a)!["0"]=n*2;(a.length as number)=0;const total=(a.at(0)??2)*n',
+    'const a={};((a.x as any)=n*2);(a.x as any)=2;const total=a.x*n',
+    'const a={};(a.x as any)=n*2;a.x=2;const total=a.x*n',
+    'const a={};(a.x as any)=n*2;(a.x)=2;const total=a.x*n',
+    'const a=[];((a[0] as any)=n*2);(a[0] as any)=2;const total=a[0]*n',
+    'const a=[];(a[0] as any)=n*2;a[0]=2;const total=a[0]*n',
+    'const a=[];(a[0] as any)=n*2;(a[0])=2;const total=a[0]*n',
+    'let k=0;k=n*2;(k as any)=2;const total=k*n',
+    'let k=0;(k as any)=n*2;k=2;const total=k*n',
+    'const a={put(v){(this.x as number)=v}};a.put(n*2);a.x=2;const total=a.x*n',
+    'const a={set y(v){(this.x as number)=v}};a.y=n*2;a.x=2;const total=a.x*n',
+    'const a={set y(v){this.x=v}};(a.y as number)=n*2;(a.x as number)=2;const total=a.x*n',
+    'const a={};(a.x as any)=untrack(()=>n*2);const total=a.x*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

@@ -378,7 +378,7 @@ impl<'a> Setup<'_, 'a> {
         else {
             return None;
         };
-        let m = a.left.as_member_expression()?;
+        let m = assignment_target_member(&a.left)?;
         let receiver = m.object().get_inner_expression();
         if a.operator != OxcAssignmentOperator::Assign
             || !matches!(receiver, Expression::ThisExpression(_))
@@ -478,7 +478,7 @@ impl<'a> Setup<'_, 'a> {
     fn write(&self, e: &'a Expression<'a>) -> Option<(&'a Expression<'a>, String, bool)> {
         let (member, pure) = match e.get_inner_expression() {
             Expression::AssignmentExpression(a) if a.operator == OxcAssignmentOperator::Assign => {
-                (a.left.as_member_expression()?, self.scalar(&a.right))
+                (assignment_target_member(&a.left)?, self.scalar(&a.right))
             }
             Expression::UnaryExpression(u) if u.operator == OxcUnaryOperator::Delete => {
                 (u.argument.get_member_expr()?, false)

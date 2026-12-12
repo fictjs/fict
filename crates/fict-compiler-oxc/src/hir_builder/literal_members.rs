@@ -691,6 +691,18 @@ pub(super) fn outer<'a>(semantic: &Semantic<'a>, mut node: NodeId) -> (NodeId, A
     (node, nodes.parent_kind(node))
 }
 
+/// A node is a direct assignment target only when the entire left side
+/// reduces to it. A receiver or computed key is still a read.
+pub(super) fn assignment<'a>(
+    semantic: &Semantic<'a>,
+    node: NodeId,
+) -> Option<&'a AssignmentExpression<'a>> {
+    let (target, AstKind::AssignmentExpression(a)) = outer(semantic, node) else {
+        return None;
+    };
+    (a.left.span() == semantic.nodes().get_node(target).kind().span()).then_some(a)
+}
+
 pub(super) fn unconditional(semantic: &Semantic<'_>, node: NodeId) -> bool {
     let (_, stmt) = outer(semantic, node);
     matches!(stmt, AstKind::ExpressionStatement(_))

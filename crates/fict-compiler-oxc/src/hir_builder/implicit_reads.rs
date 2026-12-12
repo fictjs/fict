@@ -219,8 +219,8 @@ fn ordered_receiver_reads(semantic: &Semantic<'_>) -> BTreeSet<NodeId> {
     let reads = receiver_reads(semantic);
     for node in nodes.iter() {
         let member = match node.kind() {
-            AstKind::AssignmentExpression(a) => a.left.as_member_expression(),
-            AstKind::UpdateExpression(u) => u.argument.as_member_expression(),
+            AstKind::AssignmentExpression(a) => assignment_target_member(&a.left),
+            AstKind::UpdateExpression(u) => simple_target_member(&u.argument),
             AstKind::UnaryExpression(u) if u.operator == OxcUnaryOperator::Delete => {
                 u.argument.get_member_expr()
             }

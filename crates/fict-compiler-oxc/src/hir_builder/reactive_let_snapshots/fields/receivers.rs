@@ -128,11 +128,10 @@ impl<'a> LetSnapshots<'_, 'a> {
             };
             for (name, access) in reads.get(&f).into_iter().flatten() {
                 let Some(name) = name else { continue };
-                let AstKind::AssignmentExpression(a) = nodes.parent_kind(*access) else {
+                let Some(a) = literal_members::assignment(self.semantic, *access) else {
                     continue;
                 };
-                if a.left.span() != nodes.get_node(*access).kind().span()
-                    || owner(self.semantic, *access) != Some(f)
+                if owner(self.semantic, *access) != Some(f)
                     || self.unreachable_write(*access, None)
                     || self.excluded_by_arguments(*access, params, &arg)
                 {
@@ -165,8 +164,8 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     fn reads_receiver(&self, f: NodeId, access: NodeId) -> bool {
         let nodes = self.semantic.nodes();
-        if matches!(nodes.parent_kind(access),AstKind::AssignmentExpression(a)
-            if a.operator==OxcAssignmentOperator::Assign && a.left.span()==nodes.get_node(access).kind().span())
+        if literal_members::assignment(self.semantic, access)
+            .is_some_and(|a| a.operator == OxcAssignmentOperator::Assign)
         {
             return false;
         }

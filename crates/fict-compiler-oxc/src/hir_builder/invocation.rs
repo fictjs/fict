@@ -323,7 +323,7 @@ impl<'a> Callbacks<'a> {
             for node in nodes.iter() {
                 if let AstKind::AssignmentExpression(a) = node.kind()
                     && a.operator == oxc::syntax::operator::AssignmentOperator::Assign
-                    && let Some(m) = a.left.as_member_expression()
+                    && let Some(m) = assignment_target_member(&a.left)
                     && let Some(name) = literal_members::member_key(semantic, m)
                     && let Some(id) = literal_members::receiver_id(semantic, m.object())
                 {

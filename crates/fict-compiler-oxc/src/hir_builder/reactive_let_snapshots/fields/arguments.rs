@@ -229,7 +229,8 @@ impl<'a> LetSnapshots<'_, 'a> {
                         _ => None,
                     };
                     if let Some(key) = key
-                        && !matches!(nodes.parent_kind(access),AstKind::AssignmentExpression(a) if a.left.span()==nodes.get_node(access).kind().span() && a.operator==OxcAssignmentOperator::Assign)
+                        && literal_members::assignment(self.semantic, access)
+                            .is_none_or(|a| a.operator != OxcAssignmentOperator::Assign)
                     {
                         reads.insert((key, access, returned));
                     }

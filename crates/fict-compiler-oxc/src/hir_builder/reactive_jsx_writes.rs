@@ -17,9 +17,7 @@ use oxc::{
     syntax::{scope::ScopeFlags, symbol::SymbolId},
 };
 
-use super::{
-    assignment_target_symbol, expression_root_symbol, simple_assignment_target_symbol, source_span,
-};
+use super::{assignment_target_symbol, simple_assignment_target_symbol, source_span};
 
 /// Return one diagnostic span per JSX child container that writes a binding-resolved reactive
 /// root. Attribute expressions are deliberately excluded: event/ref/property lowering owns those
@@ -122,12 +120,6 @@ fn assignment_target_writes_reactive(
     {
         return true;
     }
-    if target.get_expression().is_some_and(|expression| {
-        expression_root_symbol(scoping, expression)
-            .is_some_and(|symbol| reactive_symbols.contains(&symbol))
-    }) {
-        return true;
-    }
     match target {
         AssignmentTarget::ArrayAssignmentTarget(array) => {
             array.elements.iter().flatten().any(|element| {
@@ -182,8 +174,4 @@ fn simple_target_writes_reactive(
 ) -> bool {
     simple_assignment_target_symbol(scoping, target)
         .is_some_and(|(symbol, _)| reactive_symbols.contains(&symbol))
-        || target.get_expression().is_some_and(|expression| {
-            expression_root_symbol(scoping, expression)
-                .is_some_and(|symbol| reactive_symbols.contains(&symbol))
-        })
 }

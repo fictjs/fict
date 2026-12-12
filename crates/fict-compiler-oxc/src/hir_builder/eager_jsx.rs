@@ -86,7 +86,7 @@ pub(super) fn before_insertion(semantic: &Semantic<'_>, jsx: NodeId) -> Option<b
                     return Some(!observes_dom(semantic, binding, &slots));
                 }
                 AstKind::AssignmentExpression(assignment) => {
-                    let mut target = assignment.left.as_member_expression();
+                    let mut target = super::assignment_target_member(&assignment.left);
                     while let Some(member) = target {
                         slots.push(Slot::Property(member_key(member)));
                         target = member
