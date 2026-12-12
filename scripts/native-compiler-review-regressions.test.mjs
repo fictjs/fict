@@ -2137,3 +2137,16 @@ test('array mutators through memo-local aliases retain receiver and callback che
       'let hits=0;const outside=[1];',
     )
 })
+
+test('a derived accessor call stays live while untrack captures one setup value', async () => {
+  for (const fine of [true, false]) {
+    const trace = await renderCase(
+      {
+        body: 'let count=$state(1);const live=count();const snap=untrack(()=>count);const read=()=>snap;return <button onClick={()=>count++}>{count}:{live}:{read()}</button>',
+        steps: [record, click, record, click, record],
+      },
+      fine,
+    )
+    assert.deepEqual(trace, ['1:1:1', '2:2:1', '3:3:1'])
+  }
+})

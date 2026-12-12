@@ -72,10 +72,12 @@ return <div>{doubled}</div>
 
 ### Snapshots (opt-in)
 
-If you need a one-time snapshot, read the getter explicitly:
+Use `untrack` from `fict` to capture a value during setup. Calling the state getter inside
+a derived declaration still records a dependency.
 
 ```js
-const snap = count() // captures current value only
+const live = count() // updates with count
+const snap = untrack(() => count) // retains the setup value
 ```
 
 ### Opting out (explicit memo)
@@ -141,8 +143,8 @@ The callee receives a plain value. Reactivity is handled by the caller expanding
 
 With default `strictGuarantee: true`, arbitrary call-site expansion is fail-closed when the compiler
 cannot prove the boundary is safe. Passing reactive state or derived values to an unknown function
-surfaces `FICT-S002` / `FICT-R002`; pass an explicit snapshot (`count()`) or keep the call inside a
-known Fict/iterator boundary when that is the intended behavior. A proven primitive value is a
+can surface `FICT-S002` or `FICT-R002`. To pass a one-time value, use `untrack(() => count)`.
+For live updates, keep the call inside a supported Fict or iterator callback. A proven primitive value is a
 copy the callee cannot keep or mutate, so `fmt(count)` and `fmt(count + 1)` are accepted for any
 callee. Primitive coercions, `Math` functions and `console` output methods read their arguments
 without keeping them, so `String(count)` or `console.log(count)` is accepted for any value.
@@ -296,10 +298,11 @@ return items.map(item => <Li key={item.id}>{item.name}</Li>)
 
 ### Q: Why isn't my variable updating?
 
-If it depends on state, it is a memo accessor and will update. To intentionally capture a snapshot, call the getter once:
+A derived `const` updates when its dependencies change. Check whether the value came from a
+reassigned local or an explicit snapshot. For example, this interval always logs the setup value.
 
 ```js
-const snap = count() // one-time read
+const snap = untrack(() => count)
 setInterval(() => console.log(snap), 1000) // logs the captured value
 ```
 

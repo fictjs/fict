@@ -878,7 +878,7 @@ This section defines the "contract" for v1.0. These rules are enforced by the co
 3.  **Closures & Events**:
     - **Rule**: A closure created in the component body that reads `$state` (e.g., `const onClick = () => console.log(count)`) always reads the **live** value.
     - **Implementation**: The compiler ensures `count` inside the closure becomes `count()` (getter), not a captured variable.
-    - **Snapshot**: Use an explicit snapshot: `const snap = count(); const fn = () => snap`.
+    - To capture the setup value, use `const snap = untrack(() => count); const fn = () => snap`. A derived `const live = count()` continues to track the signal.
 4.  **Control Flow Branch Reactivity**: When a signal or derived value is **read at runtime** in supported control-flow return shapes (e.g. sequential `if-return`, `switch-return`, and equivalent `try` return branches), the compiler emits reactive branch bindings so branch output updates without full component re-execution. If the branch body itself must be re-executed because of active branch reads, the runtime remounts that branch output instead of performing a partial DOM patch. Note: simply defining a derived (`const x = signal * 2`) does not trigger this; runtime reads in control flow do.
 5.  **Control Flow Regions**: Eligible values assigned across `if`/`switch`/loop paths without authored exits can be grouped into a single region memo. Component statement-level regions remain a `FICT-R006` fallback and are rejected by default. Hook regions are guaranteed only when outward-facing reads occur inside returned closures/accessors; direct hook-owner reads would snapshot and report `FICT-R006`.
 6.  **DX Notes (control flow + closures)**:
