@@ -20,6 +20,7 @@ impl Builder<'_, '_> {
         state_symbols: &BTreeSet<SymbolId>,
         imports: &runtime_callbacks::RuntimeImports,
         aliases: &StaticHookAliases,
+        overwrites: setup_writes::Overwrites,
     ) {
         let owners: BTreeMap<(u32, u32), bool> = self
             .function_facts
@@ -44,6 +45,7 @@ impl Builder<'_, '_> {
             .map(|call| (call.span.start(), call.span.end()))
             .collect();
         let analysis = LetSnapshots {
+            overwrites,
             fields: std::cell::OnceCell::new(),
             receivers: std::cell::OnceCell::new(),
             semantic: self.semantic,
@@ -122,6 +124,7 @@ enum Storage {
 type Transfers = Vec<(Storage, u32, Option<Reader>)>;
 
 struct LetSnapshots<'s, 'a> {
+    overwrites: setup_writes::Overwrites,
     fields: std::cell::OnceCell<fields::Index<'a>>,
     receivers: std::cell::OnceCell<fields::receivers::Receivers>,
     semantic: &'s Semantic<'a>,

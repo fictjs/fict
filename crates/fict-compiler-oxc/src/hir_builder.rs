@@ -2436,13 +2436,6 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &reactive_symbols.reactive,
             &memo_contracts,
         );
-        self.validate_reactive_let_snapshots(
-            &calls.calls,
-            &reactive_symbols.reactive,
-            &reactive_symbols.state,
-            &runtime_imports,
-            &static_hook_aliases,
-        );
         self.validate_memo_side_effects(&calls.calls, &memo_contracts);
         self.validate_inline_jsx_functions(program, &runtime_imports, &static_hook_aliases);
         self.validate_native_jsx_spreads(program);
@@ -3482,12 +3475,20 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 reactive_functions: &self.reactive_functions,
             },
         );
-        setup_writes::retain_effects(
+        let overwrites = setup_writes::retain_effects(
             self.semantic,
             callback_aliases,
             &snapshots.primitive_symbols,
             &runtime_imports,
             &mut self.functions,
+        );
+        self.validate_reactive_let_snapshots(
+            calls,
+            &reactive.reactive,
+            &reactive.state,
+            &runtime_imports,
+            callback_aliases,
+            overwrites,
         );
         let hook_accessors = self.hook_accessors(calls);
         let mut collector = ReactiveEscapeCollector {

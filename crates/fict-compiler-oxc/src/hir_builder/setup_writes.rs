@@ -14,13 +14,15 @@ struct Setup<'s, 'a> {
     params: Option<&'a FormalParameters<'a>>,
 }
 
+pub(super) type Overwrites = BTreeMap<(oxc::syntax::node::NodeId, String), Vec<u32>>;
+
 pub(super) fn retain_effects(
     semantic: &Semantic<'_>,
     aliases: &StaticHookAliases,
     primitives: &BTreeSet<SymbolId>,
     imports: &runtime_callbacks::RuntimeImports,
     functions: &mut [HirFunction],
-) {
+) -> Overwrites {
     let mut candidates = BTreeSet::new();
     for f in functions
         .iter()
@@ -29,7 +31,7 @@ pub(super) fn retain_effects(
         candidates.extend(f.effect_statements.iter().filter_map(|o| o.primary_span));
     }
     if candidates.is_empty() || !invocation::intact_array_prototypes(aliases) {
-        return;
+        return Overwrites::new();
     }
     let setup = Setup {
         semantic,
@@ -40,6 +42,7 @@ pub(super) fn retain_effects(
     };
     let nodes = semantic.nodes();
     let mut writes = Vec::new();
+    let mut defined = BTreeSet::new();
     let mut once = BTreeSet::new();
     let mut local = BTreeMap::new();
     for node in nodes.iter() {
@@ -51,6 +54,19 @@ pub(super) fn retain_effects(
             || !matches!(nodes.parent_kind(node.id()), AstKind::FunctionBody(_))
         {
             continue;
+        }
+        // Reflect may silently fail once a descriptor has changed.
+        if let Expression::CallExpression(c) = s.expression.get_inner_expression()
+            && let Some((global, method)) = setup.global(c)
+            && let Some(target) = c.arguments.first().and_then(Argument::as_expression)
+        {
+            let root = stored(semantic, target).node_id();
+            if global == "Reflect" && defined.contains(&root) {
+                continue;
+            }
+            if method == "defineProperty" {
+                defined.insert(root);
+            }
         }
         let Some((target, key, pure)) = setup.write(&s.expression) else {
             if let Expression::CallExpression(c) = s.expression.get_inner_expression()
@@ -84,16 +100,19 @@ pub(super) fn retain_effects(
             writes.push((span, (id, key), pure));
         }
     }
-    let mut later = BTreeSet::new();
+    let mut later = Overwrites::new();
     for (span, slot, pure) in writes.into_iter().rev() {
-        if !later.insert(slot) && pure {
+        let ends = later.entry(slot).or_default();
+        if !ends.is_empty() && pure {
             once.insert(span);
         }
+        ends.push(span.end());
     }
     for f in functions {
         f.effect_statements
             .retain(|o| o.primary_span.is_none_or(|span| !once.contains(&span)));
     }
+    later
 }
 
 impl<'a> Setup<'_, 'a> {
@@ -311,13 +330,34 @@ impl<'a> Setup<'_, 'a> {
                         .all(|a| a.as_expression().is_some_and(|v| self.scalar(v))))
                 .then(|| (m.object(), key.to_owned(), true))
             }
-            Expression::CallExpression(c) if c.arguments.len() == 3 => {
+            Expression::UnaryExpression(u) if u.operator == OxcUnaryOperator::Delete => {
+                let m = u.argument.get_member_expr()?;
+                Some((
+                    m.object(),
+                    literal_members::member_key(self.semantic, m)?,
+                    false,
+                ))
+            }
+            Expression::CallExpression(c) if (2..=3).contains(&c.arguments.len()) => {
                 let (g, k) = self.global(c)?;
                 let arg = |i: usize| c.arguments.get(i)?.as_expression();
                 let key = static_from_entries_key_name(arg(1)?)?;
                 let pure = match (g.as_str(), k.as_str()) {
                     ("Reflect", "set") => self.scalar(arg(2)?),
-                    ("Object" | "Reflect", "defineProperty") if self.data(arg(2)?) => true,
+                    ("Reflect", "deleteProperty") => false,
+                    ("Object" | "Reflect", "defineProperty")
+                        if self.data(arg(2)?)
+                            && literal_members::lookup(
+                                self.semantic,
+                                arg(2)?,
+                                vec!["value".into()],
+                                PropertyKind::Init,
+                                false,
+                            )
+                            .is_some() =>
+                    {
+                        true
+                    }
                     _ => return None,
                 };
                 Some((arg(0)?, key, pure))
@@ -431,10 +471,19 @@ impl<'a> Setup<'_, 'a> {
                             ("Reflect", "get" | "has" | "deleteProperty" | "ownKeys")
                             | ("Object", "keys" | "values" | "entries" | "hasOwn") => (),
                             ("Object" | "Reflect", "defineProperty")
-                                if c.arguments
-                                    .get(2)
-                                    .and_then(Argument::as_expression)
-                                    .is_some_and(|d| self.data(d)) => {}
+                                if owner == home
+                                    && matches!(
+                                        nodes.parent_kind(c.node_id.get()),
+                                        AstKind::ExpressionStatement(_)
+                                    )
+                                    && matches!(
+                                        nodes.parent_kind(nodes.parent_id(c.node_id.get())),
+                                        AstKind::FunctionBody(_)
+                                    )
+                                    && c.arguments
+                                        .get(2)
+                                        .and_then(Argument::as_expression)
+                                        .is_some_and(|d| self.data(d)) => {}
                             _ => return false,
                         }
                     }

@@ -593,7 +593,12 @@ impl<'a> LetSnapshots<'_, 'a> {
                 let end = fields
                     .overwrites
                     .get(&slot)
-                    .and_then(|v| v.iter().copied().filter(|&e| e > start).min())
+                    .into_iter()
+                    .chain(self.overwrites.get(&slot))
+                    .flatten()
+                    .copied()
+                    .filter(|&e| e > start)
+                    .min()
                     .unwrap_or(u32::MAX);
                 let nodes = self.semantic.nodes();
                 let direct = fields

@@ -6112,3 +6112,37 @@ test('follow setup writes to this through local methods and setters', async () =
     await assertLiveDouble(setup)
   }
 })
+
+test('share local property overwrites and deletion between snapshots and replay', async () => {
+  for (const setup of [
+    'const a={};a.x=n*2;if(true)Object.defineProperty(a,"x",{writable:false});Reflect.set(a,"x",2);const total=a.x',
+    'const a={};a.x=n*2;const lock=()=>Object.defineProperty(a,"x",{configurable:false});lock();Reflect.deleteProperty(a,"x");const total=a.x',
+    'const a={};a.x=n*2;const b=Object.defineProperty(a,"x",{configurable:false});Reflect.deleteProperty(a,"x");const total=a.x',
+    'const a={};a.x=n*2;delete a.y;const total=a.x',
+    'const a={};a.x=n*2;const b={};delete b.x;const total=a.x',
+    'const a={};a.x=n*2;Reflect.set(a,"y",2);const total=a.x',
+    'const a={};a.x=n*2;Reflect.deleteProperty(a,"y");const total=a.x',
+    'const a={};a.x=n*2;Object.defineProperty(a,"x",{enumerable:true});const total=a.x',
+    'const a={};a.x=n*2;const v=a.x;delete a.x;const total=v',
+    'const a={};a.x=n*2;if(false)delete a.x;const total=a.x',
+    'const a={};a.x=n*2;const b={};Reflect.set(a,"x",2,b);const total=a.x',
+    'const a={};a.x=n*2;Object.defineProperty(a,"x",{writable:false});Reflect.set(a,"x",2);const total=a.x',
+    'const a={};a.x=n*2;Object.defineProperty(a,"x",{configurable:false});Reflect.deleteProperty(a,"x");const total=a.x',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a={};a.x=n*2;delete a.x;const total=(a.x??2)*n',
+    'const a={};a.x=n*2;Reflect.deleteProperty(a,"x");const total=(a.x??2)*n',
+    'const a={};a.x=n*2;Reflect.set(a,"x",2);const total=a.x*n',
+    'const a={};a.x=n*2;const b=a;delete b.x;const total=(a.x??2)*n',
+    'const a={};a.x=n*2;const b=a;Reflect.deleteProperty(b,"x");const total=(a.x??2)*n',
+    'const a={};a.x=n*2;const b=a;Reflect.set(b,"x",2);const total=a.x*n',
+    'const a={};a.x=n*2;delete a["x"];const total=(a["x"]??2)*n',
+    'const a={};a.x=n*2;const remove=Reflect.deleteProperty;remove(a,"x");const total=(a.x??2)*n',
+    'const a={};a.x=n*2;Reflect.defineProperty(a,"x",{value:2});const total=a.x*n',
+    'const a={};Reflect.set(a,"x",n*2);delete a.x;const total=(a.x??2)*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})
