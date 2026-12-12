@@ -1969,3 +1969,12 @@ test('unreachable destructuring defaults do not make local scalars read-only ali
     assert.ok(!result.code)
   }
 })
+
+test('accessors on immutable object aliases retain their reactive reads', async () => {
+  for (const setup of [
+    'const box={get v(){return n}};const alias=box;const total=alias.v*2',
+    'const box={get v(){return n}};const alias=box;const a=alias;const total=a["v"]*2',
+    'const box={nested:{get v(){return n}}};const alias=box;const total=alias.nested.v*2',
+  ])
+    await assertLiveDouble(setup)
+})

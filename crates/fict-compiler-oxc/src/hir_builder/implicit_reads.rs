@@ -267,6 +267,14 @@ impl<'a> Evaluation<'a, '_> {
         locals: &Locals<'a>,
     ) -> Option<Value<'a>> {
         let value = self.expr(member.object(), locals)?;
+        // An alias can be marked reactive even if the object itself is ordinary
+        // data. A getter on that object may read independent reactive bindings.
+        if matches!(value, Value::Reactive)
+            && let Some(getter) = literal_members::access(self.semantic, member, PropertyKind::Get)
+        {
+            let f = self.expr(getter, locals)?;
+            return self.invoke(f, &[], locals);
+        }
         if member.optional() && matches!(value, Value::Undefined) {
             return Some(Value::Undefined);
         }
