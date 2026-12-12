@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 
 import { executeDomCommonJs } from './lib/compiler-dom-semantic-harness.mjs'
+import { executeCommonJsAsync } from './lib/compiler-semantic-harness.mjs'
 
 const require = createRequire(import.meta.url)
 const native = require(
@@ -3427,7 +3428,6 @@ test('spread and apply calls retain positional arguments, holes and forwarded ca
 })
 
 test('a local receiver written after an invocation preserves setup evaluation order', async () => {
-  const { executeCommonJsAsync } = await import('./lib/compiler-semantic-harness.mjs')
   for (const [expression, write, expected] of [
     ['box.run()', 'box.last=3', [5, 3]],
     ['box.read()', 'box.last=3', [5, 3]],
@@ -3929,4 +3929,30 @@ test('JSON analysis skips unoccupied slots without dropping indexed getters or t
   )
   assert.ok(!open.code)
   assert.ok(open.diagnostics.some(d => d.code === 'FICT-PASS-BUDGET'))
+})
+
+test('JSON analysis reuses only completed shared paths without serialization hooks', async () => {
+  const graph = (value, depth) => {
+    let setup = 'const v0={' + value + '};'
+    for (let i = 1; i <= depth; i++)
+      setup += 'const v' + i + '=[v' + (i - 1) + ',v' + (i - 1) + '];'
+    return setup + 'JSON.stringify(v' + depth + ');'
+  }
+  for (const body of [graph('item:1', 24), 'const a=[];a[0]=a;JSON.stringify(a);']) {
+    const result = transform('export function encode(){' + body + '}')
+    assert.ok(result.code, JSON.stringify(result.diagnostics))
+  }
+  for (const hook of ['get item(){return ++hits}', 'toJSON(){return ++hits}']) {
+    const result = transform(
+      'export function Scenario(){let hits=0;' + graph(hook, 4) + 'return hits}',
+    )
+    assert.ok(result.code, JSON.stringify(result.diagnostics))
+    assert.equal(
+      await executeCommonJsAsync(result.code, { exportName: 'Scenario', arguments: [] }),
+      16,
+    )
+  }
+  const large = transform('export function encode(){' + graph('get item(){return 1}', 15) + '}')
+  assert.ok(!large.code)
+  assert.ok(large.diagnostics.some(d => d.code === 'FICT-PASS-BUDGET'))
 })

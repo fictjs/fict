@@ -20936,12 +20936,20 @@ impl StaticHookAliasCollector<'_> {
         source: StaticAliasPath,
         span: Span,
         result_index: &mut usize,
-        visiting: &mut BTreeSet<StaticAliasPath>,
+        visiting: &mut projection_budget::JsonTraversal,
         property_list: Option<&BTreeSet<String>>,
         invoke_to_json: bool,
     ) {
+        if self
+            .external_storage_flow
+            .incomplete_projection
+            .load(Ordering::Relaxed)
+        {
+            return;
+        }
         let resolved = resolve_static_alias_path(&self.aliases, &source);
         let canonical = self.canonical_returned_structured_value_path(&resolved);
+        let before = self.local_invocations.len();
         if invoke_to_json
             && let Some((result, definitely_callable)) =
                 self.record_local_json_to_json(&source, span, result_index)
@@ -20958,12 +20966,21 @@ impl StaticHookAliasCollector<'_> {
                 return;
             }
         }
-        if !visiting.insert(canonical.clone()) {
+        if !visiting.active.insert(canonical.clone()) {
             return;
         }
         let array_length = self.known_array_length(&source);
         let getter_names = self.enumerable_local_getter_names(&source);
         let known_properties = self.known_structured_own_properties(&source);
+        let closed = known_properties.is_some()
+            && !self.path_requires_historical_aliases(&source, self.function_depth);
+        if let Some(last) = visiting.completed.get(&canonical)
+            && ((closed && *last == Some(self.local_invocations.len()))
+                || !self.storage_projection_fits(*result_index))
+        {
+            visiting.active.remove(&canonical);
+            return;
+        }
         let mut properties = if let Some(length) = array_length {
             self.json_array_indices(&source, length)
                 .into_iter()
@@ -21033,7 +21050,11 @@ impl StaticHookAliasCollector<'_> {
                 );
             }
         }
-        visiting.remove(&canonical);
+        visiting.active.remove(&canonical);
+        let stable = closed && before == self.local_invocations.len();
+        visiting
+            .completed
+            .insert(canonical, stable.then_some(before));
     }
 
     fn record_local_json_stringify(&mut self, call: &CallExpression<'_>) {
@@ -21053,7 +21074,7 @@ impl StaticHookAliasCollector<'_> {
             return;
         };
         let mut result_index = 0usize;
-        let mut visiting = BTreeSet::new();
+        let mut visiting = projection_budget::JsonTraversal::default();
         let replacer = call
             .arguments
             .get(1)
@@ -33187,7 +33208,7 @@ impl StaticHookAliasCollector<'_> {
         expression: &Expression<'_>,
     ) {
         let spread_source = self.stored_spread_source_path(expression);
-        if spread_source.is_some() && !self.array_projection_fits(offset) {
+        if spread_source.is_some() && !self.storage_projection_fits(offset) {
             return;
         }
         let callable_signatures = spread_source
@@ -33213,7 +33234,7 @@ impl StaticHookAliasCollector<'_> {
                 .max(callable_signatures.as_ref().map_or(0, |s| s.entries.len()))
                 .max(bound_callables.as_ref().map_or(0, |s| s.entries.len()))
                 .max(callable_exposures.as_ref().map_or(0, |s| s.entries.len()));
-            if !self.array_projection_fits(offset.saturating_add(slots)) {
+            if !self.storage_projection_fits(offset.saturating_add(slots)) {
                 return;
             }
             for source in sources {
@@ -33331,7 +33352,7 @@ impl StaticHookAliasCollector<'_> {
                     };
                     if additions.is_empty()
                         || !self
-                            .array_projection_fits(lengths.len().saturating_mul(additions.len()))
+                            .storage_projection_fits(lengths.len().saturating_mul(additions.len()))
                     {
                         return BTreeSet::new();
                     }
@@ -33599,7 +33620,7 @@ impl StaticHookAliasCollector<'_> {
                     self.collect_array_spread_initializer(target, *position, &spread.argument);
                 }
                 let lengths = self.possible_array_initializer_lengths(&spread.argument);
-                if !self.array_projection_fits(positions.len().saturating_mul(lengths.len())) {
+                if !self.storage_projection_fits(positions.len().saturating_mul(lengths.len())) {
                     return None;
                 }
                 if lengths.is_empty() {

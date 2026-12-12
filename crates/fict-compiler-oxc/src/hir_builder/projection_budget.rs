@@ -116,7 +116,7 @@ impl super::StaticHookAliasCollector<'_> {
         Vec::new()
     }
 
-    pub(super) fn array_projection_fits(&self, count: usize) -> bool {
+    pub(super) fn storage_projection_fits(&self, count: usize) -> bool {
         let incomplete = &self.external_storage_flow.incomplete_projection;
         if count > MAX_SYNTHESIZED_ALIAS_STATES {
             incomplete.store(true, Ordering::Relaxed);
@@ -124,6 +124,15 @@ impl super::StaticHookAliasCollector<'_> {
         }
         !incomplete.load(Ordering::Relaxed)
     }
+}
+
+/// A cycle is active on the current path. A completed branch can also be
+/// shared by multiple parents, but only a branch with no hooks can be reused
+/// and only until the next getter or toJSON invocation.
+#[derive(Default)]
+pub(super) struct JsonTraversal {
+    pub(super) active: BTreeSet<StaticAliasPath>,
+    pub(super) completed: BTreeMap<StaticAliasPath, Option<usize>>,
 }
 
 impl ExternalStorageFlowState {
