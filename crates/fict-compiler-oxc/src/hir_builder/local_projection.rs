@@ -99,3 +99,142 @@ pub(super) fn reads_scalar(
         _ => false,
     }
 }
+
+/// The only references to the local object must select its method and supply
+/// the receiver. Neither the reader nor its result can expose the receiver.
+pub(super) fn reads_own_receiver(
+    semantic: &Semantic<'_>,
+    aliases: &StaticHookAliases,
+    call: &CallExpression<'_>,
+) -> bool {
+    let Some(helper) = call.callee.get_member_expr() else {
+        return false;
+    };
+    let Some(name @ ("call" | "apply" | "bind")) = helper.static_property_name() else {
+        return false;
+    };
+    let receiver = match call.arguments.as_slice() {
+        [arg] => arg.as_expression(),
+        [arg, list]
+            if name == "apply"
+                && matches!(list.as_expression(), Some(Expression::ArrayExpression(a)) if a.elements.is_empty()) =>
+        {
+            arg.as_expression()
+        }
+        _ => None,
+    };
+    let Some(receiver) = receiver.and_then(Expression::get_identifier_reference) else {
+        return false;
+    };
+    let Some(symbol) = identifier_symbol(semantic.scoping(), receiver) else {
+        return false;
+    };
+    let Some(method) = helper.object().get_member_expr() else {
+        return false;
+    };
+    let Some(owner) = invocation::owner(semantic, call.node_id()) else {
+        return false;
+    };
+    let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(symbol).kind() else {
+        return false;
+    };
+    if decl.kind != VariableDeclarationKind::Const
+        || !matches!(decl.id, BindingPattern::BindingIdentifier(_))
+        || !matches!(
+            decl.init.as_ref().map(Expression::get_inner_expression),
+            Some(Expression::ObjectExpression(_))
+        )
+        || invocation::owner(semantic, decl.node_id()) != Some(owner)
+        || method
+            .object()
+            .get_identifier_reference()
+            .and_then(|id| identifier_symbol(semantic.scoping(), id))
+            != Some(symbol)
+        || semantic.symbol_references(symbol).count() != 2
+        || !aliases.path_is_intact(
+            &StaticAliasPath::unresolved_global("Function".into())
+                .with_property("prototype".into())
+                .with_property(name.into()),
+        )
+        || (name == "bind" && !bound_called_locally(semantic, call))
+        || literal_members::access(semantic, method, PropertyKind::Get).is_some()
+    {
+        return false;
+    }
+    let Some(result) =
+        literal_members::access(semantic, method, PropertyKind::Init).and_then(reader_return)
+    else {
+        return false;
+    };
+    if let Some(field) = result.get_member_expr()
+        && matches!(
+            field.object().get_inner_expression(),
+            Expression::ThisExpression(_)
+        )
+        && let Some(key) = field.static_property_name()
+    {
+        return literal_members::lookup(
+            semantic,
+            method.object(),
+            vec![key.into()],
+            PropertyKind::Get,
+            false,
+        )
+        .and_then(reader_return)
+        .is_some_and(simple_read);
+    }
+    simple_read(result)
+}
+
+fn reader_return<'r, 'a>(expr: &'r Expression<'a>) -> Option<&'r Expression<'a>> {
+    let Expression::FunctionExpression(f) = expr else {
+        return None;
+    };
+    if f.r#async || f.generator || !f.params.items.is_empty() || f.params.rest.is_some() {
+        return None;
+    }
+    let [Statement::ReturnStatement(ret)] = f.body.as_ref()?.statements.as_slice() else {
+        return None;
+    };
+    ret.argument.as_ref().map(Expression::get_inner_expression)
+}
+
+fn simple_read(expr: &Expression<'_>) -> bool {
+    match expr.get_inner_expression() {
+        Expression::Identifier(id) => id.name != "arguments",
+        Expression::BinaryExpression(b) => simple_read(&b.left) && simple_read(&b.right),
+        value => value.is_literal(),
+    }
+}
+
+fn bound_called_locally(semantic: &Semantic<'_>, call: &CallExpression<'_>) -> bool {
+    let nodes = semantic.nodes();
+    let mut id = call.node_id();
+    while matches!(
+        nodes.parent_kind(id),
+        AstKind::ParenthesizedExpression(_)
+            | AstKind::TSAsExpression(_)
+            | AstKind::TSNonNullExpression(_)
+            | AstKind::TSSatisfiesExpression(_)
+    ) {
+        id = nodes.parent_id(id);
+    }
+    let called =
+        |id| matches!(nodes.parent_kind(id),AstKind::CallExpression(c) if c.callee.node_id()==id);
+    if called(id) {
+        return true;
+    }
+    let AstKind::VariableDeclarator(d) = nodes.parent_kind(id) else {
+        return false;
+    };
+    let Some(binding) = d.id.get_binding_identifier() else {
+        return false;
+    };
+    let mut uses = semantic.symbol_references(binding.symbol_id()).peekable();
+    d.kind == VariableDeclarationKind::Const
+        && uses.peek().is_some()
+        && uses.all(|r| {
+            called(r.node_id())
+                && invocation::owner(semantic, r.node_id()) == invocation::owner(semantic, id)
+        })
+}

@@ -483,6 +483,11 @@ warningLevels: {
 
 **Impact:** Dependency boundaries may become implicit and harder to reason about.
 Non-escaping callbacks for common synchronous iterator patterns like `map`/`filter`/`forEach` are not flagged.
+An isolated local object may supply its own receiver to a synchronous reader such as
+`box.read.call(box)` or `box.read.apply(box, [])`. The reader must return a simple
+value directly or through a getter on that object. A bound reader such as
+`box.read.bind(box)` must be called locally. Passing the bound function to another host,
+exposing the receiver or replacing the method still requires an ownership check.
 Async hosts such as `Promise.then` / `catch` / `finally` are treated as boundary crossings.
 An inline synchronous getter passed to a same-module hook is not flagged when the hook
 only calls it from a function or object getter it returns, or from a top-level `$memo` or

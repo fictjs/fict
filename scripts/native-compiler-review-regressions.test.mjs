@@ -3232,3 +3232,73 @@ test('callback receivers contribute reads to derivations and snapshot checks', a
     await assertLiveDouble(run + 'let t=0;t=run({v:2});const total=t*n')
   }
 })
+
+test('local self receivers on synchronous scalar readers do not escape their owner', async () => {
+  for (const decl of [
+    'const x={get v(){return n*2},read(){return this.v}};',
+    'const x={read(){return n*2}};',
+    'const x={get v(){return n*2},read(){return this["v"]}};',
+  ]) {
+    for (const call of [
+      'x.read.call(x)',
+      'x.read.apply(x,[])',
+      'x.read.bind(x)()',
+      '(x.read.bind(x))()',
+      'x["read"].call(x)',
+      'x.read["apply"](x,[])',
+      'cb()',
+    ]) {
+      const setup = decl + (call === 'cb()' ? 'const cb=x.read.bind(x);' : '')
+      await assertLiveDouble(setup + 'const total=' + call)
+      for (const fineGrainedDom of [true, false]) {
+        const result = transform(
+          'import {$state} from "fict";export function App(){let n=$state(1);' +
+            setup +
+            'let total=0;total=' +
+            call +
+            ';return <button onClick={()=>n++}>{total}</button>}',
+          { fineGrainedDom },
+        )
+        assert.deepEqual(
+          result.diagnostics.map(d => d.code),
+          ['FICT-R006'],
+        )
+      }
+    }
+  }
+})
+
+test('receiver escape checks retain unknown, replaced, retained and async calls', () => {
+  for (const setup of [
+    'const x={read(){return n*2}};const f=x.read.bind(x);setTimeout(f);const total=n*2',
+    'const x={read(){return n*2}};const f=x.read.bind(x);consume(f);const total=n*2',
+    'const x={read(){return n*2}};consume(x.read.bind(x));const total=n*2',
+    'const x={read(){return n*2}};x.read.call=consume;const total=x.read.call(x)',
+    'const x={read(){return n*2}};const y=x;const total=x.read.call(x)',
+    'const x={read(){return n*2}};const y=x.read;const total=y.call(x)',
+    'const x={read(){return n*2}};const y={read(){return 1}};const total=y.read.call(x)',
+    'const x={read(){return n*2}};Function.prototype.call=consume;const total=x.read.call(x)',
+    'const x={read(){return n*2}};Function.prototype.bind=consume;const total=x.read.bind(x)()',
+    'const x={read(){return n*2}};const f=x.read.bind(x);const total=(()=>f())()',
+    'const x={read(){return n*2}};const f=x.read.bind(x);consume(f);const total=f()',
+    'const x={read(){return n*2}};const f=x.read.bind(x);const total=n*2',
+    'const x={read(){return this},get v(){return n*2}};const total=x.read.call(x).v',
+    'const x={read(){consume(this);return n*2}};const total=x.read.call(x)',
+    'const x={read(){return consume(this)},get v(){return n*2}};const total=x.read.call(x)',
+    'const x={read(){return this.v},get v(){consume(this);return n*2}};const total=x.read.call(x)',
+    'const x={read(){return this.v},get v(){return this},get value(){return n*2}};const total=x.read.call(x).value',
+    'const x={async read(){return n*2}};x.read.call(x);const total=n*2',
+    'const x={*read(){yield n*2}};x.read.call(x);const total=n*2',
+    'const x={get read(){return consume},get v(){return n*2}};const total=x.read.call(x)',
+    'const x={read:consume,get v(){return n*2}};const total=x.read.call(x)',
+    'const x={read(){return n*2}};x.read=consume;const total=x.read.call(x)',
+  ]) {
+    const result = transform(
+      'import {$state} from "fict";function consume(){return 2} export function App(){let n=$state(1);' +
+        setup +
+        ';return <button onClick={()=>n++}>{total}</button>}',
+    )
+    const codes = result.diagnostics.map(d => d.code)
+    assert.ok(codes.includes('FICT-R002') && codes.includes('FICT-R005'), setup)
+  }
+})

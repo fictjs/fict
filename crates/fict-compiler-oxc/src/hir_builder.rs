@@ -42773,6 +42773,9 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         {
             return;
         }
+        if local_projection::reads_own_receiver(self.semantic, self.callback_aliases, call) {
+            return;
+        }
         if local_projection::reads_scalar(self.semantic, self.callback_aliases, call)
             && arguments
                 .iter()
