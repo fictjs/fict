@@ -813,8 +813,10 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
         if let Some(member) = callee.get_member_expr() {
             if let Some(method) = access(self.semantic, member, PropertyKind::Init) {
                 self.enqueue_call(method, Some(call.node_id.get()));
-            } else if matches!(member.static_property_name(), Some("call" | "apply")) {
-                self.enqueue_callback(member.object());
+            } else if matches!(member.static_property_name(), Some("call" | "apply"))
+                && self.enqueue_call(member.object(), Some(call.node_id.get()))
+            {
+                return;
             }
         }
         self.found = self.is_effectful_call(call);

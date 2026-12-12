@@ -12,8 +12,30 @@ pub(super) fn arguments<'a>(
     let AstKind::CallExpression(call) = semantic.nodes().get_node(site?).kind() else {
         return None;
     };
-    let mut groups = vec![call.arguments.as_slice()];
+    let mut direct = call.arguments.as_slice();
     let mut target = &call.callee;
+    let mut applied = None;
+    if let Some(member) = target.get_member_expr()
+        && let Some(method @ ("call" | "apply")) = member.static_property_name()
+        && literal_members::access(semantic, member, PropertyKind::Init).is_none()
+    {
+        target = member.object();
+        if matches!(direct.first(), Some(Argument::SpreadElement(_))) {
+            return None;
+        }
+        direct = direct.get(1..).unwrap_or_default();
+        if method == "apply" {
+            if let Some(Expression::ArrayExpression(array)) = direct
+                .first()
+                .and_then(Argument::as_expression)
+                .map(Expression::get_inner_expression)
+            {
+                applied = Some(array);
+            }
+            direct = &[];
+        }
+    }
+    let mut groups = vec![direct];
     let mut seen = BTreeSet::new();
     while let Expression::CallExpression(bound) = literal_members::stored(semantic, target)
         && let Some(member) = bound.callee.get_member_expr()
@@ -27,14 +49,22 @@ pub(super) fn arguments<'a>(
         groups.push(bound.arguments.get(1..).unwrap_or_default());
         target = member.object();
     }
-    Some(
-        groups
-            .into_iter()
-            .rev()
-            .flatten()
-            .map_while(Argument::as_expression)
-            .collect(),
-    )
+    let mut args = Vec::new();
+    for argument in groups.into_iter().rev().flatten() {
+        let Some(value) = argument.as_expression() else {
+            return Some(args);
+        };
+        args.push(value);
+    }
+    if let Some(array) = applied {
+        args.extend(
+            array
+                .elements
+                .iter()
+                .map_while(ArrayExpressionElement::as_expression),
+        );
+    }
+    Some(args)
 }
 
 /// Only skip a default if an actual argument is known to be defined. A spread

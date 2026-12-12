@@ -2198,3 +2198,43 @@ test('memo calls resolve stored conditional, logical and sequence function value
     'let hits=0;',
   )
 })
+
+test('call and apply pass actual arguments to callback and default checks', async () => {
+  for (const call of [
+    'cb.call(null,2)',
+    'cb.apply(null,[2])',
+    'fn.call(null)',
+    'fn.apply(null,[])',
+  ]) {
+    await assertLiveDouble(
+      'const total=$memo(()=>{const cb=(x=fail())=>x;function fail(){throw Error()}const fn=cb.bind(null,2);return ' +
+        call +
+        '*n})',
+    )
+    await assertLiveDouble(
+      'const cb=(x=n)=>x;const fn=cb.bind(null,2);let t=0;t=' + call + ';const total=t*n',
+    )
+  }
+  for (const call of [
+    'cb.call(null)',
+    'cb.apply(null,[])',
+    'cb.apply(null,[undefined])',
+    'cb.call(null,undefined)',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{const cb=(x=hits++)=>x;return ' + call + '*n})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+    assertStrictDiagnostic('const cb=(x=n)=>x;let total=0;total=' + call + '*2', 'FICT-R006')
+  }
+  for (const call of ['run.call(null,()=>hits++)', 'run.apply(null,[()=>hits++])'])
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{const run=fn=>fn();' + call + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  await assertLiveDouble(
+    'const total=$memo(()=>{const box={call(x=fail()){return x}};function fail(){throw Error()};return box.call(2)*n})',
+  )
+})

@@ -982,7 +982,7 @@ impl<'a> LexicalCaptures<'a, '_> {
                 {
                     self.invoke(target, site);
                 } else if matches!(member.static_property_name(), Some("call" | "apply")) {
-                    self.invoke(member.object(), None);
+                    self.invoke(member.object(), site);
                 }
             }
             _ => {}
