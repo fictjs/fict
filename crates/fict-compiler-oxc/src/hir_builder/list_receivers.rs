@@ -261,7 +261,7 @@ fn assignment_value_is_discarded<'a>(mut parents: impl Iterator<Item = AstKind<'
     }
 }
 
-fn numeric_index(semantic: &Semantic<'_>, index: &Expression<'_>) -> bool {
+pub(super) fn numeric_index(semantic: &Semantic<'_>, index: &Expression<'_>) -> bool {
     let Expression::Identifier(id) = index.get_inner_expression() else {
         return matches!(index.get_inner_expression(), Expression::NumericLiteral(_));
     };

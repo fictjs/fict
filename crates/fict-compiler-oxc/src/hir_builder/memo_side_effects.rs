@@ -2,18 +2,22 @@ use std::collections::BTreeSet;
 
 use fict_diagnostics::SourceSpan;
 use oxc::{
-    ast::ast::{
-        AccessorProperty, Argument, ArrayExpressionElement, ArrowFunctionExpression,
-        BindingIdentifier, CallExpression, Class, ClassElement, Expression, Function,
-        IdentifierReference, ObjectPropertyKind, Program, PropertyDefinition,
-        SimpleAssignmentTarget, VariableDeclaration, VariableDeclarationKind,
+    ast::{
+        AstKind,
+        ast::{
+            AccessorProperty, Argument, ArrayExpressionElement, ArrowFunctionExpression,
+            BindingIdentifier, BindingPattern, CallExpression, Class, ClassElement, Expression,
+            FormalParameters, Function, FunctionBody, ObjectPropertyKind, PropertyDefinition,
+            PropertyKind, SimpleAssignmentTarget, VariableDeclarationKind,
+        },
     },
-    ast_visit::{Visit, walk::walk_call_expression},
-    semantic::{Scoping, SymbolId},
-    syntax::{operator::UnaryOperator, scope::ScopeFlags},
+    ast_visit::Visit,
+    semantic::{Semantic, SymbolId},
+    span::GetSpan,
+    syntax::{node::NodeId, operator::UnaryOperator, scope::ScopeFlags},
 };
 
-use super::source_span;
+use super::{identifier_symbol, literal_members::local_function, source_span};
 
 const PURE_CALLS: &[&str] = &[
     "JSON.stringify",
@@ -84,13 +88,6 @@ const USER_CODE_INVOKING_BUILTINS: &[&str] = &[
 ];
 
 const MUTATING_MEMBER_PROPERTIES: &[&str] = &[
-    "push",
-    "pop",
-    "splice",
-    "shift",
-    "unshift",
-    "sort",
-    "reverse",
     "set",
     "add",
     "delete",
@@ -104,257 +101,314 @@ const MUTATING_MEMBER_PROPERTIES: &[&str] = &[
     "replaceWith",
 ];
 
+const ARRAY_MUTATORS: &[&str] = &[
+    "push", "pop", "shift", "unshift", "splice", "sort", "reverse",
+];
+const ARRAY_CALLBACK_METHODS: &[&str] = &[
+    "map",
+    "filter",
+    "flatMap",
+    "forEach",
+    "some",
+    "every",
+    "find",
+    "findIndex",
+    "findLast",
+    "findLastIndex",
+    "reduce",
+    "reduceRight",
+    "toSorted",
+];
+
+pub(super) fn local_array_method(method: &str) -> bool {
+    ARRAY_MUTATORS.contains(&method) || ARRAY_CALLBACK_METHODS.contains(&method)
+}
+
 #[derive(Default)]
 pub(super) struct RuntimeCallContracts {
     pub(super) readonly_methods: BTreeSet<(u32, u32)>,
+    pub(super) replaced_array_prototypes: BTreeSet<String>,
+    pub(super) intact_array_methods: BTreeSet<(u32, u32)>,
     pub(super) writes: BTreeSet<(u32, u32)>,
 }
 
-/// Locate imported `$memo`/`createMemo` calls whose shallow callback alternatives perform work
-/// during memo evaluation. Nested closures, object methods, getters, and instance field
-/// initializers are deliberately lazy; direct IIFEs, class static initialization, JSX expression
-/// containers, computed keys, and callback argument expressions are eager.
+/// Locate memo callbacks that perform work when evaluated. Functions merely created or
+/// returned are lazy. IIFEs, built-in iterator callbacks and class static initialization run now.
 pub(super) fn collect(
-    program: &Program<'_>,
-    scoping: &Scoping,
+    semantic: &Semantic<'_>,
     memo_calls: &BTreeSet<(u32, u32)>,
     runtime_calls: &RuntimeCallContracts,
 ) -> Vec<SourceSpan> {
-    let mut collector = MemoCallCollector {
-        scoping,
-        memo_calls,
-        runtime_calls,
-        spans: Vec::new(),
-    };
-    collector.visit_program(program);
-    collector.spans
-}
-
-struct MemoCallCollector<'facts, 'semantic> {
-    scoping: &'semantic Scoping,
-    memo_calls: &'facts BTreeSet<(u32, u32)>,
-    runtime_calls: &'facts RuntimeCallContracts,
-    spans: Vec<SourceSpan>,
-}
-
-impl<'a> Visit<'a> for MemoCallCollector<'_, '_> {
-    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        if self.memo_calls.contains(&(call.span.start, call.span.end))
-            && let Some(argument) = call.arguments.first().and_then(Argument::as_expression)
-            && let Some(span) =
-                first_side_effectful_callback(argument, self.scoping, self.runtime_calls)
-        {
-            self.spans.push(span);
-        }
-        walk_call_expression(self, call);
+    if memo_calls.is_empty() {
+        return Vec::new();
     }
+    semantic
+        .nodes()
+        .iter()
+        .filter_map(|node| {
+            let AstKind::CallExpression(call) = node.kind() else {
+                return None;
+            };
+            if !memo_calls.contains(&(call.span.start, call.span.end)) {
+                return None;
+            }
+            first_side_effectful_callback(
+                call.arguments.first()?.as_expression()?,
+                semantic,
+                runtime_calls,
+            )
+        })
+        .collect()
 }
 
-fn first_side_effectful_callback(
-    expression: &Expression<'_>,
-    scoping: &Scoping,
+fn first_side_effectful_callback<'a>(
+    expression: &Expression<'a>,
+    semantic: &Semantic<'a>,
     runtime_calls: &RuntimeCallContracts,
 ) -> Option<SourceSpan> {
-    match expression {
-        Expression::ArrowFunctionExpression(function) => {
-            callback_has_side_effects_arrow(function, scoping, runtime_calls)
-                .then(|| source_span(function.span))
-        }
-        Expression::FunctionExpression(function) => {
-            callback_has_side_effects_function(function, scoping, runtime_calls)
-                .then(|| source_span(function.span))
-        }
+    let inspect =
+        |expr: &Expression<'a>| first_side_effectful_callback(expr, semantic, runtime_calls);
+    match expression.get_inner_expression() {
         Expression::SequenceExpression(sequence) => {
-            sequence.expressions.last().and_then(|expression| {
-                first_side_effectful_callback(expression, scoping, runtime_calls)
-            })
+            return sequence.expressions.last().and_then(inspect);
         }
-        Expression::ConditionalExpression(conditional) => {
-            first_side_effectful_callback(&conditional.consequent, scoping, runtime_calls).or_else(
-                || first_side_effectful_callback(&conditional.alternate, scoping, runtime_calls),
-            )
+        Expression::ConditionalExpression(e) => {
+            return inspect(&e.consequent).or_else(|| inspect(&e.alternate));
         }
-        Expression::LogicalExpression(logical) => {
-            first_side_effectful_callback(&logical.left, scoping, runtime_calls)
-                .or_else(|| first_side_effectful_callback(&logical.right, scoping, runtime_calls))
-        }
-        Expression::ParenthesizedExpression(wrapper) => {
-            first_side_effectful_callback(&wrapper.expression, scoping, runtime_calls)
-        }
-        Expression::TSAsExpression(wrapper) => {
-            first_side_effectful_callback(&wrapper.expression, scoping, runtime_calls)
-        }
-        Expression::TSTypeAssertion(wrapper) => {
-            first_side_effectful_callback(&wrapper.expression, scoping, runtime_calls)
-        }
-        Expression::TSNonNullExpression(wrapper) => {
-            first_side_effectful_callback(&wrapper.expression, scoping, runtime_calls)
-        }
-        Expression::TSSatisfiesExpression(wrapper) => {
-            first_side_effectful_callback(&wrapper.expression, scoping, runtime_calls)
-        }
-        _ => None,
+        Expression::LogicalExpression(e) => return inspect(&e.left).or_else(|| inspect(&e.right)),
+        _ => {}
     }
-}
-
-fn callback_has_side_effects_arrow(
-    function: &ArrowFunctionExpression<'_>,
-    scoping: &Scoping,
-    runtime_calls: &RuntimeCallContracts,
-) -> bool {
-    let mut analyzer = MemoSideEffectAnalyzer::new(scoping, runtime_calls);
-    analyzer.collect_locals(|locals| locals.visit_function_body(&function.body));
-    analyzer.visit_arrow_body(function);
-    analyzer.found
-}
-
-fn callback_has_side_effects_function(
-    function: &Function<'_>,
-    scoping: &Scoping,
-    runtime_calls: &RuntimeCallContracts,
-) -> bool {
-    let mut analyzer = MemoSideEffectAnalyzer::new(scoping, runtime_calls);
-    if let Some(body) = &function.body {
-        analyzer.collect_locals(|locals| locals.visit_function_body(body));
+    let function = local_function(semantic, expression)?;
+    let (params, body) = match function {
+        AstKind::ArrowFunctionExpression(f) => (&f.params, &*f.body),
+        AstKind::Function(f) => (&f.params, f.body.as_deref()?),
+        _ => return None,
+    };
+    let mut analyzer = MemoSideEffectAnalyzer {
+        semantic,
+        runtime_calls,
+        locals: MemoLocals::default(),
+        found: false,
+        visited: BTreeSet::new(),
+        pending: Vec::new(),
+    };
+    analyzer.inspect_body(params, body);
+    while !analyzer.found
+        && let Some((params, body)) = analyzer.pending.pop()
+    {
+        analyzer.inspect_body(params, body);
     }
-    analyzer.visit_function_body_if_present(function);
-    analyzer.found
+    analyzer.found.then(|| source_span(function.span()))
 }
 
-/// Bindings declared inside a memo callback, and the `const` ones initialized with a fresh array
-/// or object literal. Writing them changes nothing outside the evaluation.
 #[derive(Default)]
-struct MemoLocals {
-    declared: BTreeSet<SymbolId>,
-    fresh: BTreeSet<SymbolId>,
-}
+struct MemoLocals(BTreeSet<SymbolId>);
 
 impl<'a> Visit<'a> for MemoLocals {
     fn visit_binding_identifier(&mut self, identifier: &BindingIdentifier<'a>) {
-        if let Some(symbol) = identifier.symbol_id.get() {
-            self.declared.insert(symbol);
-        }
-    }
-
-    fn visit_variable_declaration(&mut self, declaration: &VariableDeclaration<'a>) {
-        if declaration.kind == VariableDeclarationKind::Const {
-            for declarator in &declaration.declarations {
-                if let oxc::ast::ast::BindingPattern::BindingIdentifier(identifier) = &declarator.id
-                    && let Some(symbol) = identifier.symbol_id.get()
-                    && declarator.init.as_ref().is_some_and(|init| {
-                        matches!(
-                            init.get_inner_expression(),
-                            Expression::ArrayExpression(_) | Expression::ObjectExpression(_)
-                        )
-                    })
-                {
-                    self.fresh.insert(symbol);
-                }
-            }
-        }
-        oxc::ast_visit::walk::walk_variable_declaration(self, declaration);
+        self.0.extend(identifier.symbol_id.get());
     }
 }
 
-struct MemoSideEffectAnalyzer<'semantic> {
-    scoping: &'semantic Scoping,
-    runtime_calls: &'semantic RuntimeCallContracts,
+struct MemoSideEffectAnalyzer<'s, 'a> {
+    semantic: &'s Semantic<'a>,
+    runtime_calls: &'s RuntimeCallContracts,
     locals: MemoLocals,
+    visited: BTreeSet<NodeId>,
+    pending: Vec<(&'a FormalParameters<'a>, &'a FunctionBody<'a>)>,
     found: bool,
 }
 
-impl<'semantic> MemoSideEffectAnalyzer<'semantic> {
-    fn new(scoping: &'semantic Scoping, runtime_calls: &'semantic RuntimeCallContracts) -> Self {
-        Self {
-            scoping,
-            runtime_calls,
-            locals: MemoLocals::default(),
-            found: false,
+impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
+    fn inspect_body(&mut self, params: &FormalParameters<'a>, body: &FunctionBody<'a>) {
+        self.locals.visit_formal_parameters(params);
+        self.locals.visit_function_body(body);
+        self.visit_formal_parameters(params);
+        self.visit_function_body(body);
+    }
+
+    // Resolve stable aliases and visit each invoked function once, even for recursive helpers.
+    fn enqueue_callback(&mut self, callee: &Expression<'a>) -> bool {
+        let Some(function) = local_function(self.semantic, callee) else {
+            return false;
+        };
+        let (params, body) = match function {
+            AstKind::ArrowFunctionExpression(f) if !f.r#async => (&f.params, &*f.body),
+            AstKind::Function(f)
+                if !f.r#async
+                    && !f.generator
+                    && let Some(body) = &f.body =>
+            {
+                (&f.params, &**body)
+            }
+            _ => return false,
+        };
+        if self.visited.insert(function.node_id()) {
+            self.pending.push((params, body));
         }
+        true
     }
 
-    fn collect_locals(&mut self, collect: impl FnOnce(&mut MemoLocals)) {
-        collect(&mut self.locals);
+    fn is_undefined_argument(&self, argument: &Argument<'_>) -> bool {
+        let Some(Expression::Identifier(id)) = argument
+            .as_expression()
+            .map(Expression::get_inner_expression)
+        else {
+            return false;
+        };
+        id.name == "undefined" && identifier_symbol(self.semantic.scoping(), id).is_none()
     }
 
-    fn reference_symbol(&self, identifier: &IdentifierReference<'_>) -> Option<SymbolId> {
-        identifier
-            .reference_id
-            .get()
-            .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
+    fn local_literal(&self, object: &Expression<'a>) -> Option<&'a Expression<'a>> {
+        let Expression::Identifier(id) = object.get_inner_expression() else {
+            return None;
+        };
+        let symbol = identifier_symbol(self.semantic.scoping(), id)?;
+        if !self.locals.0.contains(&symbol) {
+            return None;
+        }
+        let AstKind::VariableDeclarator(decl) = self.semantic.symbol_declaration(symbol).kind()
+        else {
+            return None;
+        };
+        if decl.kind != VariableDeclarationKind::Const
+            || !matches!(decl.id, BindingPattern::BindingIdentifier(_))
+        {
+            return None;
+        }
+        Some(decl.init.as_ref()?.get_inner_expression())
     }
 
-    fn is_local(&self, identifier: &IdentifierReference<'_>) -> bool {
-        self.reference_symbol(identifier)
-            .is_some_and(|symbol| self.locals.declared.contains(&symbol))
+    /// The general alias analysis counts a returned array as escaped. It is still local
+    /// during evaluation if its uses are limited to indexing, method calls and the return.
+    fn only_local_array_uses(&self, receiver: &Expression<'a>, method: &str) -> bool {
+        let Expression::Identifier(id) = receiver else {
+            return false;
+        };
+        let Some(symbol) = identifier_symbol(self.semantic.scoping(), id) else {
+            return false;
+        };
+        let nodes = self.semantic.nodes();
+        self.semantic.symbol_references(symbol).all(|reference| {
+            let mut parents = nodes.ancestor_kinds(reference.node_id()).skip_while(|kind| {
+                matches!(
+                    kind,
+                    AstKind::ParenthesizedExpression(_)
+                        | AstKind::TSAsExpression(_)
+                        | AstKind::TSNonNullExpression(_)
+                        | AstKind::TSSatisfiesExpression(_)
+                )
+            });
+            let member = match parents.next() {
+                Some(AstKind::StaticMemberExpression(member)) => {
+                    if member.property.name != method {
+                        return true;
+                    }
+                    member.span
+                }
+                Some(AstKind::ComputedMemberExpression(member)) => {
+                    if member.static_property_name().is_some_and(|key| key != method)
+                        || super::list_receivers::numeric_index(self.semantic, &member.expression)
+                    {
+                        return true;
+                    }
+                    member.span
+                }
+                Some(AstKind::ReturnStatement(_)) => return true,
+                Some(AstKind::ObjectProperty(_) | AstKind::ArrayExpression(_)) => {
+                    let outer = parents.find(|kind| {
+                        !matches!(
+                            kind,
+                            AstKind::ObjectExpression(_)
+                                | AstKind::ObjectProperty(_)
+                                | AstKind::ArrayExpression(_)
+                        )
+                    });
+                    return matches!(outer, Some(AstKind::ReturnStatement(_)));
+                }
+                _ => return false,
+            };
+            matches!(parents.next(), Some(AstKind::CallExpression(call)) if call.callee.span() == member)
+        })
     }
 
-    /// A direct member of a fresh local container: `out[i]` or `acc.total`, never `out[0].field`.
-    fn is_fresh_receiver(&self, object: &Expression<'_>) -> bool {
-        matches!(
-            object.get_inner_expression(),
-            Expression::Identifier(identifier)
-                if self
-                    .reference_symbol(identifier)
-                    .is_some_and(|symbol| self.locals.fresh.contains(&symbol))
-        )
-    }
-
-    /// Visits what a local write evaluates and reports whether its target is memo-local.
-    fn visit_local_target(&mut self, target: &SimpleAssignmentTarget<'_>) -> bool {
-        match target {
-            SimpleAssignmentTarget::AssignmentTargetIdentifier(identifier) => {
-                self.is_local(identifier)
-            }
-            SimpleAssignmentTarget::StaticMemberExpression(member)
-                if self.is_fresh_receiver(&member.object) =>
+    fn array_call_has_effects(
+        &mut self,
+        call: &CallExpression<'a>,
+        receiver: &Expression<'a>,
+        method: &str,
+    ) -> bool {
+        let span = (call.span.start, call.span.end);
+        let literal = self.local_literal(receiver);
+        let local = matches!(receiver, Expression::ArrayExpression(_))
+            || matches!(literal, Some(Expression::ArrayExpression(_)));
+        if local {
+            if self
+                .runtime_calls
+                .replaced_array_prototypes
+                .contains(method)
+                || (!self.runtime_calls.intact_array_methods.contains(&span)
+                    && !self.only_local_array_uses(receiver, method))
             {
-                true
+                return true;
             }
-            SimpleAssignmentTarget::ComputedMemberExpression(member)
-                if self.is_fresh_receiver(&member.object) =>
-            {
-                self.visit_expression(&member.expression);
-                true
+        } else if ARRAY_MUTATORS.contains(&method)
+            || matches!(literal, Some(Expression::ObjectExpression(_)))
+        {
+            return true;
+        } else if method != "toSorted" && !self.runtime_calls.readonly_methods.contains(&span) {
+            return self.is_effectful_call(call);
+        }
+        // Sorting can omit the comparator. Every provided callback executes eagerly and
+        // needs its own proof even when changing the receiver itself is harmless.
+        let callback = call.arguments.first();
+        if matches!(method, "sort" | "toSorted") {
+            if callback.is_none_or(|arg| self.is_undefined_argument(arg)) {
+                return false;
             }
+        } else if !ARRAY_CALLBACK_METHODS.contains(&method) {
+            return false;
+        }
+        !callback
+            .and_then(Argument::as_expression)
+            .is_some_and(|callback| self.enqueue_callback(callback))
+    }
+
+    fn is_local_data_member(&self, object: &Expression<'a>, key: Option<&str>) -> bool {
+        if key == Some("__proto__") {
+            return false;
+        }
+        match self.local_literal(object) {
+            Some(Expression::ArrayExpression(_)) => true,
+            Some(Expression::ObjectExpression(object)) => object.properties.iter().all(|p| {
+                let ObjectPropertyKind::ObjectProperty(p) = p else {
+                    return true;
+                };
+                let name = p.key.static_name();
+                if p.kind != PropertyKind::Init {
+                    return key
+                        .zip(name.as_deref())
+                        .is_some_and(|(key, name)| key != name);
+                }
+                p.computed || p.method || p.shorthand || name.as_deref() != Some("__proto__")
+            }),
             _ => false,
         }
     }
 
-    fn visit_arrow_body(&mut self, function: &ArrowFunctionExpression<'_>) {
-        if let Some(expression) = function.get_expression() {
-            self.visit_expression(expression);
-        } else {
-            self.visit_function_body(&function.body);
-        }
-    }
-
-    fn visit_function_body_if_present(&mut self, function: &Function<'_>) {
-        if let Some(body) = &function.body {
-            self.visit_function_body(body);
-        }
-    }
-
-    fn visit_argument(&mut self, argument: &Argument<'_>) {
-        if self.found {
-            return;
-        }
-        if let Some(expression) = argument.as_expression() {
-            self.visit_expression(expression);
-        } else if let Argument::SpreadElement(spread) = argument {
-            self.visit_expression(&spread.argument);
-        }
-    }
-
-    fn visit_direct_iife(&mut self, callee: &Expression<'_>) -> bool {
-        match callee.get_inner_expression() {
-            Expression::ArrowFunctionExpression(function) => {
-                self.visit_arrow_body(function);
-                true
+    /// Visits what a local write evaluates and reports whether its target is memo-local.
+    fn visit_local_target(&mut self, target: &SimpleAssignmentTarget<'a>) -> bool {
+        match target {
+            SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
+                identifier_symbol(self.semantic.scoping(), id)
+                    .is_some_and(|s| self.locals.0.contains(&s))
             }
-            Expression::FunctionExpression(function) => {
-                self.visit_function_body_if_present(function);
-                true
+            SimpleAssignmentTarget::StaticMemberExpression(m) => {
+                self.is_local_data_member(&m.object, Some(m.property.name.as_str()))
+            }
+            SimpleAssignmentTarget::ComputedMemberExpression(m) => {
+                self.visit_expression(&m.expression);
+                self.is_local_data_member(&m.object, m.static_property_name().as_deref())
             }
             _ => false,
         }
@@ -372,10 +426,7 @@ impl<'semantic> MemoSideEffectAnalyzer<'semantic> {
             }
             _ => return None,
         };
-        identifier
-            .reference_id
-            .get()
-            .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
+        identifier_symbol(self.semantic.scoping(), identifier)
     }
 
     fn call_name(&self, callee: &Expression<'_>) -> Option<String> {
@@ -392,16 +443,6 @@ impl<'semantic> MemoSideEffectAnalyzer<'semantic> {
     }
 
     fn is_effectful_call(&self, call: &CallExpression<'_>) -> bool {
-        if let Expression::StaticMemberExpression(member) = call.callee.get_inner_expression()
-            && matches!(
-                member.property.name.as_str(),
-                "push" | "pop" | "shift" | "unshift" | "splice" | "sort" | "reverse"
-            )
-            && self.is_fresh_receiver(&member.object)
-        {
-            // A built-in array mutator on a literal array the memo created.
-            return false;
-        }
         let span = (call.span.start, call.span.end);
         if self.runtime_calls.writes.contains(&span) {
             return true;
@@ -428,20 +469,13 @@ impl<'semantic> MemoSideEffectAnalyzer<'semantic> {
         {
             return true;
         }
-        if let Expression::StaticMemberExpression(member) = call.callee.get_inner_expression() {
-            let property = member.property.name.as_str();
-            if MUTATING_MEMBER_PROPERTIES.contains(&property) {
-                return true;
-            }
-            if matches!(
-                member.object.get_inner_expression(),
-                Expression::Identifier(object)
-                    if matches!(object.name.as_str(), "document" | "window")
-            ) {
-                return true;
-            }
-        }
-        false
+        call.callee.get_member_expr().is_some_and(|member| {
+            member
+                .static_property_name()
+                .is_some_and(|name| MUTATING_MEMBER_PROPERTIES.contains(&name))
+                || matches!(member.object().get_inner_expression(),
+                    Expression::Identifier(id) if matches!(id.name.as_str(), "document" | "window"))
+        })
     }
 
     fn is_user_code_invoking_builtin(&self, name: &str, call: &CallExpression<'_>) -> bool {
@@ -481,7 +515,7 @@ impl<'semantic> MemoSideEffectAnalyzer<'semantic> {
         }
     }
 
-    fn visit_class_property(&mut self, property: &PropertyDefinition<'_>) {
+    fn visit_class_property(&mut self, property: &PropertyDefinition<'a>) {
         self.visit_decorators(&property.decorators);
         if property.computed {
             self.visit_property_key(&property.key);
@@ -493,7 +527,7 @@ impl<'semantic> MemoSideEffectAnalyzer<'semantic> {
         }
     }
 
-    fn visit_class_accessor(&mut self, property: &AccessorProperty<'_>) {
+    fn visit_class_accessor(&mut self, property: &AccessorProperty<'a>) {
         self.visit_decorators(&property.decorators);
         if property.computed {
             self.visit_property_key(&property.key);
@@ -506,13 +540,13 @@ impl<'semantic> MemoSideEffectAnalyzer<'semantic> {
     }
 }
 
-impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_> {
+impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
     fn visit_function(&mut self, _function: &Function<'a>, _flags: ScopeFlags) {
-        // Nested functions are lazy. Direct IIFEs are entered explicitly from the call visitor.
+        // The call visitor schedules invoked functions. Creating one is lazy.
     }
 
     fn visit_arrow_function_expression(&mut self, _function: &ArrowFunctionExpression<'a>) {
-        // Nested functions are lazy. Direct IIFEs are entered explicitly from the call visitor.
+        // The call visitor schedules invoked functions. Creating one is lazy.
     }
 
     fn visit_assignment_expression(
@@ -567,47 +601,17 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_> {
         if self.found {
             return;
         }
-        if self.visit_direct_iife(&call.callee) {
+        let callee = call.callee.get_inner_expression();
+        if self.enqueue_callback(callee) {
             return;
         }
-        if self
-            .runtime_calls
-            .readonly_methods
-            .contains(&(call.span.start, call.span.end))
-            && call
-                .callee
-                .get_member_expr()
-                .and_then(|member| member.static_property_name())
-                .is_some_and(|method| {
-                    matches!(
-                        method,
-                        "map"
-                            | "filter"
-                            | "flatMap"
-                            | "forEach"
-                            | "some"
-                            | "every"
-                            | "find"
-                            | "findIndex"
-                            | "findLast"
-                            | "findLastIndex"
-                            | "reduce"
-                            | "reduceRight"
-                            | "toSorted"
-                    )
-                })
+        if let Some(member) = callee.get_member_expr()
+            && let Some(method) = member.static_property_name()
+            && local_array_method(method)
         {
-            // These built-ins invoke their callback during memo evaluation.
-            // An unknown callback cannot certify a pure computation.
-            let inspected = call
-                .arguments
-                .first()
-                .and_then(Argument::as_expression)
-                .is_some_and(|callback| self.visit_direct_iife(callback));
-            if !inspected || self.found {
-                self.found = true;
-                return;
-            }
+            self.found =
+                self.array_call_has_effects(call, member.object().get_inner_expression(), method);
+            return;
         }
         self.found = self.is_effectful_call(call);
     }
@@ -648,22 +652,8 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_> {
     }
 }
 
-fn unwrap_static_memo_value<'node, 'ast>(
-    mut expression: &'node Expression<'ast>,
-) -> &'node Expression<'ast> {
-    loop {
-        expression = match expression {
-            Expression::ParenthesizedExpression(wrapper) => &wrapper.expression,
-            Expression::TSAsExpression(wrapper) => &wrapper.expression,
-            Expression::TSTypeAssertion(wrapper) => &wrapper.expression,
-            Expression::TSNonNullExpression(wrapper) => &wrapper.expression,
-            _ => return expression,
-        };
-    }
-}
-
 fn is_plain_primitive_memo_value(expression: &Expression<'_>) -> bool {
-    match unwrap_static_memo_value(expression) {
+    match expression.get_inner_expression() {
         Expression::StringLiteral(_)
         | Expression::NumericLiteral(_)
         | Expression::BooleanLiteral(_)
@@ -686,7 +676,7 @@ fn is_plain_primitive_memo_value(expression: &Expression<'_>) -> bool {
 }
 
 fn is_plain_memo_data_value(expression: &Expression<'_>) -> bool {
-    let expression = unwrap_static_memo_value(expression);
+    let expression = expression.get_inner_expression();
     if is_plain_primitive_memo_value(expression) {
         return true;
     }
@@ -709,15 +699,8 @@ fn is_plain_memo_data_value(expression: &Expression<'_>) -> bool {
 }
 
 fn is_plain_array_from_source(expression: &Expression<'_>) -> bool {
-    match unwrap_static_memo_value(expression) {
-        Expression::StringLiteral(_) => true,
-        Expression::ArrayExpression(array) => array.elements.iter().all(|element| match element {
-            ArrayExpressionElement::Elision(_) => true,
-            ArrayExpressionElement::SpreadElement(_) => false,
-            _ => element
-                .as_expression()
-                .is_some_and(is_plain_memo_data_value),
-        }),
-        _ => false,
-    }
+    matches!(
+        expression.get_inner_expression(),
+        Expression::StringLiteral(_) | Expression::ArrayExpression(_)
+    ) && is_plain_memo_data_value(expression)
 }

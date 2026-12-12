@@ -114,16 +114,16 @@ pub(super) fn callable_span(semantic: &Semantic<'_>, expression: &Expression<'_>
     Some(local_function(semantic, source)?.span())
 }
 
-fn local_function<'a>(
+pub(super) fn local_function<'a>(
     semantic: &Semantic<'a>,
-    mut source: &'a Expression<'a>,
+    mut source: &Expression<'a>,
 ) -> Option<AstKind<'a>> {
     let mut seen = BTreeSet::new();
     loop {
         match source.get_inner_expression() {
-            Expression::FunctionExpression(f) => return Some(AstKind::Function(f)),
-            Expression::ArrowFunctionExpression(f) => {
-                return Some(AstKind::ArrowFunctionExpression(f));
+            expression @ (Expression::FunctionExpression(_)
+            | Expression::ArrowFunctionExpression(_)) => {
+                return Some(semantic.nodes().get_node(expression.node_id()).kind());
             }
             Expression::Identifier(id) => {
                 let binding = identifier_symbol(semantic.scoping(), id)?;

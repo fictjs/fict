@@ -236,7 +236,12 @@ const total = $memo(() => {
 })
 ```
 
-Writing nested values of such a local (`out[0].field = value`), state or outer variables is still reported.
+The compiler also checks callbacks invoked during memo evaluation. A local array can use
+`sort` or `toSorted` with a pure comparator. A comparator that writes an outer variable, or
+whose implementation the compiler cannot resolve, triggers `FICT-M003`.
+
+Local object writes must target ordinary data properties. Invoking a setter, calling a custom
+method named `push`, or writing nested values such as `out[0].field` can affect outer state.
 
 **Fix:** Move side effects to `$effect`:
 

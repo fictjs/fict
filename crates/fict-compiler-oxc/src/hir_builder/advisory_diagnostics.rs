@@ -33,7 +33,7 @@ impl Builder<'_, '_> {
         runtime_calls: &memo_side_effects::RuntimeCallContracts,
     ) {
         self.validate_component_advisories();
-        self.validate_callback_dependencies(program, calls, reactive_symbols, runtime_calls);
+        self.validate_callback_dependencies(calls, reactive_symbols, runtime_calls);
         self.diagnostics
             .extend(jsx_list_advisories(program, self.semantic.scoping()));
     }
@@ -72,7 +72,6 @@ impl Builder<'_, '_> {
 
     fn validate_callback_dependencies(
         &mut self,
-        program: &Program<'_>,
         calls: &[CallFact],
         reactive_symbols: &BTreeSet<SymbolId>,
         runtime_calls: &memo_side_effects::RuntimeCallContracts,
@@ -83,12 +82,8 @@ impl Builder<'_, '_> {
             .map(|call| (call.span.start(), call.span.end()))
             .collect();
         let accessor_parameters = self.hook_accessors(calls).parameter_symbols();
-        let side_effectful_memos = memo_side_effects::collect(
-            program,
-            self.semantic.scoping(),
-            &memo_calls,
-            runtime_calls,
-        );
+        let side_effectful_memos =
+            memo_side_effects::collect(self.semantic, &memo_calls, runtime_calls);
 
         for call in calls {
             let Some(kind @ (FictMacroKind::Effect | FictMacroKind::Memo)) =

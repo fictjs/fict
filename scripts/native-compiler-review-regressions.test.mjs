@@ -1472,6 +1472,75 @@ test('memos may update bindings they declare in loops', async () => {
   }
 })
 
+test('memo array methods inspect eager callbacks and local writes require data properties', async () => {
+  const bad = [
+    'const xs=[2,1]; xs.sort((a,b)=>{hits++;return a-b})',
+    'const xs=[2,1]; xs.toSorted((a,b)=>{hits++;return a-b})',
+    'const xs=[2,1]; xs["sort"](compare)',
+    'const xs=[2,1]; const alias=compare; xs.toSorted(alias)',
+    'const xs=[2,1]; xs.sort((a,b)=>bump(a-b))',
+    'const xs=[2,1]; xs.sort((a,b,c=hits++)=>a-b)',
+    'const xs=[2,1]; xs.toSorted(unknownComparator)',
+    'const xs=[2,1]; xs.sort(...comparators)',
+    'const xs=[2,1]; xs.forEach(()=>{hits++})',
+    'const xs=[2,1]; xs.sort=compare; xs.sort()',
+    'const xs=[2,1]; const run=()=>xs.sort(compare); run()',
+    'const xs=[2,1]; xs["sort"]=compare; xs.sort()',
+    'const fake={push(){hits++}}; fake.push(n)',
+    'const acc={set value(v){hits+=v}}; acc.value=n',
+    'const acc={__proto__:{set value(v){hits+=v}}}; acc.value=n',
+    'external.sort((a,b)=>a-b)',
+  ]
+  for (const setup of bad) {
+    const source = `import {$state,$memo} from 'fict';import {unknownComparator,comparators} from './ordinary';
+      let hits=0;const external=[2,1];function compare(a,b){hits++;return a-b}function bump(v){hits++;return v}
+      function App(){let n=$state(1);const total=$memo(()=>{${setup};return n});return <p>{total}</p>}`
+    for (const fineGrainedDom of [true, false]) {
+      for (const strictGuarantee of [true, false]) {
+        const result = transform(source, { fineGrainedDom, strictGuarantee })
+        const diagnostic = result.diagnostics.find(d => d.code === 'FICT-M003')
+        assert.equal(diagnostic?.severity, strictGuarantee ? 'error' : 'warning', setup)
+        assert.equal(Boolean(result.code), !strictGuarantee, setup)
+      }
+    }
+  }
+  for (const fine of [true, false]) {
+    const named = transform(
+      `import {$state,$memo} from 'fict';let hits=0;
+       function App(){let n=$state(1);
+         const compute=()=>{const xs=[n,2];xs.sort((a,b)=>{hits++;return a-b});return xs[0]};
+         const total=$memo(compute);return <p>{total}</p>}`,
+      { fineGrainedDom: fine },
+    )
+    assert.ok(named.diagnostics.some(d => d.code === 'FICT-M003' && d.severity === 'error'))
+    assert.ok(!named.code)
+    const mixed =
+      'let n=$state(1);const result=$memo(()=>{const out=[];out.push(n);out[0]++;' +
+      'for(let i=1;i<3;i++)out[i]=i;out.sort((a,b)=>a-b);return {out}});' +
+      'return <button onClick={()=>n++}>{result.out.join(",")}</button>'
+    assert.deepEqual(await renderCase({ body: mixed, steps: [record, click, record] }, fine), [
+      '1,2,2',
+      '1,2,3',
+    ])
+    const body =
+      'let n=$state(1);const total=$memo(()=>{const xs=[n,2];const alias=order;' +
+      'const sorted=xs.toSorted(alias);xs["sort"]((a,b)=>b-a);const copy=[...xs];copy.sort();' +
+      'const acc={value:0,set unused(v){throw Error()}};acc.value=sorted[0];return acc.value+":"+xs[0]+":"+copy[0]});' +
+      'return <button onClick={()=>n+=2}>{total}</button>'
+    assert.deepEqual(
+      await renderCase(
+        {
+          declarations: 'function order(a,b){let d=0;d+=a-b;return d}',
+          body,
+          steps: [record, click, record],
+        },
+        fine,
+      ),
+      ['1:2:1', '2:3:2'],
+    )
+  }
+})
+
 test('string concatenation and numeric arithmetic keep the state receiver family', async () => {
   const body =
     "let text=$state('ab');let count=$state(1.25);" +

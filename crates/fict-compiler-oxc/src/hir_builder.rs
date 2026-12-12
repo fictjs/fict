@@ -2428,7 +2428,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &runtime_imports,
             &static_hook_aliases,
         );
-        self.validate_memo_side_effects(program, &calls.calls, &memo_contracts);
+        self.validate_memo_side_effects(&calls.calls, &memo_contracts);
         self.validate_inline_jsx_functions(program, &runtime_imports, &static_hook_aliases);
         self.validate_native_jsx_spreads(program);
         self.validate_dynamic_property_access(
@@ -3124,7 +3124,6 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
 
     fn validate_memo_side_effects(
         &mut self,
-        program: &Program<'_>,
         calls: &[CallFact],
         runtime_calls: &memo_side_effects::RuntimeCallContracts,
     ) {
@@ -3149,9 +3148,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         } else {
             DiagnosticSeverity::Warning
         };
-        for span in
-            memo_side_effects::collect(program, self.semantic.scoping(), &memo_calls, runtime_calls)
-        {
+        for span in memo_side_effects::collect(self.semantic, &memo_calls, runtime_calls) {
             self.diagnostics.push(
                 Diagnostic::new(
                     DiagnosticCode::new("FICT-M003").expect("diagnostic literal"),

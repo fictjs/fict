@@ -881,6 +881,20 @@ impl<'a> Visit<'a> for SignalMethodCalls<'_> {
         if let Some(member) = call.callee.get_member_expr()
             && let Some(method) = member.static_property_name()
         {
+            if memo_side_effects::local_array_method(method) {
+                if !self
+                    .aliases
+                    .builtin_prototype_method_is_intact(StateReceiverKind::Array, method)
+                {
+                    self.contracts
+                        .replaced_array_prototypes
+                        .insert(method.to_owned());
+                } else if static_alias_source_path(self.scoping, &call.callee)
+                    .is_none_or(|path| self.aliases.path_is_intact(&path))
+                {
+                    self.contracts.intact_array_methods.insert(span);
+                }
+            }
             let receiver = self.receiver(member.object());
             if classify_state_method_call(receiver, method)
                 == StateMethodCallSemantics::ReadOnlyReceiver
