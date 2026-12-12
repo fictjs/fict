@@ -69,10 +69,10 @@
       "rationale": "Keep the remaining dispatcher bounded while lowering and optimizer logic moves into focused submodules."
     },
     "crates/fict-compiler-oxc/src/hir_builder.rs": {
-      "reviewedLines": 45329,
-      "maxLines": 45537,
+      "reviewedLines": 45226,
+      "maxLines": 45434,
       "owner": "OXC HIR construction",
-      "rationale": "Centralize common invocation fields for constructors, direct calls and forwarded calls while keeping inline storage contexts explicit. Lower the HIR builder ceiling by 141 lines."
+      "rationale": "Define snapshot fields and their restoration paths together for deferred class initialization. Lower the HIR builder ceiling by 103 lines and preserve its previous reserve."
     },
     "crates/fict-compiler-oxc/src/hir_builder/execution_state.rs": {
       "reviewedLines": 9319,

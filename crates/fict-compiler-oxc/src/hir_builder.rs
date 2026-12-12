@@ -12141,61 +12141,104 @@ struct ClassEffectContext {
     captures_same_depth: bool,
 }
 
-struct DeferredClassStateSnapshot {
-    aliases: BTreeMap<StaticAliasPath, StaticAliasPath>,
-    array_lengths: BTreeMap<StaticAliasPath, usize>,
-    structured_own_properties: BTreeMap<StaticAliasPath, BTreeSet<String>>,
-    open_structured_containers: BTreeSet<StaticAliasPath>,
-    local_getter_properties: BTreeSet<StaticAliasPath>,
-    enumerable_getter_properties: BTreeSet<StaticAliasPath>,
-    dynamic_getter_properties: BTreeMap<StaticAliasPath, BTreeSet<StaticAliasPath>>,
-    enumerable_dynamic_getter_properties: BTreeMap<StaticAliasPath, BTreeSet<StaticAliasPath>>,
-    local_getter_result_definedness: BTreeMap<StaticAliasPath, LocalGetterResultDefinedness>,
-    local_getter_result_truthiness: BTreeMap<StaticAliasPath, LocalValueTruthiness>,
-    local_setter_properties: BTreeMap<StaticAliasPath, StaticAliasPath>,
-    dynamic_setter_properties: BTreeMap<StaticAliasPath, BTreeSet<StaticAliasPath>>,
-    dynamic_accessor_excluded_properties: BTreeMap<StaticAliasPath, BTreeSet<String>>,
-    descriptor_defined_properties: BTreeSet<StaticAliasPath>,
-    enumerable_descriptor_properties: BTreeSet<StaticAliasPath>,
-    non_writable_descriptor_properties: BTreeSet<StaticAliasPath>,
-    non_configurable_descriptor_properties: BTreeSet<StaticAliasPath>,
-    non_writable_descriptor_containers: BTreeSet<StaticAliasPath>,
-    non_configurable_descriptor_containers: BTreeSet<StaticAliasPath>,
-    non_extensible_descriptor_containers: BTreeSet<StaticAliasPath>,
-    local_value_definedness: BTreeMap<StaticAliasPath, LocalGetterResultDefinedness>,
-    local_value_truthiness: BTreeMap<StaticAliasPath, LocalValueTruthiness>,
-    local_static_from_entries_sources: BTreeMap<StaticAliasPath, BTreeMap<String, StaticAliasPath>>,
-    local_json_replacer_property_lists: BTreeMap<StaticAliasPath, BTreeSet<String>>,
-    local_object_prototypes: BTreeMap<StaticAliasPath, BTreeMap<StaticAliasPath, StaticAliasPath>>,
-    local_descriptor_value_captures: BTreeSet<(StaticAliasPath, StaticAliasPath, StaticAliasPath)>,
-    callable_exposures: BTreeMap<StaticAliasPath, BTreeSet<StaticAliasPath>>,
-    local_callable_parameters: BTreeMap<StaticAliasPath, Vec<LocalCallableParameter>>,
-    local_callable_receivers: BTreeMap<StaticAliasPath, StaticAliasPath>,
-    local_generator_callables: BTreeSet<StaticAliasPath>,
-    local_callable_results: BTreeMap<StaticAliasPath, Vec<LocalCallableResult>>,
-    local_callable_effect_spans: BTreeMap<StaticAliasPath, BTreeSet<(u32, u32)>>,
-    local_callable_effect_creators: LocalCallableEffectCreatorMap,
-    returned_structured_value_instances:
-        BTreeMap<StaticAliasPath, Vec<ReturnedStructuredValueInstance>>,
-    returned_structured_value_exclusions: BTreeSet<(StaticAliasPath, StaticAliasPath)>,
-    pending_returned_structured_dynamic_invocations:
-        Vec<PendingReturnedStructuredDynamicInvocation>,
-    pending_returned_structured_bound_materializations:
-        Vec<PendingReturnedStructuredBoundMaterialization>,
-    transient_callable_alias_targets: BTreeSet<StaticAliasPath>,
-    local_class_instances: BTreeSet<StaticAliasPath>,
-    local_class_instance_fields: BTreeMap<StaticAliasPath, BTreeSet<String>>,
-    local_auto_accessor_properties: BTreeMap<StaticAliasPath, BTreeSet<String>>,
-    local_class_instance_callables:
-        BTreeMap<StaticAliasPath, BTreeMap<String, Vec<LocalClassInstanceCallable>>>,
-    open_local_class_instance_fields: BTreeSet<StaticAliasPath>,
-    closed_replacement_class_instances: BTreeSet<StaticAliasPath>,
-    local_bound_callables: BTreeMap<StaticAliasPath, LocalBoundCallable>,
-    default_derived_constructors:
-        BTreeMap<StaticAliasPath, Vec<DefaultDerivedConstructorAlternative>>,
-    generator_iterator_invocations: BTreeMap<StaticAliasPath, Vec<LocalInvocationFact>>,
-    external_storage_flow: ExternalStorageFlowState,
-    dynamic_roots: BTreeSet<(u32, u32)>,
+// Keep snapshot membership and the path retained on restore together.
+// A deferred initializer must preserve allocations made inside its own scope.
+macro_rules! deferred_class_snapshot {
+    ($($field:ident: $ty:ty => |$($arg:pat_param),+| $target:expr,)+) => {
+        struct DeferredClassStateSnapshot {
+            $($field: $ty,)+
+            external_storage_flow: ExternalStorageFlowState,
+            dynamic_roots: BTreeSet<(u32, u32)>,
+        }
+
+        impl StaticHookAliasCollector<'_> {
+            fn deferred_class_state_snapshot(&self) -> DeferredClassStateSnapshot {
+                DeferredClassStateSnapshot {
+                    $($field: self.$field.clone(),)+
+                    external_storage_flow: self.external_storage_flow.clone(),
+                    dynamic_roots: self.dynamic_path_owner_depths.keys().copied().collect(),
+                }
+            }
+
+            fn restore_deferred_class_state(&mut self, snapshot: DeferredClassStateSnapshot) {
+                let existing = &snapshot.dynamic_roots;
+                $(
+                    self.$field.retain(|$($arg),+| Self::path_has_new_dynamic_root($target, existing));
+                    self.$field.extend(snapshot.$field);
+                )+
+                self.restore_class_storage(snapshot.external_storage_flow, existing);
+            }
+        }
+    };
+}
+
+deferred_class_snapshot! {
+    aliases: BTreeMap<StaticAliasPath, StaticAliasPath> => |target, _| target,
+    array_lengths: BTreeMap<StaticAliasPath, usize> => |target, _| target,
+    structured_own_properties: BTreeMap<StaticAliasPath, BTreeSet<String>> => |target, _| target,
+    open_structured_containers: BTreeSet<StaticAliasPath> => |target| target,
+    local_getter_properties: BTreeSet<StaticAliasPath> => |target| target,
+    enumerable_getter_properties: BTreeSet<StaticAliasPath> => |target| target,
+    dynamic_getter_properties: BTreeMap<StaticAliasPath, BTreeSet<StaticAliasPath>> =>
+        |target, _| target,
+    enumerable_dynamic_getter_properties: BTreeMap<StaticAliasPath, BTreeSet<StaticAliasPath>> =>
+        |target, _| target,
+    local_getter_result_definedness: BTreeMap<StaticAliasPath, LocalGetterResultDefinedness> =>
+        |target, _| target,
+    local_getter_result_truthiness: BTreeMap<StaticAliasPath, LocalValueTruthiness> =>
+        |target, _| target,
+    local_setter_properties: BTreeMap<StaticAliasPath, StaticAliasPath> => |target, _| target,
+    dynamic_setter_properties: BTreeMap<StaticAliasPath, BTreeSet<StaticAliasPath>> =>
+        |target, _| target,
+    dynamic_accessor_excluded_properties: BTreeMap<StaticAliasPath, BTreeSet<String>> =>
+        |target, _| target,
+    descriptor_defined_properties: BTreeSet<StaticAliasPath> => |target| target,
+    enumerable_descriptor_properties: BTreeSet<StaticAliasPath> => |target| target,
+    non_writable_descriptor_properties: BTreeSet<StaticAliasPath> => |target| target,
+    non_configurable_descriptor_properties: BTreeSet<StaticAliasPath> => |target| target,
+    non_writable_descriptor_containers: BTreeSet<StaticAliasPath> => |target| target,
+    non_configurable_descriptor_containers: BTreeSet<StaticAliasPath> => |target| target,
+    non_extensible_descriptor_containers: BTreeSet<StaticAliasPath> => |target| target,
+    local_value_definedness: BTreeMap<StaticAliasPath, LocalGetterResultDefinedness> =>
+        |target, _| target,
+    local_value_truthiness: BTreeMap<StaticAliasPath, LocalValueTruthiness> => |target, _| target,
+    local_static_from_entries_sources: BTreeMap<StaticAliasPath, BTreeMap<String, StaticAliasPath>> =>
+        |target, _| target,
+    local_json_replacer_property_lists: BTreeMap<StaticAliasPath, BTreeSet<String>> =>
+        |target, _| target,
+    local_object_prototypes: BTreeMap<StaticAliasPath, BTreeMap<StaticAliasPath, StaticAliasPath>> =>
+        |target, _| target,
+    local_descriptor_value_captures: BTreeSet<(StaticAliasPath, StaticAliasPath, StaticAliasPath)> =>
+        |(_, _, target)| target,
+    callable_exposures: BTreeMap<StaticAliasPath, BTreeSet<StaticAliasPath>> => |target, _| target,
+    local_callable_parameters: BTreeMap<StaticAliasPath, Vec<LocalCallableParameter>> =>
+        |target, _| target,
+    local_callable_receivers: BTreeMap<StaticAliasPath, StaticAliasPath> => |target, _| target,
+    local_generator_callables: BTreeSet<StaticAliasPath> => |target| target,
+    local_callable_results: BTreeMap<StaticAliasPath, Vec<LocalCallableResult>> => |target, _| target,
+    local_callable_effect_spans: BTreeMap<StaticAliasPath, BTreeSet<(u32, u32)>> => |target, _| target,
+    local_callable_effect_creators: LocalCallableEffectCreatorMap => |(target, _), _| target,
+    returned_structured_value_instances: BTreeMap<StaticAliasPath, Vec<ReturnedStructuredValueInstance>> =>
+        |target, _| target,
+    returned_structured_value_exclusions: BTreeSet<(StaticAliasPath, StaticAliasPath)> =>
+        |(root, _)| root,
+    pending_returned_structured_dynamic_invocations: Vec<PendingReturnedStructuredDynamicInvocation> =>
+        |pending| &pending.owner,
+    pending_returned_structured_bound_materializations: Vec<PendingReturnedStructuredBoundMaterialization> =>
+        |pending| &pending.target,
+    transient_callable_alias_targets: BTreeSet<StaticAliasPath> => |target| target,
+    local_class_instances: BTreeSet<StaticAliasPath> => |target| target,
+    local_class_instance_fields: BTreeMap<StaticAliasPath, BTreeSet<String>> => |target, _| target,
+    local_auto_accessor_properties: BTreeMap<StaticAliasPath, BTreeSet<String>> => |target, _| target,
+    local_class_instance_callables: BTreeMap<StaticAliasPath, BTreeMap<String, Vec<LocalClassInstanceCallable>>> =>
+        |target, _| target,
+    open_local_class_instance_fields: BTreeSet<StaticAliasPath> => |target| target,
+    closed_replacement_class_instances: BTreeSet<StaticAliasPath> => |target| target,
+    local_bound_callables: BTreeMap<StaticAliasPath, LocalBoundCallable> => |target, _| target,
+    default_derived_constructors: BTreeMap<StaticAliasPath, Vec<DefaultDerivedConstructorAlternative>> =>
+        |target, _| target,
+    generator_iterator_invocations: BTreeMap<StaticAliasPath, Vec<LocalInvocationFact>> =>
+        |target, _| target,
 }
 
 struct StoredSpreadAliasSources {
@@ -15416,68 +15459,6 @@ impl StaticHookAliasCollector<'_> {
         }
     }
 
-    fn deferred_class_state_snapshot(&self) -> DeferredClassStateSnapshot {
-        DeferredClassStateSnapshot {
-            aliases: self.aliases.clone(),
-            array_lengths: self.array_lengths.clone(),
-            structured_own_properties: self.structured_own_properties.clone(),
-            open_structured_containers: self.open_structured_containers.clone(),
-            local_getter_properties: self.local_getter_properties.clone(),
-            enumerable_getter_properties: self.enumerable_getter_properties.clone(),
-            dynamic_getter_properties: self.dynamic_getter_properties.clone(),
-            enumerable_dynamic_getter_properties: self.enumerable_dynamic_getter_properties.clone(),
-            local_getter_result_definedness: self.local_getter_result_definedness.clone(),
-            local_getter_result_truthiness: self.local_getter_result_truthiness.clone(),
-            local_setter_properties: self.local_setter_properties.clone(),
-            dynamic_setter_properties: self.dynamic_setter_properties.clone(),
-            dynamic_accessor_excluded_properties: self.dynamic_accessor_excluded_properties.clone(),
-            descriptor_defined_properties: self.descriptor_defined_properties.clone(),
-            enumerable_descriptor_properties: self.enumerable_descriptor_properties.clone(),
-            non_writable_descriptor_properties: self.non_writable_descriptor_properties.clone(),
-            non_configurable_descriptor_properties: self
-                .non_configurable_descriptor_properties
-                .clone(),
-            non_writable_descriptor_containers: self.non_writable_descriptor_containers.clone(),
-            non_configurable_descriptor_containers: self
-                .non_configurable_descriptor_containers
-                .clone(),
-            non_extensible_descriptor_containers: self.non_extensible_descriptor_containers.clone(),
-            local_value_definedness: self.local_value_definedness.clone(),
-            local_value_truthiness: self.local_value_truthiness.clone(),
-            local_static_from_entries_sources: self.local_static_from_entries_sources.clone(),
-            local_json_replacer_property_lists: self.local_json_replacer_property_lists.clone(),
-            local_object_prototypes: self.local_object_prototypes.clone(),
-            local_descriptor_value_captures: self.local_descriptor_value_captures.clone(),
-            callable_exposures: self.callable_exposures.clone(),
-            local_callable_parameters: self.local_callable_parameters.clone(),
-            local_callable_receivers: self.local_callable_receivers.clone(),
-            local_generator_callables: self.local_generator_callables.clone(),
-            local_callable_results: self.local_callable_results.clone(),
-            local_callable_effect_spans: self.local_callable_effect_spans.clone(),
-            local_callable_effect_creators: self.local_callable_effect_creators.clone(),
-            returned_structured_value_instances: self.returned_structured_value_instances.clone(),
-            returned_structured_value_exclusions: self.returned_structured_value_exclusions.clone(),
-            pending_returned_structured_dynamic_invocations: self
-                .pending_returned_structured_dynamic_invocations
-                .clone(),
-            pending_returned_structured_bound_materializations: self
-                .pending_returned_structured_bound_materializations
-                .clone(),
-            transient_callable_alias_targets: self.transient_callable_alias_targets.clone(),
-            local_class_instances: self.local_class_instances.clone(),
-            local_class_instance_fields: self.local_class_instance_fields.clone(),
-            local_auto_accessor_properties: self.local_auto_accessor_properties.clone(),
-            local_class_instance_callables: self.local_class_instance_callables.clone(),
-            open_local_class_instance_fields: self.open_local_class_instance_fields.clone(),
-            closed_replacement_class_instances: self.closed_replacement_class_instances.clone(),
-            local_bound_callables: self.local_bound_callables.clone(),
-            default_derived_constructors: self.default_derived_constructors.clone(),
-            generator_iterator_invocations: self.generator_iterator_invocations.clone(),
-            external_storage_flow: self.external_storage_flow.clone(),
-            dynamic_roots: self.dynamic_path_owner_depths.keys().copied().collect(),
-        }
-    }
-
     fn path_has_new_dynamic_root(path: &StaticAliasPath, existing: &BTreeSet<(u32, u32)>) -> bool {
         matches!(
             &path.root,
@@ -15486,104 +15467,20 @@ impl StaticHookAliasCollector<'_> {
         )
     }
 
-    fn restore_deferred_class_state(&mut self, snapshot: DeferredClassStateSnapshot) {
-        let dynamic_roots = snapshot.dynamic_roots;
-        macro_rules! restore_path_map {
-            ($field:ident) => {{
-                self.$field
-                    .retain(|target, _| Self::path_has_new_dynamic_root(target, &dynamic_roots));
-                self.$field.extend(snapshot.$field);
-            }};
-        }
-        macro_rules! restore_path_set {
-            ($field:ident) => {{
-                self.$field
-                    .retain(|target| Self::path_has_new_dynamic_root(target, &dynamic_roots));
-                self.$field.extend(snapshot.$field);
-            }};
-        }
-        restore_path_map!(aliases);
-        restore_path_map!(array_lengths);
-        restore_path_map!(structured_own_properties);
-        restore_path_set!(open_structured_containers);
-        restore_path_set!(local_getter_properties);
-        restore_path_set!(enumerable_getter_properties);
-        restore_path_map!(dynamic_getter_properties);
-        restore_path_map!(enumerable_dynamic_getter_properties);
-        restore_path_map!(local_getter_result_definedness);
-        restore_path_map!(local_getter_result_truthiness);
-        restore_path_map!(local_setter_properties);
-        restore_path_map!(dynamic_setter_properties);
-        restore_path_map!(dynamic_accessor_excluded_properties);
-        restore_path_set!(descriptor_defined_properties);
-        restore_path_set!(enumerable_descriptor_properties);
-        restore_path_set!(non_writable_descriptor_properties);
-        restore_path_set!(non_configurable_descriptor_properties);
-        restore_path_set!(non_writable_descriptor_containers);
-        restore_path_set!(non_configurable_descriptor_containers);
-        restore_path_set!(non_extensible_descriptor_containers);
-        restore_path_map!(local_value_definedness);
-        restore_path_map!(local_value_truthiness);
-        restore_path_map!(local_static_from_entries_sources);
-        restore_path_map!(local_json_replacer_property_lists);
-        restore_path_map!(local_object_prototypes);
-        self.local_descriptor_value_captures
-            .retain(|(_, _, target)| Self::path_has_new_dynamic_root(target, &dynamic_roots));
-        self.local_descriptor_value_captures
-            .extend(snapshot.local_descriptor_value_captures);
-        restore_path_map!(callable_exposures);
-        restore_path_map!(local_callable_parameters);
-        restore_path_map!(local_callable_receivers);
-        restore_path_set!(local_generator_callables);
-        restore_path_map!(local_callable_results);
-        restore_path_map!(local_callable_effect_spans);
-        self.local_callable_effect_creators
-            .retain(|(target, _), _| Self::path_has_new_dynamic_root(target, &dynamic_roots));
-        self.local_callable_effect_creators
-            .extend(snapshot.local_callable_effect_creators);
-        restore_path_map!(returned_structured_value_instances);
-        self.returned_structured_value_exclusions
-            .retain(|(root, _)| Self::path_has_new_dynamic_root(root, &dynamic_roots));
-        self.returned_structured_value_exclusions
-            .extend(snapshot.returned_structured_value_exclusions);
-        self.pending_returned_structured_dynamic_invocations
-            .retain(|pending| Self::path_has_new_dynamic_root(&pending.owner, &dynamic_roots));
-        self.pending_returned_structured_dynamic_invocations
-            .extend(snapshot.pending_returned_structured_dynamic_invocations);
-        self.pending_returned_structured_bound_materializations
-            .retain(|pending| Self::path_has_new_dynamic_root(&pending.target, &dynamic_roots));
-        self.pending_returned_structured_bound_materializations
-            .extend(snapshot.pending_returned_structured_bound_materializations);
-        restore_path_set!(transient_callable_alias_targets);
-        restore_path_set!(local_class_instances);
-        restore_path_map!(local_class_instance_fields);
-        restore_path_map!(local_auto_accessor_properties);
-        restore_path_map!(local_class_instance_callables);
-        restore_path_set!(open_local_class_instance_fields);
-        restore_path_set!(closed_replacement_class_instances);
-        restore_path_map!(local_bound_callables);
-        restore_path_map!(default_derived_constructors);
-        restore_path_map!(generator_iterator_invocations);
-        self.external_storage_flow
-            .aliases
-            .retain(|target, _| Self::path_has_new_dynamic_root(target, &dynamic_roots));
-        self.external_storage_flow
-            .attached_alias_roots
-            .retain(|target, _| Self::path_has_new_dynamic_root(target, &dynamic_roots));
-        self.external_storage_flow
-            .shallow_copies
-            .retain(|target, _| Self::path_has_new_dynamic_root(target, &dynamic_roots));
-        self.external_storage_flow
-            .aliases
-            .extend(snapshot.external_storage_flow.aliases);
-        self.external_storage_flow
-            .attached_alias_roots
-            .extend(snapshot.external_storage_flow.attached_alias_roots);
-        self.external_storage_flow
-            .shallow_copies
-            .extend(snapshot.external_storage_flow.shallow_copies);
-        self.external_storage_flow.attached_parameters =
-            snapshot.external_storage_flow.attached_parameters;
+    fn restore_class_storage(
+        &mut self,
+        saved: ExternalStorageFlowState,
+        existing: &BTreeSet<(u32, u32)>,
+    ) {
+        let flow = &mut self.external_storage_flow;
+        let retain = |path: &StaticAliasPath| Self::path_has_new_dynamic_root(path, existing);
+        flow.aliases.retain(|path, _| retain(path));
+        flow.attached_alias_roots.retain(|path, _| retain(path));
+        flow.shallow_copies.retain(|path, _| retain(path));
+        flow.aliases.extend(saved.aliases);
+        flow.attached_alias_roots.extend(saved.attached_alias_roots);
+        flow.shallow_copies.extend(saved.shallow_copies);
+        flow.attached_parameters = saved.attached_parameters;
     }
 
     fn record_unreferenced_callable_span(&mut self, target: &StaticAliasPath, span: Span) {
