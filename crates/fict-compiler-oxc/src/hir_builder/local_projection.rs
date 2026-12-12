@@ -397,3 +397,40 @@ fn calls_element(semantic: &Semantic<'_>, call: &CallExpression<'_>) -> bool {
             .and_then(|v| identifier_symbol(semantic.scoping(), v))
             == Some(id.symbol_id())
 }
+
+// An inline descriptor can contain another local object. Later writes to that
+// object must not attach callbacks to its earlier use as plain data.
+pub(super) fn fresh_data(semantic: &Semantic<'_>, expr: &Expression<'_>) -> bool {
+    let mut pending = vec![expr];
+    let mut bindings = BTreeMap::new();
+    let mut path = Vec::new();
+    while let Some(input) = pending.pop() {
+        let Some(value) = literal_members::base(semantic, input, &mut path, &mut bindings) else {
+            return false;
+        };
+        if !path.is_empty() {
+            return false;
+        }
+        match value {
+            Expression::ObjectExpression(o) => {
+                for p in &o.properties {
+                    let OxcObjectPropertyKind::ObjectProperty(p) = p else {
+                        return false;
+                    };
+                    pending.push(&p.value);
+                }
+            }
+            _ if value.is_literal() => {}
+            _ => return false,
+        }
+    }
+    bindings.keys().all(|&symbol| {
+        semantic
+            .symbol_references(symbol)
+            .filter(|r| {
+                semantic.nodes().get_node(r.node_id()).kind().span().start < expr.span().end
+            })
+            .count()
+            == 1
+    })
+}

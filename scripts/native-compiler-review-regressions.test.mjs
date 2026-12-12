@@ -4844,3 +4844,50 @@ test('array edits skip unreachable calls only on isolated receivers', async () =
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('local descriptor and prototype callbacks retain the reactive escape check', async () => {
+  for (const setup of [
+    'const d={};d.get=()=>n*2;const a={};Object.defineProperty(a,"x",d);const total=a.x',
+    'const d={};const e=d;e.get=()=>n*2;const a={};Object.defineProperty(a,"x",d);const total=a.x',
+    'const d={};const e=d;d.get=()=>n*2;const a={};Object.defineProperty(a,"x",e);const total=a.x',
+    'const d={};const e=d;d.f=()=>n*2;const a={};Object.defineProperty(a,"x",{value:e});const total=a.x.f()',
+    'const d={};const e=d;d.f=()=>n*2;const a={};const q={value:e};Object.defineProperty(a,"x",q);const total=a.x.f()',
+    'const d={get x(){return n*2}};const a={};Object.defineProperty(a,"f",{value:d});const total=a.f.x',
+    'const d={get:()=>n*2};const e=d;const a={};Object.defineProperty(a,"x",e);const total=a.x',
+    'const d={get(){return n*2}};const a={};const f=Object.defineProperty;f(a,"x",d);const total=a.x',
+    'const a={};const b={x:{get(){return n*2}}};Object.defineProperties(a,b);const total=a.x',
+    'const a={};const b={x:{value:()=>n*2}};Object.defineProperties(a,b);const total=a.x()',
+    'const d={};d.f=()=>n*2;const a={};Object.defineProperty(a,"x",{value:d});const total=a.x.f()',
+    'const a={};Object.defineProperty(a,"x",{get(){return n*2}});const total=a.x',
+    'const a={};const define=Object.defineProperty;define(a,"x",{get(){return n*2}});const total=a.x',
+    'const a={};Reflect.defineProperty(a,"x",{get(){return n*2}});const total=a.x',
+    'const a={};Object.defineProperties(a,{x:{get(){return n*2}}});const total=a.x',
+    'const a={f:()=>1};Object.defineProperty(a,"f",{value:()=>n*2});const total=a.f()',
+    'const a={f:()=>1};const f=()=>n*2;Object.defineProperty(a,"f",{value:f});const total=a.f()',
+    'const a={};const d={get(){return n*2}};Object.defineProperty(a,"x",d);const total=a.x',
+    'const a={};Object.defineProperty(a,"x",{get:()=>n*2});const total=a.x',
+    'const a=Object.create(null,{x:{get(){return n*2}}});const total=a.x',
+    'const a=Object.create({get x(){return n*2}});const total=a.x',
+    'const p={get x(){return n*2}};const a=Object.create(p);const total=a.x',
+    'const a={};const b=Object.defineProperty(a,"x",{get(){return n*2}});const total=b.x',
+    'const a=[1];Object.defineProperty(a,0,{get(){return n*2}});const total=a[0]',
+    'const a={};Object.defineProperty(a,"x",{value:{get f(){return n*2}}});const total=a.x.f',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R005')
+  }
+  for (const setup of [
+    'const a={};Object.defineProperty(a,"x",{get:()=>1});const total=n*2',
+    'const a={};const d={value:()=>n*2};d.value=()=>2;Object.defineProperty(a,"x",d);const total=n*a.x()',
+    'const a={};Object.defineProperty(a,"f",{value:()=>2});const total=a.f()*n',
+    'const a={};Reflect.defineProperty(a,"x",{get(){return 2}});const total=a.x*n',
+    'const a=Object.create({get x(){return 2}});const total=a.x*n',
+    'const a=Object.create(null,{x:{value:n*2}});const total=a.x',
+    'const a=Object.create({x:n*2});const total=a.x',
+    'const a={get y(){return n*2}};Object.defineProperty(a,"x",{value:1});const total=a.y',
+    'const a={};const b={};Object.defineProperty(a,"f",{value:b,writable:true});a.f={};b.run=()=>n*2;const total=b.run()',
+    'const a={};const b={};Object.defineProperties(a,{f:{value:b,writable:true}});a.f={};b.run=()=>n*2;const total=b.run()',
+    'const b={};const a=Object.create({f:b});b.run=()=>n*2;const total=b.run()',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

@@ -29380,7 +29380,7 @@ impl StaticHookAliasCollector<'_> {
         }
     }
 
-    fn record_expression_value_snapshot(&mut self, expression: &Expression<'_>) {
+    fn record_expression_value_snapshot(&mut self, expression: &Expression<'_>, nested: bool) {
         if self.function_depth > 1
             || self
                 .class_effect_contexts
@@ -29421,7 +29421,8 @@ impl StaticHookAliasCollector<'_> {
             })
             .cloned()
             .collect();
-        let callable_spans = self.value_callable_spans(&candidates, historical);
+        let callable_spans =
+            self.value_callable_spans(if nested { &sources } else { &candidates }, historical);
         self.insert_expression_value_snapshot(
             expression,
             StaticExpressionValueSnapshot {
@@ -36160,12 +36161,15 @@ impl StaticHookAliasCollector<'_> {
     }
 
     fn record_non_escaping_local_call_arguments(&mut self, call: &CallExpression<'_>) {
-        self.non_escaping_local_call_arguments.extend(
-            call.arguments
-                .iter()
-                .filter_map(|argument| argument.as_expression())
-                .map(|argument| (argument.span().start, argument.span().end)),
-        );
+        for input in call
+            .arguments
+            .iter()
+            .filter_map(|argument| argument.as_expression())
+        {
+            self.record_expression_value_snapshot(input, true);
+            self.non_escaping_local_call_arguments
+                .insert((input.span().start, input.span().end));
+        }
     }
 
     fn prepare_exposed_paths(
@@ -41117,7 +41121,7 @@ impl<'a> Visit<'a> for StaticHookAliasCollector<'_> {
         oxc::ast_visit::walk::walk_assignment_expression(self, assignment);
         if stores_externally {
             if self.function_depth <= 1 && deferred_class_effect.is_none() {
-                self.record_expression_value_snapshot(&assignment.right);
+                self.record_expression_value_snapshot(&assignment.right, false);
                 self.record_externally_stored_value(&assignment.right);
                 let mut exposed = BTreeSet::new();
                 self.collect_exposed_argument_paths(&assignment.right, &mut exposed);
@@ -42913,10 +42917,13 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
                         .callback_aliases
                         .non_escaping_local_array_mutation_arguments
                         .contains(&(argument.span.start(), argument.span.end())))
-                || self
-                    .callback_aliases
-                    .non_escaping_local_call_arguments
+                // A local target does not escape, but installing a getter or
+                // callback can retain its captures beyond the descriptor call.
+                // Object.create also retains its first argument as a prototype.
+                || (self.callback_aliases.non_escaping_local_call_arguments
                     .contains(&(argument.span.start(), argument.span.end()))
+                    && ((index == 0 && !self.resolves_to_intact_global_method(&call.callee, "Object", "create"))
+                        || local_projection::fresh_data(self.semantic, argument.expression)))
                 || self.is_non_retaining_builtin_target(&call.callee, index, *argument)
                 || self.is_non_retaining_null_prototype_array_target(
                     &call.callee,
