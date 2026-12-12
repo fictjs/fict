@@ -7,6 +7,14 @@ use oxc::syntax::node::NodeId;
 // A missing destructured field assigns undefined. Program nodes never occur
 // as values, so this also works for holes that have no expression of their own.
 const MISSING: Value = Value(NodeId::ROOT, 0);
+// An unresolved spread has an unknown length and must not activate defaults.
+const UNKNOWN: Value = Value(NodeId::ROOT, 1);
+
+#[derive(Clone, Copy)]
+struct ArrayShape {
+    prefix: usize,
+    complete: bool,
+}
 
 // The same literal can allocate independent objects on different calls.
 // Keep the source node for type queries and the allocation for property reads.
@@ -170,6 +178,8 @@ pub(super) struct ClassBindingCollector<'s> {
     changes: Vec<Change>,
     hidden: BTreeSet<(Value, String)>,
     serial: usize,
+    arrays: BTreeMap<Value, ArrayShape>,
+    spread_budget: usize,
     results: BTreeMap<NodeId, Value>,
     getters: BTreeMap<Value, (NodeId, Option<Value>)>,
     methods: BTreeMap<Value, BTreeMap<String, Value>>,
@@ -189,6 +199,8 @@ impl<'s> ClassBindingCollector<'s> {
             changes: Vec::new(),
             hidden: BTreeSet::new(),
             serial: 0,
+            arrays: BTreeMap::new(),
+            spread_budget: projection_budget::MAX_SYNTHESIZED_ALIAS_STATES,
             results: BTreeMap::new(),
             getters: BTreeMap::new(),
             methods: BTreeMap::new(),
@@ -353,6 +365,7 @@ impl<'s> ClassBindingCollector<'s> {
                         }
                     }
                     AstKind::CallExpression(c) => {
+                        self.results.remove(&id);
                         let callee = self.value(&c.callee).0;
                         if invocation::synchronous(self.semantic.nodes().get_node(callee).kind())
                             .is_some()
@@ -401,18 +414,36 @@ impl<'s> ClassBindingCollector<'s> {
         let Some((params, _)) = invocation::synchronous(nodes.get_node(callee).kind()) else {
             return;
         };
-        for (i, p) in params.items.iter().enumerate() {
-            let mut value = match call.arguments.get(i) {
-                Some(arg) => {
-                    let Some(e) = arg.as_expression() else { break };
-                    self.value(e)
+        let mut args = Vec::new();
+        let mut complete = true;
+        for arg in &call.arguments {
+            if args.len() >= params.items.len() && params.rest.is_none() {
+                break;
+            }
+            if let Argument::SpreadElement(spread) = arg {
+                if !self.spread(&spread.argument, &mut args) {
+                    complete = false;
+                    break;
                 }
-                None => MISSING,
-            };
+            } else if let Some(e) = arg.as_expression() {
+                args.push(Some(self.value(e)));
+            }
+        }
+        for (i, p) in params.items.iter().enumerate() {
+            let mut value =
+                args.get(i)
+                    .copied()
+                    .flatten()
+                    .unwrap_or(if complete { MISSING } else { UNKNOWN });
             if let Some(d) = &p.initializer {
                 value = self.defaulted(value, d);
             }
             self.bind(&p.pattern, value);
+        }
+        if let Some(rest) = &params.rest {
+            let id = self.fresh(rest.rest.node_id.get());
+            self.store_array(id, args.into_iter().skip(params.items.len()), complete);
+            self.bind(&rest.rest.argument, id);
         }
     }
 
@@ -684,7 +715,7 @@ impl<'s> ClassBindingCollector<'s> {
 
     fn defaulted(&self, value: Value, default: &Expression<'s>) -> Value {
         let undefined = match self.semantic.nodes().get_node(value.0).kind() {
-            AstKind::Program(_) => true,
+            AstKind::Program(_) => value == MISSING,
             AstKind::UnaryExpression(e) => e.operator == OxcUnaryOperator::Void,
             AstKind::IdentifierReference(i) if i.name == "undefined" => {
                 identifier_symbol(self.semantic.scoping(), i).is_none()
@@ -699,6 +730,15 @@ impl<'s> ClassBindingCollector<'s> {
     }
 
     fn array_rest(&mut self, id: Value, value: Value, start: usize) {
+        if let Some(a) = self.arrays.get(&value) {
+            self.arrays.insert(
+                id,
+                ArrayShape {
+                    prefix: a.prefix.saturating_sub(start),
+                    complete: a.complete,
+                },
+            );
+        }
         let slots = self.fields[&value]
             .iter()
             .filter_map(|(key, &v)| {
@@ -870,15 +910,18 @@ impl<'s> ClassBindingCollector<'s> {
                 self.values.insert(id.symbol_id(), value);
                 continue;
             }
-            let Some(fields) = self.fields.get(&value) else {
+            if !self.fields.contains_key(&value) {
+                // A later invocation must not inherit a destructured argument.
+                for id in pattern.get_binding_identifiers() {
+                    self.values.insert(id.symbol_id(), UNKNOWN);
+                }
                 continue;
-            };
+            }
             let first = pending.len();
             if let BindingPattern::ArrayPattern(a) = pattern {
                 for (i, item) in a.elements.iter().enumerate() {
                     if let Some(next) = item {
-                        pending
-                            .push((next, fields.get(&i.to_string()).copied().unwrap_or(MISSING)));
+                        pending.push((next, self.index(value, i)));
                     }
                 }
                 if let Some(r) = &a.rest {
@@ -938,18 +981,64 @@ impl<'s> ClassBindingCollector<'s> {
         self.fields.insert(dest, slots);
     }
 
+    fn index(&self, source: Value, i: usize) -> Value {
+        if self
+            .arrays
+            .get(&source)
+            .is_some_and(|a| !a.complete && i >= a.prefix)
+        {
+            return UNKNOWN;
+        }
+        self.member(source, &i.to_string()).unwrap_or(MISSING)
+    }
+
+    fn spread(&mut self, expr: &Expression<'s>, out: &mut Vec<Option<Value>>) -> bool {
+        let source = self.value(expr);
+        let Some(shape) = self.arrays.get(&source) else {
+            return false;
+        };
+        // Array iteration emits undefined for holes, including trailing holes.
+        let count = shape.prefix.min(self.spread_budget);
+        self.spread_budget -= count;
+        out.extend((0..count).map(|i| Some(self.index(source, i))));
+        shape.complete && count == shape.prefix
+    }
+
+    fn store_array(
+        &mut self,
+        id: Value,
+        values: impl ExactSizeIterator<Item = Option<Value>>,
+        complete: bool,
+    ) {
+        self.arrays.insert(
+            id,
+            ArrayShape {
+                prefix: values.len(),
+                complete,
+            },
+        );
+        let slots = values
+            .enumerate()
+            .filter_map(|(i, v)| Some((i.to_string(), v?)))
+            .collect();
+        self.fields.insert(id, slots);
+    }
+
     fn array(&mut self, array: &ArrayExpression<'s>) {
-        let mut slots = BTreeMap::new();
-        for (i, element) in array.elements.iter().enumerate() {
-            if element.is_spread() {
-                break;
-            }
-            if let Some(v) = element.as_expression() {
-                slots.insert(i.to_string(), self.value(v));
+        let mut items = Vec::new();
+        let mut complete = true;
+        for element in &array.elements {
+            if let ArrayExpressionElement::SpreadElement(spread) = element {
+                if !self.spread(&spread.argument, &mut items) {
+                    complete = false;
+                    break;
+                }
+            } else {
+                items.push(element.as_expression().map(|e| self.value(e)));
             }
         }
         let dest = self.fresh(array.node_id.get());
-        self.fields.insert(dest, slots);
+        self.store_array(dest, items.into_iter(), complete);
     }
 
     fn assign(&mut self, a: &AssignmentExpression<'s>) {
@@ -993,15 +1082,12 @@ impl<'s> ClassBindingCollector<'s> {
             {
                 let dest = self.value(m.object());
                 self.put(dest, key, value);
-            } else if let Some(fields) = self.fields.get(&value) {
+            } else if self.fields.contains_key(&value) {
                 let first = pending.len();
                 if let AssignmentTarget::ArrayAssignmentTarget(p) = target {
                     for (i, item) in p.elements.iter().enumerate() {
                         if let Some(t) = item {
-                            pending.push((
-                                Write::Element(t),
-                                fields.get(&i.to_string()).copied().unwrap_or(MISSING),
-                            ));
+                            pending.push((Write::Element(t), self.index(value, i)));
                         }
                     }
                     if let Some(r) = &p.rest {

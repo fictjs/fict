@@ -7411,3 +7411,36 @@ test('keep nested factory results and captured fields separate across calls', ()
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('isolate factory arguments and match spread slots and rest parameters', () => {
+  for (const [declarations, tag] of [
+    ['const f=x=>x;const View=f(...[class{}])', 'View'],
+    ['const f=(a,b)=>b;const View=f(...[,],class{})', 'View'],
+    ['const f=({View})=>View;const View=f(...[{View:class{}}])', 'View'],
+    ['const f=(a,...xs)=>xs[1];const View=f(0,...[false,class{}])', 'View'],
+    ['const arr=[class{}];const [View]=[...arr]', 'View'],
+    ['const arr=[class{}];let View;[,View]=[0,...arr]', 'View'],
+    ['const arr=[1,class{}];const [,...rest]=arr;const [View]=[...rest]', 'View'],
+    ['const f=(x=class{})=>x;const View=f(...[,])', 'View'],
+    ['const f=(x,...[View])=>View;const View=f(1,class{})', 'View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['const f=x=>x;const a=f(class{});const View=f(...[()=>null])', 'View'],
+    ['const make=(V=class{})=>V;const UI=make(...[()=>null])', 'UI'],
+    ['const f=x=>x;const first=f(class{});const View=f(...globalThis.items)', 'View'],
+    [
+      'const f=({View})=>View;const first=f({View:class{}});const View=f(...globalThis.items)',
+      'View',
+    ],
+    ['const f=({View})=>View;const first=f({View:class{}});const View=f(globalThis.item)', 'View'],
+    ['const f=(a=class{})=>a;const View=f(...globalThis.items)', 'View'],
+    ['const [View=class{}]=[...globalThis.items]', 'View'],
+    ['const f=(a,b=class{})=>b;const View=f(...[,],()=>null)', 'View'],
+    ['const f=(a,...xs)=>xs[0];const View=f(0,...[()=>null,class{}])', 'View'],
+    ['const invoke=f=>f(); const A=invoke(()=>class{}); const View=invoke(globalThis.f)', 'View'],
+    ['const f=(a,...xs)=>xs[0];const A=f(null,class{}),View=f(null,()=>null)', 'View'],
+    ['const f=(x=class{})=>x;const a=[class{}];a[0]=()=>null;const View=f(...a)', 'View'],
+  ])
+    assertClassComponent(declarations, tag, false)
+})
