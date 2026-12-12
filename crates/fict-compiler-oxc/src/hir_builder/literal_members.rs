@@ -132,6 +132,35 @@ pub(super) fn callable<'a>(
     resolve_function(semantic, source, true)
 }
 
+/// Identify a stored function result without executing the factory again.
+/// Branching exits and suspended bodies do not establish a single return value.
+pub(super) fn returned<'a>(
+    semantic: &Semantic<'a>,
+    call: &CallExpression<'a>,
+) -> Option<&'a Expression<'a>> {
+    let (body, implicit) = match local_function(semantic, &call.callee)? {
+        AstKind::ArrowFunctionExpression(f) if !f.r#async => (&*f.body, f.expression),
+        AstKind::Function(f) if !f.r#async && !f.generator => (f.body.as_deref()?, false),
+        _ => return None,
+    };
+    let (last, prefix) = body.statements.split_last()?;
+    if !prefix.iter().all(|s| {
+        matches!(
+            s,
+            Statement::VariableDeclaration(_)
+                | Statement::ExpressionStatement(_)
+                | Statement::FunctionDeclaration(_)
+        )
+    }) {
+        return None;
+    }
+    match last {
+        Statement::ReturnStatement(s) => s.argument.as_ref(),
+        Statement::ExpressionStatement(s) if implicit => Some(&s.expression),
+        _ => None,
+    }
+}
+
 fn resolve_function<'a>(
     semantic: &Semantic<'a>,
     mut source: &Expression<'a>,
@@ -163,10 +192,11 @@ fn resolve_function<'a>(
                     _ => return None,
                 }
             }
+            Expression::CallExpression(call) if slots && members.insert(call.node_id.get()) => {
+                source = returned(semantic, call)?;
+            }
             member
-                if slots
-                    && member.is_member_expression()
-                    && members.insert(member.span().start) =>
+                if slots && member.is_member_expression() && members.insert(member.node_id()) =>
             {
                 source = value(semantic, member)?;
             }

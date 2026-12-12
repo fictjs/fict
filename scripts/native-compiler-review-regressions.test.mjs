@@ -2061,3 +2061,32 @@ test('Reflect.get invokes the selected getter for reactive reads and memo checks
     'const total=$memo(()=>{const src={get other(){throw Error()},v:2};return Reflect.get(src,"v")*n})',
   )
 })
+
+test('stored functions returned by local factories keep their captures without replaying setup', async () => {
+  for (const setup of [
+    'const make=()=>()=>n;const read=make();const total=read()*2',
+    'function make(){return ()=>n}const read=make();const total=read()*2',
+    'function make(k){return ()=>n*k}const read=make(2);const total=read()',
+    'const make=()=>{const read=()=>n;return read};const read=make();const total=read()*2',
+  ])
+    await assertLiveDouble(setup)
+  for (const fine of [true, false]) {
+    const trace = await renderCase(
+      {
+        declarations: 'let hits=0;',
+        body: 'let n=$state(1);const make=()=>{hits++;return ()=>n};const read=make();const total=read()*2;return <button onClick={()=>n++}>{n}:{total}:{hits}</button>',
+        steps: [record, click, record, click, record],
+      },
+      fine,
+    )
+    assert.deepEqual(trace, ['1:2:1', '2:4:1', '3:6:1'])
+  }
+  assertStrictDiagnostic(
+    'const total=$memo(()=>{const make=()=>()=>hits++;const fn=make();fn();return n*2})',
+    'FICT-M003',
+    'let hits=0;',
+  )
+  await assertLiveDouble(
+    'const total=$memo(()=>{const make=()=>()=>{throw Error()};const lazy=make();return n*2})',
+  )
+})
