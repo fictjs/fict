@@ -541,19 +541,21 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         }
     }
 
-    fn root_symbol(&self, callee: &Expression<'_>) -> Option<SymbolId> {
-        let identifier = match callee.get_inner_expression() {
-            Expression::Identifier(identifier) => identifier.as_ref(),
-            Expression::StaticMemberExpression(member) => {
-                let Expression::Identifier(identifier) = member.object.get_inner_expression()
-                else {
-                    return None;
-                };
-                identifier.as_ref()
-            }
-            _ => return None,
+    // Resolve the lexical owner before accepting an otherwise pure local
+    // method. A shadowed Math.max or JSON.stringify is not a builtin contract.
+    fn shadows_builtin_method(&self, callee: &Expression<'a>) -> bool {
+        let Some(member) = callee.get_member_expr() else {
+            return false;
         };
-        identifier_symbol(self.semantic.scoping(), identifier)
+        let Expression::Identifier(root) = member.object().get_inner_expression() else {
+            return false;
+        };
+        identifier_symbol(self.semantic.scoping(), root).is_some()
+            && member.static_property_name().is_some_and(|method| {
+                PURE_CALLS
+                    .iter()
+                    .any(|name| name.split_once('.') == Some((root.name.as_str(), method)))
+            })
     }
 
     fn call_name(&self, callee: &Expression<'_>) -> Option<String> {
@@ -595,7 +597,10 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         let Some(name) = self.call_name(&call.callee) else {
             return true;
         };
-        if PURE_CALLS.contains(&name.as_str()) && self.root_symbol(&call.callee).is_some() {
+        if PURE_CALLS.contains(&name.as_str())
+            && let Expression::Identifier(id) = call.callee.get_inner_expression()
+            && identifier_symbol(self.semantic.scoping(), id).is_some()
+        {
             return true;
         }
         if self.is_user_code_invoking_builtin(&name, call) {
@@ -780,6 +785,10 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
             return;
         }
         let callee = call.callee.get_inner_expression();
+        if self.shadows_builtin_method(callee) {
+            self.found = true;
+            return;
+        }
         if self.enqueue_call(callee, Some(call.node_id.get())) {
             return;
         }

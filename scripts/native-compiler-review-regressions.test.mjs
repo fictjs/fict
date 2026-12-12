@@ -2245,3 +2245,16 @@ test('a literal state used only as a pattern default has no live writer', async 
     assertStrictDiagnostic('let total;' + pattern.replace('t=fixed', 'total=n'), 'FICT-R006')
   }
 })
+
+test('shadowed builtin methods cannot use a local method purity proof', async () => {
+  for (const [decl, call] of [
+    ['const Math={max(a,b){return a+b}};', 'Math.max(n,n)'],
+    ['const Math={max(a,b){return a+b}};', 'Math["max"](n,n)'],
+    ['const JSON={stringify(v){return v}};', 'JSON.stringify(n)'],
+  ])
+    assertStrictDiagnostic('const total=$memo(()=>' + call + ')', 'FICT-M003', decl)
+  await assertLiveDouble('const total=$memo(()=>Math.max(n,0)*2)')
+  await assertLiveDouble(
+    'const total=$memo(()=>{const box={max(a,b){return a+b}};return box.max(n,n)})',
+  )
+})
