@@ -476,6 +476,80 @@ pub(super) fn array_writes<'a>(
     projected_array(semantic, source, false)
 }
 
+// An empty iteration proof must account for every reference. Restrict replay
+// to straight-line, statically sized edits on a single unescaped literal.
+pub(super) fn isolated_edit_count<'a>(
+    semantic: &Semantic<'a>,
+    source: &Expression<'a>,
+    holes: bool,
+) -> Option<usize> {
+    use super::{StaticHookAliasCollector as Static, invocation::owner};
+    let id = source.get_identifier_reference()?;
+    let symbol = identifier_symbol(semantic.scoping(), id)?;
+    let AstKind::VariableDeclarator(d) = semantic.symbol_declaration(symbol).kind() else {
+        return None;
+    };
+    let Expression::ArrayExpression(array) = d.init.as_ref()?.get_inner_expression() else {
+        return None;
+    };
+    let home = owner(semantic, id.node_id.get())?;
+    if !matches!(d.id, BindingPattern::BindingIdentifier(_))
+        || d.kind != VariableDeclarationKind::Const
+        || owner(semantic, d.node_id.get()) != Some(home)
+        || array
+            .elements
+            .iter()
+            .any(|e| matches!(e, ArrayExpressionElement::SpreadElement(_)))
+    {
+        return None;
+    }
+    let mut writes = Vec::new();
+    for r in semantic.symbol_references(symbol) {
+        if r.node_id() == id.node_id.get() {
+            continue;
+        }
+        let (node, key, action) = slot_write(semantic, r.node_id(), None)?;
+        let span = semantic.nodes().get_node(node).kind().span();
+        if span.end > source.span().start
+            || !unconditional(semantic, node)
+            || owner(semantic, node) != Some(home)
+        {
+            return None;
+        }
+        match action {
+            Write::Value(rhs) if key == "length" => {
+                Static::static_array_length(stored(semantic, rhs))?;
+            }
+            Write::Value(_) => {
+                array_index(&key)?;
+            }
+            Write::Method(c) => {
+                if c.arguments.iter().any(Argument::is_spread)
+                    || !matches!(
+                        key.as_str(),
+                        "push" | "pop" | "shift" | "unshift" | "reverse" | "splice"
+                    )
+                {
+                    return None;
+                }
+                if key == "splice" {
+                    for bound in c.arguments.iter().take(2) {
+                        Static::static_array_integer(stored(semantic, bound.as_expression()?))?;
+                    }
+                }
+            }
+        }
+        writes.push((span.start, true, key, action));
+    }
+    writes.sort_by_key(|w| w.0);
+    let result = mutated_array(semantic, array, writes, &Copies::new());
+    Some(if holes {
+        result.len
+    } else {
+        result.slots.len()
+    })
+}
+
 fn projected_array<'a>(
     semantic: &Semantic<'a>,
     source: &Expression<'a>,

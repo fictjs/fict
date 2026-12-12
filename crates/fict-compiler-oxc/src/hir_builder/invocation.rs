@@ -69,8 +69,19 @@ pub(super) fn skips_iteration<'a>(
             let Expression::ArrayExpression(a) = literal_members::stored(semantic, source) else {
                 return false;
             };
-            if !seen.insert(a.node_id.get()) || !literal_members::single_use(semantic, source) {
+            if !seen.insert(a.node_id.get()) {
                 return false;
+            }
+            if !literal_members::single_use(semantic, source) {
+                let Some(visits) = literal_members::isolated_edit_count(semantic, source, holes)
+                else {
+                    return false;
+                };
+                count += visits;
+                if count > usize::from(sort || implicit_seed) {
+                    return false;
+                }
+                continue;
             }
             for item in &a.elements {
                 match item {

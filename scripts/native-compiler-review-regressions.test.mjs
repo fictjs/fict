@@ -4763,3 +4763,84 @@ test('reflective memo writes cannot install hidden callbacks or coerce arbitrary
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('array edits skip unreachable snapshot reads only on isolated receivers', async () => {
+  for (const [setup, value] of [
+    ['const a=[1];a.pop();let total=0;total=a.map(()=>n).length', 0],
+    ['const a=[1,2];a.shift();let total=0;total=a.reduce(()=>n)', 2],
+    ['const a=[1];a.length=0;let total=0;total=a.find(()=>n)??0', 0],
+    ['const a=[1,2];a.splice(0,1);let total=0;total=a.reduceRight(()=>n)', 2],
+    ['const a=[];a.length=4;let total=0;total=a.map(()=>n).length', 4],
+    ['const a=[1];a.pop();let total=0;total=[...a].map(()=>n).length', 0],
+    ['let total=0;const a=[1];a.pop();a.forEach(()=>{total=n})', 0],
+  ]) {
+    for (const fine of [true, false]) {
+      assert.deepEqual(
+        await renderCase(
+          {
+            body:
+              'let n=$state(1);' + setup + ';return <button onClick={()=>n++}>{n}:{total}</button>',
+            steps: [record, click, record],
+          },
+          fine,
+        ),
+        ['1:' + value, '2:' + value],
+        setup,
+      )
+    }
+  }
+  for (const setup of [
+    'const a=[1,2];a.pop();let total=0;total=a.map(()=>n).length',
+    'const a=[1];a.shift();a.push(1);let total=0;total=a.map(()=>n).length',
+    'const a=[];a.length=4;let total=0;total=a.find(()=>n)??0',
+    'const a=[];a.length=4;let total=0;total=[...a].map(()=>n).length',
+  ])
+    assertStrictDiagnostic(setup, 'FICT-R006')
+})
+
+test('array edits skip unreachable calls only on isolated receivers', async () => {
+  for (const body of [
+    'const a=[1,2];a.pop();a.map(()=>hits++)',
+    'const a=[];a.push(1);a.forEach(()=>hits++)',
+    'const a=[];a.unshift(1);a.find(()=>hits++)',
+    'const a=[,];a.fill(1);a.forEach(()=>hits++)',
+    'const a=[];a[4]=1;a.some(()=>hits++)',
+    'const a=[1];a.length=2;a.find(()=>hits++)',
+    'const a=[1];a.splice(0,1,2);a.map(()=>hits++)',
+    'const a=[1];a.splice(0,0,2);a.reduce(()=>hits++)',
+    'const a=[1,2];a.pop();a.reduce(()=>hits++,0)',
+    'const a=[1];if(n<0)a.pop();a.map(()=>hits++)',
+    'const a=[1];const b=a;a.pop();b.push(1);a.map(()=>hits++)',
+    'const a=[];a.map=fn=>fn(1);a.map(()=>hits++)',
+    'const a=[1];const r=()=>a.map(()=>hits++);r();a.pop()',
+    'const a=[1];a.pop();const b=[1,2];a.push(...b);a.shift();a.map(()=>hits++)',
+    'const a=[];a.length=1;[...a].map(()=>hits++)',
+    'const a=[1];a.pop();a.map((hits++,()=>1))',
+    'const a=[1];a.pop();a.map(()=>0,hits++)',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const a=[1];a.pop();a.map(()=>hits++)',
+    'const a=[1,2];a.shift();a.reduce(()=>hits++)',
+    'const a=[1,2];a.shift();a.reduceRight(()=>hits++)',
+    'const a=[1];a.length=0;a.find(()=>hits++)',
+    'const a=[1];a.shift();a.filter(()=>hits++)',
+    'const a=[];a.push(1);a.pop();a.forEach(()=>hits++)',
+    'const a=[];a.unshift(1);a.shift();a.every(()=>hits++)',
+    'const a=[1];a.splice(0,1);a.some(()=>hits++)',
+    'const a=[1,2];a.splice(0,1);a.sort(()=>hits++)',
+    'const a=[];a.length=4;a.map(()=>hits++)',
+    'const a=[1];a.pop();[...a].map(()=>hits++)',
+    'const a=[1];a.pop();const run=xs=>xs.map(()=>hits++);run(a)',
+    'const a=[];a[1]=2;a.shift();a.reduceRight(()=>hits++)',
+    'const a=[()=>0,()=>hits++];a.splice(1,1);a.reduce((f)=>f())',
+    'const a=[()=>1,()=>hits++];a.shift();a.reduce((f)=>f())',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
