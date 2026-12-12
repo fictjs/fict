@@ -1674,6 +1674,90 @@ describe('Binding Edge Cases', () => {
       dispose()
     })
 
+    it.each([
+      'textContent',
+      'prop:textContent',
+      'innerHTML',
+      'prop:innerHTML',
+      'dangerouslySetInnerHTML',
+    ])('releases spread children before handing content to %s', key => {
+      const el = document.createElement('article')
+      const title = createSignal('first')
+      const props = createSignal<Record<string, unknown>>({ children: reactive(() => title()) })
+      const root = createRoot(() => spread(el, () => props()))
+      const content = (text: string) => ({
+        [key]: key === 'dangerouslySetInnerHTML' ? { __html: text } : text,
+      })
+      try {
+        expect(el.textContent).toBe('first')
+        batch(() => props(content('second')))
+        expect(el.textContent).toBe('second')
+        batch(() => title('third'))
+        expect(el.textContent).toBe('second')
+        batch(() => props({ children: reactive(() => title()) }))
+        expect(el.textContent).toBe('third')
+        batch(() => props(content('third')))
+        expect(el.textContent).toBe('third')
+        batch(() => props({ children: null }))
+        batch(() => props(content('fourth')))
+        expect(el.textContent).toBe('fourth')
+        batch(() => props({}))
+        expect(el.textContent).toBe('')
+      } finally {
+        root.dispose()
+      }
+    })
+
+    it('retires a spread component before an equal text property takes over', () => {
+      const host = document.createElement('div')
+      const retired: string[] = []
+      const Child = () => {
+        onDestroy(() => {
+          retired.push('child')
+        })
+        return { type: 'b', props: { children: 'same' } }
+      }
+      const props = createSignal<Record<string, unknown>>({ children: { type: Child, props: {} } })
+      const root = createRoot(() => spread(host, () => props()))
+      try {
+        expect(host.querySelector('b')).toBeTruthy()
+        batch(() => props({ textContent: 'same' }))
+        expect(host.innerHTML).toBe('same')
+        expect(retired).toEqual(['child'])
+      } finally {
+        root.dispose()
+      }
+      expect(retired).toEqual(['child'])
+    })
+
+    it('restores the same assigned child when ownership changes twice in a batch', () => {
+      const el = document.createElement('div')
+      const label = createSignal('first')
+      const children = reactive(() => label())
+      const previous = {}
+      const set = (props: Record<string, unknown>) => assign(el, props, false, false, previous)
+      const root = createRoot(() => {
+        set({ children })
+        const count = getCurrentRoot()!.cleanups.length
+        for (let i = 0; i < 5; i++) {
+          batch(() => {
+            set({ textContent: 'middle' })
+            expect(el.textContent).toBe('middle')
+            set({ children })
+          })
+          expect(el.textContent).toBe('first')
+        }
+        expect(getCurrentRoot()!.cleanups).toHaveLength(count)
+      })
+      try {
+        batch(() => label('second'))
+        expect(el.textContent).toBe('second')
+      } finally {
+        root.dispose()
+      }
+      expect(el.textContent).toBe('')
+    })
+
     it('keeps assigned child tracking alive across same-root spread updates', () => {
       const el = document.createElement('div')
       const props = createSignal<Record<string, unknown>>({ children: 'first' })

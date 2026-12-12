@@ -144,8 +144,8 @@ interface StoredEventListener {
 }
 
 interface ChildrenBindingState {
-  cleanup: Cleanup | undefined
-  value: (next?: FictNode | undefined) => FictNode | void
+  cleanup: Cleanup
+  value: (next: FictNode) => void
   owner: RootContext | undefined
 }
 
@@ -2709,13 +2709,11 @@ function createAssignedRefState(
   }
 }
 
-function bindAssignedChildren(
-  node: Element,
-  getValue: () => FictNode,
-  createElementFn?: CreateElementFn,
-): Cleanup {
+function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindingState {
   const hostRoot = getCurrentRoot()
-  const createFn = createElementFn ?? registeredCreateElement
+  const createFn = registeredCreateElement
+  const revision = signal(0)
+  let version = 0
   let currentNodes: Node[] = []
   let currentText: Text | null = null
   let currentRoot: RootContext | null = null
@@ -2782,12 +2780,14 @@ function bindAssignedChildren(
   try {
     dispose = createRenderTransaction(() => {
       if (disposed || isRootDisposed(hostRoot)) return
+      revision()
+      if (assigned === undefined) return
       const root = createRootContext(hostRoot)
       configureRootForDOMParent(root, node, node.ownerDocument ?? document)
       const evaluationRoot = pushRoot(root)
       let value: FictNode
       try {
-        value = getValue()
+        value = resolveAssignedChildrenValue(assigned)
       } catch (error) {
         if (initialHydrating) {
           currentNodes = collectCurrentChildren()
@@ -2826,14 +2826,6 @@ function bindAssignedChildren(
       let ownedNodes: Node[] = []
       let currentHydratedNodes: Node[] | undefined
       let committed = false
-      let released = false
-      const release = () => {
-        if (released) return
-        released = true
-        if (currentRoot === root) currentRoot = null
-        if (currentNodes === ownedNodes) currentNodes = []
-        releaseChildNodes(root, ownedNodes)
-      }
       try {
         const ownerDocument = root.ownerDocument ?? document
         const createValue = () => materializeChild(value, createFn, ownerDocument)
@@ -2846,7 +2838,6 @@ function bindAssignedChildren(
         nodes = toNodeArray(newNode, ownerDocument)
         ownedNodes = nodes
         if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
-          release()
           return
         }
         if (root.suspended && !root.graphSuspended) {
@@ -2855,7 +2846,6 @@ function bindAssignedChildren(
             ownedNodes = []
             initialHydrating = false
           }
-          release()
           return
         }
 
@@ -2875,7 +2865,6 @@ function bindAssignedChildren(
         syncSelectValue(node)
         ownedNodes = currentHydratedNodes ?? nodes
         if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
-          release()
           return
         }
         currentRoot = root
@@ -2888,93 +2877,57 @@ function bindAssignedChildren(
           ownedNodes = []
           initialHydrating = false
         }
-        if (!isAsyncRejection(err) && handleSuspend(err as any, root)) {
-          release()
-          return
-        }
-        if (handleError(err, { source: 'renderChild' }, root)) {
-          release()
-          return
-        }
-        release()
-        throw err
+        if (!isAsyncRejection(err) && handleSuspend(err as any, root)) return
+        if (!handleError(err, { source: 'renderChild' }, root)) throw err
       } finally {
         popRoot(prev)
-        if (committed) {
-          flushOnMount(root)
-        } else {
-          release()
-        }
+        if (committed) flushOnMount(root)
+        else releaseChildNodes(root, ownedNodes)
       }
     })
   } catch (error) {
-    const root = currentRoot
-    const nodes = currentNodes
-    currentRoot = null
-    currentNodes = []
-    releaseChildNodes(root, nodes)
+    clearCurrentNodes()
     throw error
   }
 
-  return () => {
-    if (disposed) return
-    disposed = true
-    try {
-      dispose()
-    } finally {
-      clearCurrentNodes()
-    }
+  return {
+    owner: hostRoot,
+    value(next) {
+      if (assigned === next) return
+      assigned = next
+      // Retire the old subtree before a property can replace its contents.
+      // A version also handles removing and restoring the same child in a batch.
+      revision(++version)
+      if (next === undefined) clearCurrentNodes()
+    },
+    cleanup() {
+      if (disposed) return
+      disposed = true
+      try {
+        dispose()
+      } finally {
+        clearCurrentNodes()
+      }
+    },
   }
 }
 
-function updateChildrenBinding(
-  node: Element,
-  value: FictNode | undefined,
-  createElementFn?: CreateElementFn,
-): void {
-  const host = node as {
-    [CHILDREN_BINDING_CACHE]?: ChildrenBindingState
-  }
-  const createFn = createElementFn ?? registeredCreateElement
-  const owner = getCurrentRoot()
-  let state = host[CHILDREN_BINDING_CACHE]
-
-  if (state && state.owner !== owner) {
-    state.cleanup?.()
-    state.cleanup = undefined
+function updateChildrenBinding(node: Element, value: FictNode): void {
+  const host = node as { [CHILDREN_BINDING_CACHE]?: ChildrenBindingState }
+  const state = host[CHILDREN_BINDING_CACHE]
+  if (state && state.owner === getCurrentRoot()) return state.value(value)
+  if (state) {
     delete host[CHILDREN_BINDING_CACHE]
-    state = undefined
+    state.cleanup()
   }
+  if (value === undefined) return
 
-  if (!state) {
-    const valueSignal = signal<FictNode | undefined>(value)
-    const cleanup = untrack(() =>
-      bindAssignedChildren(
-        node,
-        () => resolveAssignedChildrenValue(valueSignal() as FictNode | undefined),
-        createFn,
-      ),
-    )
-    const nextState: ChildrenBindingState = {
-      cleanup,
-      owner,
-      value: valueSignal,
-    }
-    state = nextState
-    host[CHILDREN_BINDING_CACHE] = nextState
-    registerRootCleanup(() => {
-      state?.cleanup?.()
-      if (state) {
-        state.cleanup = undefined
-      }
-      if (host[CHILDREN_BINDING_CACHE] === state) {
-        delete host[CHILDREN_BINDING_CACHE]
-      }
-    })
-    return
-  }
-
-  state.value(value)
+  const next = untrack(() => bindAssignedChildren(node, value))
+  host[CHILDREN_BINDING_CACHE] = next
+  registerRootCleanup(() => {
+    if (host[CHILDREN_BINDING_CACHE] === next) delete host[CHILDREN_BINDING_CACHE]
+    next.cleanup()
+  })
 }
 
 function updateAssignedRefBinding(node: Element, value: unknown): void {
@@ -3195,7 +3148,7 @@ export function assign(
     if (excludedProps?.has(prop)) return
     if (prop === 'children') {
       if (!skipChildren) {
-        updateChildrenBinding(node, value as FictNode | undefined)
+        updateChildrenBinding(node, (value ?? null) as FictNode)
         prevProps.children = value
       }
     } else {
@@ -3207,7 +3160,9 @@ export function assign(
     if (propertyIsEnumerable.call(props, prop) || excludedProps?.has(prop)) continue
     if ((prop === 'value' || prop === 'prop:value') && node.localName === 'textarea')
       released = true
-    else write(prop, prop === 'children' ? undefined : null)
+    else if (prop === 'children') {
+      if (!skipChildren) updateChildrenBinding(node, undefined)
+    } else write(prop, null)
     // Clearing a removed content property again would destroy the new range.
     delete prevProps[prop]
   }
