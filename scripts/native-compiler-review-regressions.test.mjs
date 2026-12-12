@@ -2779,3 +2779,75 @@ test('copy and reflection helpers capture reads from actual default objects', as
     await assertLiveDouble(run + 'let t=0;t=run({v:2});const total=t*n')
   }
 })
+
+test('calls selected after copying or reflecting an object inspect the stored implementation', async () => {
+  for (const body of [
+    'const run=x=>{const f=Reflect.get(x,"f");f()};run({get f(){return ()=>hits++}})',
+    'const run=x=>{const y={...x};y.f()};run({get f(){return ()=>hits++}})',
+    'const run=x=>{const y={...x};y.f()};run({f(){hits++}})',
+    'const run=x=>{const f=Reflect.get(x,"f");f()};run({f(){hits++}})',
+    'const run=x=>{const y=Object.assign({},x);y.f()};run({get f(){return ()=>hits++}})',
+    'const run=x=>{const y=Object.assign({},x);y.f()};run({f(){hits++}})',
+    'const x={f(){hits++}};const y=Object.assign({},x);y.f()',
+    'const x={get f(){return ()=>hits++}};const y=Object.assign({},x);y.f()',
+    'const x={f(){hits++}};const f=Reflect.get(x,"f");f()',
+    'const run=x=>{const y={...x};const f=y.f;f()};run({f(){hits++}})',
+    'const run=x=>{const {f}={...x};f()};run({f(){hits++}})',
+    'const run=x=>{const {f}=Object.assign({},x);f()};run({f(){hits++}})',
+    'const run=x=>{const y={...x};const {f}=y;f()};run({f(){hits++}})',
+    'const run=x=>{const f=Reflect.get(x,"f");f()};const pass=x=>run(x);pass({f(){hits++}});pass({f(){}})',
+    'const run=x=>{const y={...x};y.f()};const pass=x=>run(x);pass({f(){hits++}});pass({f(){}})',
+    'const run=x=>{const y=Object.assign({},x);y.f()};const pass=x=>run(x);pass({f(){hits++}});pass({f(){}})',
+    'const run=x=>{const y={...x};y.f()};run({get f(){if(hits===0)return ()=>hits++;return ()=>0}})',
+    'const run=x=>x.f();run({get f(){if(hits===0)return ()=>hits++;return ()=>0}})',
+    'const run=x=>{const f=Reflect.get(x,"f");f()};run({get f(){if(hits===0)return ()=>hits++;return ()=>0}})',
+    'const run=x=>{const y={...x.child};y.f()};run({child:{f(){hits++}}})',
+    'const run=x=>{const f=Reflect.get(x.child,"f");f()};run({child:{f(){hits++}}})',
+    'const run=x=>{const y=Object.assign({},x.child);y.f()};run({child:{f(){hits++}}})',
+    'const run=x=>{const y={...x};const z={...y};z.f()};run({f(){hits++}})',
+    'const run=x=>{const y={...x};const z=Object.assign({},y);z.f()};run({f(){hits++}})',
+    'const run=x=>{const f=Reflect.get(x,"f");const b=f.bind(null);b()};run({f(){hits++}})',
+    'const x={f(){}};x.f=()=>hits++;const y={...x};y.f()',
+    'const x={f(){}};x.f=()=>hits++;const f=Reflect.get(x,"f");f()',
+    'const x={f(){}};x.f=()=>hits++;const y=Object.assign({},x);y.f()',
+    'const x={f(){}};const y={...x};y.f=()=>hits++;y.f()',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const run=x=>{const f=Reflect.get(x,"f");f()};run({f(){return 1},get other(){return hits++}})',
+    'const run=x=>{const y={...x};y.f()};run({f(){return 1},other(){hits++}})',
+    'const run=x=>{const y=Object.assign({},x);y.f()};run({f(){return 1},other(){hits++}})',
+    'const run=x=>{const y={...x};[1].map(y.f)};run({f(){return 1},other(){hits++}})',
+    'const run=x=>{const y={...x};return y.f};run({f(){hits++}})',
+    'const run=x=>{const f=Reflect.get(x,"f");return f};run({f(){hits++}})',
+    'const run=x=>{const y={...x};y.f()};run({get f(){return ()=>1}})',
+    'const run=x=>{const f=Reflect.get(x,"f");f()};run({get f(){return ()=>1}})',
+    'const x={f(){hits++}};x.f=()=>1;const y={...x};y.f()',
+    'const x={f(){hits++}};x.f=()=>1;const f=Reflect.get(x,"f");f()',
+    'const x={f(){hits++}};x.f=()=>1;const y=Object.assign({},x);y.f()',
+    'const x={f(){}};const y={...x};x.f=()=>hits++;y.f()',
+    'const x={f(){}};const y=Object.assign({},x);x.f=()=>hits++;y.f()',
+    'const x={f(){}};const f=Reflect.get(x,"f");x.f=()=>hits++;f()',
+    'const x={f(){hits++}};const y={...x};y.f=()=>1;y.f()',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('calls through copied and reflected functions retain their captured reads', async () => {
+  for (const body of [
+    'const y={...x};return y.f()',
+    'const y=Object.assign({},x);return y.f()',
+    'const f=Reflect.get(x,"f");return f()',
+  ])
+    for (const source of ['{f(){return n*2}}', '{get f(){return ()=>n*2}}']) {
+      const run = 'const run=(x=' + source + ')=>{' + body + '};'
+      assertStrictDiagnostic(run + 'let total=0;total=run()', 'FICT-R006')
+      await assertLiveDouble(run + 'const total=run()')
+    }
+})

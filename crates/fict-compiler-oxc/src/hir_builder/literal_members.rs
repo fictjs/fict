@@ -306,6 +306,59 @@ pub(super) fn reflected<'r, 'a: 'r>(
     Some((source, static_from_entries_key_name(key)?))
 }
 
+/// A fresh, single-source copy stores the values read at the copy site.
+/// Keep that source occurrence for ordering with writes to the original.
+pub(super) fn copy_source<'r, 'a: 'r>(
+    semantic: &Semantic<'a>,
+    source: &'r Expression<'a>,
+) -> Option<&'r Expression<'a>> {
+    match stored(semantic, source) {
+        Expression::ObjectExpression(obj)
+            if let [ObjectPropertyKind::SpreadProperty(spread)] = obj.properties.as_slice() =>
+        {
+            Some(&spread.argument)
+        }
+        Expression::CallExpression(call)
+            if let [dest, from] = call.arguments.as_slice()
+                && let Expression::ObjectExpression(obj) =
+                    dest.as_expression()?.get_inner_expression()
+                && obj.properties.is_empty() =>
+        {
+            let path = super::static_alias_source_path(
+                semantic.scoping(),
+                stored(semantic, &call.callee),
+            )?;
+            if matches!(&path.root, super::StaticAliasRoot::UnresolvedGlobal(root) if root == "Object")
+                && path.properties == ["assign"]
+            {
+                return from.as_expression();
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn invoked_slot<'r, 'a: 'r>(
+    semantic: &Semantic<'a>,
+    value: &'r Expression<'a>,
+) -> Option<(&'r Expression<'a>, String)> {
+    if let Some(member) = value.get_member_expr() {
+        return Some((member.object(), member_key(semantic, member)?));
+    }
+    if let Expression::CallExpression(call) = value {
+        return reflected(semantic, call);
+    }
+    let symbol = identifier_symbol(semantic.scoping(), value.get_identifier_reference()?)?;
+    if !semantic.scoping().symbol_is_mutated(symbol)
+        && let AstKind::VariableDeclarator(d) = semantic.symbol_declaration(symbol).kind()
+        && let [key] = binding_path(&d.id, symbol)?.as_slice()
+    {
+        return Some((d.init.as_ref()?, key.clone()));
+    }
+    None
+}
+
 pub(super) fn access<'r, 'a: 'r>(
     semantic: &Semantic<'a>,
     member: &'r MemberExpression<'a>,
@@ -539,17 +592,6 @@ pub(super) fn lookup<'r, 'a: 'r>(
         let key = keys.last()?;
         let slot = match current {
             Expression::ObjectExpression(object) => {
-                // A spread copies the result of a read, never the accessor.
-                // Follow a single source only for possible values, not for
-                // proving that an escaped slot has remained unchanged.
-                if !require_stable
-                    && kind == PropertyKind::Init
-                    && let [ObjectPropertyKind::SpreadProperty(spread)] =
-                        object.properties.as_slice()
-                {
-                    current = &spread.argument;
-                    continue;
-                }
                 let mut selected = None;
                 let mut setter = false;
                 for entry in object.properties.iter().rev() {

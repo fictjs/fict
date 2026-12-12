@@ -54,6 +54,17 @@ impl Use {
         let slot = if self.path.is_empty() {
             Some(source)
         } else {
+            if matches!(self.action, Action::Invoke(_))
+                && let Some(getter) = literal_members::lookup(
+                    semantic,
+                    source,
+                    self.path.clone(),
+                    PropertyKind::Get,
+                    false,
+                )
+            {
+                return literal_members::results(semantic, getter);
+            }
             let kind = if self.action == Action::Get {
                 PropertyKind::Get
             } else {
@@ -196,44 +207,67 @@ impl<'a> Callbacks<'a> {
         let mut pending = vec![callee];
         let mut values = Vec::new();
         let mut seen = BTreeSet::new();
-        while let Some(expression) = pending.pop() {
+        'targets: while let Some(expression) = pending.pop() {
             let value = literal_members::stored(semantic, expression);
             if !seen.insert(value.node_id()) {
                 continue;
             }
-            if let Some(member) = value.get_member_expr()
-                && let Some(key) = literal_members::member_key(semantic, member)
-            {
-                let (writes, replaced) =
-                    literal_members::replacements(semantic, member.object(), &key);
-                pending.extend(writes);
-                if replaced {
-                    continue;
-                }
-            }
-            if matches!(value, Expression::Identifier(_)) || value.get_member_expr().is_some() {
+            let action = Action::Invoke(site);
+            if matches!(value, Expression::Identifier(_)) {
                 let (selected, complete) = self.project(
                     semantic,
                     value,
                     Use {
                         path: Vec::new(),
-                        action: Action::Invoke(site),
+                        action,
                     },
                 );
                 pending.extend(selected);
                 if complete {
                     continue;
                 }
-                // The read itself schedules the accessor. This separate use
-                // calls the function it returned, including through aliases.
-                if let Some(getter) =
-                    literal_members::lookup(semantic, value, Vec::new(), PropertyKind::Get, false)
-                {
+            }
+            if let Some((mut source, key)) = literal_members::invoked_slot(semantic, value) {
+                // A copy preserves the selected value, not a live link to
+                // subsequent mutations of its source. Check each occurrence
+                // independently, starting at the actual call.
+                let mut copies = BTreeSet::new();
+                loop {
+                    let (writes, replaced) = literal_members::replacements(semantic, source, &key);
+                    pending.extend(writes);
+                    if replaced {
+                        continue 'targets;
+                    }
+                    let Some(from) = literal_members::copy_source(semantic, source) else {
+                        break;
+                    };
+                    if !copies.insert(from.node_id()) {
+                        continue 'targets;
+                    }
+                    source = from;
+                }
+                let (selected, complete) = self.project(
+                    semantic,
+                    source,
+                    Use {
+                        path: vec![key.clone()],
+                        action,
+                    },
+                );
+                pending.extend(selected);
+                if complete {
+                    continue;
+                }
+                let slot = |kind| {
+                    literal_members::lookup(semantic, source, vec![key.clone()], kind, false)
+                };
+                if let Some(getter) = slot(PropertyKind::Get) {
                     pending.extend(literal_members::results(semantic, getter));
                     continue;
                 }
-                // A stored alias may have projected a data field of the object
-                // returned by an intermediate getter. Keep ordinary checks too.
+                pending.extend(slot(PropertyKind::Init));
+            } else if matches!(value, Expression::Identifier(_)) {
+                // Destructured bindings may project through multiple levels.
                 pending.extend(literal_members::lookup(
                     semantic,
                     value,
@@ -243,18 +277,6 @@ impl<'a> Callbacks<'a> {
                 ));
             }
             match value {
-                Expression::CallExpression(call)
-                    if let Some((receiver, key)) = literal_members::reflected(semantic, call)
-                        && let Some(getter) = literal_members::lookup(
-                            semantic,
-                            receiver,
-                            vec![key],
-                            PropertyKind::Get,
-                            false,
-                        ) =>
-                {
-                    pending.extend(literal_members::results(semantic, getter));
-                }
                 Expression::CallExpression(call)
                     if let Some(member) = call.callee.get_member_expr()
                         && member.static_property_name() == Some("bind")
