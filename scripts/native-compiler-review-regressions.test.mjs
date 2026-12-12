@@ -6298,3 +6298,52 @@ test('track the actual elements written by Reflect.set on arrays', async () => {
     await assertLiveDouble(setup)
   }
 })
+
+test('follow indexed array descriptors through movement and iteration', async () => {
+  for (const setup of [
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true,enumerable:true});const total=a.at(0)',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true,enumerable:true});const total=a.map(x=>x)[0]',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true,enumerable:true});const total=[...a][0]',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true,enumerable:true});a.unshift(2);const total=a[1]',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true,enumerable:true});const total=Reflect.get(a,0)',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true,enumerable:true});const total=a.join("")',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true,enumerable:true});const total=({...a})[0]??2*n',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true});const total=a.at(0)',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true});const total=a.map(x=>x)[0]',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true});const total=[...a][0]',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true});a.unshift(2);const total=a[1]',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true});const total=Reflect.get(a,0)',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true});const total=a.join("")',
+    'const a=[];Reflect.defineProperty(a,0,{value:n*2,writable:true,configurable:true});const total=a.at(0)',
+    'const a=[];Reflect.defineProperty(a,0,{value:n*2,writable:true,configurable:true});const total=a.map(x=>x)[0]',
+    'const a=[];Reflect.defineProperty(a,0,{value:n*2,writable:true,configurable:true});const total=[...a][0]',
+    'const a=[];Reflect.defineProperty(a,0,{value:n*2,writable:true,configurable:true});a.unshift(2);const total=a[1]',
+    'const a=[];Reflect.defineProperty(a,0,{value:n*2,writable:true,configurable:true});const total=Reflect.get(a,0)',
+    'const a=[];Reflect.defineProperty(a,0,{value:n*2,writable:true,configurable:true});const total=a.join("")',
+    'const a=[];Object.defineProperties(a,{0:{value:n*2,writable:true,configurable:true}});const total=a.at(0)',
+    'const a=[];Object.defineProperties(a,{0:{value:n*2,writable:true,configurable:true}});const total=a.map(x=>x)[0]',
+    'const a=[];Object.defineProperties(a,{0:{value:n*2,writable:true,configurable:true}});const total=[...a][0]',
+    'const a=[];Object.defineProperties(a,{0:{value:n*2,writable:true,configurable:true}});a.unshift(2);const total=a[1]',
+    'const a=[];Object.defineProperties(a,{0:{value:n*2,writable:true,configurable:true}});const total=Reflect.get(a,0)',
+    'const a=[];Object.defineProperties(a,{0:{value:n*2,writable:true,configurable:true}});const total=a.join("")',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true,enumerable:true});a[0]=2;const total=a[0]*n',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true,enumerable:true});a.fill(2);const total=a[0]*n',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true,enumerable:true});a.length=0;const total=(a[0]??2)*n',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true});a[0]=2;const total=a[0]*n',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true});a.fill(2);const total=a[0]*n',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true});a.length=0;const total=(a[0]??2)*n',
+    'const a=[];Object.defineProperty(a,"0",{value:n*2,writable:true,configurable:true});const total=({...a})[0]??2*n',
+    'const a=[];Reflect.defineProperty(a,0,{value:n*2,writable:true,configurable:true});a[0]=2;const total=a[0]*n',
+    'const a=[];Reflect.defineProperty(a,0,{value:n*2,writable:true,configurable:true});a.fill(2);const total=a[0]*n',
+    'const a=[];Reflect.defineProperty(a,0,{value:n*2,writable:true,configurable:true});a.length=0;const total=(a[0]??2)*n',
+    'const a=[];Reflect.defineProperty(a,0,{value:n*2,writable:true,configurable:true});const total=({...a})[0]??2*n',
+    'const a=[];Object.defineProperty(a,0,{value:untrack(()=>n*2),writable:true});const total=a.at(0)*n',
+    'const a=[];Object.defineProperty(a,0,{value:n*2,writable:true,configurable:true});a.unshift(2);const total=a[0]*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

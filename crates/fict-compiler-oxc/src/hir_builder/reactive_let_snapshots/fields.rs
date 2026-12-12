@@ -14,6 +14,7 @@ pub(super) enum Property {
     Data(String),
     Hidden(String),
     Element(NodeId),
+    HiddenElement(NodeId, String),
 }
 
 struct Update<'a> {
@@ -281,13 +282,17 @@ impl<'a> LetSnapshots<'_, 'a> {
                     }
                     if !data.is_empty() {
                         let (protected, enumerable) = self.attributes(target, &name, d);
-                        let key = if enumerable {
-                            Property::Data(name)
-                        } else {
-                            Property::Hidden(name)
-                        };
+                        let indexed =
+                            !replaced && data.len() == 1 && self.array_slot(target, &name);
                         values.extend(data.into_iter().map(|value| Update {
-                            key: key.clone(),
+                            key: match (indexed, enumerable) {
+                                (true, true) => Property::Element(value.node_id()),
+                                (true, false) => {
+                                    Property::HiddenElement(value.node_id(), name.clone())
+                                }
+                                (false, true) => Property::Data(name.clone()),
+                                (false, false) => Property::Hidden(name.clone()),
+                            },
                             value,
                             protected: throwing && protected,
                         }));
@@ -582,10 +587,13 @@ impl<'a> LetSnapshots<'_, 'a> {
         let fields = self.fields.get_or_init(|| self.index());
         let enumerable = matches!(property, Property::Data(_));
         let (end, reads) = match property {
-            Property::Element(value) => {
+            Property::Element(value) | Property::HiddenElement(value, _) => {
                 let nodes = self.semantic.nodes();
                 for (id, key) in fields.element_copies.get(&value).into_iter().flatten() {
-                    if owner(self.semantic, *id) == Some(home)
+                    // Object spread skips a non-enumerable index. Moving
+                    // the value to a fresh index creates a new data property.
+                    if !matches!(&property,Property::HiddenElement(_,hidden) if hidden==key)
+                        && owner(self.semantic, *id) == Some(home)
                         && let Some(name) = self.copied_slot(*id, key, true)
                     {
                         pending.push((
