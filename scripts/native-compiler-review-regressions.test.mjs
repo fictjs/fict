@@ -1631,3 +1631,28 @@ test('dynamic keys on a container a callback creates are not FICT-H', async () =
     )
   }
 })
+
+async function assertLiveDouble(setup) {
+  for (const fine of [true, false]) {
+    const body =
+      'let n=$state(1);' + setup + ';return <button onClick={()=>n++}>{n}:{total}</button>'
+    assert.deepEqual(
+      await renderCase({ body, steps: [record, click, record, click, record] }, fine),
+      ['1:2', '2:4', '3:6'],
+      setup,
+    )
+  }
+}
+
+test('synchronous calls retain captured state through immutable function aliases', async () => {
+  for (const setup of [
+    'const read=()=>n;const alias=read;const total=alias()*2',
+    'const read=()=>n*2;const a=read;const b=a;const total=b()',
+    'const read=()=>n;const total=read.call(null)*2',
+    'const read=()=>n;const total=read.apply(null,[])*2',
+    'const read=()=>n;const bound=read.bind(null);const total=bound()*2',
+    'const read=()=>n;const total=(0,read)()*2',
+    'const read=()=>n;const total=(true?read:read)()*2',
+  ])
+    await assertLiveDouble(setup)
+})

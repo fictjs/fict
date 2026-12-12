@@ -884,11 +884,44 @@ impl<'a> LexicalCaptures<'a, '_> {
                 }
             }
             Expression::Identifier(id) => {
+                // The reactive set includes aliases of closures. Follow stable aliases
+                // to the original body, even when the alias is itself a root.
                 if let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
-                    && (self.include_direct || !self.roots.contains(&symbol))
+                    && (self.include_direct
+                        || !self.roots.contains(&symbol)
+                        || !self.semantic.scoping().symbol_is_mutated(symbol))
                     && self.followed.insert(symbol)
                 {
                     self.pending.push(symbol);
+                }
+            }
+            Expression::SequenceExpression(seq) => {
+                if let Some(last) = seq.expressions.last() {
+                    self.invoke(last);
+                }
+            }
+            Expression::ConditionalExpression(cond) => {
+                self.invoke(&cond.consequent);
+                self.invoke(&cond.alternate);
+            }
+            Expression::LogicalExpression(logical) => {
+                self.invoke(&logical.left);
+                self.invoke(&logical.right);
+            }
+            Expression::CallExpression(call) => {
+                // Creating a bound function is inert. Its target runs only here,
+                // when the returned value is itself invoked.
+                if let Some(member) = call.callee.get_member_expr()
+                    && member.static_property_name() == Some("bind")
+                {
+                    self.invoke(member.object());
+                }
+            }
+            expr if expr.is_member_expression() => {
+                if let Some(member) = expr.as_member_expression()
+                    && matches!(member.static_property_name(), Some("call" | "apply"))
+                {
+                    self.invoke(member.object());
                 }
             }
             _ => {}
@@ -906,8 +939,10 @@ impl<'a> LexicalCaptures<'a, '_> {
                     self.visit_function_body(body);
                 }
             }
-            AstKind::VariableDeclarator(declarator) => {
-                if let Some(init) = &declarator.init {
+            AstKind::VariableDeclarator(decl) => {
+                if let Some(init) = &decl.init
+                    && matches!(decl.id, BindingPattern::BindingIdentifier(_))
+                {
                     self.invoke(init);
                 }
             }
