@@ -165,6 +165,7 @@ impl<'a> Visit<'a> for Schedule<'a> {
 }
 
 enum Change {
+    Shape(Value, ArrayShape),
     Local(SymbolId, Value),
     Field(Value, String, Option<Value>),
     Visibility((Value, String), bool),
@@ -593,7 +594,49 @@ impl<'s> ClassBindingCollector<'s> {
         }
     }
 
+    fn resize(&mut self, dest: Value, prefix: usize, complete: bool) {
+        let shape = self.arrays[&dest];
+        self.changes.push(Change::Shape(dest, shape));
+        self.arrays.insert(dest, ArrayShape { prefix, complete });
+        if prefix < shape.prefix || !shape.complete {
+            let deleted: Vec<_> = self.fields[&dest]
+                .keys()
+                .filter(|k| literal_members::array_index(k).is_some_and(|i| i >= prefix))
+                .cloned()
+                .collect();
+            for key in deleted {
+                self.remove(dest, key);
+            }
+        }
+    }
+
     fn put(&mut self, dest: Value, key: String, value: Value) {
+        if let Some(&shape) = self.arrays.get(&dest) {
+            if key == "length" {
+                // Truncation deletes entries. Extending later only creates holes.
+                let length = match self.semantic.nodes().get_node(value.0).kind() {
+                    AstKind::NumericLiteral(v)
+                        if v.value <= f64::from(u32::MAX) && v.value.fract() == 0.0 =>
+                    {
+                        Some(v.value as usize)
+                    }
+                    AstKind::StringLiteral(v) => v.value.parse::<u32>().ok().map(|n| n as usize),
+                    _ => None,
+                };
+                match length {
+                    Some(n) if shape.complete || n <= shape.prefix => self.resize(dest, n, true),
+                    Some(_) => self.resize(dest, shape.prefix, false),
+                    None => self.resize(dest, 0, false),
+                }
+                return;
+            }
+            if shape.complete
+                && let Some(i) = literal_members::array_index(&key)
+                && i >= shape.prefix
+            {
+                self.resize(dest, i + 1, true);
+            }
+        }
         let old = self
             .fields
             .entry(dest)
@@ -605,6 +648,9 @@ impl<'s> ClassBindingCollector<'s> {
     fn restore(&mut self, from: usize) {
         for change in self.changes.drain(from..).rev() {
             match change {
+                Change::Shape(dest, old) => {
+                    self.arrays.insert(dest, old);
+                }
                 Change::Local(symbol, old) => {
                     self.values.insert(symbol, old);
                 }

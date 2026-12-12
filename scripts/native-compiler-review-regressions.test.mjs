@@ -7444,3 +7444,27 @@ test('isolate factory arguments and match spread slots and rest parameters', () 
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('track indexed writes and length changes before component array reads', () => {
+  for (const [declarations, tag] of [
+    ['const f=x=>x;const a=[];a[0]=class{};const View=f(...a)', 'View'],
+    ['const f=(x=class{})=>x;const a=[()=>null];a.length=0;const View=f(...a)', 'View'],
+    ['const a=[];a[1]=class{};const [,View]=[...a]', 'View'],
+    ["const a=[];Reflect.set(a,'1',class{});const f=(x,y)=>y;const View=f(...a)", 'View'],
+    [
+      'const a=[class{}];function uncalled(){a.length=0}const UI={get View(){return a[0]}}',
+      'UI.View',
+    ],
+    ['const a=[];a.length=2;const [, , View]=[...a,class{}]', 'View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['const f=(x=class{})=>x;const a=[];a[0]=()=>null;const View=f(...a)', 'View'],
+    ['const f=x=>x;const a=[class{}];a.length=0;const View=f(...a)', 'View'],
+    ['const a=[class{}];a.length=0;a.length=1;const [View=()=>null]=a', 'View'],
+    ['const a=[];a[0]=class{};delete a[0];const [View=()=>null]=a', 'View'],
+    ['const a=[class{}];a.length=globalThis.len;const f=x=>x;const View=f(...a)', 'View'],
+    ['const a=[class{}];a.length=0;const [View]=a', 'View'],
+  ])
+    assertClassComponent(declarations, tag, false)
+})
