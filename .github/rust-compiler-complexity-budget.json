@@ -12,9 +12,9 @@
     "fileOverrideRatchetReductionLines": 100
   },
   "total": {
-    "reviewedLines": 204320,
-    "maxLines": 208056,
-    "rationale": "Use the pre-review checkout as the baseline. Shared resolution of invoked helper bodies, argument flow, accessor paths and observed snapshot writes belongs in the OXC frontend. The remaining crates retain their original ceilings."
+    "reviewedLines": 208024,
+    "maxLines": 212179,
+    "rationale": "Review the isolated release checkout at f2a79d64 after the initial shared invocation work. The second pass covers array state at copy sites and receiver identity across calls, descriptors and plain property snapshots. Only the OXC analysis boundary grows. Retain all other crate and file ceilings."
   },
   "defaultFileMaxLines": 2000,
   "crates": {
@@ -28,9 +28,9 @@
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 132444,
-      "maxLines": 136180,
-      "rationale": "The shared invocation and literal-member analysis follows callbacks, selected getters and parameter defaults for both reactive reads and memo effects. Mutable-local diagnostics also need to trace which writes reach consumers. Retain the existing per-file limits, including the default for the new invocation module."
+      "reviewedLines": 136148,
+      "maxLines": 140303,
+      "rationale": "The OXC frontend resolves sparse edits and call arguments, shares an index of method writes across read and purity analysis, and follows plain property snapshots to their consumers. Compare with the isolated release build at f2a79d64 and keep the existing reserve policy."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,
