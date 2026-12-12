@@ -136,6 +136,7 @@ pub(super) struct RuntimeCallContracts {
     pub(super) replaced_array_prototypes: BTreeSet<String>,
     pub(super) intact_array_methods: BTreeSet<(u32, u32)>,
     pub(super) writes: BTreeSet<(u32, u32)>,
+    pub(super) copies: BTreeSet<(u32, u32)>,
     pub(super) writes_first: BTreeSet<(u32, u32)>,
 }
 
@@ -617,12 +618,27 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
         walk_member_expression(self, member);
     }
 
+    fn visit_object_property_kind(&mut self, entry: &ObjectPropertyKind<'a>) {
+        if let ObjectPropertyKind::SpreadProperty(spread) = entry {
+            for getter in super::literal_members::copied_getters(self.semantic, &spread.argument) {
+                self.enqueue_callback(getter);
+            }
+        }
+        oxc::ast_visit::walk::walk_object_property_kind(self, entry);
+    }
+
     fn visit_variable_declarator(&mut self, decl: &VariableDeclarator<'a>) {
-        if let (BindingPattern::ObjectPattern(pattern), Some(init)) = (&decl.id, &decl.init) {
-            for property in &pattern.properties {
-                if let Some(key) = property.key.static_name()
-                    && let Some(getter) =
-                        possible_member(self.semantic, init, &key, PropertyKind::Get)
+        if let Some(init) = &decl.init
+            && !matches!(decl.id, BindingPattern::BindingIdentifier(_))
+        {
+            for id in decl.id.get_binding_identifiers() {
+                for getter in super::literal_members::pattern_input(
+                    self.semantic,
+                    id.node_id.get(),
+                    decl.node_id.get(),
+                    init,
+                )
+                .getters
                 {
                     self.enqueue_callback(getter);
                 }
@@ -694,6 +710,22 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
         let callee = call.callee.get_inner_expression();
         if self.enqueue_call(callee, Some(call.node_id.get())) {
             return;
+        }
+        if self
+            .runtime_calls
+            .copies
+            .contains(&(call.span.start, call.span.end))
+        {
+            for source in call
+                .arguments
+                .iter()
+                .skip(1)
+                .filter_map(Argument::as_expression)
+            {
+                for getter in super::literal_members::copied_getters(self.semantic, source) {
+                    self.enqueue_callback(getter);
+                }
+            }
         }
         if let Some(member) = callee.get_member_expr()
             && let Some(method) = member.static_property_name()

@@ -183,6 +183,45 @@ fn select<'r, 'a: 'r>(
     lookup(semantic, expression, keys, kind, true)
 }
 
+/// Follow stored aliases without re-evaluating the initializer.
+pub(super) fn stored<'r, 'a: 'r>(
+    semantic: &Semantic<'a>,
+    mut expr: &'r Expression<'a>,
+) -> &'r Expression<'a> {
+    let mut seen = BTreeSet::new();
+    while let Expression::Identifier(id) = expr.get_inner_expression()
+        && let Some(symbol) = identifier_symbol(semantic.scoping(), id)
+        && seen.insert(symbol)
+        && !semantic.scoping().symbol_is_mutated(symbol)
+        && let AstKind::VariableDeclarator(d) = semantic.symbol_declaration(symbol).kind()
+        && matches!(d.id, BindingPattern::BindingIdentifier(_))
+        && let Some(init) = &d.init
+    {
+        expr = init;
+    }
+    expr.get_inner_expression()
+}
+
+pub(super) fn copied_getters<'r, 'a: 'r>(
+    semantic: &Semantic<'a>,
+    expr: &'r Expression<'a>,
+) -> Vec<&'r Expression<'a>> {
+    let mut getters = Vec::new();
+    if let Expression::ObjectExpression(object) = stored(semantic, expr) {
+        let mut keys = BTreeSet::new();
+        for entry in object.properties.iter().rev() {
+            if let ObjectPropertyKind::ObjectProperty(p) = entry
+                && p.kind != PropertyKind::Set
+                && p.key.static_name().is_none_or(|key| keys.insert(key))
+                && p.kind == PropertyKind::Get
+            {
+                getters.push(&p.value);
+            }
+        }
+    }
+    getters
+}
+
 pub(super) fn access<'r, 'a: 'r>(
     semantic: &Semantic<'a>,
     member: &'r MemberExpression<'a>,
@@ -308,7 +347,7 @@ fn lookup<'r, 'a: 'r>(
 
 pub(super) struct PatternInput<'r, 'a> {
     pub value: &'r Expression<'a>,
-    pub getter: Option<&'r Expression<'a>>,
+    pub getters: Vec<&'r Expression<'a>>,
     pub evaluated: Vec<&'a Expression<'a>>,
     pub skipped: Vec<Span>,
 }
@@ -338,7 +377,7 @@ pub(super) fn pattern_input<'r, 'a: 'r>(
         .collect();
     let mut path = Vec::new();
     let mut value = Some(source);
-    let mut getter = None;
+    let mut getters = Vec::new();
     let mut evaluated = Vec::new();
     let mut skipped = Vec::new();
     for parent in parents.into_iter().rev() {
@@ -352,6 +391,17 @@ pub(super) fn pattern_input<'r, 'a: 'r>(
             AstKind::BindingProperty(p) => (p.key.static_name().map(|k| k.into_owned()), None),
             AstKind::ArrayPattern(p) => (index_of(&p.elements, span), None),
             AstKind::ArrayAssignmentTarget(p) => (index_of(&p.elements, span), None),
+            AstKind::BindingRestElement(_) | AstKind::AssignmentTargetRest(_)
+                if matches!(
+                    nodes.parent_kind(parent.id()),
+                    AstKind::ObjectPattern(_) | AstKind::ObjectAssignmentTarget(_)
+                ) =>
+            {
+                if let Some(obj) = value {
+                    getters.extend(copied_getters(semantic, obj));
+                }
+                continue;
+            }
             AstKind::AssignmentPattern(p) => (None, Some(&p.right)),
             AstKind::AssignmentTargetWithDefault(p) => (None, Some(&p.init)),
             _ => continue,
@@ -362,7 +412,7 @@ pub(super) fn pattern_input<'r, 'a: 'r>(
                 let keys = || path.iter().rev().cloned().collect();
                 value = select(semantic, source, keys(), PropertyKind::Init);
                 if value.is_none() {
-                    getter = lookup(semantic, source, keys(), PropertyKind::Get, false);
+                    getters.extend(lookup(semantic, source, keys(), PropertyKind::Get, false));
                 }
             }
         } else if default.is_none() {
@@ -384,7 +434,7 @@ pub(super) fn pattern_input<'r, 'a: 'r>(
     }
     PatternInput {
         value: value.unwrap_or(source),
-        getter,
+        getters,
         evaluated,
         skipped,
     }

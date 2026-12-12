@@ -1996,3 +1996,31 @@ test('destructuring a getter observes its body at projection time', async () => 
     assertStrictDiagnostic(setup, 'FICT-R006')
   await assertLiveDouble('let t=0;({t}={get v(){return n},t:2});const total=t*n')
 })
+
+test('object copying observes enumerable getters and rejects hidden memo writes', async () => {
+  for (const setup of [
+    'const b={...src};const total=b.v*2',
+    'const {...b}=src;const total=b.v*2',
+    'const total=Object.values(src)[0]*2',
+    'const total=Object.entries(src)[0][1]*2',
+  ])
+    await assertLiveDouble('const src={get v(){return n}};' + setup)
+  for (const setup of [
+    'const b={...src};return b.v*n',
+    'const {...b}=src;return b.v*n',
+    'const b=Object.assign({},src);return b.v*n',
+    'const assign=Object.assign;const b=assign({},src);return b.v*n',
+    'const {box:{v}}={box:src};return v*n',
+  ])
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{const src={get v(){hits++;return 2}};' + setup + '})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  for (const setup of [
+    'const b={...src};return b.v*n',
+    'const {...b}=src;return b.v*n',
+    'const b=Object.assign({},src);return b.v*n',
+  ])
+    await assertLiveDouble('const total=$memo(()=>{const src={get v(){return 2}};' + setup + '})')
+})

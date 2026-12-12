@@ -112,9 +112,9 @@ pub(super) fn collect<'a>(
             && !matches!(d.id, BindingPattern::BindingIdentifier(_))
         {
             for id in d.id.get_binding_identifiers() {
-                if let Some(getter) =
+                for getter in
                     literal_members::pattern_input(semantic, id.node_id.get(), node.id(), expr)
-                        .getter
+                        .getters
                 {
                     captured.extend(getter_reads(semantic, &roots, getter));
                 }
@@ -1001,6 +1001,15 @@ pub(super) fn callback_index(scoping: &Scoping, callee: &Expression<'_>) -> Opti
 }
 
 impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
+    fn visit_object_property_kind(&mut self, entry: &OxcObjectPropertyKind<'a>) {
+        if let OxcObjectPropertyKind::SpreadProperty(spread) = entry {
+            for getter in literal_members::copied_getters(self.semantic, &spread.argument) {
+                self.invoke(getter, None);
+            }
+        }
+        oxc::ast_visit::walk::walk_object_property_kind(self, entry);
+    }
+
     fn visit_member_expression(&mut self, member: &MemberExpression<'a>) {
         if let Some(getter) = literal_members::access(self.semantic, member, PropertyKind::Get) {
             self.invoke(getter, None);
@@ -1023,6 +1032,27 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         let callee = call.callee.get_inner_expression();
         let callback = callback_index(self.semantic.scoping(), callee);
+        if let Some(path) = static_alias_source_path(
+            self.semantic.scoping(),
+            literal_members::stored(self.semantic, callee),
+        ) && matches!(&path.root,StaticAliasRoot::UnresolvedGlobal(name) if name=="Object")
+            && let [method] = path.properties.as_slice()
+            && matches!(method.as_str(), "assign" | "entries" | "values")
+        {
+            for arg in call
+                .arguments
+                .iter()
+                .skip(usize::from(method == "assign"))
+                .filter_map(Argument::as_expression)
+            {
+                for getter in literal_members::copied_getters(self.semantic, arg) {
+                    self.invoke(getter, None);
+                }
+                if method != "assign" {
+                    break;
+                }
+            }
+        }
         // Inference handles direct call targets and arguments separately. A snapshot
         // must include their reads as well as those inside the invoked function.
         if self.include_direct || !matches!(callee, Expression::Identifier(_)) {
