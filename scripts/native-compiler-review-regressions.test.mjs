@@ -6853,3 +6853,102 @@ test('terminate branch analysis on cyclic negated aliases', () => {
     killSignal: 'SIGKILL',
   })
 })
+
+test('ignore unreachable class replacements across fixed branches', () => {
+  for (const [code, index] of [
+    ['let View=()=>null;if(false) View=class{};export function Parent(){return <View/>}', -1],
+    ['let View=class{};if(false) View=()=>null;export function Parent(){return <View/>}', 0],
+    ['let View=class{};false && (View=()=>null);export function Parent(){return <View/>}', 0],
+    ['let View=()=>null;true || (View=class{});export function Parent(){return <View/>}', -1],
+    ['let View=()=>null;if(0){View=class{}};export function Parent(){return <View/>}', -1],
+    [
+      'let View=()=>null;if(false) {} else {View=()=>null};export function Parent(){return <View/>}',
+      -1,
+    ],
+    ['let View=()=>null;if(!true)View=class{};export function Parent(){return <View/>}', -1],
+    [
+      'let View=()=>null;const x=false;if(x)View=class{};export function Parent(){return <View/>}',
+      -1,
+    ],
+    [
+      'let View=()=>null;const x=true;x || (View=class{});export function Parent(){return <View/>}',
+      -1,
+    ],
+    ['let View=()=>null;true ? 42 : (View=class{});export function Parent(){return <View/>}', -1],
+    ['let View=()=>null;false ? (View=class{}) : 42;export function Parent(){return <View/>}', -1],
+    [
+      'let View=()=>null;const x=false;!x || (View=class{});export function Parent(){return <View/>}',
+      -1,
+    ],
+    ['let View=()=>null;0 ?? (View=class{});export function Parent(){return <View/>}', -1],
+    ['let View=()=>null;false ?? (View=class{});export function Parent(){return <View/>}', -1],
+    [
+      'let View=()=>null;const change=()=>View=class{};false&&change();export function Parent(){return <View/>}',
+      -1,
+    ],
+    ['let View=()=>null;while(false){ View=class{} };export function Parent(){return <View/>}', -1],
+    ['let View=()=>null;for(;false;){ View=class{} };export function Parent(){return <View/>}', -1],
+    ['let View=()=>null;if(!false){View=class{}};export function Parent(){return <View/>}', 0],
+    [
+      'let View=()=>null;if(true)View=class{};else View=()=>null;export function Parent(){return <View/>}',
+      0,
+    ],
+    [
+      'let View=()=>null;const x=false;if(!x)View=class{};export function Parent(){return <View/>}',
+      0,
+    ],
+    [
+      'let View=()=>null;const x=false;x || (View=class{});export function Parent(){return <View/>}',
+      0,
+    ],
+    [
+      'let View=()=>null;true ? (View=class{}) : (View=()=>null);export function Parent(){return <View/>}',
+      0,
+    ],
+    ['let View=()=>null;false ? 42 : (View=class{});export function Parent(){return <View/>}', 0],
+    [
+      'let View=()=>null;const x=false;!x && (View=class{});export function Parent(){return <View/>}',
+      0,
+    ],
+    ['let View=()=>null;null ?? (View=class{});export function Parent(){return <View/>}', 0],
+    ['let View=()=>null;void 0 ?? (View=class{});export function Parent(){return <View/>}', 0],
+    [
+      'let View=()=>null;const change=()=>View=class{};true&&change();export function Parent(){return <View/>}',
+      0,
+    ],
+    [
+      'const UI={View:class{}};if(0)UI.View=()=>null;export function Parent(){return <UI.View/>}',
+      0,
+    ],
+    [
+      'const UI={View:()=>null};if(0)UI.View=class{};export function Parent(){return <UI.View/>}',
+      -1,
+    ],
+    ['const on=false;const View=on?()=>null:class{};export const tree=<View/>', 0],
+    ['const on=false;const View=on?class{}:()=>null;export const tree=<View/>', -1],
+  ])
+    assertClassSite(code, index)
+})
+
+test('select class values only from evaluated logical operands', () => {
+  for (const [declarations, tag] of [
+    ['const View=true&&class{}', 'View'],
+    ['const View=false||class{}', 'View'],
+    ['const flag=false;const View=flag||class{}', 'View'],
+    ['const View=null??class{}', 'View'],
+    ['const View=undefined??class{}', 'View'],
+    ['const View=class{}??(()=>null)', 'View'],
+    ['const View=!!true?class{}:()=>null', 'View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['const View=false&&class{}', 'View'],
+    ['const View=true||class{}', 'View'],
+    ['const flag=true;const View=flag||class{}', 'View'],
+    ['const View=(()=>null)??class{}', 'View'],
+    ['const undefined=()=>null;const View=undefined??class{}', 'View'],
+    ['const View=0??class{}', 'View'],
+    ['const View=!!false?class{}:()=>null', 'View'],
+  ])
+    assertClassComponent(declarations, tag, false)
+})

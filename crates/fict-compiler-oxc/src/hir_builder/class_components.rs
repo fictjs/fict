@@ -14,13 +14,28 @@ struct Body {
     nested: Vec<NodeId>,
 }
 
-#[derive(Default)]
-struct Schedule {
+struct Schedule<'s> {
+    semantic: &'s Semantic<'s>,
     stack: Vec<NodeId>,
     bodies: BTreeMap<NodeId, Body>,
 }
 
-impl Schedule {
+fn logical_right<'s>(semantic: &Semantic<'s>, e: &LogicalExpression<'s>) -> Option<bool> {
+    match e.operator {
+        OxcLogicalOperator::Coalesce => {
+            let left = literal_members::stored(semantic, &e.left);
+            if matches!(left, Expression::NullLiteral(_)) {
+                Some(true)
+            } else {
+                destructuring_value_is_undefined(semantic.scoping(), left)
+            }
+        }
+        op => literal_members::branch_truth(semantic, &e.left, None)
+            .map(|v| v == (op == OxcLogicalOperator::And)),
+    }
+}
+
+impl Schedule<'_> {
     fn current(&mut self) -> &mut Body {
         self.bodies
             .entry(self.stack.last().copied().unwrap_or(NodeId::ROOT))
@@ -28,7 +43,61 @@ impl Schedule {
     }
 }
 
-impl<'a> Visit<'a> for Schedule {
+impl<'a> Visit<'a> for Schedule<'a> {
+    fn visit_if_statement(&mut self, s: &IfStatement<'a>) {
+        self.visit_expression(&s.test);
+        let test = literal_members::branch_truth(self.semantic, &s.test, None);
+        if test != Some(false) {
+            self.visit_statement(&s.consequent);
+        }
+        if test != Some(true)
+            && let Some(other) = &s.alternate
+        {
+            self.visit_statement(other);
+        }
+    }
+
+    fn visit_while_statement(&mut self, s: &WhileStatement<'a>) {
+        self.visit_expression(&s.test);
+        if literal_members::branch_truth(self.semantic, &s.test, None) != Some(false) {
+            self.visit_statement(&s.body);
+        }
+    }
+
+    fn visit_for_statement(&mut self, s: &ForStatement<'a>) {
+        if let Some(init) = &s.init {
+            self.visit_for_statement_init(init);
+        }
+        if let Some(test) = &s.test {
+            self.visit_expression(test);
+            if literal_members::branch_truth(self.semantic, test, None) == Some(false) {
+                return;
+            }
+        }
+        self.visit_statement(&s.body);
+        if let Some(update) = &s.update {
+            self.visit_expression(update);
+        }
+    }
+
+    fn visit_conditional_expression(&mut self, e: &ConditionalExpression<'a>) {
+        self.visit_expression(&e.test);
+        let test = literal_members::branch_truth(self.semantic, &e.test, None);
+        if test != Some(false) {
+            self.visit_expression(&e.consequent);
+        }
+        if test != Some(true) {
+            self.visit_expression(&e.alternate);
+        }
+    }
+
+    fn visit_logical_expression(&mut self, e: &LogicalExpression<'a>) {
+        self.visit_expression(&e.left);
+        if logical_right(self.semantic, e) != Some(false) {
+            self.visit_expression(&e.right);
+        }
+    }
+
     fn enter_node(&mut self, node: AstKind<'a>) {
         match node {
             AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => {
@@ -84,13 +153,17 @@ impl<'s> ClassBindingCollector<'s> {
         }
     }
 
-    pub(super) fn analyze(&mut self, program: &Program<'_>) {
+    pub(super) fn analyze(&mut self, program: &Program<'s>) {
         enum Step {
             Run(NodeId),
             Enter(NodeId, bool),
             Leave(NodeId, Option<usize>),
         }
-        let mut schedule = Schedule::default();
+        let mut schedule = Schedule {
+            semantic: self.semantic,
+            stack: Vec::new(),
+            bodies: BTreeMap::new(),
+        };
         schedule.visit_program(program);
         let mut active = BTreeSet::new();
         let mut seen = BTreeSet::new();
@@ -151,7 +224,7 @@ impl<'s> ClassBindingCollector<'s> {
         }
     }
 
-    fn check(&mut self, element: &JSXElement<'_>) {
+    fn check(&mut self, element: &JSXElement<'s>) {
         let tag = raw_jsx_name(self.semantic.scoping(), &element.opening_element.name);
         let value = match tag {
             RawJsxName::Component(s) => Some(self.local(s)),
@@ -214,7 +287,7 @@ impl<'s> ClassBindingCollector<'s> {
         Some(value)
     }
 
-    fn defaulted(&self, value: NodeId, default: &Expression<'_>) -> NodeId {
+    fn defaulted(&self, value: NodeId, default: &Expression<'s>) -> NodeId {
         let undefined = match self.semantic.nodes().get_node(value).kind() {
             AstKind::Program(_) => true,
             AstKind::UnaryExpression(e) => e.operator == OxcUnaryOperator::Void,
@@ -241,7 +314,7 @@ impl<'s> ClassBindingCollector<'s> {
         self.fields.insert(id, slots);
     }
 
-    fn value(&self, expr: &Expression<'_>) -> NodeId {
+    fn value(&self, expr: &Expression<'s>) -> NodeId {
         let mut path = Vec::new();
         let mut current = expr;
         let value = loop {
@@ -257,12 +330,22 @@ impl<'s> ClassBindingCollector<'s> {
                     &a.right
                 }
                 Expression::ConditionalExpression(c)
-                    if let Some(test) = literal_members::known_truthiness(&c.test) =>
+                    if let Some(test) =
+                        literal_members::branch_truth(self.semantic, &c.test, None) =>
                 {
                     if test {
                         &c.consequent
                     } else {
                         &c.alternate
+                    }
+                }
+                Expression::LogicalExpression(e)
+                    if let Some(right) = logical_right(self.semantic, e) =>
+                {
+                    if right {
+                        &e.right
+                    } else {
+                        &e.left
                     }
                 }
                 Expression::SequenceExpression(s) if let Some(last) = s.expressions.last() => last,
@@ -280,13 +363,13 @@ impl<'s> ClassBindingCollector<'s> {
         self.select(value, &path).unwrap_or_else(|| expr.node_id())
     }
 
-    fn class(&mut self, class: &Class<'_>) {
+    fn class(&mut self, class: &Class<'s>) {
         if let Some(symbol) = class.id.as_ref().and_then(|id| id.symbol_id.get()) {
             self.bindings.insert(symbol, source_span(class.span));
         }
     }
 
-    fn declare(&mut self, d: &VariableDeclarator<'_>) {
+    fn declare(&mut self, d: &VariableDeclarator<'s>) {
         let Some(init) = &d.init else { return };
         if let Some(id) = d.id.get_binding_identifier()
             && let Expression::ClassExpression(c) = init.get_inner_expression()
@@ -339,7 +422,7 @@ impl<'s> ClassBindingCollector<'s> {
         }
     }
 
-    fn object(&mut self, object: &ObjectExpression<'_>) {
+    fn object(&mut self, object: &ObjectExpression<'s>) {
         let mut slots = BTreeMap::new();
         for entry in &object.properties {
             match entry {
@@ -363,7 +446,7 @@ impl<'s> ClassBindingCollector<'s> {
         self.fields.insert(object.node_id.get(), slots);
     }
 
-    fn array(&mut self, array: &ArrayExpression<'_>) {
+    fn array(&mut self, array: &ArrayExpression<'s>) {
         let mut slots = BTreeMap::new();
         for (i, element) in array.elements.iter().enumerate() {
             if element.is_spread() {
@@ -376,7 +459,7 @@ impl<'s> ClassBindingCollector<'s> {
         self.fields.insert(array.node_id.get(), slots);
     }
 
-    fn assign(&mut self, a: &AssignmentExpression<'_>) {
+    fn assign(&mut self, a: &AssignmentExpression<'s>) {
         if a.operator != OxcAssignmentOperator::Assign {
             return;
         }
