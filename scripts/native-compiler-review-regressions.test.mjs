@@ -7337,3 +7337,77 @@ test('retain visibility on descriptor updates and distinguish setter replacement
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('check class results of synchronous local factories at each call', () => {
+  for (const [declarations, tag] of [
+    ['const C=class{};const View=(()=>C)()', 'View'],
+    ['const View=(()=>class{})()', 'View'],
+    ['function make(){return class{}}const View=make()', 'View'],
+    ['const make=()=>({View:class{}});const UI=make()', 'UI.View'],
+    ['const id=x=>x;const View=id(class{})', 'View'],
+    ['const f=({View})=>View;const View=f({View:class{}})', 'View'],
+    ['const choose=(x=class{})=>x;const View=choose()', 'View'],
+    ['const mk=v=>({View:v});const UI=mk(class{});const later=mk(()=>null)', 'UI.View'],
+    ['const o={C:class{},read(){return this.C}};const View=o.read()', 'View'],
+    ['const o={};const init=x=>x.View=class{};init(o)', 'o.View'],
+    ['const o={init(){this.View=class{}}};o.init()', 'o.View'],
+    ['const UI={};function same(v){return v}const copy=same(UI);copy.View=class{}', 'UI.View'],
+    ['const helper=()=>class{};const View=(()=>helper())()', 'View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['const C=class{};const View=(()=>null)', 'View'],
+    ['const id=x=>x;const View=id(()=>null);const C=id(class{})', 'View'],
+    ['const f=({View})=>View;const View=f({View:()=>null,other:class{}})', 'View'],
+    ['const choose=(x=class{})=>x;const View=choose(()=>null)', 'View'],
+    ['const mk=v=>({View:v});const UI=mk(()=>null);const later=mk(class{})', 'UI.View'],
+    ['const o={C:()=>null,read(){return this.C},Other:class{}};const View=o.read()', 'View'],
+    ['const o={View:class{},init(){this.View=()=>null}};o.init()', 'o.View'],
+    [
+      'const UI={View:class{}};function same(v){return v}const copy=same(UI);copy.View=()=>null',
+      'UI.View',
+    ],
+    ['const f=async()=>class{};const View=f()', 'View'],
+    ['function* f(){return class{}}const View=f()', 'View'],
+    ['function f(){return f()}const View=f();class X{}', 'View'],
+  ])
+    assertClassComponent(declarations, tag, false)
+})
+
+test('keep nested factory results and captured fields separate across calls', () => {
+  for (const [declarations, tag] of [
+    [
+      'const make=V=>({get View(){return V}});const UI=make(class{}),next=make(()=>null)',
+      'UI.View',
+    ],
+    ['const make=V=>({box:{View:V}});const UI=make(class{}),next=make(()=>null)', 'UI.box.View'],
+    ['const mk=V=>[{View:V}];const [UI]=mk(class{});const other=mk(()=>null)', 'UI.View'],
+    [
+      'const mk=V=>({View:V});const first=mk(class{}),second=mk(class{});second.View=()=>null',
+      'first.View',
+    ],
+    ['const o={};const mk=V=>({box:V});const first=mk(o);o.View=class{}', 'first.box.View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    [
+      "function make(x){const obj={};Object.defineProperty(obj,'View',{value:x});return obj}const o=make(class{});const UI={View:()=>null,...o}",
+      'UI.View',
+    ],
+    [
+      'const make=V=>({get View(){return V}});const UI=make(()=>null),next=make(class{})',
+      'UI.View',
+    ],
+    ['const make=V=>({box:{View:V}});const UI=make(()=>null),next=make(class{})', 'UI.box.View'],
+    ['const mk=V=>[{View:V}];const [UI]=mk(()=>null);const other=mk(class{})', 'UI.View'],
+    [
+      'const mk=V=>({View:V});const first=mk(()=>null),second=mk(()=>null);second.View=class{}',
+      'first.View',
+    ],
+    [
+      'const o={View:class{}};const mk=V=>({box:V});const first=mk(o);o.View=()=>null',
+      'first.box.View',
+    ],
+  ])
+    assertClassComponent(declarations, tag, false)
+})
