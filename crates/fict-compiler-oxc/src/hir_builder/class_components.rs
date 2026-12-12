@@ -37,6 +37,46 @@ impl<'s> ClassBindingCollector<'s> {
         Some(value)
     }
 
+    fn defaulted(
+        &self,
+        value: Option<&NodeId>,
+        default: Option<&Expression<'_>>,
+    ) -> Option<NodeId> {
+        value
+            .copied()
+            .filter(|&v| match self.semantic.nodes().get_node(v).kind() {
+                AstKind::UnaryExpression(e) => e.operator != OxcUnaryOperator::Void,
+                AstKind::IdentifierReference(i) if i.name == "undefined" => {
+                    identifier_symbol(self.semantic.scoping(), i).is_some()
+                }
+                _ => true,
+            })
+            .or_else(|| default.map(|v| self.value(v)))
+    }
+
+    fn project<'a, 't>(
+        &self,
+        t: &'t AssignmentTargetMaybeDefault<'a>,
+        value: Option<&NodeId>,
+    ) -> Option<(&'t AssignmentTarget<'a>, NodeId)> {
+        let default = match t {
+            AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(d) => Some(&d.init),
+            _ => None,
+        };
+        Some((assignment_binding(t)?, self.defaulted(value, default)?))
+    }
+
+    fn array_rest(&mut self, id: NodeId, value: NodeId, start: usize) {
+        let slots = self.fields[&value]
+            .iter()
+            .filter_map(|(key, &v)| {
+                let index = literal_members::array_index(key)?.checked_sub(start)?;
+                Some((index.to_string(), v))
+            })
+            .collect();
+        self.fields.insert(id, slots);
+    }
+
     fn value(&self, expr: &Expression<'_>) -> NodeId {
         let mut path = Vec::new();
         let mut current = expr;
@@ -88,18 +128,49 @@ impl<'a> Visit<'a> for ClassBindingCollector<'_> {
     fn visit_variable_declarator(&mut self, d: &VariableDeclarator<'a>) {
         walk::walk_variable_declarator(self, d);
         let Some(init) = &d.init else { return };
-        let value = self.value(init);
-        for (symbol, path) in literal_members::static_bindings(&d.id)
-            .into_iter()
-            .flatten()
+        if let Some(id) = d.id.get_binding_identifier()
+            && let Expression::ClassExpression(c) = init.get_inner_expression()
         {
-            if path.is_empty()
-                && let Expression::ClassExpression(c) = init.get_inner_expression()
-            {
-                self.bindings.insert(symbol, source_span(c.span));
+            self.bindings.insert(id.symbol_id(), source_span(c.span));
+        }
+        let mut pending = vec![(&d.id, Some(self.value(init)))];
+        while let Some((pattern, selected)) = pending.pop() {
+            if let BindingPattern::AssignmentPattern(p) = pattern {
+                pending.push((&p.left, self.defaulted(selected.as_ref(), Some(&p.right))));
+                continue;
             }
-            if let Some(v) = self.select(value, &path) {
-                self.values.insert(symbol, v);
+            let Some(value) = selected else { continue };
+            if let BindingPattern::BindingIdentifier(id) = pattern {
+                self.values.insert(id.symbol_id(), value);
+                continue;
+            }
+            let Some(fields) = self.fields.get(&value) else {
+                continue;
+            };
+            if let BindingPattern::ArrayPattern(a) = pattern {
+                for (i, item) in a.elements.iter().enumerate() {
+                    if let Some(next) = item {
+                        pending.push((next, fields.get(&i.to_string()).copied()));
+                    }
+                }
+                if let Some(r) = &a.rest {
+                    self.array_rest(r.node_id.get(), value, a.elements.len());
+                    pending.push((&r.argument, Some(r.node_id.get())));
+                }
+            } else if let BindingPattern::ObjectPattern(o) = pattern {
+                let mut rest = o.rest.as_ref().map(|_| fields.clone());
+                for p in &o.properties {
+                    if let Some(k) = p.key.static_name() {
+                        if let Some(tail) = &mut rest {
+                            tail.remove(k.as_ref());
+                        }
+                        pending.push((&p.value, fields.get(k.as_ref()).copied()));
+                    }
+                }
+                if let (Some(r), Some(rest)) = (&o.rest, rest) {
+                    self.fields.insert(r.node_id.get(), rest);
+                    pending.push((&r.argument, Some(r.node_id.get())));
+                }
             }
         }
     }
@@ -148,22 +219,64 @@ impl<'a> Visit<'a> for ClassBindingCollector<'_> {
         if a.operator != OxcAssignmentOperator::Assign {
             return;
         }
-        let value = self.value(&a.right);
-        if let Some(id) = direct_assignment_target_identifier(&a.left)
-            && let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
-        {
-            self.values.insert(symbol, value);
-            if matches!(
-                a.right.get_inner_expression(),
-                Expression::ClassExpression(_)
-            ) {
-                self.bindings.insert(symbol, source_span(a.span));
+        let mut pending = vec![(&a.left, self.value(&a.right))];
+        while let Some((target, value)) = pending.pop() {
+            if let Some(id) = direct_assignment_target_identifier(target)
+                && let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
+            {
+                self.values.insert(symbol, value);
+                if let AstKind::Class(c) = self.semantic.nodes().get_node(value).kind() {
+                    self.bindings.insert(symbol, source_span(c.span));
+                }
+            } else if let Some(m) = assignment_target_member(target)
+                && let Some(key) = literal_members::member_key(self.semantic, m)
+            {
+                let dest = self.value(m.object());
+                self.fields.entry(dest).or_default().insert(key, value);
+            } else if let Some(fields) = self.fields.get(&value) {
+                if let AssignmentTarget::ArrayAssignmentTarget(p) = target {
+                    for (i, item) in p.elements.iter().enumerate() {
+                        pending.extend(
+                            item.as_ref()
+                                .and_then(|t| self.project(t, fields.get(&i.to_string()))),
+                        );
+                    }
+                    if let Some(r) = &p.rest {
+                        self.array_rest(r.node_id.get(), value, p.elements.len());
+                        pending.push((&r.target, r.node_id.get()));
+                    }
+                } else if let AssignmentTarget::ObjectAssignmentTarget(p) = target {
+                    let mut rest = p.rest.as_ref().map(|_| fields.clone());
+                    for prop in &p.properties {
+                        let key = match prop {
+                            AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(t) => {
+                                let k = t.binding.name.as_str();
+                                if let Some(id) =
+                                    identifier_symbol(self.semantic.scoping(), &t.binding)
+                                    && let Some(v) = self.defaulted(fields.get(k), t.init.as_ref())
+                                {
+                                    self.values.insert(id, v);
+                                }
+                                k.to_owned()
+                            }
+                            AssignmentTargetProperty::AssignmentTargetPropertyProperty(t) => {
+                                let Some(k) = t.name.static_name() else {
+                                    continue;
+                                };
+                                pending.extend(self.project(&t.binding, fields.get(k.as_ref())));
+                                k.into_owned()
+                            }
+                        };
+                        if let Some(tail) = &mut rest {
+                            tail.remove(&key);
+                        }
+                    }
+                    if let (Some(r), Some(rest)) = (&p.rest, rest) {
+                        self.fields.insert(r.node_id.get(), rest);
+                        pending.push((&r.target, r.node_id.get()));
+                    }
+                }
             }
-        } else if let Some(m) = assignment_target_member(&a.left)
-            && let Some(key) = literal_members::member_key(self.semantic, m)
-        {
-            let target = self.value(m.object());
-            self.fields.entry(target).or_default().insert(key, value);
         }
     }
 }

@@ -6610,3 +6610,62 @@ test('reject statically known JSX class values through local aliases and copies'
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('select class values in assignment patterns and object rest copies', () => {
+  for (const [declarations, tag] of [
+    ['class Base{};let View;({View}={View:Base})', 'View'],
+    ['const obj={A:class{}};const {A,...UI}=obj;const View=A', 'View'],
+    ['const obj={A:class{}};const {...UI}=obj', 'UI.A'],
+    ['let View;([View]=[class{}])', 'View'],
+    ['let View;({Panel:View}={Panel:class{}})', 'View'],
+    ['let View;({box:{Panel:View}}={box:{Panel:class{}}})', 'View'],
+    ['let View;([View] = [class{}]); const A=View', 'A'],
+    ['const UI={};({V:UI.View}={V:class{}})', 'UI.View'],
+    ['const UI={};[(UI.View as any)]=[class{}]', 'UI.View'],
+    ['const {Other,...UI}={View:class{},Other:1}', 'UI.View'],
+    ['const obj={View:class{}};const {...UI}=obj;obj.View=()=>null', 'UI.View'],
+    ['const obj={View:class{}};let View;({View=()=>null}=obj)', 'View'],
+    ['const {View=()=>null}={View:class{}}', 'View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['const obj={A:class{}};const {A,...UI}=obj;UI.A=()=>null', 'UI.A'],
+    ['const obj={A:class{},View:()=>null};const {A,...UI}=obj', 'UI.View'],
+    ['const obj={A:class{},View:()=>null};const {A,...UI}=obj', 'UI.A'],
+    ['const obj={View:class{}};const {...UI}=obj;UI.View=()=>null', 'UI.View'],
+    ['let View=class{};({View}={View:()=>null})', 'View'],
+    ['let View=class{};([View]=[()=>null])', 'View'],
+    ['const UI={View:class{}};({V:UI.View}={V:()=>null})', 'UI.View'],
+    ['const {View=class{}}={View:()=>null}', 'View'],
+  ])
+    assertClassComponent(declarations, tag, false)
+})
+
+test('select only evaluated class defaults and keep rest identities separate', () => {
+  for (const [declarations, tag] of [
+    ['const {View=class{}}={}', 'View'],
+    ['let View;({View=class{}}={})', 'View'],
+    ['let View;({A:View=class{}}={})', 'View'],
+    ['const [View=class{}]=[]', 'View'],
+    ['let View;[View=class{}]=[]', 'View'],
+    ['const {View=class{}}={View:undefined}', 'View'],
+    ['const {View=class{}}={View:void 0}', 'View'],
+    ['const o={View:class{}};let UI;({...UI}=o)', 'UI.View'],
+    ['const o={A:0,View:class{}};let A,UI;({A,...UI}=o)', 'UI.View'],
+    ['const [,...rest]=[0,class{}];const View=rest[0]', 'View'],
+    ['let rest;[,...rest]=[0,class{}];const View=rest[0]', 'View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['const {View=class{}}={View:()=>null}', 'View'],
+    ['let View;({View=class{}}={View:()=>null})', 'View'],
+    ['let View;({A:View=class{}}={A:()=>null})', 'View'],
+    ['const [View=class{}]=[()=>null]', 'View'],
+    ['let View;[View=class{}]=[()=>null]', 'View'],
+    ['const undefined=()=>null;const {View=class{}}={View:undefined}', 'View'],
+    ['const o={A:class{},View:()=>null};let A,UI;({A,...UI}=o)', 'UI.View'],
+    ['const [,...rest]=[class{},()=>null];const View=rest[0]', 'View'],
+    ['let rest;[,...rest]=[class{},()=>null];const View=rest[0]', 'View'],
+  ])
+    assertClassComponent(declarations, tag, false)
+})

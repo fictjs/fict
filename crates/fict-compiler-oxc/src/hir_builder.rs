@@ -10262,60 +10262,24 @@ impl ReactiveBindingDependencyCollector<'_, '_> {
     }
 
     fn push_maybe_default_facts(&mut self, target: &AssignmentTargetMaybeDefault<'_>) {
-        match target {
-            AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(default) => {
-                let mut targets = Vec::new();
-                collect_pattern_assignment_targets(
-                    self.scoping,
-                    &default.binding,
-                    &mut targets,
-                    &mut Vec::new(),
-                );
-                let mut symbols = targets
-                    .into_iter()
-                    .map(|target| target.symbol)
-                    .collect::<Vec<_>>();
-                symbols.sort_unstable();
-                symbols.dedup();
-                self.push_fact(symbols, &default.init);
-                self.push_pattern_default_facts(&default.binding);
-            }
-            AssignmentTargetMaybeDefault::ArrayAssignmentTarget(array) => {
-                for element in array.elements.iter().flatten() {
-                    self.push_maybe_default_facts(element);
-                }
-                if let Some(rest) = &array.rest {
-                    self.push_pattern_default_facts(&rest.target);
-                }
-            }
-            AssignmentTargetMaybeDefault::ObjectAssignmentTarget(object) => {
-                for property in &object.properties {
-                    match property {
-                        AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(property) => {
-                            if let Some(initializer) = &property.init
-                                && let Some(symbol) =
-                                    identifier_symbol(self.scoping, &property.binding)
-                            {
-                                self.push_fact(vec![symbol], initializer);
-                            }
-                        }
-                        AssignmentTargetProperty::AssignmentTargetPropertyProperty(property) => {
-                            self.push_maybe_default_facts(&property.binding);
-                        }
-                    }
-                }
-                if let Some(rest) = &object.rest {
-                    self.push_pattern_default_facts(&rest.target);
-                }
-            }
-            AssignmentTargetMaybeDefault::AssignmentTargetIdentifier(_)
-            | AssignmentTargetMaybeDefault::TSAsExpression(_)
-            | AssignmentTargetMaybeDefault::TSSatisfiesExpression(_)
-            | AssignmentTargetMaybeDefault::TSNonNullExpression(_)
-            | AssignmentTargetMaybeDefault::TSTypeAssertion(_)
-            | AssignmentTargetMaybeDefault::ComputedMemberExpression(_)
-            | AssignmentTargetMaybeDefault::StaticMemberExpression(_)
-            | AssignmentTargetMaybeDefault::PrivateFieldExpression(_) => {}
+        if let AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(default) = target {
+            let mut targets = Vec::new();
+            collect_pattern_assignment_targets(
+                self.scoping,
+                &default.binding,
+                &mut targets,
+                &mut Vec::new(),
+            );
+            let mut symbols = targets
+                .into_iter()
+                .map(|target| target.symbol)
+                .collect::<Vec<_>>();
+            symbols.sort_unstable();
+            symbols.dedup();
+            self.push_fact(symbols, &default.init);
+        }
+        if let Some(binding) = assignment_binding(target) {
+            self.push_pattern_default_facts(binding);
         }
     }
 }
@@ -32512,9 +32476,7 @@ impl StaticHookAliasCollector<'_> {
         target: &AssignmentTargetMaybeDefault<'_>,
         source: &StaticAliasPath,
     ) {
-        if let AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(default) = target {
-            self.collect_assignment_target_initializer(&default.binding, source);
-        } else if let Some(target) = target.as_assignment_target() {
+        if let Some(target) = assignment_binding(target) {
             self.collect_assignment_target_initializer(target, source);
         }
     }
@@ -43301,32 +43263,12 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
     }
 
     fn maybe_default_target_has_default(target: &AssignmentTargetMaybeDefault<'_>) -> bool {
-        match target {
-            AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(_) => true,
-            AssignmentTargetMaybeDefault::ArrayAssignmentTarget(array) => array
-                .elements
-                .iter()
-                .flatten()
-                .any(Self::maybe_default_target_has_default),
-            AssignmentTargetMaybeDefault::ObjectAssignmentTarget(object) => {
-                object.properties.iter().any(|property| match property {
-                    AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(property) => {
-                        property.init.is_some()
-                    }
-                    AssignmentTargetProperty::AssignmentTargetPropertyProperty(property) => {
-                        Self::maybe_default_target_has_default(&property.binding)
-                    }
-                })
-            }
-            AssignmentTargetMaybeDefault::AssignmentTargetIdentifier(_)
-            | AssignmentTargetMaybeDefault::StaticMemberExpression(_)
-            | AssignmentTargetMaybeDefault::ComputedMemberExpression(_)
-            | AssignmentTargetMaybeDefault::PrivateFieldExpression(_)
-            | AssignmentTargetMaybeDefault::TSAsExpression(_)
-            | AssignmentTargetMaybeDefault::TSSatisfiesExpression(_)
-            | AssignmentTargetMaybeDefault::TSNonNullExpression(_)
-            | AssignmentTargetMaybeDefault::TSTypeAssertion(_) => false,
-        }
+        matches!(
+            target,
+            AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(_)
+        ) || target
+            .as_assignment_target()
+            .is_some_and(Self::assignment_target_has_default)
     }
 
     fn assignment_target_has_default(target: &AssignmentTarget<'_>) -> bool {
@@ -45145,78 +45087,23 @@ fn collect_maybe_default_assignment_targets(
     targets: &mut Vec<PatternAssignmentTargetFact>,
     projected_targets: &mut Vec<PatternProjectedTargetFact>,
 ) {
+    // Preserve the inner expression's span for asserted member targets.
+    if let Some(expr) = target
+        .as_assignment_target()
+        .and_then(AssignmentTarget::get_expression)
+    {
+        collect_wrapped_pattern_target(scoping, expr, targets, projected_targets);
+    } else if let Some(binding) = assignment_binding(target) {
+        collect_pattern_assignment_targets(scoping, binding, targets, projected_targets);
+    }
+}
+
+fn assignment_binding<'a, 'r>(
+    target: &'r AssignmentTargetMaybeDefault<'a>,
+) -> Option<&'r AssignmentTarget<'a>> {
     match target {
-        AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(target) => {
-            collect_pattern_assignment_targets(
-                scoping,
-                &target.binding,
-                targets,
-                projected_targets,
-            );
-        }
-        AssignmentTargetMaybeDefault::AssignmentTargetIdentifier(identifier) => {
-            if let Some(symbol) = identifier_symbol(scoping, identifier) {
-                targets.push(PatternAssignmentTargetFact {
-                    symbol,
-                    span: source_span(identifier.span),
-                });
-            }
-        }
-        AssignmentTargetMaybeDefault::ArrayAssignmentTarget(array) => {
-            collect_array_assignment_targets(scoping, array, targets, projected_targets);
-        }
-        AssignmentTargetMaybeDefault::ObjectAssignmentTarget(object) => {
-            collect_object_assignment_targets(scoping, object, targets, projected_targets);
-        }
-        AssignmentTargetMaybeDefault::StaticMemberExpression(member) => {
-            if let Some(place) = planned_static_member_place(scoping, member) {
-                projected_targets.push(PatternProjectedTargetFact {
-                    place,
-                    span: source_span(member.span),
-                });
-            }
-        }
-        AssignmentTargetMaybeDefault::ComputedMemberExpression(member) => {
-            if let Some(place) = planned_computed_member_place(scoping, member) {
-                projected_targets.push(PatternProjectedTargetFact {
-                    place,
-                    span: source_span(member.span),
-                });
-            }
-        }
-        AssignmentTargetMaybeDefault::TSAsExpression(expression) => {
-            collect_wrapped_pattern_target(
-                scoping,
-                &expression.expression,
-                targets,
-                projected_targets,
-            );
-        }
-        AssignmentTargetMaybeDefault::TSSatisfiesExpression(expression) => {
-            collect_wrapped_pattern_target(
-                scoping,
-                &expression.expression,
-                targets,
-                projected_targets,
-            );
-        }
-        AssignmentTargetMaybeDefault::TSNonNullExpression(expression) => {
-            collect_wrapped_pattern_target(
-                scoping,
-                &expression.expression,
-                targets,
-                projected_targets,
-            );
-        }
-        AssignmentTargetMaybeDefault::TSTypeAssertion(expression) => {
-            collect_wrapped_pattern_target(
-                scoping,
-                &expression.expression,
-                targets,
-                projected_targets,
-            );
-        }
-        AssignmentTargetMaybeDefault::PrivateFieldExpression(_) => {}
+        AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(d) => Some(&d.binding),
+        _ => target.as_assignment_target(),
     }
 }
 
