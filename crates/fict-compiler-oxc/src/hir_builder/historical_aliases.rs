@@ -1,5 +1,38 @@
 use super::{BTreeMap, BTreeSet, StaticAliasPath, VecDeque};
 
+type History = BTreeSet<StaticAliasPath>;
+
+#[derive(Default)]
+pub(super) struct Frontier {
+    pending: VecDeque<(StaticAliasPath, History)>,
+    histories: BTreeMap<StaticAliasPath, BTreeMap<usize, BTreeSet<History>>>,
+    pub(super) count: usize,
+}
+
+impl Frontier {
+    // At a given path the traversal history only disables edges. A prior
+    // subset can reach everything a superset could reach. Incomparable
+    // histories still need separate visits, including for projected cycles.
+    pub(super) fn push(&mut self, candidate: StaticAliasPath, blocked: &History) {
+        let candidate = candidate.canonicalized();
+        let prior = self.histories.entry(candidate.clone()).or_default();
+        let n = blocked.len();
+        if prior
+            .range(..n)
+            .any(|(_, histories)| histories.iter().any(|h| h.is_subset(blocked)))
+            || !prior.entry(n).or_default().insert(blocked.clone())
+        {
+            return;
+        }
+        self.count += 1;
+        self.pending.push_back((candidate, blocked.clone()));
+    }
+
+    pub(super) fn pop(&mut self) -> Option<(StaticAliasPath, History)> {
+        self.pending.pop_front()
+    }
+}
+
 // Pure root aliases cannot change a suffix. Their historical possibilities are ordinary graph
 // reachability, so cloning the complete traversal history at every edge is unnecessary. Keep
 // projected and wildcard rules on the general resolver, where traversal history is semantic.
@@ -55,6 +88,22 @@ mod tests {
 
     fn root(index: usize) -> StaticAliasPath {
         StaticAliasPath::unresolved_global(format!("alias{index}"))
+    }
+
+    #[test]
+    fn only_strictly_more_restricted_paths_and_duplicates_are_redundant() {
+        let mut work = Frontier::default();
+        let key = root(0).with_property("slot".into());
+        work.push(key.clone(), &BTreeSet::from([root(1)]));
+        work.push(key.clone(), &BTreeSet::from([root(1), root(2)]));
+        work.push(key.clone(), &BTreeSet::from([root(1)]));
+        work.push(key.clone(), &BTreeSet::from([root(2)]));
+        work.push(key.clone(), &BTreeSet::from([root(3), root(4)]));
+        work.push(
+            key.with_element_wildcard(),
+            &BTreeSet::from([root(1), root(2)]),
+        );
+        assert_eq!(work.count, 4);
     }
 
     #[test]

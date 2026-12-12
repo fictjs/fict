@@ -136,6 +136,56 @@ pub(super) struct JsonTraversal {
 }
 
 impl ExternalStorageFlowState {
+    // When all reachable edges replace an entire fixed-width slot, there is
+    // no suffix to project and no history-dependent edge. Traverse both
+    // tables together once, including cycles between the two tables.
+    pub(super) fn uniform_slot_candidates(
+        &self,
+        path: &StaticAliasPath,
+    ) -> Option<BTreeSet<StaticAliasPath>> {
+        let width = path.properties.len();
+        let exact = |p: &StaticAliasPath| {
+            p.properties.len() == width
+                && !p.element_wildcard
+                && !matches!(&p.root, super::StaticAliasRoot::UnresolvedGlobal(name) if name == "globalThis")
+                && super::dynamic_property_alias_marker(p).is_none()
+        };
+        if width == 0 || !exact(path) || !self.shallow_copies.is_empty() {
+            return None;
+        }
+        // An unrelated binding (for example, the result of a state
+        // initializer) may have root aliases without affecting this walk.
+        let mixed = self
+            .aliases
+            .keys()
+            .chain(self.retained_identity_origins.keys())
+            .filter(|target| !exact(target))
+            .map(|p| &p.root)
+            .collect::<BTreeSet<_>>();
+        let mut seen = BTreeSet::from([path]);
+        let mut pending = vec![path];
+        while let Some(current) = pending.pop() {
+            if mixed.contains(&current.root) {
+                return None;
+            }
+            for source in self
+                .aliases
+                .get(current)
+                .into_iter()
+                .chain(self.retained_identity_origins.get(current))
+                .flatten()
+            {
+                if seen.insert(source) {
+                    if !exact(source) || seen.len() > MAX_SYNTHESIZED_ALIAS_STATES {
+                        return None;
+                    }
+                    pending.push(source);
+                }
+            }
+        }
+        Some(seen.into_iter().cloned().collect())
+    }
+
     // An acyclic sequence can introduce at most the sum of the source projections.
     // Compute this only when a query starts synthesizing deeper paths.
     fn projection_growth(&self) -> usize {
@@ -178,6 +228,38 @@ impl ExternalStorageFlowState {
 mod tests {
     use super::*;
     use std::cell::OnceCell;
+
+    #[test]
+    fn exact_slot_cycles_compose_but_mixed_projections_fall_back() {
+        let slot = |name: &str| {
+            StaticAliasPath::unresolved_global(name.to_owned()).with_property("x".into())
+        };
+        let (a, b, c) = (slot("a"), slot("b"), slot("c"));
+        let mut flow = ExternalStorageFlowState::default();
+        flow.aliases.insert(a.clone(), BTreeSet::from([b.clone()]));
+        flow.retained_identity_origins
+            .insert(b.clone(), BTreeSet::from([c.clone()]));
+        flow.aliases.insert(c.clone(), BTreeSet::from([a.clone()]));
+        assert_eq!(
+            flow.uniform_slot_candidates(&a),
+            Some(BTreeSet::from([a.clone(), b.clone(), c]))
+        );
+        for other in [
+            StaticAliasPath::unresolved_global("a".into()),
+            b.with_element_wildcard(),
+            b.with_property("inner".into()),
+            StaticAliasPath::unresolved_global("a".into())
+                .with_property(super::super::DYNAMIC_DATA_PROPERTY.into()),
+        ] {
+            flow.aliases
+                .insert(other.clone(), BTreeSet::from([b.clone()]));
+            assert!(flow.uniform_slot_candidates(&a).is_none());
+            flow.aliases.remove(&other);
+            flow.aliases.get_mut(&a).unwrap().insert(other.clone());
+            assert!(flow.uniform_slot_candidates(&a).is_none());
+            flow.aliases.get_mut(&a).unwrap().remove(&other);
+        }
+    }
 
     #[test]
     fn a_discarded_branch_cannot_restore_an_incomplete_storage_proof() {

@@ -5105,3 +5105,18 @@ test('reactive snapshots follow transfers across bindings and plain fields in or
     await assertLiveDouble(setup)
   }
 })
+
+test('converging projected aliases do not exhaust storage analysis', async () => {
+  for (const alternate of [false, true]) {
+    let transfers = ''
+    let key = 'x'
+    for (let i = 0; i < 24; i++) {
+      const next = alternate && key === 'x' ? 'y' : 'x'
+      transfers += 'const a' + (i + 1) + '={};a' + (i + 1) + '.' + next + '=a' + i + '.' + key + ';'
+      key = next
+    }
+    const copy = transfers + 'const total=a24.' + key
+    await assertLiveDouble('const a0={x:2};' + copy + '*n')
+    assertStrictDiagnostic('const a0={};a0.x=n*2;' + copy, 'FICT-R006')
+  }
+})

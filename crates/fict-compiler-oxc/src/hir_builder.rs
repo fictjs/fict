@@ -8496,18 +8496,15 @@ fn resolve_historical_alias_paths_general(
     let has_dynamic_property_aliases = aliases
         .keys()
         .any(|target| dynamic_property_alias_marker(target).is_some());
-    let (mut resolved, mut visited) = (BTreeSet::new(), BTreeSet::new());
-    let mut pending = VecDeque::from([(original.clone().canonicalized(), BTreeSet::new())]);
-    while let Some((current, traversed)) = pending.pop_front() {
+    let mut resolved = BTreeSet::new();
+    let mut frontier = historical_aliases::Frontier::default();
+    frontier.push(original.clone(), &BTreeSet::new());
+    while let Some((current, traversed)) = frontier.pop() {
         if let Some(exhausted) = exhausted
-            && visited.len().saturating_add(pending.len())
-                > aliases.len().saturating_add(MAX_SYNTHESIZED_ALIAS_STATES)
+            && frontier.count > aliases.len().saturating_add(MAX_SYNTHESIZED_ALIAS_STATES)
         {
             exhausted.store(true, Ordering::Relaxed);
             break;
-        }
-        if !visited.insert((current.clone(), traversed.clone())) {
-            continue;
         }
         resolved.insert(current.clone());
         let max_length = allow_exact_alias
@@ -8535,7 +8532,7 @@ fn resolve_historical_alias_paths_general(
                     .properties
                     .extend_from_slice(&current.properties[length..]);
                 candidate.element_wildcard |= current.element_wildcard;
-                pending.push_back((candidate.canonicalized(), next_traversed.clone()));
+                frontier.push(candidate, &next_traversed);
             }
         }
         if has_element_wildcard_aliases {
@@ -8552,7 +8549,7 @@ fn resolve_historical_alias_paths_general(
                 for source in sources {
                     let mut candidate = source.clone();
                     candidate.properties.extend_from_slice(remaining);
-                    pending.push_back((candidate.canonicalized(), next_traversed.clone()));
+                    frontier.push(candidate, &next_traversed);
                 }
             }
         }
@@ -8570,7 +8567,7 @@ fn resolve_historical_alias_paths_general(
                 for source in sources {
                     let mut candidate = source.clone();
                     candidate.properties.extend_from_slice(remaining);
-                    pending.push_back((candidate.canonicalized(), next_traversed.clone()));
+                    frontier.push(candidate, &next_traversed);
                 }
             }
         }
@@ -11481,7 +11478,10 @@ impl ExternalStorageFlowState {
         // With root-only aliases there are no projection or copy rules left to interpret.
         // `insert_alias` stores the complete flow-sensitive source snapshot, so projecting the
         // requested suffix over that set is both exact and linear in the number of candidates.
-        if let Some(resolved) = self.flat_root_alias_candidates(path) {
+        if let Some(resolved) = self
+            .flat_root_alias_candidates(path)
+            .or_else(|| self.uniform_slot_candidates(path))
+        {
             return resolved;
         }
         let growth = std::cell::OnceCell::new();
