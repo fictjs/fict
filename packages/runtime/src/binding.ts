@@ -1089,84 +1089,49 @@ export function setStyle(
   const prev = cache[STYLE_CACHE]
   if (typeof value === 'string' && prev === value) return
   if ((value === null || value === undefined) && (prev === null || prev === undefined)) return
-  applyStyle(target, value, prev)
-  cache[STYLE_CACHE] = snapshotStyleValue(value)
+  cache[STYLE_CACHE] = applyStyle(target, value, prev)
 }
 
-function snapshotStyleValue(value: unknown): unknown {
-  if (!value || typeof value !== 'object') return value
-
-  const styles = value as Record<string, string | number | null | undefined>
-  const snapshot: Record<string, string | number | null | undefined> = {}
-  for (const key in styles) {
-    if (hasOwn.call(styles, key)) {
-      snapshot[key] = styles[key]
-    }
-  }
-  return snapshot
-}
-
-/**
- * Apply a style value to an element
- */
+/** Return a snapshot shared by direct bindings, spreads and reconciled VNodes. */
 function applyStyle(
   el: Element & { style: CSSStyleDeclaration },
   value: unknown,
   prev: unknown,
-): void {
+): unknown {
   if (typeof value === 'string') {
     el.style.cssText = value
-  } else if (value && typeof value === 'object') {
-    const styles = value as Record<string, string | number>
+    return value
+  }
 
-    // If we previously set styles via string, clear before applying object map
-    if (typeof prev === 'string') {
-      el.style.cssText = ''
-    }
-
-    // Remove styles that were present in prev but not in current
-    if (prev && typeof prev === 'object') {
-      const prevStyles = prev as Record<string, string | number>
-      for (const key in prevStyles) {
-        if (!hasOwn.call(prevStyles, key)) continue
-        if (!hasOwn.call(styles, key)) {
-          const cssProperty = normalizeStyleProperty(key)
-          el.style.removeProperty(cssProperty)
-        }
+  // Read each own style once, before changing the DOM. The source may be
+  // mutated in place, so it cannot serve as the next diff's previous value.
+  const styles: Record<string, unknown> | null =
+    value && typeof value === 'object' ? { ...value } : null
+  if (typeof prev === 'string') {
+    el.style.cssText = ''
+  } else if (prev && typeof prev === 'object') {
+    for (const key of Object.keys(prev)) {
+      if (!styles || !hasOwn.call(styles, key)) {
+        el.style.removeProperty(normalizeStyleProperty(key))
       }
-    }
-
-    for (const prop in styles) {
-      if (!hasOwn.call(styles, prop)) continue
-      const v = styles[prop]
-      if (v != null) {
-        const cssProperty = normalizeStyleProperty(prop)
-        const unitless =
-          cssProperty.startsWith('--') ||
-          isUnitlessStyleProperty(prop) ||
-          isUnitlessStyleProperty(cssProperty)
-        const valueStr = typeof v === 'number' && !unitless ? `${v}px` : String(v)
-        el.style.setProperty(cssProperty, valueStr)
-      } else {
-        const cssProperty = normalizeStyleProperty(prop)
-        el.style.removeProperty(cssProperty) // Handle null/undefined values by removing
-      }
-    }
-  } else {
-    // If value is null/undefined, we might want to clear styles set by PREVIOUS binding?
-    // But blindly clearing cssText is dangerous.
-    // Ideally we remove keys from prev.
-    if (prev && typeof prev === 'object') {
-      const prevStyles = prev as Record<string, string | number>
-      for (const key in prevStyles) {
-        if (!hasOwn.call(prevStyles, key)) continue
-        const cssProperty = normalizeStyleProperty(key)
-        el.style.removeProperty(cssProperty)
-      }
-    } else if (typeof prev === 'string') {
-      el.style.cssText = ''
     }
   }
+
+  if (!styles) return value
+  for (const prop of Object.keys(styles)) {
+    const v = styles[prop]
+    const cssProperty = normalizeStyleProperty(prop)
+    if (v == null) {
+      el.style.removeProperty(cssProperty)
+      continue
+    }
+    const unitless =
+      cssProperty.startsWith('--') ||
+      isUnitlessStyleProperty(prop) ||
+      isUnitlessStyleProperty(cssProperty)
+    el.style.setProperty(cssProperty, typeof v === 'number' && !unitless ? `${v}px` : String(v))
+  }
+  return styles
 }
 
 const isUnitlessStyleProperty = (prop: string): boolean => UnitlessStyles.has(prop)
@@ -3269,8 +3234,7 @@ function assignProp(
   const isForeign = isSVG || namespace === 'mathml'
   // Style handling
   if (prop === 'style') {
-    applyStyle(node as Element & { style: CSSStyleDeclaration }, value, prev)
-    return value
+    return applyStyle(node as Element & { style: CSSStyleDeclaration }, value, prev)
   }
 
   // classList handling
