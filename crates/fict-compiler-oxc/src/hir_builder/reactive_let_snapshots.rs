@@ -381,6 +381,31 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     fn reads_source(&self, expr: &Expression<'a>, visiting: &mut BTreeSet<SymbolId>) -> bool {
         let nodes = self.semantic.nodes();
+        // A literal signal used exclusively through zero-argument reads has no
+        // writer or escaped handle. Copying that value before reassigning a plain
+        // local cannot go stale. A function-valued state can itself read signals.
+        if let Expression::CallExpression(read) = expr.get_inner_expression()
+            && read.arguments.is_empty()
+            && let Expression::Identifier(id) = read.callee.get_inner_expression()
+            && let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
+            && self.state.contains(&symbol)
+            && let AstKind::VariableDeclarator(decl) =
+                self.semantic.symbol_declaration(symbol).kind()
+            && let Some(Expression::CallExpression(init)) =
+                decl.init.as_ref().map(Expression::get_inner_expression)
+            && init
+                .arguments
+                .first()
+                .and_then(Argument::as_expression)
+                .is_some_and(|arg| arg.get_inner_expression().is_literal())
+            && self.semantic.symbol_references(symbol).all(|reference| {
+                let (target, parent) = self.skip_parentheses(reference.node_id());
+                matches!(parent, AstKind::CallExpression(call)
+                    if call.arguments.is_empty() && call.callee.node_id() == target)
+            })
+        {
+            return false;
+        }
         if nodes.ancestor_kinds(expr.node_id()).any(|kind| {
             matches!(kind, AstKind::CallExpression(call)
             if self.is_untrack(call) && call.arguments.first().and_then(Argument::as_expression)

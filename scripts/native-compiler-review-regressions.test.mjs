@@ -1849,3 +1849,21 @@ test('memo purity resolves local methods before classifying array method names',
   ])
     assertStrictDiagnostic('const total=$memo(()=>{' + setup + '})', 'FICT-M003', 'let hits=0;')
 })
+
+test('a read-only low-level state accessor permits a source-ordered local copy', async () => {
+  for (const fine of [true, false]) {
+    const trace = await renderCase(
+      {
+        body: 'const a=$state(1);let value=a();const original=value;value=2;return <span>{original}:{value}</span>',
+      },
+      fine,
+    )
+    assert.deepEqual(trace, ['1:2'])
+  }
+  for (const setup of [
+    'let value=n();const total=value;value=2',
+    'const a=$state(1);let value=a();const total=value;value=2;a(3)',
+    'const a=$state(()=>n);let value=a();const total=value;value=2',
+  ])
+    assertStrictDiagnostic(setup, 'FICT-R006')
+})
