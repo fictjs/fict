@@ -148,8 +148,29 @@ pub(super) fn local_function<'a>(
 fn select<'r, 'a: 'r>(
     semantic: &Semantic<'a>,
     expression: &'r Expression<'a>,
+    keys: Vec<String>,
+    kind: PropertyKind,
+) -> Option<&'r Expression<'a>> {
+    lookup(semantic, expression, keys, kind, true)
+}
+
+/// A possible body is sufficient to detect effects. It is not proof that a slot
+/// still holds the original function, so never use this to certify a pure call.
+pub(super) fn possible_member<'r, 'a: 'r>(
+    semantic: &Semantic<'a>,
+    object: &'r Expression<'a>,
+    key: &str,
+    kind: PropertyKind,
+) -> Option<&'r Expression<'a>> {
+    lookup(semantic, object, vec![key.to_owned()], kind, false)
+}
+
+fn lookup<'r, 'a: 'r>(
+    semantic: &Semantic<'a>,
+    expression: &'r Expression<'a>,
     mut keys: Vec<String>,
     kind: PropertyKind,
+    require_stable: bool,
 ) -> Option<&'r Expression<'a>> {
     let mut current = expression.get_inner_expression();
     let mut bindings = BTreeMap::new();
@@ -228,6 +249,9 @@ fn select<'r, 'a: 'r>(
         current = slot.get_inner_expression();
         let selected = keys.pop()?;
         if keys.is_empty() {
+            if !require_stable {
+                return Some(current);
+            }
             let callable = local_function(semantic, current);
             let method = callable.is_some().then_some(selected.as_str());
             return bindings

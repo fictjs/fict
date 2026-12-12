@@ -7,17 +7,25 @@ use oxc::{
         ast::{
             AccessorProperty, Argument, ArrayExpressionElement, ArrowFunctionExpression,
             BindingIdentifier, BindingPattern, CallExpression, Class, ClassElement, Expression,
-            FormalParameters, Function, FunctionBody, ObjectPropertyKind, PropertyDefinition,
-            PropertyKind, SimpleAssignmentTarget, VariableDeclarationKind,
+            FormalParameters, Function, FunctionBody, MemberExpression, ObjectPropertyKind,
+            PropertyDefinition, PropertyKind, SimpleAssignmentTarget, VariableDeclarationKind,
+            VariableDeclarator,
         },
     },
-    ast_visit::Visit,
+    ast_visit::{
+        Visit,
+        walk::{walk_member_expression, walk_variable_declarator},
+    },
     semantic::{Semantic, SymbolId},
     span::GetSpan,
     syntax::{node::NodeId, operator::UnaryOperator, scope::ScopeFlags},
 };
 
-use super::{identifier_symbol, literal_members::local_function, source_span};
+use super::{
+    identifier_symbol,
+    literal_members::{local_function, possible_member},
+    source_span,
+};
 
 const PURE_CALLS: &[&str] = &[
     "JSON.stringify",
@@ -540,6 +548,30 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
 }
 
 impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
+    fn visit_member_expression(&mut self, member: &MemberExpression<'a>) {
+        if let Some(key) = member.static_property_name()
+            && let Some(getter) =
+                possible_member(self.semantic, member.object(), key, PropertyKind::Get)
+        {
+            self.enqueue_callback(getter);
+        }
+        walk_member_expression(self, member);
+    }
+
+    fn visit_variable_declarator(&mut self, decl: &VariableDeclarator<'a>) {
+        if let (BindingPattern::ObjectPattern(pattern), Some(init)) = (&decl.id, &decl.init) {
+            for property in &pattern.properties {
+                if let Some(key) = property.key.static_name()
+                    && let Some(getter) =
+                        possible_member(self.semantic, init, &key, PropertyKind::Get)
+                {
+                    self.enqueue_callback(getter);
+                }
+            }
+        }
+        walk_variable_declarator(self, decl);
+    }
+
     fn visit_function(&mut self, _function: &Function<'a>, _flags: ScopeFlags) {
         // The call visitor schedules invoked functions. Creating one is lazy.
     }
@@ -611,6 +643,17 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
             self.found =
                 self.array_call_has_effects(call, member.object().get_inner_expression(), method);
             return;
+        }
+        if let Some(member) = callee.get_member_expr()
+            && let Some(key) = member.static_property_name()
+        {
+            if let Some(method) =
+                possible_member(self.semantic, member.object(), key, PropertyKind::Init)
+            {
+                self.enqueue_callback(method);
+            } else if matches!(key, "call" | "apply") {
+                self.enqueue_callback(member.object());
+            }
         }
         self.found = self.is_effectful_call(call);
     }

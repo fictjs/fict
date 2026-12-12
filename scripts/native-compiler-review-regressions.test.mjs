@@ -1734,3 +1734,24 @@ test('memo purity checks eager callbacks on aliased, outer and reactive arrays',
   ])
     await assertLiveDouble(setup)
 })
+
+test('memo purity follows executed getters and local methods but not lazy functions', async () => {
+  for (const body of [
+    'const box={get value(){hits++;return n}};return box.value',
+    'return ({get two(){hits++;return n*2}}).two',
+    'const box={get value(){hits++;return 2}};const alias=box;return n*alias["value"]',
+    'const box={twice(v){hits++;return v*2}};return box.twice(n)',
+    'const box={bump:()=>hits++};box.bump();return n',
+    'const bump=()=>hits++;const box={bump};box.bump();return n',
+    'function bump(){hits++}bump.call(null);return n',
+    'const bump=()=>hits++;bump.apply(null,[]);return n',
+    'const box={get value(){hits++;return n}};const {value}=box;return value',
+  ])
+    assertStrictDiagnostic('const total=$memo(()=>{' + body + '})', 'FICT-M003', 'let hits=0;')
+  for (const setup of [
+    'const total=$memo(()=>{const box={get value(){throw Error()}};return n*2})',
+    'const total=$memo(()=>{const box={get value(){return n}};return box.value*2})',
+    'const total=$memo(()=>{const box={run(){throw Error()},twice(v){return v*2}};return box.twice(n)})',
+  ])
+    await assertLiveDouble(setup)
+})
