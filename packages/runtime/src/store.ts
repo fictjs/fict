@@ -453,11 +453,10 @@ function wrap<T>(value: T): T {
       const oldLength = Array.isArray(target) ? target.length : undefined
       const oldDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
       const result = Reflect.defineProperty(target, prop, descriptor)
-      const partialTruncation =
-        Array.isArray(target) && prop === 'length' && target.length !== oldLength
-      if ((!result && !partialTruncation) || isDefineNotificationSuppressed(target, prop)) {
-        return result
-      }
+      if (isDefineNotificationSuppressed(target, prop)) return result
+      // ArraySetLength can fail after changing only writable, even when no
+      // index was removed. Compare the final descriptor in either case.
+      if (!result && !(Array.isArray(target) && prop === 'length')) return false
 
       const nextDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
       const hasKey = Object.prototype.hasOwnProperty.call(target, prop)

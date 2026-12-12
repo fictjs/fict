@@ -137,6 +137,32 @@ describe('store property descriptor notifications', () => {
     },
   )
 
+  it('publishes a failed shrink that made only the length descriptor read-only', () => {
+    const raw = [1, 2]
+    Object.defineProperty(raw, '1', { configurable: false })
+    const [state] = createStore(raw)
+    const writable: Array<boolean | undefined> = []
+    const lengths: number[] = []
+    const stopDescriptor = createEffect(() => {
+      writable.push(Object.getOwnPropertyDescriptor(state, 'length')?.writable)
+    })
+    const stopLength = createEffect(() => {
+      lengths.push(state.length)
+    })
+    try {
+      for (let i = 0; i < 2; i++) {
+        batch(() => {
+          expect(Reflect.defineProperty(state, 'length', { value: 0, writable: false })).toBe(false)
+        })
+      }
+      expect(writable).toEqual([true, false])
+      expect(lengths).toEqual([2])
+    } finally {
+      stopLength()
+      stopDescriptor()
+    }
+  })
+
   it('notifies the length descriptor when adding an array index', () => {
     const [state] = createStore<number[]>([])
     const seen: number[] = []
