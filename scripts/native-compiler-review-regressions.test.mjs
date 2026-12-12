@@ -7902,3 +7902,38 @@ test('honor break and continue when resolving JSX writes inside loops', () => {
   ])
     assertClassComponent(prefix + body, 'View')
 })
+
+test('match switch clauses before following JSX component writes and fallthrough', () => {
+  const prefix = 'const C=class {},F=()=>null;'
+  for (const [factory, yes, no] of [
+    ['x=>{switch(x){case "old":return C;default:return F}}', '"old"', '"new"'],
+    ['x=>{switch(x){default:return C;case "new":return F}}', '"old"', '"new"'],
+    ['x=>{let t=F;switch(x){case true:t=C;break;case false:t=F}return t}', 'true', 'false'],
+    ['x=>{let t=C;switch(x){case 1:t=F;break}return t}', '"1"', '1'],
+    ['x=>{switch(x){case 1:case 2:return C}return F}', '2', '3'],
+    [
+      'x=>{let t=F;switch(x){case "go":t=C;case "skip":break;default:t=F}return t}',
+      '"go"',
+      '"skip"',
+    ],
+    ['x=>{let t=F;switch(x){case 1:break;case (t=C,2):break}return t}', '2', '1'],
+    [
+      'x=>{switch(x){case null:return C;case undefined:return F;default:return C}}',
+      'null',
+      'void 0',
+    ],
+    ['x=>{switch(x){case "a":switch(x){case "a":return C}break}return F}', '"a"', '"b"'],
+    ['x=>{const tag=()=>"a";switch(x){case tag():return C;default:return F}}', '"a"', '"b"'],
+    ['x=>{switch(x){case true:return C;default:return F}}', 'true', 'globalThis.unknown'],
+  ]) {
+    const setup = prefix + 'const pick=' + factory + ';'
+    assertClassComponent(setup + 'const View=pick(' + yes + ');pick(' + no + ')', 'View')
+    assertClassComponent(setup + 'pick(' + yes + ');const View=pick(' + no + ')', 'View', false)
+  }
+  assertClassComponent(
+    prefix + 'let View=F;switch(globalThis.key){case "a":View=C;break}',
+    'View',
+    false,
+  )
+  assertClassComponent(prefix + 'let View=F;switch(globalThis.key){case (View=C,2):break}', 'View')
+})

@@ -196,6 +196,36 @@ impl<'a> Visit<'a> for Schedule<'a> {
         );
     }
 
+    fn visit_switch_statement(&mut self, s: &SwitchStatement<'a>) {
+        self.visit_expression(&s.discriminant);
+        self.run(s.node_id.get());
+        // Test clauses only up to the first match, then enter the matching
+        // body (or default) and let ordinary break and return steps stop it.
+        for c in &s.cases {
+            if let Some(test) = &c.test {
+                self.branch(
+                    c.node_id.get(),
+                    None,
+                    |v| {
+                        v.visit_expression(test);
+                        v.run(c.node_id.get());
+                    },
+                    |_| {},
+                );
+            }
+        }
+        self.run(s.node_id.get());
+        for c in &s.cases {
+            self.branch(
+                c.node_id.get(),
+                None,
+                |v| v.visit_statements(&c.consequent),
+                |_| {},
+            );
+        }
+        self.current().operations.push(Step::BreakTarget);
+    }
+
     fn visit_try_statement(&mut self, s: &TryStatement<'a>) {
         let at = self.current().operations.len();
         self.run(s.node_id.get());
@@ -253,7 +283,6 @@ impl<'a> Visit<'a> for Schedule<'a> {
             AstKind::UnaryExpression(u) if u.operator == OxcUnaryOperator::Delete => {
                 self.run(node.node_id())
             }
-            AstKind::SwitchStatement(_) => self.current().operations.push(Step::BreakTarget),
             AstKind::ForOfStatement(_) | AstKind::ForInStatement(_) => {
                 self.current()
                     .operations
@@ -313,6 +342,12 @@ impl BranchWrites {
         take(&mut self.arrays, &mut earlier.arrays);
         take(&mut self.visibility, &mut earlier.visibility);
     }
+}
+
+struct SwitchSearch {
+    value: Option<LiteralValue>,
+    matched: Option<NodeId>,
+    uncertain: bool,
 }
 
 #[derive(Default)]
@@ -379,6 +414,7 @@ impl<'s> ClassBindingCollector<'s> {
         let mut active = BTreeSet::new();
         let mut seen = BTreeSet::new();
         let mut remaining = projection_budget::MAX_SYNTHESIZED_ALIAS_STATES;
+        let mut searches = BTreeMap::<NodeId, SwitchSearch>::new();
         let mut branches = Vec::new();
         let mut returned = None;
         let mut scopes = vec![ReturnScope::default()];
@@ -388,6 +424,12 @@ impl<'s> ClassBindingCollector<'s> {
             match step {
                 Step::Branch(id, yes, no) => {
                     let choice = match self.semantic.nodes().get_node(id).kind() {
+                        AstKind::SwitchCase(_) => match searches
+                            .get(&self.semantic.nodes().parent_id(id))
+                        {
+                            Some(search) => (!search.uncertain).then_some(search.matched.is_none()),
+                            None => self.choices.get(&id).copied(),
+                        },
                         AstKind::IfStatement(s) => self.test(&s.test, false),
                         AstKind::WhileStatement(s) => self.test(&s.test, false),
                         AstKind::ForStatement(s) => {
@@ -586,6 +628,52 @@ impl<'s> ClassBindingCollector<'s> {
                     }
                 }
                 Step::Run(id) => match self.semantic.nodes().get_node(id).kind() {
+                    AstKind::SwitchStatement(s) => {
+                        if let Some(search) = searches.remove(&id) {
+                            let start = search.matched.or_else(|| {
+                                s.cases
+                                    .iter()
+                                    .find(|c| c.test.is_none())
+                                    .map(|c| c.node_id.get())
+                            });
+                            let mut active = false;
+                            for c in &s.cases {
+                                let case = c.node_id.get();
+                                active |= Some(case) == start;
+                                if search.uncertain {
+                                    self.choices.remove(&case);
+                                } else {
+                                    self.choices.insert(case, active);
+                                }
+                            }
+                        } else {
+                            searches.insert(
+                                id,
+                                SwitchSearch {
+                                    value: self.primitive(&s.discriminant),
+                                    matched: None,
+                                    uncertain: false,
+                                },
+                            );
+                        }
+                    }
+                    AstKind::SwitchCase(c) => {
+                        let switch = self.semantic.nodes().parent_id(id);
+                        let search = searches.get_mut(&switch).expect("active switch");
+                        if !search.uncertain {
+                            match (
+                                &search.value,
+                                c.test.as_ref().and_then(|t| self.primitive(t)),
+                            ) {
+                                (Some(x), Some(y)) => {
+                                    if x == &y {
+                                        search.matched = Some(id)
+                                    }
+                                }
+                                _ => search.uncertain = true,
+                            }
+                        }
+                    }
                     AstKind::Class(c) => self.class(c),
                     AstKind::ReturnStatement(r) if scope.called => {
                         returned = Some(r.argument.as_ref().map_or(MISSING, |v| self.value(v)));
