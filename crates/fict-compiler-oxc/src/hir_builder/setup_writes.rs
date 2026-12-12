@@ -10,12 +10,15 @@ struct Setup<'s, 'a> {
     semantic: &'s Semantic<'a>,
     aliases: &'s StaticHookAliases,
     primitives: &'s BTreeSet<SymbolId>,
+    imports: &'s runtime_callbacks::RuntimeImports,
+    params: Option<&'a FormalParameters<'a>>,
 }
 
 pub(super) fn retain_effects(
     semantic: &Semantic<'_>,
     aliases: &StaticHookAliases,
     primitives: &BTreeSet<SymbolId>,
+    imports: &runtime_callbacks::RuntimeImports,
     functions: &mut [HirFunction],
 ) {
     let mut candidates = BTreeSet::new();
@@ -32,6 +35,8 @@ pub(super) fn retain_effects(
         semantic,
         aliases,
         primitives,
+        imports,
+        params: None,
     };
     let nodes = semantic.nodes();
     let mut writes = Vec::new();
@@ -48,6 +53,11 @@ pub(super) fn retain_effects(
             continue;
         }
         let Some((target, key, pure)) = setup.write(&s.expression) else {
+            if let Expression::CallExpression(c) = s.expression.get_inner_expression()
+                && setup.local_helper(c)
+            {
+                once.insert(span);
+            }
             continue;
         };
         let root = stored(semantic, target);
@@ -99,8 +109,16 @@ impl<'a> Setup<'_, 'a> {
                 | Expression::BigIntLiteral(_)
                 | Expression::StringLiteral(_) => (),
                 Expression::Identifier(i)
-                    if identifier_symbol(self.semantic.scoping(), i)
-                        .is_some_and(|s| self.primitives.contains(&s)) => {}
+                    if identifier_symbol(self.semantic.scoping(), i).is_some_and(|s| {
+                        self.primitives.contains(&s)
+                            || self.params.is_some_and(|params| {
+                                params.items.iter().any(|p| {
+                                    p.pattern
+                                        .get_binding_identifier()
+                                        .is_some_and(|id| id.symbol_id() == s)
+                                })
+                            })
+                    }) => {}
                 Expression::BinaryExpression(b)
                     if !matches!(
                         b.operator,
@@ -117,6 +135,118 @@ impl<'a> Setup<'_, 'a> {
             }
         }
         true
+    }
+
+    // The same isolation rule applies to one-statement local helpers.
+    // Retain the effect if any work escapes or an argument can run user code.
+    fn local_helper(&self, c: &'a CallExpression<'a>) -> bool {
+        let args_pure = |c: &CallExpression<'a>| {
+            c.arguments
+                .iter()
+                .all(|a| a.as_expression().is_some_and(|v| self.scalar(v)))
+        };
+        let invoke = if c.arguments.is_empty()
+            && let Expression::CallExpression(b) = c.callee.get_inner_expression()
+            && b.callee
+                .get_member_expr()
+                .is_some_and(|m| m.static_property_name() == Some("bind"))
+        {
+            b.as_ref()
+        } else {
+            c
+        };
+        let member = invoke.callee.get_member_expr();
+        let target = match member.and_then(MemberExpression::static_property_name) {
+            Some("map" | "forEach")
+                if c.arguments.len() == 1
+                    && let Some(m) = member
+                    && let Expression::ArrayExpression(a) = stored(self.semantic, m.object())
+                    && literal_members::single_use(self.semantic, m.object())
+                    && a.elements
+                        .iter()
+                        .all(|item| item.as_expression().is_some_and(|e| self.scalar(e))) =>
+            {
+                c.arguments[0].as_expression()
+            }
+            Some(k @ ("call" | "bind"))
+                if (k != "bind" || invoke.node_id() != c.node_id())
+                    && args_pure(invoke)
+                    && let Some(m) = member
+                    && self.aliases.path_is_intact(
+                        &StaticAliasPath::unresolved_global("Function".into())
+                            .with_property("prototype".into())
+                            .with_property(k.into()),
+                    )
+                    && static_alias_source_path(self.semantic.scoping(), &invoke.callee)
+                        .is_none_or(|path| self.aliases.path_is_intact(&path)) =>
+            {
+                Some(m.object())
+            }
+            None if args_pure(c) => Some(&c.callee),
+            _ => None,
+        };
+        let Some(f) = target.and_then(|e| literal_members::local_function(self.semantic, e)) else {
+            return false;
+        };
+        let Some((params, body)) = invocation::synchronous(f) else {
+            return false;
+        };
+        let [Statement::ExpressionStatement(stmt)] = body.statements.as_slice() else {
+            return false;
+        };
+        if params.rest.is_some()
+            || params.items.len() > 2
+            || params
+                .items
+                .iter()
+                .any(|p| p.initializer.is_some() || p.pattern.get_binding_identifier().is_none())
+        {
+            return false;
+        }
+        let helper = Setup {
+            params: Some(params),
+            ..*self
+        };
+        let owner = invocation::owner(self.semantic, c.node_id());
+        if let Some((object, key, true)) = helper.write(&stmt.expression) {
+            let root = stored(self.semantic, object);
+            return key != "__proto__"
+                && invocation::owner(self.semantic, root.node_id()) == owner
+                && helper.local(root);
+        }
+        let Expression::AssignmentExpression(a) = stmt.expression.get_inner_expression() else {
+            return false;
+        };
+        let Some(symbol) = direct_assignment_target_identifier(&a.left)
+            .and_then(|id| identifier_symbol(self.semantic.scoping(), id))
+        else {
+            return false;
+        };
+        let decl = self.semantic.symbol_declaration(symbol);
+        if invocation::owner(self.semantic, decl.id()) != owner
+            || !matches!(decl.kind(),AstKind::VariableDeclarator(d) if d.init.as_ref().is_none_or(|v|v.is_literal()))
+            || !self.semantic.symbol_references(symbol).all(|r| {
+                let used = invocation::owner(self.semantic, r.node_id());
+                used == owner || used == Some(f.node_id())
+            })
+        {
+            return false;
+        }
+        if let Expression::CallExpression(call) = a.right.get_inner_expression()
+            && call.arguments.len() == 1
+            && self
+                .imports
+                .host(self.semantic.scoping(), self.aliases, &call.callee)
+                == Some(runtime_callbacks::RuntimeCallbackHost::Snapshot)
+            && let Some(Expression::ArrowFunctionExpression(cb)) = call.arguments[0].as_expression()
+            && cb.expression
+            && cb.params.items.is_empty()
+            && cb.params.rest.is_none()
+        {
+            return literal_members::return_expression(AstKind::ArrowFunctionExpression(cb))
+                .is_some_and(|v| helper.scalar(v));
+        }
+        helper.scalar(&a.right)
     }
 
     fn global(&self, c: &CallExpression<'_>) -> Option<(String, String)> {
@@ -251,7 +381,13 @@ impl<'a> Setup<'_, 'a> {
             }
             for r in self.semantic.symbol_references(symbol) {
                 let id = r.node_id();
-                if array && invocation::owner(self.semantic, id) != home {
+                let owner = invocation::owner(self.semantic, id);
+                if (array || self.params.is_some())
+                    && owner != home
+                    && !self
+                        .params
+                        .is_some_and(|p| invocation::owner(self.semantic, p.node_id.get()) == owner)
+                {
                     return false;
                 }
                 match nodes.parent_kind(id) {

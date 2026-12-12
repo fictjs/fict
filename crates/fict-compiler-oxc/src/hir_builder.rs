@@ -3486,6 +3486,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             self.semantic,
             callback_aliases,
             &snapshots.primitive_symbols,
+            &runtime_imports,
             &mut self.functions,
         );
         let hook_accessors = self.hook_accessors(calls);

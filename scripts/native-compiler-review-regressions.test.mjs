@@ -6001,3 +6001,60 @@ test('structural array edits keep external and user-defined effects live', async
     }
   }
 })
+
+test('local helper replay respects later assignments and fixed iteration counts', async () => {
+  for (const setup of [
+    'let sum=2;function save(x){sum=x}save(n*2);sum=2;const total=sum*n',
+    'let sum=2;function save(x){sum=untrack(()=>x)}save(n*2);const total=sum*n',
+    'let sum=2;const save=x=>{sum=x};[n*2].forEach(save);sum=2;const total=sum*n',
+    'let sum=0;const values=[n,n];values.forEach(()=>{sum+=1});const total=sum*n',
+    'let sum=0;function save(x){sum=x}save(n*2);sum=2;const total=sum*n',
+    'let sum=0;const save=x=>sum=x;save(n*2);sum=2;const total=sum*n',
+    'let sum=0;const save=x=>{sum=x*2};save(n+0);sum=2;const total=sum*n',
+    'let sum=0;const save=x=>{sum=x};save.call(null,n*2);sum=2;const total=sum*n',
+    'let sum=0;const save=x=>{sum+=x};save(n*2);sum=2;const total=sum*n',
+    'let sum=0;[n,n].forEach(()=>{sum+=1});const total=sum*n',
+    'let sum=0;const add=()=>{sum+=1};[n,n].forEach(add);const total=sum*n',
+    'let sum=0;const save=x=>{sum=x};[n*2].map(save);sum=2;const total=sum*n',
+    'const a={};function save(x){a.x=x}save(n*2);a.x=2;const total=a.x*n',
+    'const a={};[n*2].forEach(x=>{a.x=x});a.x=2;const total=a.x*n',
+    'const a=[];[n*2].forEach(x=>a.push(x));const total=a.length*2*n',
+    'const a=[];const add=x=>a.push(x);add(n*2);const total=a.length*2*n',
+    'let sum=0;const save=x=>{sum=x};save.bind(null,n*2)();sum=2;const total=sum*n',
+    'let sum=0;const save=x=>{sum=x};save(n*2);const v=2;sum=v;const total=sum*n',
+    'let sum=0;const save=x=>{sum=x};save(n*2);sum=2;const total=n*sum',
+    'let sum=0;const save=x=>{sum=x};const active=save;active(n*2);sum=2;const total=sum*n',
+    'let sum=0;function add(){sum+=1};const items=[n,n];items.forEach(add);const total=sum*n',
+    'let sum=0;const save=x=>{sum=x};[n*2].forEach(save);sum=2;const total=n*sum',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})
+
+test('local helper replay retains observable calls and captured writes', async () => {
+  for (const setup of [
+    'const save=x=>{external=x};save(n*2);',
+    'const save=x=>{external=x};[n*2].forEach(save);',
+    'let sum=0;const save=x=>{sum=x};save(n*2);expose=()=>sum;',
+    'let sum=0;const save=x=>{sum=record(x)};save(n*2);sum=2;',
+    'let sum=0;const save=x=>{sum=x;external=x};save(n*2);sum=2;',
+    'const a={set x(v){external=v}};const save=x=>{a.x=x};save(n*2);',
+  ]) {
+    for (const fine of [true, false]) {
+      assert.deepEqual(
+        await renderCase(
+          {
+            declarations:
+              'let external=0;let expose=()=>external;const record=x=>{external=x;return x};',
+            body: 'let n=$state(1);' + setup + 'return <button onClick={()=>n++}>{n}</button>',
+            observe: 'expose()',
+            steps: [record, click, record, click, record],
+          },
+          fine,
+        ),
+        [2, 4, 6],
+        setup,
+      )
+    }
+  }
+})
