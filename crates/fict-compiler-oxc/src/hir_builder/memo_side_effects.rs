@@ -23,7 +23,7 @@ use oxc::{
 
 use super::{
     identifier_symbol,
-    literal_members::{local_function, possible_member},
+    literal_members::{callable, possible_member},
     source_span,
 };
 
@@ -185,7 +185,7 @@ fn first_side_effectful_callback<'a>(
         Expression::LogicalExpression(e) => return inspect(&e.left).or_else(|| inspect(&e.right)),
         _ => {}
     }
-    let function = local_function(semantic, expression)?;
+    let function = callable(semantic, expression)?;
     let (params, body) = match function {
         AstKind::ArrowFunctionExpression(f) => (&f.params, &*f.body),
         AstKind::Function(f) => (&f.params, f.body.as_deref()?),
@@ -198,6 +198,7 @@ fn first_side_effectful_callback<'a>(
         found: false,
         visited: BTreeSet::new(),
         pending: Vec::new(),
+        arguments: Default::default(),
     };
     analyzer.inspect_body(params, body, None);
     while !analyzer.found
@@ -228,6 +229,7 @@ struct MemoSideEffectAnalyzer<'s, 'a> {
         Option<NodeId>,
     )>,
     found: bool,
+    arguments: std::collections::BTreeMap<SymbolId, &'a Expression<'a>>,
 }
 
 impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
@@ -237,6 +239,24 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         body: &FunctionBody<'a>,
         site: Option<NodeId>,
     ) {
+        // An ordinary method named map may call one of its parameters. Follow
+        // the actual function only when that parameter is invoked.
+        self.arguments.clear();
+        if let Some(AstKind::CallExpression(call)) =
+            site.map(|id| self.semantic.nodes().get_node(id).kind())
+        {
+            for (param, arg) in params
+                .items
+                .iter()
+                .zip(call.arguments.iter().map_while(Argument::as_expression))
+            {
+                if let BindingPattern::BindingIdentifier(id) = &param.pattern
+                    && !self.semantic.scoping().symbol_is_mutated(id.symbol_id())
+                {
+                    self.arguments.insert(id.symbol_id(), arg);
+                }
+            }
+        }
         self.locals.visit_formal_parameters(params);
         self.locals.visit_function_body(body);
         super::invocation::parameters(
@@ -255,7 +275,13 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
 
     // The same function can be called both with and without a defaulted argument.
     fn enqueue_call(&mut self, callee: &Expression<'a>, site: Option<NodeId>) -> bool {
-        let Some(function) = local_function(self.semantic, callee) else {
+        let callee = match callee.get_inner_expression() {
+            Expression::Identifier(id) => identifier_symbol(self.semantic.scoping(), id)
+                .and_then(|symbol| self.arguments.get(&symbol).copied())
+                .unwrap_or(callee),
+            _ => callee,
+        };
+        let Some(function) = callable(self.semantic, callee) else {
             return false;
         };
         let (params, body) = match function {

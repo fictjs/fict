@@ -240,8 +240,11 @@ The compiler also checks callbacks invoked during memo evaluation. A local array
 `sort` or `toSorted` with a pure comparator. A comparator that writes an outer variable, or
 whose implementation the compiler cannot resolve, triggers `FICT-M003`.
 
-Local object writes must target ordinary data properties. Invoking a setter, calling a custom
-method named `push`, or writing nested values such as `out[0].field` can affect outer state.
+Local object writes must target ordinary data properties. An invoked getter, setter or method
+can affect outer state, as can writing nested values such as `out[0].field`. A stable local
+method named `map` or `push` is checked using its own implementation and the callbacks it
+invokes. Pure local methods are allowed. Writes to an external object or array through
+`Object.assign`, `fill` or `copyWithin` are rejected.
 
 **Fix:** Move side effects to `$effect`:
 

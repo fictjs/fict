@@ -1829,3 +1829,23 @@ test('only invoked callback arguments and reachable parameter defaults contribut
   assertStrictDiagnostic('let total=0;total=Array.from([0],()=>n*2)[0]', 'FICT-R006')
   assertStrictDiagnostic('let total=0;total=[0]["map"](()=>n*2)[0]', 'FICT-R006')
 })
+
+test('memo purity resolves local methods before classifying array method names', async () => {
+  for (const setup of [
+    'const box={map(v){return v*2}};return box.map(n)',
+    'const box={map(f){return f(n)}};return box.map(v=>v*2)',
+    'const box={map(v){return v*2}};const alias=box;return alias["map"](n)',
+    'const box={push(v){return v*2}};return box.push(n)',
+    'const box={filter(v){return v*2}};return box.filter(n)',
+  ])
+    await assertLiveDouble('const total=$memo(()=>{' + setup + '})')
+  for (const setup of [
+    'const box={map(v){hits++;return v}};return box.map(n)',
+    'const box={map(f){return f(n)}};return box.map(v=>{hits++;return v*2})',
+    'const box={map(v){hits++;return v}};const f=box.map;return f(n)',
+    'const box={map(v){hits++;return v}};const {map}=box;return map(n)',
+    'const box={push(){hits++}};box.push();return n',
+    'const box={map(v){return v}};box.map=()=>hits++;return box.map(n)',
+  ])
+    assertStrictDiagnostic('const total=$memo(()=>{' + setup + '})', 'FICT-M003', 'let hits=0;')
+})

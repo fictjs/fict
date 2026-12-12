@@ -116,9 +116,27 @@ pub(super) fn callable_span(semantic: &Semantic<'_>, expression: &Expression<'_>
 
 pub(super) fn local_function<'a>(
     semantic: &Semantic<'a>,
+    source: &Expression<'a>,
+) -> Option<AstKind<'a>> {
+    resolve_function(semantic, source, false)
+}
+
+/// Allow stable member slots at the call site. Slot validation itself uses
+/// local_function, which never recursively attempts another slot proof.
+pub(super) fn callable<'a>(
+    semantic: &Semantic<'a>,
+    source: &Expression<'a>,
+) -> Option<AstKind<'a>> {
+    resolve_function(semantic, source, true)
+}
+
+fn resolve_function<'a>(
+    semantic: &Semantic<'a>,
     mut source: &Expression<'a>,
+    slots: bool,
 ) -> Option<AstKind<'a>> {
     let mut seen = BTreeSet::new();
+    let mut members = BTreeSet::new();
     loop {
         match source.get_inner_expression() {
             expression @ (Expression::FunctionExpression(_)
@@ -137,8 +155,18 @@ pub(super) fn local_function<'a>(
                     {
                         source = decl.init.as_ref()?
                     }
+                    AstKind::VariableDeclarator(decl) if slots => {
+                        source = destructured_value(semantic, decl, binding)?;
+                    }
                     _ => return None,
                 }
+            }
+            member
+                if slots
+                    && member.is_member_expression()
+                    && members.insert(member.span().start) =>
+            {
+                source = value(semantic, member)?;
             }
             _ => return None,
         }
