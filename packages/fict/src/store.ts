@@ -249,17 +249,30 @@ function getPropertyDescriptor(
   return undefined
 }
 
-function canSkipSameValueSet(
+function notifyWrite(
   target: object,
   prop: string | symbol,
-  descriptor: PropertyDescriptor | undefined,
-): boolean {
-  return (
-    !!descriptor &&
-    Object.prototype.hasOwnProperty.call(target, prop) &&
-    'value' in descriptor &&
-    descriptor.writable === true
-  )
+  before: PropertyDescriptor | undefined,
+  oldLength: number | undefined,
+  result: boolean,
+): void {
+  if (prop === 'length' && Array.isArray(target)) {
+    notifyArrayLength(target, before)
+    return
+  }
+  if (!result) return
+
+  // A setter may transform its input, replace its own descriptor, or make
+  // the getter throw. Publish the resulting property without calling it.
+  const after = Reflect.getOwnPropertyDescriptor(target, prop)
+  publishVisibleValue(target, prop, after)
+  if (descriptorContentChanged(before, after)) triggerDescriptor(target, prop)
+  if (descriptorShapeChanged(before, after)) triggerIteration(target)
+
+  if (Array.isArray(target) && target.length !== oldLength) {
+    SIGNAL_CACHE.get(target)?.['length']?.(target.length)
+    triggerDescriptor(target, 'length')
+  }
 }
 
 function mustReturnExactDataValue(target: object, prop: string | symbol): boolean {
@@ -381,7 +394,15 @@ export function $store<T extends object>(initialValue: T): T {
         return true
       }
 
-      const currentValue = Reflect.get(target, prop, receiver ?? proxy)
+      let currentValue: unknown
+      try {
+        currentValue = Reflect.get(target, prop, receiver ?? proxy)
+      } catch (error) {
+        // A consumer that catches a getter error must be able to retry, even
+        // if the first successful value is undefined.
+        getSignal(target, prop, createAccessorInvalidation())()
+        throw error
+      }
       // Always touch the signal so reference changes to this property are tracked,
       // even if the value is an object we proxy further.
       const signal = getSignal(target, prop, currentValue)
@@ -443,17 +464,10 @@ export function $store<T extends object>(initialValue: T): T {
 
     set(target, prop, newValue, receiver) {
       const oldLength = Array.isArray(target) ? target.length : undefined
-      const hadKey = Object.prototype.hasOwnProperty.call(target, prop)
-      const oldOwnDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
-      const descriptor = getPropertyDescriptor(target, prop)
+      const oldDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
 
-      // Same-value assignment is only inert for own writable data properties.
-      if (canSkipSameValueSet(target, prop, descriptor)) {
-        const oldValue = Reflect.get(target, prop, receiver)
-        if (oldValue === newValue && hadKey) {
-          return true
-        }
-      }
+      // Only own writable data properties can skip a same-value write.
+      if (oldDescriptor?.writable && oldDescriptor.value === newValue) return true
 
       const releaseDefineSuppression = suppressDefineNotification(target, prop)
       let result: boolean
@@ -462,45 +476,7 @@ export function $store<T extends object>(initialValue: T): T {
       } finally {
         releaseDefineSuppression()
       }
-      if (prop === 'length' && Array.isArray(target)) {
-        notifyArrayLength(target, oldOwnDescriptor)
-        return result
-      }
-      if (!result) return false
-
-      // IMPORTANT: Clear bound method cache BEFORE updating the signal
-      clearBoundMethod(target, prop)
-
-      // Update the signal if it exists
-      const signals = SIGNAL_CACHE.get(target)
-      const signal = signals?.[prop]
-      if (signal) {
-        let nextValue = newValue
-        if (descriptor && !('value' in descriptor)) {
-          try {
-            nextValue = untrack(() => Reflect.get(target, prop, receiver))
-          } catch {
-            nextValue = newValue
-          }
-        }
-        signal(nextValue)
-      }
-      triggerPresence(target, prop)
-      const nextOwnDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
-      if (descriptorContentChanged(oldOwnDescriptor, nextOwnDescriptor)) {
-        triggerDescriptor(target, prop)
-      }
-
-      // If new property, trigger iteration update
-      if (!hadKey) {
-        triggerIteration(target)
-      }
-
-      if (Array.isArray(target) && target.length !== oldLength) {
-        signals?.['length']?.(target.length)
-        triggerDescriptor(target, 'length')
-      }
-
+      notifyWrite(target, prop, oldDescriptor, oldLength, result)
       return result
     },
 
@@ -533,33 +509,12 @@ export function $store<T extends object>(initialValue: T): T {
     },
 
     defineProperty(target, prop, descriptor) {
-      const hadKey = Object.prototype.hasOwnProperty.call(target, prop)
       const oldLength = Array.isArray(target) ? target.length : undefined
       const oldDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
       const result = Reflect.defineProperty(target, prop, descriptor)
 
-      if (isDefineNotificationSuppressed(target, prop)) return result
-      if (prop === 'length' && Array.isArray(target)) {
-        notifyArrayLength(target, oldDescriptor)
-        return result
-      }
-      if (!result) return false
-
-      const nextDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
-      const hasKey = Object.prototype.hasOwnProperty.call(target, prop)
-      publishVisibleValue(target, prop, nextDescriptor)
-
-      const shapeChanged = descriptorShapeChanged(oldDescriptor, nextDescriptor)
-      if (descriptorContentChanged(oldDescriptor, nextDescriptor)) {
-        triggerDescriptor(target, prop)
-      }
-      if (hadKey !== hasKey || shapeChanged) {
-        triggerIteration(target)
-      }
-
-      if (Array.isArray(target) && target.length !== oldLength) {
-        SIGNAL_CACHE.get(target)?.['length']?.(target.length)
-        triggerDescriptor(target, 'length')
+      if (!isDefineNotificationSuppressed(target, prop)) {
+        notifyWrite(target, prop, oldDescriptor, oldLength, result)
       }
 
       return result

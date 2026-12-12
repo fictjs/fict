@@ -325,6 +325,82 @@ describe('$store', () => {
     expect(seen).toEqual([1, 2])
   })
 
+  it('leaves observed getters lazy and publishes failures even for identical setter inputs', async () => {
+    let valid = true
+    let reads = 0
+    const state = $store({
+      get value() {
+        reads++
+        if (!valid) throw new Error('blocked')
+        return 5
+      },
+      set value(_input: number) {
+        valid = !valid
+      },
+    })
+    const seen: unknown[] = []
+    const stop = createEffect(() => {
+      try {
+        seen.push(state.value)
+      } catch (error) {
+        seen.push((error as Error).message)
+      }
+    })
+    try {
+      state.value = 5
+      expect(reads).toBe(1)
+      await tick()
+      expect(seen).toEqual([5, 'blocked'])
+      state.value = 5
+      await tick()
+      expect(seen).toEqual([5, 'blocked', 5])
+      expect(reads).toBe(3)
+    } finally {
+      stop()
+    }
+    state.value = 5
+    expect(reads).toBe(3)
+  })
+
+  it('can replace an initially throwing getter with an own undefined value', async () => {
+    const error = new Error('not ready')
+    const state = $store({
+      get value(): undefined {
+        throw error
+      },
+    })
+    const seen: unknown[] = []
+    const stop = createEffect(() => {
+      try {
+        seen.push(state.value)
+      } catch (err) {
+        seen.push(err)
+      }
+    })
+    try {
+      Object.defineProperty(state, 'value', { value: undefined })
+      await tick()
+      expect(seen).toEqual([error, undefined])
+    } finally {
+      stop()
+    }
+  })
+
+  it('does not insert an eager getter call between a setter and its next read', () => {
+    let stored = 0
+    const state = $store({
+      get value() {
+        return stored++
+      },
+      set value(value: number) {
+        stored = value
+      },
+    })
+    expect(state.value).toBe(0)
+    state.value = 9
+    expect(state.value).toBe(9)
+  })
+
   it('assigns write-only accessors without reading them first', () => {
     const setter = vi.fn()
     const raw: { value?: number } = {}
