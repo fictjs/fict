@@ -187,6 +187,47 @@ describe('explicit async computed node', () => {
     )
   })
 
+  it.each(['cleanup', 'abort', 'return', 'owner'])(
+    'does not start another producer if %s disposes the replacement during refresh',
+    async phase => {
+      const inputs = signal(0)
+      const calls: number[] = []
+      let dispose!: () => void
+      const root = createRoot(() =>
+        createAsyncMemo<number>(({ signal }) => {
+          const value = inputs()
+          calls.push(value)
+          if (phase === 'abort') signal.addEventListener('abort', dispose)
+          if (phase === 'owner' || phase === 'cleanup') onCleanup(dispose)
+          if (phase === 'return') {
+            return {
+              [Symbol.asyncIterator]() {
+                return {
+                  next: () => new Promise<IteratorResult<number>>(() => {}),
+                  return: async () => {
+                    dispose()
+                    return { done: true, value: undefined }
+                  },
+                }
+              },
+            }
+          }
+          return value
+        }),
+      )
+      disposers.push(root.dispose)
+      dispose = phase === 'owner' ? root.dispose : root.value.dispose
+      const previous = root.value.state()
+      root.value.refresh()
+      await previous.pending
+      inputs(1)
+      await drain()
+      expect(calls).toEqual([0])
+      expect(root.value.state().status).toBe('disposed')
+      expect(() => root.value.refresh()).toThrow(AsyncDisposedError)
+    },
+  )
+
   it('detaches the graph even when a generation cleanup throws during disposal', () => {
     const source = signal(1)
     let node: ReactiveNode | undefined

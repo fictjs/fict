@@ -175,6 +175,9 @@ export function createAsyncMemo<T>(
     evaluating = true
     try {
       close(old)
+      // Abort, iterator.return and owner cleanup can synchronously dispose
+      // the replacement. Do not start work with an already aborted signal.
+      if (!current(flight)) return state.snapshot
       const context: AsyncContext<T> = previous.hasValue
         ? { signal: flight.controller.signal, hasValue: true, previous: previous.value }
         : { signal: flight.controller.signal, hasValue: false, previous: undefined }
