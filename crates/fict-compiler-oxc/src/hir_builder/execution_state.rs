@@ -6517,6 +6517,48 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
         }
     }
 
+    // The rest element may contain both literal entries and slots from a
+    // stored spread. Declarations and assignments use the same offsets.
+    fn record_stored_array_rest(
+        &mut self,
+        consumed: usize,
+        prefix: &[ArrayExpressionElement<'_>],
+        rest: Option<StaticAliasPath>,
+        source: StaticAliasPath,
+        span: (u32, u32),
+    ) {
+        let outer = Self::array_iterator_guard();
+        for (i, entry) in prefix.iter().skip(consumed).enumerate() {
+            let Some(value) = entry.as_expression() else {
+                continue;
+            };
+            if let Some(target) = &rest {
+                self.record_callable_container_property(target, i.to_string(), value, Some(&outer));
+            } else {
+                self.record_static_container_generator_values(value, true);
+            }
+        }
+        let Some(target) = rest else { return };
+        let guard = Self::stored_array_iterator_guard(&source);
+        for property in self.known_callable_child_properties(&source) {
+            let Ok(index) = property.parse::<usize>() else {
+                continue;
+            };
+            let Some(slot) = index
+                .checked_add(prefix.len())
+                .and_then(|i| i.checked_sub(consumed))
+            else {
+                continue;
+            };
+            self.record_callable_path_initializer(
+                target.clone().with_property(slot.to_string()),
+                source.clone().with_property(property),
+                span,
+                Some(&guard),
+            );
+        }
+    }
+
     fn record_stored_array_binding_destructuring(
         &mut self,
         pattern: &ArrayPattern<'_>,
@@ -6547,24 +6589,13 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
                 return false;
             }
         }
-        if let Some(rest_target) = &rest_target {
-            for property in self.known_callable_child_properties(&source) {
-                let Ok(index) = property.parse::<usize>() else {
-                    continue;
-                };
-                if index < pattern.elements.len() {
-                    continue;
-                }
-                self.record_callable_path_initializer(
-                    rest_target
-                        .clone()
-                        .with_property((index - pattern.elements.len()).to_string()),
-                    source.clone().with_property(property),
-                    source_span,
-                    Some(&guard),
-                );
-            }
-        }
+        self.record_stored_array_rest(
+            pattern.elements.len(),
+            &[],
+            rest_target,
+            source,
+            source_span,
+        );
         true
     }
 
@@ -6629,48 +6660,38 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
                 return false;
             }
         }
-        for value in initializer
-            .elements
-            .iter()
-            .take(spread_index)
-            .skip(pattern.elements.len())
-            .enumerate()
-        {
-            let (rest_index, value) = value;
-            if matches!(value, ArrayExpressionElement::Elision(_)) {
-                continue;
-            }
-            if let Some(rest_target) = &rest_target {
-                self.record_callable_container_property(
-                    rest_target,
-                    rest_index.to_string(),
-                    value.to_expression(),
-                    Some(&outer_guard),
-                );
-            } else {
-                self.record_static_container_generator_values(value.to_expression(), true);
-            }
-        }
+        self.record_stored_array_rest(
+            pattern.elements.len(),
+            &initializer.elements[..spread_index],
+            rest_target,
+            source,
+            source_span,
+        );
+        true
+    }
+
+    fn record_stored_object_rest(
+        &mut self,
+        selected: &BTreeSet<String>,
+        rest_target: Option<StaticAliasPath>,
+        source: StaticAliasPath,
+        source_span: (u32, u32),
+    ) {
         if let Some(rest_target) = &rest_target {
             for property in self.known_callable_child_properties(&source) {
-                let Ok(index) = property.parse::<usize>() else {
-                    continue;
-                };
-                let output_index = spread_index + index;
-                if output_index < pattern.elements.len() {
+                if selected.contains(&property) {
                     continue;
                 }
+                let property_source = source.clone().with_property(property.clone());
+                let property_guard = Self::stored_object_property_guard(&property_source);
                 self.record_callable_path_initializer(
-                    rest_target
-                        .clone()
-                        .with_property((output_index - pattern.elements.len()).to_string()),
-                    source.clone().with_property(property),
+                    rest_target.clone().with_property(property),
+                    property_source,
                     source_span,
-                    Some(&spread_guard),
+                    Some(&property_guard),
                 );
             }
         }
-        true
     }
 
     fn record_stored_object_binding_destructuring(
@@ -6710,21 +6731,7 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
                 return false;
             }
         }
-        if let Some(rest_target) = &rest_target {
-            for property in self.known_callable_child_properties(&source) {
-                if selected.contains(&property) {
-                    continue;
-                }
-                let property_source = source.clone().with_property(property.clone());
-                let property_guard = Self::stored_object_property_guard(&property_source);
-                self.record_callable_path_initializer(
-                    rest_target.clone().with_property(property),
-                    property_source,
-                    source_span,
-                    Some(&property_guard),
-                );
-            }
-        }
+        self.record_stored_object_rest(&selected, rest_target, source, source_span);
         true
     }
 
@@ -6819,17 +6826,9 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
         &self,
         initializer: &ArrayExpression<'_>,
     ) -> Option<(usize, StaticAliasPath, (u32, u32))> {
-        let (spread_index, last) = initializer
-            .elements
-            .len()
-            .checked_sub(1)
-            .and_then(|index| {
-                initializer
-                    .elements
-                    .get(index)
-                    .map(|element| (index, element))
-            })?;
-        if initializer.elements[..spread_index]
+        let (last, prefix) = initializer.elements.split_last()?;
+        let spread_index = prefix.len();
+        if prefix
             .iter()
             .any(|element| matches!(element, ArrayExpressionElement::SpreadElement(_)))
         {
@@ -7435,24 +7434,13 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
                 return false;
             }
         }
-        if let Some(rest_target) = &rest_target {
-            for property in self.known_callable_child_properties(&source) {
-                let Ok(index) = property.parse::<usize>() else {
-                    continue;
-                };
-                if index < pattern.elements.len() {
-                    continue;
-                }
-                self.record_callable_path_initializer(
-                    rest_target
-                        .clone()
-                        .with_property((index - pattern.elements.len()).to_string()),
-                    source.clone().with_property(property),
-                    source_span,
-                    Some(&guard),
-                );
-            }
-        }
+        self.record_stored_array_rest(
+            pattern.elements.len(),
+            &[],
+            rest_target,
+            source,
+            source_span,
+        );
         true
     }
 
@@ -7505,47 +7493,13 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
                 return false;
             }
         }
-        for value in initializer
-            .elements
-            .iter()
-            .take(spread_index)
-            .skip(pattern.elements.len())
-            .enumerate()
-        {
-            let (rest_index, value) = value;
-            if matches!(value, ArrayExpressionElement::Elision(_)) {
-                continue;
-            }
-            if let Some(rest_target) = &rest_target {
-                self.record_callable_container_property(
-                    rest_target,
-                    rest_index.to_string(),
-                    value.to_expression(),
-                    Some(&outer_guard),
-                );
-            } else {
-                self.record_static_container_generator_values(value.to_expression(), true);
-            }
-        }
-        if let Some(rest_target) = &rest_target {
-            for property in self.known_callable_child_properties(&source) {
-                let Ok(index) = property.parse::<usize>() else {
-                    continue;
-                };
-                let output_index = spread_index + index;
-                if output_index < pattern.elements.len() {
-                    continue;
-                }
-                self.record_callable_path_initializer(
-                    rest_target
-                        .clone()
-                        .with_property((output_index - pattern.elements.len()).to_string()),
-                    source.clone().with_property(property),
-                    source_span,
-                    Some(&spread_guard),
-                );
-            }
-        }
+        self.record_stored_array_rest(
+            pattern.elements.len(),
+            &initializer.elements[..spread_index],
+            rest_target,
+            source,
+            source_span,
+        );
         true
     }
 
@@ -7605,21 +7559,7 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
                 }
             }
         }
-        if let Some(rest_target) = &rest_target {
-            for property in self.known_callable_child_properties(&source) {
-                if selected.contains(&property) {
-                    continue;
-                }
-                let property_source = source.clone().with_property(property.clone());
-                let property_guard = Self::stored_object_property_guard(&property_source);
-                self.record_callable_path_initializer(
-                    rest_target.clone().with_property(property),
-                    property_source,
-                    source_span,
-                    Some(&property_guard),
-                );
-            }
-        }
+        self.record_stored_object_rest(&selected, rest_target, source, source_span);
         true
     }
 
