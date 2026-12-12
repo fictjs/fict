@@ -94,11 +94,13 @@ impl<'a> LetSnapshots<'_, 'a> {
         None
     }
 
-    pub(super) fn setup_sites(
+    // A transfer from an already tracked binding starts with a known
+    // source. Other writes must prove a reactive read at an actual site.
+    pub(in crate::hir_builder::reactive_let_snapshots) fn setup_sites(
         &self,
         node: NodeId,
         home: NodeId,
-        value: &'a Expression<'a>,
+        value: Option<&'a Expression<'a>>,
     ) -> BTreeSet<u32> {
         let nodes = self.semantic.nodes();
         let mut sites = BTreeSet::new();
@@ -108,7 +110,7 @@ impl<'a> LetSnapshots<'_, 'a> {
             if self.unreachable_write(node, None) {
                 continue;
             }
-            let active = self.reads_source(value, &mut BTreeSet::new());
+            let active = value.is_none_or(|v| self.reads_source(v, &mut BTreeSet::new()));
             let Some(function) = owner(self.semantic, node) else {
                 continue;
             };
@@ -118,7 +120,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                 }
                 continue;
             }
-            if !seen.insert((function, value.node_id())) {
+            if !seen.insert((function, value.map(Expression::node_id))) {
                 continue;
             }
             let kind = nodes.get_node(function).kind();
@@ -126,7 +128,9 @@ impl<'a> LetSnapshots<'_, 'a> {
                 continue;
             };
             let mut positions = BTreeSet::new();
-            if !active {
+            if let Some(value) = value
+                && !active
+            {
                 let mut inputs = BTreeMap::new();
                 for (i, p) in params.items.iter().enumerate() {
                     for id in p.pattern.get_binding_identifiers() {
@@ -195,13 +199,13 @@ impl<'a> LetSnapshots<'_, 'a> {
                         || positions.contains(&(element + 2))
                         || reduction && positions.contains(&0)
                     {
-                        pending.push((site, source));
+                        pending.push((site, Some(source)));
                     }
                     if reduction
                         && positions.contains(&0)
                         && let Some(seed) = arg(1)
                     {
-                        pending.push((site, seed));
+                        pending.push((site, Some(seed)));
                     }
                 } else {
                     if !c.arguments.iter().any(Argument::is_spread)
@@ -220,13 +224,13 @@ impl<'a> LetSnapshots<'_, 'a> {
                     }
                     for &i in &positions {
                         if let Some(input) = arg(i) {
-                            pending.push((site, input));
+                            pending.push((site, Some(input)));
                         }
                         if !arg(i)
                             .is_some_and(|e| invocation::definitely_defined(self.semantic, e, None))
                             && let Some(default) = params.items[i].initializer.as_deref()
                         {
-                            pending.push((site, default));
+                            pending.push((site, Some(default)));
                         }
                     }
                 }

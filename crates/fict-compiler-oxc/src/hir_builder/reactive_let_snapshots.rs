@@ -507,9 +507,17 @@ impl<'a> LetSnapshots<'_, 'a> {
                     continue;
                 }
             };
-            let end = self
-                .next_overwrite(symbol, owner, start)
-                .unwrap_or(u32::MAX);
+            // A parameter receives this value only on this invocation.
+            // A later call of the same helper has its own arguments.
+            let end = if matches!(
+                self.semantic.symbol_declaration(symbol).kind(),
+                AstKind::FormalParameter(_) | AstKind::FormalParameterRest(_)
+            ) {
+                start.saturating_add(1)
+            } else {
+                self.next_overwrite(symbol, owner, start)
+                    .unwrap_or(u32::MAX)
+            };
             for reference in self
                 .semantic
                 .symbol_references(symbol)
@@ -554,7 +562,9 @@ impl<'a> LetSnapshots<'_, 'a> {
                     | AstKind::ArrayExpression(_)
                     | AstKind::ReturnStatement(_)
             );
-            if reader.is_none() && self.forward_field(ancestor.kind(), owner, read, pending) {
+            if reader.is_none()
+                && self.forward_field(ancestor.kind(), owner, read, start..end, pending)
+            {
                 return false;
             }
             match ancestor.kind() {
@@ -637,19 +647,22 @@ impl<'a> LetSnapshots<'_, 'a> {
                 {
                     return reader.is_none() && (!hook || bare);
                 }
-                AstKind::AssignmentExpression(a)
-                    if a.right.span().contains_inclusive(read)
-                        && super::invocation::owner(self.semantic, ancestor.id())
-                            == Some(owner) =>
-                {
+                AstKind::AssignmentExpression(a) if a.right.span().contains_inclusive(read) => {
                     if let Some(id) = direct_assignment_target_identifier(&a.left)
                         && let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
                     {
-                        pending.push((Storage::Local(symbol), a.span.end, reader));
+                        for site in self
+                            .setup_sites(ancestor.id(), owner, None)
+                            .range(start..end)
+                        {
+                            pending.push((Storage::Local(symbol), *site, reader));
+                        }
                     }
                 }
                 AstKind::VariableDeclarator(decl)
-                    if super::invocation::owner(self.semantic, ancestor.id()) == Some(owner) =>
+                    if reader.is_none()
+                        || super::invocation::owner(self.semantic, ancestor.id())
+                            == Some(owner) =>
                 {
                     for id in decl.id.get_binding_identifiers() {
                         if let Some(init) = &decl.init

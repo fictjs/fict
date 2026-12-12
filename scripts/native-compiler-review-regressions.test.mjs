@@ -5545,3 +5545,48 @@ test('unreachable setup assignments leave ordinary properties unchanged', async 
     await assertLiveDouble(setup)
   }
 })
+
+test('follow stored elements through synchronous loop and callback bindings', async () => {
+  for (const setup of [
+    'const a=[];a.push(n*2);a.push(1);let total=0;a.reduce((x,y)=>{total=x;return x})',
+    'const a=[];a.push(n*2);let total=0;a.forEach((...v)=>{total=v[0]})',
+    'const a={};a.x=n*2;let total=0;[1].forEach(()=>total=a.x)',
+    'const a=[];a.push(n*2);let total=0;for(const x of a){const y=x;total=y}',
+    'const a=[];a.push(n*2);let total=0;a.forEach(x=>{total+=x})',
+    'const a=[];a.push(n*2);const b={};a.forEach(x=>{b.x=x});const total=b.x',
+    'const a=[];a.push(n*2);const b=[];a.forEach(x=>b.push(x));const total=b[0]',
+    'const a=[];a.push(n*2);let total=0;for(const x of a)total+=x',
+    'const a=[];a.push(n*2);const b={};for(const x of a)b.x=x;const total=b.x',
+    'const a=[];a.push(n*2);let total=0;for(total of a){}',
+    'const a=[];a.push(n*2);let total=0;const add=x=>{total+=x};a.forEach(add)',
+    'const a=[];a.push(n*2);let total=0;a.forEach(x=>{const v=x;total+=v})',
+    'const a=[];a.push(n*2);let total=0;Array.from(a,x=>{total+=x})',
+    'const a=[];a.push(n*2);let total=0;a.reduce((z,x)=>{total+=x;return z},0)',
+    'const a=[];a.push(n*2);let total=0;a.map(x=>{total+=x})',
+    'const a=[];a.push(n*2);let total=0;const b=a;b.forEach(x=>{total=x})',
+    'const a=[];a[0]=n*2;let total=0;a.forEach(x=>{total+=x})',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a=[];a.push(n*2);let sum=0;a.reduce((x,y)=>{sum=x;return x},2);const total=sum*n',
+    'const a=[];a.push(n*2);let sum=0;const add=x=>{sum=x};a.forEach(add);sum=2;[2].forEach(add);const total=sum*n',
+    'const a=[];a.push(n*2);let sum=2;const add=x=>{sum=x};const later=()=>a.forEach(add);[2].forEach(add);const total=sum*n',
+    'const a=[];a.push(n*2);let sum=2;a.forEach(x=>{const b=x;});const total=sum*n',
+    'const a=[];a.push(n*2);let sum=2;a.forEach(x=>{const b=x;sum=2});const total=sum*n',
+    'const a=[];a.push(n*2);let sum=0;untrack(()=>a.forEach(x=>sum=x));const total=sum*n',
+    'const a=[];a.push(n*2);let sum=0;a.forEach((...v)=>{sum=v[1]+2});const total=sum*n',
+    'const a=[];a.push(n*2);let sum=0;a.forEach(()=>{sum+=2});const total=sum*n',
+    'const a=[];a.push(n*2);let sum=0;a.forEach((x,i)=>{sum+=i+2});const total=sum*n',
+    'const a=[];a.push(n*2);let sum=0;a.forEach(x=>{sum+=x});sum=2;const total=sum*n',
+    'const a=[];a.push(n*2);let sum=2;const run=()=>a.forEach(x=>{sum=x});const total=sum*n',
+    'const a=[];a.push(n*2);let sum=0;a.forEach(x=>{sum+=untrack(()=>x)});const total=sum*n',
+    'const a=[];a.push(n*2);let sum=0;for(const x of a)sum+=2;const total=sum*n',
+    'const a=[];a.push(n*2);a.length=0;let sum=2;for(const x of a)sum+=x;const total=sum*n',
+    'const a=[];a.push(n*2);let sum=2;a.forEach(x=>{if(false)sum=x});const total=sum*n',
+    'const a=[];a.push(n*2);let sum=0;a.forEach(x=>{sum=x});const total=2*n',
+    'const a=[];a.push(untrack(()=>n*2));let sum=0;a.forEach(x=>{sum+=x});const total=sum*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

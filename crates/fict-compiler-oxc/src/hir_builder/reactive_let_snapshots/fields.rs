@@ -316,7 +316,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                     continue;
                 }
                 // Repeating a protected definition can throw without a reader.
-                let sites = self.setup_sites(node.id(), home, value);
+                let sites = self.setup_sites(node.id(), home, Some(value));
                 if !sites.is_empty()
                     && (protected
                         || self.follow_transfers(
@@ -409,6 +409,26 @@ impl<'a> LetSnapshots<'_, 'a> {
                     } else {
                         self.index_aggregate(&mut index, c, None);
                         self.index_inputs(&mut index, &receivers, c);
+                    }
+                }
+                AstKind::ForOfStatement(s)
+                    if !s.r#await
+                        && let Some(state) =
+                            literal_members::array_writes(self.semantic, &s.right) =>
+                {
+                    let target = structured_control_flow::planned_iteration_target(
+                        &s.left,
+                        self.semantic.scoping(),
+                    );
+                    for value in state.slots.values().flatten().flatten() {
+                        let uses = index.elements.entry(value.node_id()).or_default();
+                        uses.extend(
+                            target
+                                .declared
+                                .iter()
+                                .chain(&target.assigned)
+                                .map(|&symbol| (s.right.node_id(), Some(symbol))),
+                        );
                     }
                 }
                 AstKind::VariableDeclarator(d)
@@ -594,6 +614,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         kind: AstKind<'a>,
         home: NodeId,
         read: Span,
+        interval: std::ops::Range<u32>,
         pending: &mut Transfers,
     ) -> bool {
         match kind {
@@ -631,7 +652,12 @@ impl<'a> LetSnapshots<'_, 'a> {
         {
             for update in values {
                 if update.value.span().contains_inclusive(read) {
-                    pending.push((Storage::Field(root, update.key), kind.span().end, None));
+                    for site in self
+                        .setup_sites(kind.node_id(), home, None)
+                        .range(interval.clone())
+                    {
+                        pending.push((Storage::Field(root, update.key.clone()), *site, None));
+                    }
                 }
             }
         }

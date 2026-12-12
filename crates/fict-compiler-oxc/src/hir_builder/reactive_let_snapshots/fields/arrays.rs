@@ -105,6 +105,36 @@ impl<'a> LetSnapshots<'_, 'a> {
             })
     }
 
+    pub(super) fn input_symbols(
+        &self,
+        callback: &Expression<'a>,
+        position: usize,
+    ) -> Vec<SymbolId> {
+        let Some((params, _)) =
+            literal_members::callable(self.semantic, callback).and_then(invocation::synchronous)
+        else {
+            return vec![];
+        };
+        if let Some(p) = params.items.get(position) {
+            p.pattern
+                .get_binding_identifiers()
+                .into_iter()
+                .map(|id| id.symbol_id())
+                .collect()
+        } else if let Some(rest) = &params.rest
+            && self.uses_argument(callback, position)
+        {
+            rest.rest
+                .argument
+                .get_binding_identifiers()
+                .into_iter()
+                .map(|id| id.symbol_id())
+                .collect()
+        } else {
+            vec![]
+        }
+    }
+
     pub(super) fn index_aggregate(
         &self,
         index: &mut Index,
@@ -159,6 +189,42 @@ impl<'a> LetSnapshots<'_, 'a> {
         let Some(state) = array_writes(self.semantic, source) else {
             return;
         };
+        // A discarded result can still write a binding or another
+        // container during iteration. Transfer only the element parameter.
+        if let Some(i) = implicit_reads::callback_index(self.semantic, self.aliases, c)
+            && let Some(callback) = arg(i)
+        {
+            let reduce = matches!(method, "reduce" | "reduceRight");
+            let seed = if reduce && c.arguments.len() == 1 {
+                if method == "reduce" {
+                    state.slots.keys().next()
+                } else {
+                    state.slots.keys().next_back()
+                }
+            } else {
+                None
+            };
+            let elements = self.input_symbols(callback, usize::from(reduce));
+            let accumulator = if seed.is_some() || method == "toSorted" {
+                self.input_symbols(callback, if reduce { 0 } else { 1 })
+            } else {
+                vec![]
+            };
+            for (i, values) in &state.slots {
+                let ids = if Some(i) == seed {
+                    &accumulator
+                } else {
+                    &elements
+                };
+                for value in values.iter().flatten() {
+                    let uses = index.elements.entry(value.node_id()).or_default();
+                    uses.extend(ids.iter().map(|&symbol| (read, Some(symbol))));
+                    if method == "toSorted" {
+                        uses.extend(accumulator.iter().map(|&symbol| (read, Some(symbol))));
+                    }
+                }
+            }
+        }
         let (result_index, length_only) = match self.semantic.nodes().parent_kind(id) {
             AstKind::ComputedMemberExpression(m) if m.object.node_id() == id => {
                 let key = static_from_entries_key_name(stored(self.semantic, &m.expression));
