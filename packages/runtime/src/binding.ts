@@ -3810,83 +3810,13 @@ export function createPortal(
     releaseChildNodes(root, nodes)
   }
 
-  let dispose: Cleanup
-  try {
-    dispose = createRenderTransaction(() => {
-      if (disposed) return
-      // Create new content
-      const root = createRootContext(parentRoot)
-      configureRootForDOMParent(
-        root,
-        (marker.parentNode as (ParentNode & Node) | null) ?? container,
-        marker.ownerDocument ?? container.ownerDocument ?? parentRoot?.ownerDocument ?? document,
-      )
-      const prev = pushRoot(root)
-      deferRootRefAssignments(root)
-      let nodes: Node[] = []
-      let committed = false
-      let released = false
-      const release = () => {
-        if (released) return
-        released = true
-        if (currentRoot === root) currentRoot = null
-        if (currentNodes === nodes) currentNodes = []
-        releaseChildNodes(root, nodes)
-      }
-      try {
-        const output = render()
-        if (output != null && output !== false) {
-          const el = untrack(() => create(output))
-          nodes = toNodeArray(el, root.ownerDocument ?? markerOwnerDocument)
-          clearCurrentContent()
-          if (marker.parentNode) {
-            nodes = insertNodesBefore(marker.parentNode as ParentNode & Node, nodes, marker)
-          }
-        } else clearCurrentContent()
-        currentNodes = nodes
-        currentRoot = root
-        committed = true
-      } catch (err) {
-        if (!isAsyncRejection(err) && handleSuspend(err as any, root)) {
-          release()
-          return
-        }
-        if (handleError(err, { source: 'renderChild' }, root)) {
-          release()
-          return
-        }
-        release()
-        throw err
-      } finally {
-        popRoot(prev)
-        if (committed) {
-          flushDeferredRefAssignments(root)
-          flushOnMount(root)
-        } else {
-          release()
-        }
-      }
-    })
-  } catch (error) {
-    const root = currentRoot
-    const nodes = currentNodes
-    currentRoot = null
-    currentNodes = []
-    try {
-      if (root) destroyRoot(root)
-    } finally {
-      removeNodes(nodes)
-      marker.parentNode?.removeChild(marker)
-    }
-    throw error
-  }
-
-  // The portal's dispose function must be named so we can register it for cleanup
+  let stop: Cleanup | undefined
+  const inactive = () => disposed || isRootDisposed(parentRoot)
   const portalDispose = () => {
     if (disposed) return
     disposed = true
     try {
-      dispose()
+      stop?.()
     } finally {
       try {
         clearCurrentContent()
@@ -3896,13 +3826,52 @@ export function createPortal(
     }
   }
 
-  // Register the portal's cleanup with the parent component's root context
-  // This ensures the portal is cleaned up when the parent unmounts
-  // We use parentRoot (captured before createRenderEffect) to avoid registering
-  // with the portal's internal root which would be destroyed separately
-  if (parentRoot) {
-    parentRoot.destroyCallbacks.push(portalDispose)
+  try {
+    stop = createRenderTransaction(() => {
+      if (inactive()) return
+      const root = createRootContext(parentRoot)
+      configureRootForDOMParent(root, marker.parentNode ?? container, markerOwnerDocument)
+      const prev = pushRoot(root)
+      deferRootRefAssignments(root)
+      let nodes: Node[] = []
+      let committed = false
+      try {
+        const output = render()
+        if (inactive()) return
+        if (output != null && output !== false) {
+          const el = untrack(() => create(output))
+          nodes = toNodeArray(el, root.ownerDocument ?? markerOwnerDocument)
+        }
+        // Cleanup and custom element callbacks can dispose the portal while
+        // the replacement is still private. Only a live portal may adopt it.
+        clearCurrentContent()
+        if (inactive() || !marker.parentNode) return
+        nodes = insertNodesBefore(marker.parentNode, nodes, marker)
+        if (inactive()) return
+        currentNodes = nodes
+        currentRoot = root
+        committed = true
+      } catch (err) {
+        if (!isAsyncRejection(err) && handleSuspend(err as any, root)) return
+        if (!handleError(err, { source: 'renderChild' }, root)) throw err
+      } finally {
+        popRoot(prev)
+        if (committed) {
+          flushDeferredRefAssignments(root)
+          flushOnMount(root)
+        } else {
+          releaseChildNodes(root, nodes)
+        }
+      }
+    })
+  } catch (error) {
+    portalDispose()
+    throw error
   }
+
+  // Initial preparation may have stopped the parent before registration.
+  if (inactive()) portalDispose()
+  else parentRoot?.destroyCallbacks.push(portalDispose)
 
   return {
     marker,

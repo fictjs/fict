@@ -1,7 +1,16 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 
-import { createPortal, createRoot, mergeProps, prop, type MergedProps } from '../src/index'
-import { createSignal } from '../src/advanced'
+import {
+  batch,
+  createPortal,
+  createRoot,
+  mergeProps,
+  onCleanup,
+  onMount,
+  prop,
+  type MergedProps,
+} from '../src/index'
+import { createScope, createSignal } from '../src/advanced'
 import { createPropsProxy, mergeProps as mergeSpread } from '../src/internal'
 import { materializePropsForSnapshot } from '../src/props'
 
@@ -34,6 +43,94 @@ describe('public portal and props contracts', () => {
       }
     })
   }
+
+  it.each(['handle', 'parent', 'render', 'insert'])(
+    'releases uncommitted portal work on synchronous disposal during %s',
+    phase => {
+      const target = document.body.appendChild(document.createElement('div'))
+      const page = createSignal(0)
+      const bus = new EventTarget()
+      const mounted: number[] = []
+      const cleaned: number[] = []
+      const received: number[] = []
+      const refs: number[] = []
+      let stop!: () => void
+      if (phase === 'insert') {
+        customElements.define(
+          'dispose-on-portal-insert',
+          class extends HTMLElement {
+            connectedCallback() {
+              stop()
+            }
+          },
+        )
+      }
+      const parent = createRoot(() =>
+        createPortal(() => {
+          const id = page()
+          onCleanup(() => {
+            cleaned.push(id)
+            if (id === 0 && (phase === 'handle' || phase === 'parent')) stop()
+          })
+          if (phase === 'render' && id === 1) stop()
+          onMount(() => {
+            mounted.push(id)
+            const listen = () => received.push(id)
+            bus.addEventListener('ping', listen)
+            return () => bus.removeEventListener('ping', listen)
+          })
+          return {
+            type: phase === 'insert' && id === 1 ? 'dispose-on-portal-insert' : 'span',
+            props: {
+              ref: (node: Element | null) => {
+                if (node) refs.push(id)
+              },
+              children: id,
+            },
+          }
+        }, target),
+      )
+      stop = phase === 'parent' ? parent.dispose : parent.value.dispose
+      try {
+        bus.dispatchEvent(new Event('ping'))
+        batch(() => page(1))
+        batch(() => page(2))
+        parent.dispose()
+        parent.value.dispose()
+        bus.dispatchEvent(new Event('ping'))
+        expect(target.childNodes).toHaveLength(0)
+        expect(received).toEqual([0])
+        expect(mounted).toEqual([0])
+        expect(refs).toEqual([0])
+        expect(cleaned).toEqual([0, 1])
+      } finally {
+        parent.dispose()
+        target.remove()
+      }
+    },
+  )
+
+  it('removes the marker if the owner stops during initial portal preparation', () => {
+    const target = document.createElement('div')
+    const parent = createScope()
+    const log: string[] = []
+    const portal = parent.run(() =>
+      createPortal(() => {
+        onCleanup(() => log.push('cleanup'))
+        onMount(() => {
+          log.push('mount')
+        })
+        parent.stop()
+        return 'late'
+      }, target),
+    )
+    try {
+      expect(log).toEqual(['cleanup'])
+      expect(target.childNodes).toHaveLength(0)
+    } finally {
+      portal.dispose()
+    }
+  })
 
   it('reports a missing selector before running portal children', () => {
     let calls = 0
