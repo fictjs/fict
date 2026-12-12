@@ -46,6 +46,7 @@ impl Builder<'_, '_> {
             .map(|call| (call.span.start(), call.span.end()))
             .collect();
         let analysis = LetSnapshots {
+            fields: std::cell::OnceCell::new(),
             semantic: self.semantic,
             owned_calls,
             roots: reactive_symbols.union(state_symbols).copied().collect(),
@@ -113,7 +114,16 @@ impl Builder<'_, '_> {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Storage {
+    Local(SymbolId),
+    Field(NodeId, String),
+}
+
+type Transfers = Vec<(Storage, u32, Option<Reader>)>;
+
 struct LetSnapshots<'s, 'a> {
+    fields: std::cell::OnceCell<fields::Index>,
     semantic: &'s Semantic<'a>,
     owned_calls: BTreeSet<(u32, u32)>,
     roots: BTreeSet<SymbolId>,
@@ -479,20 +489,24 @@ impl<'a> LetSnapshots<'_, 'a> {
     /// Follow transfers in source order. An alias can outlive an overwrite of the
     /// original. Use a worklist so long chains and cycles cannot recurse indefinitely.
     fn has_consumer(&self, symbol: SymbolId, owner: NodeId, hook: bool, start: u32) -> bool {
-        self.follow_transfers(owner, hook, vec![(symbol, start, None)])
+        self.follow_transfers(owner, hook, vec![(Storage::Local(symbol), start, None)])
     }
 
-    fn follow_transfers(
-        &self,
-        owner: NodeId,
-        hook: bool,
-        mut pending: Vec<(SymbolId, u32, Option<Reader>)>,
-    ) -> bool {
+    fn follow_transfers(&self, owner: NodeId, hook: bool, mut pending: Transfers) -> bool {
         let mut visited = BTreeSet::new();
-        while let Some((symbol, start, reader)) = pending.pop() {
-            if !visited.insert((symbol, start, reader)) {
+        while let Some((storage, start, reader)) = pending.pop() {
+            if !visited.insert((storage.clone(), start, reader)) {
                 continue;
             }
+            let symbol = match storage {
+                Storage::Local(symbol) => symbol,
+                Storage::Field(root, key) => {
+                    if self.field_consumer((root, key), owner, hook, start, reader, &mut pending) {
+                        return true;
+                    }
+                    continue;
+                }
+            };
             let end = self
                 .next_overwrite(symbol, owner, start)
                 .unwrap_or(u32::MAX);
@@ -523,7 +537,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         hook: bool,
         mut reader: Option<Reader>,
         (start, end): (u32, u32),
-        pending: &mut Vec<(SymbolId, u32, Option<Reader>)>,
+        pending: &mut Transfers,
     ) -> bool {
         let nodes = self.semantic.nodes();
         let read = nodes.get_node(node).kind().span();
@@ -540,6 +554,9 @@ impl<'a> LetSnapshots<'_, 'a> {
                     | AstKind::ArrayExpression(_)
                     | AstKind::ReturnStatement(_)
             );
+            if reader.is_none() && self.forward_field(ancestor.kind(), owner, read, pending) {
+                return false;
+            }
             match ancestor.kind() {
                 AstKind::JSXAttribute(attribute) => {
                     let JSXAttributeName::Identifier(name) = &attribute.name else {
@@ -570,7 +587,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                         && f.is_declaration()
                         && let Some(id) = &f.id
                     {
-                        pending.push((id.symbol_id(), 0, reader));
+                        pending.push((Storage::Local(id.symbol_id()), 0, reader));
                         return false;
                     }
                 }
@@ -628,7 +645,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                     if let Some(id) = direct_assignment_target_identifier(&a.left)
                         && let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
                     {
-                        pending.push((symbol, a.span.end, reader));
+                        pending.push((Storage::Local(symbol), a.span.end, reader));
                     }
                 }
                 AstKind::VariableDeclarator(decl)
@@ -654,7 +671,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                         {
                             continue;
                         }
-                        pending.push((id.symbol_id(), decl.span.end, selected));
+                        pending.push((Storage::Local(id.symbol_id()), decl.span.end, selected));
                     }
                     return false;
                 }

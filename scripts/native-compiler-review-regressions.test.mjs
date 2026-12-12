@@ -5069,3 +5069,39 @@ test('reactive property definitions must tolerate repeated setup effects', async
   ])
     assertStrictDiagnostic(setup, 'FICT-R002')
 })
+
+test('reactive snapshots follow transfers across bindings and plain fields in order', async () => {
+  for (const setup of [
+    'const a={};const b={};a.x=n*2;b.y=a.x;const total=b.y',
+    'const a={};const b={};const d={};a.x=n*2;b.y=a.x+0;d.z=b.y;const total=d.z',
+    'const a={};a.x=n*2;const b={x:a.x};const total=b.x',
+    'let v=0;v=n*2;const a={};a.x=v;const total=a.x',
+    'const a={};a.x=n*2;const x=a.x;const b={};b.y=x;const total=b.y',
+    'const a={};a.x=n*2;const b={};Object.defineProperty(b,"y",{value:a.x});const total=b.y',
+    'const a={};a.x=n*2;const b={};const c=b;c.y=a.x;const total=b.y',
+    'let v=0;v=n*2;const a=[];a[0]=v;const total=a[0]',
+    'const a={};a.x=n*2;const b={};b.y=a.x;a.x=0;const total=b.y',
+    'const a={};a.x=n*2;const b={};b.y=a.x;const total=b.y;b.y=2',
+    'const a={};a.x=n*2;const b={};b.y=a.x;const {y:total}=b',
+    'const a={};a.x=n*2;const b={};b.y=a.x;const total=$memo(()=>b.y)',
+    'const a={};a.x=n*2;const b={};b.y=a.x;const r=()=>b.y;const total=r()',
+    'const a={};a.x=n*2;const b={};b.y=a.x;const total=Reflect.get(b,"y")',
+    'const a={};a.x=n*2;const b={};Object.defineProperties(b,{y:{value:a.x,configurable:true}});const total=b.y',
+    'const a={};a.x=n*2;const b={};b.y=a.x;a.x=b.y;const total=a.x',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a={};a.x=n*2;const b={x:a.x,y:2};const total=b.y*n',
+    'const a={};a.x=n*2;const b={};b.y=a.x;const total=n*2',
+    'const a={};a.x=n*2;const b={};b.y=a.x;b.y=2;const total=b.y*n',
+    'let v=0;v=n*2;const a={x:2};a.y=v;const total=a.x*n',
+    'const a={};a.x=n*2;const b={};b.x=untrack(()=>a.x);const total=b.x*n',
+    'let v=0;v=n*2;const a={};a.x=v;a.x=2;const init=a.x;const total=init*n',
+    'const a={};a.x=n*2;const b={y:2};b.z=a.x;const total=b.y*n',
+    'const a={};a.x=n*2;const b={};a.x=2;b.y=a.x;const init=b.y;const total=init*n',
+    'const a={};a.x=n*2;const b={};b.y=a.x;const event=()=>b.y;const total=n*2',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

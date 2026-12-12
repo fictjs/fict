@@ -10,13 +10,12 @@ struct Update<'a> {
     protected: bool,
 }
 
-struct Write {
-    protected: bool,
-    owner: NodeId,
-    hook: bool,
-    span: Span,
-    end: u32,
-    reported: bool,
+type Slot = (NodeId, String);
+
+#[derive(Default)]
+pub(super) struct Index {
+    reads: BTreeMap<Slot, Vec<(NodeId, Option<SymbolId>)>>,
+    overwrites: BTreeMap<Slot, Vec<u32>>,
 }
 
 impl<'a> LetSnapshots<'_, 'a> {
@@ -191,7 +190,7 @@ impl<'a> LetSnapshots<'_, 'a> {
             return;
         }
         let nodes = self.semantic.nodes();
-        let mut writes = BTreeMap::<(NodeId, String), Vec<Write>>::new();
+        let mut emitted = BTreeSet::new();
         for node in nodes.iter() {
             let Some((target, values)) = self.updates(node.kind()) else {
                 continue;
@@ -226,15 +225,6 @@ impl<'a> LetSnapshots<'_, 'a> {
                 protected,
             } in values
             {
-                let slot = (root, key);
-                if matches!(node.kind(), AstKind::AssignmentExpression(a) if a.operator == OxcAssignmentOperator::Assign)
-                    && self.is_unconditional_setup(node.id(), home)
-                    && let Some(earlier) = writes.get_mut(&slot)
-                {
-                    for w in earlier.iter_mut().rev().take_while(|w| w.end == u32::MAX) {
-                        w.end = site.end;
-                    }
-                }
                 // Passing the component's props object preserves its identity. Reading
                 // a prop or passing a destructured parameter still copies its value.
                 let symbol = literal_members::stored(self.semantic, value)
@@ -248,58 +238,50 @@ impl<'a> LetSnapshots<'_, 'a> {
                     && !self.is_container_reference(value)
                     && self.reads_source(value, &mut BTreeSet::new())
                 {
-                    writes.entry(slot).or_default().push(Write {
-                        owner: home,
-                        hook,
-                        span: site,
-                        end: u32::MAX,
-                        // Repeating this effect can throw even with no subsequent reader.
-                        protected,
-                        reported: protected,
-                    });
+                    // Repeating a protected property definition can throw even
+                    // when no later consumer observes that property.
+                    if (protected
+                        || self.follow_transfers(
+                            home,
+                            hook,
+                            vec![(Storage::Field(root, key), site.end, None)],
+                        ))
+                        && emitted.insert(node.id())
+                    {
+                        diagnostics.push(snapshot_diagnostic(site, protected));
+                    }
                 }
             }
         }
-        if writes.is_empty() {
-            return;
-        }
+    }
+
+    // Index occurrences only once and only if a reactive value reaches a field.
+    fn index(&self) -> Index {
+        let nodes = self.semantic.nodes();
+        let mut index = Index::default();
         for node in nodes.iter() {
             let mut read =
                 |source: &Expression<'a>, key: String, destructured: Option<SymbolId>| {
                     let Some(root) = self.literal_id(source) else {
                         return;
                     };
-                    let Some(entries) = writes.get_mut(&(root, key)) else {
-                        return;
-                    };
-                    let pos = node.kind().span().start;
-                    for write in entries.iter_mut().filter(|w| !w.reported) {
-                        let Write {
-                            span,
-                            owner: home,
-                            hook,
-                            end,
-                            ..
-                        } = *write;
-                        if owner(self.semantic, node.id()) == Some(home)
-                            && !(span.end..end).contains(&pos)
+                    let slot = (root, key);
+                    if let AstKind::AssignmentExpression(a) = nodes.parent_kind(node.id())
+                        && a.left.span() == node.kind().span()
+                        && a.operator == OxcAssignmentOperator::Assign
+                    {
+                        if owner(self.semantic, root)
+                            .is_some_and(|home| self.is_unconditional_setup(a.node_id.get(), home))
                         {
-                            continue;
+                            index.overwrites.entry(slot).or_default().push(a.span.end);
                         }
-                        let mut transfers = Vec::new();
-                        write.reported = if let Some(symbol) = destructured {
-                            self.has_consumer(symbol, home, hook, node.kind().span().end)
-                        } else {
-                            self.is_consumer_read(
-                                node.id(),
-                                home,
-                                hook,
-                                None,
-                                (span.end, end),
-                                &mut transfers,
-                            ) || self.follow_transfers(home, hook, transfers)
-                        };
+                        return;
                     }
+                    index
+                        .reads
+                        .entry(slot)
+                        .or_default()
+                        .push((node.id(), destructured));
                 };
             match node.kind() {
                 AstKind::StaticMemberExpression(m) => {
@@ -333,22 +315,97 @@ impl<'a> LetSnapshots<'_, 'a> {
                 _ => {}
             }
         }
-        for w in writes.into_values().flatten().filter(|w| w.reported) {
-            diagnostics.push(
-                Diagnostic::new(
-                    DiagnosticCode::new("FICT-R006").expect("diagnostic literal"),
-                    DiagnosticSeverity::Warning,
-                    if w.protected {
-                        "A reactive property definition can run again with a new value and throw when redefining a non-configurable, read-only property."
-                    } else {
-                        "A plain local property stores a reactive read. Consumers of the property cannot observe later writes."
-                    },
-                )
-                .with_primary_span(source_span(w.span)).with_guarantee_class(GuaranteeClass::Fallback)
-                .with_help(
-                    "compute the value in a derived `const` or in JSX, or use untrack(() => ...) for an intentional snapshot",
-                )
-            );
-        }
+
+        index
     }
+
+    pub(super) fn field_consumer(
+        &self,
+        slot: Slot,
+        home: NodeId,
+        hook: bool,
+        start: u32,
+        reader: Option<Reader>,
+        pending: &mut Transfers,
+    ) -> bool {
+        let fields = self.fields.get_or_init(|| self.index());
+        let end = fields
+            .overwrites
+            .get(&slot)
+            .and_then(|v| v.iter().copied().filter(|&e| e > start).min())
+            .unwrap_or(u32::MAX);
+        for &(id, destructured) in fields.reads.get(&slot).into_iter().flatten() {
+            let span = self.semantic.nodes().get_node(id).kind().span();
+            if owner(self.semantic, id) == Some(home) && !(start..end).contains(&span.start) {
+                continue;
+            }
+            if let Some(symbol) = destructured {
+                pending.push((Storage::Local(symbol), span.end, reader));
+            } else if self.is_consumer_read(id, home, hook, reader, (start, end), pending) {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) fn forward_field(
+        &self,
+        kind: AstKind<'a>,
+        home: NodeId,
+        read: Span,
+        pending: &mut Transfers,
+    ) -> bool {
+        match kind {
+            AstKind::ObjectProperty(p)
+                if p.kind == PropertyKind::Init && p.value.span().contains_inclusive(read) =>
+            {
+                let nodes = self.semantic.nodes();
+                let literal = nodes.parent_id(p.node_id.get());
+                if let AstKind::VariableDeclarator(d) = nodes.parent_kind(literal)
+                    && let Some(id) = d.id.get_binding_identifier()
+                    && let Some(key) = p.key.static_name()
+                    && self.semantic.symbol_references(id.symbol_id()).all(|r| {
+                        matches!(
+                            nodes.parent_kind(r.node_id()),
+                            AstKind::StaticMemberExpression(_)
+                                | AstKind::ComputedMemberExpression(_)
+                        )
+                    })
+                {
+                    pending.push((Storage::Field(literal, key.into_owned()), d.span.end, None));
+                    return true;
+                }
+                return false;
+            }
+            AstKind::CallExpression(_) | AstKind::AssignmentExpression(_) => {}
+            _ => return false,
+        }
+        if let Some((target, values)) = self.updates(kind)
+            && let Some(root) = self.literal_id(target)
+            && owner(self.semantic, root) == Some(home)
+        {
+            for update in values {
+                if update.value.span().contains_inclusive(read) {
+                    pending.push((Storage::Field(root, update.key), kind.span().end, None));
+                }
+            }
+        }
+        false
+    }
+}
+
+fn snapshot_diagnostic(site: Span, protected: bool) -> Diagnostic {
+    let message = if protected {
+        "A reactive property definition can run again with a new value and throw when redefining a non-configurable, read-only property."
+    } else {
+        "A plain local property stores a reactive read. Consumers of the property cannot observe later writes."
+    };
+    Diagnostic::new(
+        DiagnosticCode::new("FICT-R006").expect("diagnostic literal"),
+        DiagnosticSeverity::Warning,
+        message,
+    )
+    .with_primary_span(source_span(site))
+    .with_guarantee_class(GuaranteeClass::Fallback)
+    .with_help("compute the value in a derived `const` or in JSX, or use untrack(() => ...) for an intentional snapshot")
 }
