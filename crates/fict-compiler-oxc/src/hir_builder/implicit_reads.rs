@@ -832,6 +832,7 @@ struct LexicalCaptures<'a, 's> {
     semantic: &'s Semantic<'a>,
     roots: &'s BTreeSet<SymbolId>,
     captured: BTreeSet<SymbolId>,
+    arguments: invocation::Callbacks<'a>,
     followed: BTreeSet<(NodeId, Option<NodeId>)>,
     pending: Vec<(NodeId, Option<NodeId>)>,
     include_direct: bool,
@@ -868,6 +869,7 @@ fn scan_reads<'a>(
         semantic,
         roots,
         captured: BTreeSet::new(),
+        arguments: Default::default(),
         followed: BTreeSet::new(),
         pending: Vec::new(),
         include_direct,
@@ -876,23 +878,23 @@ fn scan_reads<'a>(
     start(&mut scan);
     scan.invoked = true;
     while let Some((node, site)) = scan.pending.pop() {
-        match semantic.nodes().get_node(node).kind() {
-            AstKind::ArrowFunctionExpression(f) if !f.r#async => {
-                invocation::parameters(&mut scan, semantic, &f.params, site, None);
-                scan.visit_function_body(&f.body);
+        let target = semantic.nodes().get_node(node).kind();
+        if let Some((params, body)) = invocation::synchronous(target) {
+            for (value, site) in invocation::parameters(
+                &mut scan,
+                |v| &mut v.arguments,
+                semantic,
+                params,
+                site,
+                None,
+            ) {
+                scan.invoke(value, site);
             }
-            AstKind::Function(f) if !f.r#async && !f.generator => {
-                invocation::parameters(&mut scan, semantic, &f.params, site, None);
-                if let Some(body) = &f.body {
-                    scan.visit_function_body(body);
-                }
-            }
-            AstKind::VariableDeclarator(decl) => {
-                if let Some(init) = &decl.init {
-                    scan.invoke(init, site);
-                }
-            }
-            _ => {}
+            scan.visit_function_body(body);
+        } else if let AstKind::VariableDeclarator(decl) = target
+            && let Some(init) = &decl.init
+        {
+            scan.invoke(init, site);
         }
     }
     scan.captured
@@ -902,71 +904,62 @@ impl<'a> LexicalCaptures<'a, '_> {
     // Queue bodies by node and call site. Recursive getters and methods must
     // terminate, but two invocations may evaluate different parameter defaults.
     fn invoke(&mut self, callee: &Expression<'a>, site: Option<NodeId>) {
-        let callee = callee.get_inner_expression();
-        if !self.followed.insert((callee.node_id(), site)) {
-            return;
-        }
-        match callee {
-            Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => {
-                self.pending.push((callee.node_id(), site));
-            }
-            Expression::Identifier(id) => {
-                if let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
-                    && (self.include_direct
-                        || !self.roots.contains(&symbol)
-                        || !self.semantic.scoping().symbol_is_mutated(symbol))
-                {
-                    let decl = self.semantic.symbol_declaration(symbol);
-                    if let AstKind::VariableDeclarator(d) = decl.kind()
-                        && !matches!(d.id, BindingPattern::BindingIdentifier(_))
-                    {
-                        if let Some(value) =
-                            literal_members::destructured_value(self.semantic, d, symbol)
-                        {
-                            self.invoke(value, site);
-                        }
-                    } else if self.followed.insert((decl.id(), site)) {
-                        self.pending.push((decl.id(), site));
+        let mut pending = vec![callee];
+        while let Some(source) = pending.pop() {
+            for callee in self.arguments.targets(self.semantic, source, site) {
+                if !self.followed.insert((callee.node_id(), site)) {
+                    continue;
+                }
+                match callee {
+                    Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => {
+                        self.pending.push((callee.node_id(), site));
                     }
+                    Expression::Identifier(id) => {
+                        if let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
+                            && (self.include_direct
+                                || !self.roots.contains(&symbol)
+                                || !self.semantic.scoping().symbol_is_mutated(symbol))
+                        {
+                            let decl = self.semantic.symbol_declaration(symbol);
+                            if let AstKind::VariableDeclarator(d) = decl.kind()
+                                && !matches!(d.id, BindingPattern::BindingIdentifier(_))
+                            {
+                                if let Some(value) =
+                                    literal_members::destructured_value(self.semantic, d, symbol)
+                                {
+                                    pending.push(value);
+                                }
+                            } else if self.followed.insert((decl.id(), site)) {
+                                self.pending.push((decl.id(), site));
+                            }
+                        }
+                    }
+                    Expression::CallExpression(call) => {
+                        // Creating a bound function is inert. Its target runs only here,
+                        // when the returned value is itself invoked.
+                        if let Some(member) = call.callee.get_member_expr()
+                            && member.static_property_name() == Some("bind")
+                        {
+                            pending.push(member.object());
+                        } else if let Some(value) = literal_members::returned(self.semantic, call) {
+                            pending.push(value);
+                        }
+                    }
+                    expr if expr.is_member_expression() => {
+                        let Some(member) = expr.as_member_expression() else {
+                            continue;
+                        };
+                        if let Some(target) =
+                            literal_members::access(self.semantic, member, PropertyKind::Init)
+                        {
+                            pending.push(target);
+                        } else if matches!(member.static_property_name(), Some("call" | "apply")) {
+                            pending.push(member.object());
+                        }
+                    }
+                    _ => {}
                 }
             }
-            Expression::SequenceExpression(seq) => {
-                if let Some(last) = seq.expressions.last() {
-                    self.invoke(last, site);
-                }
-            }
-            Expression::ConditionalExpression(cond) => {
-                self.invoke(&cond.consequent, site);
-                self.invoke(&cond.alternate, site);
-            }
-            Expression::LogicalExpression(logical) => {
-                self.invoke(&logical.left, site);
-                self.invoke(&logical.right, site);
-            }
-            Expression::CallExpression(call) => {
-                // Creating a bound function is inert. Its target runs only here,
-                // when the returned value is itself invoked.
-                if let Some(member) = call.callee.get_member_expr()
-                    && member.static_property_name() == Some("bind")
-                {
-                    self.invoke(member.object(), site);
-                } else if let Some(value) = literal_members::returned(self.semantic, call) {
-                    self.invoke(value, site);
-                }
-            }
-            expr if expr.is_member_expression() => {
-                let Some(member) = expr.as_member_expression() else {
-                    return;
-                };
-                if let Some(target) =
-                    literal_members::access(self.semantic, member, PropertyKind::Init)
-                {
-                    self.invoke(target, site);
-                } else if matches!(member.static_property_name(), Some("call" | "apply")) {
-                    self.invoke(member.object(), site);
-                }
-            }
-            _ => {}
         }
     }
 }

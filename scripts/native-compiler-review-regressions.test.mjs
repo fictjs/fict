@@ -2291,3 +2291,101 @@ test('memo callbacks follow forwarded parameters, aliases and captured arguments
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('invoking a default callback inspects its captures only when the default can run', async () => {
+  for (const call of [
+    'run()',
+    'run(undefined)',
+    'run(void 0)',
+    'run.call(null)',
+    'run.apply(null,[])',
+    'run.bind(null)()',
+    'run(...[])',
+  ]) {
+    assertStrictDiagnostic('const run=(fn=()=>n*2)=>fn();let total=0;total=' + call, 'FICT-R006')
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{const run=(fn=()=>hits++)=>fn();' + call + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const run=(fn=()=>n*2)=>{const f=fn;return f()};',
+    'const pass=f=>f();const run=(fn=()=>n*2)=>pass(fn);',
+    'const run=(fn=()=>n*2)=>fn.call(null);',
+    'const run=(fn=()=>n*2)=>[1].map(fn)[0];',
+    'const run=(fn=()=>n*2)=>fn.apply(null,[]);',
+    'const double=()=>n*2;const run=(fn=double)=>fn();',
+  ]) {
+    assertStrictDiagnostic(body + 'let total=0;total=run()', 'FICT-R006')
+    await assertLiveDouble(body + 'const total=run()')
+  }
+  for (const call of [
+    'run(()=>1)',
+    'run.call(null,()=>1)',
+    'run.apply(null,[()=>1])',
+    'run.bind(null,()=>1)()',
+  ]) {
+    await assertLiveDouble('const run=(fn=()=>n*2)=>fn();let t=0;t=' + call + ';const total=t*2*n')
+    await assertLiveDouble(
+      'let hits=0;const total=$memo(()=>{const run=(fn=()=>hits++)=>fn();' +
+        call +
+        ';return n*2+hits})',
+    )
+  }
+  await assertLiveDouble(
+    'let hits=0;const total=$memo(()=>{const run=(fn=()=>hits++)=>1;run();return n*2+hits})',
+  )
+  await assertLiveDouble('const run=(fn=()=>n)=>2;let t=0;t=run();const total=t*n')
+})
+
+test('invoked closures can reach a factory parameter before the factory body is scanned', async () => {
+  assertStrictDiagnostic('const run=(fn=()=>n*2)=>()=>fn();let total=0;total=run()()', 'FICT-R006')
+  assertStrictDiagnostic(
+    'const total=$memo(()=>{const run=(fn=()=>hits++)=>()=>fn();run()();return n*2})',
+    'FICT-M003',
+    'let hits=0;',
+  )
+  await assertLiveDouble(
+    'let hits=0;const total=$memo(()=>{const run=(fn=()=>hits++)=>()=>fn();run();return n*2+hits})',
+  )
+})
+
+test('reachable callback defaults distinguish supplied and missing forwarded arguments', async () => {
+  const prefix = 'const run=(fn=()=>hits++)=>fn();const pass=x=>run(x);'
+  for (const calls of [
+    'pass(()=>1)',
+    'pass(()=>1);pass(()=>2)',
+    'pass.call(null,()=>1)',
+    'pass.apply(null,[()=>1])',
+  ]) {
+    await assertLiveDouble(
+      'let hits=0;const total=$memo(()=>{' + prefix + calls + ';return n*2+hits})',
+    )
+  }
+  for (const calls of [
+    'pass()',
+    'pass(()=>1);pass()',
+    'pass(undefined);pass(()=>1)',
+    'pass(()=>1);pass(void 0)',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + prefix + calls + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  await assertLiveDouble(
+    'const run=(fn=()=>n)=>fn();const pass=x=>run(x);let t=0;t=pass(()=>2);const total=t*n',
+  )
+  assertStrictDiagnostic(
+    'const run=(fn=()=>n)=>fn();const pass=x=>run(x);let total=0;total=pass(()=>2)+pass()',
+    'FICT-R006',
+  )
+})
+
+test('repeated eager calls with the same supplied callback retain its implementation', async () => {
+  await assertLiveDouble(
+    'const total=$memo(()=>{const run=f=>{[1].map(f);return [2].map(f)[0]};return n*run(v=>v)})',
+  )
+})

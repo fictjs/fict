@@ -1,6 +1,6 @@
 //! Match parameters and callbacks at synchronous call sites.
 use super::*;
-use oxc::ast::ast::FormalParameters;
+use oxc::ast::ast::FormalParameter;
 use oxc::syntax::node::NodeId;
 
 pub(super) const ARRAY_CALLBACK_METHODS: &[&str] = &[
@@ -27,58 +27,70 @@ pub(super) struct Callbacks<'a>(BTreeMap<SymbolId, Parameter<'a>>);
 
 #[derive(Default)]
 struct Parameter<'a> {
-    values: BTreeMap<NodeId, &'a Expression<'a>>,
+    values: BTreeMap<Option<NodeId>, Option<&'a Expression<'a>>>,
+    forwards: BTreeMap<NodeId, &'a FormalParameter<'a>>,
     uses: BTreeSet<Option<NodeId>>,
 }
 
 impl<'a> Callbacks<'a> {
-    pub(super) fn bind(
+    /// Selecting a callback doesn't execute it. Resolve the possible functions
+    /// only when a use invokes the selected value.
+    pub(super) fn targets<'r>(
         &mut self,
         semantic: &Semantic<'a>,
-        params: &'a FormalParameters<'a>,
+        callee: &'r Expression<'a>,
         site: Option<NodeId>,
-    ) -> Vec<(&'a Expression<'a>, Option<NodeId>)> {
-        let mut calls = Vec::new();
-        for (param, arg) in params
-            .items
-            .iter()
-            .zip(arguments(semantic, site).into_iter().flatten())
-        {
-            if let BindingPattern::BindingIdentifier(id) = &param.pattern
-                && !semantic.scoping().symbol_is_mutated(id.symbol_id())
+    ) -> Vec<&'r Expression<'a>>
+    where
+        'a: 'r,
+    {
+        let mut pending = vec![callee];
+        let mut values = Vec::new();
+        let mut seen = BTreeSet::new();
+        while let Some(expression) = pending.pop() {
+            let value = literal_members::stored(semantic, expression);
+            if !seen.insert(value.node_id()) {
+                continue;
+            }
+            if let Expression::Identifier(id) = value
+                && let Some(symbol) = identifier_symbol(semantic.scoping(), id)
+                && matches!(
+                    semantic.symbol_declaration(symbol).kind(),
+                    AstKind::FormalParameter(_)
+                )
             {
-                let binding = self.0.entry(id.symbol_id()).or_default();
-                if binding.values.insert(arg.node_id(), arg).is_none() {
-                    calls.extend(binding.uses.iter().map(|&site| (arg, site)));
+                let binding = self.0.entry(symbol).or_default();
+                binding.uses.insert(site);
+                if !binding.values.is_empty() {
+                    pending.extend(binding.values.values().flatten().copied());
+                    continue;
                 }
             }
+            match value {
+                Expression::SequenceExpression(e) => pending.extend(e.expressions.last()),
+                Expression::ConditionalExpression(e) => {
+                    pending.extend([&e.alternate, &e.consequent])
+                }
+                Expression::LogicalExpression(e)
+                    if literal_members::callable(semantic, &e.left).is_some() =>
+                {
+                    pending.push(if e.operator == OxcLogicalOperator::And {
+                        &e.right
+                    } else {
+                        &e.left
+                    })
+                }
+                Expression::LogicalExpression(e) => pending.extend([&e.right, &e.left]),
+                _ => values.push(value),
+            }
         }
-        calls
-    }
-
-    pub(super) fn invoked(
-        &mut self,
-        semantic: &Semantic<'a>,
-        value: &Expression<'a>,
-        site: Option<NodeId>,
-    ) -> Option<impl Iterator<Item = &'a Expression<'a>> + '_> {
-        let Expression::Identifier(id) = value else {
-            return None;
-        };
-        let binding = self
-            .0
-            .get_mut(&identifier_symbol(semantic.scoping(), id)?)?;
-        let first = binding.uses.insert(site);
-        Some(binding.values.values().copied().filter(move |_| first))
+        values
     }
 }
 
 /// A bound call prepends the stored arguments (excluding thisArg). Stop at
 /// the first spread, where positional correspondence becomes unknown.
-pub(super) fn arguments<'a>(
-    semantic: &Semantic<'a>,
-    site: Option<NodeId>,
-) -> Option<Vec<&'a Expression<'a>>> {
+fn arguments<'a>(semantic: &Semantic<'a>, site: Option<NodeId>) -> Option<Vec<&'a Expression<'a>>> {
     let AstKind::CallExpression(call) = semantic.nodes().get_node(site?).kind() else {
         return None;
     };
@@ -140,30 +152,73 @@ pub(super) fn arguments<'a>(
 /// Only skip a default if an actual argument is known to be defined. A spread
 /// makes subsequent positions uncertain. Destructuring inside a supplied
 /// parameter still runs, including defaults on missing fields.
-pub(super) fn parameters<'a>(
-    visitor: &mut impl Visit<'a>,
+pub(super) fn parameters<'a, V: Visit<'a>>(
+    visitor: &mut V,
+    callbacks: fn(&mut V) -> &mut Callbacks<'a>,
     semantic: &Semantic<'a>,
-    params: &FormalParameters<'a>,
+    params: &'a FormalParameters<'a>,
     site: Option<NodeId>,
     defined: Option<&BTreeSet<SymbolId>>,
-) {
-    let Some(args) = arguments(semantic, site) else {
-        visitor.visit_formal_parameters(params);
-        return;
-    };
-    let mut args = args.into_iter();
+) -> Vec<(&'a Expression<'a>, Option<NodeId>)> {
+    let mut calls = Vec::new();
+    let mut args = arguments(semantic, site).into_iter().flatten();
+    let mut pending = Vec::new();
     for param in &params.items {
-        let argument = args.next();
-        if param.initializer.is_some()
-            && argument.is_some_and(|arg| definitely_defined(semantic, arg, defined))
+        let arg = args.next();
+        // A forwarding site can run again with a missing argument. Propagate
+        // the actual values (including absence), never the parameter name.
+        if let Some(Expression::Identifier(id)) = arg.map(|e| literal_members::stored(semantic, e))
+            && let Some(symbol) = identifier_symbol(semantic.scoping(), id)
+            && let Some(source) = callbacks(visitor).0.get_mut(&symbol)
+            && !source.values.is_empty()
         {
-            visitor.visit_binding_pattern(&param.pattern);
+            source.forwards.insert(param.node_id.get(), param);
+            pending.extend(source.values.values().map(|&value| (param, value)));
         } else {
-            visitor.visit_formal_parameter(param);
+            pending.push((param, arg));
         }
+        while let Some((target, arg)) = pending.pop() {
+            let default = target
+                .initializer
+                .as_deref()
+                .filter(|_| !arg.is_some_and(|arg| definitely_defined(semantic, arg, defined)));
+            if let Some(default) = default {
+                visitor.visit_expression(default);
+            }
+            let BindingPattern::BindingIdentifier(id) = &target.pattern else {
+                continue;
+            };
+            if semantic.scoping().symbol_is_mutated(id.symbol_id()) {
+                continue;
+            }
+            let binding = callbacks(visitor).0.entry(id.symbol_id()).or_default();
+            // Missing without a default also flows through a forwarding call.
+            let fallback = default.filter(|_| arg.is_some());
+            for value in std::iter::once(arg.or(default)).chain(fallback.map(Some)) {
+                let key = value.map(Expression::node_id);
+                if binding.values.insert(key, value).is_none() {
+                    if let Some(value) = value {
+                        calls.extend(binding.uses.iter().map(|&site| (value, site)));
+                    }
+                    pending.extend(binding.forwards.values().map(|&target| (target, value)));
+                }
+            }
+        }
+        visitor.visit_binding_pattern(&param.pattern);
     }
     if let Some(rest) = &params.rest {
         visitor.visit_formal_parameter_rest(rest);
+    }
+    calls
+}
+
+pub(super) fn synchronous(
+    function: AstKind<'_>,
+) -> Option<(&FormalParameters<'_>, &FunctionBody<'_>)> {
+    match function {
+        AstKind::ArrowFunctionExpression(f) if !f.r#async => Some((&f.params, &f.body)),
+        AstKind::Function(f) if !f.r#async && !f.generator => Some((&f.params, f.body.as_deref()?)),
+        _ => None,
     }
 }
 

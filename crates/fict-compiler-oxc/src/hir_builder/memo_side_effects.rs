@@ -140,42 +140,13 @@ pub(super) fn collect(
         .collect()
 }
 
-// Selection and creation are lazy. Only visit the function values that
-// can reach an actual invocation, including through immutable aliases.
-fn alternatives<'r, 'a: 'r>(
-    semantic: &Semantic<'a>,
-    expr: &'r Expression<'a>,
-) -> Vec<&'r Expression<'a>> {
-    let mut pending = vec![expr];
-    let mut values = Vec::new();
-    let mut seen = BTreeSet::new();
-    while let Some(expression) = pending.pop() {
-        let value = super::literal_members::stored(semantic, expression);
-        if !seen.insert(value.node_id()) {
-            continue;
-        }
-        match value {
-            Expression::SequenceExpression(e) => pending.extend(e.expressions.last()),
-            Expression::ConditionalExpression(e) => pending.extend([&e.alternate, &e.consequent]),
-            Expression::LogicalExpression(e) if callable(semantic, &e.left).is_some() => pending
-                .push(if e.operator == super::OxcLogicalOperator::And {
-                    &e.right
-                } else {
-                    &e.left
-                }),
-            Expression::LogicalExpression(e) => pending.extend([&e.right, &e.left]),
-            _ => values.push(value),
-        }
-    }
-    values
-}
-
 fn first_side_effectful_callback<'a>(
     expression: &Expression<'a>,
     semantic: &Semantic<'a>,
     runtime_calls: &RuntimeCallContracts,
 ) -> Option<SourceSpan> {
-    alternatives(semantic, expression)
+    invocation::Callbacks::default()
+        .targets(semantic, expression, None)
         .into_iter()
         .find_map(|expression| {
             let function = callable(semantic, expression)?;
@@ -233,18 +204,18 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         body: &FunctionBody<'a>,
         site: Option<NodeId>,
     ) {
-        for (argument, use_site) in self.arguments.bind(self.semantic, params, site) {
-            self.enqueue_call(argument, use_site);
-        }
         self.locals.visit_formal_parameters(params);
         self.locals.visit_function_body(body);
-        super::invocation::parameters(
+        for (value, site) in invocation::parameters(
             self,
+            |v| &mut v.arguments,
             self.semantic,
             params,
             site,
             Some(&self.runtime_calls.defined_states),
-        );
+        ) {
+            self.enqueue_call(value, site);
+        }
         self.visit_function_body(body);
     }
 
@@ -254,16 +225,10 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
 
     // The same function can be called both with and without a defaulted argument.
     fn enqueue_call(&mut self, callee: &Expression<'a>, site: Option<NodeId>) -> bool {
-        let mut choices = alternatives(self.semantic, callee);
+        let choices = self.arguments.targets(self.semantic, callee, site);
         let mut resolved = !choices.is_empty();
-        while let Some(value) = choices.pop() {
-            if let Some(args) = self.arguments.invoked(self.semantic, value, site) {
-                for arg in args {
-                    choices.extend(alternatives(self.semantic, arg));
-                }
-            } else {
-                resolved &= self.enqueue_target(value, site);
-            }
+        for value in choices {
+            resolved &= self.enqueue_target(value, site);
         }
         resolved
     }
@@ -272,16 +237,8 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         let Some(function) = callable(self.semantic, callee) else {
             return false;
         };
-        let (params, body) = match function {
-            AstKind::ArrowFunctionExpression(f) if !f.r#async => (&f.params, &*f.body),
-            AstKind::Function(f)
-                if !f.r#async
-                    && !f.generator
-                    && let Some(body) = &f.body =>
-            {
-                (&f.params, &**body)
-            }
-            _ => return false,
+        let Some((params, body)) = invocation::synchronous(function) else {
+            return false;
         };
         if self.visited.insert((function.node_id(), site)) {
             self.pending.push((params, body, site));
