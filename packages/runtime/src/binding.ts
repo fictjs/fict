@@ -3198,8 +3198,9 @@ export function assign(
   let released: HTMLTextAreaElement | undefined
   for (const prop of Object.keys(prevProps)) {
     if (propertyIsEnumerable.call(props, prop) || excludedProps?.has(prop)) continue
-    if (prop === 'value' && node.localName === 'textarea') released = node as HTMLTextAreaElement
-    else write(prop, prop === 'children' ? undefined : null)
+    if ((prop === 'value' || prop === 'prop:value') && node.localName === 'textarea') {
+      if (!('value' in props || 'prop:value' in props)) released = node as HTMLTextAreaElement
+    } else write(prop, prop === 'children' ? undefined : null)
     // Clearing a removed content property again would destroy the new range.
     delete prevProps[prop]
   }

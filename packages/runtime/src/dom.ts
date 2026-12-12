@@ -1302,13 +1302,14 @@ function applyRef(el: Element, value: unknown): void {
 // ============================================================================
 
 function propertyOwnsContents(el: Element, props: Record<string, unknown>): boolean {
+  if ('children' in props) return false
+  const has = (key: string) => key in props || 'prop:' + key in props
   return (
-    !('children' in props) &&
-    ('textContent' in props ||
-      'innerHTML' in props ||
-      'innerText' in props ||
-      'dangerouslySetInnerHTML' in props ||
-      (el.localName === 'textarea' && ('value' in props || 'defaultValue' in props)))
+    has('textContent') ||
+    has('innerHTML') ||
+    has('innerText') ||
+    'dangerouslySetInnerHTML' in props ||
+    (el.localName === 'textarea' && (has('value') || has('defaultValue')))
   )
 }
 

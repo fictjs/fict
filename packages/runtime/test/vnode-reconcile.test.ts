@@ -221,86 +221,116 @@ describe('VNode reconciliation', () => {
     expect(upper.current).toBe(null)
   })
 
-  it.each(['textContent', 'innerHTML', 'dangerouslySetInnerHTML'])(
-    'restores a live child range after %s replaces its contents',
-    property => {
-      const host = document.createElement('div')
-      const version = createSignal(0)
-      const text = createSignal('C')
-      const removed: number[] = []
-      function Child() {
-        const id = version()
-        onCleanup(() => removed.push(id))
-        return { type: 'b', props: { children: dynamic(text) } }
-      }
-      const snapshots = [
-        { children: 'A' },
-        { [property]: property === 'dangerouslySetInnerHTML' ? { __html: 'B' } : 'B' },
-        { children: { type: Child, props: {} } },
-        { children: { type: Child, props: {} } },
-        { [property]: property === 'dangerouslySetInnerHTML' ? { __html: 'D' } : 'D' },
-        { children: 'E' },
-      ]
-      const stop = render(
-        () => dynamic(() => ({ type: 'div', key: 1, props: snapshots[version()]! })),
-        host,
-      )
-      const element = host.firstElementChild!
-      try {
-        for (const [index, expected] of ['A', 'B', 'C', 'C', 'D', 'E'].entries()) {
-          batch(() => version(index))
-          expect(host.firstElementChild).toBe(element)
-          expect(element.textContent).toBe(expected)
-          if (index === 3) {
-            expect(removed).toEqual([])
-            batch(() => text('updated'))
-            expect(element.textContent).toBe('updated')
-          }
+  it.each([
+    'textContent',
+    'innerHTML',
+    'dangerouslySetInnerHTML',
+    'prop:textContent',
+    'prop:innerHTML',
+  ])('restores a live child range after %s replaces its contents', property => {
+    const host = document.createElement('div')
+    const version = createSignal(0)
+    const text = createSignal('C')
+    const removed: number[] = []
+    function Child() {
+      const id = version()
+      onCleanup(() => removed.push(id))
+      return { type: 'b', props: { children: dynamic(text) } }
+    }
+    const snapshots = [
+      { children: 'A' },
+      { [property]: property === 'dangerouslySetInnerHTML' ? { __html: 'B' } : 'B' },
+      { children: { type: Child, props: {} } },
+      { children: { type: Child, props: {} } },
+      { [property]: property === 'dangerouslySetInnerHTML' ? { __html: 'D' } : 'D' },
+      { children: 'E' },
+    ]
+    const stop = render(
+      () => dynamic(() => ({ type: 'div', key: 1, props: snapshots[version()]! })),
+      host,
+    )
+    const element = host.firstElementChild!
+    try {
+      for (const [index, expected] of ['A', 'B', 'C', 'C', 'D', 'E'].entries()) {
+        batch(() => version(index))
+        expect(host.firstElementChild).toBe(element)
+        expect(element.textContent).toBe(expected)
+        if (index === 3) {
+          expect(removed).toEqual([])
+          batch(() => text('updated'))
+          expect(element.textContent).toBe('updated')
         }
-        expect(removed).toEqual([2])
+      }
+      expect(removed).toEqual([2])
+    } finally {
+      stop()
+    }
+  })
+
+  it.each(['value', 'defaultValue', 'prop:value', 'prop:defaultValue'])(
+    'restores textarea submission after releasing %s',
+    key => {
+      const form = document.createElement('form')
+      const phase = createSignal(0)
+      const label = createSignal('child')
+      const stop = render(
+        () =>
+          dynamic(() => ({
+            type: 'textarea',
+            props: {
+              name: 'note',
+              ...(phase() % 2 ? { children: dynamic(label) } : { [key]: 'property' }),
+            },
+          })),
+        form,
+      )
+      const field = form.querySelector('textarea')!
+      const check = (value: string) => {
+        expect(form.querySelector('textarea')).toBe(field)
+        expect(field.value).toBe(value)
+        expect(new FormData(form).get('note')).toBe(value)
+      }
+      try {
+        check('property')
+        batch(() => phase(1))
+        check('child')
+        batch(() => label('updated'))
+        check('updated')
+        batch(() => phase(2))
+        check('property')
+        batch(() => phase(3))
+        check('updated')
+        field.value = 'user edit'
+        batch(() => label('new default'))
+        check('user edit')
+        expect(field.defaultValue).toBe('new default')
+        form.reset()
+        check('new default')
       } finally {
         stop()
       }
     },
   )
 
-  it.each(['value', 'defaultValue'])('restores textarea submission after releasing %s', key => {
+  it('keeps textarea control when switching between value and prop:value', () => {
     const form = document.createElement('form')
     const phase = createSignal(0)
-    const label = createSignal('child')
+    const frames = [{ value: 'A' }, { 'prop:value': 'B' }, { value: 'C' }, { children: 'D' }]
     const stop = render(
       () =>
         dynamic(() => ({
           type: 'textarea',
-          props: {
-            name: 'note',
-            ...(phase() % 2 ? { children: dynamic(label) } : { [key]: 'property' }),
-          },
+          props: { name: 'note', ...frames[phase()] },
         })),
       form,
     )
-    const field = form.querySelector('textarea')!
-    const check = (value: string) => {
-      expect(form.querySelector('textarea')).toBe(field)
-      expect(field.value).toBe(value)
-      expect(new FormData(form).get('note')).toBe(value)
-    }
+    const field = form.firstElementChild
     try {
-      check('property')
-      batch(() => phase(1))
-      check('child')
-      batch(() => label('updated'))
-      check('updated')
-      batch(() => phase(2))
-      check('property')
-      batch(() => phase(3))
-      check('updated')
-      field.value = 'user edit'
-      batch(() => label('new default'))
-      check('user edit')
-      expect(field.defaultValue).toBe('new default')
-      form.reset()
-      check('new default')
+      for (const [index, expected] of ['A', 'B', 'C', 'D'].entries()) {
+        batch(() => phase(index))
+        expect(form.firstElementChild).toBe(field)
+        expect(new FormData(form).get('note')).toBe(expected)
+      }
     } finally {
       stop()
     }
