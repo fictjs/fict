@@ -109,9 +109,8 @@ impl<'a> Visit<'a> for Schedule<'a> {
         if let Some(v) = &p.value {
             self.visit_expression(v);
         }
-        if p.r#static {
-            self.current().operations.push(p.node_id.get());
-        } else {
+        self.current().operations.push(p.node_id.get());
+        if !p.r#static {
             self.stack.pop();
         }
     }
@@ -141,6 +140,7 @@ impl<'a> Visit<'a> for Schedule<'a> {
             | AstKind::AssignmentExpression(_)
             | AstKind::ObjectExpression(_)
             | AstKind::ArrayExpression(_)
+            | AstKind::NewExpression(_)
             | AstKind::CallExpression(_) => self.current().operations.push(node.node_id()),
             _ => {}
         }
@@ -159,6 +159,8 @@ pub(super) struct ClassBindingCollector<'s> {
     rejected: BTreeSet<SourceSpan>,
     changes: Vec<Change>,
     parents: BTreeMap<NodeId, NodeId>,
+    initializers: BTreeMap<NodeId, Vec<NodeId>>,
+    receivers: BTreeMap<NodeId, NodeId>,
     values: BTreeMap<SymbolId, NodeId>,
     fields: BTreeMap<NodeId, BTreeMap<String, NodeId>>,
 }
@@ -171,15 +173,23 @@ impl<'s> ClassBindingCollector<'s> {
             rejected: BTreeSet::new(),
             changes: Vec::new(),
             parents: BTreeMap::new(),
+            initializers: BTreeMap::new(),
+            receivers: BTreeMap::new(),
             values: BTreeMap::new(),
             fields: BTreeMap::new(),
         }
     }
 
     pub(super) fn analyze(&mut self, program: &Program<'s>) {
+        enum Entry {
+            Deferred,
+            Call,
+            Instance(NodeId),
+        }
         enum Step {
             Run(NodeId),
-            Enter(NodeId, bool),
+            Replace(NodeId, NodeId),
+            Enter(NodeId, Entry),
             Leave(NodeId, Option<usize>),
         }
         let mut schedule = Schedule {
@@ -188,13 +198,20 @@ impl<'s> ClassBindingCollector<'s> {
             bodies: BTreeMap::new(),
         };
         schedule.visit_program(program);
+        let mut constructed = BTreeSet::new();
         let mut active = BTreeSet::new();
         let mut seen = BTreeSet::new();
         let mut remaining = projection_budget::MAX_SYNTHESIZED_ALIAS_STATES;
-        let mut pending = vec![Step::Enter(NodeId::ROOT, false)];
+        let mut pending = vec![Step::Enter(NodeId::ROOT, Entry::Call)];
         while let Some(step) = pending.pop() {
             match step {
-                Step::Enter(id, deferred) => {
+                Step::Replace(instance, object) => {
+                    if let Some(fields) = self.fields.get(&object) {
+                        self.fields.insert(instance, fields.clone());
+                    }
+                }
+                Step::Enter(id, entry) => {
+                    let deferred = matches!(entry, Entry::Deferred);
                     let Some(body) = schedule.bodies.get(&id) else {
                         continue;
                     };
@@ -213,15 +230,24 @@ impl<'s> ClassBindingCollector<'s> {
                         };
                         remaining = left;
                     }
+                    if let Entry::Instance(instance) = entry {
+                        self.receivers.insert(id, instance);
+                    }
                     active.insert(id);
                     pending.push(Step::Leave(id, deferred.then_some(self.changes.len())));
                     // A body without an observed call sees the final state of its
                     // enclosing scope. Its own writes must not leak to a sibling.
-                    pending.extend(body.nested.iter().rev().map(|&id| Step::Enter(id, true)));
+                    pending.extend(
+                        body.nested
+                            .iter()
+                            .rev()
+                            .map(|&id| Step::Enter(id, Entry::Deferred)),
+                    );
                     pending.extend(body.operations.iter().rev().copied().map(Step::Run));
                 }
                 Step::Leave(id, checkpoint) => {
                     active.remove(&id);
+                    self.receivers.remove(&id);
                     if let Some(from) = checkpoint {
                         self.restore(from);
                     }
@@ -229,7 +255,12 @@ impl<'s> ClassBindingCollector<'s> {
                 Step::Run(id) => match self.semantic.nodes().get_node(id).kind() {
                     AstKind::Class(c) => self.class(c),
                     AstKind::PropertyDefinition(p) => {
-                        if let Some(dest) = self.class_owner(id)
+                        let dest = if p.r#static {
+                            self.class_owner(id)
+                        } else {
+                            self.receivers.get(&id).copied()
+                        };
+                        if let Some(dest) = dest
                             && let Some(key) = self.key(&p.key)
                         {
                             let value = p.value.as_ref().map_or(MISSING, |v| self.value(v));
@@ -241,12 +272,45 @@ impl<'s> ClassBindingCollector<'s> {
                     AstKind::ArrayExpression(a) => self.array(a),
                     AstKind::AssignmentExpression(a) => self.assign(a),
                     AstKind::JSXElement(e) => self.check(e),
+                    AstKind::NewExpression(n) => {
+                        // Push derived classes first. Their fields run after the
+                        // base constructor, on the same receiver at this site.
+                        let mut class = self.value(&n.callee);
+                        let mut chain = BTreeSet::new();
+                        while let Some(inits) = self.initializers.get(&class) {
+                            if !chain.insert(class) {
+                                break;
+                            }
+                            if !constructed.insert(class) {
+                                let Some(left) = remaining.checked_sub(1 + inits.len()) else {
+                                    break;
+                                };
+                                remaining = left;
+                            }
+                            self.fields.entry(id).or_default();
+                            if let AstKind::Class(c) = self.semantic.nodes().get_node(class).kind()
+                                && let Some(obj) = class_guaranteed_returned_object(c)
+                            {
+                                pending.push(Step::Replace(id, obj.node_id.get()));
+                            }
+                            pending.extend(
+                                inits
+                                    .iter()
+                                    .rev()
+                                    .map(|&init| Step::Enter(init, Entry::Instance(id))),
+                            );
+                            let Some(base) = self.parents.get(&class) else {
+                                break;
+                            };
+                            class = *base;
+                        }
+                    }
                     AstKind::CallExpression(c) => {
                         let callee = self.value(&c.callee);
                         if invocation::synchronous(self.semantic.nodes().get_node(callee).kind())
                             .is_some()
                         {
-                            pending.push(Step::Enter(callee, false));
+                            pending.push(Step::Enter(callee, Entry::Call));
                         }
                     }
                     _ => {}
@@ -315,8 +379,10 @@ impl<'s> ClassBindingCollector<'s> {
         for parent in self.semantic.nodes().ancestor_kinds(node) {
             match parent {
                 AstKind::Class(_) => return Some(parent.node_id()),
-                AstKind::PropertyDefinition(p) if !p.r#static => break,
-                AstKind::Function(_) => break,
+                AstKind::PropertyDefinition(p) if !p.r#static => {
+                    return self.receivers.get(&parent.node_id()).copied();
+                }
+                AstKind::Function(_) => return self.receivers.get(&parent.node_id()).copied(),
                 _ => {}
             }
         }
@@ -439,7 +505,19 @@ impl<'s> ClassBindingCollector<'s> {
             self.parents.insert(id, self.value(base));
         }
         let mut slots = BTreeMap::new();
+        let mut inits = Vec::new();
+        let mut constructor = None;
         for element in &class.body.body {
+            if let ClassElement::PropertyDefinition(p) = element
+                && !p.r#static
+            {
+                inits.push(p.node_id.get());
+            }
+            if let ClassElement::MethodDefinition(m) = element
+                && m.kind == MethodDefinitionKind::Constructor
+            {
+                constructor = Some(m.value.node_id.get());
+            }
             if let ClassElement::MethodDefinition(m) = element
                 && m.r#static
                 && let Some(key) = self.key(&m.key)
@@ -447,6 +525,8 @@ impl<'s> ClassBindingCollector<'s> {
                 slots.insert(key, m.value.node_id.get());
             }
         }
+        inits.extend(constructor);
+        self.initializers.insert(id, inits);
         self.fields.insert(id, slots);
         if let Some(symbol) = class.id.as_ref().and_then(|id| id.symbol_id.get()) {
             self.bindings.insert(symbol, source_span(class.span));

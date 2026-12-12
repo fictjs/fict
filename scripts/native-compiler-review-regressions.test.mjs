@@ -7011,3 +7011,56 @@ test('resolve static component fields and skip unconstructed instance writes', (
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('apply class component initializers only to constructed instances', () => {
+  for (const [declarations, tag] of [
+    ['let View=()=>null;class X{field=(View=class{})}new X()', 'View'],
+    ['let View=()=>null;class X{constructor(){View=class{}}}new X()', 'View'],
+    ['class X{View=class{}} const UI=new X()', 'UI.View'],
+    ['class X{constructor(){this.View=class{}}}const UI=new X()', 'UI.View'],
+    ['class X{View=class{}}const {View}=new X()', 'View'],
+    ['class X{Base=class{};View=this.Base}const UI=new X()', 'UI.View'],
+    ['class A{View=class{}}class X extends A{}const UI=new X()', 'UI.View'],
+    ['class X{View=class{}}const UI=new X(),Outer=new X();Outer.View=()=>null', 'UI.View'],
+    ['class X{View=class{}}const Y=X;const UI=new Y()', 'UI.View'],
+    ['class X{constructor(){this.View=class{}}}const {View}=new X()', 'View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['let View=class{};class X{field=(View=()=>null)}new X()', 'View'],
+    ['let View=class{};class X{constructor(){View=()=>null}}new X()', 'View'],
+    ['class X{View=class{};constructor(){this.View=()=>null}} const UI=new X()', 'UI.View'],
+    ['class X{static View=class{};View=()=>null}const UI=new X()', 'UI.View'],
+    ['class X{View=class{}}const UI=new X();UI.View=()=>null', 'UI.View'],
+    ['class A{View=class{}}class X extends A{View=()=>null}const UI=new X()', 'UI.View'],
+    ['class X{View=class{}}const Outer=new X(),UI=new X();UI.View=()=>null', 'UI.View'],
+    ['let View=()=>null;class X{constructor(){View=class{}}}', 'View'],
+    ['class X{#View=class{}}const UI=new X()', 'UI.View'],
+    ['let View=()=>null;class X{field=(View=class{});constructor(){View=()=>null}}new X()', 'View'],
+  ])
+    assertClassComponent(declarations, tag, false)
+})
+
+test('honor returned objects and the order of base and derived initializers', () => {
+  for (const [declarations, tag] of [
+    ['class X{constructor(){return {View:class{}}}}const UI=new X()', 'UI.View'],
+    ['class X{constructor(){this.View=class{}}}class Y extends X{}const UI=new Y()', 'UI.View'],
+    [
+      'class X{constructor(){this.View=()=>null}}class Y extends X{View=class{}}const UI=new Y()',
+      'UI.View',
+    ],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['class X{View=class{};constructor(){return {View:()=>null}}}const UI=new X()', 'UI.View'],
+    [
+      'class X{constructor(){this.View=class{}}}class Y extends X{View=()=>null}const UI=new Y()',
+      'UI.View',
+    ],
+    [
+      'class X{View=class{}}class Y extends X{constructor(){super();this.View=()=>null}}const UI=new Y()',
+      'UI.View',
+    ],
+  ])
+    assertClassComponent(declarations, tag, false)
+})
