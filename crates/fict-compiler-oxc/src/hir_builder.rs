@@ -31536,10 +31536,10 @@ impl StaticHookAliasCollector<'_> {
         )
     }
 
-    fn local_bound_callable_initializer(
+    fn bind_initializer<'a>(
         &self,
-        value: &Expression<'_>,
-    ) -> Option<LocalBoundCallableAlternatives> {
+        value: &'a Expression<'_>,
+    ) -> Option<(&'a CallExpression<'a>, &'a Expression<'a>)> {
         let call = match value.get_inner_expression() {
             Expression::CallExpression(call) => call.as_ref(),
             Expression::ChainExpression(chain) => match &chain.expression {
@@ -31569,14 +31569,33 @@ impl StaticHookAliasCollector<'_> {
             }
             _ => return None,
         };
-        let added_arguments =
-            self.collect_local_invocation_arguments(call.arguments.get(1..).unwrap_or_default());
+        Some((call, target))
+    }
+
+    fn bound_arguments(
+        &self,
+        call: &CallExpression<'_>,
+    ) -> (
+        Vec<LocalInvocationArgument>,
+        Vec<LocalInvocationArgumentSegment>,
+    ) {
         let receiver = call
             .arguments
             .first()
             .and_then(|argument| argument.as_expression())
             .map(|receiver| self.collect_local_invocation_value_arguments(receiver))
             .unwrap_or_default();
+        let arguments =
+            self.collect_local_invocation_arguments(call.arguments.get(1..).unwrap_or_default());
+        (receiver, arguments)
+    }
+
+    fn local_bound_callable_initializer(
+        &self,
+        value: &Expression<'_>,
+    ) -> Option<LocalBoundCallableAlternatives> {
+        let (call, target) = self.bind_initializer(value)?;
+        let (receiver, added_arguments) = self.bound_arguments(call);
         let mut alternatives = self.local_bound_callable_alternatives(target, &receiver)?;
         alternatives.historical |= alternatives.callables.len() > 1;
         for alternative in &mut alternatives.callables {
@@ -31593,35 +31612,7 @@ impl StaticHookAliasCollector<'_> {
         Vec<LocalInvocationArgument>,
         Vec<LocalInvocationArgumentSegment>,
     )> {
-        let call = match value.get_inner_expression() {
-            Expression::CallExpression(call) => call.as_ref(),
-            Expression::ChainExpression(chain) => match &chain.expression {
-                ChainElement::CallExpression(call) => call.as_ref(),
-                ChainElement::ComputedMemberExpression(_)
-                | ChainElement::StaticMemberExpression(_)
-                | ChainElement::PrivateFieldExpression(_)
-                | ChainElement::TSNonNullExpression(_) => return None,
-            },
-            _ => return None,
-        };
-        if !self.path_is_currently_intact(
-            &StaticAliasPath::unresolved_global("Function".to_string())
-                .with_property("prototype".to_string())
-                .with_property("bind".to_string()),
-        ) {
-            return None;
-        }
-        let member = match unwrap_transparent_call_expression(&call.callee) {
-            Expression::StaticMemberExpression(member) if member.property.name == "bind" => {
-                &member.object
-            }
-            Expression::ComputedMemberExpression(member)
-                if static_member_name(&member.expression).as_deref() == Some("bind") =>
-            {
-                &member.object
-            }
-            _ => return None,
-        };
+        let (call, member) = self.bind_initializer(value)?;
         let raw_member = self
             .materialize_structured_factory_result_member_path(member)
             .or_else(|| {
@@ -31634,14 +31625,7 @@ impl StaticHookAliasCollector<'_> {
         let resolved_bind_callee = resolve_static_alias_path(&self.aliases, &bind_callee);
         let (raw_member, _) =
             self.intact_function_bind_target(&bind_callee, &resolved_bind_callee)?;
-        let receiver = call
-            .arguments
-            .first()
-            .and_then(|argument| argument.as_expression())
-            .map(|receiver| self.collect_local_invocation_value_arguments(receiver))
-            .unwrap_or_default();
-        let arguments =
-            self.collect_local_invocation_arguments(call.arguments.get(1..).unwrap_or_default());
+        let (receiver, arguments) = self.bound_arguments(call);
         Some((raw_member, receiver, arguments))
     }
 
@@ -31653,46 +31637,11 @@ impl StaticHookAliasCollector<'_> {
         Vec<LocalInvocationArgument>,
         Vec<LocalInvocationArgumentSegment>,
     )> {
-        let call = match value.get_inner_expression() {
-            Expression::CallExpression(call) => call.as_ref(),
-            Expression::ChainExpression(chain) => match &chain.expression {
-                ChainElement::CallExpression(call) => call.as_ref(),
-                ChainElement::ComputedMemberExpression(_)
-                | ChainElement::StaticMemberExpression(_)
-                | ChainElement::PrivateFieldExpression(_)
-                | ChainElement::TSNonNullExpression(_) => return None,
-            },
-            _ => return None,
-        };
-        if !self.path_is_currently_intact(
-            &StaticAliasPath::unresolved_global("Function".to_string())
-                .with_property("prototype".to_string())
-                .with_property("bind".to_string()),
-        ) {
-            return None;
-        }
-        let member = match unwrap_transparent_call_expression(&call.callee) {
-            Expression::StaticMemberExpression(member) if member.property.name == "bind" => {
-                &member.object
-            }
-            Expression::ComputedMemberExpression(member)
-                if static_member_name(&member.expression).as_deref() == Some("bind") =>
-            {
-                &member.object
-            }
-            _ => return None,
-        };
+        let (call, member) = self.bind_initializer(value)?;
         let sources = self.materialize_dynamic_structured_member_paths(member, member.span())?;
         self.handled_local_getter_read_spans
             .insert((member.span().start, member.span().end));
-        let receiver = call
-            .arguments
-            .first()
-            .and_then(|argument| argument.as_expression())
-            .map(|receiver| self.collect_local_invocation_value_arguments(receiver))
-            .unwrap_or_default();
-        let arguments =
-            self.collect_local_invocation_arguments(call.arguments.get(1..).unwrap_or_default());
+        let (receiver, arguments) = self.bound_arguments(call);
         Some((sources, receiver, arguments))
     }
 
