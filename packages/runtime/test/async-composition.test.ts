@@ -7,6 +7,7 @@ import { createEffect } from '../src/effect'
 import {
   createRoot,
   onCleanup,
+  onMount,
   registerErrorHandler,
   registerSuspenseHandler,
 } from '../src/lifecycle'
@@ -305,6 +306,109 @@ describe('async readiness through synchronous computations', () => {
     request.resolve('late')
     await drain()
     expect(events).toEqual(['other'])
+  })
+
+  it('mounts each async-effect commit with its owner and preserves it while pending', async () => {
+    const id = signal(1)
+    const request = deferred<number>()
+    const events: string[] = []
+    const stop = root(() => {
+      const data = createAsyncMemo(() => (id() === 1 ? 1 : request.promise))
+      const dispose = createAsyncEffect(data, value => {
+        events.push('commit:' + value)
+        onMount(() => {
+          events.push('mount:' + value)
+          return () => {
+            events.push('unmount:' + value)
+          }
+        })
+      })
+      expect(events).toEqual(['commit:1'])
+      return dispose
+    })
+    expect(events).toEqual(['commit:1', 'mount:1'])
+    id(2)
+    flush()
+    expect(events).toEqual(['commit:1', 'mount:1'])
+    request.resolve(2)
+    await drain()
+    expect(events).toEqual(['commit:1', 'mount:1', 'unmount:1', 'commit:2', 'mount:2'])
+    stop()
+    stop()
+    expect(events).toEqual(['commit:1', 'mount:1', 'unmount:1', 'commit:2', 'mount:2', 'unmount:2'])
+  })
+
+  it('does not mount cancelled async-effect commits', () => {
+    const input = signal(1)
+    const events: string[] = []
+    let stop!: () => void
+    root(() => {
+      const cancel = createAsyncEffect(input, () => {
+        onMount(() => {
+          events.push('staged')
+        })
+      })
+      cancel()
+      stop = createAsyncEffect(
+        () => input(),
+        value => {
+          onMount(() => {
+            events.push('mount:' + value)
+          })
+          if (value === 2) stop()
+          return () => {
+            events.push('cleanup:' + value)
+          }
+        },
+      )
+    })
+    input(2)
+    flush()
+    expect(events).toEqual(['mount:1', 'cleanup:1', 'cleanup:2'])
+  })
+
+  it('stops the remaining mount callbacks if a replacement disposes itself', () => {
+    const input = signal(1)
+    const events: string[] = []
+    const stop = root(() =>
+      createAsyncEffect(
+        () => input(),
+        value => {
+          if (value === 1) return
+          onMount(() => {
+            events.push('mounted')
+            stop()
+            return () => {
+              events.push('released')
+            }
+          })
+          onMount(() => {
+            events.push('late')
+          })
+        },
+      ),
+    )
+    input(2)
+    flush()
+    expect(events).toEqual(['mounted', 'released'])
+  })
+
+  it('mounts and releases standalone async-effect work without an outer root', () => {
+    const events: string[] = []
+    const stop = createAsyncEffect(
+      () => 1,
+      () => {
+        onMount(() => {
+          events.push('mount')
+          return () => {
+            events.push('cleanup')
+          }
+        })
+      },
+    )
+    expect(events).toEqual(['mount'])
+    stop()
+    expect(events).toEqual(['mount', 'cleanup'])
   })
 
   it('owns nested commit work until replacement and detaches it on explicit disposal', () => {

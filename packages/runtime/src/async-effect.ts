@@ -2,7 +2,10 @@ import { createRenderBinding, type Effect } from './effect'
 import {
   createRootContext,
   destroyRoot,
+  flushOnMount,
   getCurrentRoot,
+  onCleanup,
+  onMount,
   registerManagedEffectCleanup,
   registerRootCleanup,
   withRootContext,
@@ -25,6 +28,9 @@ export function createAsyncEffect<T>(
   if (root.destroyed) return stop
 
   try {
+    // Defer the initial commit's mounts until the owning render has mounted.
+    // Later commits can flush immediately through the same root.
+    onMount(() => flushOnMount(root))
     withRootContext(root, () =>
       untrack(() => {
         createRenderBinding(
@@ -38,11 +44,14 @@ export function createAsyncEffect<T>(
                   if (typeof cleanup === 'function') registerRootCleanup(cleanup)
                 }),
               )
+              // Mount callbacks can synchronously dispose this effect. Attach
+              // cleanup first so the rest of the mount queue is cancelled.
+              onCleanup(() => destroyRoot(committed))
+              onMount(() => flushOnMount(committed))
             } catch (error) {
               destroyRoot(committed)
               throw error
             }
-            return () => destroyRoot(committed)
           },
           options,
         )
