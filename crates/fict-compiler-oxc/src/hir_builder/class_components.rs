@@ -637,14 +637,23 @@ impl<'s> ClassBindingCollector<'s> {
                                     .map(|c| c.node_id.get())
                             });
                             let mut active = false;
-                            for c in &s.cases {
+                            // With a default and only returns or fallthrough before
+                            // the final clause, no path can skip every clause.
+                            let mut exhaustive = start.is_some();
+                            for (i, c) in s.cases.iter().enumerate() {
                                 let case = c.node_id.get();
                                 active |= Some(case) == start;
-                                if search.uncertain {
+                                if search.uncertain && exhaustive && i + 1 == s.cases.len() {
+                                    self.choices.insert(case, true);
+                                } else if search.uncertain {
                                     self.choices.remove(&case);
                                 } else {
                                     self.choices.insert(case, active);
                                 }
+                                exhaustive &= matches!(
+                                    c.consequent.as_slice(),
+                                    [] | [Statement::ReturnStatement(_)]
+                                );
                             }
                         } else {
                             searches.insert(

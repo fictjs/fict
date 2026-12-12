@@ -7970,3 +7970,25 @@ test('interpret signed numeric arguments as booleans in component factories', ()
     )
   }
 })
+
+test('preserve exhaustive JSX class returns in switches with unknown inputs', () => {
+  const prefix = 'const C=class {},D=class {},F=()=>null;'
+  for (const [body, rejected] of [
+    ['case true:return C;default:return D', true],
+    ['default:return D;case false:return C', true],
+    ['case 1:case 2:return D;default:return C', true],
+    ['case 1:return D;case 2:return C', false],
+    ['case 1:return C;default:return F', false],
+    ['case 1:break;default:return C', false],
+    ['case 1:return F;default:return C', false],
+  ]) {
+    assertClassComponent(
+      prefix +
+        'const make=x=>{switch(x){' +
+        body +
+        '}return F};const View=make(globalThis.unknown)',
+      'View',
+      rejected,
+    )
+  }
+})
