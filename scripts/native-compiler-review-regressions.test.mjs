@@ -3173,3 +3173,62 @@ test('bound callback paths distinguish multiple bindings at a shared invocation'
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('iteration callbacks respect explicit receivers, prior binding and reduction seeds', async () => {
+  const setup = 'const x={get v(){return hits++}};function read(){return this.v};'
+  for (const method of [
+    'map',
+    'filter',
+    'flatMap',
+    'forEach',
+    'some',
+    'every',
+    'find',
+    'findIndex',
+    'findLast',
+    'findLastIndex',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + setup + '[1].' + method + '(read,x);return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+    await assertLiveDouble(
+      'let hits=0;const total=$memo(()=>{' +
+        setup +
+        '[1].' +
+        method +
+        '(read.bind({v:1}),x);return n*2+hits})',
+    )
+  }
+  for (const method of ['reduce', 'reduceRight']) {
+    await assertLiveDouble(
+      'let hits=0;const total=$memo(()=>{const x={get v(){return hits++}};function read(){return this?.v};[1].' +
+        method +
+        '(read,x);return n*2+hits})',
+    )
+  }
+  for (const body of [
+    'const x={get v(){return hits++}};const box={read(){return this.v}};[1].map(box.read,x)',
+    'const f=function(){return this.v};const run=x=>[1].map(f,x);run({get v(){return hits++}})',
+    'const f=function(){return this.v};const run=(cb,x)=>[1].map(cb,x);const pass=(cb,x)=>run(cb,x);pass(f,{get v(){return hits++}});pass(f,{v:1})',
+    'const f=function(){return this.v};const run=(cb,x)=>[1].map(cb,x);const pass=(cb,x)=>run(cb,x);pass(f,{v:1});pass(f,{get v(){return hits++}})',
+  ])
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+})
+
+test('callback receivers contribute reads to derivations and snapshot checks', async () => {
+  for (const run of [
+    'const run=(x={get v(){return n*2}})=>[1].map(function(){return this.v},x)[0];',
+    'const run=(x={get v(){return n*2}})=>{function read(){return this.v};return [1].map(read,x)[0]};',
+    'const run=(x={get v(){return n*2}})=>Array.from([1],function(){return this.v},x)[0];',
+  ]) {
+    assertStrictDiagnostic(run + 'let total=0;total=run()', 'FICT-R006')
+    await assertLiveDouble(run + 'const total=run()')
+    await assertLiveDouble(run + 'let t=0;t=run({v:2});const total=t*n')
+  }
+})

@@ -63,9 +63,31 @@ struct Use {
 pub(super) struct Site {
     node: Option<NodeId>,
     bindings: Vec<NodeId>,
+    callback_receiver: Option<(NodeId, usize)>,
 }
 
 impl Site {
+    // Iteration callbacks receive thisArg after the callback. Reduction
+    // seeds, comparator arguments and replacement strings have no such role.
+    pub(super) fn callback(call: &CallExpression<'_>, index: usize) -> Self {
+        let method = call
+            .callee
+            .get_member_expr()
+            .and_then(|m| m.static_property_name());
+        let receiver = match method {
+            Some("from") if index == 1 => true,
+            Some("reduce" | "reduceRight" | "toSorted") => false,
+            Some(name) => ARRAY_CALLBACK_METHODS.contains(&name),
+            None => false,
+        };
+        let callback_receiver =
+            (receiver && call.arguments.len() > index + 1).then_some((call.node_id(), index + 1));
+        Self {
+            callback_receiver,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn new(node: NodeId) -> Self {
         Self {
             node: Some(node),
@@ -435,7 +457,12 @@ type Arguments<'a> = (Actual<'a>, Vec<&'a Expression<'a>>);
 
 fn arguments<'a>(semantic: &Semantic<'a>, site: Site) -> Option<Arguments<'a>> {
     let nodes = semantic.nodes();
-    let mut receiver = None;
+    let mut receiver = site.callback_receiver.and_then(|(node, index)| {
+        let AstKind::CallExpression(call) = nodes.get_node(node).kind() else {
+            return None;
+        };
+        call.arguments.get(index)?.as_expression()
+    });
     let mut applied = None;
     let mut direct: &[Argument<'a>] = &[];
     if let Some(node) = site.node {

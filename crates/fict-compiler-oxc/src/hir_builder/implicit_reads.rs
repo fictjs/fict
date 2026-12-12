@@ -1049,7 +1049,7 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
                 self.visit_argument(argument);
             }
             if invoked && let Some(argument) = argument.as_expression() {
-                self.invoke(argument, invocation::Site::default());
+                self.invoke(argument, invocation::Site::callback(call, index));
             }
         }
     }

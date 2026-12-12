@@ -414,7 +414,9 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         }
         !callback
             .and_then(Argument::as_expression)
-            .is_some_and(|callback| self.enqueue_callback(callback))
+            .is_some_and(|callback| {
+                self.enqueue_call(callback, invocation::Site::callback(call, 0))
+            })
     }
 
     fn is_local_data_member(&self, object: &Expression<'a>, key: Option<&str>) -> bool {
