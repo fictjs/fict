@@ -2150,3 +2150,15 @@ test('a derived accessor call stays live while untrack captures one setup value'
     assert.deepEqual(trace, ['1:1:1', '2:2:1', '3:3:1'])
   }
 })
+
+test('nested assignment getters remain visible when the object also escapes', async () => {
+  for (const setup of [
+    'const obj={nested:{get v(){return n*2}}};({nested:{v:total}}=obj)',
+    'const obj=[{get v(){return n*2}}];[{v:total}]=obj',
+    'const obj={nested:{get v(){return n*2}}};const alias=obj;({nested:{v:total}}=alias)',
+  ])
+    assertStrictDiagnostic('let total=0;' + setup, 'FICT-R006')
+  await assertLiveDouble(
+    'let t=0;const obj={nested:{get v(){return n},other:2}};({nested:{other:t}}=obj);const total=t*n',
+  )
+})

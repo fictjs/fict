@@ -435,6 +435,7 @@ pub(super) fn pattern_input<'r, 'a: 'r>(
         .take_while(|n| n.id() != root)
         .collect();
     let mut path = Vec::new();
+    let mut static_path = true;
     let mut value = Some(source);
     let mut getters = Vec::new();
     let mut evaluated = Vec::new();
@@ -467,7 +468,9 @@ pub(super) fn pattern_input<'r, 'a: 'r>(
         };
         if let Some(key) = key {
             path.push(key);
-            if value.is_some() {
+            // A receiver that escapes cannot prove a data value, but a deeper
+            // getter may still run. Keep looking while the path itself is known.
+            if static_path {
                 let keys = || path.iter().rev().cloned().collect();
                 value = select(semantic, source, keys(), PropertyKind::Init);
                 if value.is_none() {
@@ -481,6 +484,7 @@ pub(super) fn pattern_input<'r, 'a: 'r>(
                 _ => None,
             };
             evaluated.extend(computed);
+            static_path = false;
             value = None;
         }
         if let Some(default) = default {
