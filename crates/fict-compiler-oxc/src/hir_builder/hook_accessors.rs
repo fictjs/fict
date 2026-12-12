@@ -153,8 +153,7 @@ impl<'s, 'a> HookAccessors<'s, 'a> {
         let call_node = nodes.parent_id(node);
         if call.callee.span() == reference {
             return call.arguments.is_empty()
-                && self
-                    .enclosing_function(call_node)
+                && super::invocation::owner(self.semantic, call_node)
                     .is_some_and(|consumer| self.consumer_is_owned(hook, consumer));
         }
         let Some(position) = call
@@ -167,23 +166,10 @@ impl<'s, 'a> HookAccessors<'s, 'a> {
         let Expression::Identifier(callee) = &call.callee else {
             return false;
         };
-        self.enclosing_function(call_node)
+        super::invocation::owner(self.semantic, call_node)
             .is_some_and(|owner| nodes.get_node(owner).kind().span() == hook)
             && identifier_symbol(self.semantic.scoping(), callee)
                 .is_some_and(|next| self.certifies(next, position, active))
-    }
-
-    fn enclosing_function(&self, node: NodeId) -> Option<NodeId> {
-        self.semantic
-            .nodes()
-            .ancestors(node)
-            .find(|ancestor| {
-                matches!(
-                    ancestor.kind(),
-                    AstKind::Function(_) | AstKind::ArrowFunctionExpression(_)
-                )
-            })
-            .map(|ancestor| ancestor.id())
     }
 
     fn consumer_is_owned(&self, hook: Span, consumer: NodeId) -> bool {
@@ -236,8 +222,7 @@ impl<'s, 'a> HookAccessors<'s, 'a> {
         let nodes = self.semantic.nodes();
         let (site, parent) = self.skip_parentheses(node);
         match parent {
-            AstKind::ReturnStatement(_) => self
-                .enclosing_function(site)
+            AstKind::ReturnStatement(_) => super::invocation::owner(self.semantic, site)
                 .is_some_and(|owner| nodes.get_node(owner).kind().span() == hook),
             AstKind::ExpressionStatement(_) => {
                 let body = nodes.parent_id(nodes.parent_id(site));

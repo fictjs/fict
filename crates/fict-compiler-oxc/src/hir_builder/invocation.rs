@@ -86,6 +86,16 @@ impl<'a> Callbacks<'a> {
             let mut selected = Vec::new();
             let mut complete = !binding.values.is_empty();
             for value in binding.values.values().flatten() {
+                if !usage.getter
+                    && let [key] = usage.path.as_slice()
+                {
+                    let (writes, replaced) = literal_members::replacements(semantic, value, key);
+                    selected.extend(writes);
+                    if replaced {
+                        complete = false;
+                        continue;
+                    }
+                }
                 selected.extend(usage.select(semantic, value));
                 // A possible method on a named object isn't proof that it
                 // still occupies that slot. Retain the ordinary call check.
@@ -144,6 +154,16 @@ impl<'a> Callbacks<'a> {
             let value = literal_members::stored(semantic, expression);
             if !seen.insert(value.node_id()) {
                 continue;
+            }
+            if let Some(member) = value.get_member_expr()
+                && let Some(key) = literal_members::member_key(semantic, member)
+            {
+                let (writes, replaced) =
+                    literal_members::replacements(semantic, member.object(), &key);
+                pending.extend(writes);
+                if replaced {
+                    continue;
+                }
             }
             if matches!(value, Expression::Identifier(_)) || value.is_member_expression() {
                 let (selected, complete) = self.project(
@@ -266,21 +286,20 @@ fn inputs<'a>(
                     literal_members::lookup(semantic, source, vec![key.clone()], kind, stable)
                 };
                 calls.extend(lookup(PropertyKind::Get, false).map(|getter| (getter, None)));
+                let (writes, replaced) = literal_members::replacements(semantic, source, &key);
+                work.extend(writes.iter().map(|&value| (pattern, Some(value))));
+                if replaced {
+                    return;
+                }
                 selected = lookup(PropertyKind::Init, false);
                 // A mutable slot may supply a function, but cannot exclude the
                 // default. A literal consumed through a single-use alias can.
                 if selected.is_some()
                     && matches!(pattern, BindingPattern::AssignmentPattern(_))
                     && lookup(PropertyKind::Init, true).is_none()
+                    && literal_members::may_have_changed(semantic, source, &key)
                 {
-                    let mut bindings = BTreeMap::new();
-                    literal_members::base(semantic, source, &mut Vec::new(), &mut bindings);
-                    if bindings
-                        .keys()
-                        .any(|&id| semantic.symbol_references(id).nth(1).is_some())
-                    {
-                        work.push((pattern, None));
-                    }
+                    work.push((pattern, None));
                 }
             }
             work.push((pattern, selected));
@@ -445,6 +464,19 @@ fn bind<'a, V: Visit<'a>>(
         }
     }
     calls
+}
+
+pub(super) fn owner(semantic: &Semantic<'_>, node: NodeId) -> Option<NodeId> {
+    semantic
+        .nodes()
+        .ancestors(node)
+        .find(|n| {
+            matches!(
+                n.kind(),
+                AstKind::Function(_) | AstKind::ArrowFunctionExpression(_)
+            )
+        })
+        .map(|n| n.id())
 }
 
 pub(super) fn synchronous(

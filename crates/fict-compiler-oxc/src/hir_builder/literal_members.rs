@@ -298,6 +298,163 @@ pub(super) fn member_key<'a>(
     }
 }
 
+/// Find writes that can reach a member read. A straight-line assignment kills
+/// the previous value only if it precedes every use of a deferred reader.
+pub(super) fn replacements<'a>(
+    semantic: &Semantic<'a>,
+    source: &Expression<'a>,
+    key: &str,
+) -> (Vec<&'a Expression<'a>>, bool) {
+    let mut values = Vec::new();
+    let mut bindings = BTreeMap::new();
+    if !matches!(source.get_inner_expression(), Expression::Identifier(_))
+        || !matches!(
+            base(semantic, source, &mut Vec::new(), &mut bindings),
+            Some(Expression::ObjectExpression(_))
+        )
+    {
+        return (values, false);
+    }
+    let nodes = semantic.nodes();
+    let mut writes = Vec::new();
+    for symbol in bindings.into_keys() {
+        if semantic.symbol_references(symbol).nth(1).is_none() {
+            continue;
+        }
+        let home = super::invocation::owner(semantic, semantic.symbol_declaration(symbol).id());
+        let positions = |node: NodeId| {
+            let helper = super::invocation::owner(semantic, node).filter(|&n| Some(n) != home);
+            let id = helper.and_then(|body| match nodes.get_node(body).kind() {
+                AstKind::Function(f) if f.is_declaration() => f.id.as_ref(),
+                _ => match nodes.parent_kind(body) {
+                    AstKind::VariableDeclarator(d) => d.id.get_binding_identifier(),
+                    _ => None,
+                },
+            });
+            if let Some(id) = id {
+                return semantic
+                    .symbol_references(id.symbol_id())
+                    .filter_map(|r| {
+                        let AstKind::CallExpression(c) = nodes.parent_kind(r.node_id()) else {
+                            return None;
+                        };
+                        (c.callee.node_id() == r.node_id()
+                            && super::invocation::owner(semantic, r.node_id()) == home)
+                            .then_some(c.span.start)
+                    })
+                    .collect::<Vec<_>>();
+            }
+            vec![nodes.get_node(node).kind().span().start]
+        };
+        let reads = positions(source.node_id());
+        let (Some(&first), Some(&last)) = (reads.iter().min(), reads.iter().max()) else {
+            continue;
+        };
+        for r in semantic.symbol_references(symbol) {
+            let Some((node, value)) = slot_write(semantic, r.node_id(), key) else {
+                continue;
+            };
+            let stmt = nodes.parent_id(node);
+            let straight = matches!(nodes.get_node(stmt).kind(), AstKind::ExpressionStatement(_))
+                && matches!(
+                    nodes.parent_kind(stmt),
+                    AstKind::FunctionBody(_) | AstKind::Program(_)
+                )
+                && super::invocation::owner(semantic, node) == home;
+            for pos in positions(node).into_iter().filter(|&pos| pos < last) {
+                writes.push((pos, straight && pos < first, value));
+            }
+        }
+    }
+    writes.sort_by_key(|w| w.0);
+    let mut replaced = false;
+    for (_, definite, value) in writes {
+        if definite {
+            values.clear();
+            replaced = true;
+        }
+        values.push(value);
+    }
+    (values, replaced)
+}
+
+fn slot_write<'a>(
+    semantic: &Semantic<'a>,
+    reference: NodeId,
+    key: &str,
+) -> Option<(NodeId, &'a Expression<'a>)> {
+    let nodes = semantic.nodes();
+    let parent = nodes.parent_id(reference);
+    let member = nodes.get_node(parent).kind();
+    let name = match member {
+        AstKind::CallExpression(c) => {
+            let path = super::static_alias_source_path(semantic.scoping(), &c.callee)?;
+            if path.properties != ["assign"]
+                || !matches!(path.root,super::StaticAliasRoot::UnresolvedGlobal(n) if n=="Object")
+                || c.arguments.first()?.as_expression()?.node_id() != reference
+            {
+                return None;
+            }
+            let value = c
+                .arguments
+                .iter()
+                .skip(1)
+                .rev()
+                .filter_map(Argument::as_expression)
+                .find_map(|source| possible_member(semantic, source, key, PropertyKind::Init))?;
+            return Some((parent, value));
+        }
+        AstKind::StaticMemberExpression(m) => m.property.name.to_string(),
+        AstKind::ComputedMemberExpression(m) => {
+            static_from_entries_key_name(stored(semantic, &m.expression))?
+        }
+        _ => return None,
+    };
+    let AstKind::AssignmentExpression(a) = nodes.parent_kind(parent) else {
+        return None;
+    };
+    (name == key
+        && a.left.span() == member.span()
+        && a.operator == oxc::syntax::operator::AssignmentOperator::Assign)
+        .then_some((a.node_id.get(), &a.right))
+}
+
+/// A named argument may already have escaped before its default was tested.
+/// Destructuring it in another local call does not expose the container.
+pub(super) fn may_have_changed(
+    semantic: &Semantic<'_>,
+    source: &Expression<'_>,
+    key: &str,
+) -> bool {
+    let mut bindings = BTreeMap::new();
+    base(semantic, source, &mut Vec::new(), &mut bindings);
+    let nodes = semantic.nodes();
+    bindings.keys().any(|&symbol| {
+        semantic.symbol_references(symbol).any(|r| {
+            let id = r.node_id();
+            if nodes.get_node(id).kind().span().start >= source.span().start {
+                return false;
+            }
+            match nodes.parent_kind(id) {
+                AstKind::StaticMemberExpression(m) => m.property.name == key,
+                AstKind::VariableDeclarator(d) => {
+                    d.id.get_binding_identifier()
+                        .is_none_or(|a| !bindings.contains_key(&a.symbol_id()))
+                }
+                AstKind::CallExpression(c) => !local_function(semantic, &c.callee)
+                    .and_then(super::invocation::synchronous)
+                    .is_some_and(|(params, _)| {
+                        params.items.iter().zip(&c.arguments).any(|(p, a)| {
+                            matches!(p.pattern, BindingPattern::ObjectPattern(_))
+                                && a.as_expression().is_some_and(|e| e.node_id() == id)
+                        })
+                    }),
+                _ => true,
+            }
+        })
+    })
+}
+
 /// A possible body is sufficient to detect effects. It is not proof that a slot
 /// still holds the original function, so never use this to certify a pure call.
 fn possible_member<'r, 'a: 'r>(

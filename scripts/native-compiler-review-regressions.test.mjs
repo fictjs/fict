@@ -2551,3 +2551,94 @@ test('pattern defaults are not ruled out by a literal field overwritten before p
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('memo calls check the method that reaches a read after literal slot replacement', async () => {
+  for (const body of [
+    'const box={read(){return 1}};box.read=()=>hits++;box.read()',
+    'const box={};box.read=()=>hits++;box.read()',
+    'const box={read(){return 1}};Object.assign(box,{read(){hits++}});box.read()',
+    'const box={read(){return 1}};const run=()=>box.read();box.read=()=>hits++;run()',
+    'const box={read(){return 1}};box.read=()=>hits++;const {read}=box;read()',
+    'const box={read(){return 1}};box.read=()=>hits++;const f=box.read;f()',
+    'const box={read(){return 1}};box["read"]=()=>hits++;box.read()',
+    'const box=[()=>1];box[0]=()=>hits++;box[0]()',
+    'const box={read(){return 1}};const run=()=>{box.read=()=>hits++};run();box.read()',
+    'const box={read(){return 1}};if(n) box.read=()=>hits++;box.read()',
+    'const run=obj=>obj.map(x=>x);const box={map(f){return f(1)}};box.map=()=>hits++;run(box)',
+    'const run=obj=>obj.write();const box={write(){return 1}};box.write=()=>hits++;run(box)',
+    'const run=obj=>obj.write();const box={write(){return 1}};Object.assign(box,{write(){hits++}});run(box)',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const box={read(){hits++}};box.read=()=>1;box.read()',
+    'const box={read(){return 1}};const f=box.read;box.read=()=>hits++;f()',
+    'const box={read(){return 1}};const run=()=>{box.read=()=>hits++};box.read()',
+    'const box={read(){return 1}};box.read=()=>hits++;box.read=()=>2;box.read()',
+    'const run=obj=>obj.write();const box={write(){return 1}};run(box)',
+    'const run=obj=>obj.write();const box={write(){return 1}};run(box);box.write=()=>hits++',
+    'const run=obj=>obj.write();const box={write(){return 1}};box.unused=()=>hits++;run(box)',
+    'const run=obj=>obj.write();const box={write(){return 1}};const write=box.write;run(box)',
+    'const run=obj=>obj.write();const box={write(){return 1}};const f=()=>box.write=()=>hits++;run(box)',
+    'const run=obj=>obj.write();const box={write(){return 1}};box.write=()=>2;run(box)',
+    'const run=obj=>obj.write();const box={write(){return 1}};run.call(null,box)',
+    'const run=obj=>obj.write();const box={write(){return 1}};run.apply(null,[box])',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('replaced local methods expose their current reactive reads', async () => {
+  for (const body of [
+    'const box={read(){return 1}};box.read=()=>n*2;',
+    'const box={};box.read=()=>n*2;',
+    'const box={read(){return 1}};box["read"]=()=>n*2;',
+  ]) {
+    assertStrictDiagnostic(body + 'let total=0;total=box.read()', 'FICT-R006')
+    await assertLiveDouble(body + 'const total=box.read()')
+  }
+  await assertLiveDouble(
+    'const box={read(){return n*2}};box.read=()=>2;let t=0;t=box.read();const total=t*n',
+  )
+  assertStrictDiagnostic(
+    'const box={read(){return 1}};box.read=()=>hits++;const total=$memo(()=>{box.read();return n*2})',
+    'FICT-M003',
+    'let hits=0;',
+  )
+})
+
+test('slot writes respect deferred invocation order, aliases and unrelated fields', async () => {
+  for (const body of [
+    'const box={read(){return 1}};const run=()=>box.read();run();box.read=()=>hits++;run()',
+    'const box={read(){return 1}};function run(){return box.read()}box.read=()=>hits++;run()',
+    'const box={read(){return 1}};function assign(){box.read=()=>hits++}assign();box.read()',
+    'const box={read(){return 1}};function assign(){box.read=()=>hits++}assign();box.read=()=>1;assign();box.read()',
+    'const box={read(){hits++}};if(n>1)box.read=()=>2;box.read()',
+    'const box={read(){return 1}};const alias=box;box.read=()=>hits++;alias.read()',
+    'const box={read(){return 1}};const k="read";box[k]=()=>hits++;box.read()',
+    'const box={read(){return 1}};box.read=()=>hits++;const {read}=box;read()',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const box={read(){return 1}};function assign(){box.read=()=>hits++}box.read()',
+    'const box={read(){return 1}};const run=()=>box.read();run();box.read=()=>hits++',
+    'const box={read(){return 1}};box.other=()=>hits++;box.read()',
+    'const box={read(){return 1}};const f=box.read;Object.assign(box,{read(){hits++}});f()',
+    'const run=({x=hits++})=>x;const o={x:2};o.other=undefined;run(o)',
+    'const run=({x=hits++})=>x;const o={x:2};run(o);o.x=undefined',
+    'const run=({x=hits++})=>x;const o={x:2};run(o);run(o)',
+    'const run=({x=hits++})=>x;const o={x:2};o.x=3;run(o)',
+    'const run=({x=hits++})=>x;const o={x:2};o.x=3;const {x=hits++}=o',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})

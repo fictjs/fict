@@ -71,7 +71,7 @@ impl Builder<'_, '_> {
             ) {
                 continue;
             }
-            let Some(owner) = analysis.enclosing_function(node.id()) else {
+            let Some(owner) = super::invocation::owner(self.semantic, node.id()) else {
                 continue;
             };
             let owner_span = self.semantic.nodes().get_node(owner).kind().span();
@@ -192,7 +192,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         let nodes = self.semantic.nodes();
         let symbol = identifier.symbol_id();
         let used = |node: NodeId, span: Span| {
-            let start = if self.enclosing_function(node) == Some(owner) {
+            let start = if super::invocation::owner(self.semantic, node) == Some(owner) {
                 span.end
             } else {
                 0
@@ -340,7 +340,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         }
         // A synchronous iteration callback (`items.forEach(item => { total += item })`) stores
         // values derived from its reactive receiver.
-        let Some(callback) = self.enclosing_function(reference) else {
+        let Some(callback) = super::invocation::owner(self.semantic, reference) else {
             return false;
         };
         let callback_span = nodes.get_node(callback).kind().span();
@@ -451,7 +451,9 @@ impl<'a> LetSnapshots<'_, 'a> {
             {
                 let node = reference.node_id();
                 let pos = self.semantic.nodes().get_node(node).kind().span().start;
-                if self.enclosing_function(node) == Some(owner) && !(start..end).contains(&pos) {
+                if super::invocation::owner(self.semantic, node) == Some(owner)
+                    && !(start..end).contains(&pos)
+                {
                     continue;
                 }
                 if self.is_consumer_read(node, owner, hook, reader, (start, end), &mut pending) {
@@ -556,7 +558,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                             .and_then(|i| call.arguments.get(i))
                             .is_some_and(|arg| arg.span().contains_inclusive(read)))
                     {
-                        if self.enclosing_function(ancestor.id()) == Some(owner)
+                        if super::invocation::owner(self.semantic, ancestor.id()) == Some(owner)
                             && !deferred.live(call.span.start)
                         {
                             return false;
@@ -565,13 +567,14 @@ impl<'a> LetSnapshots<'_, 'a> {
                     }
                 }
                 AstKind::ReturnStatement(_)
-                    if self.enclosing_function(ancestor.id()) == Some(owner) =>
+                    if super::invocation::owner(self.semantic, ancestor.id()) == Some(owner) =>
                 {
                     return reader.is_none() && (!hook || bare);
                 }
                 AstKind::AssignmentExpression(a)
                     if a.right.span().contains_inclusive(read)
-                        && self.enclosing_function(ancestor.id()) == Some(owner) =>
+                        && super::invocation::owner(self.semantic, ancestor.id())
+                            == Some(owner) =>
                 {
                     if let Some(id) = direct_assignment_target_identifier(&a.left)
                         && let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
@@ -580,7 +583,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                     }
                 }
                 AstKind::VariableDeclarator(decl)
-                    if self.enclosing_function(ancestor.id()) == Some(owner) =>
+                    if super::invocation::owner(self.semantic, ancestor.id()) == Some(owner) =>
                 {
                     for id in decl.id.get_binding_identifiers() {
                         if let Some(init) = &decl.init
@@ -631,19 +634,6 @@ impl<'a> LetSnapshots<'_, 'a> {
             }
         }
         true
-    }
-
-    fn enclosing_function(&self, node: NodeId) -> Option<NodeId> {
-        self.semantic
-            .nodes()
-            .ancestors(node)
-            .find(|ancestor| {
-                matches!(
-                    ancestor.kind(),
-                    AstKind::Function(_) | AstKind::ArrowFunctionExpression(_)
-                )
-            })
-            .map(|ancestor| ancestor.id())
     }
 
     fn skip_parentheses(&self, mut node: NodeId) -> (NodeId, AstKind<'a>) {
