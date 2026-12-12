@@ -5404,3 +5404,57 @@ test('spread snapshot checks use the selected call argument and bound offset', a
     await assertLiveDouble(setup)
   }
 })
+
+test('local helper results follow selected parameters back to stored field values', async () => {
+  for (const setup of [
+    'const a=[];a.push(n*2);const get=x=>(()=>x[0])();const total=get(a)',
+    'const a=[];a.push(n*2);const get=x=>{const q=()=>x[0];return q()};const total=get(a)',
+    'const a=[];a.push(n*2);const id=x=>x;const b=id(a);const total=b[0]',
+    'const a=[];a.push(n*2);const get=x=>{const v=x[0];const y=v;return y};const total=get(a)',
+    'const a={};Reflect.set(a,"x",n*2);const get=x=>{const {x:q}=x;return q};const total=get(a)',
+    'const a=[];a.push(n*2);const get=x=>x?.[0];const total=get(a)',
+    'const a=[];a.push(n*2);const get=(x,b=true)=>b?x[0]:get(x,true);const total=get(a)',
+    'const a=[];a.push(n*2);const run=x=>x[0];const total=run(a)',
+    'const a=[];a.push(n*2);const run=([x])=>x;const total=run(a)',
+    'const a={};Reflect.set(a,"x",n*2);const run=x=>x.x;const total=run(a)',
+    'const a={};Object.defineProperty(a,"x",{value:n*2,configurable:true});const run=({x})=>x;const total=run(a)',
+    'const a={};Reflect.set(a,"x",n*2);function show(obj){return obj.x};const total=show(a)',
+    'const a={};Reflect.set(a,"x",n*2);const show=(obj)=>Reflect.get(obj,"x");const total=show(a)',
+    'const a={};Reflect.set(a,"x",n*2);const show=obj=>{const {x}=obj;return x};const total=show(a)',
+    'const a=[];a.push(n*2);const show=o=>o.join();const total=show(a)',
+    'const a=[];a.push(n*2);const show=o=>o.at(0);const total=show(a)',
+    'const a=[];a.push(n*2);const show=o=>o.map(x=>x)[0];const total=show(a)',
+    'const a=[];a.push(n*2);const run=o=>o[0];const read=run;const total=read(a)',
+    'const a=[];a.push(n*2);const read=(v,o)=>o[0];const total=read(3,a)',
+    'const a=[];a.push(n*2);const read=(v,o)=>o[0];const total=read.apply(null,[3,a])',
+    'const a=[];a.push(n*2);const show=xs=>xs[0];const run=ys=>show(ys);const total=run(a)',
+    'const a=[];a.push(n*2);const get=({0:x})=>x;const total=get(a)',
+    'const a=[];a.push(n*2);const get={apply(c,b){return b[0]}};const total=get.apply(null,a)',
+    'const a=[];a.push(n*2);const reader={get(x){return x[0]}};const total=reader.get(a)',
+    'const a=[];a.push(n*2);const read=x=>{const v=x[0];return v};const total=read(a)',
+    'const a=[];a.push(n*2);const run=x=>x;const total=run(a)[0]',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a=[];a.push(n*2);const get=x=>{const q=x[0];return 2};const total=get(a)*n',
+    'const a=[];a.push(n*2);const get=x=>{const q=()=>x[0];return 2};const total=get(a)*n',
+    'const a=[];a.push(n*2);const get=x=>untrack(()=>x[0]);const v=get(a);const total=v*n',
+    'const a=[];a.push(n*2);const get=x=>{x[0];return 2};const total=get(a)*n',
+    'const a=[];a.push(n*2);const get=([x])=>untrack(()=>x);const v=get(a);const total=v*n',
+    'const a=[];a.push(n*2);const get=x=>{const v=x[0];const y=v;return 2};const total=get(a)*n',
+    'const a=[2];a.push(n*2);const run=x=>x[0];const total=run(a)*n',
+    'const a=[2];a.push(n);const run=([x])=>x;const total=run(a)*n',
+    'const a={y:2};Reflect.set(a,"x",n*2);const show=o=>o.y;const total=show(a)*n',
+    'const a={y:2};Reflect.set(a,"x",n*2);const show=({y})=>y;const total=show(a)*n',
+    'const a={y:2};Reflect.set(a,"x",n*2);const show=o=>{void o.x;return o.y};const total=show(a)*n',
+    'const a={};Reflect.set(a,"x",n*2);const show=o=>2;const total=show(a)*n',
+    'const a=[2];a.push(n*2);const show=o=>o.at(0);const total=show(a)*n',
+    'const a=[];a.push(n*2);const b=[2];const show=(x,y)=>x[0];const total=show(b,a)*n',
+    'const a={};Reflect.set(a,"x",n*2);const show=(o)=>o.x;const v=untrack(()=>show(a));const total=v*n',
+    'const a={};Reflect.set(a,"x",n*2);const show=o=>o.x;const handler=()=>show(a);const total=n*2',
+    'const a=[];a.push(n*2);const read=x=>{void x[0];return 2};const total=read(a)*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

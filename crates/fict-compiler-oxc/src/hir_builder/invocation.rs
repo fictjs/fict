@@ -1071,7 +1071,17 @@ pub(super) fn expanded_inputs<'a>(
     let bound = matches!(literal_members::stored(semantic,&call.callee), Expression::CallExpression(c)
         if c.callee.get_member_expr().and_then(|m|m.static_property_name())==Some("bind"));
     if method == Some("bind")
-        || (!bound && method != Some("apply") && !call.arguments.iter().any(Argument::is_spread))
+        || (!bound
+            && method != Some("apply")
+            && !call.arguments.iter().any(|a| {
+                a.is_spread()
+                    || a.as_expression().is_some_and(|e| {
+                        matches!(
+                            literal_members::stored(semantic, e),
+                            Expression::ArrayExpression(_) | Expression::ObjectExpression(_)
+                        )
+                    })
+            }))
     {
         return;
     }
@@ -1090,10 +1100,8 @@ pub(super) fn expanded_inputs<'a>(
         f
     } else if let Some(m) = member
         && matches!(method, Some("call" | "apply"))
+        && literal_members::access(semantic, m, PropertyKind::Init).is_none()
     {
-        if literal_members::access(semantic, m, PropertyKind::Init).is_some() {
-            return;
-        }
         m.object()
     } else {
         &call.callee

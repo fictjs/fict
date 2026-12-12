@@ -55,7 +55,7 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     // A static callback with no use of a parameter cannot observe that
     // argument. Unknown callables and nontrivial patterns stay conservative.
-    fn uses_argument(&self, callback: &Expression<'a>, position: usize) -> bool {
+    pub(super) fn uses_argument(&self, callback: &Expression<'a>, position: usize) -> bool {
         let params = match literal_members::callable(self.semantic, callback) {
             Some(AstKind::ArrowFunctionExpression(f)) => &f.params,
             Some(AstKind::Function(f)) => {
@@ -105,16 +105,12 @@ impl<'a> LetSnapshots<'_, 'a> {
             })
     }
 
-    pub(super) fn index_aggregate(&self, index: &mut Index, c: &'a CallExpression<'a>) {
-        invocation::expanded_inputs(self.semantic, self.aliases, c, |callee, i, value| {
-            if self.uses_argument(callee, i) {
-                index
-                    .elements
-                    .entry(value.node_id())
-                    .or_default()
-                    .push((c.node_id.get(), None));
-            }
-        });
+    pub(super) fn index_aggregate(
+        &self,
+        index: &mut Index,
+        c: &'a CallExpression<'a>,
+        argument: Option<(&'a Expression<'a>, NodeId)>,
+    ) {
         let global = |name, method| {
             resolves_to_intact_global_method(
                 self.semantic.scoping(),
@@ -158,10 +154,11 @@ impl<'a> LetSnapshots<'_, 'a> {
         } else {
             return;
         };
+        let id = c.node_id.get();
+        let (source, read) = argument.unwrap_or((source, id));
         let Some(state) = array_writes(self.semantic, source) else {
             return;
         };
-        let id = c.node_id.get();
         let (result_index, length_only) = match self.semantic.nodes().parent_kind(id) {
             AstKind::ComputedMemberExpression(m) if m.object.node_id() == id => {
                 let key = static_from_entries_key_name(stored(self.semantic, &m.expression));
@@ -255,7 +252,7 @@ impl<'a> LetSnapshots<'_, 'a> {
             .map(|v| v.node_id())
             .collect::<BTreeSet<_>>();
         for value in values {
-            index.elements.entry(value).or_default().push((id, None));
+            index.elements.entry(value).or_default().push((read, None));
         }
     }
 
@@ -279,7 +276,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         source: &Expression<'a>,
         key: &str,
         id: NodeId,
-        destructured: Option<SymbolId>,
+        read: (NodeId, Option<SymbolId>),
     ) {
         let position = array_index(key);
         let method = match self.semantic.nodes().parent_kind(id) {
@@ -345,11 +342,7 @@ impl<'a> LetSnapshots<'_, 'a> {
             }
         }
         for value in selected {
-            index
-                .elements
-                .entry(value)
-                .or_default()
-                .push((id, destructured));
+            index.elements.entry(value).or_default().push(read);
         }
     }
 }

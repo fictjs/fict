@@ -1,6 +1,7 @@
 //! Reads of a plain object or array do not subscribe to later setup writes.
 //! Track the written slot, not the entire object, across immutable aliases.
 
+mod arguments;
 mod arrays;
 mod receivers;
 
@@ -356,7 +357,13 @@ impl<'a> LetSnapshots<'_, 'a> {
                         return;
                     }
                     if matches!(nodes.get_node(root).kind(), AstKind::ArrayExpression(_)) {
-                        self.index_array(&mut index, source, &slot.1, node.id(), destructured);
+                        self.index_array(
+                            &mut index,
+                            source,
+                            &slot.1,
+                            node.id(),
+                            (node.id(), destructured),
+                        );
                     }
                     for field in self
                         .receiver_slots(&receivers, node.id(), source, &slot)
@@ -398,7 +405,8 @@ impl<'a> LetSnapshots<'_, 'a> {
                     if let Some((source, key)) = literal_members::reflected(self.semantic, c) {
                         read(source, key, None);
                     } else {
-                        self.index_aggregate(&mut index, c);
+                        self.index_aggregate(&mut index, c, None);
+                        self.index_inputs(&mut index, &receivers, c);
                     }
                 }
                 AstKind::VariableDeclarator(d)
