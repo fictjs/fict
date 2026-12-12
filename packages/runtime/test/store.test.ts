@@ -1,10 +1,30 @@
 import { describe, expect, it } from 'vitest'
 
 import { batch, createEffect } from '../src/index'
-import { createStore } from '../src/internal'
+import { createStore, isStoreProxy, unwrapStore } from '../src/internal'
 import { createDiffingSignal } from '../src/store'
 
 const tick = () => Promise.resolve()
+
+it('never unwraps an object through an inherited store marker', () => {
+  const record = { count: 1 }
+  const collection = new Map()
+  const [read, write] = createDiffingSignal(record)
+  for (const [raw, proxy] of [
+    [record, createStore(record)[0]],
+    [collection, createStore(collection)[0]],
+    [record, read()],
+  ] as const) {
+    expect(isStoreProxy(proxy)).toBe(true)
+    expect(unwrapStore(proxy)).toBe(raw)
+    const child = Object.create(proxy)
+    expect(isStoreProxy(child)).toBe(false)
+    expect(unwrapStore(child)).toBe(child)
+  }
+  const next = { count: 2 }
+  write(next)
+  expect(unwrapStore(read())).toBe(next)
+})
 
 describe('createStore iteration tracking', () => {
   it('allocates property signals only when reads are tracked', async () => {

@@ -28,7 +28,7 @@ interface BoundMethodEntry {
 type IndexableObject = Record<string | symbol, unknown>
 
 /** Symbol to mark proxies and prevent double-wrapping */
-const IS_STORE_PROXY = Symbol('fict-store-proxy')
+const STORE_PROXY = Symbol('fict-store-proxy')
 
 /** Cache of proxied objects to avoid duplicate proxies */
 const PROXY_CACHE = new WeakMap<object, unknown>()
@@ -128,6 +128,14 @@ function getSignal(target: object, prop: string | symbol, initialValue: unknown)
   return (signals[prop] ??= createSignal(initialValue, { equals: Object.is }))
 }
 
+// A store prototype already tracks its own keys. Track shadowing separately
+// so deleting an equal-valued override can subscribe to the prototype again.
+function trackedPresence(target: object, prop: string | symbol): boolean {
+  return (target as IndexableObject)[STORE_PROXY]
+    ? Object.prototype.hasOwnProperty.call(target, prop)
+    : Reflect.has(target, prop)
+}
+
 /**
  * Get or create a signal that tracks whether a property exists on a target.
  * Presence must be tracked separately from value so an own `undefined` key can
@@ -140,12 +148,12 @@ function getPresenceSignal(target: object, prop: string | symbol): Signal<boolea
     signals = Object.create(null) as PresenceSignalBucket
     PRESENCE_SIGNAL_CACHE.set(target, signals)
   }
-  return (signals[prop] ??= createSignal(Reflect.has(target, prop)))
+  return (signals[prop] ??= createSignal(trackedPresence(target, prop)))
 }
 
 /** Notify `in` subscribers when a property's presence changes. */
 function triggerPresence(target: object, prop: string | symbol): void {
-  PRESENCE_SIGNAL_CACHE.get(target)?.[prop]?.(Reflect.has(target, prop))
+  PRESENCE_SIGNAL_CACHE.get(target)?.[prop]?.(trackedPresence(target, prop))
 }
 
 /** Get or create a version signal for an own-property descriptor. */
@@ -353,10 +361,8 @@ export function $store<T extends object>(initialValue: T): T {
     return initialValue
   }
 
-  // Prevent double-wrapping - if already a store proxy, return as-is
-  if ((initialValue as IndexableObject)[IS_STORE_PROXY]) {
-    return initialValue
-  }
+  const proxyOwner = (initialValue as IndexableObject)[STORE_PROXY]
+  if (proxyOwner === initialValue) return initialValue
 
   if (!isWrappableStoreObject(initialValue)) {
     return initialValue
@@ -367,10 +373,9 @@ export function $store<T extends object>(initialValue: T): T {
 
   const proxy = new Proxy(initialValue, {
     get(target, prop, receiver) {
-      // Return true for IS_STORE_PROXY to identify this as a store proxy
-      if (prop === IS_STORE_PROXY) {
-        return true
-      }
+      // A record inheriting from a store still needs its own proxy.
+      if (prop === STORE_PROXY) return proxy
+      if (proxyOwner) getPresenceSignal(target, prop)()
 
       let currentValue: unknown
       try {
@@ -392,6 +397,7 @@ export function $store<T extends object>(initialValue: T): T {
         isDev &&
         !Object.is(currentValue, trackedValue) &&
         !isValueInvalidation(trackedValue) &&
+        (!proxyOwner || Object.prototype.hasOwnProperty.call(target, prop)) &&
         !getPropertyDescriptor(target, prop)?.get &&
         !SKIP_MUTATION_WARNING_PROPS.includes(prop) &&
         !MUTATION_WARNED.has(target)

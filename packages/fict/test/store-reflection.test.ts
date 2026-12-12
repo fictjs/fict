@@ -46,6 +46,73 @@ describe.each([
     },
   )
 
+  it('wraps a record with a store prototype independently and tracks shadowing', () => {
+    const parent = store({ count: 1 })
+    const raw = Object.create(parent) as { count?: number }
+    Object.defineProperty(raw, 'count', { value: 4, writable: true, configurable: true })
+    const child = store(raw)
+    expect(child).not.toBe(raw)
+    expect(child).not.toBe(parent)
+    expect(store(child)).toBe(child)
+    const seen: (number | undefined)[] = []
+    const stop = createEffect(() => {
+      seen.push(child.count)
+    })
+    try {
+      batch(() => {
+        child.count = 5
+      })
+      batch(() => {
+        delete child.count
+      })
+      batch(() => {
+        parent.count = 8
+      })
+      batch(() => {
+        child.count = 1
+      })
+      batch(() => {
+        parent.count = 10
+      })
+      expect(seen).toEqual([4, 5, 1, 8, 1])
+      expect(child.count).toBe(1)
+      expect(parent.count).toBe(10)
+    } finally {
+      stop()
+    }
+  })
+
+  it('resubscribes to inherited values and presence even when deletion exposes the same value', () => {
+    const parent = store<{ count?: number }>({ count: 1 })
+    const child = store(Object.create(parent) as { count?: number })
+    child.count = 1
+    let value: number | undefined
+    let present = false
+    const stopValue = createEffect(() => {
+      value = child.count
+    })
+    const stopPresence = createEffect(() => {
+      present = 'count' in child
+    })
+    try {
+      batch(() => {
+        delete child.count
+      })
+      expect([value, present]).toEqual([1, true])
+      batch(() => {
+        delete parent.count
+      })
+      expect([value, present]).toEqual([undefined, false])
+      batch(() => {
+        child.count = 1
+      })
+      expect([value, present]).toEqual([1, true])
+    } finally {
+      stopValue()
+      stopPresence()
+    }
+  })
+
   it('keeps primitive readers stable when only property flags change', () => {
     const state = store({ total: 1 })
     const values: number[] = []

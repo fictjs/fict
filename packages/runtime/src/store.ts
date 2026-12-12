@@ -1,5 +1,7 @@
 import { signal, batch, getActiveSub, untrack, type SignalAccessor } from './signal'
 
+// The marker belongs to the proxy itself. Inheriting it would unwrap a
+// child record to its prototype and redirect writes to the wrong object.
 const PROXY = Symbol('fict:store-proxy')
 const TARGET = Symbol('fict:store-target')
 const ITERATE_KEY = Symbol('fict:iterate')
@@ -249,7 +251,7 @@ const collectionMutators = new Set(['set', 'add', 'delete', 'clear'])
 function wrapCollection<T extends object>(target: T): T {
   const handler: ProxyHandler<object> = {
     get(t, prop) {
-      if (prop === PROXY) return true
+      if (prop === PROXY) return proxy
       if (prop === TARGET) return t
       if (prop === 'size') {
         track(t, ITERATE_KEY)
@@ -284,7 +286,8 @@ function wrapCollection<T extends object>(target: T): T {
 
 function wrap<T>(value: T): T {
   if (value === null || typeof value !== 'object') return value
-  if (Reflect.get(value, PROXY)) return value
+  const proxyOwner = Reflect.get(value, PROXY)
+  if (proxyOwner === value) return value
 
   if (proxyCache.has(value)) return proxyCache.get(value) as T
 
@@ -304,8 +307,9 @@ function wrap<T>(value: T): T {
 
   const handler: ProxyHandler<object> = {
     get(target, prop, receiver) {
-      if (prop === PROXY) return true
+      if (prop === PROXY) return proxy
       if (prop === TARGET) return target
+      if (proxyOwner) trackPresence(target, prop)
 
       let value: unknown
       try {
@@ -412,14 +416,14 @@ function wrap<T>(value: T): T {
 }
 
 function unwrap<T>(value: T): T {
-  if (value && typeof value === 'object' && Reflect.get(value, PROXY)) {
+  if (value && typeof value === 'object' && isStoreProxy(value)) {
     return Reflect.get(value, TARGET) as T
   }
   return value
 }
 
 export function isStoreProxy(value: unknown): boolean {
-  return !!(value && typeof value === 'object' && Reflect.get(value as object, PROXY))
+  return value !== null && typeof value === 'object' && Reflect.get(value, PROXY) === value
 }
 
 export function unwrapStore<T>(value: T): T {
@@ -455,7 +459,15 @@ function track(
   s() // subscribe
 }
 
-function trackPresence(target: object, prop: string | symbol, initialValue: boolean) {
+// Prototype stores supply their own dependencies. An own key can hide
+// or expose them without changing the effective value or the result of in.
+function trackedPresence(target: object, prop: string | symbol, present?: boolean): boolean {
+  return Reflect.get(target, PROXY)
+    ? Object.prototype.hasOwnProperty.call(target, prop)
+    : (present ?? Reflect.has(target, prop))
+}
+
+function trackPresence(target: object, prop: string | symbol, initialValue?: boolean) {
   // Keep presence tracking as lazy as ordinary property tracking.
   if (!getActiveSub()) return
 
@@ -467,7 +479,7 @@ function trackPresence(target: object, prop: string | symbol, initialValue: bool
 
   let s = signals.get(prop)
   if (!s) {
-    s = signal(initialValue)
+    s = signal(trackedPresence(target, prop, initialValue))
     signals.set(prop, s)
   }
   s()
@@ -476,7 +488,7 @@ function trackPresence(target: object, prop: string | symbol, initialValue: bool
 function triggerPresence(target: object, prop: string | symbol) {
   const signal = presenceSignalCache.get(target)?.get(prop)
   if (signal) {
-    signal(Reflect.has(target, prop))
+    signal(trackedPresence(target, prop))
   }
 }
 
@@ -841,7 +853,7 @@ export function createDiffingSignal<T extends object>(initialValue: T) {
   // The stable proxy we return
   const proxy = new Proxy({} as T, {
     get(_, prop) {
-      if (prop === PROXY) return true
+      if (prop === PROXY) return proxy
       if (prop === TARGET) return currentValue
 
       // Subscribe to property
