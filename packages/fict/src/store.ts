@@ -249,13 +249,20 @@ function getPropertyDescriptor(
   target: object,
   prop: string | symbol,
 ): PropertyDescriptor | undefined {
-  let current: object | null = target
-  while (current) {
-    const descriptor = Object.getOwnPropertyDescriptor(current, prop)
-    if (descriptor) return descriptor
-    current = Object.getPrototypeOf(current)
-  }
-  return undefined
+  const own = Reflect.getOwnPropertyDescriptor(target, prop)
+  if (own) return own
+
+  // An inherited descriptor lookup may enter another store's proxy. This
+  // bookkeeping must not subscribe a writer to changes on the prototype.
+  return untrack(() => {
+    let current: object | null = Object.getPrototypeOf(target)
+    while (current) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(current, prop)
+      if (descriptor) return descriptor
+      current = Object.getPrototypeOf(current)
+    }
+    return undefined
+  })
 }
 
 function notifyWrite(

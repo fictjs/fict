@@ -113,6 +113,37 @@ describe.each([
     }
   })
 
+  it.each(['set', 'delete'])(
+    'does not subscribe an inherited %s writer to its prototype',
+    operation => {
+      const parent = store({ count: 1 })
+      const child = store(Object.create(parent) as { count?: number })
+      const read = createEffect(() => {
+        void child.count
+      })
+      if (operation === 'delete')
+        batch(() => {
+          child.count = 2
+        })
+      let writes = 0
+      const write = createEffect(() => {
+        writes++
+        if (operation === 'delete') delete child.count
+        else child.count = 3
+      })
+      try {
+        batch(() => {
+          parent.count = 4
+        })
+        expect(writes).toBe(1)
+        expect(child.count).toBe(operation === 'delete' ? 4 : 3)
+      } finally {
+        write()
+        read()
+      }
+    },
+  )
+
   it('keeps primitive readers stable when only property flags change', () => {
     const state = store({ total: 1 })
     const values: number[] = []
