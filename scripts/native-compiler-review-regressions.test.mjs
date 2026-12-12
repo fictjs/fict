@@ -6952,3 +6952,23 @@ test('select class values only from evaluated logical operands', () => {
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('resolve computed class member names from immutable keys', () => {
+  for (const [declarations, tag] of [
+    ["const k='View';const UI={[k]:class{}}", 'UI.View'],
+    ["const k='A';const {[k]:View}={A:class{}}", 'View'],
+    ["const k='A';let View;({[k]:View}={A:class{}})", 'View'],
+    ["const k='View';const UI={[(k as string)!]:class{}}", 'UI.View'],
+    ["const k='View';const UI={[k]:class{}};const A={...UI}", 'A.View'],
+    ["const k='A';const src={[k]:class{}};const {A:View}=src", 'View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ["const k='View';const UI={View:class{},[k]:()=>null}", 'UI.View'],
+    ["const k='A';const {[k]:A,...UI}={A:class{},View:()=>null}", 'UI.A'],
+    ["const k='View';const UI={[k]:class{},View:()=>null}", 'UI.View'],
+    ["const k='A';let A,UI;({[k]:A,...UI}={A:class{},View:()=>null})", 'UI.A'],
+    ["const k='Other';const UI={[k]:class{},View:()=>null}", 'UI.View'],
+  ])
+    assertClassComponent(declarations, tag, false)
+})

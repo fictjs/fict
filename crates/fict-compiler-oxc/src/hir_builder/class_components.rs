@@ -363,6 +363,12 @@ impl<'s> ClassBindingCollector<'s> {
         self.select(value, &path).unwrap_or_else(|| expr.node_id())
     }
 
+    fn key(&self, key: &OxcPropertyKey<'s>) -> Option<String> {
+        key.as_expression()
+            .and_then(|e| static_from_entries_key_name(literal_members::stored(self.semantic, e)))
+            .or_else(|| key.static_name().map(|k| k.into_owned()))
+    }
+
     fn class(&mut self, class: &Class<'s>) {
         if let Some(symbol) = class.id.as_ref().and_then(|id| id.symbol_id.get()) {
             self.bindings.insert(symbol, source_span(class.span));
@@ -404,12 +410,11 @@ impl<'s> ClassBindingCollector<'s> {
             } else if let BindingPattern::ObjectPattern(o) = pattern {
                 let mut rest = o.rest.as_ref().map(|_| fields.clone());
                 for p in &o.properties {
-                    if let Some(k) = p.key.static_name() {
+                    if let Some(k) = self.key(&p.key) {
                         if let Some(tail) = &mut rest {
-                            tail.remove(k.as_ref());
+                            tail.remove(&k);
                         }
-                        pending
-                            .push((&p.value, fields.get(k.as_ref()).copied().unwrap_or(MISSING)));
+                        pending.push((&p.value, fields.get(&k).copied().unwrap_or(MISSING)));
                     }
                 }
                 if let (Some(r), Some(rest)) = (&o.rest, rest) {
@@ -427,12 +432,7 @@ impl<'s> ClassBindingCollector<'s> {
         for entry in &object.properties {
             match entry {
                 OxcObjectPropertyKind::ObjectProperty(p) => {
-                    let key = if p.computed {
-                        p.key.as_expression().and_then(static_from_entries_key_name)
-                    } else {
-                        p.key.static_name().map(|k| k.into_owned())
-                    };
-                    if let Some(key) = key {
+                    if let Some(key) = self.key(&p.key) {
                         slots.insert(key, self.value(&p.value));
                     }
                 }
@@ -520,18 +520,18 @@ impl<'s> ClassBindingCollector<'s> {
                     for prop in &p.properties {
                         let (key, write) = match prop {
                             AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(t) => {
-                                (t.binding.name.as_str().into(), Write::Name(t))
+                                (t.binding.name.to_string(), Write::Name(t))
                             }
                             AssignmentTargetProperty::AssignmentTargetPropertyProperty(t) => {
-                                let Some(k) = t.name.static_name() else {
+                                let Some(k) = self.key(&t.name) else {
                                     continue;
                                 };
                                 (k, Write::Element(&t.binding))
                             }
                         };
-                        pending.push((write, fields.get(key.as_ref()).copied().unwrap_or(MISSING)));
+                        pending.push((write, fields.get(&key).copied().unwrap_or(MISSING)));
                         if let Some(tail) = &mut rest {
-                            tail.remove(key.as_ref());
+                            tail.remove(&key);
                         }
                     }
                     if let (Some(r), Some(rest)) = (&p.rest, rest) {
