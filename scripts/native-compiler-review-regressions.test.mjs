@@ -7787,3 +7787,36 @@ test('select JSX factories using a field of the current receiver or argument', (
   assertClassComponent(setup, 'Old')
   assertClassComponent(setup, 'Current', false)
 })
+
+test('merge only proven JSX class values after unresolved branches', () => {
+  const prefix = 'const C=class {},D=class {},F=()=>null,flag=globalThis.flag;'
+  for (const body of [
+    'let View=F;if(flag)View=C',
+    'let View=F;if(flag)View=F;else View=C',
+    'let View=C;if(flag)View=F;else View=C',
+    'let View=F;flag&&(View=C)',
+    'let View=F;flag??(View=C)',
+    'let View=F;flag?(View=F):(View=C)',
+    'let View=F;if(flag)View=C;else View=View',
+    'const ui={View:F};const alias=ui;if(flag)alias.View=C;const View=ui.View',
+    'const ui={View:F};if(flag)ui.View=F;else ui.View=C;const View=ui.View',
+    'const list=[F];if(flag)list[0]=C;const [View]=list',
+    'let View=F;function set(){View=C}if(flag)set()',
+    'let View=F;if(flag){if(globalThis.other)View=C}else View=D',
+    'const pick=x=>{let v=F;if(x)v=C;return v};const View=pick(flag)',
+    'const pick=x=>{let v=F;while(x){v=C;break}return v};const View=pick(flag)',
+    'const ui={View:F};if(flag)Object.defineProperty(ui,"View",{value:C});const View=ui.View',
+    'let View=F;if(flag)View=C;else {const copy=View;View=copy}',
+  ])
+    assertClassComponent(prefix + body, 'View', false)
+  for (const body of [
+    'let View=C;if(flag)View=D',
+    'let View=F;if(flag)View=D;else View=C',
+    'let View=C;if(flag)View=F;View=D',
+    'const ui={View:F};if(flag)ui.View=C;else ui.View=D;const View=ui.View',
+    'const list=[F];if(flag)list[0]=C;else list[0]=D;const [View]=list',
+    'let View=C;if(flag){View=F;View=C}',
+    'let View=C;if(flag){if(globalThis.other)View=D}else View=C',
+  ])
+    assertClassComponent(prefix + body, 'View')
+})

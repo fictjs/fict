@@ -10,7 +10,7 @@ const MISSING: Value = Value(NodeId::ROOT, 0);
 // An unresolved spread has an unknown length and must not activate defaults.
 const UNKNOWN: Value = Value(NodeId::ROOT, 1);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct ArrayShape {
     prefix: usize,
     complete: bool,
@@ -31,7 +31,8 @@ enum Entry {
 #[derive(Clone, Copy)]
 enum Step {
     Branch(NodeId, usize, usize),
-    EndUnknownArm,
+    Alternate(usize),
+    EndUnknownArm(usize),
     Try(usize, usize),
     Finally(usize),
     Run(NodeId),
@@ -252,6 +253,16 @@ enum Change {
     Visibility((Value, String), bool),
 }
 
+// Only record locations touched by either arm. Cloning the complete scope
+// for every unknown branch would make independent conditions quadratic.
+#[derive(Default)]
+struct BranchWrites {
+    locals: BTreeMap<SymbolId, Value>,
+    fields: BTreeMap<(Value, String), Option<Value>>,
+    arrays: BTreeMap<Value, ArrayShape>,
+    visibility: BTreeMap<(Value, String), bool>,
+}
+
 pub(super) struct ClassBindingCollector<'s> {
     semantic: &'s Semantic<'s>,
     // Reactive escapes need the original class body, even after a reassignment.
@@ -309,6 +320,7 @@ impl<'s> ClassBindingCollector<'s> {
         let mut active = BTreeSet::new();
         let mut seen = BTreeSet::new();
         let mut remaining = projection_budget::MAX_SYNTHESIZED_ALIAS_STATES;
+        let mut branches = Vec::new();
         let mut pending = vec![Step::Enter(NodeId::ROOT, Entry::Root)];
         while let Some(step) = pending.pop() {
             match step {
@@ -338,13 +350,27 @@ impl<'s> ClassBindingCollector<'s> {
                         }
                     } else {
                         self.choices.remove(&id);
-                        pending.insert(pending.len() - yes - no, Step::EndUnknownArm);
+                        let from = self.changes.len();
+                        let split = pending.len() - yes;
+                        pending.insert(split, Step::Alternate(from));
+                        pending.insert(split - no, Step::EndUnknownArm(from));
                     }
                 }
                 Step::Try(protected, length) => {
                     pending.insert(pending.len() - protected, Step::Finally(length));
                 }
-                Step::EndUnknownArm | Step::Finally(_) => {}
+                Step::Alternate(from) => {
+                    let mut left = BranchWrites::default();
+                    self.branch_writes(from, &mut left, true);
+                    self.restore(from);
+                    branches.push(left);
+                }
+                Step::EndUnknownArm(from) => {
+                    let mut left = branches.pop().expect("matching branch");
+                    self.branch_writes(from, &mut left, false);
+                    self.join(left);
+                }
+                Step::Finally(_) => {}
                 Step::Result(callee, site) => {
                     if let AstKind::ArrowFunctionExpression(arrow) =
                         self.semantic.nodes().get_node(callee).kind()
@@ -422,7 +448,7 @@ impl<'s> ClassBindingCollector<'s> {
                         };
                         if pending[pos + 1..]
                             .iter()
-                            .any(|s| matches!(s, Step::EndUnknownArm))
+                            .any(|s| matches!(s, Step::EndUnknownArm(_)))
                         {
                             // Multiple possible returns do not prove a class.
                             pending.remove(pos);
@@ -442,16 +468,8 @@ impl<'s> ClassBindingCollector<'s> {
                     AstKind::ConditionalExpression(e) => {
                         let left = self.value(&e.consequent);
                         let right = self.value(&e.alternate);
-                        if left == right {
-                            self.results.insert(id, left);
-                        } else {
-                            // Different classes need not have the same static members.
-                            // Preserve only the fact shared by both alternatives.
-                            let choice = self.fresh(id);
-                            if self.is_class(left) && self.is_class(right) {
-                                self.class_choices.insert(choice);
-                            }
-                        }
+                        let result = self.join_value(left, right);
+                        self.results.insert(id, result);
                     }
                     AstKind::PropertyDefinition(p) => {
                         let dest = if p.r#static {
@@ -908,6 +926,85 @@ impl<'s> ClassBindingCollector<'s> {
             .or_default()
             .insert(key.clone(), value);
         self.changes.push(Change::Field(dest, key, old));
+    }
+
+    // Record the first arm's final values, then fill in locations written
+    // only by the second arm using their original values from the undo log.
+    fn branch_writes(&self, from: usize, left: &mut BranchWrites, first: bool) {
+        for change in &self.changes[from..] {
+            match change {
+                Change::Local(id, old) => {
+                    left.locals
+                        .entry(*id)
+                        .or_insert_with(|| if first { self.local(*id) } else { *old });
+                }
+                Change::Field(owner, key, old) => {
+                    left.fields.entry((*owner, key.clone())).or_insert_with(|| {
+                        if first {
+                            self.fields[owner].get(key).copied()
+                        } else {
+                            *old
+                        }
+                    });
+                }
+                Change::Shape(owner, old) => {
+                    left.arrays
+                        .entry(*owner)
+                        .or_insert_with(|| if first { self.arrays[owner] } else { *old });
+                }
+                Change::Visibility(slot, old) => {
+                    left.visibility.entry(slot.clone()).or_insert_with(|| {
+                        if first {
+                            self.hidden.contains(slot)
+                        } else {
+                            *old
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    fn join_value(&mut self, left: Value, right: Value) -> Value {
+        if left == right {
+            return left;
+        }
+        // A union of classes is still invalid as a JSX tag. Never share
+        // its properties with another choice, even in the same conditional.
+        self.serial += 1;
+        let result = Value(NodeId::ROOT, self.serial + 1);
+        if self.is_class(left) && self.is_class(right) {
+            self.class_choices.insert(result);
+        }
+        result
+    }
+
+    fn join(&mut self, left: BranchWrites) {
+        for (id, value) in left.locals {
+            let current = self.local(id);
+            if current != value {
+                let merged = self.join_value(value, current);
+                self.write(id, merged);
+            }
+        }
+        for ((owner, key), value) in left.fields {
+            let current = self.fields[&owner].get(&key).copied();
+            if current != value {
+                let merged = self.join_value(value.unwrap_or(MISSING), current.unwrap_or(MISSING));
+                self.put(owner, key, merged);
+            }
+        }
+        for (owner, shape) in left.arrays {
+            let current = self.arrays[&owner];
+            if current != shape {
+                self.resize(owner, shape.prefix.min(current.prefix), false);
+            }
+        }
+        for (slot, hidden) in left.visibility {
+            if hidden && self.hidden.insert(slot.clone()) {
+                self.changes.push(Change::Visibility(slot, false));
+            }
+        }
     }
 
     fn restore(&mut self, from: usize) {
