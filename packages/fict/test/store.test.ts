@@ -103,6 +103,97 @@ describe('$store', () => {
     expect(fn).toHaveBeenCalledTimes(2)
   })
 
+  it.each(['set', 'defineProperty'])(
+    'publishes a partial array truncation through Reflect.%s',
+    async operation => {
+      const raw = [1, 2, 3, 4]
+      Object.defineProperty(raw, '2', { configurable: false })
+      const items = $store(raw)
+      const lengths: number[] = []
+      const values: Array<number | undefined> = []
+      const present: boolean[] = []
+      const keys: string[][] = []
+      const descriptors: Array<number | undefined> = []
+      const stops = [
+        createEffect(() => {
+          lengths.push(items.length)
+        }),
+        createEffect(() => {
+          values.push(items[3])
+        }),
+        createEffect(() => {
+          present.push(3 in items)
+        }),
+        createEffect(() => {
+          keys.push(Object.keys(items))
+        }),
+        createEffect(() => {
+          descriptors.push(Object.getOwnPropertyDescriptor(items, '3')?.value)
+        }),
+      ]
+      try {
+        const shrink = () =>
+          operation === 'set'
+            ? Reflect.set(items, 'length', 1)
+            : Reflect.defineProperty(items, 'length', { value: 1 })
+        expect(shrink()).toBe(false)
+        await tick()
+        expect(raw.length).toBe(3)
+        expect(shrink()).toBe(false)
+        await tick()
+        expect(lengths).toEqual([4, 3])
+        expect(values).toEqual([4, undefined])
+        expect(present).toEqual([true, false])
+        expect(keys).toEqual([
+          ['0', '1', '2', '3'],
+          ['0', '1', '2'],
+        ])
+        expect(descriptors).toEqual([4, undefined])
+      } finally {
+        stops.forEach(stop => stop())
+      }
+    },
+  )
+
+  it('reports a failed truncation that only made the length read-only', async () => {
+    const raw = [1, 2]
+    Object.defineProperty(raw, '1', { configurable: false })
+    const items = $store(raw)
+    const writable: Array<boolean | undefined> = []
+    const stop = createEffect(() => {
+      writable.push(Object.getOwnPropertyDescriptor(items, 'length')?.writable)
+    })
+    try {
+      expect(Reflect.defineProperty(items, 'length', { value: 0, writable: false })).toBe(false)
+      await tick()
+      expect(items.length).toBe(2)
+      expect(writable).toEqual([true, false])
+    } finally {
+      stop()
+    }
+  })
+
+  it('truncates sparse arrays without treating other numeric-looking keys as indices', async () => {
+    const raw: number[] = []
+    raw[1_000_000_000] = 7
+    Object.defineProperty(raw, '1e9', { value: 9, configurable: true })
+    const state = $store(raw)
+    const seen: unknown[][] = []
+    const stop = createEffect(() => {
+      seen.push([state.length, state[1_000_000_000], Reflect.get(state, '1e9')])
+    })
+    try {
+      expect(Reflect.set(state, 'length', '2')).toBe(true)
+      await tick()
+      expect(seen).toEqual([
+        [1_000_000_001, 7, 9],
+        [2, undefined, 9],
+      ])
+    } finally {
+      stop()
+    }
+  })
+
   it('should react to array length truncation', async () => {
     const state = $store({ items: [1, 2, 3] })
     const seen: Array<number | undefined> = []

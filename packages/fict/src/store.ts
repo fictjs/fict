@@ -30,9 +30,6 @@ type IndexableObject = Record<string | symbol, unknown>
 /** Symbol to mark proxies and prevent double-wrapping */
 const IS_STORE_PROXY = Symbol('fict-store-proxy')
 
-/** WeakSet to track raw objects that have been proxied (for reverse lookup) */
-const RAW_TO_PROXY = new WeakMap<object, object>()
-
 /** Cache of proxied objects to avoid duplicate proxies */
 const PROXY_CACHE = new WeakMap<object, unknown>()
 
@@ -61,6 +58,8 @@ const SKIP_MUTATION_WARNING_PROPS: (string | symbol)[] = [
   Symbol.toPrimitive,
 ]
 
+// Every signal bucket has a null prototype, so even "constructor" and
+// "__proto__" can be looked up directly without inherited cache entries.
 type SignalBucket = Record<string | symbol, Signal<unknown>>
 type PresenceSignalBucket = Record<string | symbol, Signal<boolean>>
 interface DescriptorSignalEntry {
@@ -94,6 +93,11 @@ const ARRAY_MUTATORS = new Set([
 
 const BOUND_METHOD_CACHE = new WeakMap<object, Map<string | symbol, BoundMethodEntry>>()
 
+function clearBoundMethod(target: object, prop: string | symbol): void {
+  const methods = BOUND_METHOD_CACHE.get(target)
+  if (methods?.delete(prop) && !methods.size) BOUND_METHOD_CACHE.delete(target)
+}
+
 /** Suppress defineProperty notifications caused by the set trap's Reflect.set receiver path. */
 const DEFINE_NOTIFICATION_SUPPRESSIONS = new WeakMap<object, Set<string | symbol>>()
 
@@ -117,35 +121,13 @@ function isAccessorInvalidation(value: unknown): boolean {
  * Get or create a signal for a specific property on a target object.
  * @internal
  */
-function getSignal(
-  target: object,
-  prop: string | symbol,
-  initialValue?: unknown,
-  useProvidedInitial = false,
-): Signal<unknown> {
+function getSignal(target: object, prop: string | symbol, initialValue: unknown): Signal<unknown> {
   let signals = SIGNAL_CACHE.get(target)
   if (!signals) {
     signals = Object.create(null) as SignalBucket
     SIGNAL_CACHE.set(target, signals)
   }
-  if (!Object.prototype.hasOwnProperty.call(signals, prop)) {
-    const initial =
-      prop === ITERATE_KEY
-        ? 0
-        : useProvidedInitial
-          ? initialValue
-          : (target as IndexableObject)[prop]
-    signals[prop] = createSignal(initial)
-  }
-  return signals[prop]!
-}
-
-function getCachedSignal(
-  signals: SignalBucket | undefined,
-  prop: string | symbol,
-): Signal<unknown> | undefined {
-  if (!signals || !Object.prototype.hasOwnProperty.call(signals, prop)) return undefined
-  return signals[prop]!
+  return (signals[prop] ??= createSignal(initialValue))
 }
 
 /**
@@ -160,17 +142,12 @@ function getPresenceSignal(target: object, prop: string | symbol): Signal<boolea
     signals = Object.create(null) as PresenceSignalBucket
     PRESENCE_SIGNAL_CACHE.set(target, signals)
   }
-  if (!Object.prototype.hasOwnProperty.call(signals, prop)) {
-    signals[prop] = createSignal(Reflect.has(target, prop))
-  }
-  return signals[prop]!
+  return (signals[prop] ??= createSignal(Reflect.has(target, prop)))
 }
 
 /** Notify `in` subscribers when a property's presence changes. */
 function triggerPresence(target: object, prop: string | symbol): void {
-  const signals = PRESENCE_SIGNAL_CACHE.get(target)
-  if (!signals || !Object.prototype.hasOwnProperty.call(signals, prop)) return
-  signals[prop]!(Reflect.has(target, prop))
+  PRESENCE_SIGNAL_CACHE.get(target)?.[prop]?.(Reflect.has(target, prop))
 }
 
 /** Get or create a version signal for an own-property descriptor. */
@@ -180,17 +157,13 @@ function getDescriptorSignal(target: object, prop: string | symbol): Signal<numb
     signals = Object.create(null) as DescriptorSignalBucket
     DESCRIPTOR_SIGNAL_CACHE.set(target, signals)
   }
-  if (!Object.prototype.hasOwnProperty.call(signals, prop)) {
-    signals[prop] = { signal: createSignal(0), version: 0 }
-  }
-  return signals[prop]!.signal
+  return (signals[prop] ??= { signal: createSignal(0), version: 0 }).signal
 }
 
 /** Notify descriptor consumers without reading the property's value. */
 function triggerDescriptor(target: object, prop: string | symbol): void {
-  const signals = DESCRIPTOR_SIGNAL_CACHE.get(target)
-  if (!signals || !Object.prototype.hasOwnProperty.call(signals, prop)) return
-  const entry = signals[prop]!
+  const entry = DESCRIPTOR_SIGNAL_CACHE.get(target)?.[prop]
+  if (!entry) return
   entry.version += 1
   entry.signal(entry.version)
 }
@@ -201,10 +174,48 @@ function triggerDescriptor(target: object, prop: string | symbol): void {
  */
 function triggerIteration(target: object): void {
   const signals = SIGNAL_CACHE.get(target)
-  const signal = getCachedSignal(signals, ITERATE_KEY)
+  const signal = signals?.[ITERATE_KEY]
   if (signal) {
     const current = untrack(() => signal()) as number
     signal(current + 1)
+  }
+}
+
+// ArraySetLength may delete a suffix or freeze length before returning false.
+// Reconcile the actual descriptor once, including writes via Reflect.set.
+function notifyArrayLength(target: unknown[], before: PropertyDescriptor | undefined): void {
+  const after = Reflect.getOwnPropertyDescriptor(target, 'length')
+  if (!before || !descriptorContentChanged(before, after)) return
+  triggerDescriptor(target, 'length')
+  const length = target.length
+  const previous = before.value as number
+  if (length === previous) return
+  const signals = SIGNAL_CACHE.get(target)
+  signals?.['length']?.(length)
+  if (length < previous) {
+    const removed = (key: string) => {
+      clearBoundMethod(target, key)
+      signals?.[key]?.(undefined)
+      triggerPresence(target, key)
+      triggerDescriptor(target, key)
+    }
+    // Keep small removals (e.g. pop) proportional to the suffix. For a large
+    // sparse truncation, visit tracked keys instead of billions of holes.
+    if (previous - length <= 64) {
+      for (let i = length; i < previous; i++) removed(String(i))
+    } else {
+      const tracked = {
+        ...signals,
+        ...PRESENCE_SIGNAL_CACHE.get(target),
+        ...DESCRIPTOR_SIGNAL_CACHE.get(target),
+      }
+      for (const key of Object.keys(tracked)) {
+        const index = Number(key)
+        if (Number.isInteger(index) && String(index) === key && index >= length && index < previous)
+          removed(key)
+      }
+    }
+    triggerIteration(target)
   }
 }
 
@@ -343,14 +354,8 @@ export function $store<T extends object>(initialValue: T): T {
     return initialValue
   }
 
-  // Check if this object was already wrapped (reverse lookup)
-  if (RAW_TO_PROXY.has(initialValue)) {
-    return RAW_TO_PROXY.get(initialValue) as T
-  }
-
-  if (PROXY_CACHE.has(initialValue)) {
-    return PROXY_CACHE.get(initialValue) as T
-  }
+  const cachedProxy = PROXY_CACHE.get(initialValue)
+  if (cachedProxy) return cachedProxy as T
 
   const proxy = new Proxy(initialValue, {
     get(target, prop, receiver) {
@@ -362,7 +367,7 @@ export function $store<T extends object>(initialValue: T): T {
       const currentValue = Reflect.get(target, prop, receiver ?? proxy)
       // Always touch the signal so reference changes to this property are tracked,
       // even if the value is an object we proxy further.
-      const signal = getSignal(target, prop, currentValue, true)
+      const signal = getSignal(target, prop, currentValue)
       const trackedValue = signal()
 
       // Remove "read-time write" - direct mutation is now undefined behavior
@@ -404,15 +409,7 @@ export function $store<T extends object>(initialValue: T): T {
         boundMethods.set(prop, { ref: currentValue as AnyFn, bound })
         return bound
       }
-      {
-        const boundMethods = BOUND_METHOD_CACHE.get(target)
-        if (boundMethods && boundMethods.has(prop)) {
-          boundMethods.delete(prop)
-          if (boundMethods.size === 0) {
-            BOUND_METHOD_CACHE.delete(target)
-          }
-        }
-      }
+      clearBoundMethod(target, prop)
 
       // If the value is an object/array, we recursively wrap it in a store
       if (typeof currentValue === 'object' && currentValue !== null) {
@@ -448,22 +445,18 @@ export function $store<T extends object>(initialValue: T): T {
       } finally {
         releaseDefineSuppression()
       }
-      if (!result) {
-        return false
+      if (prop === 'length' && Array.isArray(target)) {
+        notifyArrayLength(target, oldOwnDescriptor)
+        return result
       }
+      if (!result) return false
 
       // IMPORTANT: Clear bound method cache BEFORE updating the signal
-      const boundMethods = BOUND_METHOD_CACHE.get(target)
-      if (boundMethods && boundMethods.has(prop)) {
-        boundMethods.delete(prop)
-        if (boundMethods.size === 0) {
-          BOUND_METHOD_CACHE.delete(target)
-        }
-      }
+      clearBoundMethod(target, prop)
 
       // Update the signal if it exists
       const signals = SIGNAL_CACHE.get(target)
-      const signal = getCachedSignal(signals, prop)
+      const signal = signals?.[prop]
       if (signal) {
         let nextValue = newValue
         if (descriptor && !('value' in descriptor)) {
@@ -486,33 +479,9 @@ export function $store<T extends object>(initialValue: T): T {
         triggerIteration(target)
       }
 
-      // Ensure array length subscribers are notified even if the native push/pop
-      // doesn't trigger a separate set trap for "length" (defensive).
-      if (Array.isArray(target) && prop !== 'length') {
-        const lengthSignal = getCachedSignal(signals, 'length')
-        if (lengthSignal) {
-          lengthSignal(target.length)
-        }
-        if (target.length !== oldLength) {
-          triggerDescriptor(target, 'length')
-        }
-      }
-
-      // If it's an array and length changed implicitly, we might need to handle it.
-      if (Array.isArray(target) && prop === 'length') {
-        const nextLength = target.length
-        if (typeof oldLength === 'number' && nextLength < oldLength) {
-          for (let i = nextLength; i < oldLength; i += 1) {
-            const key = String(i)
-            const signal = getCachedSignal(signals, key)
-            if (signal) {
-              signal(undefined)
-            }
-            triggerPresence(target, key)
-            triggerDescriptor(target, key)
-          }
-        }
-        triggerIteration(target)
+      if (Array.isArray(target) && target.length !== oldLength) {
+        signals?.['length']?.(target.length)
+        triggerDescriptor(target, 'length')
       }
 
       return result
@@ -531,19 +500,13 @@ export function $store<T extends object>(initialValue: T): T {
 
       if (result && hadKey) {
         const signals = SIGNAL_CACHE.get(target)
-        const signal = getCachedSignal(signals, prop)
+        const signal = signals?.[prop]
         if (signal) {
           signal(undefined)
         }
 
         // Clear bound method cache
-        const boundMethods = BOUND_METHOD_CACHE.get(target)
-        if (boundMethods && boundMethods.has(prop)) {
-          boundMethods.delete(prop)
-          if (boundMethods.size === 0) {
-            BOUND_METHOD_CACHE.delete(target)
-          }
-        }
+        clearBoundMethod(target, prop)
 
         triggerIteration(target)
       }
@@ -552,7 +515,7 @@ export function $store<T extends object>(initialValue: T): T {
     },
 
     ownKeys(target) {
-      getSignal(target, ITERATE_KEY)()
+      getSignal(target, ITERATE_KEY, 0)()
       return Reflect.ownKeys(target)
     },
 
@@ -563,7 +526,7 @@ export function $store<T extends object>(initialValue: T): T {
 
     getOwnPropertyDescriptor(target, prop) {
       getDescriptorSignal(target, prop)()
-      getSignal(target, ITERATE_KEY)()
+      getSignal(target, ITERATE_KEY, 0)()
       return Reflect.getOwnPropertyDescriptor(target, prop)
     },
 
@@ -573,14 +536,17 @@ export function $store<T extends object>(initialValue: T): T {
       const oldDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
       const result = Reflect.defineProperty(target, prop, descriptor)
 
-      if (!result || isDefineNotificationSuppressed(target, prop)) {
+      if (isDefineNotificationSuppressed(target, prop)) return result
+      if (prop === 'length' && Array.isArray(target)) {
+        notifyArrayLength(target, oldDescriptor)
         return result
       }
+      if (!result) return false
 
       const nextDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
       const hasKey = Object.prototype.hasOwnProperty.call(target, prop)
       const signals = SIGNAL_CACHE.get(target)
-      const signal = getCachedSignal(signals, prop)
+      const signal = signals?.[prop]
       if (signal) {
         const nextValue =
           nextDescriptor && 'value' in nextDescriptor
@@ -598,42 +564,17 @@ export function $store<T extends object>(initialValue: T): T {
         triggerIteration(target)
       }
 
-      if (Array.isArray(target)) {
-        const lengthSignal = getCachedSignal(signals, 'length')
-        if (target.length !== oldLength) {
-          if (lengthSignal) {
-            lengthSignal(target.length)
-          }
-          triggerDescriptor(target, 'length')
-        }
-
-        if (prop === 'length' && typeof oldLength === 'number' && target.length < oldLength) {
-          for (let i = target.length; i < oldLength; i += 1) {
-            const indexSignal = getCachedSignal(signals, String(i))
-            if (indexSignal) {
-              indexSignal(undefined)
-            }
-            triggerPresence(target, String(i))
-            triggerDescriptor(target, String(i))
-          }
-          triggerIteration(target)
-        }
+      if (Array.isArray(target) && target.length !== oldLength) {
+        signals?.['length']?.(target.length)
+        triggerDescriptor(target, 'length')
       }
 
-      const boundMethods = BOUND_METHOD_CACHE.get(target)
-      if (boundMethods && boundMethods.has(prop)) {
-        boundMethods.delete(prop)
-        if (boundMethods.size === 0) {
-          BOUND_METHOD_CACHE.delete(target)
-        }
-      }
+      clearBoundMethod(target, prop)
 
       return result
     },
   })
 
   PROXY_CACHE.set(initialValue, proxy)
-  // Register reverse lookup for double-wrap prevention
-  RAW_TO_PROXY.set(initialValue, proxy)
   return proxy
 }
