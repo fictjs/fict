@@ -871,12 +871,30 @@ impl<'a> Visit<'a> for SignalMethodCalls<'_> {
         let span = (call.span.start, call.span.end);
         if !call.arguments.is_empty()
             && let Some(path) = static_alias_source_path(self.scoping, &call.callee)
-            && self
-                .facts
-                .signal_receivers
-                .contains_key(&self.aliases.resolve(&path))
         {
-            self.contracts.writes.insert(span);
+            let resolved = self.aliases.resolve(&path);
+            if self.facts.signal_receivers.contains_key(&resolved) {
+                self.contracts.writes.insert(span);
+            }
+            if let StaticAliasRoot::UnresolvedGlobal(root) = &resolved.root
+                && let [method] = resolved.properties.as_slice()
+                && matches!(
+                    (root.as_str(), method.as_str()),
+                    ("Object", "assign" | "defineProperties" | "freeze" | "seal")
+                        | (
+                            "Object" | "Reflect",
+                            "defineProperty" | "setPrototypeOf" | "preventExtensions"
+                        )
+                        | ("Reflect", "set" | "deleteProperty")
+                )
+            {
+                // Reflect.set can direct a write to a distinct fourth argument.
+                if method == "set" && call.arguments.len() > 3 {
+                    self.contracts.writes.insert(span);
+                } else {
+                    self.contracts.writes_first.insert(span);
+                }
+            }
         }
         if let Some(member) = call.callee.get_member_expr()
             && let Some(method) = member.static_property_name()

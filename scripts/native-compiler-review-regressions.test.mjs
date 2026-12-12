@@ -1755,3 +1755,34 @@ test('memo purity follows executed getters and local methods but not lazy functi
   ])
     await assertLiveDouble(setup)
 })
+
+test('memo purity rejects builtin writes to external arrays and objects', async () => {
+  for (const statement of [
+    'xs.fill(n)',
+    'xs.copyWithin(0,1)',
+    'xs["fill"](0)',
+    'Object.assign(counter,{hits:counter.hits+1})',
+    'Object.defineProperty(counter,"hits",{value:1})',
+    'Object.defineProperties(counter,{hits:{value:1}})',
+    'Object.freeze(counter)',
+    'Object.seal(counter)',
+    'Object.preventExtensions(counter)',
+    'Reflect.defineProperty(counter,"hits",{value:1})',
+    'Reflect.deleteProperty(counter,"hits")',
+    'Reflect.set({},"hits",2,counter)',
+    'const mutate=Object.assign;mutate(counter,{hits:1})',
+    'const box={set x(v){counter.hits=v}};Object.assign(box,{x:1})',
+  ])
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + statement + ';return n*2})',
+      'FICT-M003',
+      'const xs=[0,1,2],counter={hits:0};',
+    )
+  for (const setup of [
+    'const total=$memo(()=>{const xs=[1,2];xs.fill(n);return xs[0]*2})',
+    'const total=$memo(()=>{const xs=[1,n];xs.copyWithin(0,1);return xs[0]*2})',
+    'const total=$memo(()=>{const obj={};Object.assign(obj,{factor:2});return n*obj.factor})',
+    'const total=$memo(()=>Object.assign({},{factor:2}).factor*n)',
+  ])
+    await assertLiveDouble(setup)
+})

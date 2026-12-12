@@ -109,9 +109,6 @@ const MUTATING_MEMBER_PROPERTIES: &[&str] = &[
     "replaceWith",
 ];
 
-const ARRAY_MUTATORS: &[&str] = &[
-    "push", "pop", "shift", "unshift", "splice", "sort", "reverse",
-];
 const ARRAY_CALLBACK_METHODS: &[&str] = &[
     "map",
     "filter",
@@ -129,7 +126,7 @@ const ARRAY_CALLBACK_METHODS: &[&str] = &[
 ];
 
 pub(super) fn local_array_method(method: &str) -> bool {
-    ARRAY_MUTATORS.contains(&method) || ARRAY_CALLBACK_METHODS.contains(&method)
+    fict_hir::is_mutating_array_method(method) || ARRAY_CALLBACK_METHODS.contains(&method)
 }
 
 #[derive(Default)]
@@ -138,6 +135,7 @@ pub(super) struct RuntimeCallContracts {
     pub(super) replaced_array_prototypes: BTreeSet<String>,
     pub(super) intact_array_methods: BTreeSet<(u32, u32)>,
     pub(super) writes: BTreeSet<(u32, u32)>,
+    pub(super) writes_first: BTreeSet<(u32, u32)>,
 }
 
 /// Locate memo callbacks that perform work when evaluated. Functions merely created or
@@ -360,7 +358,7 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
             {
                 return true;
             }
-        } else if ARRAY_MUTATORS.contains(&method)
+        } else if fict_hir::is_mutating_array_method(method)
             || matches!(literal, Some(Expression::ObjectExpression(_)))
             || (method != "toSorted" && self.is_effectful_call(call))
         {
@@ -453,6 +451,21 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         let span = (call.span.start, call.span.end);
         if self.runtime_calls.writes.contains(&span) {
             return true;
+        }
+        if self.runtime_calls.writes_first.contains(&span) {
+            // The write is isolated only on a plain target constructed during this
+            // evaluation. Object.assign can also trigger a setter on the target.
+            let Some(target) = call.arguments.first().and_then(Argument::as_expression) else {
+                return true;
+            };
+            return !match self.local_literal(target).unwrap_or(target.get_inner_expression()) {
+                Expression::ArrayExpression(_) => true,
+                Expression::ObjectExpression(object) => object.properties.iter().all(|entry| {
+                    matches!(entry, ObjectPropertyKind::ObjectProperty(p)
+                        if p.kind == PropertyKind::Init && p.key.static_name().as_deref() != Some("__proto__"))
+                }),
+                _ => false,
+            };
         }
         if self.runtime_calls.readonly_methods.contains(&span) {
             return false;
