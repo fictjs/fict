@@ -416,27 +416,61 @@ pub(super) fn member_key<'a>(
     }
 }
 
-/// Find writes that can reach a member read. A straight-line assignment kills
-/// the previous value only if it precedes every use of a deferred reader.
+type Replacements<'a> = (Vec<&'a Expression<'a>>, bool);
+
 pub(super) fn replacements<'a>(
     semantic: &Semantic<'a>,
     source: &Expression<'a>,
     key: &str,
-) -> (Vec<&'a Expression<'a>>, bool) {
-    let mut values = Vec::new();
+) -> Replacements<'a> {
+    writes_to_slots(semantic, source, Some(key))
+        .remove(key)
+        .unwrap_or_default()
+}
+
+/// Keep sparse assignments sparse. A large numeric key must never determine
+/// the amount of memory allocated while inspecting a literal array.
+pub(super) fn array_writes<'a>(
+    semantic: &Semantic<'a>,
+    source: &Expression<'a>,
+) -> BTreeMap<usize, Replacements<'a>> {
+    writes_to_slots(semantic, source, None)
+        .into_iter()
+        .filter_map(|(key, values)| Some((array_index(&key)?, values)))
+        .collect()
+}
+
+fn array_index(key: &str) -> Option<usize> {
+    let i = key.parse::<u32>().ok()?;
+    (i != u32::MAX && i.to_string() == key).then_some(i as usize)
+}
+
+/// Find writes that can reach a member read. A straight-line assignment kills
+/// the previous value only if it precedes every use of a deferred reader.
+fn writes_to_slots<'a>(
+    semantic: &Semantic<'a>,
+    source: &Expression<'a>,
+    key: Option<&str>,
+) -> BTreeMap<String, Replacements<'a>> {
+    let mut result = BTreeMap::<String, Replacements<'a>>::new();
     let mut bindings = BTreeMap::new();
-    if !matches!(source.get_inner_expression(), Expression::Identifier(_))
-        || !matches!(
-            base(semantic, source, &mut Vec::new(), &mut bindings),
-            Some(Expression::ObjectExpression(_))
-        )
-    {
-        return (values, false);
+    if !matches!(source.get_inner_expression(), Expression::Identifier(_)) {
+        return result;
+    }
+    match base(semantic, source, &mut Vec::new(), &mut bindings) {
+        Some(Expression::ObjectExpression(_)) if key.is_some() => {}
+        Some(Expression::ArrayExpression(_)) if key.is_none_or(|k| array_index(k).is_some()) => {}
+        _ => return result,
     }
     let nodes = semantic.nodes();
     let mut writes = Vec::new();
-    for symbol in bindings.into_keys() {
-        if semantic.symbol_references(symbol).nth(1).is_none() {
+    let mut pending: Vec<_> = bindings
+        .into_keys()
+        .filter(|&symbol| semantic.symbol_references(symbol).nth(1).is_some())
+        .collect();
+    let mut seen = BTreeSet::new();
+    while let Some(symbol) = pending.pop() {
+        if !seen.insert(symbol) {
             continue;
         }
         let home = super::invocation::owner(semantic, semantic.symbol_declaration(symbol).id());
@@ -469,7 +503,16 @@ pub(super) fn replacements<'a>(
             continue;
         };
         for r in semantic.symbol_references(symbol) {
-            let Some((node, value)) = slot_write(semantic, r.node_id(), key) else {
+            if let AstKind::VariableDeclarator(d) = nodes.parent_kind(r.node_id())
+                && let Some(id) = d.id.get_binding_identifier()
+                && d.init
+                    .as_ref()
+                    .is_some_and(|init| init.node_id() == r.node_id())
+                && !semantic.scoping().symbol_is_mutated(id.symbol_id())
+            {
+                pending.push(id.symbol_id());
+            }
+            let Some((node, name, value)) = slot_write(semantic, r.node_id(), key) else {
                 continue;
             };
             let stmt = nodes.parent_id(node);
@@ -480,32 +523,33 @@ pub(super) fn replacements<'a>(
                 )
                 && super::invocation::owner(semantic, node) == home;
             for pos in positions(node).into_iter().filter(|&pos| pos < last) {
-                writes.push((pos, straight && pos < first, value));
+                writes.push((pos, straight && pos < first, name.clone(), value));
             }
         }
     }
     writes.sort_by_key(|w| w.0);
-    let mut replaced = false;
-    for (_, definite, value) in writes {
+    for (_, definite, name, value) in writes {
+        let (values, replaced) = result.entry(name).or_default();
         if definite {
             values.clear();
-            replaced = true;
+            *replaced = true;
         }
         values.push(value);
     }
-    (values, replaced)
+    result
 }
 
 fn slot_write<'a>(
     semantic: &Semantic<'a>,
     reference: NodeId,
-    key: &str,
-) -> Option<(NodeId, &'a Expression<'a>)> {
+    key: Option<&str>,
+) -> Option<(NodeId, String, &'a Expression<'a>)> {
     let nodes = semantic.nodes();
     let parent = nodes.parent_id(reference);
     let member = nodes.get_node(parent).kind();
     let name = match member {
         AstKind::CallExpression(c) => {
+            let key = key?;
             let path = super::static_alias_source_path(semantic.scoping(), &c.callee)?;
             if path.properties != ["assign"]
                 || !matches!(path.root,super::StaticAliasRoot::UnresolvedGlobal(n) if n=="Object")
@@ -520,7 +564,7 @@ fn slot_write<'a>(
                 .rev()
                 .filter_map(Argument::as_expression)
                 .find_map(|source| possible_member(semantic, source, key, PropertyKind::Init))?;
-            return Some((parent, value));
+            return Some((parent, key.to_string(), value));
         }
         AstKind::StaticMemberExpression(m) => m.property.name.to_string(),
         AstKind::ComputedMemberExpression(m) => {
@@ -531,10 +575,10 @@ fn slot_write<'a>(
     let AstKind::AssignmentExpression(a) = nodes.parent_kind(parent) else {
         return None;
     };
-    (name == key
+    (key.is_none_or(|key| name == key)
         && a.left.span() == member.span()
         && a.operator == oxc::syntax::operator::AssignmentOperator::Assign)
-        .then_some((a.node_id.get(), &a.right))
+        .then_some((a.node_id.get(), name, &a.right))
 }
 
 /// A named argument may already have escaped before its default was tested.

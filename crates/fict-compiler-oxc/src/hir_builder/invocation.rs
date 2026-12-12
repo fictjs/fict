@@ -507,7 +507,18 @@ fn spread<'a>(
 ) {
     let remaining = limit.saturating_sub(out.len());
     if let Some(values) = array_values(semantic, source, true, remaining) {
-        out.extend(values.into_iter().map(|v| (v, Selection::Direct)));
+        let writes = literal_members::array_writes(semantic, source);
+        let len = values
+            .len()
+            .max(writes.last_key_value().map_or(0, |(&i, _)| i + 1))
+            .min(remaining);
+        out.extend((0..len).map(|i| {
+            if writes.contains_key(&i) {
+                (Some(source), Selection::Slot(i))
+            } else {
+                (values.get(i).copied().flatten(), Selection::Direct)
+            }
+        }));
     } else {
         // A forwarded array can arrive after this call is visited.
         out.extend((0..remaining).map(|i| (Some(source), Selection::Slot(i))));
@@ -793,40 +804,66 @@ fn iteration<'a>(
 }
 
 fn elements<'a>(semantic: &Semantic<'a>, arg: Actual<'a>, selection: Selection) -> Vec<Actual<'a>> {
+    let Some(source) = arg else {
+        return vec![None];
+    };
+    let mut writes = literal_members::array_writes(semantic, source);
     if let Selection::Slot(i) = selection {
-        return vec![arg.and_then(|source| {
-            literal_members::lookup(
+        let (written, replaced) = writes.remove(&i).unwrap_or_default();
+        let mut values: Vec<_> = written.into_iter().map(Some).collect();
+        if !replaced {
+            values.push(literal_members::lookup(
                 semantic,
                 source,
                 vec![i.to_string()],
                 PropertyKind::Init,
                 false,
-            )
-        })];
+            ));
+        }
+        return values;
     }
-    let Some(values) = arg.and_then(|source| {
-        array_values(
-            semantic,
-            source,
-            selection == Selection::WithHoles,
-            usize::MAX,
-        )
-    }) else {
+    let holes = selection == Selection::WithHoles;
+    let Some(values) = array_values(semantic, source, holes || !writes.is_empty(), usize::MAX)
+    else {
         return vec![None];
     };
-    let mut values = values.into_iter();
+    if writes.is_empty() {
+        return select_slots(values.into_iter().map(std::iter::once), selection);
+    }
+    // Select the seed by index before combining alternatives from conditional
+    // writes. An assignment may add a sparse slot beyond the original length.
+    let mut slots = values
+        .into_iter()
+        .enumerate()
+        .filter(|(_, v)| holes || v.is_some())
+        .map(|(i, v)| (i, vec![v]))
+        .collect::<BTreeMap<_, _>>();
+    for (i, (written, replaced)) in writes {
+        let slot = slots.entry(i).or_default();
+        if replaced {
+            slot.clear();
+        }
+        slot.extend(written.into_iter().map(Some));
+    }
+    select_slots(slots.into_values(), selection)
+}
+
+fn select_slots<'a, T: IntoIterator<Item = Actual<'a>>>(
+    mut slots: impl DoubleEndedIterator<Item = T>,
+    selection: Selection,
+) -> Vec<Actual<'a>> {
     match selection {
-        Selection::First => return vec![values.next().flatten()],
-        Selection::Last => return vec![values.next_back().flatten()],
+        Selection::First => return slots.next().into_iter().flatten().collect(),
+        Selection::Last => return slots.next_back().into_iter().flatten().collect(),
         Selection::Tail => {
-            values.next();
+            slots.next();
         }
         Selection::Prefix => {
-            values.next_back();
+            slots.next_back();
         }
         _ => {}
     }
-    values.collect()
+    slots.flatten().collect()
 }
 
 pub(super) fn parameters<'a, V: Visit<'a>>(

@@ -356,7 +356,12 @@ impl<'a> Evaluation<'a, '_> {
                             | Expression::StringLiteral(_)
                             | Expression::BooleanLiteral(_) => self.expr(init, locals),
                             Expression::ObjectExpression(o) => Some(Value::Object(o)),
-                            Expression::ArrayExpression(a) => Some(Value::Array(Some(a))),
+                            Expression::ArrayExpression(a)
+                                if literal_members::array_writes(self.semantic, expression)
+                                    .is_empty() =>
+                            {
+                                Some(Value::Array(Some(a)))
+                            }
                             _ => None,
                         }
                     }

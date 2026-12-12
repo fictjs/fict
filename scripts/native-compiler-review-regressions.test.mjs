@@ -3466,3 +3466,47 @@ test('a local receiver written after an invocation preserves setup evaluation or
     'const box={run:()=>n*2,get read(){return this.run}};const total=Reflect.get(box,"read")()',
   )
 })
+
+test('array consumers use the slot assignments reaching the call', async () => {
+  for (const [setup, expr] of [
+    ['const xs=[()=>1];xs[0]=()=>n*2;', 'xs.map(fn=>fn())[0]'],
+    ['const xs=[];xs[0]=()=>n*2;', 'xs.map(fn=>fn())[0]'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+  for (const body of [
+    'const xs=[()=>1];xs[0]=()=>hits++;xs.map(f=>f())',
+    'const xs=[()=>1];const ys=xs;ys[0]=()=>hits++;xs.map(f=>f())',
+    'const xs=[()=>hits++];xs.map(f=>f());xs[0]=()=>1',
+    'const xs=[];xs[0]=()=>hits++;xs.forEach(f=>f())',
+    'const xs=[];xs[3]=()=>hits++;xs.forEach(f=>f())',
+    'const xs=[()=>1];xs[0]=()=>hits++;xs[0]()',
+    'const run=f=>f();const xs=[()=>1];xs[0]=()=>hits++;run(...xs)',
+    'const xs=[()=>1];if(n)xs[0]=()=>hits++;xs.map(f=>f())',
+    'const xs=[()=>hits++];if(n)xs[0]=()=>1;xs.map(f=>f())',
+    'const xs=[()=>1];const alias=xs;alias[0]=()=>hits++;xs[0]()',
+    'const xs=[()=>1];xs[0]=()=>hits++;const [fn]=xs;fn()',
+    'const xs=[()=>1];xs[0]=()=>hits++;const run=f=>f();run.apply(null,xs)',
+    'const xs=[()=>1];xs[0]=()=>hits++;const ys=xs;ys.map(f=>f())',
+    'const xs=[()=>1];xs[0]=()=>hits++;const run=arr=>arr.map(f=>f());run(xs)',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const xs=[()=>hits++];xs[0]=()=>1;xs.map(f=>f())',
+    'const xs=[()=>1];xs.map(f=>f());xs[0]=()=>hits++',
+    'const xs=[()=>hits++];xs[0]=()=>1;xs[0]()',
+    'const run=f=>f();const xs=[()=>hits++];xs[0]=()=>1;run(...xs)',
+    'const xs=[()=>1];xs[0]=()=>hits++;xs.map(f=>1)',
+    'const xs=[()=>hits++];xs[0]=()=>1;const [f]=xs;f()',
+    'const xs=[()=>hits++];xs[0]=()=>1;const run=f=>f();run.apply(null,xs)',
+    'const xs=[()=>1];xs[0]=()=>hits++;xs[0]=()=>1;xs.map(f=>f())',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
