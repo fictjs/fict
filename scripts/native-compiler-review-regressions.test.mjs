@@ -5877,3 +5877,61 @@ test('check local writes through call apply and invoked bound arguments', async 
     await assertLiveDouble(setup)
   }
 })
+
+test('overwritten local data writes keep their setup order on later renders', async () => {
+  for (const setup of [
+    'const a={get y(){return this.x},read(){return this.x}};a.x=n*2;a.x=2;const total=a.x*n',
+    'const a={get y(){return this.x},read(){return this.x}};a.x=n*2;a.x=2;const total=a.y*n',
+    'const a={get y(){return this.x},read(){return this.x}};a.x=n*2;a.x=2;const total=a.read()*n',
+    'const a={get y(){return this.x},read(){return this.x}};a.x=n*2;a.x=2;const total=Reflect.get(a,"x")*n',
+    'const a=[];a[0]=n*2;a[0]=2;const total=a[0]*n',
+    'const a={};Reflect.set(a,"x",n*2);a.x=2;const total=a.x*n',
+    'const a={};a.x=n*2;const b=a;b.x=2;const total=a.x*n',
+    'const a={};Object.defineProperty(a,"x",{value:n*2,writable:true});a.x=2;const total=a.x*n',
+    'const a={};Reflect.defineProperty(a,"x",{value:n*2,writable:true});a.x=2;const total=a.x*n',
+    'const a={};const b=a;const c=b;b.x=n*2;c.x=2;const total=b.x*n',
+    'const a={};a.x=n*2;a.x=2;const total=Reflect.get(a,"x")*n',
+    'const a={};a.x=n*2;a.x=2;const total=(a.x+0)*n',
+    'const a={x:0};a.x=n*2;a.x=2;const total=a.x*n',
+    'let a={};a.x=n*2;a.x=2;const total=a.x*n',
+    'const a={};a.x=n*2;a.x=2;const read=()=>a.x;const total=read()*n',
+    'const a={};a.x=n*2;a.x=2;const total=(()=>a.x)()*n',
+    'const a={};a.x=n*2;a.x=2;const total=(a?.x??0)*n',
+    'const a={};a.x=n*2;a.x=2;const total=({...a}).x*n',
+    'const a={};a.x=n*2;a.x=2;const total=Object.values(a)[0]*n',
+    'const a={};a.x=n*2;a.x=2;const total=(a.x===2?2:0)*n',
+    'const a={};const set=Reflect.set;set(a,"x",n*2);a.x=2;const total=a.x*n',
+    'const a={};a.x=n*2;a.x=n+2;a.x=2;const total=a.x*n',
+    'const a={};a.x=n*2;a.y=1;a.x=2;const total=a.x*n',
+    'const a={};a["x"]=n*2;a["x"]=2;const total=a.x*n',
+    'const a={};a.x=n*2;const b={};b.x=3;a.x=2;const total=a.x*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})
+
+test('overwritten local data writes leave observable effects and captures intact', async () => {
+  for (const [declarations, setup] of [
+    ['const outside={};', 'outside.x=n*2;'],
+    ['', 'const a={set x(value){external=value}};a.x=n*2;'],
+    ['', 'const a={};a.x=record(n*2);a.x=2;'],
+    ['', 'const a={};a.x=n*2;expose=()=>a.x;'],
+    ['', 'const a={};const alias=a;alias.x=n*2;expose=()=>a.x;'],
+    ['', 'const a={};Object.defineProperty(a,"x",{set(v){external=v}});a.x=n*2;'],
+  ]) {
+    for (const fine of [true, false]) {
+      const values = await renderCase(
+        {
+          declarations:
+            'let external=0;let expose=()=>external;const record=x=>{external=x;return x};' +
+            declarations,
+          body: 'let n=$state(1);' + setup + 'return <button onClick={()=>n++}>{n}</button>',
+          observe: declarations ? 'outside.x' : 'expose()',
+          steps: [record, click, record, click, record],
+        },
+        fine,
+      )
+      assert.deepEqual(values, [2, 4, 6], setup)
+    }
+  }
+})

@@ -9,7 +9,7 @@ type PrimitiveDependencies = BTreeSet<SymbolId>;
 
 pub(super) struct SnapshotFacts {
     owners: BTreeSet<FunctionId>,
-    primitive_symbols: BTreeSet<SymbolId>,
+    pub(super) primitive_symbols: BTreeSet<SymbolId>,
     primitive_calls: BTreeSet<(u32, u32)>,
     primitive_bindings: BTreeSet<SymbolId>,
 }

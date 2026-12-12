@@ -133,6 +133,7 @@ mod reactive_jsx_writes;
 mod reactive_let_snapshots;
 mod resource_declarations;
 mod runtime_callbacks;
+mod setup_writes;
 use collection_receivers::collect_proven_receiver_kinds;
 mod storage_origin;
 mod structured_control_flow;
@@ -3480,6 +3481,12 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 functions: &self.functions,
                 reactive_functions: &self.reactive_functions,
             },
+        );
+        setup_writes::retain_effects(
+            self.semantic,
+            callback_aliases,
+            &snapshots.primitive_symbols,
+            &mut self.functions,
         );
         let hook_accessors = self.hook_accessors(calls);
         let mut collector = ReactiveEscapeCollector {
