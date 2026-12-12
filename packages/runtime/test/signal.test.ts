@@ -889,6 +889,87 @@ describe('signal runtime robustness', () => {
     expect(innerRuns).toBe(1)
   })
 
+  it.each([false, true])(
+    'recovers a caught first memo failure without an extra read (chain: %s)',
+    chain => {
+      const raw = createSignal('{')
+      const seen: string[] = []
+      let parses = 0
+      const root = createRoot(() => {
+        const parsed = createMemo(() => {
+          parses++
+          return JSON.parse(raw()) as { name: string }
+        })
+        const select = chain ? createMemo(() => parsed().name) : () => parsed().name
+        const label = () => {
+          try {
+            return select()
+          } catch {
+            return 'invalid'
+          }
+        }
+        const read = chain ? createMemo(label) : label
+        createEffect(() => {
+          seen.push(read())
+        })
+      })
+      try {
+        batch(() => raw('{"name":"B"}'))
+        batch(() => raw('{"name":"C"}'))
+        expect(seen).toEqual(['invalid', 'B', 'C'])
+      } finally {
+        root.dispose()
+      }
+      batch(() => raw('{"name":"D"}'))
+      expect(parses).toBe(3)
+    },
+  )
+
+  it('releases failed memo dependencies when the consumer switches away', () => {
+    const enabled = createSignal(true)
+    const input = createSignal(0)
+    let attempts = 0
+    const scope = createRoot(() => {
+      const read = createMemo(() => {
+        attempts++
+        const n = input()
+        if (!n) throw undefined
+        return n
+      })
+      createEffect(() => {
+        if (enabled()) {
+          try {
+            read()
+          } catch (error) {
+            expect(error).toBeUndefined()
+          }
+        }
+      })
+    })
+    try {
+      batch(() => enabled(false))
+      batch(() => input(1))
+      expect(attempts).toBe(1)
+      batch(() => enabled(true))
+      expect(attempts).toBe(2)
+    } finally {
+      scope.dispose()
+    }
+  })
+
+  it('allows an imperative retry of an unobserved first failure', () => {
+    const s = createSignal(1)
+    let fail = true
+    const read = createMemo(() => {
+      const n = s()
+      if (fail) throw new Error('retry')
+      return n
+    })
+    expect(read).toThrow('retry')
+    fail = false
+    expect(read()).toBe(1)
+  })
+
   it('retries computed after initial throw and drops stale dependencies', () => {
     const mode = rawSignal(true)
     const active = rawSignal(0)

@@ -1101,6 +1101,12 @@ function updateSignal(s: SignalNode): boolean {
   }
   return false
 }
+function memoFailure<T>(node: ComputedNode<T>, error: unknown) {
+  return node.asyncReads?.size || isAsyncPending(error)
+    ? { error, async: true, rejection: isAsyncRejection(error, node) }
+    : { error }
+}
+
 /**
  * Update a computed node
  * @param c - The computed node
@@ -1147,14 +1153,7 @@ function updateComputed<T>(c: ComputedNode<T>): boolean {
     purgeDeps(c)
     // Cache the error so reads keep rethrowing instead of serving the stale
     // pre-throw value; the next dependency change marks Dirty and retries.
-    c.thrownError =
-      c.asyncReads?.size || isAsyncPending(e)
-        ? {
-            error: e,
-            async: true,
-            rejection: isAsyncRejection(e, c),
-          }
-        : { error: e }
+    c.thrownError = memoFailure(c, e)
     throw e
   }
 }
@@ -1744,19 +1743,19 @@ function computedOper<T>(this: ComputedNode<T>): T {
         this.hasValue = true
         if (isDev) updateComputedDevtools(this, this.value)
       } catch (err) {
-        // Initial evaluation failed: remove partially tracked dependencies
-        // and allow a future read to retry from a clean slate.
-        if (this.asyncReads?.size) {
+        // A tracked caller may catch this failure and render a fallback.
+        // Retain the reads that can invalidate it, just as on later failures.
+        // Unobserved synchronous reads must still be able to retry directly.
+        if (this.asyncReads?.size || (prevSub && this.deps)) {
           this.flags = Mutable
-          this.thrownError = { error: err, async: true, rejection: isAsyncRejection(err, this) }
+          this.thrownError = memoFailure(this, err)
           if (isComputedDisposed(this)) this.depsTail = undefined
-          purgeDeps(this)
         } else {
           this.flags = 0
           this.depsTail = undefined
-          purgeDeps(this)
           if (isComputedDisposed(this)) this.thrownError = { error: err }
         }
+        purgeDeps(this)
         throw err
       } finally {
         setActiveSub(prevSub)
