@@ -16,9 +16,7 @@ import {
   Aliases,
   DelegatedEvents,
   UnitlessStyles,
-  Properties,
   ChildProperties,
-  getPropAlias,
   normalizeSVGAttributeName,
   resolveNamespacedAttribute,
 } from './constants'
@@ -80,11 +78,6 @@ import {
 } from './signal'
 import type { Cleanup, FictNode, FictVNode } from './types'
 import { createVNodeReconciler, type VNodePlan } from './vnode-reconcile'
-
-const isDev =
-  typeof __DEV__ !== 'undefined'
-    ? __DEV__
-    : typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production'
 
 const ATTR_CACHE = Symbol('fict:attr')
 const PROP_CACHE = Symbol('fict:prop')
@@ -200,6 +193,21 @@ const PROPERTY_BINDING_KEYS = new Set([
   'multiple',
   'muted',
 ])
+
+// Only live state and defaults whose attribute names differ need property writes.
+// Ordinary HTML attributes must support removal, even when a read-only DOM
+// property has the same name (for example input.form and input.list).
+const propertyAliases = new Map(
+  ['defaultChecked', 'defaultSelected', 'defaultMuted', 'preservesPitch', 'readOnly'].map(key => [
+    key.toLowerCase(),
+    key,
+  ]),
+)
+
+export function domPropertyName(key: string): string | undefined {
+  if (PROPERTY_BINDING_KEYS.has(key) || key === 'indeterminate' || key === 'async') return key
+  return propertyAliases.get(key.toLowerCase())
+}
 
 export function isStandardEventKey(prop: string): boolean {
   const marker = prop[2]
@@ -604,7 +612,7 @@ function materializeTextValue(value: unknown): unknown {
 /** Attribute setter function type */
 export type AttributeSetter = (el: Element, key: string, value: unknown) => void
 
-export function shouldStringifyBooleanAttribute(key: string): boolean {
+function shouldStringifyBooleanAttribute(key: string): boolean {
   const normalized = key.toLowerCase()
   return (
     normalized === 'draggable' ||
@@ -3271,7 +3279,7 @@ function assignProp(
   // Explicit attribute: attr:name
   if (prop.slice(0, 5) === 'attr:') {
     const attributeName = prop.slice(5)
-    writeDOMAttribute(node, attributeName, value == null ? null : String(value), false)
+    writeDOMAttribute(node, attributeName, attributeValue(attributeName, value), false)
     syncFormAttribute(node, attributeName)
     return value
   }
@@ -3301,18 +3309,12 @@ function assignProp(
       setter(node, prop, value)
       return value
     }
-    const propAlias = isDev ? getPropAlias(prop, node.tagName) : undefined
-    const isProperty = isDev
-      ? Properties.has(prop)
-      : prop in (node as unknown as Record<string, unknown>)
-    const isChildProp = ChildProperties.has(prop)
-
-    if (propAlias || isProperty || isChildProp || isCE) {
-      const propName = propAlias || prop
-      if (isCE && !isProperty && !isChildProp && !propAlias) {
-        setCustomElementProp(node, propName, value)
-        return value
-      }
+    const propName = ChildProperties.has(prop) ? prop : domPropertyName(prop)
+    if (!propName && isCE) {
+      setCustomElementProp(node, prop, value)
+      return value
+    }
+    if (propName) {
       const target = node as unknown as Record<string, unknown>
       if (
         target[propName] === value &&
@@ -3330,7 +3332,7 @@ function assignProp(
   const attrName =
     (!isForeign || prop === 'htmlFor') && hasOwn.call(Aliases, prop) ? Aliases[prop]! : prop
   const namespaced = resolveNamespacedAttribute(attrName)
-  writeDOMAttribute(node, attrName, value == null ? null : String(value), true, namespaced)
+  writeDOMAttribute(node, attrName, attributeValue(attrName, value, !!namespaced), true, namespaced)
   if (!namespaced) syncFormAttribute(node, attrName)
   return value
 }

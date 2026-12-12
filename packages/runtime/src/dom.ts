@@ -32,7 +32,7 @@ import {
   setCustomElementProp,
   reflectedAttributeSetter,
   isStandardEventKey,
-  shouldStringifyBooleanAttribute,
+  domPropertyName,
   attributeValue,
   writeDOMAttribute,
   setBooleanAttribute,
@@ -44,9 +44,7 @@ import {
 } from './binding'
 import {
   Aliases,
-  Properties,
   ChildProperties,
-  getPropAlias,
   SVGElements,
   normalizeSVGAttributeName,
   resolveNamespacedAttribute,
@@ -946,7 +944,7 @@ function createElementWithContext(
     if (source) {
       bindVNodeProps(
         el,
-        () => resolveVNodeDOMProps(el, source(), resolvedNamespace),
+        () => resolveVNodeDOMProps(source()),
         resolvedNamespace === 'mathml' ? 'mathml' : resolvedNamespace === 'svg',
       )
     } else applyProps(el, vnode.props ?? {}, resolvedNamespace)
@@ -1107,9 +1105,6 @@ export function template(
 // ============================================================================
 // Child Node Handling
 // ============================================================================
-
-// Use the comprehensive Properties set from constants for property binding
-// These properties must update via DOM property semantics rather than attributes
 
 /**
  * Check if a value is a runtime binding handle
@@ -1313,11 +1308,7 @@ function propertyOwnsContents(el: Element, props: Record<string, unknown>): bool
   )
 }
 
-function resolveVNodeDOMProps(
-  el: Element,
-  props: Record<string, unknown>,
-  namespace: ElementNamespaceContext,
-): Record<string, unknown> {
+function resolveVNodeDOMProps(props: Record<string, unknown>): Record<string, unknown> {
   const snapshot = Object.create(null) as Record<string, unknown>
   for (const key of Object.keys(props)) {
     if (key === 'children') continue
@@ -1326,29 +1317,8 @@ function resolveVNodeDOMProps(
       snapshot[key] = raw
       continue
     }
-    let value = isReactive(raw) ? raw() : raw
-    if (typeof value === 'boolean') {
-      const attribute = key.startsWith('attr:') ? key.slice(5) : key
-      const property =
-        key.startsWith('prop:') ||
-        key.startsWith('bool:') ||
-        key === 'ref' ||
-        key === 'class' ||
-        key === 'className' ||
-        key === 'classList' ||
-        (namespace === 'html' &&
-          !key.startsWith('attr:') &&
-          (el.tagName.includes('-') ||
-            'is' in props ||
-            (isDev ? Properties.has(key) || getPropAlias(key, el.tagName) : key in el)))
-      if (
-        !property &&
-        !resolveNamespacedAttribute(key) &&
-        !shouldStringifyBooleanAttribute(attribute)
-      )
-        value = value ? '' : null
-    }
-    snapshot[key] = value
+    // Leave boolean coercion to the writer shared with spread().
+    snapshot[key] = isReactive(raw) ? raw() : raw
   }
   return snapshot
 }
@@ -1468,24 +1438,13 @@ function applyProps(
       continue
     }
 
-    // Check for property alias (element-specific mappings)
-    const propAlias = isHTML && isDev ? getPropAlias(key, tagName) : undefined
-    const isProperty = isHTML
-      ? isDev
-        ? Properties.has(key)
-        : key in (el as unknown as Record<string, unknown>)
-      : false
-
-    // Handle properties and element-specific attributes
-    if (propAlias || isProperty || isCE) {
-      const propName = propAlias || key
-      // Custom setters and rich values use properties; ordinary attributes
-      // keep their authored names, including data-* and tabindex.
-      if (isCE && !isProperty && !propAlias) {
-        createAttributeBinding(el, propName, value as MaybeReactive<unknown>, setCustomElementProp)
-      } else {
-        createAttributeBinding(el, propName, value as MaybeReactive<unknown>, setProperty)
-      }
+    const propName = isHTML && domPropertyName(key)
+    if (propName) {
+      createAttributeBinding(el, propName, value as MaybeReactive<unknown>, setProperty)
+      continue
+    }
+    if (isCE) {
+      createAttributeBinding(el, key, value as MaybeReactive<unknown>, setCustomElementProp)
       continue
     }
 
