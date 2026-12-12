@@ -274,14 +274,16 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         Some(decl.init.as_ref()?.get_inner_expression())
     }
 
-    fn local_array_origin<'r>(&self, mut receiver: &'r Expression<'a>) -> Option<&'r Expression<'a>>
+    fn local_origin<'r>(&self, mut receiver: &'r Expression<'a>) -> Option<&'r Expression<'a>>
     where
         'a: 'r,
     {
         let mut seen = BTreeSet::new();
         while seen.insert(receiver.node_id()) {
             match self.local_literal(receiver)? {
-                Expression::ArrayExpression(_) => return Some(receiver),
+                Expression::ArrayExpression(_) | Expression::ObjectExpression(_) => {
+                    return Some(receiver);
+                }
                 alias @ Expression::Identifier(_) => receiver = alias,
                 _ => break,
             }
@@ -382,7 +384,12 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         method: &str,
     ) -> bool {
         let span = (call.span.start, call.span.end);
-        let origin = self.local_array_origin(receiver);
+        let origin = self.local_origin(receiver).filter(|root| {
+            matches!(
+                self.local_literal(root),
+                Some(Expression::ArrayExpression(_))
+            )
+        });
         if matches!(receiver, Expression::ArrayExpression(_)) || origin.is_some() {
             if self
                 .runtime_calls
@@ -429,7 +436,10 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         if key == Some("__proto__") {
             return false;
         }
-        match self.local_literal(object) {
+        match self
+            .local_origin(object)
+            .and_then(|root| self.local_literal(root))
+        {
             Some(Expression::ArrayExpression(_)) => true,
             Some(Expression::ObjectExpression(object)) => object.properties.iter().all(|p| {
                 let ObjectPropertyKind::ObjectProperty(p) = p else {

@@ -4208,3 +4208,48 @@ test('array length changes expose defaults and allow isolated readers', async ()
     assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
   }
 })
+
+test('memo writes through local aliases retain data member and setter checks', async () => {
+  for (const body of [
+    'const a=[];const b=a;b[0]=()=>hits++;a[0]()',
+    'const a=[];const b=a;b[0]=()=>hits++;a.map(f=>f())',
+    'const a=[];const b=a;b[hits++]=1',
+    'const a=[1];const b=a;b[0]=hits++',
+    'const a={set x(v){hits+=v}};const b=a;b.x=1',
+    'const a={__proto__:{set x(v){hits+=v}}};const b=a;b.x=1',
+    'const a={};const b=a;b.__proto__={}',
+    'const a={};const b=a;b.read=()=>hits++;a.read()',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const a=[()=>hits++];const b=a;b.length=0;a.length=1;a.map(f=>f())',
+    'const a=[];const b=a;b[0]=1;b[0]++',
+    'const a=[()=>hits++];const b=a;const c=b;c[0]=()=>0;a.map(f=>f())',
+    'const a=[()=>1];const b=a;b[0]=()=>hits++;a[0]=()=>1;a.map(f=>f())',
+    'const a={x:1};const b=a;b.x++;b.x=n',
+    'const a={x:1,set y(v){hits+=v}};const b=a;const c=b;c.x=2',
+    'const a={};const b=a;b.f=()=>hits++;b.f=()=>1;a.f()',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('a local alias never makes an outer write memo local', () => {
+  for (const body of [
+    'const b=outside;b[0]=n',
+    'const b=box;const c=b;c.x=n',
+    'const a=[];let b=a;b=outside;b.length=0',
+    'const a={child:outside};const b=a.child;b[0]++',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'const outside=[1];const box={x:1};',
+    )
+  }
+})
