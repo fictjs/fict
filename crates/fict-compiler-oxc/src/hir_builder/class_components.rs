@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use fict_diagnostics::SourceSpan;
 use oxc::{
     ast::ast::{
-        AssignmentExpression, AssignmentTarget, BindingPattern, Class, Expression,
-        MemberExpression, ObjectExpression, ObjectPropertyKind, VariableDeclarator,
+        AssignmentExpression, BindingPattern, Class, Expression, MemberExpression,
+        ObjectExpression, ObjectPropertyKind, VariableDeclarator,
     },
     ast_visit::{
         Visit,
@@ -63,11 +63,11 @@ impl<'semantic> ClassBindingCollector<'semantic> {
         {
             return;
         }
-        if let AssignmentTarget::AssignmentTargetIdentifier(identifier) = &assignment.left
+        if let Some(identifier) = super::direct_assignment_target_identifier(&assignment.left)
             && let Some(symbol) = identifier_symbol(self.scoping, identifier)
         {
             self.bindings.insert(symbol, source_span(assignment.span));
-        } else if let Some(member) = assignment.left.as_member_expression()
+        } else if let Some(member) = super::assignment_target_member(&assignment.left)
             && let Some(path) = static_member_path(self.scoping, member)
         {
             self.member_paths.insert(path);

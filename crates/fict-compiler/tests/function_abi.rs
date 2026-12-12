@@ -94,6 +94,26 @@ fn rejects_class_bindings_used_as_jsx_components() {
             "const UI = {}; UI.Panel = class {}; export function Parent() { return <UI.Panel />; }",
             "UI.Panel",
         ),
+        (
+            "let View; (View as any) = class {}; export function Parent() { return <View />; }",
+            "View",
+        ),
+        (
+            "let View; (View!) = class {}; export function Parent() { return <View />; }",
+            "View",
+        ),
+        (
+            "let View; (View satisfies unknown) = class {}; export function Parent() { return <View />; }",
+            "View",
+        ),
+        (
+            "const UI = {}; (UI.View as any) = class {}; export function Parent() { return <UI.View />; }",
+            "UI.View",
+        ),
+        (
+            "const UI = {}; (UI[\"View\"]!) = class {}; export function Parent() { return <UI.View />; }",
+            "UI.View",
+        ),
     ] {
         let result = compile(request(source, "class-component.tsx"));
         let diagnostic = result
@@ -105,9 +125,12 @@ fn rejects_class_bindings_used_as_jsx_components() {
         assert!(diagnostic.notes.iter().any(|note| note.contains(name)));
     }
 
-    let allowed = compile(request(
+    for source in [
         "class ViewModel { value = 1 } function App() { return <span>ok</span>; } export function Parent() { const model = new ViewModel(); return <App value={model.value} />; }",
-        "class-helper.tsx",
-    ));
-    assert!(!allowed.has_errors(), "{:?}", allowed.diagnostics);
+        "const UI = {}; (UI.View as any) = () => null; export function Parent() { return <UI.View />; }",
+        "let View; (View as any) = () => null; export function Parent() { return <View />; }",
+    ] {
+        let allowed = compile(request(source, "class-helper.tsx"));
+        assert!(!allowed.has_errors(), "{source}: {:?}", allowed.diagnostics);
+    }
 }
