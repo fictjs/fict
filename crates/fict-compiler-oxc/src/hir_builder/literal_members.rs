@@ -632,6 +632,11 @@ fn slot_write<'a>(
         .then_some((a.node_id.get(), name, Write::Value(&a.right)))
 }
 
+pub(super) fn sets_array_length(semantic: &Semantic<'_>, node: NodeId) -> bool {
+    matches!(slot_write(semantic, node, None), Some((_, key, Write::Value(rhs))) if
+        key == "length" && super::StaticHookAliasCollector::static_array_length(stored(semantic, rhs)).is_some())
+}
+
 /// Replay local array edits in source order. Keep the original alternatives
 /// across branches, and remove old slots only for unconditional operations.
 fn mutated_array<'a>(
@@ -656,6 +661,15 @@ fn mutated_array<'a>(
                     }
                     slot.push(Some(value));
                     len = len.max(i + 1);
+                } else if key == "length"
+                    && let Some(width) = super::StaticHookAliasCollector::static_array_length(
+                        stored(semantic, value),
+                    )
+                {
+                    if definite && width < len {
+                        slots.split_off(&width);
+                    }
+                    len = if definite { width } else { len.max(width) };
                 }
                 continue;
             }

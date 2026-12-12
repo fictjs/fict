@@ -4166,3 +4166,45 @@ test('removed arguments expose reactive parameter defaults', async () => {
     assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
   }
 })
+
+test('assigning array length truncates old callbacks and extends with holes', async () => {
+  for (const body of [
+    'const a=[];a.length=2;a.fill(()=>hits++);a.map(f=>f())',
+    'const a=[];a.length=2;a.find((x=hits++)=>x)',
+    'const a=[()=>hits++,()=>0];a.length=1;a.reverse();a.map(f=>f())',
+    'const a=[1];a.length=0;const run=(x=hits++)=>x;run(...a)',
+    'const a=[()=>1];const b=a;b.length=0;a.push(()=>hits++);a[0]()',
+    'const a=[];a.length=2;const run=(x,y,f)=>f();run(...a,()=>hits++)',
+    'const a=[()=>hits++,()=>1];a.length=1;a.reverse();a[0]()',
+    'const a=[()=>hits++];if(n>1)a.length=0;a.map(f=>f())',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const a=[()=>hits++];a.length=0;a.map(f=>f())',
+    'const a=[()=>hits++];a.length=0;a.push(()=>0);a.map(f=>f())',
+    'const a=[()=>hits++];a.length=0;a.push(()=>0);a[0]()',
+    'const a=[()=>0,()=>hits++];const size=1;a["length"]=size;a.map(f=>f())',
+    'const a=[()=>hits++];a.length=0;a.length=1;a.map(f=>f())',
+    'const a=[()=>hits++];a.length=0;a.length=1;a.find((x=0)=>x)',
+    'const a=[];a.length=3;a.map((x=hits++)=>x)',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('array length changes expose defaults and allow isolated readers', async () => {
+  for (const [setup, expr] of [
+    ['const a=[1];a.length=0;const run=(x=n*2)=>x;', 'run(...a)'],
+    ['const a=[()=>1];a.length=0;a.push(()=>n*2);', 'a.map(f=>f())[0]'],
+    ['const a=[];a.length=1;a.fill(()=>n*2);', 'a.map(f=>f())[0]'],
+    ['const a=[];const b=a;b["length"]=1;a.fill(()=>n*2);', 'a.map(f=>f())[0]'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+})

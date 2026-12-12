@@ -330,6 +330,11 @@ pub(super) fn collects_readers(
                 pending.push(id.symbol_id());
                 continue;
             }
+            // Assigning a known array length neither exposes a reader nor
+            // changes the method subsequently used to consume it.
+            if literal_members::sets_array_length(semantic, node) {
+                continue;
+            }
             let AstKind::CallExpression(use_site) = nodes.parent_kind(nodes.parent_id(node)) else {
                 return false;
             };
