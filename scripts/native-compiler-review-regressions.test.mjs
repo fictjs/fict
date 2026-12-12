@@ -3745,3 +3745,102 @@ test('local reader arrays retain escape checks for other consumers and replaced 
     assertStrictDiagnostic(body, 'FICT-R005')
   }
 })
+
+test('reduction inputs include reads from the previous result', async () => {
+  for (const [setup, expr] of [
+    ['', '[1,2].reduce(a=>a(),()=>()=>n*2)'],
+    ['', '[1,,2].reduceRight(a=>a(),()=>()=>n*2)'],
+    ['', '[1,2,3].reduce(a=>a(),()=>()=>()=>n*2)'],
+    ['', '[()=>()=>n*2,0,1].reduce(a=>a())'],
+    ['', '[0,1,()=>()=>n*2].reduceRight(a=>a())'],
+    ['const step=a=>a();', '[1,2].reduce(step,()=>()=>n*2)'],
+    ['', '[0,1].reduce(a=>a.next(),{next(){return {next(){return n*2}}}})'],
+    ['', '[0,1].reduce(a=>a.next,{get next(){return {get next(){return n*2}}}})'],
+    ['', '[0,1].reduce((a=()=>n*2)=>a(),()=>undefined)'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+})
+
+test('reduction inputs only invoke returned values reached by another step', async () => {
+  for (const body of [
+    '[1,2].reduce(a=>a(),()=>()=>hits++)',
+    '[1,,2].reduceRight(a=>a(),()=>()=>hits++)',
+    '[1,2,3].reduce(a=>a(),()=>()=>()=>hits++)',
+    '[()=>()=>hits++,0,1].reduce(a=>a())',
+    '[0,1,()=>()=>hits++].reduceRight(a=>a())',
+    '[()=>hits++,()=>1].reduce((a,x)=>{a();return x},()=>0)',
+    '[()=>1,()=>hits++].reduceRight((a,x)=>{a();return x},()=>0)',
+    '[()=>0,()=>hits++,()=>1].reduce((a,x)=>{a();return x})',
+    '[0,1].reduce(a=>{a();return ()=>hits++},()=>0)',
+    'const step=a=>a();[1,2].reduce(step,()=>()=>hits++)',
+    'function step(a){return a()}[1,2].reduce(step,()=>()=>hits++)',
+    'const step=(_,a)=>a();[1,2].reduce(step.bind(null,0),()=>()=>hits++)',
+    'const run=xs=>xs.reduce(a=>a(),()=>()=>hits++);run([0,1])',
+    'const run=(xs,init)=>xs.reduce(a=>a(),init);run([0,1],()=>()=>hits++)',
+    'const run=xs=>xs.reduce((a,x)=>{a();return x},()=>0);run([()=>hits++,()=>1])',
+    '[0,1].reduce(a=>a.next(),{next(){return {next(){hits++}}}})',
+    '[0,1].reduce(a=>a.next,{get next(){return {get next(){hits++}}}})',
+    '[0,1].reduce((a=()=>hits++)=>a(),()=>undefined)',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    '[1].reduce(a=>a(),()=>()=>hits++)',
+    '[,2].reduceRight(a=>a(),()=>()=>hits++)',
+    '[1,2].reduce(a=>a(),()=>()=>()=>hits++)',
+    '[()=>()=>hits++,0].reduce(a=>a())',
+    '[0,()=>()=>hits++].reduceRight(a=>a())',
+    '[()=>0,()=>hits++].reduce((a,x)=>{a();return x},()=>0)',
+    '[()=>hits++,()=>0].reduceRight((a,x)=>{a();return x},()=>0)',
+    '[()=>0,()=>hits++].reduce((a,x)=>{a();return x})',
+    '[1].reduce(a=>{a();return ()=>hits++},()=>0)',
+    '[1,2].reduce(a=>a,()=>hits++)',
+    '[0,1].reduce((a,x)=>x,()=>hits++)',
+    '[0].reduce((a=()=>hits++)=>a(),()=>undefined)',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('reduction inputs retain forwarded arrays and seeds across call order', async () => {
+  for (const body of [
+    '[0,1].reduce(({f})=>f(),{f(){return {f(){hits++}}}})',
+    'const run=xs=>xs.reduce(a=>a(),()=>()=>hits++);run([0,1]);run([1])',
+    'const run=xs=>xs.reduce(a=>a(),()=>()=>hits++);run([0]);run([1,2])',
+    'const run=(seed)=>[1,2].reduce(a=>a(),seed);run(()=>()=>hits++);run(()=>()=>1)',
+    'const run=(seed)=>[1,2].reduce(a=>a(),seed);run(()=>()=>1);run(()=>()=>hits++)',
+    '[1,2].reduce(a=>a.call(null),()=>()=>hits++)',
+    '[1,2].reduce(a=>a.apply(null,[]),()=>()=>hits++)',
+    '[1,2].reduce((a=()=>hits++)=>{a()},()=>0)',
+    '[1,2].reduce((a=()=>()=>hits++)=>a(),undefined)',
+    '[1,2].reduce((...args)=>args[0](),()=>()=>hits++)',
+    'const run=f=>f();[1,2].reduce(a=>run(a),()=>()=>hits++)',
+    '[1,2].reduce((a=hits++)=>{},1)',
+    '[1,2].reduce((a=hits++)=>a(),()=>{})',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const run=(xs,seed)=>xs.reduce(a=>a(),seed);run([1],()=>()=>hits++);run([1,2],()=>()=>1)',
+    'const run=(xs,seed)=>xs.reduce(a=>a(),seed);run([1,2],()=>()=>1);run([1],()=>()=>hits++)',
+    '[0].reduce(({f})=>f(),{f(){return {f(){hits++}}}})',
+    '[1].reduce(a=>a.call(null),()=>()=>hits++)',
+    '[1].reduce((a=()=>hits++)=>{a()},()=>0)',
+    '[1].reduce((a=hits++)=>{},1)',
+    '[1].reduce((a=hits++)=>a(),()=>{})',
+    '[1,2].reduce((a=hits++)=>a+1,0)',
+    '[1].reduce((...args)=>args[0](),()=>()=>hits++)',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})

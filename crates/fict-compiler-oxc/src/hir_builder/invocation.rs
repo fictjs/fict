@@ -1,4 +1,6 @@
 //! Match parameters and callbacks at synchronous call sites.
+mod reductions;
+
 use super::*;
 use oxc::ast::ast::VariableDeclarator;
 use oxc::syntax::node::NodeId;
@@ -274,6 +276,7 @@ impl<'a> Callbacks<'a> {
                 continue;
             }
             let mut sources = Vec::new();
+            let mut reduction = false;
             if let Some((node, index)) = site.callback
                 && let AstKind::CallExpression(c) = semantic.nodes().get_node(node).kind()
                 && let Some(m) = c.callee.get_member_expr()
@@ -283,11 +286,19 @@ impl<'a> Callbacks<'a> {
                 } else {
                     Some(m.object())
                 };
+                reduction = matches!(m.static_property_name(), Some("reduce" | "reduceRight"));
+                if reduction {
+                    // Revisit a reducer when another caller supplies a different
+                    // array or seed, even if the callback itself is unchanged.
+                    sources.extend(c.arguments.get(1).and_then(Argument::as_expression));
+                }
                 sources.extend(data.filter(|e| {
-                    matches!(
-                        literal_members::stored(semantic, e),
-                        Expression::ArrayExpression(_)
-                    )
+                    reduction || {
+                        matches!(
+                            literal_members::stored(semantic, e),
+                            Expression::ArrayExpression(_)
+                        )
+                    }
                 }));
             }
             for id in site.node.iter().chain(&site.bindings) {
@@ -328,10 +339,11 @@ impl<'a> Callbacks<'a> {
                         .spread_calls
                         .extend(site.node.or_else(|| site.callback.map(|v| v.0)));
                     choices.extend(binding.values.values().flatten().filter_map(|expr| {
-                        matches!(
-                            literal_members::stored(semantic, expr),
-                            Expression::ArrayExpression(_)
-                        )
+                        (reduction
+                            || matches!(
+                                literal_members::stored(semantic, expr),
+                                Expression::ArrayExpression(_)
+                            ))
                         .then_some((key, expr.node_id()))
                     }));
                 }
@@ -1183,8 +1195,8 @@ pub(super) fn parameters<'a, V: Visit<'a>>(
     site: Site,
     defined: Option<&BTreeSet<SymbolId>>,
 ) -> Vec<Call<'a>> {
-    let mut iterated = site
-        .callback
+    let callback = site.callback;
+    let mut iterated = callback
         .and_then(|callback| iteration(semantic, callback))
         .unwrap_or_default()
         .into_iter();
@@ -1209,6 +1221,30 @@ pub(super) fn parameters<'a, V: Visit<'a>>(
     .unwrap_or_default();
     let mut args = args.into_iter();
     let mut calls = Vec::new();
+    if let Some((node, 0)) = callback {
+        let target = if let Some(param) = params.items.get(args.len()) {
+            Some(Pattern::Local(&param.pattern, param.initializer.as_deref()))
+        } else {
+            params
+                .rest
+                .as_ref()
+                .map(|rest| Pattern::Rest(&rest.rest.argument, args.len() - params.items.len()))
+        };
+        if let Some(target) = target {
+            for previous in reductions::accumulators(
+                callbacks(visitor),
+                semantic,
+                params,
+                args.len(),
+                node,
+                forwarded,
+            ) {
+                calls.extend(bind(
+                    visitor, callbacks, semantic, target, previous, defined,
+                ));
+            }
+        }
+    }
     if receiver.is_some()
         && let AstKind::Function(f) = semantic.nodes().parent_kind(params.node_id())
     {

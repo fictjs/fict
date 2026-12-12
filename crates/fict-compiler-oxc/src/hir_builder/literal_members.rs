@@ -138,7 +138,11 @@ pub(super) fn returned<'a>(
     semantic: &Semantic<'a>,
     function: &Expression<'a>,
 ) -> Option<&'a Expression<'a>> {
-    let (body, implicit) = match local_function(semantic, function)? {
+    return_expression(local_function(semantic, function)?)
+}
+
+pub(super) fn return_expression(function: AstKind<'_>) -> Option<&Expression<'_>> {
+    let (body, implicit) = match function {
         AstKind::ArrowFunctionExpression(f) if !f.r#async => (&*f.body, f.expression),
         AstKind::Function(f) if !f.r#async && !f.generator => (f.body.as_deref()?, false),
         _ => return None,
