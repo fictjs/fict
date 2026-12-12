@@ -441,6 +441,7 @@ impl<'s> ClassBindingCollector<'s> {
                             Some(search) => (!search.uncertain).then_some(search.matched.is_none()),
                             None => self.choices.get(&id).copied(),
                         },
+                        AstKind::BreakStatement(_) | AstKind::ContinueStatement(_) => None,
                         AstKind::IfStatement(s) => self.test(&s.test, false),
                         AstKind::WhileStatement(s) => self.test(&s.test, false),
                         AstKind::ForStatement(s) => {
@@ -477,7 +478,7 @@ impl<'s> ClassBindingCollector<'s> {
                     // The pending stack also contains loops that have not started yet.
                     let nodes = self.semantic.nodes();
                     let next = matches!(nodes.get_node(id).kind(), AstKind::ContinueStatement(_));
-                    let Some(at) = pending.iter().rposition(|s| match s {
+                    let boundary = |s: &Step| match s {
                         Step::BreakTarget(target) if !next => {
                             nodes.ancestor_ids(id).any(|a| a == *target)
                         }
@@ -490,7 +491,8 @@ impl<'s> ClassBindingCollector<'s> {
                         | Step::Leave(..)
                         | Step::Result(..) => true,
                         _ => false,
-                    }) else {
+                    };
+                    let Some(at) = pending.iter().rposition(boundary) else {
                         continue;
                     };
                     if matches!(pending[at], Step::Leave(..) | Step::Result(..)) {
@@ -501,6 +503,20 @@ impl<'s> ClassBindingCollector<'s> {
                     // each enclosing finalizer before reaching their target.
                     if let Step::Finally(len) = pending[at] {
                         pending.insert(at - len, step);
+                    } else if matches!(pending[at], Step::Alternate(_) | Step::EndUnknownArm(_))
+                        && let Some(end) = pending
+                            .iter()
+                            .rposition(|s| matches!(s, Step::EndUnknownArm(_)))
+                        && let Some(target) = pending[..end].iter().rposition(boundary)
+                        && matches!(
+                            pending[target],
+                            Step::BreakTarget(_) | Step::NextIteration(_)
+                        )
+                        && target + 1 < end
+                    {
+                        // The rest of the loop body is reachable only along
+                        // the path that did not leave this iteration.
+                        pending.insert(end, Step::Branch(id, end - target - 1, 0));
                     }
                 }
                 Step::Try(protected, length) => {

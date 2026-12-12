@@ -8004,3 +8004,22 @@ test('resolve each JSX loop exit against its enclosing statement', () => {
     assertClassComponent(prefix + body, 'View', false)
   assertClassComponent(prefix + 'let View=C;while(true){break;for(;;){break}View=F}', 'View')
 })
+
+test('guard JSX writes after a conditional loop exit with unknown inputs', () => {
+  const prefix = 'const C=class {},D=class {},F=()=>null,flag=globalThis.flag;'
+  for (const body of [
+    'let View=F;while(true){if(flag)break;View=C;break}',
+    'let View=F;while(true){if(flag){}else break;View=C;break}',
+    'let View=F;do{if(flag)continue;View=C}while(false)',
+    'let View=F;for(;true;View=C){if(flag)break;View=C;break}',
+    'let View=F;switch(1){case 1:if(flag)break;View=C}',
+    'const View=(x=>{let v=F;while(true){if(x)break;v=C;break}return v})(flag)',
+  ])
+    assertClassComponent(prefix + body, 'View', false)
+  for (const body of [
+    'let View=C;while(true){if(flag)break;View=D;break}',
+    'let View=F;do{if(flag)continue;View=F}while((View=C,false))',
+    'let View=F;while(true){if(flag)break;View=F;break}View=C',
+  ])
+    assertClassComponent(prefix + body, 'View')
+})
