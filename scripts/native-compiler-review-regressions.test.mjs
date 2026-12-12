@@ -4475,3 +4475,63 @@ test('indexed and destructured spread readers keep their dependencies', async ()
     assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
   }
 })
+
+test('nested methods and getters use their updated receiver', async () => {
+  for (const body of [
+    'const a=[];a.push({f:()=>hits++});a[0].f()',
+    'const a=[{f:()=>1}];a[0]={f:()=>hits++};a[0].f()',
+    'const a={x:{f:()=>1}};a.x={f:()=>hits++};a.x.f()',
+    'const a=[{x:1}];a[0]={get x(){return hits++}};a[0].x',
+    'const a={v:{x:1}};a.v={get x(){return hits++}};a.v.x',
+    'const a=[];a.push({get x(){return hits++}});const first=a[0];first.x',
+    'const a={v:{f:()=>1}};a.v={f:()=>hits++};const first=a.v;first.f()',
+    'const a=[...[{get v(){return hits++}}]];a[0].v',
+    'const a=[];a[0]={get x(){return hits++}};const b=[...a];b[0].x',
+    'const a=[{x:0}];if(n>1)a[0]={get x(){return hits++}};a[0].x',
+    'const a=[{get x(){return hits++}}];if(n>1)a[0]={x:0};a[0].x',
+    'const a=[{x:0}];a[0]={get x(){return hits++}};Reflect.get(a[0],"x")',
+    'const a=[{x:0}];a[0]={get x(){return hits++}};const b={...a[0]}',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const a=[];a.push({f:()=>1});a[0].f()',
+    'const a=[{f:()=>hits++}];a[0]={f:()=>1};a[0].f()',
+    'const a={x:{f:()=>hits++}};a.x={f:()=>1};a.x.f()',
+    'const a=[{get x(){return hits++}}];a[0]={x:1};a[0].x',
+    'const a={v:{get x(){return hits++}}};a.v={x:1};a.v.x',
+    'const a=[{x:1}];a[0].x',
+    'const a=[{f:()=>1}];a[0].f()',
+    'const a=[{get x(){return hits++}}];a[0]={x:1};const first=a[0];first.x',
+    'const a=[{x:0}];a[0]={get x(){return hits++}};a[0]={x:2};a[0].x',
+    'const a=[{x:0}];const b=a[0];a[0]={get x(){return hits++}};b.x',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('nested calls and getter reads follow replaced containers', async () => {
+  for (const [setup, expr] of [
+    ['const a=[];a.push({f:()=>n*2});', 'a[0].f()'],
+    ['const a=[];a.push({f:()=>n*2});const b=[...a];', 'b[0].f()'],
+    ['const a=[];a.push({f:()=>n*2});const b=[...a];const first=b[0];', 'first.f()'],
+    ['const a=[{f:()=>1}];a[0]={f:()=>n*2};', 'a[0].f()'],
+    ['const a={v:{f:()=>1}};a.v={f:()=>n*2};', 'a.v.f()'],
+    ['const a={v:{f:()=>1}};a.v={f:()=>n*2};const b=a.v;', 'b.f()'],
+    ['const a=[{x:0}];a[0]={get x(){return n*2}};', 'a[0].x'],
+    ['const a={v:{x:1}};a.v={get x(){return n*2}};', 'a.v.x'],
+    ['const a=[];a.push({get x(){return n*2}});const first=a[0];', 'first.x'],
+    ['const a=[...[{get x(){return n*2}}]];', 'a[0].x'],
+    ['const a=[...[{f:()=>n*2}]];', 'a[0].f()'],
+    ['const a=[];a[0]={get x(){return n*2}};const b=[...a];', 'Reflect.get(b[0],"x")'],
+    ['const a=[{f:()=>1}];if(true)a[0]={f:()=>n*2};', 'a[0].f()'],
+    ['const a=[{f:()=>1}];a[0]={f:()=>n*2};const b=a[0];a[0]={f:()=>1};', 'b.f()'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+})

@@ -196,6 +196,57 @@ impl Use {
         semantic: &Semantic<'a>,
         source: &'r Expression<'a>,
     ) -> Vec<&'r Expression<'a>> {
+        let (mut targets, replaced) = self.updated(semantic, source);
+        if !replaced {
+            targets.extend(self.literal(semantic, source));
+        }
+        targets
+    }
+
+    // An intermediate member can be replaced even when no one writes the
+    // final method or getter. Resolve the receiver at its own read site, so
+    // a stored alias is not affected by later replacements of its parent.
+    fn updated<'a>(
+        &self,
+        semantic: &Semantic<'a>,
+        mut source: &Expression<'a>,
+    ) -> (Vec<&'a Expression<'a>>, bool) {
+        let mut targets = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut usage = Use {
+            path: self.path.clone(),
+            action: self.action.clone(),
+        };
+        while seen.insert(source.node_id())
+            && let Some((parent, key)) =
+                literal_members::invoked_slot(semantic, literal_members::stored(semantic, source))
+        {
+            let (receivers, replaced) = literal_members::replacements(semantic, parent, &key);
+            let mut complete = !receivers.is_empty();
+            for receiver in receivers {
+                let selected = usage.literal(semantic, receiver);
+                complete &= !selected.is_empty();
+                targets.extend(selected);
+            }
+            if replaced {
+                // A missing getter is a data read. A missing method cannot
+                // establish purity, so keep the unresolved call as well.
+                return (
+                    targets,
+                    complete || matches!(self.action, Action::Get(_) | Action::Copy),
+                );
+            }
+            usage.path.push(key);
+            source = parent;
+        }
+        (targets, false)
+    }
+
+    fn literal<'r, 'a: 'r>(
+        &self,
+        semantic: &Semantic<'a>,
+        source: &'r Expression<'a>,
+    ) -> Vec<&'r Expression<'a>> {
         let slot = if self.path.is_empty() {
             Some(source)
         } else {
@@ -534,14 +585,16 @@ impl<'a> Callbacks<'a> {
                             isolated &= literal_members::single_use(semantic, source);
                             continue;
                         }
-                        let (selected, complete) = self.project(
-                            semantic,
-                            source,
-                            Use {
-                                path: vec![key.clone()],
-                                action: action.clone(),
-                            },
-                        );
+                        let usage = Use {
+                            path: vec![key.clone()],
+                            action: action.clone(),
+                        };
+                        let (updated, replaced) = usage.updated(semantic, source);
+                        pending.extend(updated);
+                        if replaced {
+                            continue 'targets;
+                        }
+                        let (selected, complete) = self.project(semantic, source, usage);
                         pending.extend(selected);
                         if complete {
                             continue 'targets;
