@@ -295,8 +295,8 @@ impl<'a> LetSnapshots<'_, 'a> {
         for ancestor in nodes.ancestors(node) {
             match ancestor.kind() {
                 AstKind::FunctionBody(_) => return nodes.parent_id(ancestor.id()) == owner,
-                AstKind::ParenthesizedExpression(_)
-                | AstKind::SequenceExpression(_)
+                kind if literal_members::transparent(kind) => {}
+                AstKind::SequenceExpression(_)
                 | AstKind::AssignmentExpression(_)
                 | AstKind::ExpressionStatement(_)
                 | AstKind::VariableDeclarator(_)
@@ -375,7 +375,7 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     fn skipped_callback(&self, callback: NodeId) -> bool {
         let skipped = |node| {
-            let (node, parent) = self.skip_parentheses(node);
+            let (node, parent) = literal_members::outer(self.semantic, node);
             let nodes = self.semantic.nodes();
             // Merely creating a bound function does not execute its body.
             if matches!(parent,AstKind::StaticMemberExpression(m) if m.object.node_id()==node && m.property.name=="bind")
@@ -406,7 +406,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         if super::invocation::owner(self.semantic, callback).is_none() {
             return false;
         }
-        let (id, parent) = self.skip_parentheses(callback);
+        let (id, parent) = literal_members::outer(self.semantic, callback);
         let binding = match parent {
             AstKind::VariableDeclarator(d)
                 if d.kind == VariableDeclarationKind::Const
@@ -476,7 +476,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                 .and_then(Argument::as_expression)
                 .is_some_and(|arg| arg.get_inner_expression().is_literal())
             && self.semantic.symbol_references(symbol).all(|reference| {
-                let (target, parent) = self.skip_parentheses(reference.node_id());
+                let (target, parent) = literal_members::outer(self.semantic, reference.node_id());
                 matches!(parent, AstKind::CallExpression(call)
                     if call.arguments.is_empty() && call.callee.node_id() == target)
                     || (reference.node_id() == value.node_id()
@@ -761,17 +761,5 @@ impl<'a> LetSnapshots<'_, 'a> {
             }
         }
         true
-    }
-
-    fn skip_parentheses(&self, mut node: NodeId) -> (NodeId, AstKind<'a>) {
-        let nodes = self.semantic.nodes();
-        loop {
-            let parent = nodes.parent_kind(node);
-            if matches!(parent, AstKind::ParenthesizedExpression(_)) {
-                node = nodes.parent_id(node);
-            } else {
-                return (node, parent);
-            }
-        }
     }
 }

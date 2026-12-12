@@ -6464,3 +6464,38 @@ test('account for surviving fields in partial descriptor overwrites', async () =
     await assertLiveDouble(setup)
   }
 })
+
+test('preserve local write ordering across parentheses and erased types', async () => {
+  assertStrictDiagnostic(
+    'const a=({} as any);(Object.defineProperties((a),{x:{value:n*2,writable:true},y:{value:n*3,writable:true}}) as object);a.x=2;expose=()=>a.y;const total=a.x*n',
+    'FICT-R006',
+    'let expose;',
+  )
+  for (const setup of [
+    'const a=({} as any);(a.x=n*2);const total=a.x',
+    'const a=({} as any);(Reflect.set(a,"x",n*2) as boolean);const total=a.x',
+    'const a=({});(Object.defineProperty(a,"x",{value:n*2,writable:true}));const total=a.x',
+    'const a=({});(Object.defineProperties(a,{x:{value:n*2,writable:true},y:{value:n*2,writable:true}}));a.x=2;const total=a.y',
+    'const a=[];(a as any)[0]=n*2;const total=a[0]',
+    'const a=[];((a as any).push(n*2) as number);const total=a[0]',
+    'const a=({});(a.x=n*2);const total=a.x;a.x=2',
+    'const a={};a.x=n*2;false && ((a.x=2) as number);const total=a.x',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a=({});(a as any).x=n*2;a.x=2;const total=a.x*n',
+    'const a={} as any;(Object.defineProperty(a!,"x",{value:n*2,writable:true})) as unknown;a.x=2;const total=a.x*n',
+    'const a={};(Object.defineProperties(a,{x:{value:n*2,writable:true},y:{value:n*3,writable:true}}));a.x=2;const total=a.x*n',
+    'const a={};Reflect.set((a satisfies any),"x",n*2);a.x=2;const total=a.x*n',
+    'const a=({} as Record<string,number>)!;((Reflect.defineProperty(a,"x",{value:n*2,writable:true})) satisfies any);a.x=2;const total=a.x*n',
+    'const a={};Object.defineProperty(a,"x",{value:n*2,writable:true});a.x=2;const total=a.x*n',
+    'const a={};(Object.defineProperties((a satisfies any),{x:{value:n*2,writable:true},y:{value:n*3,writable:true}}))!;a.x=2;const total=a.x*n',
+    'const a=({} as any);const b=(a);b.x=n*2;(a as any).x=2;const total=(b.x)*n',
+    'const a=([] as number[]);(a as number[]).push(n*2);(a[0]=2);const total=a[0]*n',
+    'const a=[];(a as any)[0]=n*2;((a) as any)[0]=2;const total=a[0]*n',
+    'const a=({x:1});(a.x=n*2);(delete (a).x);const total=(a.x??2)*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

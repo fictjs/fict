@@ -209,22 +209,12 @@ fn simple_read(expr: &Expression<'_>) -> bool {
 
 fn bound_called_locally(semantic: &Semantic<'_>, call: &CallExpression<'_>) -> bool {
     let nodes = semantic.nodes();
-    let mut id = call.node_id();
-    while matches!(
-        nodes.parent_kind(id),
-        AstKind::ParenthesizedExpression(_)
-            | AstKind::TSAsExpression(_)
-            | AstKind::TSNonNullExpression(_)
-            | AstKind::TSSatisfiesExpression(_)
-    ) {
-        id = nodes.parent_id(id);
-    }
-    let called =
-        |id| matches!(nodes.parent_kind(id),AstKind::CallExpression(c) if c.callee.node_id()==id);
+    let (id, parent) = literal_members::outer(semantic, call.node_id());
+    let called = |id| matches!(nodes.parent_kind(id), AstKind::CallExpression(c) if c.callee.node_id() == id);
     if called(id) {
         return true;
     }
-    let AstKind::VariableDeclarator(d) = nodes.parent_kind(id) else {
+    let AstKind::VariableDeclarator(d) = parent else {
         return false;
     };
     let Some(binding) = d.id.get_binding_identifier() else {
@@ -234,7 +224,7 @@ fn bound_called_locally(semantic: &Semantic<'_>, call: &CallExpression<'_>) -> b
     d.kind == VariableDeclarationKind::Const
         && uses.peek().is_some()
         && uses.all(|r| {
-            called(r.node_id())
+            called(literal_members::outer(semantic, r.node_id()).0)
                 && invocation::owner(semantic, r.node_id()) == invocation::owner(semantic, id)
         })
 }

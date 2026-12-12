@@ -4,7 +4,7 @@
 //! edits must also run just once: replay can grow or reorder the array.
 
 use super::*;
-use literal_members::{global_method, possible_member, stored, unconditional};
+use literal_members::{global_method, outer, possible_member, stored, unconditional};
 use oxc::syntax::node::NodeId;
 
 #[derive(Clone, Copy)]
@@ -82,6 +82,8 @@ pub(super) fn retain_effects(
             continue;
         }
         let expr = s.expression.get_inner_expression();
+        // Schedule the whole statement, but compare writes at the actual operation.
+        let end = expr.span().end;
         let mut assignment = matches!(expr, Expression::AssignmentExpression(_));
         let mut deleted = matches!(expr, Expression::UnaryExpression(_));
         let mut isolated = |root: &Expression<'_>| {
@@ -116,12 +118,12 @@ pub(super) fn retain_effects(
                     for (key, desc) in properties {
                         let slot = (id, key);
                         if let Descriptor::Data { dynamic } = desc {
-                            later.ends.entry(slot.clone()).or_default().push(span.end());
+                            later.ends.entry(slot.clone()).or_default().push(end);
                             slots.push((slot.clone(), dynamic));
                         }
                         defined.insert(slot, desc);
                     }
-                    required.push((span, slots));
+                    required.push((span, end, slots));
                     if matches!(root, Expression::ArrayExpression(_)) {
                         once.insert(span);
                     }
@@ -175,20 +177,20 @@ pub(super) fn retain_effects(
                 ));
         let slot = (id, key);
         if !array {
-            later.ends.entry(slot.clone()).or_default().push(span.end());
+            later.ends.entry(slot.clone()).or_default().push(end);
         }
         if pure {
             if array || matches!(input, PlainValue::Snapshot) {
                 once.insert(span);
             } else {
-                required.push((span, vec![(slot, true)]));
+                required.push((span, end, vec![(slot, true)]));
             }
         }
     }
     // A batch replays together. A surviving field only requires an effect
     // if a closure can observe it. Replaying also restores overwritten keys.
-    for (span, slots) in required {
-        let replaced = |slot: &Slot| later.ends[slot].last().is_some_and(|&end| end > span.end());
+    for (span, end, slots) in required {
+        let replaced = |slot: &Slot| later.ends[slot].last().is_some_and(|&next| next > end);
         let keys: BTreeSet<_> = slots
             .iter()
             .filter(|(slot, _)| replaced(slot))
@@ -201,7 +203,7 @@ pub(super) fn retain_effects(
             .iter()
             .any(|(slot, dynamic)| *dynamic && !keys.contains(&slot.1) && captured(slot))
         {
-            later.replayed.insert(span.end(), keys);
+            later.replayed.insert(end, keys);
         } else {
             once.insert(span);
         }
@@ -546,7 +548,7 @@ impl<'a> Setup<'_, 'a> {
             _ => return false,
         }
         let nodes = self.semantic.nodes();
-        let AstKind::VariableDeclarator(d) = nodes.parent_kind(root.node_id()) else {
+        let (_, AstKind::VariableDeclarator(d)) = outer(self.semantic, root.node_id()) else {
             return false;
         };
         let Some(binding) = d.id.get_binding_identifier() else {
@@ -567,18 +569,18 @@ impl<'a> Setup<'_, 'a> {
                 return false;
             }
             for r in self.semantic.symbol_references(symbol) {
-                let id = r.node_id();
+                let (id, parent) = outer(self.semantic, r.node_id());
                 let owner = invocation::owner(self.semantic, id);
                 if (array || self.params.is_some()) && owner != home && owner != helper {
                     return false;
                 }
-                if let AstKind::UnaryExpression(u) = nodes.parent_kind(nodes.parent_id(id))
+                if let (_, AstKind::UnaryExpression(u)) = outer(self.semantic, parent.node_id())
                     && u.operator == OxcUnaryOperator::Delete
                     && (owner != home || !unconditional(self.semantic, u.node_id.get()))
                 {
                     return false;
                 }
-                match nodes.parent_kind(id) {
+                match parent {
                     AstKind::VariableDeclarator(d)
                         if d.init.as_ref().is_some_and(|e| e.node_id() == id) =>
                     {

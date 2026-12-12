@@ -337,7 +337,10 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     fn unused_function(&self, f: NodeId) -> bool {
         let nodes = self.semantic.nodes();
-        let binding = match (nodes.get_node(f).kind(), nodes.parent_kind(f)) {
+        let binding = match (
+            nodes.get_node(f).kind(),
+            literal_members::outer(self.semantic, f).1,
+        ) {
             (AstKind::Function(func), _) if func.is_declaration() => func.id.as_ref(),
             (_, AstKind::VariableDeclarator(d)) => d.id.get_binding_identifier(),
             _ => None,

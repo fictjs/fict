@@ -670,12 +670,32 @@ pub(super) fn receiver_id(semantic: &Semantic<'_>, source: &Expression<'_>) -> O
     Some(o.node_id.get())
 }
 
-pub(super) fn unconditional(semantic: &Semantic<'_>, node: NodeId) -> bool {
+/// Walk up exactly the wrappers erased by Expression::get_inner_expression.
+pub(super) fn transparent(kind: AstKind<'_>) -> bool {
+    matches!(
+        kind,
+        AstKind::ParenthesizedExpression(_)
+            | AstKind::TSAsExpression(_)
+            | AstKind::TSSatisfiesExpression(_)
+            | AstKind::TSInstantiationExpression(_)
+            | AstKind::TSNonNullExpression(_)
+            | AstKind::TSTypeAssertion(_)
+    )
+}
+
+pub(super) fn outer<'a>(semantic: &Semantic<'a>, mut node: NodeId) -> (NodeId, AstKind<'a>) {
     let nodes = semantic.nodes();
-    let stmt = nodes.parent_id(node);
-    matches!(nodes.parent_kind(node), AstKind::ExpressionStatement(_))
+    while transparent(nodes.parent_kind(node)) {
+        node = nodes.parent_id(node);
+    }
+    (node, nodes.parent_kind(node))
+}
+
+pub(super) fn unconditional(semantic: &Semantic<'_>, node: NodeId) -> bool {
+    let (_, stmt) = outer(semantic, node);
+    matches!(stmt, AstKind::ExpressionStatement(_))
         && matches!(
-            nodes.parent_kind(stmt),
+            semantic.nodes().parent_kind(stmt.node_id()),
             AstKind::FunctionBody(_) | AstKind::Program(_)
         )
 }
@@ -694,14 +714,8 @@ pub(super) fn local_calls<'a>(
         if !seen.insert(id) {
             continue;
         }
-        let mut current = id;
-        while matches!(
-            nodes.parent_kind(current),
-            AstKind::ParenthesizedExpression(_)
-        ) {
-            current = nodes.parent_id(current);
-        }
-        let binding = match (nodes.get_node(id).kind(), nodes.parent_kind(current)) {
+        let (current, parent) = outer(semantic, id);
+        let binding = match (nodes.get_node(id).kind(), parent) {
             (AstKind::Function(f), _) if f.is_declaration() => f.id.as_ref(),
             (_, AstKind::VariableDeclarator(d))
                 if d.init.as_ref().is_some_and(|v| v.node_id() == current) =>
@@ -801,16 +815,17 @@ fn writes_to_slots<'a>(
             continue;
         };
         for r in semantic.symbol_references(symbol) {
-            if let AstKind::VariableDeclarator(d) = nodes.parent_kind(r.node_id())
+            let (reference, parent) = outer(semantic, r.node_id());
+            if let AstKind::VariableDeclarator(d) = parent
                 && let Some(id) = d.id.get_binding_identifier()
                 && d.init
                     .as_ref()
-                    .is_some_and(|init| init.node_id() == r.node_id())
+                    .is_some_and(|init| init.node_id() == reference)
                 && !semantic.scoping().symbol_is_mutated(id.symbol_id())
             {
                 pending.push(id.symbol_id());
             }
-            let Some((node, name, value)) = slot_write(semantic, r.node_id(), key) else {
+            let Some((node, name, value)) = slot_write(semantic, reference, key) else {
                 continue;
             };
             // In a.push(...a), the argument observes the pre-call contents.
@@ -893,9 +908,8 @@ fn slot_write<'a>(
     reference: NodeId,
     key: Option<&str>,
 ) -> Option<(NodeId, String, Write<'a>)> {
-    let nodes = semantic.nodes();
-    let parent = nodes.parent_id(reference);
-    let member = nodes.get_node(parent).kind();
+    let (reference, member) = outer(semantic, reference);
+    let parent = member.node_id();
     let name = match member {
         AstKind::CallExpression(c) => {
             let path =
@@ -941,27 +955,28 @@ fn slot_write<'a>(
         }
         _ => return None,
     };
+    let (access, usage) = outer(semantic, parent);
     if key.is_none()
         && matches!(
             name.as_str(),
             "push" | "unshift" | "splice" | "pop" | "shift" | "fill" | "reverse" | "copyWithin"
         )
-        && let AstKind::CallExpression(c) = nodes.parent_kind(parent)
-        && c.callee.node_id() == parent
+        && let AstKind::CallExpression(c) = usage
+        && c.callee.node_id() == access
     {
         return Some((c.node_id.get(), name, Write::Method(c)));
     }
     if key.is_none()
-        && let AstKind::UnaryExpression(u) = nodes.parent_kind(parent)
+        && let AstKind::UnaryExpression(u) = usage
         && u.operator == oxc::syntax::operator::UnaryOperator::Delete
     {
         return Some((u.node_id.get(), name, Write::Delete));
     }
-    let AstKind::AssignmentExpression(a) = nodes.parent_kind(parent) else {
+    let AstKind::AssignmentExpression(a) = usage else {
         return None;
     };
     (key.is_none_or(|key| name == key)
-        && a.left.span() == member.span()
+        && a.left.span() == semantic.nodes().get_node(access).kind().span()
         && a.operator == oxc::syntax::operator::AssignmentOperator::Assign)
         .then_some((a.node_id.get(), name, Write::Value(&a.right)))
 }
@@ -1680,10 +1695,7 @@ fn only_reads_slots(
             let mut remaining = depth;
             for parent in nodes.ancestors(reference.node_id()) {
                 match parent.kind() {
-                    AstKind::ParenthesizedExpression(_)
-                    | AstKind::TSAsExpression(_)
-                    | AstKind::TSNonNullExpression(_)
-                    | AstKind::TSSatisfiesExpression(_) => {}
+                    kind if transparent(kind) => {}
                     AstKind::StaticMemberExpression(member) if member.object.span() == span => {
                         if remaining == 0 {
                             break;
