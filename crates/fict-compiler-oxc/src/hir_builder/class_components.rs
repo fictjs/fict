@@ -891,16 +891,55 @@ impl<'s> ClassBindingCollector<'s> {
         Some(value)
     }
 
-    fn defaulted(&self, value: Value, default: &Expression<'s>) -> Value {
-        let undefined = match self.semantic.nodes().get_node(value.0).kind() {
+    fn undefined(&self, value: Value) -> bool {
+        match self.semantic.nodes().get_node(value.0).kind() {
             AstKind::Program(_) => value == MISSING,
             AstKind::UnaryExpression(e) => e.operator == OxcUnaryOperator::Void,
             AstKind::IdentifierReference(i) if i.name == "undefined" => {
                 identifier_symbol(self.semantic.scoping(), i).is_none()
             }
             _ => false,
+        }
+    }
+
+    // Inspect the already bound argument. Re-evaluating a getter here can
+    // recursively revisit the conditional that selected it.
+    fn test(&self, expr: &Expression<'s>, nullish: bool) -> Option<bool> {
+        let mut test = expr.get_inner_expression();
+        let mut negate = false;
+        while let Expression::UnaryExpression(u) = test
+            && u.operator == OxcUnaryOperator::LogicalNot
+        {
+            if nullish {
+                return Some(false);
+            }
+            negate = !negate;
+            test = u.argument.get_inner_expression();
+        }
+        let value = test
+            .get_identifier_reference()
+            .and_then(|id| identifier_symbol(self.semantic.scoping(), id))
+            .map_or_else(|| self.at(test.node_id()), |s| self.local(s));
+        let kind = self.semantic.nodes().get_node(value.0).kind();
+        if self.undefined(value) || matches!(kind, AstKind::NullLiteral(_)) {
+            return Some(nullish || negate);
+        }
+        let truth = match kind {
+            AstKind::BooleanLiteral(v) => v.value,
+            AstKind::NumericLiteral(v) => v.value != 0.0,
+            AstKind::StringLiteral(v) => !v.value.is_empty(),
+            AstKind::Class(_)
+            | AstKind::Function(_)
+            | AstKind::ArrowFunctionExpression(_)
+            | AstKind::ArrayExpression(_)
+            | AstKind::ObjectExpression(_) => true,
+            _ => return None,
         };
-        if undefined {
+        Some(!nullish && truth != negate)
+    }
+
+    fn defaulted(&self, value: Value, default: &Expression<'s>) -> Value {
+        if self.undefined(value) {
             self.value(default)
         } else {
             value
@@ -966,7 +1005,8 @@ impl<'s> ClassBindingCollector<'s> {
                 }
                 Expression::ConditionalExpression(c)
                     if let Some(test) =
-                        literal_members::branch_truth(self.semantic, &c.test, None) =>
+                        literal_members::branch_truth(self.semantic, &c.test, None)
+                            .or_else(|| self.test(&c.test, false)) =>
                 {
                     if test {
                         &c.consequent
@@ -975,7 +1015,13 @@ impl<'s> ClassBindingCollector<'s> {
                     }
                 }
                 Expression::LogicalExpression(e)
-                    if let Some(right) = logical_right(self.semantic, e) =>
+                    if let Some(right) =
+                        logical_right(self.semantic, e).or_else(|| match e.operator {
+                            OxcLogicalOperator::Coalesce => self.test(&e.left, true),
+                            op => self
+                                .test(&e.left, false)
+                                .map(|v| v == (op == OxcLogicalOperator::And)),
+                        }) =>
                 {
                     if right {
                         &e.right

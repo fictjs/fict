@@ -7532,3 +7532,39 @@ test('reject JSX choices only when every selectable value is a class', () => {
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('resolve conditional and short circuit results from factory inputs', () => {
+  for (const [declarations, tag] of [
+    ['const choose=(on)=>on?class{}:()=>null;const View=choose(true)', 'View'],
+    ['const make=x=>x && class{};const View=make(true)', 'View'],
+    ['const make=x=>x ?? class{};const View=make(null)', 'View'],
+    ['const choose=(flag,C,F)=>flag?C:F;const View=choose(true,class{},()=>null)', 'View'],
+    ['const choose=(flag,C,F)=>flag?C:F;const View=choose(false,()=>null,class{})', 'View'],
+    ['const pick=(x,C,F)=>!x?F:C;const View=pick(true,class{},()=>null)', 'View'],
+    ['const pick=(x,C)=>x||C;const View=pick(0,class{})', 'View'],
+    ['const pick=(x,C)=>x??C;const View=pick(undefined,class{})', 'View'],
+    ['const pick=(x,C)=>x??C;const View=pick(class{},()=>null)', 'View'],
+    [
+      'const choose=(flag,C,F)=>flag?C:F;const a=choose(false,class{},()=>null);const View=choose(true,class{},()=>null)',
+      'View',
+    ],
+    ['const make=(flag=true)=>flag?class{}:()=>null;const View=make()', 'View'],
+    ['const make=(flag=true)=>flag?class{}:()=>null;const View=make(...[,])', 'View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['const choose=(on)=>on?class{}:()=>null;const View=choose(false)', 'View'],
+    ['const pick=(x,C,F)=>!x?F:C;const View=pick(true,()=>null,class{})', 'View'],
+    ['const pick=(x,C)=>x||C;const View=pick(()=>null,class{})', 'View'],
+    ['const pick=(x,C)=>x??C;const View=pick(()=>null,class{})', 'View'],
+    [
+      'const choose=(flag,C,F)=>flag?C:F;const a=choose(true,class{},()=>null);const View=choose(false,class{},()=>null)',
+      'View',
+    ],
+    [
+      'const choose=(flag,C,F)=>flag?C:F;const View=choose(globalThis.enabled,class{},()=>null)',
+      'View',
+    ],
+  ])
+    assertClassComponent(declarations, tag, false)
+})
