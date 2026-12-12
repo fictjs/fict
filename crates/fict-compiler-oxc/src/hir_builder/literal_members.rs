@@ -416,7 +416,7 @@ pub(super) fn member_key<'a>(
     }
 }
 
-type Replacements<'a> = (Vec<&'a Expression<'a>>, bool);
+pub(super) type Replacements<'a> = (Vec<&'a Expression<'a>>, bool);
 
 pub(super) fn replacements<'a>(
     semantic: &Semantic<'a>,

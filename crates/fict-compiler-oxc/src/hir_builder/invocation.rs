@@ -29,6 +29,7 @@ pub(super) struct Callbacks<'a>(BTreeMap<Input, Parameter<'a>>);
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Input {
     Local(SymbolId),
+    Element(SymbolId, usize),
     This(NodeId),
 }
 
@@ -47,7 +48,7 @@ fn input(semantic: &Semantic<'_>, expr: &Expression<'_>) -> Option<Input> {
 #[derive(Default)]
 struct Parameter<'a> {
     values: BTreeMap<Option<NodeId>, Option<&'a Expression<'a>>>,
-    forwards: BTreeMap<(NodeId, Selection), Pattern<'a>>,
+    forwards: BTreeMap<(NodeId, Selection), (Pattern<'a>, Actual<'a>)>,
     uses: BTreeSet<Use>,
 }
 
@@ -130,7 +131,7 @@ impl<'a> Callbacks<'a> {
     fn is_input(&self, semantic: &Semantic<'a>, key: Input) -> bool {
         self.0.contains_key(&key)
             || match key {
-                Input::This(_) => true,
+                Input::This(_) | Input::Element(..) => true,
                 Input::Local(symbol) => matches!(
                     semantic.symbol_declaration(symbol).kind(),
                     AstKind::FormalParameter(_)
@@ -152,7 +153,16 @@ impl<'a> Callbacks<'a> {
             let key = input(semantic, e)?;
             self.is_input(semantic, key).then_some(key)
         });
-        if let Some(symbol) = root {
+        if let Some(mut symbol) = root {
+            if let Input::Local(id) = symbol
+                && let Some(key) = usage.path.last()
+                && let Ok(i) = key.parse::<usize>()
+                && i.to_string() == *key
+                && self.0.contains_key(&Input::Element(id, i))
+            {
+                symbol = Input::Element(id, i);
+                usage.path.pop();
+            }
             let binding = self.0.entry(symbol).or_default();
             let mut selected = Vec::new();
             let mut complete = !binding.values.is_empty();
@@ -500,18 +510,19 @@ pub(super) fn array_values<'a>(
 }
 
 fn spread<'a>(
+    callbacks: &Callbacks<'a>,
     semantic: &Semantic<'a>,
     source: &'a Expression<'a>,
-    limit: usize,
+    limit: Option<usize>,
     out: &mut Vec<Supplied<'a>>,
 ) {
-    let remaining = limit.saturating_sub(out.len());
-    if let Some(values) = array_values(semantic, source, true, remaining) {
+    let remaining = limit.map(|n| n.saturating_sub(out.len()));
+    if let Some(values) = array_values(semantic, source, true, remaining.unwrap_or(usize::MAX)) {
         let writes = literal_members::array_writes(semantic, source);
         let len = values
             .len()
             .max(writes.last_key_value().map_or(0, |(&i, _)| i + 1))
-            .min(remaining);
+            .min(remaining.unwrap_or(values.len() + writes.len()));
         out.extend((0..len).map(|i| {
             if writes.contains_key(&i) {
                 (Some(source), Selection::Slot(i))
@@ -521,22 +532,43 @@ fn spread<'a>(
         }));
     } else {
         // A forwarded array can arrive after this call is visited.
-        out.extend((0..remaining).map(|i| (Some(source), Selection::Slot(i))));
+        let length = remaining.unwrap_or_else(|| {
+            let Some(Input::Local(id)) = input(semantic, literal_members::stored(semantic, source))
+            else {
+                return 1;
+            };
+            let slots = callbacks
+                .0
+                .range(Input::Element(id, 0)..=Input::Element(id, usize::MAX))
+                .count();
+            let width = callbacks
+                .0
+                .get(&Input::Local(id))
+                .into_iter()
+                .flat_map(|v| v.values.values().flatten())
+                .filter_map(|v| array_values(semantic, v, true, usize::MAX))
+                .map(|v| v.len())
+                .max()
+                .unwrap_or(0);
+            slots.max(width).max(1)
+        });
+        out.extend((0..length).map(|i| (Some(source), Selection::Slot(i))));
     }
 }
 
 fn supplied<'a>(
+    callbacks: &Callbacks<'a>,
     semantic: &Semantic<'a>,
     list: &'a [Argument<'a>],
-    limit: usize,
+    limit: Option<usize>,
 ) -> Vec<Supplied<'a>> {
     let mut out = Vec::new();
     for argument in list {
-        if out.len() >= limit {
+        if limit.is_some_and(|n| out.len() >= n) {
             break;
         }
         if let Argument::SpreadElement(s) = argument {
-            spread(semantic, &s.argument, limit, &mut out);
+            spread(callbacks, semantic, &s.argument, limit, &mut out);
         } else {
             out.push((argument.as_expression(), Selection::Direct));
         }
@@ -544,7 +576,12 @@ fn supplied<'a>(
     out
 }
 
-fn arguments<'a>(semantic: &Semantic<'a>, site: Site, width: usize) -> Option<Arguments<'a>> {
+fn arguments<'a>(
+    callbacks: &Callbacks<'a>,
+    semantic: &Semantic<'a>,
+    site: Site,
+    width: Option<usize>,
+) -> Option<Arguments<'a>> {
     let nodes = semantic.nodes();
     let mut receiver = site.callback.and_then(|(node, index)| {
         let AstKind::CallExpression(call) = nodes.get_node(node).kind() else {
@@ -582,18 +619,23 @@ fn arguments<'a>(semantic: &Semantic<'a>, site: Site, width: usize) -> Option<Ar
             && literal_members::access(semantic, member, PropertyKind::Init).is_none()
         {
             let apply = method == "apply";
-            let mut values =
-                supplied(semantic, &call.arguments, if apply { 2 } else { width + 1 }).into_iter();
+            let mut values = supplied(
+                callbacks,
+                semantic,
+                &call.arguments,
+                if apply { Some(2) } else { width.map(|n| n + 1) },
+            )
+            .into_iter();
             receiver = values.next().and_then(|v| v.0);
             if apply {
                 if let Some((Some(source), Selection::Direct)) = values.next() {
-                    spread(semantic, source, width, &mut args);
+                    spread(callbacks, semantic, source, width, &mut args);
                 }
             } else {
                 args.extend(values);
             }
         } else {
-            args = supplied(semantic, &call.arguments, width);
+            args = supplied(callbacks, semantic, &call.arguments, width);
         }
     }
     // Resolution encounters the outermost bind first. Put inner bindings
@@ -604,8 +646,13 @@ fn arguments<'a>(semantic: &Semantic<'a>, site: Site, width: usize) -> Option<Ar
             let AstKind::CallExpression(bound) = nodes.get_node(id).kind() else {
                 return None;
             };
-            let mut values =
-                supplied(semantic, &bound.arguments, width - bound_args.len() + 1).into_iter();
+            let mut values = supplied(
+                callbacks,
+                semantic,
+                &bound.arguments,
+                width.map(|n| n - bound_args.len() + 1),
+            )
+            .into_iter();
             let this_arg = values.next().and_then(|v| v.0);
             if index == 0 {
                 receiver = this_arg;
@@ -624,12 +671,14 @@ enum Pattern<'a> {
     This(NodeId),
     Local(&'a BindingPattern<'a>, Actual<'a>),
     Selected(&'a FormalParameter<'a>, Selection),
+    Rest(&'a BindingPattern<'a>, usize),
 }
 
 impl Pattern<'_> {
     fn id(self) -> (NodeId, Selection) {
         match self {
             Self::This(id) => (id, Selection::Direct),
+            Self::Rest(pattern, index) => (pattern.node_id(), Selection::Slot(index)),
             Self::Local(pattern, _) => (pattern.node_id(), Selection::Direct),
             Self::Selected(param, selection) => (param.pattern.node_id(), selection),
         }
@@ -637,21 +686,94 @@ impl Pattern<'_> {
 }
 type Actual<'a> = Option<&'a Expression<'a>>;
 
+/// No expression node exists for a freshly collected rest array. Keep its
+/// indexed inputs separate, including holes and offsets of nested patterns.
+fn rest_slot<'a>(
+    mut pattern: &'a BindingPattern<'a>,
+    mut index: usize,
+    value: Actual<'a>,
+    work: &mut Vec<(&'a BindingPattern<'a>, Actual<'a>)>,
+    values: &mut Vec<(Input, Actual<'a>)>,
+) {
+    loop {
+        match pattern {
+            BindingPattern::BindingIdentifier(id) => {
+                values.push((Input::Element(id.symbol_id(), index), value));
+            }
+            BindingPattern::ArrayPattern(p) => {
+                if let Some(rest) = &p.rest
+                    && index >= p.elements.len()
+                {
+                    index -= p.elements.len();
+                    pattern = &rest.argument;
+                    continue;
+                }
+                if let Some(Some(item)) = p.elements.get(index) {
+                    work.push((item, value));
+                }
+            }
+            BindingPattern::ObjectPattern(p) => {
+                for entry in &p.properties {
+                    if entry
+                        .key
+                        .static_name()
+                        .is_some_and(|k| k == index.to_string())
+                    {
+                        work.push((&entry.value, value));
+                    }
+                }
+            }
+            _ => {}
+        }
+        break;
+    }
+}
+
 /// Evaluate property reads at projection time. Even an empty nested pattern
 /// reads its parent slot. Data properties only supply a value for later use.
-fn inputs<'a>(
-    visitor: &mut impl Visit<'a>,
+fn inputs<'a, V: Visit<'a>>(
+    visitor: &mut V,
+    callbacks: fn(&mut V) -> &mut Callbacks<'a>,
     semantic: &Semantic<'a>,
     pattern: &'a BindingPattern<'a>,
     arg: Actual<'a>,
+    offset: Option<usize>,
     calls: &mut Vec<Call<'a>>,
 ) -> Vec<(Input, Actual<'a>)> {
     let mut values = Vec::new();
-    let mut work = vec![(pattern, arg)];
+    let mut work = Vec::new();
+    if let Some(i) = offset {
+        rest_slot(pattern, i, arg, &mut work, &mut values);
+    } else {
+        work.push((pattern, arg));
+    }
     while let Some((pattern, arg)) = work.pop() {
+        let mut rest = BTreeMap::new();
+        if matches!(
+            pattern,
+            BindingPattern::ArrayPattern(_) | BindingPattern::ObjectPattern(_)
+        ) && let Some(Input::Local(id)) =
+            arg.and_then(|e| input(semantic, literal_members::stored(semantic, e)))
+        {
+            for (&slot, values) in callbacks(visitor)
+                .0
+                .range(Input::Element(id, 0)..=Input::Element(id, usize::MAX))
+            {
+                if let Input::Element(_, i) = slot {
+                    rest.insert(i, values.values.values().copied().collect::<Vec<_>>());
+                }
+            }
+        }
         let mut field = |pattern: &'a BindingPattern<'a>, key: Option<String>| {
             let mut selected = None;
             if let (Some(source), Some(key)) = (arg, key) {
+                if let Ok(i) = key.parse::<usize>()
+                    && i.to_string() == key
+                    && let Some(entries) = rest.get(&i)
+                {
+                    work.extend(entries.iter().map(|&v| (pattern, v)));
+                    return;
+                }
                 let lookup = |kind, stable| {
                     literal_members::lookup(semantic, source, vec![key.clone()], kind, stable)
                 };
@@ -716,6 +838,32 @@ fn inputs<'a>(
                 for (index, p) in array.elements.iter().enumerate() {
                     if let Some(p) = p {
                         field(p, Some(index.to_string()));
+                    }
+                }
+                if let Some(tail) = &array.rest {
+                    if let Some(source) = arg
+                        && let Some(items) = array_values(semantic, source, true, usize::MAX)
+                    {
+                        rest.extend(
+                            items
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, value)| (i, vec![value])),
+                        );
+                        overlay(&mut rest, literal_members::array_writes(semantic, source));
+                    }
+                    for (index, items) in
+                        rest.into_iter().filter(|(i, _)| *i >= array.elements.len())
+                    {
+                        for item in items {
+                            rest_slot(
+                                &tail.argument,
+                                index - array.elements.len(),
+                                item,
+                                &mut work,
+                                &mut values,
+                            );
+                        }
                     }
                 }
             }
@@ -803,10 +951,30 @@ fn iteration<'a>(
     Some(slots)
 }
 
-fn elements<'a>(semantic: &Semantic<'a>, arg: Actual<'a>, selection: Selection) -> Vec<Actual<'a>> {
+fn elements<'a>(
+    callbacks: &Callbacks<'a>,
+    semantic: &Semantic<'a>,
+    arg: Actual<'a>,
+    selection: Selection,
+) -> Vec<Actual<'a>> {
     let Some(source) = arg else {
         return vec![None];
     };
+    if let Some(Input::Local(id)) = input(semantic, literal_members::stored(semantic, source)) {
+        let get = |i| callbacks.0.get(&Input::Element(id, i));
+        if let Selection::Slot(i) = selection
+            && let Some(slot) = get(i)
+        {
+            return slot.values.values().copied().collect();
+        }
+        if get(0).is_some() {
+            let slots = callbacks
+                .0
+                .range(Input::Element(id, 0)..=Input::Element(id, usize::MAX))
+                .map(|(_, b)| b.values.values().copied());
+            return select_slots(slots, selection);
+        }
+    }
     let mut writes = literal_members::array_writes(semantic, source);
     if let Selection::Slot(i) = selection {
         let (written, replaced) = writes.remove(&i).unwrap_or_default();
@@ -838,6 +1006,14 @@ fn elements<'a>(semantic: &Semantic<'a>, arg: Actual<'a>, selection: Selection) 
         .filter(|(_, v)| holes || v.is_some())
         .map(|(i, v)| (i, vec![v]))
         .collect::<BTreeMap<_, _>>();
+    overlay(&mut slots, writes);
+    select_slots(slots.into_values(), selection)
+}
+
+fn overlay<'a>(
+    slots: &mut BTreeMap<usize, Vec<Actual<'a>>>,
+    writes: BTreeMap<usize, literal_members::Replacements<'a>>,
+) {
     for (i, (written, replaced)) in writes {
         let slot = slots.entry(i).or_default();
         if replaced {
@@ -845,7 +1021,6 @@ fn elements<'a>(semantic: &Semantic<'a>, arg: Actual<'a>, selection: Selection) 
         }
         slot.extend(written.into_iter().map(Some));
     }
-    select_slots(slots.into_values(), selection)
 }
 
 fn select_slots<'a, T: IntoIterator<Item = Actual<'a>>>(
@@ -879,7 +1054,13 @@ pub(super) fn parameters<'a, V: Visit<'a>>(
         .and_then(|callback| iteration(semantic, callback))
         .unwrap_or_default()
         .into_iter();
-    let (receiver, args) = arguments(semantic, site, params.items.len()).unwrap_or_default();
+    let (receiver, args) = arguments(
+        callbacks(visitor),
+        semantic,
+        site,
+        params.rest.is_none().then_some(params.items.len()),
+    )
+    .unwrap_or_default();
     let mut args = args.into_iter();
     let mut calls = Vec::new();
     if receiver.is_some()
@@ -909,7 +1090,36 @@ pub(super) fn parameters<'a, V: Visit<'a>>(
         calls.extend(bind(visitor, callbacks, semantic, target, actual, defined));
     }
     if let Some(rest) = &params.rest {
-        visitor.visit_formal_parameter_rest(rest);
+        let pattern = &rest.rest.argument;
+        let count = args.len() + iterated.len();
+        let mut supplied = args.chain(iterated);
+        let mut minimum = 0;
+        let mut nested = pattern;
+        while let BindingPattern::ArrayPattern(p) = nested {
+            minimum += p.elements.len();
+            let Some(rest) = &p.rest else {
+                break;
+            };
+            nested = &rest.argument;
+        }
+        for index in 0..minimum.max(count) {
+            let (arg, selection) = supplied.next().unwrap_or((None, Selection::Direct));
+            let values = match selection {
+                Selection::Index => continue,
+                Selection::Direct => vec![arg],
+                _ => elements(callbacks(visitor), semantic, arg, selection),
+            };
+            for value in values {
+                calls.extend(bind(
+                    visitor,
+                    callbacks,
+                    semantic,
+                    Pattern::Rest(pattern, index),
+                    value,
+                    defined,
+                ));
+            }
+        }
     }
     calls
 }
@@ -932,7 +1142,7 @@ fn bind<'a, V: Visit<'a>>(
         // A returned bound function may execute before its factory has been
         // visited. Retain the edge even when no argument has arrived yet.
         let source = callbacks(visitor).0.entry(symbol).or_default();
-        source.forwards.insert(target.id(), target);
+        source.forwards.insert(target.id(), (target, arg));
         pending.extend(source.values.values().map(|&value| (target, value)));
     }
     if pending.is_empty() {
@@ -943,14 +1153,14 @@ fn bind<'a, V: Visit<'a>>(
             Pattern::Selected(param, selection) => {
                 let local = Pattern::Local(&param.pattern, param.initializer.as_deref());
                 pending.extend(
-                    elements(semantic, arg, selection)
+                    elements(callbacks(visitor), semantic, arg, selection)
                         .into_iter()
                         .map(|value| (local, value)),
                 );
                 continue;
             }
             Pattern::Local(_, init) => init,
-            Pattern::This(_) => None,
+            Pattern::This(_) | Pattern::Rest(..) => None,
         };
         let default =
             init.filter(|_| !arg.is_some_and(|arg| definitely_defined(semantic, arg, defined)));
@@ -963,12 +1173,22 @@ fn bind<'a, V: Visit<'a>>(
             let values = match target {
                 Pattern::This(id) => vec![(Input::This(id), actual)],
                 Pattern::Selected(..) => unreachable!(),
-                Pattern::Local(pattern, _) => {
-                    inputs(visitor, semantic, pattern, actual, &mut calls)
-                }
+                Pattern::Local(pattern, _) => inputs(
+                    visitor, callbacks, semantic, pattern, actual, None, &mut calls,
+                ),
+                Pattern::Rest(pattern, i) => inputs(
+                    visitor,
+                    callbacks,
+                    semantic,
+                    pattern,
+                    actual,
+                    Some(i),
+                    &mut calls,
+                ),
             };
             for (symbol, value) in values {
-                if matches!(symbol, Input::Local(id) if semantic.scoping().symbol_is_mutated(id)) {
+                if matches!(symbol, Input::Local(id)|Input::Element(id,_) if semantic.scoping().symbol_is_mutated(id))
+                {
                     continue;
                 }
                 let binding = callbacks(visitor).0.entry(symbol).or_default();
@@ -998,7 +1218,18 @@ fn bind<'a, V: Visit<'a>>(
                         );
                     }
                 }
-                pending.extend(binding.forwards.values().map(|&target| (target, value)));
+                pending.extend(
+                    binding
+                        .forwards
+                        .values()
+                        .map(|&(target, _)| (target, value)),
+                );
+                if let Input::Element(id, _) = symbol {
+                    // Re-select the original rest source for a later call. A
+                    // new value at slot i must not flow to unrelated slots.
+                    let rest = callbacks(visitor).0.entry(Input::Local(id)).or_default();
+                    pending.extend(rest.forwards.values().copied());
+                }
             }
         }
     }
