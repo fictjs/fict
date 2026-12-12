@@ -41477,28 +41477,26 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
             }
             _ => None,
         };
-        let mut collector = ReactiveArgumentCollector {
-            scoping: self.scoping,
-            reactive_symbols: self.reactive_symbols,
-            hook_return_shapes: self.hook_return_shapes,
-            root_function,
-            symbols: BTreeSet::new(),
-        };
-        collector.visit_expression(argument.expression);
-        collector
-            .symbols
-            .retain(|symbol| !self.snapshots.is_primitive_snapshot(*symbol));
-        collector.symbols
+        self.collect_reactive_identities(argument.expression, IdentityUse::Argument(root_function))
     }
 
     fn retained_reactive_references(&self, expression: &Expression<'_>) -> BTreeSet<SymbolId> {
         if let Some(snapshot) = self.expression_value_snapshot(expression) {
             return self.snapshot_reactive_references(snapshot);
         }
-        let mut collector = RetainedReactiveIdentityCollector {
+        self.collect_reactive_identities(expression, IdentityUse::Retained)
+    }
+
+    fn collect_reactive_identities(
+        &self,
+        expression: &Expression<'_>,
+        usage: IdentityUse,
+    ) -> BTreeSet<SymbolId> {
+        let mut collector = ReactiveArgumentCollector {
             scoping: self.scoping,
             reactive_symbols: self.reactive_symbols,
             hook_return_shapes: self.hook_return_shapes,
+            usage,
             symbols: BTreeSet::new(),
         };
         collector.visit_expression(expression);
@@ -43450,23 +43448,48 @@ fn escape_arguments<'node, 'ast>(
         .collect()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IdentityUse {
+    Argument(Option<(u32, u32)>),
+    Retained,
+}
+
 struct ReactiveArgumentCollector<'semantic, 'reactive> {
     scoping: &'semantic Scoping,
     reactive_symbols: &'reactive BTreeSet<SymbolId>,
     hook_return_shapes: &'reactive BTreeMap<SymbolId, LocalHookReturnShape>,
-    root_function: Option<(u32, u32)>,
+    usage: IdentityUse,
     symbols: BTreeSet<SymbolId>,
+}
+
+impl ReactiveArgumentCollector<'_, '_> {
+    fn record_member(&mut self, object: &Expression<'_>, key: &str) -> bool {
+        if let Expression::Identifier(id) = object.get_inner_expression()
+            && let Some(symbol) = id
+                .reference_id
+                .get()
+                .and_then(|r| self.scoping.get_reference(r).symbol_id())
+            && self
+                .hook_return_shapes
+                .get(&symbol)
+                .is_some_and(|shape| shape.members.contains(key))
+        {
+            self.symbols.insert(symbol);
+            return true;
+        }
+        false
+    }
 }
 
 impl<'a> Visit<'a> for ReactiveArgumentCollector<'_, '_> {
     fn visit_function(&mut self, function: &Function<'a>, flags: ScopeFlags) {
-        if self.root_function == Some((function.span.start, function.span.end)) {
+        if self.usage == IdentityUse::Argument(Some((function.span.start, function.span.end))) {
             walk_function(self, function, flags);
         }
     }
 
     fn visit_arrow_function_expression(&mut self, function: &ArrowFunctionExpression<'a>) {
-        if self.root_function == Some((function.span.start, function.span.end)) {
+        if self.usage == IdentityUse::Argument(Some((function.span.start, function.span.end))) {
             walk_arrow_function_expression(self, function);
         }
     }
@@ -43490,43 +43513,57 @@ impl<'a> Visit<'a> for ReactiveArgumentCollector<'_, '_> {
         &mut self,
         member: &oxc::ast::ast::StaticMemberExpression<'a>,
     ) {
-        if let Expression::Identifier(identifier) = member.object.get_inner_expression()
-            && let Some(symbol) = identifier
-                .reference_id
-                .get()
-                .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
-            && self
-                .hook_return_shapes
-                .get(&symbol)
-                .is_some_and(|shape| shape.members.contains(member.property.name.as_str()))
-        {
-            self.symbols.insert(symbol);
-            return;
+        if !self.record_member(&member.object, member.property.name.as_str()) {
+            self.visit_expression(&member.object);
         }
-        oxc::ast_visit::walk::walk_static_member_expression(self, member);
     }
 
     fn visit_computed_member_expression(&mut self, member: &ComputedMemberExpression<'a>) {
-        let property = match member.expression.get_inner_expression() {
-            Expression::StringLiteral(property) => Some(property.value.to_string()),
-            Expression::NumericLiteral(property) => Some(property.value.to_string()),
-            _ => None,
-        };
-        if let (Expression::Identifier(identifier), Some(property)) =
-            (member.object.get_inner_expression(), property)
-            && let Some(symbol) = identifier
-                .reference_id
-                .get()
-                .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
-            && self
-                .hook_return_shapes
-                .get(&symbol)
-                .is_some_and(|shape| shape.members.contains(&property))
+        if static_member_name(&member.expression)
+            .is_some_and(|key| self.record_member(&member.object, &key))
         {
-            self.symbols.insert(symbol);
             return;
         }
-        oxc::ast_visit::walk::walk_computed_member_expression(self, member);
+        // A key or condition selects a retained value, but isn't part of it.
+        if self.usage == IdentityUse::Retained {
+            self.visit_expression(&member.object);
+        } else {
+            oxc::ast_visit::walk::walk_computed_member_expression(self, member);
+        }
+    }
+
+    fn visit_conditional_expression(&mut self, e: &oxc::ast::ast::ConditionalExpression<'a>) {
+        if self.usage != IdentityUse::Retained {
+            self.visit_expression(&e.test);
+        }
+        self.visit_expression(&e.consequent);
+        self.visit_expression(&e.alternate);
+    }
+
+    fn visit_sequence_expression(&mut self, e: &oxc::ast::ast::SequenceExpression<'a>) {
+        if self.usage != IdentityUse::Retained {
+            oxc::ast_visit::walk::walk_sequence_expression(self, e);
+        } else if let Some(last) = e.expressions.last() {
+            self.visit_expression(last);
+        }
+    }
+
+    fn visit_binary_expression(&mut self, e: &oxc::ast::ast::BinaryExpression<'a>) {
+        if self.usage != IdentityUse::Retained {
+            oxc::ast_visit::walk::walk_binary_expression(self, e);
+        }
+    }
+
+    fn visit_unary_expression(&mut self, e: &oxc::ast::ast::UnaryExpression<'a>) {
+        if self.usage != IdentityUse::Retained {
+            oxc::ast_visit::walk::walk_unary_expression(self, e);
+        }
+    }
+
+    fn visit_template_literal(&mut self, e: &TemplateLiteral<'a>) {
+        if self.usage != IdentityUse::Retained {
+            oxc::ast_visit::walk::walk_template_literal(self, e);
+        }
     }
 
     fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {
@@ -43536,110 +43573,6 @@ impl<'a> Visit<'a> for ReactiveArgumentCollector<'_, '_> {
             self.visit_expression(&assignment.right);
         } else {
             oxc::ast_visit::walk::walk_assignment_expression(self, assignment);
-        }
-    }
-}
-
-struct RetainedReactiveIdentityCollector<'semantic, 'reactive> {
-    scoping: &'semantic Scoping,
-    reactive_symbols: &'reactive BTreeSet<SymbolId>,
-    hook_return_shapes: &'reactive BTreeMap<SymbolId, LocalHookReturnShape>,
-    symbols: BTreeSet<SymbolId>,
-}
-
-impl<'a> Visit<'a> for RetainedReactiveIdentityCollector<'_, '_> {
-    fn visit_function(&mut self, _function: &Function<'a>, _flags: ScopeFlags) {}
-
-    fn visit_arrow_function_expression(&mut self, _function: &ArrowFunctionExpression<'a>) {}
-
-    fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
-        if let Some(symbol) = identifier
-            .reference_id
-            .get()
-            .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
-            && (self.reactive_symbols.contains(&symbol)
-                || self
-                    .hook_return_shapes
-                    .get(&symbol)
-                    .is_some_and(|shape| shape.direct))
-        {
-            self.symbols.insert(symbol);
-        }
-    }
-
-    fn visit_static_member_expression(
-        &mut self,
-        member: &oxc::ast::ast::StaticMemberExpression<'a>,
-    ) {
-        if let Expression::Identifier(identifier) = member.object.get_inner_expression()
-            && let Some(symbol) = identifier
-                .reference_id
-                .get()
-                .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
-            && self
-                .hook_return_shapes
-                .get(&symbol)
-                .is_some_and(|shape| shape.members.contains(member.property.name.as_str()))
-        {
-            self.symbols.insert(symbol);
-            return;
-        }
-        self.visit_expression(&member.object);
-    }
-
-    fn visit_computed_member_expression(&mut self, member: &ComputedMemberExpression<'a>) {
-        let property = match member.expression.get_inner_expression() {
-            Expression::StringLiteral(property) => Some(property.value.to_string()),
-            Expression::NumericLiteral(property) => Some(property.value.to_string()),
-            _ => None,
-        };
-        if let (Expression::Identifier(identifier), Some(property)) =
-            (member.object.get_inner_expression(), property)
-            && let Some(symbol) = identifier
-                .reference_id
-                .get()
-                .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
-            && self
-                .hook_return_shapes
-                .get(&symbol)
-                .is_some_and(|shape| shape.members.contains(&property))
-        {
-            self.symbols.insert(symbol);
-            return;
-        }
-        // The property chooses a slot but is not itself retained as the member value.
-        self.visit_expression(&member.object);
-    }
-
-    fn visit_conditional_expression(
-        &mut self,
-        expression: &oxc::ast::ast::ConditionalExpression<'a>,
-    ) {
-        // The test controls identity selection but cannot become the selected value.
-        self.visit_expression(&expression.consequent);
-        self.visit_expression(&expression.alternate);
-    }
-
-    fn visit_binary_expression(&mut self, _expression: &oxc::ast::ast::BinaryExpression<'a>) {}
-
-    fn visit_unary_expression(&mut self, _expression: &oxc::ast::ast::UnaryExpression<'a>) {}
-
-    fn visit_template_literal(&mut self, _literal: &TemplateLiteral<'a>) {}
-
-    fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {
-        if assignment.operator == OxcAssignmentOperator::Assign {
-            self.visit_expression(&assignment.right);
-        } else {
-            oxc::ast_visit::walk::walk_assignment_expression(self, assignment);
-        }
-    }
-
-    fn visit_sequence_expression(&mut self, expression: &oxc::ast::ast::SequenceExpression<'a>) {
-        // Only the tail becomes the sequence result. Earlier expressions still receive their
-        // own call/write diagnostics while their values are discarded rather than retained by
-        // the surrounding class base or field.
-        if let Some(value) = expression.expressions.last() {
-            self.visit_expression(value);
         }
     }
 }

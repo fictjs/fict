@@ -69,10 +69,10 @@
       "rationale": "Keep the remaining dispatcher bounded while lowering and optimizer logic moves into focused submodules."
     },
     "crates/fict-compiler-oxc/src/hir_builder.rs": {
-      "reviewedLines": 45881,
-      "maxLines": 46089,
+      "reviewedLines": 45734,
+      "maxLines": 45942,
       "owner": "OXC HIR construction",
-      "rationale": "Share function and arrow scope restoration in callable_scope. Ratchet the central builder down by 911 lines and retain its previous reserve."
+      "rationale": "Unify reactive identity selection for retained values and call arguments. Lower the builder ceiling by another 147 lines and retain its previous reserve."
     },
     "crates/fict-compiler-oxc/src/hir_builder/execution_state.rs": {
       "reviewedLines": 9319,
