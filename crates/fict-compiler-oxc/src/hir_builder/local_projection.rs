@@ -398,6 +398,20 @@ fn calls_element(semantic: &Semantic<'_>, call: &CallExpression<'_>) -> bool {
             == Some(id.symbol_id())
 }
 
+// Only scan the parameters and body of this accessor. A nested function
+// or the receiver itself could carry the accessor past the local use.
+#[derive(Default)]
+struct AccessorExposure(bool);
+
+impl<'a> Visit<'a> for AccessorExposure {
+    fn enter_node(&mut self, kind: AstKind<'a>) {
+        self.0 |= matches!(
+            kind,
+            AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) | AstKind::ThisExpression(_)
+        );
+    }
+}
+
 impl ReactiveEscapeCollector<'_, '_, '_> {
     // A descriptor target does not escape, but an installed getter or callback
     // retains its captures. Object.create also retains its prototype argument.
@@ -423,6 +437,136 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         let create = self.resolves_to_intact_global_method(callee, "Object", "create");
         (local && index == 0 && !create)
             || ((local || create) && self.fresh_descriptor_data(argument.expression))
+    }
+
+    // A local accessor used exclusively during setup cannot outlive its
+    // owner. Check both escape routes: obtaining the accessor itself and
+    // changing its state later, after a synchronous reader took a snapshot.
+    pub(super) fn setup_accessor(
+        &self,
+        call: &CallExpression<'_>,
+        captured: &BTreeSet<SymbolId>,
+    ) -> Option<()> {
+        use invocation::owner;
+        let nodes = self.semantic.nodes();
+        let [target, key, descriptor] = call.arguments.as_slice() else {
+            return None;
+        };
+        let descriptor = descriptor.as_expression()?;
+        if !self
+            .callback_aliases
+            .non_escaping_local_call_arguments
+            .contains(&(descriptor.span().start, descriptor.span().end))
+            || !["Object", "Reflect"].iter().any(|global| {
+                self.resolves_to_intact_global_method(&call.callee, global, "defineProperty")
+            })
+            || !matches!(
+                nodes.parent_kind(call.node_id.get()),
+                AstKind::ExpressionStatement(_)
+            )
+        {
+            return None;
+        }
+        let home = owner(self.semantic, call.node_id.get())?;
+        let target = target.as_expression()?.get_identifier_reference()?;
+        let symbol = identifier_symbol(self.scoping, target)?;
+        let key = static_from_entries_key_name(key.as_expression()?)?;
+        let decl = self.semantic.symbol_declaration(symbol);
+        let AstKind::VariableDeclarator(d) = decl.kind() else {
+            return None;
+        };
+        if owner(self.semantic, decl.id()) != Some(home)
+            || !matches!(
+                d.init.as_ref()?.get_inner_expression(),
+                Expression::ObjectExpression(_)
+            )
+            || !matches!(d.id, BindingPattern::BindingIdentifier(_))
+            || self.scoping.symbol_is_mutated(symbol)
+        {
+            return None;
+        }
+        let Expression::ObjectExpression(object) = descriptor.get_inner_expression() else {
+            return None;
+        };
+        let mut accessors = BTreeSet::new();
+        for entry in &object.properties {
+            let OxcObjectPropertyKind::ObjectProperty(p) = entry else {
+                return None;
+            };
+            match p.key.static_name()?.as_ref() {
+                "get" | "set" if p.kind == PropertyKind::Init => {
+                    let Expression::FunctionExpression(f) = p.value.get_inner_expression() else {
+                        return None;
+                    };
+                    let mut exposed = AccessorExposure::default();
+                    exposed.visit_formal_parameters(&f.params);
+                    exposed.visit_function_body(f.body.as_ref()?);
+                    if f.r#async || f.generator || f.id.is_some() || exposed.0 {
+                        return None;
+                    }
+                    accessors.insert(f.node_id.get());
+                }
+                "configurable" | "enumerable" if p.value.is_literal() => {}
+                _ => return None,
+            }
+        }
+        if accessors.is_empty() {
+            return None;
+        }
+        for &state in captured {
+            if !self.state_symbols.contains(&state)
+                || owner(self.semantic, self.semantic.symbol_declaration(state).id()) != Some(home)
+            {
+                return None;
+            }
+            for r in self
+                .semantic
+                .symbol_references(state)
+                .filter(|r| r.is_write())
+            {
+                let writer = owner(self.semantic, r.node_id())?;
+                if writer != home && !accessors.contains(&writer) {
+                    return None;
+                }
+            }
+        }
+        for r in self.semantic.symbol_references(symbol) {
+            let id = r.node_id();
+            if id == target.node_id.get() {
+                continue;
+            }
+            if owner(self.semantic, id) != Some(home) {
+                return None;
+            }
+            match nodes.parent_kind(id) {
+                AstKind::StaticMemberExpression(m) if m.property.name == key.as_str() => {}
+                AstKind::ComputedMemberExpression(m)
+                    if m.object.node_id() == id
+                        && static_from_entries_key_name(&m.expression).as_ref() == Some(&key) => {}
+                AstKind::CallExpression(c)
+                    if c.arguments.first()?.as_expression()?.node_id() == id
+                        && self.resolves_to_intact_global_method(
+                            &c.callee,
+                            "Object",
+                            "getOwnPropertyDescriptor",
+                        ) =>
+                {
+                    let AstKind::VariableDeclarator(d) = nodes.parent_kind(c.node_id.get()) else {
+                        return None;
+                    };
+                    let metadata = d.id.get_binding_identifier()?.symbol_id();
+                    let flags_only = self.semantic.symbol_references(metadata).all(|r| {
+                        matches!(nodes.parent_kind(r.node_id()), AstKind::StaticMemberExpression(m)
+                            if matches!(m.property.name.as_str(), "configurable" | "enumerable" | "writable"))
+                    });
+                    if self.scoping.symbol_is_mutated(metadata) || !flags_only {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        Some(())
     }
 
     // An inline descriptor can contain another local object. Later writes to that

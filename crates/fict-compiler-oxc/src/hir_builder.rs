@@ -42939,7 +42939,8 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
                 continue;
             }
             let captured = self.callback_captures(*argument);
-            if captured.is_empty() {
+            if captured.is_empty() || (index == 2 && self.setup_accessor(call, &captured).is_some())
+            {
                 continue;
             }
             self.diagnostics.push(EscapeDiagnosticFact {

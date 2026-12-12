@@ -5204,3 +5204,50 @@ test('snapshot analysis follows a getter or invoked method through its actual re
     await assertLiveDouble(setup)
   }
 })
+
+test('synchronous local accessors keep setup order without escaping their captures', async () => {
+  for (const setup of [
+    'const a={};Object.defineProperty(a,"x",{get(){return n*2},set(v){n=v}});const total=a.x',
+    'const a={};let local=$state(2);Object.defineProperty(a,"x",{get(){return local},set(v){local=v}});const later=()=>{a.x=3};const total=a.x*n',
+    'const a={};let local=$state(2);Object.defineProperty(a,"x",{get(){return local}});const d=Object.getOwnPropertyDescriptor(a,"x");const total=d.get()*n',
+    'const a={};let local=$state(2);Object.defineProperty(a,"x",{get(){return ()=>local}});const total=a.x()*n',
+    'const a={};let local=$state(2);Object.defineProperty(a,"x",{get(){return local}});const later=()=>{local++};const total=a.x*n',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R005')
+  }
+  for (const setup of [
+    'const a={};let local=$state(2);Object.defineProperty(a,"x",{get(){return local}});const v=a.x;const total=v*n',
+    'const a={};let local=$state(1);Object.defineProperty(a,"x",{get(){return local},set(v){local=v}});a.x=2;const v=a.x;const total=v*n',
+    'const a={};let local=$state(2);Reflect.defineProperty(a,"x",{get(){return local}});const v=a.x;const total=v*n',
+    'const a={};let local=$state(2);Object.defineProperty(a,"x",{get(){return local},enumerable:true});const d=Object.getOwnPropertyDescriptor(a,"x");const total=d?.enumerable?a.x*n:0',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})
+
+test('synchronous local accessors keep setup order across reads, writes and flag inspection', async () => {
+  const source = `import { $state } from 'fict'
+    export function Scenario(){
+      let n = $state(1)
+      const seen = []
+      const box = {}
+      Object.defineProperty(box, 'score', {
+        enumerable: true,
+        get(){ seen.push(+n); return n },
+        set(next){ n = next }
+      })
+      const before = box.score
+      box.score = 7
+      const after = box.score
+      const flags = Object.getOwnPropertyDescriptor(box, 'score')
+      return [before,after,flags.enumerable,seen]
+    }`
+  for (const strictGuarantee of [true, false]) {
+    const result = transform(source, { strictGuarantee })
+    assert.deepEqual(result.diagnostics, [])
+    assert.deepEqual(
+      await executeCommonJsAsync(result.code, { exportName: 'Scenario', arguments: [] }),
+      [1, 7, true, [1, 7]],
+    )
+  }
+})
