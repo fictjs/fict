@@ -2117,3 +2117,23 @@ test('memo checks bound helpers only when invoked and honors bound arguments', a
     'FICT-R006',
   )
 })
+
+test('array mutators through memo-local aliases retain receiver and callback checks', async () => {
+  for (const setup of [
+    'const xs=[1];const a=xs;a.fill(n);return a[0]*2',
+    'const xs=[n,0];const a=xs;const b=a;b.sort((x,y)=>x-y);return b[1]*2',
+    'const xs=[];const a=xs;a.push(n);return xs[0]*2',
+    'const xs=[1];const a=xs;const b=xs;b.fill(n);return a[0]*2',
+  ])
+    await assertLiveDouble('const total=$memo(()=>{' + setup + '})')
+  for (const setup of [
+    'const a=outside;a.fill(n);return a[0]*2',
+    'const xs=[n,0];const a=xs;a.sort(()=>{hits++;return 0});return a[0]*2',
+    'const xs=[n,0];const a=xs;xs.sort=()=>hits++;a.sort();return a[0]*2',
+  ])
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + setup + '})',
+      'FICT-M003',
+      'let hits=0;const outside=[1];',
+    )
+})

@@ -326,6 +326,21 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         Some(decl.init.as_ref()?.get_inner_expression())
     }
 
+    fn local_array_origin<'r>(&self, mut receiver: &'r Expression<'a>) -> Option<&'r Expression<'a>>
+    where
+        'a: 'r,
+    {
+        let mut seen = BTreeSet::new();
+        while seen.insert(receiver.node_id()) {
+            match self.local_literal(receiver)? {
+                Expression::ArrayExpression(_) => return Some(receiver),
+                alias @ Expression::Identifier(_) => receiver = alias,
+                _ => break,
+            }
+        }
+        None
+    }
+
     /// The general alias analysis counts a returned array as escaped. It is still local
     /// during evaluation if its uses are limited to indexing, method calls and the return.
     fn only_local_array_uses(&self, receiver: &Expression<'a>, method: &str) -> bool {
@@ -336,47 +351,80 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
             return false;
         };
         let nodes = self.semantic.nodes();
-        self.semantic.symbol_references(symbol).all(|reference| {
-            let mut parents = nodes.ancestor_kinds(reference.node_id()).skip_while(|kind| {
-                matches!(
-                    kind,
-                    AstKind::ParenthesizedExpression(_)
-                        | AstKind::TSAsExpression(_)
-                        | AstKind::TSNonNullExpression(_)
-                        | AstKind::TSSatisfiesExpression(_)
-                )
-            });
-            let member = match parents.next() {
-                Some(AstKind::StaticMemberExpression(member)) => {
-                    if member.property.name != method {
-                        return true;
-                    }
-                    member.span
-                }
-                Some(AstKind::ComputedMemberExpression(member)) => {
-                    if member.static_property_name().is_some_and(|key| key != method)
-                        || super::list_receivers::numeric_index(self.semantic, &member.expression)
-                    {
-                        return true;
-                    }
-                    member.span
-                }
-                Some(AstKind::ReturnStatement(_)) => return true,
-                Some(AstKind::ObjectProperty(_) | AstKind::ArrayExpression(_)) => {
-                    let outer = parents.find(|kind| {
-                        !matches!(
+        let mut pending = vec![symbol];
+        let mut visited = BTreeSet::new();
+        while let Some(symbol) = pending.pop() {
+            if !visited.insert(symbol) {
+                continue;
+            }
+            for reference in self.semantic.symbol_references(symbol) {
+                let mut parents = nodes
+                    .ancestor_kinds(reference.node_id())
+                    .skip_while(|kind| {
+                        matches!(
                             kind,
-                            AstKind::ObjectExpression(_)
-                                | AstKind::ObjectProperty(_)
-                                | AstKind::ArrayExpression(_)
+                            AstKind::ParenthesizedExpression(_)
+                                | AstKind::TSAsExpression(_)
+                                | AstKind::TSNonNullExpression(_)
+                                | AstKind::TSSatisfiesExpression(_)
                         )
                     });
-                    return matches!(outer, Some(AstKind::ReturnStatement(_)));
+                let member = match parents.next() {
+                    Some(AstKind::VariableDeclarator(d))
+                        if d.kind == VariableDeclarationKind::Const =>
+                    {
+                        let BindingPattern::BindingIdentifier(alias) = &d.id else {
+                            return false;
+                        };
+                        if !self.locals.0.contains(&alias.symbol_id()) {
+                            return false;
+                        }
+                        pending.push(alias.symbol_id());
+                        continue;
+                    }
+                    Some(AstKind::StaticMemberExpression(member)) => {
+                        if member.property.name != method {
+                            continue;
+                        }
+                        member.span
+                    }
+                    Some(AstKind::ComputedMemberExpression(member)) => {
+                        if member
+                            .static_property_name()
+                            .is_some_and(|key| key != method)
+                            || super::list_receivers::numeric_index(
+                                self.semantic,
+                                &member.expression,
+                            )
+                        {
+                            continue;
+                        }
+                        member.span
+                    }
+                    Some(AstKind::ReturnStatement(_)) => continue,
+                    Some(AstKind::ObjectProperty(_) | AstKind::ArrayExpression(_)) => {
+                        let outer = parents.find(|kind| {
+                            !matches!(
+                                kind,
+                                AstKind::ObjectExpression(_)
+                                    | AstKind::ObjectProperty(_)
+                                    | AstKind::ArrayExpression(_)
+                            )
+                        });
+                        if matches!(outer, Some(AstKind::ReturnStatement(_))) {
+                            continue;
+                        }
+                        return false;
+                    }
+                    _ => return false,
+                };
+                if !matches!(parents.next(), Some(AstKind::CallExpression(call)) if call.callee.span() == member)
+                {
+                    return false;
                 }
-                _ => return false,
-            };
-            matches!(parents.next(), Some(AstKind::CallExpression(call)) if call.callee.span() == member)
-        })
+            }
+        }
+        true
     }
 
     fn array_call_has_effects(
@@ -386,21 +434,23 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         method: &str,
     ) -> bool {
         let span = (call.span.start, call.span.end);
-        let literal = self.local_literal(receiver);
-        let local = matches!(receiver, Expression::ArrayExpression(_))
-            || matches!(literal, Some(Expression::ArrayExpression(_)));
-        if local {
+        let origin = self.local_array_origin(receiver);
+        if matches!(receiver, Expression::ArrayExpression(_)) || origin.is_some() {
             if self
                 .runtime_calls
                 .replaced_array_prototypes
                 .contains(method)
-                || (!self.runtime_calls.intact_array_methods.contains(&span)
-                    && !self.only_local_array_uses(receiver, method))
+                || ((origin.is_some_and(|root| root.node_id() != receiver.node_id())
+                    || !self.runtime_calls.intact_array_methods.contains(&span))
+                    && !self.only_local_array_uses(origin.unwrap_or(receiver), method))
             {
                 return true;
             }
         } else if fict_hir::is_mutating_array_method(method)
-            || matches!(literal, Some(Expression::ObjectExpression(_)))
+            || matches!(
+                self.local_literal(receiver),
+                Some(Expression::ObjectExpression(_))
+            )
             || (method != "toSorted" && self.is_effectful_call(call))
         {
             return true;
