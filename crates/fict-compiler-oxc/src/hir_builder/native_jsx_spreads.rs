@@ -15,7 +15,7 @@ use oxc::{
     syntax::operator::LogicalOperator,
 };
 
-use super::{identifier_symbol, source_span};
+use super::{identifier_symbol, literal_members::known_truthiness, source_span};
 
 /// Return the first spread attribute on every intrinsic JSX element.
 ///
@@ -351,20 +351,6 @@ impl<'s> NestingCheck<'s, '_> {
             JSXChild::ExpressionContainer(_) => self.child_matches(child),
             _ => false,
         }
-    }
-}
-
-fn known_truthiness(expression: &Expression<'_>) -> Option<bool> {
-    match expression.get_inner_expression() {
-        Expression::BooleanLiteral(value) => Some(value.value),
-        Expression::NullLiteral(_) => Some(false),
-        Expression::StringLiteral(value) => Some(!value.value.is_empty()),
-        Expression::NumericLiteral(value) => Some(value.value != 0.0),
-        Expression::JSXElement(_)
-        | Expression::JSXFragment(_)
-        | Expression::ObjectExpression(_)
-        | Expression::ArrayExpression(_) => Some(true),
-        _ => None,
     }
 }
 

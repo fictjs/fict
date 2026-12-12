@@ -5038,3 +5038,34 @@ test('reflective writes to plain local properties follow the actual data and rec
     await assertLiveDouble(setup)
   }
 })
+
+test('reactive property definitions must tolerate repeated setup effects', async () => {
+  for (const setup of [
+    'const a={};Object.defineProperty(a,"x",{value:n*2});const total=n*2',
+    'const a={};const d={value:n*2};Object.defineProperty(a,"x",d);const total=n*2',
+    'const a={};Object.defineProperties(a,{x:{value:n*2},y:{value:1}});const total=n*2',
+    'const a={};const b=a;Object.defineProperty(b,"x",{value:n*2});const total=n*2',
+    'const a={};const define=Object.defineProperty;define(a,"x",{value:n*2});const total=n*2',
+    'const a={};Object.defineProperty(a,"x",{configurable:false,writable:false,value:n*2});const total=n*2',
+    'const a={x:0};Object.defineProperty(a,"x",{configurable:false,writable:false,value:n*2});const total=n*2',
+    'const a=[];Object.defineProperty(a,0,{value:n*2});const total=n*2',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a={};Object.defineProperty(a,"x",{value:n*2,writable:true});const total=n*2',
+    'const a={};Object.defineProperty(a,"x",{value:n*2,configurable:true});const total=n*2',
+    'const a={};Object.defineProperties(a,{x:{value:n*2,configurable:true}});const total=n*2',
+    'const a={x:0};Object.defineProperty(a,"x",{value:n*2});const total=n*2',
+    'const a={};Reflect.defineProperty(a,"x",{value:n*2});const total=n*2',
+    'const a={};Object.defineProperty(a,"x",{value:untrack(()=>n*2)});const total=n*2',
+    'const a={};const ok=true;Object.defineProperty(a,"x",{value:n*2,writable:ok});const total=n*2',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+  for (const setup of [
+    'const a={};a.x=0;Object.defineProperty(a,"x",{value:n*2});const total=n*2',
+    'const a=[];Object.defineProperty(a,"length",{value:n*2});const total=n*2',
+  ])
+    assertStrictDiagnostic(setup, 'FICT-R002')
+})

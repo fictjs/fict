@@ -4,7 +4,14 @@
 use super::*;
 use invocation::owner;
 
+struct Update<'a> {
+    key: String,
+    value: &'a Expression<'a>,
+    protected: bool,
+}
+
 struct Write {
+    protected: bool,
     owner: NodeId,
     hook: bool,
     span: Span,
@@ -52,10 +59,46 @@ impl<'a> LetSnapshots<'_, 'a> {
         .then(|| value.node_id())
     }
 
-    fn updates(
-        &self,
-        kind: AstKind<'a>,
-    ) -> Option<(&'a Expression<'a>, Vec<(String, &'a Expression<'a>)>)> {
+    // New properties default to read-only and non-configurable. Redefining
+    // an existing data property instead preserves its omitted attributes.
+    fn protected(&self, target: &Expression<'a>, key: &str, d: &Expression<'a>) -> bool {
+        use literal_members::{known_truthiness, lookup, replacements, stored};
+        let existing = (key == "length"
+            && matches!(
+                stored(self.semantic, target),
+                Expression::ArrayExpression(_)
+            ))
+            || lookup(
+                self.semantic,
+                target,
+                vec![key.to_owned()],
+                PropertyKind::Init,
+                false,
+            )
+            .is_some()
+            || replacements(self.semantic, target, key).1;
+        !["writable", "configurable"].iter().any(|&name| {
+            let (mut values, replaced) = replacements(self.semantic, d, name);
+            if !replaced {
+                if let Some(initial) = lookup(
+                    self.semantic,
+                    d,
+                    vec![name.to_owned()],
+                    PropertyKind::Init,
+                    false,
+                ) {
+                    values.push(initial);
+                } else if !existing {
+                    return false;
+                }
+            }
+            values
+                .iter()
+                .all(|expr| known_truthiness(stored(self.semantic, expr)) == Some(true))
+        })
+    }
+
+    fn updates(&self, kind: AstKind<'a>) -> Option<(&'a Expression<'a>, Vec<Update<'a>>)> {
         let mut values = Vec::new();
         let target = match kind {
             AstKind::AssignmentExpression(a) => {
@@ -64,7 +107,11 @@ impl<'a> LetSnapshots<'_, 'a> {
                 if literal_members::access(self.semantic, m, PropertyKind::Set).is_some() {
                     return None;
                 }
-                values.push((key, &a.right));
+                values.push(Update {
+                    key,
+                    value: &a.right,
+                    protected: false,
+                });
                 m.object()
             }
             AstKind::CallExpression(c) => {
@@ -91,12 +138,25 @@ impl<'a> LetSnapshots<'_, 'a> {
                             false,
                         ));
                     }
-                    values.extend(data.into_iter().map(|v| (name.clone(), v)));
+                    let protected =
+                        global == "Object" && !data.is_empty() && self.protected(target, &name, d);
+                    values.extend(data.into_iter().map(|value| Update {
+                        key: name.clone(),
+                        value,
+                        protected,
+                    }));
                 };
                 match (global.as_str(), method.as_str()) {
                     ("Reflect", "set") => {
                         // A distinct fourth argument receives the new property.
-                        return Some((arg(3).unwrap_or(target), vec![(key()?, arg(2)?)]));
+                        return Some((
+                            arg(3).unwrap_or(target),
+                            vec![Update {
+                                key: key()?,
+                                value: arg(2)?,
+                                protected: false,
+                            }],
+                        ));
                     }
                     ("Object" | "Reflect", "defineProperty") => descriptor(key()?, arg(2)?),
                     ("Object", "defineProperties") => {
@@ -160,7 +220,12 @@ impl<'a> LetSnapshots<'_, 'a> {
                 continue;
             }
             let site = node.kind().span();
-            for (key, value) in values {
+            for Update {
+                key,
+                value,
+                protected,
+            } in values
+            {
                 let slot = (root, key);
                 if matches!(node.kind(), AstKind::AssignmentExpression(a) if a.operator == OxcAssignmentOperator::Assign)
                     && self.is_unconditional_setup(node.id(), home)
@@ -188,7 +253,9 @@ impl<'a> LetSnapshots<'_, 'a> {
                         hook,
                         span: site,
                         end: u32::MAX,
-                        reported: false,
+                        // Repeating this effect can throw even with no subsequent reader.
+                        protected,
+                        reported: protected,
                     });
                 }
             }
@@ -271,7 +338,11 @@ impl<'a> LetSnapshots<'_, 'a> {
                 Diagnostic::new(
                     DiagnosticCode::new("FICT-R006").expect("diagnostic literal"),
                     DiagnosticSeverity::Warning,
-                    "A plain local property stores a reactive read. Consumers of the property cannot observe later writes.",
+                    if w.protected {
+                        "A reactive property definition can run again with a new value and throw when redefining a non-configurable, read-only property."
+                    } else {
+                        "A plain local property stores a reactive read. Consumers of the property cannot observe later writes."
+                    },
                 )
                 .with_primary_span(source_span(w.span)).with_guarantee_class(GuaranteeClass::Fallback)
                 .with_help(

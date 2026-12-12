@@ -12,6 +12,20 @@ use oxc::{
 
 use super::{identifier_symbol, static_from_entries_key_name};
 
+pub(super) fn known_truthiness(expression: &Expression<'_>) -> Option<bool> {
+    match expression.get_inner_expression() {
+        Expression::BooleanLiteral(value) => Some(value.value),
+        Expression::NullLiteral(_) => Some(false),
+        Expression::StringLiteral(value) => Some(!value.value.is_empty()),
+        Expression::NumericLiteral(value) => Some(value.value != 0.0),
+        Expression::JSXElement(_)
+        | Expression::JSXFragment(_)
+        | Expression::ObjectExpression(_)
+        | Expression::ArrayExpression(_) => Some(true),
+        _ => None,
+    }
+}
+
 pub(super) fn getters(
     semantic: &Semantic<'_>,
     bindings: &BTreeMap<SymbolId, fict_hir::BindingId>,
