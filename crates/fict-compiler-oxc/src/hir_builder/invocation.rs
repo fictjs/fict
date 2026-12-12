@@ -610,10 +610,14 @@ fn expanded_array<'a>(
                 };
                 match seen.get(&array.node_id.get()) {
                     Some(Some(range)) => {
-                        // Iterator analysis needs each distinct input only once.
-                        // Preserve endpoints for reductions without materializing
-                        // an exponentially repeated alias graph.
-                        if limit == usize::MAX && !range.is_empty() {
+                        // Rest slots and reductions observe both position and
+                        // multiplicity. Keep ordinary repetitions exact. Only
+                        // summarize repetitions beyond the existing array
+                        // provenance limit, retaining both endpoints.
+                        if limit == usize::MAX
+                            && out.len() >= MAX_PRECISE_ARRAY_PROVENANCE_SLOTS
+                            && range.len() > 2
+                        {
                             out.push(out[range.start]);
                             out.push(out[range.end - 1]);
                         } else {

@@ -3844,3 +3844,28 @@ test('reduction inputs retain forwarded arrays and seeds across call order', asy
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('repeated array spreads preserve positions and the number of reduction steps', async () => {
+  for (const body of [
+    'const a=[1];[...a,...a].reduce(a=>a(),()=>()=>hits++)',
+    'const a=[1,2,3];[...a,...a].reduce(a=>a(),()=>()=>()=>()=>()=>()=>hits++)',
+    'const a=[()=>0,()=>hits++,()=>0];const use=(...x)=>x[4]();use(...[...a,...a])',
+    'const a=[1,2,3];const use=(...x)=>x[6]();use(...[...a,...a],()=>hits++)',
+    'const a=[1,2,3];const b=[...a,...a];const fn=(...x)=>x[6]();fn.apply(null,[...b,()=>hits++])',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const a=[1];[...a,...a].reduce(a=>a(),()=>()=>()=>hits++)',
+    'const a=[1];const use=(...x)=>x[2]();use(...[...a,...a],()=>0,()=>hits++)',
+    'const a=[()=>0,()=>0,()=>hits++];const use=(...x)=>x[4]();use(...[...a,...a])',
+    'const a=[1,2,3];const use=(...x)=>x[6]();use(...[...a,...a],()=>0,()=>hits++)',
+    'const a=[1,2,3];const b=[...a,...a];const fn=(...x)=>x[6]();fn.apply(null,[...b,()=>0,()=>hits++])',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
