@@ -93,25 +93,26 @@ const ARRAY_MUTATORS = new Set([
 
 const BOUND_METHOD_CACHE = new WeakMap<object, Map<string | symbol, BoundMethodEntry>>()
 
-function clearBoundMethod(target: object, prop: string | symbol): void {
+function clearBoundMethod(target: object, prop: string | symbol, keep?: unknown): void {
   const methods = BOUND_METHOD_CACHE.get(target)
+  if (methods?.get(prop)?.ref === keep) return
   if (methods?.delete(prop) && !methods.size) BOUND_METHOD_CACHE.delete(target)
 }
 
 /** Special key for tracking iteration (Object.keys, for-in, etc.) */
 const ITERATE_KEY = Symbol('iterate')
 
-/** Tokens used to invalidate a value signal without evaluating an accessor. */
-const ACCESSOR_INVALIDATIONS = new WeakSet<object>()
+/** Tokens used to invalidate a value signal without evaluating or wrapping it. */
+const VALUE_INVALIDATIONS = new WeakSet<object>()
 
-function createAccessorInvalidation(): object {
+function createValueInvalidation(): object {
   const token = {}
-  ACCESSOR_INVALIDATIONS.add(token)
+  VALUE_INVALIDATIONS.add(token)
   return token
 }
 
-function isAccessorInvalidation(value: unknown): boolean {
-  return typeof value === 'object' && value !== null && ACCESSOR_INVALIDATIONS.has(value)
+function isValueInvalidation(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && VALUE_INVALIDATIONS.has(value)
 }
 
 /**
@@ -185,13 +186,16 @@ function publishVisibleValue(
   prop: string | symbol,
   own?: PropertyDescriptor,
 ): void {
-  clearBoundMethod(target, prop)
   const signal = SIGNAL_CACHE.get(target)?.[prop]
+  const descriptor = own ?? (signal && getPropertyDescriptor(target, prop))
+  const value = descriptor?.value
+  const exact = mustReturnExactDataValue(descriptor)
+  clearBoundMethod(target, prop, !exact && value)
   if (signal) {
-    const descriptor = own ?? getPropertyDescriptor(target, prop)
-    signal(
-      descriptor && !('value' in descriptor) ? createAccessorInvalidation() : descriptor?.value,
-    )
+    // A frozen data property exposes the exact value, even if the raw
+    // reference behind a previously proxied object or bound method is unchanged.
+    const unwrap = exact && (typeof value === 'function' || PROXY_CACHE.has(value))
+    signal((descriptor && !('value' in descriptor)) || unwrap ? createValueInvalidation() : value)
   }
   triggerPresence(target, prop)
 }
@@ -271,9 +275,8 @@ function notifyWrite(
   }
 }
 
-function mustReturnExactDataValue(target: object, prop: string | symbol): boolean {
-  const descriptor = Object.getOwnPropertyDescriptor(target, prop)
-  return !!descriptor && 'value' in descriptor && !descriptor.configurable && !descriptor.writable
+function mustReturnExactDataValue(descriptor: PropertyDescriptor | undefined): boolean {
+  return descriptor?.configurable === false && descriptor.writable === false
 }
 
 function descriptorShapeChanged(
@@ -375,7 +378,7 @@ export function $store<T extends object>(initialValue: T): T {
       } catch (error) {
         // A consumer that catches a getter error must be able to retry, even
         // if the first successful value is undefined.
-        getSignal(target, prop, createAccessorInvalidation())()
+        getSignal(target, prop, createValueInvalidation())()
         throw error
       }
       // Always touch the signal so reference changes to this property are tracked,
@@ -388,7 +391,7 @@ export function $store<T extends object>(initialValue: T): T {
       if (
         isDev &&
         currentValue !== trackedValue &&
-        !isAccessorInvalidation(trackedValue) &&
+        !isValueInvalidation(trackedValue) &&
         !getPropertyDescriptor(target, prop)?.get &&
         !SKIP_MUTATION_WARNING_PROPS.includes(prop) &&
         !MUTATION_WARNED.has(target)
@@ -398,7 +401,7 @@ export function $store<T extends object>(initialValue: T): T {
       }
 
       if (typeof currentValue === 'function') {
-        if (mustReturnExactDataValue(target, prop)) {
+        if (mustReturnExactDataValue(Reflect.getOwnPropertyDescriptor(target, prop))) {
           return currentValue
         }
 
@@ -426,7 +429,7 @@ export function $store<T extends object>(initialValue: T): T {
 
       // If the value is an object/array, we recursively wrap it in a store
       if (typeof currentValue === 'object' && currentValue !== null) {
-        if (mustReturnExactDataValue(target, prop)) {
+        if (mustReturnExactDataValue(Reflect.getOwnPropertyDescriptor(target, prop))) {
           return currentValue
         }
 

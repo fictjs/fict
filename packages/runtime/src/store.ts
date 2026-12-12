@@ -87,9 +87,8 @@ function getPropertyDescriptor(
   return undefined
 }
 
-function mustReturnExactDataValue(target: object, prop: string | symbol): boolean {
-  const descriptor = Reflect.getOwnPropertyDescriptor(target, prop)
-  return !!descriptor && 'value' in descriptor && !descriptor.configurable && !descriptor.writable
+function mustReturnExactDataValue(descriptor: PropertyDescriptor | undefined): boolean {
+  return descriptor?.configurable === false && descriptor.writable === false
 }
 
 function descriptorShapeChanged(
@@ -320,7 +319,11 @@ function wrap<T>(value: T): T {
       track(target, prop, value, true)
 
       // Recursively wrap objects
-      if (value !== null && typeof value === 'object' && mustReturnExactDataValue(target, prop)) {
+      if (
+        value !== null &&
+        typeof value === 'object' &&
+        mustReturnExactDataValue(Reflect.getOwnPropertyDescriptor(target, prop))
+      ) {
         return value
       }
       return wrap(value)
@@ -352,7 +355,6 @@ function wrap<T>(value: T): T {
       return result
     },
     defineProperty(target, prop, descriptor) {
-      const hadKey = Object.prototype.hasOwnProperty.call(target, prop)
       const oldLength = Array.isArray(target) ? target.length : undefined
       const oldDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
       const result = Reflect.defineProperty(target, prop, descriptor)
@@ -361,13 +363,20 @@ function wrap<T>(value: T): T {
       if (!result && !(Array.isArray(target) && prop === 'length')) return false
 
       const nextDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
-      const hasKey = Object.prototype.hasOwnProperty.call(target, prop)
-      if (nextDescriptor && !('value' in nextDescriptor)) invalidateProperty(target, prop)
-      else trigger(target, prop, nextDescriptor?.value, true)
+      if (!descriptorContentChanged(oldDescriptor, nextDescriptor)) return result
+      // Locking an object-valued property forces the proxy to expose the
+      // raw object even when the stored reference did not change.
+      if (
+        nextDescriptor &&
+        (!('value' in nextDescriptor) ||
+          (mustReturnExactDataValue(nextDescriptor) && proxyCache.has(nextDescriptor.value)))
+      ) {
+        invalidateProperty(target, prop)
+      } else trigger(target, prop, nextDescriptor?.value, true)
       triggerPresence(target, prop)
       triggerDescriptor(target, prop)
 
-      if (hadKey !== hasKey || descriptorShapeChanged(oldDescriptor, nextDescriptor)) {
+      if (descriptorShapeChanged(oldDescriptor, nextDescriptor)) {
         trigger(target, ITERATE_KEY)
       }
 

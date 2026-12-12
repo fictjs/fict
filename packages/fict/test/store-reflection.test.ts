@@ -10,6 +10,56 @@ describe.each([
   ['$store', $store],
   ['createStore', internalStore],
 ] as const)('%s property updates', (_, store) => {
+  it.each(['freeze', 'define', 'accessor'])(
+    'updates readers when a locked property must return the original object (%s)',
+    kind => {
+      const child = { total: 1 }
+      const state = store(
+        kind === 'accessor'
+          ? {
+              get child() {
+                return child
+              },
+            }
+          : { child },
+      )
+      const identities: boolean[] = []
+      const stop = createEffect(() => {
+        identities.push(state.child === child)
+      })
+      try {
+        batch(() => {
+          if (kind === 'freeze') Object.freeze(state)
+          else
+            Object.defineProperty(state, 'child', {
+              value: child,
+              configurable: false,
+              writable: false,
+            })
+        })
+        expect(state.child).toBe(child)
+        batch(() => Object.freeze(state))
+        expect(identities).toEqual([false, true])
+      } finally {
+        stop()
+      }
+    },
+  )
+
+  it('keeps primitive readers stable when only property flags change', () => {
+    const state = store({ total: 1 })
+    const values: number[] = []
+    const stop = createEffect(() => {
+      values.push(state.total)
+    })
+    try {
+      batch(() => Object.freeze(state))
+      expect(values).toEqual([1])
+    } finally {
+      stop()
+    }
+  })
+
   it('does not subscribe a writer to the implicit descriptor read', () => {
     const state = store({ total: 0 })
     let writes = 0
@@ -72,4 +122,24 @@ describe.each([
       }
     },
   )
+})
+
+it('updates readers when freezing a public store releases a bound method', () => {
+  const method = () => 1
+  const state = $store({ method })
+  const identities: boolean[] = []
+  const bound = state.method
+  const stop = createEffect(() => {
+    identities.push(state.method === method)
+  })
+  try {
+    batch(() => Object.seal(state))
+    expect(state.method).toBe(bound)
+    expect(identities).toEqual([false])
+    batch(() => Object.freeze(state))
+    expect(state.method).toBe(method)
+    expect(identities).toEqual([false, true])
+  } finally {
+    stop()
+  }
 })
