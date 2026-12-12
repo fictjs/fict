@@ -2315,7 +2315,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         }
         let mut class_bindings = ClassBindingCollector::new(self.semantic);
         if !self.semantic.classes().declarations.is_empty() {
-            class_bindings.visit_program(program);
+            class_bindings.analyze(program);
         }
         let mut mutations = MutationCollector {
             iteration_projections: BTreeMap::new(),

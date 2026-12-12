@@ -6702,3 +6702,124 @@ test('preserve write order and default reads in repeated component targets', () 
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+function assertClassSite(code, index) {
+  const tags = [...code.matchAll(/<[A-Z][.\w]*\s*\/>/g)]
+  const expected =
+    index < 0 ? [] : [{ start: tags[index].index, end: tags[index].index + tags[index][0].length }]
+  for (const fineGrainedDom of [true, false]) {
+    for (const strictGuarantee of [true, false]) {
+      const result = transform(code, { fineGrainedDom, strictGuarantee })
+      const errors = result.diagnostics.filter(d => d.severity === 'error')
+      assert.deepEqual(
+        errors.map(d => [d.code, d.primarySpan]),
+        expected.map(span => ['FICT-COMPONENT-CLASS', span]),
+        code,
+      )
+      assert.equal(Boolean(result.code), index < 0, code)
+    }
+  }
+}
+
+test('check class components at each JSX use and isolate uncalled bodies', () => {
+  for (const [code, index] of [
+    ['let View=class{}; const first=<View/>; View=()=>null; export const last=<View/>', 0],
+    ['let View=()=>null; const first=<View/>; View=class{}; export const last=<View/>', 1],
+    [
+      'export function Parent(){let View=class{};const first=<View/>;View=()=>null;return <View/>}',
+      0,
+    ],
+    [
+      'export function Parent(){let View=()=>null;const first=<View/>;View=class{};return <View/>}',
+      1,
+    ],
+    [
+      'let View=class{}; function unused(){View=()=>null} export function Parent(){return <View/>}',
+      0,
+    ],
+    [
+      'let View=()=>null; function unused(){View=class{}} export function Parent(){return <View/>}',
+      -1,
+    ],
+    ['let View=class{}; export function Parent(){return <View/>} View=()=>null', -1],
+    ['let View=()=>null; export function Parent(){return <View/>} View=class{}', 0],
+    [
+      'const UI={View:class{}};function unused(){UI.View=()=>null}export function Parent(){return <UI.View/>}',
+      0,
+    ],
+    [
+      'const UI={View:()=>null};function unused(){UI.View=class{}}export function Parent(){return <UI.View/>}',
+      -1,
+    ],
+    ['let View=class{};export function Parent(){View=()=>null;return <View/>}', -1],
+    ['let View=()=>null;export function Parent(){View=class{};return <View/>}', 0],
+    [
+      'let View=class{};export function Child(){View=()=>null;return <View/>}export function Parent(){return <View/>}',
+      1,
+    ],
+    [
+      'let View=()=>null;export function Child(){View=class{};return <View/>}export function Parent(){return <View/>}',
+      0,
+    ],
+    [
+      'let View=class{};const set=()=>View=()=>null; set();export function Parent(){return <View/>}',
+      -1,
+    ],
+    [
+      'let View=()=>null;const set=()=>View=class{}; set();export function Parent(){return <View/>}',
+      0,
+    ],
+    [
+      'const UI={View:class{}};const first=<UI.View/>;UI.View=()=>null;export const last=<UI.View/>',
+      0,
+    ],
+    [
+      'const UI={View:()=>null};const first=<UI.View/>;UI.View=class{};export const last=<UI.View/>',
+      1,
+    ],
+    [
+      'const UI={View:class{}};const A=UI;const x=()=>A.View=()=>null;export function Parent(){return <UI.View/>}',
+      0,
+    ],
+    [
+      'let View=class{};function build(){let View=()=>null;return <View/>}export const result=<View/>',
+      1,
+    ],
+    [
+      'let View=()=>null;function build(){let View=class{};return <View/>}export const result=<View/>',
+      0,
+    ],
+    ['let View=()=>null;function prepare(){View=class{}}prepare();export const result=<View/>', 0],
+    [
+      'let View=()=>null;function prepare(){View=class{}}prepare();View=()=>null;prepare();export const result=<View/>',
+      0,
+    ],
+    [
+      'let View=class{};const reset=()=>{View=()=>null};reset();View=class{};reset();export const result=<View/>',
+      -1,
+    ],
+    ['let View=class{};function prepare(){View=()=>null}export const result=<View/>;prepare()', 0],
+    ['let View=()=>null;function prepare(){View=class{}}export const result=<View/>;prepare()', -1],
+    [
+      'export function Parent(){const UI={View:class{}};const x=()=>{UI.View=()=>null};return <UI.View/>}',
+      0,
+    ],
+    [
+      'class X{};const UI={View:()=>null};function a(){UI.View=X;return <UI.View/>}export const result=<UI.View/>',
+      0,
+    ],
+    [
+      'let View=class{};function outer(){const View=()=>null;return ()=> <View/>}export function Parent(){return <View/>}',
+      1,
+    ],
+    [
+      'let View=()=>null;const First=()=>View=class{};const Second=()=>{First();return <View/>};export const last=<View/>',
+      0,
+    ],
+    [
+      'let View=class{};const a=()=>b();const b=()=>a();export function Parent(){return <View/>}',
+      0,
+    ],
+  ])
+    assertClassSite(code, index)
+})

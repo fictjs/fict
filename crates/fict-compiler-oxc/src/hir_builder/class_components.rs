@@ -2,17 +2,72 @@
 //! an object alias shares its slots, and a spread copies those slots once.
 
 use super::*;
-use oxc::ast_visit::walk;
 use oxc::syntax::node::NodeId;
 
 // A missing destructured field assigns undefined. Program nodes never occur
 // as values, so this also works for holes that have no expression of their own.
 const MISSING: NodeId = NodeId::ROOT;
 
+#[derive(Default)]
+struct Body {
+    operations: Vec<NodeId>,
+    nested: Vec<NodeId>,
+}
+
+#[derive(Default)]
+struct Schedule {
+    stack: Vec<NodeId>,
+    bodies: BTreeMap<NodeId, Body>,
+}
+
+impl Schedule {
+    fn current(&mut self) -> &mut Body {
+        self.bodies
+            .entry(self.stack.last().copied().unwrap_or(NodeId::ROOT))
+            .or_default()
+    }
+}
+
+impl<'a> Visit<'a> for Schedule {
+    fn enter_node(&mut self, node: AstKind<'a>) {
+        match node {
+            AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => {
+                self.current().nested.push(node.node_id());
+                self.stack.push(node.node_id());
+            }
+            // The tag is selected before its attributes and children run.
+            AstKind::JSXElement(_) => self.current().operations.push(node.node_id()),
+            _ => {}
+        }
+    }
+
+    fn leave_node(&mut self, node: AstKind<'a>) {
+        match node {
+            AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => {
+                self.stack.pop();
+            }
+            AstKind::VariableDeclarator(_)
+            | AstKind::AssignmentExpression(_)
+            | AstKind::ObjectExpression(_)
+            | AstKind::ArrayExpression(_)
+            | AstKind::Class(_)
+            | AstKind::CallExpression(_) => self.current().operations.push(node.node_id()),
+            _ => {}
+        }
+    }
+}
+
+enum Change {
+    Local(SymbolId, NodeId),
+    Field(NodeId, String, Option<NodeId>),
+}
+
 pub(super) struct ClassBindingCollector<'s> {
     semantic: &'s Semantic<'s>,
     // Reactive escapes need the original class body, even after a reassignment.
     pub(super) bindings: BTreeMap<SymbolId, SourceSpan>,
+    rejected: BTreeSet<SourceSpan>,
+    changes: Vec<Change>,
     values: BTreeMap<SymbolId, NodeId>,
     fields: BTreeMap<NodeId, BTreeMap<String, NodeId>>,
 }
@@ -22,8 +77,126 @@ impl<'s> ClassBindingCollector<'s> {
         Self {
             semantic,
             bindings: BTreeMap::new(),
+            rejected: BTreeSet::new(),
+            changes: Vec::new(),
             values: BTreeMap::new(),
             fields: BTreeMap::new(),
+        }
+    }
+
+    pub(super) fn analyze(&mut self, program: &Program<'_>) {
+        enum Step {
+            Run(NodeId),
+            Enter(NodeId, bool),
+            Leave(NodeId, Option<usize>),
+        }
+        let mut schedule = Schedule::default();
+        schedule.visit_program(program);
+        let mut active = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut remaining = projection_budget::MAX_SYNTHESIZED_ALIAS_STATES;
+        let mut pending = vec![Step::Enter(NodeId::ROOT, false)];
+        while let Some(step) = pending.pop() {
+            match step {
+                Step::Enter(id, deferred) => {
+                    let Some(body) = schedule.bodies.get(&id) else {
+                        continue;
+                    };
+                    if active.contains(&id) {
+                        continue;
+                    }
+                    if !seen.insert(id) {
+                        if deferred {
+                            continue;
+                        }
+                        // Bound repeated calls without charging the first visit to any body.
+                        let Some(left) =
+                            remaining.checked_sub(body.operations.len() + body.nested.len())
+                        else {
+                            continue;
+                        };
+                        remaining = left;
+                    }
+                    active.insert(id);
+                    pending.push(Step::Leave(id, deferred.then_some(self.changes.len())));
+                    // A body without an observed call sees the final state of its
+                    // enclosing scope. Its own writes must not leak to a sibling.
+                    pending.extend(body.nested.iter().rev().map(|&id| Step::Enter(id, true)));
+                    pending.extend(body.operations.iter().rev().copied().map(Step::Run));
+                }
+                Step::Leave(id, checkpoint) => {
+                    active.remove(&id);
+                    if let Some(from) = checkpoint {
+                        self.restore(from);
+                    }
+                }
+                Step::Run(id) => match self.semantic.nodes().get_node(id).kind() {
+                    AstKind::Class(c) => self.class(c),
+                    AstKind::VariableDeclarator(d) => self.declare(d),
+                    AstKind::ObjectExpression(o) => self.object(o),
+                    AstKind::ArrayExpression(a) => self.array(a),
+                    AstKind::AssignmentExpression(a) => self.assign(a),
+                    AstKind::JSXElement(e) => self.check(e),
+                    AstKind::CallExpression(c) => {
+                        let callee = self.value(&c.callee);
+                        if invocation::synchronous(self.semantic.nodes().get_node(callee).kind())
+                            .is_some()
+                        {
+                            pending.push(Step::Enter(callee, false));
+                        }
+                    }
+                    _ => {}
+                },
+            }
+        }
+    }
+
+    fn check(&mut self, element: &JSXElement<'_>) {
+        let tag = raw_jsx_name(self.semantic.scoping(), &element.opening_element.name);
+        let value = match tag {
+            RawJsxName::Component(s) => Some(self.local(s)),
+            RawJsxName::Member { root, properties } => self.select(self.local(root), &properties),
+            _ => None,
+        };
+        if value
+            .is_some_and(|v| matches!(self.semantic.nodes().get_node(v).kind(), AstKind::Class(_)))
+        {
+            self.rejected.insert(source_span(element.span));
+        }
+    }
+
+    fn write(&mut self, symbol: SymbolId, value: NodeId) {
+        self.changes.push(Change::Local(symbol, self.local(symbol)));
+        self.values.insert(symbol, value);
+        if let AstKind::Class(c) = self.semantic.nodes().get_node(value).kind() {
+            self.bindings.insert(symbol, source_span(c.span));
+        }
+    }
+
+    fn put(&mut self, dest: NodeId, key: String, value: NodeId) {
+        let old = self
+            .fields
+            .entry(dest)
+            .or_default()
+            .insert(key.clone(), value);
+        self.changes.push(Change::Field(dest, key, old));
+    }
+
+    fn restore(&mut self, from: usize) {
+        for change in self.changes.drain(from..).rev() {
+            match change {
+                Change::Local(symbol, old) => {
+                    self.values.insert(symbol, old);
+                }
+                Change::Field(dest, key, old) => {
+                    let slots = self.fields.entry(dest).or_default();
+                    if let Some(v) = old {
+                        slots.insert(key, v);
+                    } else {
+                        slots.remove(&key);
+                    }
+                }
+            }
         }
     }
 
@@ -106,18 +279,14 @@ impl<'s> ClassBindingCollector<'s> {
         path.reverse();
         self.select(value, &path).unwrap_or_else(|| expr.node_id())
     }
-}
 
-impl<'a> Visit<'a> for ClassBindingCollector<'_> {
-    fn visit_class(&mut self, class: &Class<'a>) {
+    fn class(&mut self, class: &Class<'_>) {
         if let Some(symbol) = class.id.as_ref().and_then(|id| id.symbol_id.get()) {
             self.bindings.insert(symbol, source_span(class.span));
         }
-        walk::walk_class(self, class);
     }
 
-    fn visit_variable_declarator(&mut self, d: &VariableDeclarator<'a>) {
-        walk::walk_variable_declarator(self, d);
+    fn declare(&mut self, d: &VariableDeclarator<'_>) {
         let Some(init) = &d.init else { return };
         if let Some(id) = d.id.get_binding_identifier()
             && let Expression::ClassExpression(c) = init.get_inner_expression()
@@ -170,8 +339,7 @@ impl<'a> Visit<'a> for ClassBindingCollector<'_> {
         }
     }
 
-    fn visit_object_expression(&mut self, object: &ObjectExpression<'a>) {
-        walk::walk_object_expression(self, object);
+    fn object(&mut self, object: &ObjectExpression<'_>) {
         let mut slots = BTreeMap::new();
         for entry in &object.properties {
             match entry {
@@ -195,8 +363,7 @@ impl<'a> Visit<'a> for ClassBindingCollector<'_> {
         self.fields.insert(object.node_id.get(), slots);
     }
 
-    fn visit_array_expression(&mut self, array: &ArrayExpression<'a>) {
-        walk::walk_array_expression(self, array);
+    fn array(&mut self, array: &ArrayExpression<'_>) {
         let mut slots = BTreeMap::new();
         for (i, element) in array.elements.iter().enumerate() {
             if element.is_spread() {
@@ -209,8 +376,7 @@ impl<'a> Visit<'a> for ClassBindingCollector<'_> {
         self.fields.insert(array.node_id.get(), slots);
     }
 
-    fn visit_assignment_expression(&mut self, a: &AssignmentExpression<'a>) {
-        walk::walk_assignment_expression(self, a);
+    fn assign(&mut self, a: &AssignmentExpression<'_>) {
         if a.operator != OxcAssignmentOperator::Assign {
             return;
         }
@@ -237,7 +403,7 @@ impl<'a> Visit<'a> for ClassBindingCollector<'_> {
                         if let Some(d) = &t.init {
                             value = self.defaulted(value, d);
                         }
-                        self.values.insert(id, value);
+                        self.write(id, value);
                     }
                     continue;
                 }
@@ -245,15 +411,12 @@ impl<'a> Visit<'a> for ClassBindingCollector<'_> {
             if let Some(id) = direct_assignment_target_identifier(target)
                 && let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
             {
-                self.values.insert(symbol, value);
-                if let AstKind::Class(c) = self.semantic.nodes().get_node(value).kind() {
-                    self.bindings.insert(symbol, source_span(c.span));
-                }
+                self.write(symbol, value);
             } else if let Some(m) = assignment_target_member(target)
                 && let Some(key) = literal_members::member_key(self.semantic, m)
             {
                 let dest = self.value(m.object());
-                self.fields.entry(dest).or_default().insert(key, value);
+                self.put(dest, key, value);
             } else if let Some(fields) = self.fields.get(&value) {
                 let first = pending.len();
                 if let AssignmentTarget::ArrayAssignmentTarget(p) = target {
@@ -312,13 +475,7 @@ impl Builder<'_, '_> {
                 RawJsxName::Member { root, properties } => (*root, properties.as_slice()),
                 _ => continue,
             };
-            let Some(value) = classes.select(classes.local(root), properties) else {
-                continue;
-            };
-            if !matches!(
-                self.semantic.nodes().get_node(value).kind(),
-                AstKind::Class(_)
-            ) {
+            if !classes.rejected.contains(span) {
                 continue;
             }
             let mut name = self.semantic.scoping().symbol_name(root).to_owned();
