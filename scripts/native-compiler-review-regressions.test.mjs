@@ -8059,3 +8059,23 @@ test('choose JSX catch handlers only for possible exceptions and preserve thrown
     assertClassComponent(make + 'make(false);const View=make(true)', 'View', first !== 'F')
   }
 })
+
+test('snapshot thrown JSX values before running intervening finalizers', () => {
+  const prefix = 'const C=class {},F=()=>null;'
+  for (const [first, last] of [
+    ['C', 'F'],
+    ['F', 'C'],
+  ]) {
+    const start = prefix + 'let View=' + first + ';'
+    for (const body of [
+      'try{throw View}finally{View=' + last + '}',
+      'try{try{throw View}finally{View=' + last + '}}finally{}',
+    ])
+      assertClassComponent(start + 'try{' + body + '}catch(e){View=e}', 'View', first === 'C')
+    assertClassComponent(
+      start + 'try{try{throw View}finally{throw ' + last + '}}catch(e){View=e}',
+      'View',
+      last === 'C',
+    )
+  }
+})

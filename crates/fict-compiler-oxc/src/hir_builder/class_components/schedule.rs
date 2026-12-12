@@ -277,9 +277,10 @@ impl<'a> Visit<'a> for Schedule<'a> {
             self.current().may_throw = true;
         }
         match node {
-            AstKind::ThrowStatement(_) => {
-                self.current().operations.push(Step::Jump(node.node_id()))
-            }
+            AstKind::ThrowStatement(_) => self
+                .current()
+                .operations
+                .push(Step::Jump(node.node_id(), None)),
             AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => {
                 self.stack.pop();
             }
@@ -292,12 +293,14 @@ impl<'a> Visit<'a> for Schedule<'a> {
                     Step::BreakTarget(node.node_id()),
                 ]);
             }
-            AstKind::BreakStatement(b) if b.label.is_none() => {
-                self.current().operations.push(Step::Jump(node.node_id()))
-            }
-            AstKind::ContinueStatement(c) if c.label.is_none() => {
-                self.current().operations.push(Step::Jump(node.node_id()))
-            }
+            AstKind::BreakStatement(b) if b.label.is_none() => self
+                .current()
+                .operations
+                .push(Step::Jump(node.node_id(), None)),
+            AstKind::ContinueStatement(c) if c.label.is_none() => self
+                .current()
+                .operations
+                .push(Step::Jump(node.node_id(), None)),
             AstKind::VariableDeclarator(_)
             | AstKind::ReturnStatement(_)
             | AstKind::AssignmentExpression(_)

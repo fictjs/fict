@@ -32,7 +32,7 @@ enum Entry {
 }
 #[derive(Clone, Copy)]
 enum Step {
-    Jump(NodeId),
+    Jump(NodeId, Option<Value>),
     NextIteration(NodeId),
     BreakTarget(NodeId),
     Branch(NodeId, usize, usize),
@@ -220,12 +220,20 @@ impl<'s> ClassBindingCollector<'s> {
                 }
                 Step::NextIteration(_) | Step::BreakTarget(_) => {}
                 Step::Catch(_, len) => pending.truncate(pending.len() - len),
-                Step::Jump(id) => {
+                Step::Jump(id, saved) => {
                     // The pending stack also contains loops that have not started yet.
                     let nodes = self.semantic.nodes();
                     let kind = nodes.get_node(id).kind();
                     let next = matches!(kind, AstKind::ContinueStatement(_));
-                    let throwing = matches!(kind, AstKind::ThrowStatement(_));
+                    // JavaScript evaluates the operand once, before any finally
+                    // block on the way to the handler can reassign it.
+                    let exception = match kind {
+                        AstKind::ThrowStatement(t) => {
+                            Some(saved.unwrap_or_else(|| self.value(&t.argument)))
+                        }
+                        _ => None,
+                    };
+                    let throwing = exception.is_some();
                     let boundary = |s: &Step| match s {
                         Step::Catch(h, _) if throwing => {
                             nodes.ancestor_ids(id).any(|a| a == nodes.parent_id(*h))
@@ -251,11 +259,11 @@ impl<'s> ClassBindingCollector<'s> {
                     }
                     pending.truncate(at + 1);
                     let mut bind_error = |h| {
-                        if let (AstKind::CatchClause(c), AstKind::ThrowStatement(t)) =
-                            (nodes.get_node(h).kind(), kind)
+                        if let (AstKind::CatchClause(c), Some(value)) =
+                            (nodes.get_node(h).kind(), exception)
                             && let Some(p) = &c.param
                         {
-                            self.bind(&p.pattern, self.value(&t.argument));
+                            self.bind(&p.pattern, value);
                         }
                     };
                     // Continue evaluates a for update. Abrupt exits still run
@@ -264,7 +272,7 @@ impl<'s> ClassBindingCollector<'s> {
                         bind_error(h);
                         pending.pop();
                     } else if let Step::Finally(len) = pending[at] {
-                        pending.insert(at - len, step);
+                        pending.insert(at - len, Step::Jump(id, exception));
                     } else if matches!(pending[at], Step::Alternate(_) | Step::EndUnknownArm(_))
                         && let Some(end) = pending
                             .iter()
