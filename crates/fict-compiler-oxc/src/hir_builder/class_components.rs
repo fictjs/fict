@@ -158,6 +158,8 @@ pub(super) struct ClassBindingCollector<'s> {
     pub(super) bindings: BTreeMap<SymbolId, SourceSpan>,
     rejected: BTreeSet<SourceSpan>,
     changes: Vec<Change>,
+    getters: BTreeMap<NodeId, NodeId>,
+    methods: BTreeMap<NodeId, BTreeMap<String, NodeId>>,
     parents: BTreeMap<NodeId, NodeId>,
     initializers: BTreeMap<NodeId, Vec<NodeId>>,
     receivers: BTreeMap<NodeId, NodeId>,
@@ -172,6 +174,8 @@ impl<'s> ClassBindingCollector<'s> {
             bindings: BTreeMap::new(),
             rejected: BTreeSet::new(),
             changes: Vec::new(),
+            getters: BTreeMap::new(),
+            methods: BTreeMap::new(),
             parents: BTreeMap::new(),
             initializers: BTreeMap::new(),
             receivers: BTreeMap::new(),
@@ -208,6 +212,7 @@ impl<'s> ClassBindingCollector<'s> {
                 Step::Replace(instance, object) => {
                     if let Some(fields) = self.fields.get(&object) {
                         self.fields.insert(instance, fields.clone());
+                        self.parents.remove(&instance);
                     }
                 }
                 Step::Enter(id, entry) => {
@@ -276,6 +281,9 @@ impl<'s> ClassBindingCollector<'s> {
                         // Push derived classes first. Their fields run after the
                         // base constructor, on the same receiver at this site.
                         let mut class = self.value(&n.callee);
+                        if let AstKind::Class(c) = self.semantic.nodes().get_node(class).kind() {
+                            self.parents.insert(id, c.body.node_id.get());
+                        }
                         let mut chain = BTreeSet::new();
                         while let Some(inits) = self.initializers.get(&class) {
                             if !chain.insert(class) {
@@ -389,10 +397,46 @@ impl<'s> ClassBindingCollector<'s> {
         None
     }
 
+    // Accessors read the live receiver. Spreads and rest copies store the value
+    // once, without carrying over the accessor or non-enumerable class methods.
+    fn copy(&self, source: NodeId) -> BTreeMap<String, NodeId> {
+        self.fields
+            .get(&source)
+            .into_iter()
+            .flat_map(|f| f.keys())
+            .map(|k| (k.clone(), self.member(source, k).unwrap_or(MISSING)))
+            .collect()
+    }
+
     fn member(&self, mut owner: NodeId, key: &str) -> Option<NodeId> {
+        let mut slot = self.raw_member(owner, key)?;
+        let mut path: Vec<String> = Vec::new();
+        let mut seen = BTreeSet::new();
+        loop {
+            if let Some(&getter) = self.getters.get(&slot) {
+                if !seen.insert((owner, slot)) {
+                    return None;
+                }
+                let expr = literal_members::return_expression(
+                    self.semantic.nodes().get_node(getter).kind(),
+                )?;
+                slot = self.base(expr, &mut path, Some(owner));
+            } else if let Some(key) = path.pop() {
+                owner = slot;
+                slot = self.raw_member(owner, &key)?;
+            } else {
+                return Some(slot);
+            }
+        }
+    }
+
+    fn raw_member(&self, mut owner: NodeId, key: &str) -> Option<NodeId> {
         let mut seen = BTreeSet::new();
         loop {
             if let Some(v) = self.fields.get(&owner).and_then(|fields| fields.get(key)) {
+                return Some(*v);
+            }
+            if let Some(v) = self.methods.get(&owner).and_then(|m| m.get(key)) {
                 return Some(*v);
             }
             owner = *self.parents.get(&owner)?;
@@ -438,11 +482,22 @@ impl<'s> ClassBindingCollector<'s> {
 
     fn value(&self, expr: &Expression<'s>) -> NodeId {
         let mut path = Vec::new();
+        let value = self.base(expr, &mut path, None);
+        path.reverse();
+        self.select(value, &path).unwrap_or_else(|| expr.node_id())
+    }
+
+    fn base(
+        &self,
+        expr: &Expression<'s>,
+        path: &mut Vec<String>,
+        receiver: Option<NodeId>,
+    ) -> NodeId {
         let mut current = expr;
-        let value = loop {
+        loop {
             current = match current.get_inner_expression() {
                 Expression::ThisExpression(t)
-                    if let Some(class) = self.class_owner(t.node_id.get()) =>
+                    if let Some(class) = receiver.or_else(|| self.class_owner(t.node_id.get())) =>
                 {
                     break class;
                 }
@@ -485,9 +540,7 @@ impl<'s> ClassBindingCollector<'s> {
                 }
                 inner => break inner.node_id(),
             };
-        };
-        path.reverse();
-        self.select(value, &path).unwrap_or_else(|| expr.node_id())
+        }
     }
 
     fn key(&self, key: &OxcPropertyKey<'s>) -> Option<String> {
@@ -502,9 +555,14 @@ impl<'s> ClassBindingCollector<'s> {
     fn class(&mut self, class: &Class<'s>) {
         let id = class.node_id.get();
         if let Some(base) = &class.super_class {
-            self.parents.insert(id, self.value(base));
+            let base = self.value(base);
+            self.parents.insert(id, base);
+            if let AstKind::Class(c) = self.semantic.nodes().get_node(base).kind() {
+                self.parents
+                    .insert(class.body.node_id.get(), c.body.node_id.get());
+            }
         }
-        let mut slots = BTreeMap::new();
+        self.fields.entry(id).or_default();
         let mut inits = Vec::new();
         let mut constructor = None;
         for element in &class.body.body {
@@ -519,15 +577,33 @@ impl<'s> ClassBindingCollector<'s> {
                 constructor = Some(m.value.node_id.get());
             }
             if let ClassElement::MethodDefinition(m) = element
-                && m.r#static
+                && m.kind != MethodDefinitionKind::Constructor
                 && let Some(key) = self.key(&m.key)
             {
-                slots.insert(key, m.value.node_id.get());
+                let owner = if m.r#static {
+                    id
+                } else {
+                    class.body.node_id.get()
+                };
+                let slots = self.methods.entry(owner).or_default();
+                let function = m.value.node_id.get();
+                match m.kind {
+                    MethodDefinitionKind::Get => {
+                        self.getters.insert(m.node_id.get(), function);
+                        slots.insert(key, m.node_id.get());
+                    }
+                    MethodDefinitionKind::Set
+                        if slots
+                            .get(&key)
+                            .is_some_and(|v| self.getters.contains_key(v)) => {}
+                    _ => {
+                        slots.insert(key, function);
+                    }
+                }
             }
         }
         inits.extend(constructor);
         self.initializers.insert(id, inits);
-        self.fields.insert(id, slots);
         if let Some(symbol) = class.id.as_ref().and_then(|id| id.symbol_id.get()) {
             self.bindings.insert(symbol, source_span(class.span));
         }
@@ -566,7 +642,7 @@ impl<'s> ClassBindingCollector<'s> {
                     pending.push((&r.argument, r.node_id.get()));
                 }
             } else if let BindingPattern::ObjectPattern(o) = pattern {
-                let mut rest = o.rest.as_ref().map(|_| fields.clone());
+                let mut rest = o.rest.as_ref().map(|_| self.copy(value));
                 for p in &o.properties {
                     if let Some(k) = self.key(&p.key) {
                         if let Some(tail) = &mut rest {
@@ -591,13 +667,23 @@ impl<'s> ClassBindingCollector<'s> {
             match entry {
                 OxcObjectPropertyKind::ObjectProperty(p) => {
                     if let Some(key) = self.key(&p.key) {
-                        slots.insert(key, self.value(&p.value));
+                        match p.kind {
+                            PropertyKind::Get => {
+                                self.getters.insert(p.node_id.get(), self.value(&p.value));
+                                slots.insert(key, p.node_id.get());
+                            }
+                            PropertyKind::Set
+                                if slots
+                                    .get(&key)
+                                    .is_some_and(|v| self.getters.contains_key(v)) => {}
+                            _ => {
+                                slots.insert(key, self.value(&p.value));
+                            }
+                        }
                     }
                 }
                 OxcObjectPropertyKind::SpreadProperty(p) => {
-                    if let Some(members) = self.fields.get(&self.value(&p.argument)) {
-                        slots.extend(members.clone());
-                    }
+                    slots.extend(self.copy(self.value(&p.argument)));
                 }
             }
         }
@@ -674,7 +760,7 @@ impl<'s> ClassBindingCollector<'s> {
                         pending.push((Write::Target(&r.target), r.node_id.get()));
                     }
                 } else if let AssignmentTarget::ObjectAssignmentTarget(p) = target {
-                    let mut rest = p.rest.as_ref().map(|_| fields.clone());
+                    let mut rest = p.rest.as_ref().map(|_| self.copy(value));
                     for prop in &p.properties {
                         let (key, write) = match prop {
                             AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(t) => {

@@ -7064,3 +7064,35 @@ test('honor returned objects and the order of base and derived initializers', ()
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('read class getters on their receiver and snapshot enumerable copies', () => {
+  for (const [declarations, tag] of [
+    ['const UI={get View(){return class{}}}', 'UI.View'],
+    ['class Base{};const UI={get View(){return Base}}', 'UI.View'],
+    ['class UI {static get View(){return class{}}}', 'UI.View'],
+    ['class X {get View(){return class{}}}const UI=new X()', 'UI.View'],
+    ['class A{get View(){return class{}}}class X extends A{}const UI=new X()', 'UI.View'],
+    ['const UI={C:class{},get View(){return this.C}}', 'UI.View'],
+    ['const UI={get C(){return class{}},get View(){return this.C}}', 'UI.View'],
+    ['const UI={get View(){return class{}},set View(x){}}', 'UI.View'],
+    ['const UI={set View(x){},get View(){return class{}}}', 'UI.View'],
+    ['const UI={get View(){return class{}}};const {View}=UI', 'View'],
+    ['const UI={get View(){return class{}}};const copy={...UI}', 'copy.View'],
+    ['let C=class{};const UI={get View(){return C}};const copy={...UI};C=()=>null', 'copy.View'],
+    ['let C=class{};const UI={get View(){return C}};const {...copy}=UI;C=()=>null', 'copy.View'],
+    ['let C=()=>null;const UI={get View(){return C}};C=class{}', 'UI.View'],
+    ['class X {View=class{};get Panel(){return this.View}}const UI=new X()', 'UI.Panel'],
+    ['const UI={get box(){return {View:class{}}}}', 'UI.box.View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['const UI={View(){return class{}}}', 'UI.View'],
+    ['const UI={get View(){return ()=>null},C:class{}}', 'UI.View'],
+    ['const UI={C:class{},get View(){return this.C}};UI.C=()=>null', 'UI.View'],
+    ['let C=class{};const UI={get View(){return C}};C=()=>null', 'UI.View'],
+    ['let C=()=>null;const UI={get View(){return C}};const copy={...UI};C=class{}', 'copy.View'],
+    ['class A {static get View(){return class{}}}const UI={...A}', 'UI.View'],
+    ['class A {get View(){return class{}}}const UI={...new A()}', 'UI.View'],
+  ])
+    assertClassComponent(declarations, tag, false)
+})
