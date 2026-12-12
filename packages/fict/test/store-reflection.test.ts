@@ -144,6 +144,46 @@ describe.each([
     },
   )
 
+  it.each(['own', 'inherited', 'delete'])(
+    'releases getter dependencies when replaced by the first observed value (%s)',
+    kind => {
+      let reads = 0
+      const source = {
+        count: 1,
+        get derived() {
+          reads++
+          return this.count
+        },
+      }
+      if (kind === 'delete') Object.setPrototypeOf(source, { derived: 1 })
+      const raw: typeof source = kind === 'inherited' ? Object.create(source) : source
+      const state = store(raw)
+      const seen: number[] = []
+      const stop = createEffect(() => {
+        seen.push(state.derived)
+      })
+      try {
+        batch(() => {
+          state.count = 5
+        })
+        expect(seen).toEqual([1, 5])
+        batch(() => {
+          if (kind === 'delete') Reflect.deleteProperty(state, 'derived')
+          else Object.defineProperty(state, 'derived', { value: 1, configurable: true })
+        })
+        expect(state.derived).toBe(1)
+        expect(seen).toEqual([1, 5, 1])
+        batch(() => {
+          state.count = 9
+        })
+        expect(reads).toBe(2)
+        expect(seen).toEqual([1, 5, 1])
+      } finally {
+        stop()
+      }
+    },
+  )
+
   it('keeps primitive readers stable when only property flags change', () => {
     const state = store({ total: 1 })
     const values: number[] = []

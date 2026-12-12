@@ -266,7 +266,7 @@ function wrapCollection<T extends object>(target: T): T {
       }
       const value = Reflect.get(t, prop, t)
       if (typeof value !== 'function') {
-        track(t, prop)
+        track(t, prop, value)
         return value
       }
       if (collectionMutators.has(prop as string)) {
@@ -324,10 +324,10 @@ function wrap<T>(value: T): T {
       } catch (error) {
         // A caught accessor error still depends on the property. Seed with a
         // distinct token so even a replacement with undefined can retry.
-        track(target, prop, {}, true)
+        track(target, prop, {})
         throw error
       }
-      track(target, prop, value, true)
+      track(target, prop, value)
 
       // Recursively wrap objects
       if (
@@ -383,7 +383,7 @@ function wrap<T>(value: T): T {
           (mustReturnExactDataValue(nextDescriptor) && proxyCache.has(nextDescriptor.value)))
       ) {
         invalidateProperty(target, prop)
-      } else trigger(target, prop, nextDescriptor?.value, true)
+      } else trigger(target, prop, nextDescriptor?.value)
       triggerPresence(target, prop)
       triggerDescriptor(target, prop)
 
@@ -393,7 +393,7 @@ function wrap<T>(value: T): T {
 
       if (Array.isArray(target)) {
         if (target.length !== oldLength) {
-          trigger(target, 'length', target.length, true)
+          trigger(target, 'length', target.length)
           triggerDescriptor(target, 'length')
         }
         if (prop === 'length' && typeof oldLength === 'number' && target.length < oldLength) {
@@ -437,12 +437,7 @@ export function unwrapStore<T>(value: T): T {
   return unwrap(value)
 }
 
-function track(
-  target: object,
-  prop: string | symbol,
-  initialValue?: unknown,
-  useProvidedInitial = false,
-) {
+function track(target: object, prop: string | symbol, initialValue?: unknown) {
   // Avoid allocating per-property signals when no reactive subscriber is active.
   if (!getActiveSub()) return
 
@@ -454,12 +449,14 @@ function track(
 
   let s = signals.get(prop)
   if (!s) {
+    // A getter may change through another property. Its first sample is
+    // not an equality baseline for a later data descriptor.
     const initial =
       prop === ITERATE_KEY
         ? getIterateVersion(target)
-        : useProvidedInitial
-          ? initialValue
-          : getLastValue(target, prop)
+        : getPropertyDescriptor(target, prop)?.get
+          ? {}
+          : initialValue
     s = signal(initial, { equals: Object.is })
     signals.set(prop, s)
   }
@@ -554,27 +551,10 @@ function invalidateProperty(target: object, prop: string | symbol) {
   if (s) s({})
 }
 
-function trigger(
-  target: object,
-  prop: string | symbol,
-  nextValue?: unknown,
-  useProvidedValue = false,
-) {
-  const signals = signalCache.get(target)
-  if (signals) {
-    const s = signals.get(prop)
-    if (s) {
-      if (prop === ITERATE_KEY) {
-        s(bumpIterateVersion(target))
-      } else {
-        s(useProvidedValue ? nextValue : getLastValue(target, prop)) // notify with new value
-      }
-    }
-  }
-}
-
-function getLastValue(target: object, prop: string | symbol) {
-  return Reflect.get(target, prop)
+function trigger(target: object, prop: string | symbol, nextValue?: unknown) {
+  // Use the committed value from the writer. Never evaluate a getter here.
+  const s = signalCache.get(target)?.get(prop)
+  if (s) s(prop === ITERATE_KEY ? bumpIterateVersion(target) : nextValue)
 }
 
 function isPlainObject(value: object): boolean {

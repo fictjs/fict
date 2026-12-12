@@ -125,7 +125,14 @@ function getSignal(target: object, prop: string | symbol, initialValue: unknown)
     signals = Object.create(null) as SignalBucket
     SIGNAL_CACHE.set(target, signals)
   }
-  return (signals[prop] ??= createSignal(initialValue, { equals: Object.is }))
+  // Getter results can change through other dependencies without a write
+  // to this key. Replacing the getter must invalidate even its first result.
+  return (signals[prop] ??= createSignal(
+    prop !== ITERATE_KEY && getPropertyDescriptor(target, prop)?.get
+      ? createValueInvalidation()
+      : initialValue,
+    { equals: Object.is },
+  ))
 }
 
 // A store prototype already tracks its own keys. Track shadowing separately
