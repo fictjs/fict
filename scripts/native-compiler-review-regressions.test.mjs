@@ -6382,3 +6382,28 @@ test('respect overwrite order across complete descriptor batches', async () => {
     await assertLiveDouble(setup)
   }
 })
+
+test('resolve single use descriptor aliases before replay decisions', async () => {
+  for (const setup of [
+    'const a={};a.x=n*2;const d={enumerable:true};Object.defineProperty(a,"x",d);const total=a.x',
+    'const a={};a.x=n*2;const d={x:{writable:false}};Object.defineProperties(a,d);Reflect.set(a,"x",2);const total=a.x',
+    'const a={};a.x=n*2;const d={value:2};delete d.value;Object.defineProperty(a,"x",d);const total=a.x',
+    'const a={};a.x=n*2;const d={x:{value:2}};delete d.x;Object.defineProperties(a,d);const total=a.x',
+    'const a={};const d={value:n*2,writable:true};Object.defineProperty(a,"x",d);const v=a.x;a.x=2;const total=v',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a=[];const d={value:n*2,writable:true,enumerable:true};Object.defineProperty(a,0,d);a[0]=2;const total=a[0]*n',
+    'const a={};const d={value:n*2,writable:true};Object.defineProperty(a,"x",d);a.x=2;const total=a.x*n',
+    'const a={};const d={x:{value:n*2,writable:true}};Object.defineProperties(a,d);a.x=2;const total=a.x*n',
+    'const a={};const d={value:n*2,writable:true};const desc=d;Object.defineProperty(a,"x",desc);a.x=2;const total=a.x*n',
+    'const a={};const d={value:n*2,writable:true};Reflect.defineProperty(a,"x",d);a.x=2;const total=a.x*n',
+    'const a={};a.x=n*2;const d={value:2};Object.defineProperty(a,"x",d);const total=a.x*n',
+    'const a={};a.x=n*2;const d={x:{value:2}};Object.defineProperties(a,d);const total=a.x*n',
+    'const a=[];const d={value:n*2,writable:true};Object.defineProperties(a,{0:d});a.fill(2);const total=a[0]*n',
+    'const a={};const d={set(v){this.x=v}};Object.defineProperty(a,"y",d);a.y=n*2;a.x=2;const total=a.x*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

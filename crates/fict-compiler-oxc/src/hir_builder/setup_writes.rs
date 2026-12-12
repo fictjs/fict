@@ -415,7 +415,11 @@ impl<'a> Setup<'_, 'a> {
     ) -> Option<Vec<(String, Descriptor)>> {
         let entries = literal_members::descriptors(self.semantic, c, global, method)?;
         if method == "defineProperties" {
-            let Expression::ObjectExpression(map) = argument(c, 1)?.get_inner_expression() else {
+            let source = argument(c, 1)?;
+            if !literal_members::single_use(self.semantic, source) {
+                return None;
+            }
+            let Expression::ObjectExpression(map) = stored(self.semantic, source) else {
                 return None;
             };
             let mut keys = BTreeSet::new();
@@ -436,7 +440,10 @@ impl<'a> Setup<'_, 'a> {
     }
 
     fn descriptor(&self, value: &'a Expression<'a>) -> Option<Descriptor> {
-        let Expression::ObjectExpression(o) = value.get_inner_expression() else {
+        if !literal_members::single_use(self.semantic, value) {
+            return None;
+        }
+        let Expression::ObjectExpression(o) = stored(self.semantic, value) else {
             return None;
         };
         let mut desc = Descriptor::Metadata;
