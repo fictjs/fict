@@ -5734,3 +5734,62 @@ test('Reflect.apply projects the invocation into memo purity checks', async () =
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('check mutable local writes at the actual synchronous helper call', async () => {
+  for (const setup of [
+    'let total=0;(n===1?[1,2]:[1,2,3,4]).forEach(()=>{total+=1})',
+    'let total=0;const values=Array.from({length:n*2});values.forEach(()=>{total+=1})',
+    'let total=0;const values=Array.from({length:n*2});values.forEach((x,i)=>{total=i+1})',
+    'let total=0;const values=n===1?[1,2]:[1,2,3,4];values.forEach(()=>{total+=1})',
+    'const a={x:0};const values=n===1?[1,2]:[1,2,3,4];values.forEach(()=>{a.x+=1});const total=a.x',
+    'let total=0;const values=n===1?[1,2]:[1,2,3,4];values.map(()=>{total+=1})',
+    'let total=0;const values=n===1?[1,2]:[1,2,3,4];[...values].forEach(()=>{total+=1})',
+    'let total=0;const save=()=>{const v=n*2;total=v};save()',
+    'let total=0;const save=({x=n*2})=>{total=x};save({})',
+    'let total=0;const save=([x=n*2])=>{total=x};save([])',
+    'let total=0;const save=({x=n*2}={})=>{total=x};save()',
+    'const a={};const save=({x=n*2})=>{a.x=x};save({});const total=a.x',
+    'let total=0;function save(x){total=x};save(n*2)',
+    'let total=0;const save=x=>{total=x*2};save(n+0)',
+    'let total=0;const save=(x,y)=>{total=y};save(1,n*2)',
+    'let total=0;const save=x=>{const val=x;total=val};save(n*2)',
+    'let total=0;const save=(x,y)=>{if(y)total=x};save(n*2,true)',
+    'let total=0;const save=x=>{total=x};function pass(x){save(x)}pass(n*2)',
+    'let total=0;function save(x=n*2){total=x}save()',
+    'let total=0;(x=>{total=x})(n*2)',
+    'let total=0;const save=x=>{total=x};const copy=save;copy(n*2)',
+    'let total=0;function save(x){total=x};total=2;save(n*2)',
+    'let total=0;function save(x){total=x};[n*2].forEach(save)',
+    'let total=0;const save=(z,x)=>{total=x;return 1};[n*2].reduce(save,0)',
+    'let sum=0;const save=()=>{sum=n*2};sum=2;save();const total=sum',
+    'let total=0;const save=x=>{const y=x*2;total=y};save(n+0)',
+    'let total=0;const save=x=>{total=x};Array.from([n*2],save)',
+    'let total=0;function save(x){total=x};const another=save;another(n*2)',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'let sum=0;const values=[n,n];values.forEach((x,i)=>{sum=i+1});const total=sum*n',
+    'let sum=0;const save=x=>{x=2;sum=x};save(n*2);const total=sum*n',
+    'let sum=0;const save=(x,y)=>{sum=y};save(n*2,2);const total=sum*n',
+    'let sum=0;const save=({x=n*2})=>{sum=x};save({x:2});const total=sum*n',
+    'let sum=0;const save=([x=n*2])=>{sum=x};save([2]);const total=sum*n',
+    'let sum=2;function save(x){sum=n*2};const total=sum*n',
+    'let sum=0;function save(x){sum=2}save(n*2);const total=sum*n',
+    'let sum=2;function save(){sum=n*2}save();sum=2;const total=sum*n',
+    'let sum=2;function save(x=n*2){sum=x}save(2);const total=sum*n',
+    'let sum=0;function save(x,y){sum=x}save(2,n*2);const total=sum*n',
+    'let sum=2;const save=(x,y)=>{if(y)sum=x};save(n*2,false);const total=sum*n',
+    'let sum=2;const save=x=>{sum=x};const later=()=>save(n*2);const total=sum*n',
+    'let sum=2;function save(x){sum=x};[].forEach(save);const total=sum*n',
+    'let sum=2;function save(x){sum=x}save(untrack(()=>n*2));const total=sum*n',
+    'let sum=2;[n*2].forEach(()=>{sum=2});const total=sum*n',
+    'let sum=2;const later=()=>{sum=n*2};const total=sum*n',
+    'let sum=2;const save=x=>{if(false)sum=x};save(n*2);const total=sum*n',
+    'let sum=2;const save=x=>{if(x)sum=n*2};save(false);const total=sum*n',
+    'let sum=2;const save=()=>{sum=n*2};const v=sum;save();const total=v*n',
+    'let sum=2;const save=(x,i)=>{sum=i+2};[n*2].forEach(save);const total=sum*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

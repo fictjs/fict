@@ -9,9 +9,7 @@
 mod fields;
 
 use super::*;
-use oxc::ast::ast::{
-    AssignmentExpression, JSXAttributeName, VariableDeclarationKind, VariableDeclarator,
-};
+use oxc::ast::ast::{JSXAttributeName, VariableDeclarationKind, VariableDeclarator};
 use oxc::syntax::node::NodeId;
 
 impl Builder<'_, '_> {
@@ -204,16 +202,9 @@ impl<'a> LetSnapshots<'_, 'a> {
     ) -> Option<Span> {
         let nodes = self.semantic.nodes();
         let symbol = identifier.symbol_id();
-        let used = |node: NodeId, span: Span| {
-            let start = if super::invocation::owner(self.semantic, node) == Some(owner) {
-                span.end
-            } else {
-                0
-            };
-            self.has_consumer(symbol, owner, hook, start)
-        };
+        let used = |start| self.has_consumer(symbol, owner, hook, start);
         if let Some(init) = &declarator.init
-            && used(declarator.node_id.get(), declarator.span)
+            && used(declarator.span.end)
             && self.pattern_reads_source(identifier.node_id.get(), declarator.node_id.get(), init)
         {
             return Some(declarator.span);
@@ -234,10 +225,31 @@ impl<'a> LetSnapshots<'_, 'a> {
                         | AstKind::ArrowFunctionExpression(_) => Some(None),
                         _ => None,
                     })??;
-                (!self.in_region_control_flow(assignment_node, hook)
-                    && self.write_is_reactive(assignment, reference.node_id())
-                    && used(assignment_node, assignment.span))
-                .then_some(assignment.span)
+                if self.in_region_control_flow(assignment_node, hook) {
+                    return None;
+                }
+                let direct = self.pattern_reads_source(
+                    reference.node_id(),
+                    assignment_node,
+                    &assignment.right,
+                );
+                let function = invocation::owner(self.semantic, assignment_node)?;
+                let live = if function == owner {
+                    direct && used(assignment.span.end)
+                } else if !literal_members::local_calls(self.semantic, function).is_empty() {
+                    // A named helper can run after an overwrite, or receive a
+                    // reactive argument on just one of several invocations.
+                    self.setup_sites(
+                        assignment_node,
+                        owner,
+                        (!direct).then_some(&assignment.right),
+                    )
+                    .into_iter()
+                    .any(used)
+                } else {
+                    direct && !self.skipped_callback(function) && used(0)
+                };
+                live.then_some(assignment.span)
             })
             .min_by_key(|span| (span.start, span.end))
     }
@@ -376,32 +388,9 @@ impl<'a> LetSnapshots<'_, 'a> {
         let Some(binding) = binding else {
             return false;
         };
-        let mut uses = self
-            .semantic
+        self.semantic
             .symbol_references(binding.symbol_id())
-            .peekable();
-        uses.peek().is_some() && uses.all(|r| skipped(r.node_id()))
-    }
-
-    fn write_is_reactive(&self, assignment: &AssignmentExpression<'a>, reference: NodeId) -> bool {
-        let nodes = self.semantic.nodes();
-        let callback = super::invocation::owner(self.semantic, reference);
-        if callback.is_some_and(|id| self.skipped_callback(id)) {
-            return false;
-        }
-        if self.pattern_reads_source(reference, assignment.node_id.get(), &assignment.right) {
-            return true;
-        }
-        // A synchronous iteration callback (`items.forEach(item => { total += item })`) stores
-        // values derived from its reactive receiver.
-        let Some(callback) = callback else {
-            return false;
-        };
-        let callback_span = nodes.get_node(callback).kind().span();
-        let (_, parent) = self.skip_parentheses(callback);
-        matches!(parent, AstKind::CallExpression(call)
-            if call.arguments.iter().any(|argument| argument.span() == callback_span)
-                && self.reads_source(&call.callee, &mut BTreeSet::new()))
+            .all(|r| skipped(r.node_id()))
     }
 
     /// Whether `expression` is a whole hook or factory result, such as `state = other` for

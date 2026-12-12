@@ -94,6 +94,40 @@ impl<'a> LetSnapshots<'_, 'a> {
         None
     }
 
+    pub(super) fn input_positions(
+        &self,
+        function: NodeId,
+        params: &FormalParameters<'a>,
+        value: &Expression<'a>,
+    ) -> BTreeMap<usize, Vec<NodeId>> {
+        let mut positions = BTreeMap::<usize, Vec<NodeId>>::new();
+
+        let mut inputs = BTreeMap::new();
+        for (i, p) in params.items.iter().enumerate() {
+            for id in p.pattern.get_binding_identifiers() {
+                if self
+                    .next_overwrite(id.symbol_id(), function, 0)
+                    .is_none_or(|end| end > value.span().start)
+                {
+                    inputs.insert(id.symbol_id(), (i, id.node_id.get()));
+                }
+            }
+        }
+        if !inputs.is_empty() {
+            let reads = implicit_reads::lexical_reads(
+                self.semantic,
+                self.aliases,
+                &inputs.keys().copied().collect(),
+                literal_members::stored(self.semantic, value),
+                true,
+            );
+            for (i, id) in reads.into_iter().filter_map(|id| inputs.get(&id).copied()) {
+                positions.entry(i).or_default().push(id);
+            }
+        }
+        positions
+    }
+
     // A transfer from an already tracked binding starts with a known
     // source. Other writes must prove a reactive read at an actual site.
     pub(in crate::hir_builder::reactive_let_snapshots) fn setup_sites(
@@ -127,27 +161,10 @@ impl<'a> LetSnapshots<'_, 'a> {
             let Some((params, _)) = invocation::synchronous(kind) else {
                 continue;
             };
-            let mut positions = BTreeSet::new();
-            if let Some(value) = value
-                && !active
-            {
-                let mut inputs = BTreeMap::new();
-                for (i, p) in params.items.iter().enumerate() {
-                    for id in p.pattern.get_binding_identifiers() {
-                        inputs.insert(id.symbol_id(), i);
-                    }
-                }
-                if !inputs.is_empty() {
-                    let reads = implicit_reads::lexical_reads(
-                        self.semantic,
-                        self.aliases,
-                        &inputs.keys().copied().collect(),
-                        value,
-                        true,
-                    );
-                    positions.extend(reads.into_iter().filter_map(|id| inputs.get(&id).copied()));
-                }
-            }
+            let positions = value
+                .filter(|_| !active)
+                .map(|v| self.input_positions(function, params, v))
+                .unwrap_or_default();
             let binding = |i: usize| {
                 params
                     .items
@@ -195,14 +212,19 @@ impl<'a> LetSnapshots<'_, 'a> {
                     {
                         continue;
                     }
-                    if positions.contains(&element)
-                        || positions.contains(&(element + 2))
-                        || reduction && positions.contains(&0)
+                    // The visit count alone can control a write, even
+                    // if the callback ignores all its parameters.
+                    let variable_length = !matches!(literal_members::stored(self.semantic,source),
+                        Expression::ArrayExpression(a) if !a.elements.iter().any(|e|matches!(e,ArrayExpressionElement::SpreadElement(_))));
+                    if variable_length
+                        || positions.contains_key(&element)
+                        || positions.contains_key(&(element + 2))
+                        || reduction && positions.contains_key(&0)
                     {
                         pending.push((site, Some(source)));
                     }
                     if reduction
-                        && positions.contains(&0)
+                        && positions.contains_key(&0)
                         && let Some(seed) = arg(1)
                     {
                         pending.push((site, Some(seed)));
@@ -222,15 +244,22 @@ impl<'a> LetSnapshots<'_, 'a> {
                     {
                         continue;
                     }
-                    for &i in &positions {
-                        if let Some(input) = arg(i) {
-                            pending.push((site, Some(input)));
-                        }
-                        if !arg(i)
-                            .is_some_and(|e| invocation::definitely_defined(self.semantic, e, None))
-                            && let Some(default) = params.items[i].initializer.as_deref()
-                        {
-                            pending.push((site, Some(default)));
+                    for (&i, ids) in &positions {
+                        let p = &params.items[i];
+                        let default = p.initializer.as_deref().filter(|_| {
+                            !arg(i).is_some_and(|e| {
+                                invocation::definitely_defined(self.semantic, e, None)
+                            })
+                        });
+                        for input in arg(i).into_iter().chain(default) {
+                            if p.pattern.get_binding_identifier().is_some() {
+                                pending.push((site, Some(input)));
+                            } else if ids
+                                .iter()
+                                .any(|&id| self.pattern_reads_source(id, p.node_id.get(), input))
+                            {
+                                pending.push((site, None));
+                            }
                         }
                     }
                 }
