@@ -4,7 +4,24 @@
 //! edits must also run just once: replay can grow or reorder the array.
 
 use super::*;
-use literal_members::stored;
+use literal_members::{lookup, stored, unconditional};
+
+#[derive(Clone, Copy)]
+enum PlainValue {
+    Scalar,
+    Snapshot,
+}
+
+enum Descriptor {
+    Metadata,
+    Data,
+    Setter(String, PlainValue),
+    Removed,
+}
+
+fn argument<'a>(c: &'a CallExpression<'a>, i: usize) -> Option<&'a Expression<'a>> {
+    c.arguments.get(i)?.as_expression()
+}
 
 struct Setup<'s, 'a> {
     semantic: &'s Semantic<'a>,
@@ -42,7 +59,7 @@ pub(super) fn retain_effects(
     };
     let nodes = semantic.nodes();
     let mut writes = Vec::new();
-    let mut defined = BTreeSet::new();
+    let mut defined = BTreeMap::new();
     let mut once = BTreeSet::new();
     let mut local = BTreeMap::new();
     for node in nodes.iter() {
@@ -55,21 +72,46 @@ pub(super) fn retain_effects(
         {
             continue;
         }
-        // Reflect may silently fail once a descriptor has changed.
-        if let Expression::CallExpression(c) = s.expression.get_inner_expression()
+        let expr = s.expression.get_inner_expression();
+        let mut assignment = matches!(expr, Expression::AssignmentExpression(_));
+        let mut deleted = matches!(expr, Expression::UnaryExpression(_));
+        // A prior descriptor can silently block Reflect. A proven local
+        // setter still runs when assigned through Reflect.set.
+        if let Expression::CallExpression(c) = expr
             && let Some((global, method)) = setup.global(c)
-            && let Some(target) = c.arguments.first().and_then(Argument::as_expression)
+            && let Some(target) = argument(c, 0)
+            && let Some(key) = argument(c, 1).and_then(static_from_entries_key_name)
         {
-            let root = stored(semantic, target).node_id();
-            if global == "Reflect" && defined.contains(&root) {
+            let slot = (stored(semantic, target).node_id(), key);
+            assignment = global == "Reflect" && method == "set";
+            deleted = global == "Reflect" && method == "deleteProperty";
+            if global == "Reflect"
+                && let Some(existing) = defined.get(&slot)
+                && !matches!(existing, Descriptor::Removed)
+                && !(assignment && matches!(existing, Descriptor::Setter(..)))
+            {
+                // Neither a previous setter nor its removal is now certain.
+                if deleted || method == "defineProperty" {
+                    defined.insert(slot, Descriptor::Metadata);
+                }
                 continue;
             }
-            if method == "defineProperty" {
-                defined.insert(root);
+            if method == "defineProperty"
+                && let Some(desc) = setup.descriptor(c)
+            {
+                defined.insert(slot, desc);
             }
         }
-        let Some((target, key, pure)) = setup.write(&s.expression) else {
-            if let Expression::CallExpression(c) = s.expression.get_inner_expression()
+        let mut input = PlainValue::Scalar;
+        let (target, mut key, pure) = if let Some(write) = setup.write(expr) {
+            write
+        } else if let Expression::CallExpression(c) = expr
+            && let Some((target, name, value)) = setup.method(c)
+        {
+            input = value;
+            (target, name, true)
+        } else {
+            if let Expression::CallExpression(c) = expr
                 && setup.local_helper(c)
             {
                 once.insert(span);
@@ -81,11 +123,28 @@ pub(super) fn retain_effects(
         let Some(home) = invocation::owner(semantic, id) else {
             continue;
         };
+        if deleted {
+            defined.insert((id, key.clone()), Descriptor::Removed);
+        } else if assignment && matches!(root, Expression::ObjectExpression(_)) {
+            let setter = match defined.get(&(id, key.clone())) {
+                Some(Descriptor::Setter(dest, value)) => Some((dest.clone(), *value)),
+                Some(_) => None,
+                None => lookup(semantic, root, vec![key.clone()], PropertyKind::Set, false)
+                    .and_then(|v| setup.forwarded(v)),
+            };
+            if let Some((dest, value)) = setter {
+                key = dest;
+                input = value;
+            }
+        }
         if key == "__proto__"
             || invocation::owner(semantic, node.id()) != Some(home)
             || !*local.entry(id).or_insert_with(|| setup.local(root))
         {
             continue;
+        }
+        if pure && matches!(input, PlainValue::Snapshot) {
+            once.insert(span);
         }
         if pure
             && matches!(root, Expression::ArrayExpression(_))
@@ -159,11 +218,6 @@ impl<'a> Setup<'_, 'a> {
     // The same isolation rule applies to one-statement local helpers.
     // Retain the effect if any work escapes or an argument can run user code.
     fn local_helper(&self, c: &'a CallExpression<'a>) -> bool {
-        let args_pure = |c: &CallExpression<'a>| {
-            c.arguments
-                .iter()
-                .all(|a| a.as_expression().is_some_and(|v| self.scalar(v)))
-        };
         let invoke = if c.arguments.is_empty()
             && let Expression::CallExpression(b) = c.callee.get_inner_expression()
             && b.callee
@@ -189,7 +243,7 @@ impl<'a> Setup<'_, 'a> {
             }
             Some(k @ ("call" | "bind"))
                 if (k != "bind" || invoke.node_id() != c.node_id())
-                    && args_pure(invoke)
+                    && self.args_pure(invoke)
                     && let Some(m) = member
                     && self.aliases.path_is_intact(
                         &StaticAliasPath::unresolved_global("Function".into())
@@ -201,39 +255,23 @@ impl<'a> Setup<'_, 'a> {
             {
                 Some(m.object())
             }
-            None if args_pure(c) => Some(&c.callee),
+            None if self.args_pure(c) => Some(&c.callee),
             _ => None,
         };
         let Some(f) = target.and_then(|e| literal_members::local_function(self.semantic, e)) else {
             return false;
         };
-        let Some((params, body)) = invocation::synchronous(f) else {
+        let Some((helper, body)) = self.simple(f) else {
             return false;
-        };
-        let [Statement::ExpressionStatement(stmt)] = body.statements.as_slice() else {
-            return false;
-        };
-        if params.rest.is_some()
-            || params.items.len() > 2
-            || params
-                .items
-                .iter()
-                .any(|p| p.initializer.is_some() || p.pattern.get_binding_identifier().is_none())
-        {
-            return false;
-        }
-        let helper = Setup {
-            params: Some(params),
-            ..*self
         };
         let owner = invocation::owner(self.semantic, c.node_id());
-        if let Some((object, key, true)) = helper.write(&stmt.expression) {
+        if let Some((object, key, true)) = helper.write(body) {
             let root = stored(self.semantic, object);
             return key != "__proto__"
                 && invocation::owner(self.semantic, root.node_id()) == owner
                 && helper.local(root);
         }
-        let Expression::AssignmentExpression(a) = stmt.expression.get_inner_expression() else {
+        let Expression::AssignmentExpression(a) = body else {
             return false;
         };
         let Some(symbol) = direct_assignment_target_identifier(&a.left)
@@ -251,7 +289,38 @@ impl<'a> Setup<'_, 'a> {
         {
             return false;
         }
-        if let Expression::CallExpression(call) = a.right.get_inner_expression()
+        helper.plain_value(&a.right).is_some()
+    }
+
+    fn args_pure(&self, c: &CallExpression<'a>) -> bool {
+        c.arguments
+            .iter()
+            .all(|a| a.as_expression().is_some_and(|v| self.scalar(v)))
+    }
+
+    fn simple(&self, f: AstKind<'a>) -> Option<(Self, &'a Expression<'a>)> {
+        let (params, body) = invocation::synchronous(f)?;
+        let [Statement::ExpressionStatement(stmt)] = body.statements.as_slice() else {
+            return None;
+        };
+        if params.rest.is_some()
+            || params.items.len() > 2
+            || params
+                .items
+                .iter()
+                .any(|p| p.initializer.is_some() || p.pattern.get_binding_identifier().is_none())
+        {
+            return None;
+        }
+        let helper = Setup {
+            params: Some(params),
+            ..*self
+        };
+        Some((helper, stmt.expression.get_inner_expression()))
+    }
+
+    fn plain_value(&self, value: &Expression<'a>) -> Option<PlainValue> {
+        if let Expression::CallExpression(call) = value.get_inner_expression()
             && call.arguments.len() == 1
             && self
                 .imports
@@ -263,9 +332,59 @@ impl<'a> Setup<'_, 'a> {
             && cb.params.rest.is_none()
         {
             return literal_members::return_expression(AstKind::ArrowFunctionExpression(cb))
-                .is_some_and(|v| helper.scalar(v));
+                .is_some_and(|v| self.scalar(v))
+                .then_some(PlainValue::Snapshot);
         }
-        helper.scalar(&a.right)
+        self.scalar(value).then_some(PlainValue::Scalar)
+    }
+
+    // An ordinary one-statement method or setter can forward a primitive
+    // to the receiver. Keep the destination and any explicit snapshot.
+    fn forwarded(&self, value: &'a Expression<'a>) -> Option<(String, PlainValue)> {
+        let Expression::FunctionExpression(f) = value.get_inner_expression() else {
+            return None;
+        };
+        let (helper, Expression::AssignmentExpression(a)) = self.simple(AstKind::Function(f))?
+        else {
+            return None;
+        };
+        let m = a.left.as_member_expression()?;
+        if a.operator != OxcAssignmentOperator::Assign
+            || !matches!(
+                m.object().get_inner_expression(),
+                Expression::ThisExpression(_)
+            )
+        {
+            return None;
+        }
+        Some((
+            literal_members::member_key(self.semantic, m)?,
+            helper.plain_value(&a.right)?,
+        ))
+    }
+
+    fn method(
+        &self,
+        c: &'a CallExpression<'a>,
+    ) -> Option<(&'a Expression<'a>, String, PlainValue)> {
+        let m = c.callee.get_member_expr()?;
+        let obj = m.object();
+        if !matches!(stored(self.semantic, obj), Expression::ObjectExpression(_))
+            || !self.args_pure(c)
+        {
+            return None;
+        }
+        let key = literal_members::member_key(self.semantic, m)?;
+        let (replacements, replaced) = literal_members::replacements(self.semantic, obj, &key);
+        let method = match (replacements.as_slice(), replaced) {
+            ([], false) => {
+                literal_members::lookup(self.semantic, obj, vec![key], PropertyKind::Init, false)?
+            }
+            ([f], true) => *f,
+            _ => return None,
+        };
+        let (name, value) = self.forwarded(method)?;
+        Some((obj, name, value))
     }
 
     fn global(&self, c: &CallExpression<'_>) -> Option<(String, String)> {
@@ -282,22 +401,29 @@ impl<'a> Setup<'_, 'a> {
         Some((g, k.clone()))
     }
 
-    fn data(&self, d: &Expression<'a>) -> bool {
-        let Expression::ObjectExpression(o) = d.get_inner_expression() else {
-            return false;
+    fn descriptor(&self, c: &'a CallExpression<'a>) -> Option<Descriptor> {
+        let Expression::ObjectExpression(o) = argument(c, 2)?.get_inner_expression() else {
+            return None;
         };
-        o.properties.iter().all(|entry| {
+        let mut desc = Descriptor::Metadata;
+        for entry in &o.properties {
             let OxcObjectPropertyKind::ObjectProperty(p) = entry else {
-                return false;
+                return None;
             };
-            p.kind == PropertyKind::Init
-                && !p.computed
-                && self.scalar(&p.value)
-                && matches!(
-                    p.key.static_name().as_deref(),
-                    Some("writable" | "enumerable" | "configurable" | "value")
-                )
-        })
+            if p.computed || p.kind != PropertyKind::Init {
+                return None;
+            }
+            match p.key.static_name()?.as_ref() {
+                "value" if self.scalar(&p.value) => desc = Descriptor::Data,
+                "set" if self.params.is_none() => {
+                    let (key, value) = self.forwarded(&p.value)?;
+                    desc = Descriptor::Setter(key, value);
+                }
+                "configurable" | "enumerable" | "writable" if self.scalar(&p.value) => {}
+                _ => return None,
+            }
+        }
+        Some(desc)
     }
 
     fn write(&self, e: &'a Expression<'a>) -> Option<(&'a Expression<'a>, String, bool)> {
@@ -324,11 +450,7 @@ impl<'a> Setup<'_, 'a> {
                 let intact = literal_members::replacements(self.semantic, m.object(), key)
                     .0
                     .is_empty();
-                (intact
-                    && c.arguments
-                        .iter()
-                        .all(|a| a.as_expression().is_some_and(|v| self.scalar(v))))
-                .then(|| (m.object(), key.to_owned(), true))
+                (intact && self.args_pure(c)).then(|| (m.object(), key.to_owned(), true))
             }
             Expression::UnaryExpression(u) if u.operator == OxcUnaryOperator::Delete => {
                 let m = u.argument.get_member_expr()?;
@@ -340,27 +462,18 @@ impl<'a> Setup<'_, 'a> {
             }
             Expression::CallExpression(c) if (2..=3).contains(&c.arguments.len()) => {
                 let (g, k) = self.global(c)?;
-                let arg = |i: usize| c.arguments.get(i)?.as_expression();
-                let key = static_from_entries_key_name(arg(1)?)?;
+                let key = static_from_entries_key_name(argument(c, 1)?)?;
                 let pure = match (g.as_str(), k.as_str()) {
-                    ("Reflect", "set") => self.scalar(arg(2)?),
+                    ("Reflect", "set") => self.scalar(argument(c, 2)?),
                     ("Reflect", "deleteProperty") => false,
                     ("Object" | "Reflect", "defineProperty")
-                        if self.data(arg(2)?)
-                            && literal_members::lookup(
-                                self.semantic,
-                                arg(2)?,
-                                vec!["value".into()],
-                                PropertyKind::Init,
-                                false,
-                            )
-                            .is_some() =>
+                        if matches!(self.descriptor(c)?, Descriptor::Data) =>
                     {
                         true
                     }
                     _ => return None,
                 };
-                Some((arg(0)?, key, pure))
+                Some((argument(c, 0)?, key, pure))
             }
             _ => None,
         }
@@ -388,14 +501,15 @@ impl<'a> Setup<'_, 'a> {
                     .and_then(|id|identifier_symbol(self.semantic.scoping(),id))==Some(binding.symbol_id()))
     }
 
-    fn local(&self, root: &Expression<'a>) -> bool {
+    fn local(&self, root: &'a Expression<'a>) -> bool {
         match root {
             Expression::ObjectExpression(o)
                 if o.properties.iter().all(|entry| {
                     let OxcObjectPropertyKind::ObjectProperty(p) = entry else {
                         return false;
                     };
-                    p.kind != PropertyKind::Set
+                    (p.kind != PropertyKind::Set
+                        || self.params.is_none() && self.forwarded(&p.value).is_some())
                         && p.key.static_name().is_some_and(|k| k != "__proto__")
                 }) => {}
             Expression::ArrayExpression(_) => (),
@@ -430,6 +544,12 @@ impl<'a> Setup<'_, 'a> {
                 {
                     return false;
                 }
+                if let AstKind::UnaryExpression(u) = nodes.parent_kind(nodes.parent_id(id))
+                    && u.operator == OxcUnaryOperator::Delete
+                    && (owner != home || !unconditional(self.semantic, u.node_id.get()))
+                {
+                    return false;
+                }
                 match nodes.parent_kind(id) {
                     AstKind::VariableDeclarator(d)
                         if d.init.as_ref().is_some_and(|e| e.node_id() == id)
@@ -456,34 +576,29 @@ impl<'a> Setup<'_, 'a> {
                         if c.arguments.first().is_some_and(|a| a.node_id() == id)
                             && let Some((g, k)) = self.global(c) =>
                     {
+                        let key = argument(c, 1).and_then(static_from_entries_key_name);
                         match (g.as_str(), k.as_str()) {
                             ("Reflect", "set")
-                                if c.arguments
-                                    .get(1)
-                                    .and_then(Argument::as_expression)
-                                    .and_then(static_from_entries_key_name)
-                                    .is_some_and(|key| {
+                                if argument(c, 2).is_some_and(|value| self.scalar(value))
+                                    && key.as_deref().is_some_and(|key| {
                                         key != "__proto__"
                                             && (!array
                                                 || key == "length"
-                                                || literal_members::array_index(&key).is_some())
+                                                || literal_members::array_index(key).is_some())
                                     }) => {}
-                            ("Reflect", "get" | "has" | "deleteProperty" | "ownKeys")
+                            ("Reflect", "deleteProperty")
+                                if owner == home
+                                    && key.is_some()
+                                    && unconditional(self.semantic, c.node_id.get()) => {}
+                            ("Reflect", "get" | "has" | "ownKeys")
                             | ("Object", "keys" | "values" | "entries" | "hasOwn") => (),
                             ("Object" | "Reflect", "defineProperty")
                                 if owner == home
-                                    && matches!(
-                                        nodes.parent_kind(c.node_id.get()),
-                                        AstKind::ExpressionStatement(_)
-                                    )
-                                    && matches!(
-                                        nodes.parent_kind(nodes.parent_id(c.node_id.get())),
-                                        AstKind::FunctionBody(_)
-                                    )
-                                    && c.arguments
-                                        .get(2)
-                                        .and_then(Argument::as_expression)
-                                        .is_some_and(|d| self.data(d)) => {}
+                                    && unconditional(self.semantic, c.node_id.get())
+                                    && key.is_some()
+                                    && let Some(desc) = self.descriptor(c)
+                                    && (!matches!(desc, Descriptor::Setter(..))
+                                        || g == "Object" && !array) => {}
                             _ => return false,
                         }
                     }

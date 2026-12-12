@@ -5918,6 +5918,12 @@ test('overwritten local data writes leave observable effects and captures intact
     ['', 'const a={};a.x=n*2;expose=()=>a.x;'],
     ['', 'const a={};const alias=a;alias.x=n*2;expose=()=>a.x;'],
     ['', 'const a={};Object.defineProperty(a,"x",{set(v){external=v}});a.x=n*2;'],
+    ['', 'const a={put(v){this.x=record(v)}};a.put(n*2);a.x=2;'],
+    ['', 'const a={put(v){this.x=v}};a.put(Number(record(n*2)));a.x=2;'],
+    ['', 'const a={set y(v){this.x=record(v)}};a.y=n*2;a.x=2;'],
+    ['', 'const a={put(v){this.x=v}};a.put(n*2);expose=()=>a.x;'],
+    ['', 'const a={set y(v){this.x=v}};a.y=n*2;expose=()=>a.x;'],
+    ['', 'const a={put(v){this.x=v}};a.put=v=>{external=v};a.put(n*2);a.x=2;'],
   ]) {
     for (const fine of [true, false]) {
       const values = await renderCase(
@@ -6168,6 +6174,70 @@ test('distinguish intact Object descriptor targets from retained callback values
     'const a={};a.x=n*2;const b=Object.defineProperty(a,"y",{value:2});const total=b.y*n',
     'const a={};a.x=n*2;const b=Object.defineProperties(a,{y:{value:2}});const total=b.y*n',
     'const a={};a.x=n*2;Object.defineProperty(a,"x",{value:2});const total=a.x*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})
+
+test('respect setup ordering for local receiver writes through methods and setters', async () => {
+  for (const setup of [
+    'const a={set y(v){this.x=v}};a.y=n*2;delete a.y;a.y=2;const total=a.x',
+    'const a={set y(v){this.x=v}};a.y=n*2;Reflect.deleteProperty(a,"y");a.y=2;const total=a.x',
+    'const a={set y(v){this.x=v}};a.x=n*2;delete a.y;a.y=2;const total=a.x',
+    'const a={set y(v){this.x=v}};a.x=n*2;delete a.y;Reflect.set(a,"y",2);const total=a.x',
+    'const a={put(v){this.x=v}};a.put(n*2);const b=a;b.put=function(v){this.y=v};a.put(2);const total=a.x',
+    'const a={put(v){this.x=v}};a.put(n*2);if(true)a.put=function(v){this.y=v};a.put(2);const total=a.x',
+    'const a={put(v){this.x=v}};a.x=n*2;a.put=()=>0;a.put(2);const total=a.x',
+    'const a={set y(v){this.x=v}};a.y=n*2;Object.defineProperty(a,"y",{value:0,writable:true});a.y=2;const total=a.x',
+    'const a={set y(v){this.x=v}};a.y=n*2;Reflect.defineProperty(a,"y",{value:0,writable:true});a.y=2;const total=a.x',
+    'const a={set y(v){this.x=v}};a.y=n*2;if(true)delete a.y;a.y=2;const total=a.x',
+    'const a={set y(v){this.x=v}};a.y=n*2;if(true)Reflect.deleteProperty(a,"y");a.y=2;const total=a.x',
+    'const a={set y(v){this.x=v}};a.y=n*2;const removed=delete a.y;a.y=2;const total=a.x',
+    'const a={set y(v){this.x=v}};a.y=n*2;const remove=()=>delete a.y;remove();a.y=2;const total=a.x',
+    'const a={set y(v){this.x=v}};a.y=n*2;const remove=()=>Reflect.deleteProperty(a,"y");remove();a.y=2;const total=a.x',
+    'const a={};Object.defineProperty(a,"y",{set(v){this.x=v},configurable:true});a.y=n*2;Reflect.deleteProperty(a,"y");a.y=2;const total=a.x',
+    'const a={set y(v){this.x=v}};a.y=n*2;Object.defineProperty(a,"y",{writable:true});a.y=2;const total=a.x',
+    'const a={put(v){this.x=v}};a.x=n*2;Reflect.set(a,"put",function(v){this.y=v});a.put(2);const total=a.x',
+    'const a={put(v){this.x=v}};a.put(n*2);const first=a.x;a.put(2);const total=first',
+    'const a={put(v){this.x=v}};const b={put(v){this.x=v}};a.put(n*2);b.put(2);const total=a.x',
+    'const a={put(v){this.x=v}};a.put(n*2);if(false)a.put(2);const total=a.x',
+    'const a={put(v){this.x=v},other(v){this.y=v}};a.put(n*2);a.other(2);const total=a.x',
+    'const a={set y(v){this.x=v}};a.y=n*2;const first=a.x;a.y=2;const total=first',
+    'const a={set y(v){this.x=v}};a.y=n*2;if(false)a.y=2;const total=a.x',
+    'const a={set y(v){this.x=v}};a.y=n*2;delete a.y;const total=a.x',
+    'const a={set y(v){this.x=v}};a.y=n*2;const b={};Reflect.set(a,"y",2,b);const total=a.x',
+    'const a={put(v){this.x=v}};a.put(n*2);a.put=function(v){this.y=v};a.put(2);const total=a.x',
+    'const a={put(v){this.x=v}};a.put(n*2);a.put(3*n);const total=a.x',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a={};Object.defineProperty(a,"y",{set(v){this.x=v},configurable:true});a.y=n*2;a.y=2;const total=a.x*n',
+    'const a={put(x){this.v=x}};a.put(n*2);a.v=2;const total=a.v*n',
+    'const a={set y(v){this.x=v}};a.y=n*2;a.x=2;const total=a.x*n',
+    'const a={set y(v){this.x=v}};Reflect.set(a,"y",n*2);a.x=2;const total=a.x*n',
+    'const a={put(v){this.x=v}};a.put(n*2);a.put(2);const total=a.x*n',
+    'const a={set y(v){this.x=v}};a.y=n*2;a.y=2;const total=a.x*n',
+    'const a={put(v){this.x=v}};a.put(n*2);delete a.x;const total=(a.x??2)*n',
+    'const a={put(v){this.x=v}};a.put(n*2);Reflect.set(a,"x",2);const total=a.x*n',
+    'const a={put(v){this.x=v}};a.put(n*2);a.x=2;const total=a.x*n',
+    'const a={put(v){this.x=v*2}};a.put(n+0);a.x=2;const total=a.x*n',
+    'const a={put(v){this.x=untrack(()=>v)}};a.put(n*2);const total=a.x*n',
+    'const a={};Object.defineProperty(a,"y",{set(v){this.x=v}});a.y=n*2;a.x=2;const total=a.x*n',
+    'const a={put(v){this.x=v}};const b=a;b.put(n*2);b.x=2;const total=a.x*n',
+    'const a={set y(v){this.x=v}};const b=a;b.y=n*2;b.y=2;const total=a.x*n',
+    'const a={x:2,put(v){this.x=v}};a.x=n*2;a.put(2);const total=a.x*n',
+    'const a={x:2,set y(v){this.x=v}};a.x=n*2;a.y=2;const total=a.x*n',
+    'const a={set y(v){this.x=v}};Reflect.set(a,"y",n*2);Reflect.set(a,"y",2);const total=a.x*n',
+    'const a={set y(v){this.x=untrack(()=>v)}};a.y=n*2;const total=a.x*n',
+    'const a={put(v){this.x=untrack(()=>v*2)}};a.put(n+0);const total=a.x*n',
+    'const a={x:2,put(v){this.x=v}};a.put(n*2);a["x"]=2;const total=a.x*n',
+    'const a={};Object.defineProperty(a,"y",{set(v){this.x=v}});a.y=n*2;a.y=2;const total=a.x*n',
+    'const a={put(v){this.x=v}};a.put(n*2);a["put"](2);const total=a.x*n',
+    'const a={put(v){this.x=v}};a.put(n*2);const b={};a.put.call(b,3);a.x=2;const total=a.x*n',
+    'const a={};a.put=function(v){this.x=v};a.put(n*2);a.x=2;const total=a.x*n',
+    'const a={};a.put=function(v){this.x=v};a.put(n*2);a.put(2);const total=a.x*n',
+    'const a={};Object.defineProperty(a,"y",{set(v){this.x=v}});Reflect.set(a,"y",n*2);a.x=2;const total=a.x*n',
   ]) {
     await assertLiveDouble(setup)
   }
