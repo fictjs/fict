@@ -1710,25 +1710,19 @@ function computedOper<T>(this: ComputedNode<T>): T {
   try {
     const flags = this.flags
 
-    if (flags & Dirty) {
-      if (updateComputed(this)) {
-        const subs = this.subs
-        if (subs !== undefined) shallowPropagate(subs)
-      }
-    } else if (flags & Pending) {
+    if (flags & (Dirty | Pending)) {
       let dirty: boolean
       try {
-        dirty = !!this.deps && checkDirty(this.deps, this)
+        dirty = !!(flags & Dirty) || (!!this.deps && checkDirty(this.deps, this))
       } catch {
         // Re-enter the getter so its conditional reads and local catch execute.
         // A failed upstream memo rethrows its cached error at the actual read.
         dirty = true
       }
       if (dirty) {
-        if (updateComputed(this)) {
-          const subs = this.subs
-          if (subs !== undefined) shallowPropagate(subs)
-        }
+        // An early pull can cache a failure before the other pending readers
+        // check their dependencies. Notify them before rethrowing it below.
+        if (updateDependency(this) && this.subs) shallowPropagate(this.subs)
       } else {
         this.flags = flags & ~Pending
       }

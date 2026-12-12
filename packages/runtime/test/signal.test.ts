@@ -925,6 +925,62 @@ describe('signal runtime robustness', () => {
     },
   )
 
+  it.each([
+    { first: 'imperative', chain: false },
+    { first: 'imperative', chain: true },
+    { first: 'effect', chain: false },
+    { first: 'effect', chain: true },
+  ])(
+    'shares a memo failure pulled by the first $first read (chain: $chain)',
+    ({ first, chain }) => {
+      const input = createSignal(1)
+      const force = createSignal(0)
+      const failure = new Error('invalid')
+      const left: unknown[] = []
+      const right: unknown[] = []
+      let evaluations = 0
+      const root = createRoot(() => {
+        const value = createMemo(() => {
+          evaluations++
+          const n = input()
+          if (n < 0) throw failure
+          return n
+        })
+        const read = chain ? createMemo(() => value()) : value
+        const show = () => {
+          try {
+            return read()
+          } catch (error) {
+            return error
+          }
+        }
+        createEffect(() => {
+          force()
+          left.push(show())
+        })
+        createEffect(() => {
+          right.push(show())
+        })
+        return show
+      })
+      try {
+        batch(() => {
+          if (first === 'effect') force(1)
+          input(-1)
+          if (first === 'imperative') expect(root.value()).toBe(failure)
+        })
+        expect(left).toEqual([1, failure])
+        expect(right).toEqual(left)
+        batch(() => input(1))
+        expect(left).toEqual([1, failure, 1])
+        expect(right).toEqual(left)
+        expect(evaluations).toBe(3)
+      } finally {
+        root.dispose()
+      }
+    },
+  )
+
   it('releases failed memo dependencies when the consumer switches away', () => {
     const enabled = createSignal(true)
     const input = createSignal(0)
