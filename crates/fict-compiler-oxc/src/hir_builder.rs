@@ -12035,8 +12035,7 @@ struct StaticHookAliasCollector<'semantic> {
     deferred_array_snapshot_index: usize,
     generator_callable_body_spans: BTreeMap<(u32, u32), (u32, u32)>,
     active_returned_callable_instances: BTreeMap<(StaticAliasPath, (u32, u32)), bool>,
-    active_returned_callable_creator_owners:
-        BTreeMap<(StaticAliasPath, (u32, u32)), BTreeSet<ActiveReturnedCallableInstance>>,
+    active_returned_callable_creator_owners: CreatorOwners,
     current_callable_spans: Vec<(u32, u32)>,
     class_constructor_effect_spans: BTreeMap<(u32, u32), (u32, u32)>,
     returned_class_blueprint_targets: BTreeMap<(u32, u32), StaticAliasPath>,
@@ -12921,6 +12920,8 @@ struct LocalSetPrototypeOf {
 
 type LocalCallableEffectCreatorMap =
     BTreeMap<(StaticAliasPath, (u32, u32)), Vec<Vec<LocalInvocationFact>>>;
+type CreatorOwners =
+    BTreeMap<(StaticAliasPath, (u32, u32)), BTreeSet<ActiveReturnedCallableInstance>>;
 type ActiveReturnedCallableInstance = (StaticAliasPath, (u32, u32), bool);
 type LocalCallableAliasEffect = (StaticAliasPath, (u32, u32), StaticAliasPath);
 type PendingReturnedClassMaterializationMap =
@@ -38213,13 +38214,50 @@ impl StaticHookAliasCollector<'_> {
         }
     }
 
+    // A getter chain can have an edge for every pair of getters. Walking
+    // all paths through this graph is exponential even if every path is empty.
+    // Propagate reachability from possible creator sources before combining
+    // captures. Keep all alternatives (including empty ones) at a live join.
+    fn update_creator_owners(&mut self, owners: &CreatorOwners) {
+        let mut dependents = BTreeMap::<_, Vec<_>>::new();
+        let mut pending = Vec::new();
+        let mut live = BTreeSet::new();
+        for (key, parents) in owners {
+            dependents.entry(key.clone()).or_default();
+            for (path, span, _) in parents {
+                dependents
+                    .entry((path.clone(), *span))
+                    .or_default()
+                    .push(key);
+            }
+        }
+        for key in dependents.keys() {
+            if self.local_callable_effect_creators.contains_key(key)
+                || self.local_callable_effect_creator_history.contains_key(key)
+                || self
+                    .returned_structured_value_instances
+                    .keys()
+                    .any(|root| key.0.starts_with(root))
+            {
+                pending.push(key);
+            }
+        }
+        while let Some(key) = pending.pop() {
+            if live.insert(key) {
+                pending.extend(dependents[key].iter().copied());
+            }
+        }
+        self.active_returned_callable_creator_owners = owners
+            .iter()
+            .filter(|(key, _)| live.contains(*key))
+            .map(|(key, parents)| (key.clone(), parents.clone()))
+            .collect();
+    }
+
     fn activate_invoked_returned_callable_effects(&mut self) {
         let invocations = self.local_invocations.clone();
         let mut instances = BTreeMap::<(StaticAliasPath, (u32, u32)), bool>::new();
-        let mut creator_owners = BTreeMap::<
-            (StaticAliasPath, (u32, u32)),
-            BTreeSet<ActiveReturnedCallableInstance>,
-        >::new();
+        let mut creator_owners = CreatorOwners::new();
         for (target, span, historical) in self.escaped_callable_effect_instances() {
             instances.insert((target, span), historical);
         }
@@ -38228,8 +38266,7 @@ impl StaticHookAliasCollector<'_> {
             let previous_owner_len = creator_owners.values().map(BTreeSet::len).sum::<usize>();
             self.active_returned_callable_instances
                 .clone_from(&instances);
-            self.active_returned_callable_creator_owners
-                .clone_from(&creator_owners);
+            self.update_creator_owners(&creator_owners);
             let active_spans = instances
                 .keys()
                 .map(|(_, span)| *span)
@@ -38271,8 +38308,7 @@ impl StaticHookAliasCollector<'_> {
                     }
                 }
             }
-            self.active_returned_callable_creator_owners
-                .clone_from(&creator_owners);
+            self.update_creator_owners(&creator_owners);
             self.activate_deferred_callable_operations(&instances);
             if instances.len() == previous_len
                 && creator_owners.values().map(BTreeSet::len).sum::<usize>() == previous_owner_len
@@ -38282,8 +38318,7 @@ impl StaticHookAliasCollector<'_> {
         }
         self.active_returned_callable_instances
             .clone_from(&instances);
-        self.active_returned_callable_creator_owners
-            .clone_from(&creator_owners);
+        self.update_creator_owners(&creator_owners);
         for ((instance_target, span), historical) in instances {
             let creators =
                 self.returned_callable_effect_creators(&instance_target, span, historical);

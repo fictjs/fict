@@ -7136,3 +7136,30 @@ test('terminate recursive getter aliases without dropping repeated member reads'
   ])
     await assertLiveDouble(setup)
 })
+
+test('resolve shared getter call paths without enumerating empty creator chains', async () => {
+  // Each getter observes every later getter through the returned member.
+  const script = `
+    const compiler = require(process.argv[1])
+    const chain = Array.from({length:28},(_,i)=> 'get v'+i+'(){return '+(i===27?'42':'a.v'+(i+1))+'}')
+    const code = 'const wrap = item => () => item.x; const read = wrap({x:1}); const a={' + chain.join(',') +
+       '};export const x=a.v0;export function Scenario(){return x+read()}'
+    const result = compiler.transformSync({code, filename:'/chain.tsx', moduleKind:'commonjs',options:{dev:false,strictGuarantee:true}})
+    require('node:assert/strict').deepEqual(result.diagnostics.filter(d=>d.severity==='error'),[])
+    process.stdout.write(result.code)
+  `
+  const code = execFileSync(process.execPath, ['-e', script, nativePath], {
+    encoding: 'utf8',
+    timeout: 15000,
+    killSignal: 'SIGKILL',
+  })
+  assert.equal(await executeCommonJsAsync(code, { exportName: 'Scenario', arguments: [] }), 43)
+  await assertLiveDouble(
+    'function make(x){return ()=>x*2};const a={get v(){return a.w},get w(){return make(n)}};const total=a.v()',
+  )
+  assertStrictDiagnostic(
+    'const total=$memo(()=>{const a={get v(){return a.w},get w(){return ()=>hits++}};a.v();return n*2})',
+    'FICT-M003',
+    'let hits=0;',
+  )
+})
