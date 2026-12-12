@@ -8101,3 +8101,31 @@ test('merge thrown JSX values arriving from different paths in the same handler'
     }
   }
 })
+
+test('propagate conditional throws past nested finalizers in JSX factories', () => {
+  const prefix = 'const C=class {},D=class {},F=()=>null;'
+  for (const [a, b] of [
+    ['C', 'F'],
+    ['F', 'C'],
+    ['C', 'D'],
+    ['F', 'F'],
+  ]) {
+    for (const cleanup of ['', 'v=' + a, 'let t=0']) {
+      const body = 'try{if(x)throw ' + b + ';v=' + a + '}finally{' + cleanup + '}'
+      const make =
+        prefix + 'const make=x=>{let v=' + a + ';try{' + body + '}catch(e){v=e}return v};'
+      assertClassComponent(
+        make + 'const View=make(globalThis.flag)',
+        'View',
+        a !== 'F' && b !== 'F',
+      )
+      assertClassComponent(make + 'const View=make(false)', 'View', a !== 'F')
+      assertClassComponent(make + 'const View=make(true)', 'View', b !== 'F')
+    }
+  }
+  assertClassComponent(
+    prefix +
+      'const View=(x=>{try{try{if(x)throw F}finally{return C}}catch(e){return e}})(globalThis.flag)',
+    'View',
+  )
+})

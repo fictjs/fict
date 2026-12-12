@@ -308,6 +308,15 @@ impl<'s> ClassBindingCollector<'s> {
                                 pending[target] = Step::Alternate(from, Some((h, len, merged)));
                                 pending.insert(end, Step::Branch(id, rest, 0));
                             }
+                            Step::Finally(len) if throwing => {
+                                // Both paths run the finalizer. Only the exceptional
+                                // path continues unwinding after normal cleanup.
+                                if rest > 0 {
+                                    pending.insert(end, Step::Branch(id, rest, 0));
+                                }
+                                pending.insert(target - len, Step::Jump(id, exception));
+                                pending.insert(target - len + 1, Step::Branch(id, 1, 0));
+                            }
                             Step::BreakTarget(_) | Step::NextIteration(_) if rest > 0 => {
                                 pending.insert(end, Step::Branch(id, rest, 0));
                             }
