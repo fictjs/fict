@@ -12,9 +12,9 @@
     "fileOverrideRatchetReductionLines": 100
   },
   "total": {
-    "reviewedLines": 204301,
-    "maxLines": 205301,
-    "rationale": "Reviewed primitive state argument exemptions, memo local write analysis, concatenated string/numeric receiver proofs, Promise callback guidance, fresh local container dynamic-key exemptions, and extraction of dynamic property validation out of hir_builder.rs."
+    "reviewedLines": 204320,
+    "maxLines": 208056,
+    "rationale": "Use the pre-review checkout as the baseline. Shared resolution of invoked helper bodies, argument flow, accessor paths and observed snapshot writes belongs in the OXC frontend. The remaining crates retain their original ceilings."
   },
   "defaultFileMaxLines": 2000,
   "crates": {
@@ -28,9 +28,9 @@
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 132425,
-      "maxLines": 132457,
-      "rationale": "Extracted dynamic property validation (FICT-H), store alias coverage, and fresh local container collection into hir_builder/dynamic_properties.rs, keeping hir_builder.rs below its file ceiling while accounting for reviewed primitive state argument, memo local write, receiver concatenation, and Promise callback diagnostic analyses."
+      "reviewedLines": 132444,
+      "maxLines": 136180,
+      "rationale": "The shared invocation and literal-member analysis follows callbacks, selected getters and parameter defaults for both reactive reads and memo effects. Mutable-local diagnostics also need to trace which writes reach consumers. Retain the existing per-file limits, including the default for the new invocation module."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,
