@@ -38,7 +38,7 @@ pub(super) fn parameters<'a>(
     }
 }
 
-fn definitely_defined<'a>(
+pub(super) fn definitely_defined<'a>(
     semantic: &Semantic<'a>,
     mut arg: &Expression<'a>,
     defined: Option<&BTreeSet<SymbolId>>,

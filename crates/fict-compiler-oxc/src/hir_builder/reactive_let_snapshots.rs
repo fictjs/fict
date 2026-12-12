@@ -194,28 +194,11 @@ impl<'a> LetSnapshots<'_, 'a> {
             };
             self.has_consumer(symbol, owner, hook, start)
         };
-        if used(declarator.node_id.get(), declarator.span) {
-            let init = literal_members::destructured_value(self.semantic, declarator, symbol)
-                .or(declarator.init.as_ref());
-            if init.is_some_and(|init| {
-                !self.is_container_reference(init) && self.reads_source(init, &mut BTreeSet::new())
-            }) {
-                return Some(declarator.span);
-            }
-            // Defaults and computed keys belong only to the binding's own pattern path.
-            for ancestor in nodes
-                .ancestors(identifier.node_id.get())
-                .take_while(|n| n.id() != declarator.node_id.get())
-            {
-                let input = match ancestor.kind() {
-                    AstKind::AssignmentPattern(p) => Some(&p.right),
-                    AstKind::BindingProperty(p) if p.computed => p.key.as_expression(),
-                    _ => None,
-                };
-                if input.is_some_and(|expr| self.reads_source(expr, &mut BTreeSet::new())) {
-                    return Some(ancestor.kind().span());
-                }
-            }
+        if let Some(init) = &declarator.init
+            && used(declarator.node_id.get(), declarator.span)
+            && self.pattern_reads_source(identifier.node_id.get(), declarator.node_id.get(), init)
+        {
+            return Some(declarator.span);
         }
         self.semantic
             .symbol_references(symbol)
@@ -333,28 +316,77 @@ impl<'a> LetSnapshots<'_, 'a> {
         })
     }
 
-    fn write_is_reactive(&self, assignment: &AssignmentExpression<'a>, reference: NodeId) -> bool {
+    // Walk just the path to the written name. A known input can eliminate a
+    // default or an unrelated sibling, but never the evaluation of a computed key.
+    fn pattern_reads_source(&self, target: NodeId, root: NodeId, source: &Expression<'a>) -> bool {
+        fn index_of<T: GetSpan>(items: &[Option<T>], span: Span) -> Option<String> {
+            items
+                .iter()
+                .position(|e| {
+                    e.as_ref()
+                        .is_some_and(|e| e.span().contains_inclusive(span))
+                })
+                .map(|i| i.to_string())
+        }
         let nodes = self.semantic.nodes();
-        for parent in nodes
-            .ancestors(reference)
-            .take_while(|n| n.id() != assignment.node_id.get())
-        {
-            let input = match parent.kind() {
-                AstKind::AssignmentTargetPropertyIdentifier(p) => p.init.as_ref(),
-                AstKind::AssignmentTargetPropertyProperty(p) if p.computed => {
-                    p.name.as_expression()
+        let span = nodes.get_node(target).kind().span();
+        let parents: Vec<_> = nodes
+            .ancestors(target)
+            .take_while(|n| n.id() != root)
+            .collect();
+        let mut path = Vec::new();
+        let mut value = Some(source);
+        let reads = |e: &Expression<'a>| self.reads_source(e, &mut BTreeSet::new());
+        for parent in parents.into_iter().rev() {
+            let (key, default) = match parent.kind() {
+                AstKind::AssignmentTargetPropertyIdentifier(p) => {
+                    (Some(p.binding.name.to_string()), p.init.as_ref())
                 }
-                AstKind::AssignmentTargetWithDefault(p) => Some(&p.init),
-                _ => None,
+                AstKind::AssignmentTargetPropertyProperty(p) => {
+                    (p.name.static_name().map(|k| k.into_owned()), None)
+                }
+                AstKind::BindingProperty(p) => (p.key.static_name().map(|k| k.into_owned()), None),
+                AstKind::ArrayPattern(p) => (index_of(&p.elements, span), None),
+                AstKind::ArrayAssignmentTarget(p) => (index_of(&p.elements, span), None),
+                AstKind::AssignmentPattern(p) => (None, Some(&p.right)),
+                AstKind::AssignmentTargetWithDefault(p) => (None, Some(&p.init)),
+                _ => continue,
             };
-            if input.is_some_and(|e| self.reads_source(e, &mut BTreeSet::new())) {
+            if let Some(key) = key {
+                path.push(key);
+                value = value.and_then(|_| {
+                    literal_members::select(
+                        self.semantic,
+                        source,
+                        path.iter().rev().cloned().collect(),
+                        PropertyKind::Init,
+                    )
+                });
+            } else if default.is_none() {
+                let computed = match parent.kind() {
+                    AstKind::AssignmentTargetPropertyProperty(p) => p.name.as_expression(),
+                    AstKind::BindingProperty(p) => p.key.as_expression(),
+                    _ => None,
+                };
+                if computed.is_some_and(reads) {
+                    return true;
+                }
+                value = None;
+            }
+            if let Some(default) = default
+                && !value.is_some_and(|e| invocation::definitely_defined(self.semantic, e, None))
+                && reads(default)
+            {
                 return true;
             }
         }
-        if self.is_container_reference(&assignment.right) {
-            return false;
-        }
-        if self.reads_source(&assignment.right, &mut BTreeSet::new()) {
+        let init = value.unwrap_or(source);
+        !self.is_container_reference(init) && reads(init)
+    }
+
+    fn write_is_reactive(&self, assignment: &AssignmentExpression<'a>, reference: NodeId) -> bool {
+        let nodes = self.semantic.nodes();
+        if self.pattern_reads_source(reference, assignment.node_id.get(), &assignment.right) {
             return true;
         }
         // A synchronous iteration callback (`items.forEach(item => { total += item })`) stores
@@ -592,6 +624,18 @@ impl<'a> LetSnapshots<'_, 'a> {
                     if self.enclosing_function(ancestor.id()) == Some(owner) =>
                 {
                     for id in decl.id.get_binding_identifiers() {
+                        if let Some(init) = &decl.init
+                            && init.span().contains_inclusive(read)
+                            && let Some(value) = literal_members::destructured_value(
+                                self.semantic,
+                                decl,
+                                id.symbol_id(),
+                            )
+                            && init.span().contains_inclusive(value.span())
+                            && !value.span().contains_inclusive(read)
+                        {
+                            continue;
+                        }
                         let mut selected = reader;
                         if let Some(path) = literal_members::binding_path(&decl.id, id.symbol_id())
                             && let Some(key) = path.first()

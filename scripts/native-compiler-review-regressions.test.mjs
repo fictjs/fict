@@ -1921,3 +1921,25 @@ test('deferred snapshot reads use the value at invocation time', async () => {
   ])
     assertStrictDiagnostic(setup, 'FICT-R006')
 })
+
+test('mutable destructuring follows only the selected value and reachable defaults', async () => {
+  for (const setup of [
+    'let t=0;({t=n*2}={t:2})',
+    'let t=0;({a:{v:t=n*2}}={a:{v:2}})',
+    'let t=0;[t=n*2]=[2]',
+    'let t=0;({t}={t:2,other:n})',
+    'let t=0;[t]=[2,n]',
+    'let v=0;v=n*2;const {t}={t:2,other:v}',
+    'let v=0;v=n*2;const [,t]=[v,2]',
+  ])
+    await assertLiveDouble(setup + ';const total=t*n')
+  for (const setup of [
+    'let total=0;({total=n*2}={total:undefined})',
+    'let total=0;({x:[total=n*2]}={x:[]})',
+    'let total=0;({total=2}={total:n*2})',
+    'let total=0;[total]=[n*2,2]',
+    'let total=0;({[n]:total=2}={1:2,2:4})',
+    'let v=0;v=n*2;const {total}={total:v,other:2}',
+  ])
+    assertStrictDiagnostic(setup, 'FICT-R006')
+})

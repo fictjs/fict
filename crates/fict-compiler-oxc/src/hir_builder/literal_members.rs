@@ -173,7 +173,7 @@ fn resolve_function<'a>(
     }
 }
 
-fn select<'r, 'a: 'r>(
+pub(super) fn select<'r, 'a: 'r>(
     semantic: &Semantic<'a>,
     expression: &'r Expression<'a>,
     keys: Vec<String>,
