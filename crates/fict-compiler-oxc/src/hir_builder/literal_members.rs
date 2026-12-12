@@ -193,7 +193,10 @@ fn resolve_function<'a>(
                 }
             }
             Expression::CallExpression(call) if slots && members.insert(call.node_id.get()) => {
-                source = returned(semantic, call)?;
+                source = match call.callee.get_member_expr() {
+                    Some(m) if m.static_property_name() == Some("bind") => m.object(),
+                    _ => returned(semantic, call)?,
+                };
             }
             member
                 if slots && member.is_member_expression() && members.insert(member.node_id()) =>

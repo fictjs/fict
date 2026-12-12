@@ -3,6 +3,40 @@ use super::*;
 use oxc::ast::ast::FormalParameters;
 use oxc::syntax::node::NodeId;
 
+/// A bound call prepends the stored arguments (excluding thisArg). Stop at
+/// the first spread, where positional correspondence becomes unknown.
+pub(super) fn arguments<'a>(
+    semantic: &Semantic<'a>,
+    site: Option<NodeId>,
+) -> Option<Vec<&'a Expression<'a>>> {
+    let AstKind::CallExpression(call) = semantic.nodes().get_node(site?).kind() else {
+        return None;
+    };
+    let mut groups = vec![call.arguments.as_slice()];
+    let mut target = &call.callee;
+    let mut seen = BTreeSet::new();
+    while let Expression::CallExpression(bound) = literal_members::stored(semantic, target)
+        && let Some(member) = bound.callee.get_member_expr()
+        && member.static_property_name() == Some("bind")
+    {
+        if !seen.insert(bound.node_id.get())
+            || matches!(bound.arguments.first(), Some(Argument::SpreadElement(_)))
+        {
+            return None;
+        }
+        groups.push(bound.arguments.get(1..).unwrap_or_default());
+        target = member.object();
+    }
+    Some(
+        groups
+            .into_iter()
+            .rev()
+            .flatten()
+            .map_while(Argument::as_expression)
+            .collect(),
+    )
+}
+
 /// Only skip a default if an actual argument is known to be defined. A spread
 /// makes subsequent positions uncertain. Destructuring inside a supplied
 /// parameter still runs, including defaults on missing fields.
@@ -13,16 +47,11 @@ pub(super) fn parameters<'a>(
     site: Option<NodeId>,
     defined: Option<&BTreeSet<SymbolId>>,
 ) {
-    let Some(AstKind::CallExpression(call)) = site.map(|id| semantic.nodes().get_node(id).kind())
-    else {
+    let Some(args) = arguments(semantic, site) else {
         visitor.visit_formal_parameters(params);
         return;
     };
-    let mut args = call
-        .arguments
-        .iter()
-        .map_while(Argument::as_expression)
-        .fuse();
+    let mut args = args.into_iter();
     for param in &params.items {
         let argument = args.next();
         if param.initializer.is_some()

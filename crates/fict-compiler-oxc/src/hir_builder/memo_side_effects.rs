@@ -243,14 +243,8 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         // An ordinary method named map may call one of its parameters. Follow
         // the actual function only when that parameter is invoked.
         self.arguments.clear();
-        if let Some(AstKind::CallExpression(call)) =
-            site.map(|id| self.semantic.nodes().get_node(id).kind())
-        {
-            for (param, arg) in params
-                .items
-                .iter()
-                .zip(call.arguments.iter().map_while(Argument::as_expression))
-            {
+        if let Some(args) = super::invocation::arguments(self.semantic, site) {
+            for (param, arg) in params.items.iter().zip(args) {
                 if let BindingPattern::BindingIdentifier(id) = &param.pattern
                     && !self.semantic.scoping().symbol_is_mutated(id.symbol_id())
                 {

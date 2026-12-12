@@ -156,7 +156,12 @@ impl<'a> LetSnapshots<'_, 'a> {
             AstKind::VariableDeclarator(declarator) => match (&declarator.id, &declarator.init) {
                 (BindingPattern::BindingIdentifier(_), Some(init)) => {
                     match init.get_inner_expression() {
-                        Expression::CallExpression(call) => !self.is_untrack(call),
+                        // Function creation is inert. The lexical call visitor
+                        // checks the body and applicable defaults at invocation.
+                        Expression::CallExpression(call) => {
+                            !self.is_untrack(call)
+                                && literal_members::callable(self.semantic, init).is_none()
+                        }
                         Expression::ArrowFunctionExpression(_)
                         | Expression::FunctionExpression(_) => false,
                         _ => {

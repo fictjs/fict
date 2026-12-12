@@ -2090,3 +2090,30 @@ test('stored functions returned by local factories keep their captures without r
     'const total=$memo(()=>{const make=()=>()=>{throw Error()};const lazy=make();return n*2})',
   )
 })
+
+test('memo checks bound helpers only when invoked and honors bound arguments', async () => {
+  for (const setup of [
+    'const cb=()=>hits++;const bound=cb.bind(null);bound()',
+    'const cb=(x=hits++)=>x;const bound=cb.bind(null);bound()',
+    'const cb=(x=hits++)=>x;const bound=cb.bind(null,undefined);bound(2)',
+    'const run=fn=>fn();const bound=run.bind(null,()=>hits++);bound()',
+  ])
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + setup + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  for (const setup of [
+    'const cb=()=>{throw Error()};const bound=cb.bind(null);return n*2',
+    'const cb=(x=fail())=>x;const bound=cb.bind(null,2);return bound()*n',
+    'const cb=(x=fail())=>x;const bound=cb.bind(null);return bound(2)*n',
+  ])
+    await assertLiveDouble('const total=$memo(()=>{function fail(){throw Error()}' + setup + '})')
+  await assertLiveDouble(
+    'const read=(x=n)=>x;const bound=read.bind(null,2);let t=0;t=bound();const total=t*n',
+  )
+  assertStrictDiagnostic(
+    'const read=(x=n)=>x;const bound=read.bind(null);let total=0;total=bound()*2',
+    'FICT-R006',
+  )
+})

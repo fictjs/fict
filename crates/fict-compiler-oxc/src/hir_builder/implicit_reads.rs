@@ -968,7 +968,7 @@ impl<'a> LexicalCaptures<'a, '_> {
                 if let Some(member) = call.callee.get_member_expr()
                     && member.static_property_name() == Some("bind")
                 {
-                    self.invoke(member.object(), None);
+                    self.invoke(member.object(), site);
                 } else if let Some(value) = literal_members::returned(self.semantic, call) {
                     self.invoke(value, site);
                 }
