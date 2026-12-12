@@ -26609,76 +26609,54 @@ impl StaticHookAliasCollector<'_> {
         call: &CallExpression<'_>,
         method: &str,
     ) -> Option<PreciseArrayMutation> {
-        match method {
-            "reverse" => Some(PreciseArrayMutation::Reverse),
-            "sort" => Some(PreciseArrayMutation::Sort),
-            "copyWithin" => Some(PreciseArrayMutation::CopyWithin {
-                target: call.arguments.first().map_or(Some(0), |argument| {
-                    argument
-                        .as_expression()
-                        .and_then(Self::static_array_integer)
-                })?,
-                start: call.arguments.get(1).map_or(Some(0), |argument| {
-                    argument
-                        .as_expression()
-                        .and_then(Self::static_array_integer)
-                })?,
-                end: if let Some(argument) = call.arguments.get(2) {
-                    Some(
-                        argument
-                            .as_expression()
-                            .and_then(Self::static_array_integer)?,
-                    )
-                } else {
-                    None
-                },
-            }),
-            "fill" => Some(PreciseArrayMutation::Fill {
-                start: call.arguments.get(1).map_or(Some(0), |argument| {
-                    argument
-                        .as_expression()
-                        .and_then(Self::static_array_integer)
-                })?,
-                end: if let Some(argument) = call.arguments.get(2) {
-                    Some(
-                        argument
-                            .as_expression()
-                            .and_then(Self::static_array_integer)?,
-                    )
-                } else {
-                    None
-                },
-            }),
-            "pop" => Some(PreciseArrayMutation::Pop),
-            "push" => Some(PreciseArrayMutation::Push(call.arguments.len())),
-            "shift" => Some(PreciseArrayMutation::Shift),
-            "unshift" => Some(PreciseArrayMutation::Unshift(call.arguments.len())),
-            "splice" => {
-                let start = call.arguments.first().map_or(Some(0), |argument| {
-                    argument
-                        .as_expression()
-                        .and_then(Self::static_array_integer)
-                })?;
-                let delete = if call.arguments.is_empty() {
-                    Some(0)
-                } else if call.arguments.len() == 1 {
-                    None
-                } else {
-                    Some(
-                        call.arguments
-                            .get(1)?
-                            .as_expression()
-                            .and_then(Self::static_array_integer)?,
-                    )
-                };
-                Some(PreciseArrayMutation::Splice {
-                    start,
-                    delete,
-                    inserted: call.arguments.len().saturating_sub(2),
-                })
+        Self::parse_array_mutation(method, call.arguments.len(), |i| {
+            Self::static_array_argument(call, i)
+        })
+    }
+
+    // A missing bound and a dynamic bound have different semantics. Only
+    // apply native defaults when the corresponding argument was omitted.
+    fn parse_array_mutation(
+        method: &str,
+        count: usize,
+        number: impl Fn(usize) -> Option<i64>,
+    ) -> Option<PreciseArrayMutation> {
+        use PreciseArrayMutation as Edit;
+        let offset = |i| if i < count { number(i) } else { Some(0) };
+        let end = || {
+            if count > 2 {
+                number(2).map(Some)
+            } else {
+                Some(None)
             }
-            _ => None,
-        }
+        };
+        Some(match method {
+            "reverse" => Edit::Reverse,
+            "sort" => Edit::Sort,
+            "copyWithin" => Edit::CopyWithin {
+                target: offset(0)?,
+                start: offset(1)?,
+                end: end()?,
+            },
+            "fill" => Edit::Fill {
+                start: offset(1)?,
+                end: end()?,
+            },
+            "pop" => Edit::Pop,
+            "push" => Edit::Push(count),
+            "shift" => Edit::Shift,
+            "unshift" => Edit::Unshift(count),
+            "splice" => Edit::Splice {
+                start: offset(0)?,
+                delete: match count {
+                    0 => Some(0),
+                    1 => None,
+                    _ => Some(number(1)?),
+                },
+                inserted: count.saturating_sub(2),
+            },
+            _ => return None,
+        })
     }
 
     fn precise_array_mutation_from_deferred(
@@ -27847,6 +27825,50 @@ impl StaticHookAliasCollector<'_> {
         )
     }
 
+    fn deferred_array_edit(
+        &self,
+        call: &CallExpression<'_>,
+        method: &str,
+    ) -> Option<DeferredArrayMutationKind> {
+        use DeferredArrayMutationKind as Deferred;
+        use PreciseArrayMutation as Edit;
+        Some(
+            match Self::precise_array_mutation_from_call(call, method)? {
+                Edit::Reverse => Deferred::Reverse,
+                Edit::Sort => Deferred::Sort,
+                Edit::CopyWithin { target, start, end } => {
+                    Deferred::CopyWithin { target, start, end }
+                }
+                Edit::Fill { start, end } => {
+                    let value = match call.arguments.first() {
+                        Some(arg) => self.deferred_array_mutation_value(arg.as_expression()?)?,
+                        None => DeferredArrayMutationValue {
+                            sources: Vec::new(),
+                            opaque: false,
+                            definedness: LocalGetterResultDefinedness::Undefined,
+                        },
+                    };
+                    Deferred::Fill { value, start, end }
+                }
+                Edit::Pop => Deferred::Pop,
+                Edit::Shift => Deferred::Shift,
+                Edit::Push(_) => {
+                    Deferred::Push(self.deferred_array_mutation_values(&call.arguments)?)
+                }
+                Edit::Unshift(_) => {
+                    Deferred::Unshift(self.deferred_array_mutation_values(&call.arguments)?)
+                }
+                Edit::Splice { start, delete, .. } => Deferred::Splice {
+                    start,
+                    delete,
+                    values: self.deferred_array_mutation_values(
+                        call.arguments.get(2..).unwrap_or_default(),
+                    )?,
+                },
+            },
+        )
+    }
+
     fn prepare_deferred_array_mutation_from_parts(
         &self,
         call: &CallExpression<'_>,
@@ -27862,105 +27884,11 @@ impl StaticHookAliasCollector<'_> {
                 .flatten()
                 .map(|context| context.span)
         })?;
-        let kind = if !stable_arguments {
-            DeferredArrayMutationKind::Opaque
+        let kind = if stable_arguments {
+            self.deferred_array_edit(call, method)
+                .unwrap_or(DeferredArrayMutationKind::Opaque)
         } else {
-            let exact = match method {
-                "reverse" => Some(DeferredArrayMutationKind::Reverse),
-                "sort" => Some(DeferredArrayMutationKind::Sort),
-                "copyWithin" => (|| {
-                    Some(DeferredArrayMutationKind::CopyWithin {
-                        target: call.arguments.first().map_or(Some(0), |argument| {
-                            argument
-                                .as_expression()
-                                .and_then(Self::static_array_integer)
-                        })?,
-                        start: call.arguments.get(1).map_or(Some(0), |argument| {
-                            argument
-                                .as_expression()
-                                .and_then(Self::static_array_integer)
-                        })?,
-                        end: if let Some(argument) = call.arguments.get(2) {
-                            Some(
-                                argument
-                                    .as_expression()
-                                    .and_then(Self::static_array_integer)?,
-                            )
-                        } else {
-                            None
-                        },
-                    })
-                })(),
-                "fill" => (|| {
-                    let value = call.arguments.first().map_or_else(
-                        || {
-                            Some(DeferredArrayMutationValue {
-                                sources: Vec::new(),
-                                opaque: false,
-                                definedness: LocalGetterResultDefinedness::Undefined,
-                            })
-                        },
-                        |argument| {
-                            argument
-                                .as_expression()
-                                .and_then(|value| self.deferred_array_mutation_value(value))
-                        },
-                    )?;
-                    Some(DeferredArrayMutationKind::Fill {
-                        value,
-                        start: call.arguments.get(1).map_or(Some(0), |argument| {
-                            argument
-                                .as_expression()
-                                .and_then(Self::static_array_integer)
-                        })?,
-                        end: if let Some(argument) = call.arguments.get(2) {
-                            Some(
-                                argument
-                                    .as_expression()
-                                    .and_then(Self::static_array_integer)?,
-                            )
-                        } else {
-                            None
-                        },
-                    })
-                })(),
-                "pop" => Some(DeferredArrayMutationKind::Pop),
-                "push" => self
-                    .deferred_array_mutation_values(&call.arguments)
-                    .map(DeferredArrayMutationKind::Push),
-                "shift" => Some(DeferredArrayMutationKind::Shift),
-                "unshift" => self
-                    .deferred_array_mutation_values(&call.arguments)
-                    .map(DeferredArrayMutationKind::Unshift),
-                "splice" => (|| {
-                    let start = call.arguments.first().map_or(Some(0), |argument| {
-                        argument
-                            .as_expression()
-                            .and_then(Self::static_array_integer)
-                    })?;
-                    let delete = if call.arguments.is_empty() {
-                        Some(0)
-                    } else if call.arguments.len() == 1 {
-                        None
-                    } else {
-                        Some(
-                            call.arguments
-                                .get(1)?
-                                .as_expression()
-                                .and_then(Self::static_array_integer)?,
-                        )
-                    };
-                    Some(DeferredArrayMutationKind::Splice {
-                        start,
-                        delete,
-                        values: self.deferred_array_mutation_values(
-                            call.arguments.get(2..).unwrap_or_default(),
-                        )?,
-                    })
-                })(),
-                _ => unreachable!("mutating array methods are exhaustively handled"),
-            };
-            exact.unwrap_or(DeferredArrayMutationKind::Opaque)
+            DeferredArrayMutationKind::Opaque
         };
         Some((
             effect_span,
