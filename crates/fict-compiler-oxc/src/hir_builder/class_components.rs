@@ -158,6 +158,7 @@ pub(super) struct ClassBindingCollector<'s> {
     pub(super) bindings: BTreeMap<SymbolId, SourceSpan>,
     rejected: BTreeSet<SourceSpan>,
     changes: Vec<Change>,
+    results: BTreeMap<NodeId, NodeId>,
     getters: BTreeMap<NodeId, NodeId>,
     methods: BTreeMap<NodeId, BTreeMap<String, NodeId>>,
     parents: BTreeMap<NodeId, NodeId>,
@@ -174,6 +175,7 @@ impl<'s> ClassBindingCollector<'s> {
             bindings: BTreeMap::new(),
             rejected: BTreeSet::new(),
             changes: Vec::new(),
+            results: BTreeMap::new(),
             getters: BTreeMap::new(),
             methods: BTreeMap::new(),
             parents: BTreeMap::new(),
@@ -184,7 +186,7 @@ impl<'s> ClassBindingCollector<'s> {
         }
     }
 
-    pub(super) fn analyze(&mut self, program: &Program<'s>) {
+    pub(super) fn analyze(&mut self, program: &Program<'s>, aliases: &StaticHookAliases) {
         enum Entry {
             Deferred,
             Call,
@@ -319,11 +321,31 @@ impl<'s> ClassBindingCollector<'s> {
                             .is_some()
                         {
                             pending.push(Step::Enter(callee, Entry::Call));
+                        } else if let Some(value) = self.builtin(c, aliases) {
+                            self.results.insert(id, value);
                         }
                     }
                     _ => {}
                 },
             }
+        }
+    }
+
+    fn builtin(&mut self, c: &CallExpression<'s>, aliases: &StaticHookAliases) -> Option<NodeId> {
+        let (global, method) = literal_members::global_method(self.semantic, aliases, c)?;
+        let arg = |i: usize| c.arguments.get(i)?.as_expression();
+        let dest = self.value(arg(0)?);
+        match (global.as_str(), method.as_str()) {
+            ("Object", "assign") => {
+                for source in c.arguments.iter().skip(1) {
+                    for (key, value) in self.copy(self.value(source.as_expression()?)) {
+                        self.put(dest, key, value);
+                    }
+                }
+                Some(dest)
+            }
+            ("Object", "freeze" | "seal" | "preventExtensions") => Some(dest),
+            _ => None,
         }
     }
 
@@ -496,6 +518,11 @@ impl<'s> ClassBindingCollector<'s> {
         let mut current = expr;
         loop {
             current = match current.get_inner_expression() {
+                Expression::CallExpression(c)
+                    if let Some(v) = self.results.get(&c.node_id.get()) =>
+                {
+                    break *v;
+                }
                 Expression::ThisExpression(t)
                     if let Some(class) = receiver.or_else(|| self.class_owner(t.node_id.get())) =>
                 {

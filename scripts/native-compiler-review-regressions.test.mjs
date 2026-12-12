@@ -7185,3 +7185,35 @@ test('discard unused getter results without replaying nested getter chains', asy
     'const a={get x(){return b}};const b={get y(){return n*2}};const total=a.x.y',
   )
 })
+
+test('follow the identity of native object merges and frozen JSX namespaces', () => {
+  for (const [declarations, tag] of [
+    ['const UI={};Object.assign(UI,{View:class{}})', 'UI.View'],
+    ['const UI=Object.freeze({View:class{}})', 'UI.View'],
+    ['const UI=Object.assign({},{View:class{}})', 'UI.View'],
+    ['const UI=Object.assign({View:()=>null},{},{View:class{}})', 'UI.View'],
+    ['const a={View:class{}};const UI=Object.assign({},a);a.View=()=>null', 'UI.View'],
+    ['const UI={};const alias=Object.assign(UI,{});alias.View=class{}', 'UI.View'],
+    ['const UI=Object.seal({View:class{}})', 'UI.View'],
+    ['const UI=Object.preventExtensions({View:class{}})', 'UI.View'],
+    ['const merge=Object.assign;const UI=merge({},{View:class{}})', 'UI.View'],
+    ['const UI=Object.assign({},{get View(){return class{}}})', 'UI.View'],
+    ['const UI={};const a=UI;Object.assign(a,{View:class{}})', 'UI.View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['const UI={View:class{}};Object.assign(UI,{View:()=>null})', 'UI.View'],
+    ['const UI=Object.assign({View:class{}},{View:()=>null})', 'UI.View'],
+    ['const UI=Object.assign({},{View:class{}},{View:()=>null})', 'UI.View'],
+    ['const a={View:()=>null};const UI=Object.assign({},a);a.View=class{}', 'UI.View'],
+    ['const UI={View:class{}};const alias=Object.assign(UI,{});alias.View=()=>null', 'UI.View'],
+    ['const UI=Object.freeze({View:()=>null});class X{}', 'UI.View'],
+    [
+      'const Object={assign(){}};const UI={View:()=>null};Object.assign(UI,{View:class{}})',
+      'UI.View',
+    ],
+    ['const UI={View:()=>null};Object.assign=()=>{};Object.assign(UI,{View:class{}})', 'UI.View'],
+    ['const UI={View:()=>null};function unused(){Object.assign(UI,{View:class{}})}', 'UI.View'],
+  ])
+    assertClassComponent(declarations, tag, false)
+})
