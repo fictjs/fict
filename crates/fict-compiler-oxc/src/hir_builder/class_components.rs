@@ -35,6 +35,7 @@ enum Step {
     EndUnknownArm(usize),
     Try(usize, usize),
     Finally(usize),
+    Resume(Option<Value>, Option<Value>),
     Run(NodeId),
     Replace(Value, NodeId),
     Result(NodeId, NodeId),
@@ -263,6 +264,13 @@ struct BranchWrites {
     visibility: BTreeMap<(Value, String), bool>,
 }
 
+#[derive(Default)]
+struct ReturnScope {
+    called: bool,
+    branches: Vec<usize>,
+    exits: Vec<(usize, Value, BranchWrites)>,
+}
+
 pub(super) struct ClassBindingCollector<'s> {
     semantic: &'s Semantic<'s>,
     // Reactive escapes need the original class body, even after a reassignment.
@@ -321,8 +329,11 @@ impl<'s> ClassBindingCollector<'s> {
         let mut seen = BTreeSet::new();
         let mut remaining = projection_budget::MAX_SYNTHESIZED_ALIAS_STATES;
         let mut branches = Vec::new();
+        let mut returned = None;
+        let mut scopes = vec![ReturnScope::default()];
         let mut pending = vec![Step::Enter(NodeId::ROOT, Entry::Root)];
         while let Some(step) = pending.pop() {
+            let scope = scopes.last_mut().expect("enclosing scope");
             match step {
                 Step::Branch(id, yes, no) => {
                     let choice = match self.semantic.nodes().get_node(id).kind() {
@@ -352,31 +363,91 @@ impl<'s> ClassBindingCollector<'s> {
                         self.choices.remove(&id);
                         let from = self.changes.len();
                         let split = pending.len() - yes;
+                        scope.branches.push(from);
                         pending.insert(split, Step::Alternate(from));
                         pending.insert(split - no, Step::EndUnknownArm(from));
                     }
                 }
                 Step::Try(protected, length) => {
+                    let called = scope.called;
+                    scopes.push(ReturnScope {
+                        called,
+                        ..Default::default()
+                    });
                     pending.insert(pending.len() - protected, Step::Finally(length));
                 }
                 Step::Alternate(from) => {
-                    let mut left = BranchWrites::default();
-                    self.branch_writes(from, &mut left, true);
+                    let start = if returned.is_some() {
+                        scope.branches[0]
+                    } else {
+                        from
+                    };
+                    let left = self.snapshot(start);
                     self.restore(from);
-                    branches.push(left);
+                    branches.push((left, returned.take()));
                 }
                 Step::EndUnknownArm(from) => {
-                    let mut left = branches.pop().expect("matching branch");
-                    self.branch_writes(from, &mut left, false);
-                    self.join(left);
+                    scope.branches.pop();
+                    let (mut left, first) = branches.pop().expect("matching branch");
+                    if first.is_some() == returned.is_some() {
+                        self.branch_writes(from, &mut left, false);
+                        self.join(left);
+                        if let (Some(a), Some(b)) = (first, returned) {
+                            returned = Some(self.join_value(a, b));
+                        }
+                    } else {
+                        // Only the arm that fell through can reach the next
+                        // statement. Keep the other exit until the call ends.
+                        let start = scope.branches.first().copied().unwrap_or(from);
+                        let value = if let Some(v) = first {
+                            v
+                        } else {
+                            let right = self.snapshot(start);
+                            self.restore(from);
+                            self.apply(left, false);
+                            left = right;
+                            returned.take().expect("one arm returned")
+                        };
+                        scope.exits.push((start, value, left));
+                    }
                 }
-                Step::Finally(_) => {}
+                Step::Finally(length) => {
+                    // Join just the paths entering this finalizer. Earlier exits
+                    // and exits made by the finalizer belong to the outer scope.
+                    let had_return = returned.is_some();
+                    let saved = self.finish_exits(scopes.pop().unwrap(), returned.take());
+                    let resume = if had_return {
+                        Step::Resume(saved, None)
+                    } else {
+                        Step::Resume(None, saved)
+                    };
+                    pending.insert(pending.len() - length, resume);
+                }
+                Step::Resume(saved, possible) => {
+                    if returned.is_none() {
+                        returned = saved;
+                        if let Some(value) = possible {
+                            let start = scope
+                                .branches
+                                .first()
+                                .copied()
+                                .unwrap_or(self.changes.len());
+                            scope.exits.push((start, value, self.snapshot(start)));
+                        }
+                    }
+                }
                 Step::Result(callee, site) => {
                     if let AstKind::ArrowFunctionExpression(arrow) =
                         self.semantic.nodes().get_node(callee).kind()
                         && let Some(result) = arrow.get_expression()
                     {
-                        let value = self.value(result);
+                        returned = Some(self.value(result));
+                    }
+                    // Falling off a function returns undefined.
+                    if returned.is_none() && !scope.exits.is_empty() {
+                        returned = Some(MISSING);
+                    }
+                    if let Some(value) = self.finish_exits(std::mem::take(scope), returned.take()) {
                         self.results.insert(site, value);
                     }
                 }
@@ -410,6 +481,10 @@ impl<'s> ClassBindingCollector<'s> {
                         self.receivers.insert(id, instance);
                     }
                     active.insert(id);
+                    scopes.push(ReturnScope {
+                        called: matches!(entry, Entry::Call(_)),
+                        ..Default::default()
+                    });
                     pending.push(Step::Leave(id, deferred.then_some(self.changes.len())));
                     // A body without an observed call sees the final state of its
                     // enclosing scope. Its own writes must not leak to a sibling.
@@ -426,6 +501,7 @@ impl<'s> ClassBindingCollector<'s> {
                     pending.extend(body.operations.iter().rev().copied());
                 }
                 Step::Leave(id, checkpoint) => {
+                    scopes.pop();
                     active.remove(&id);
                     self.receivers.remove(&id);
                     if let Some(from) = checkpoint {
@@ -434,36 +510,8 @@ impl<'s> ClassBindingCollector<'s> {
                 }
                 Step::Run(id) => match self.semantic.nodes().get_node(id).kind() {
                     AstKind::Class(c) => self.class(c),
-                    AstKind::ReturnStatement(r) => {
-                        // A nested body cannot return from its caller. Only a
-                        // definite exit can discard the remaining operations.
-                        let Some(pos) = pending
-                            .iter()
-                            .rposition(|s| matches!(s, Step::Result(..) | Step::Leave(..)))
-                        else {
-                            continue;
-                        };
-                        let Step::Result(_, site) = pending[pos] else {
-                            continue;
-                        };
-                        if pending[pos + 1..]
-                            .iter()
-                            .any(|s| matches!(s, Step::EndUnknownArm(_)))
-                        {
-                            // Multiple possible returns do not prove a class.
-                            pending.remove(pos);
-                        } else {
-                            let value = r.argument.as_ref().map_or(MISSING, |v| self.value(v));
-                            self.results.insert(site, value);
-                            // Only active finally blocks survive a return. Their
-                            // own exits can in turn replace the saved value.
-                            let rest = pending.split_off(pos + 1);
-                            for (i, step) in rest.iter().enumerate() {
-                                if let Step::Finally(length) = step {
-                                    pending.extend_from_slice(&rest[i - length..=i]);
-                                }
-                            }
-                        }
+                    AstKind::ReturnStatement(r) if scope.called => {
+                        returned = Some(r.argument.as_ref().map_or(MISSING, |v| self.value(v)));
                     }
                     AstKind::ConditionalExpression(e) => {
                         let left = self.value(&e.consequent);
@@ -548,6 +596,22 @@ impl<'s> ClassBindingCollector<'s> {
                     }
                     _ => {}
                 },
+            }
+            if returned.is_some() {
+                let next = pending
+                    .iter()
+                    .rposition(|s| {
+                        matches!(
+                            s,
+                            Step::Result(..)
+                                | Step::Alternate(_)
+                                | Step::EndUnknownArm(_)
+                                | Step::Finally(_)
+                                | Step::Resume(..)
+                        )
+                    })
+                    .expect("return in active call");
+                pending.truncate(next + 1);
             }
         }
     }
@@ -930,6 +994,21 @@ impl<'s> ClassBindingCollector<'s> {
 
     // Record the first arm's final values, then fill in locations written
     // only by the second arm using their original values from the undo log.
+    fn snapshot(&self, from: usize) -> BranchWrites {
+        let mut writes = BranchWrites::default();
+        self.branch_writes(from, &mut writes, true);
+        writes
+    }
+
+    fn finish_exits(&mut self, scope: ReturnScope, mut result: Option<Value>) -> Option<Value> {
+        for (from, value, mut data) in scope.exits.into_iter().rev() {
+            self.branch_writes(from, &mut data, false);
+            self.join(data);
+            result = Some(result.map_or(value, |v| self.join_value(value, v)));
+        }
+        result
+    }
+
     fn branch_writes(&self, from: usize, left: &mut BranchWrites, first: bool) {
         for change in &self.changes[from..] {
             match change {
@@ -980,29 +1059,50 @@ impl<'s> ClassBindingCollector<'s> {
     }
 
     fn join(&mut self, left: BranchWrites) {
+        self.apply(left, true);
+    }
+
+    fn apply(&mut self, left: BranchWrites, merge: bool) {
         for (id, value) in left.locals {
             let current = self.local(id);
             if current != value {
-                let merged = self.join_value(value, current);
+                let merged = if merge {
+                    self.join_value(value, current)
+                } else {
+                    value
+                };
                 self.write(id, merged);
             }
         }
         for ((owner, key), value) in left.fields {
             let current = self.fields[&owner].get(&key).copied();
             if current != value {
-                let merged = self.join_value(value.unwrap_or(MISSING), current.unwrap_or(MISSING));
-                self.put(owner, key, merged);
+                if merge {
+                    let merged =
+                        self.join_value(value.unwrap_or(MISSING), current.unwrap_or(MISSING));
+                    self.put(owner, key, merged);
+                } else if let Some(v) = value {
+                    self.put(owner, key, v);
+                } else {
+                    self.remove(owner, key);
+                }
             }
         }
         for (owner, shape) in left.arrays {
             let current = self.arrays[&owner];
             if current != shape {
-                self.resize(owner, shape.prefix.min(current.prefix), false);
+                if merge {
+                    self.resize(owner, shape.prefix.min(current.prefix), false);
+                } else {
+                    self.resize(owner, shape.prefix, shape.complete);
+                }
             }
         }
         for (slot, hidden) in left.visibility {
             if hidden && self.hidden.insert(slot.clone()) {
                 self.changes.push(Change::Visibility(slot, false));
+            } else if !merge && !hidden && self.hidden.remove(&slot) {
+                self.changes.push(Change::Visibility(slot, true));
             }
         }
     }

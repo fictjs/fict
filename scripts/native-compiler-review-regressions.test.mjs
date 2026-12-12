@@ -7820,3 +7820,37 @@ test('merge only proven JSX class values after unresolved branches', () => {
   ])
     assertClassComponent(prefix + body, 'View')
 })
+
+test('join early component returns and their external writes at the call boundary', () => {
+  const prefix = 'const C=class {},D=class {},F=()=>null,flag=globalThis.flag;'
+  for (const body of [
+    'const View=(x=>{if(x)return F;try{return C}finally{return D}})(flag)',
+    'const View=(x=>{try{return C}finally{if(x)return F;return C}})(flag)',
+    'let View=F;function set(x){if(x)return;try{}finally{View=C;return}}set(flag)',
+    'let View=C;function set(x,y){if(x){View=F;if(y)return;else View=C}else View=C}set(flag,flag)',
+    'let View=C;function set(x,y){if(x){View=F;if(y)View=C;else return}else View=C}set(flag,!flag)',
+    'let View=F;function set(x){if(x)return;View=C}set(flag)',
+    'let View=F;function set(x){if(x){View=F;return}View=C}set(flag)',
+    'let View=C;function set(x){if(x){View=F;return;View=C}View=C}set(flag)',
+    'let View=F;function set(x){if(x){View=C}else return;View=C}set(flag)',
+    'const ui={View:F};function set(x){if(x)return;ui.View=C}set(flag);const View=ui.View',
+    'const View=(x=>{if(x)return F;return C})(flag)',
+    'const View=(x=>{if(x)return C})(flag)',
+    'const View=(x=>{try{return C}finally{if(x)return F}})(flag)',
+    'const View=(x=>{if(x)return C;else return F;return C})(flag)',
+    'const View=(x=>{if(x){if(globalThis.y)return F;return C}return D})(flag)',
+    'const View=(x=>{try{if(x)return F;return C}finally{return F}})(flag)',
+  ])
+    assertClassComponent(prefix + body, 'View', false)
+  for (const body of [
+    'const View=(x=>{if(x)return C;return D})(flag)',
+    'const View=(x=>{if(x)return C;else return D;return F})(flag)',
+    'const View=(x=>{if(x){if(globalThis.y)return C;return D}return C})(flag)',
+    'const View=(x=>{try{if(x)return F;return C}finally{return D}})(flag)',
+    'const View=(x=>{try{return C}finally{if(x)return D}})(flag)',
+    'let View=F;function set(x){try{if(x)return}finally{View=C}}set(flag)',
+    'let View=C;function set(x){if(x)return;View=D}set(flag)',
+    'const make=x=>{if(x)return C;return F};make(flag);const View=make(true)',
+  ])
+    assertClassComponent(prefix + body, 'View')
+})
