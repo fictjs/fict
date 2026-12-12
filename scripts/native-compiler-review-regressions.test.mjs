@@ -4998,3 +4998,43 @@ test('descriptor values accept explicit primitive snapshots without hiding live 
     await assertLiveDouble(setup)
   }
 })
+
+test('reflective writes to plain local properties follow the actual data and receiver', async () => {
+  for (const setup of [
+    'const a={};Object.defineProperty(a,"x",{value:n*2,writable:true});const total=a.x',
+    'const a={};const d={value:n*2};Object.defineProperty(a,"x",d);const total=a.x',
+    'const a={};const d={value:n*2};Object.defineProperty(a,"x",d);const total=a.x+n',
+    'const a={};const d={value:2};d.value=n*2;Object.defineProperty(a,"x",d);const total=a.x',
+    'const a={};const d={value:n*2};const b=Object.defineProperty(a,"x",d);const total=b.x',
+    'const a={};Object.defineProperties(a,{x:{value:n*2},y:{value:1}});const total=a.x',
+    'const a={};const b=Object.defineProperty(a,"x",{value:n*2});const total=b.x',
+    'const a={};Reflect.defineProperty(a,"x",{value:n*2});const total=a.x',
+    'const a={};const d={value:n*2};Reflect.defineProperty(a,"x",d);const total=a.x',
+    'const a={};Reflect.set(a,"x",n*2);const total=a.x',
+    'const a={};const b={};Reflect.set(b,"x",n*2,a);const total=a.x',
+    'const a={};const f=Reflect.set;f(a,"x",n*2);const total=a.x',
+    'const a={};const f=Object.defineProperty;f(a,"x",{value:n*2,configurable:true});const total=a.x',
+    'const a={};const b=a;Object.defineProperty(b,"x",{value:n*2});const total=a.x',
+    'const a={};const b=a;Reflect.set(b,"x",n*2);let total=0;total=a.x',
+    'const a={};const d={x:{value:n*2}};Object.defineProperties(a,d);const total=a.x',
+    'const a=[];Reflect.set(a,0,n*2);const total=a[0]',
+    'const a={};Object.defineProperty(a,"x",{value:n*2,configurable:true});const total=a.x',
+    'const a={};const b=Object.defineProperty(a,"x",{value:n*2,configurable:true});const total=b.x',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a={};Object.defineProperty(a,"x",{value:untrack(()=>n*2)});const total=a.x*n',
+    'const a={};Reflect.set(a,"x",n*2);const total=n*2',
+    'const a={};Object.defineProperty(a,"x",{value:n*2,configurable:true});const total=n*2',
+    'const a={};Reflect.defineProperty(a,"x",{value:untrack(()=>n*2)});const total=a.x*n',
+    'const a={x:2};Reflect.set(a,"y",n*2);const total=a.x*n',
+    'const a={};Object.defineProperty(a,"x",{value:2});const total=a.x*n',
+    'const a={x:2};const Reflect={set(a,k,v){return v}};Reflect.set(a,"x",n*2);const total=a.x*n',
+    'const a={};const v=untrack(()=>n*2);Reflect.set(a,"x",v);const total=a.x*n',
+    'const a={};const b={};Reflect.set(a,"x",n*2,b);const total=(a.x??2)*n',
+    'const a={};Object.defineProperties(a,{x:{value:n*2,configurable:true},y:{value:2}});const total=a.y*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

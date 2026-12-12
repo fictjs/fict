@@ -13,8 +13,24 @@ struct Write {
 }
 
 impl<'a> LetSnapshots<'_, 'a> {
+    fn reflection(&self, call: &CallExpression<'_>) -> Option<StaticAliasPath> {
+        let path = static_alias_source_path(self.semantic.scoping(), &call.callee)?;
+        let resolved = self.aliases.resolve(&path);
+        (matches!(&resolved.root, StaticAliasRoot::UnresolvedGlobal(n) if n == "Object" || n == "Reflect")
+            && self.aliases.path_is_intact(&path) && self.aliases.path_is_intact(&resolved)).then_some(resolved)
+    }
+
     fn literal_id(&self, source: &Expression<'a>) -> Option<NodeId> {
-        let value = literal_members::stored(self.semantic, source);
+        let mut value = literal_members::stored(self.semantic, source);
+        let mut seen = BTreeSet::new();
+        while let Expression::CallExpression(c) = value
+            && let Some(path) = self.reflection(c)
+            && matches!(path.root, StaticAliasRoot::UnresolvedGlobal(n) if n == "Object")
+            && matches!(path.properties.as_slice(), [k] if k == "defineProperty" || k == "defineProperties")
+            && seen.insert(c.node_id.get())
+        {
+            value = literal_members::stored(self.semantic, c.arguments.first()?.as_expression()?);
+        }
         let value = if value.get_member_expr().is_some() {
             literal_members::stored(
                 self.semantic,
@@ -36,6 +52,76 @@ impl<'a> LetSnapshots<'_, 'a> {
         .then(|| value.node_id())
     }
 
+    fn updates(
+        &self,
+        kind: AstKind<'a>,
+    ) -> Option<(&'a Expression<'a>, Vec<(String, &'a Expression<'a>)>)> {
+        let mut values = Vec::new();
+        let target = match kind {
+            AstKind::AssignmentExpression(a) => {
+                let m = a.left.as_member_expression()?;
+                let key = literal_members::member_key(self.semantic, m)?;
+                if literal_members::access(self.semantic, m, PropertyKind::Set).is_some() {
+                    return None;
+                }
+                values.push((key, &a.right));
+                m.object()
+            }
+            AstKind::CallExpression(c) => {
+                let arg = |i: usize| c.arguments.get(i)?.as_expression();
+                let target = arg(0)?;
+                let path = self.reflection(c)?;
+                let (StaticAliasRoot::UnresolvedGlobal(global), [method]) =
+                    (&path.root, path.properties.as_slice())
+                else {
+                    return None;
+                };
+                let key = || {
+                    static_from_entries_key_name(literal_members::stored(self.semantic, arg(1)?))
+                };
+                let mut descriptor = |name: String, d: &'a Expression<'a>| {
+                    let (mut data, replaced) =
+                        literal_members::replacements(self.semantic, d, "value");
+                    if !replaced {
+                        data.extend(literal_members::lookup(
+                            self.semantic,
+                            d,
+                            vec!["value".into()],
+                            PropertyKind::Init,
+                            false,
+                        ));
+                    }
+                    values.extend(data.into_iter().map(|v| (name.clone(), v)));
+                };
+                match (global.as_str(), method.as_str()) {
+                    ("Reflect", "set") => {
+                        // A distinct fourth argument receives the new property.
+                        return Some((arg(3).unwrap_or(target), vec![(key()?, arg(2)?)]));
+                    }
+                    ("Object" | "Reflect", "defineProperty") => descriptor(key()?, arg(2)?),
+                    ("Object", "defineProperties") => {
+                        let Expression::ObjectExpression(o) =
+                            literal_members::stored(self.semantic, arg(1)?)
+                        else {
+                            return None;
+                        };
+                        for entry in &o.properties {
+                            if let OxcObjectPropertyKind::ObjectProperty(p) = entry
+                                && let Some(key) = p.key.static_name()
+                            {
+                                descriptor(key.into_owned(), &p.value);
+                            }
+                        }
+                    }
+                    _ => return None,
+                }
+                target
+            }
+            _ => return None,
+        };
+        Some((target, values))
+    }
+
     pub(super) fn validate_fields(
         &self,
         owners: &BTreeMap<(u32, u32), bool>,
@@ -47,18 +133,20 @@ impl<'a> LetSnapshots<'_, 'a> {
         let nodes = self.semantic.nodes();
         let mut writes = BTreeMap::<(NodeId, String), Vec<Write>>::new();
         for node in nodes.iter() {
-            let AstKind::AssignmentExpression(a) = node.kind() else {
+            let Some((target, values)) = self.updates(node.kind()) else {
                 continue;
             };
-            let Some(member) = a.left.as_member_expression() else {
+            let Some(root) = self.literal_id(target) else {
                 continue;
             };
-            let Some(key) = literal_members::member_key(self.semantic, member) else {
+            // Inline literals are rebuilt when the enclosing expression reruns.
+            if node
+                .kind()
+                .span()
+                .contains_inclusive(nodes.get_node(root).kind().span())
+            {
                 continue;
-            };
-            let Some(root) = self.literal_id(member.object()) else {
-                continue;
-            };
+            }
             let Some(home) = owner(self.semantic, root) else {
                 continue;
             };
@@ -68,36 +156,41 @@ impl<'a> LetSnapshots<'_, 'a> {
             };
             if owner(self.semantic, node.id()) != Some(home)
                 || self.in_region_control_flow(node.id(), hook)
-                || literal_members::access(self.semantic, member, PropertyKind::Set).is_some()
             {
                 continue;
             }
-            let slot = (root, key);
-            if a.operator == OxcAssignmentOperator::Assign
-                && self.is_unconditional_setup(node.id(), home)
-                && let Some(earlier) = writes.get_mut(&slot)
-            {
-                for w in earlier.iter_mut().rev().take_while(|w| w.end == u32::MAX) {
-                    w.end = a.span.end;
+            let site = node.kind().span();
+            for (key, value) in values {
+                let slot = (root, key);
+                if matches!(node.kind(), AstKind::AssignmentExpression(a) if a.operator == OxcAssignmentOperator::Assign)
+                    && self.is_unconditional_setup(node.id(), home)
+                    && let Some(earlier) = writes.get_mut(&slot)
+                {
+                    for w in earlier.iter_mut().rev().take_while(|w| w.end == u32::MAX) {
+                        w.end = site.end;
+                    }
                 }
-            }
-            // Passing the component's props object preserves its identity. Reading
-            // a prop or passing a destructured parameter still copies its value.
-            let props = !hook && literal_members::stored(self.semantic,&a.right)
-                .get_identifier_reference().and_then(|id|identifier_symbol(self.semantic.scoping(),id))
-                .is_some_and(|symbol|matches!(self.semantic.symbol_declaration(symbol).kind(),
-                    AstKind::FormalParameter(p) if matches!(p.pattern,BindingPattern::BindingIdentifier(_))));
-            if !props
-                && !self.is_container_reference(&a.right)
-                && self.reads_source(&a.right, &mut BTreeSet::new())
-            {
-                writes.entry(slot).or_default().push(Write {
-                    owner: home,
-                    hook,
-                    span: a.span,
-                    end: u32::MAX,
-                    reported: false,
+                // Passing the component's props object preserves its identity. Reading
+                // a prop or passing a destructured parameter still copies its value.
+                let symbol = literal_members::stored(self.semantic, value)
+                    .get_identifier_reference()
+                    .and_then(|id| identifier_symbol(self.semantic.scoping(), id));
+                let props = !hook && symbol.is_some_and(|symbol| {
+                    let decl = self.semantic.symbol_declaration(symbol);
+                    matches!(decl.kind(), AstKind::FormalParameter(p) if matches!(p.pattern, BindingPattern::BindingIdentifier(_)))
                 });
+                if !props
+                    && !self.is_container_reference(value)
+                    && self.reads_source(value, &mut BTreeSet::new())
+                {
+                    writes.entry(slot).or_default().push(Write {
+                        owner: home,
+                        hook,
+                        span: site,
+                        end: u32::MAX,
+                        reported: false,
+                    });
+                }
             }
         }
         if writes.is_empty() {
