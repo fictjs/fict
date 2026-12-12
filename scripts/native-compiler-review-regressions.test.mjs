@@ -5935,3 +5935,69 @@ test('overwritten local data writes leave observable effects and captures intact
     }
   }
 })
+
+test('structural array edits on isolated setup arrays run once', async () => {
+  for (const setup of [
+    'const a=[];a.push(n*2);a.push(2);const total=a.at(-1)*n',
+    'const a=[];a.push(n*2);const total=(a.at(-2)??2)*n',
+    'const a=[];a[1]=n*2;a.copyWithin(1,0);const total=(a[1]??2)*n',
+    'const a=[];a[1]=n*2;a.length=0;const total=(a[1]??2)*n',
+    'const a=[];a.push(n*2);const total=a.length*n*2',
+    'const a=[];a.push(n*2);const read=x=>x.length;const total=read(a)*n*2',
+    'const a=[];a.push(n*2);a.pop();const total=(a.length+2)*n',
+    'const a=[];a.unshift(n*2);const total=a.length*n*2',
+    'const a=[];a.splice(0,0,n*2);const total=a.length*n*2',
+    'const a=[];a.push(n*2);const total=Object.keys(a).length*2*n',
+    'const a=[];a.push(n*2);const total=a.slice().length*2*n',
+    'const a=[];a.push(n*2);a.shift();const total=(a[0]??2)*n',
+    'const a=[];const b=a;b.push(n*2);const total=a.length*n*2',
+    'const a=[];a.push(n*2);a.length=0;const total=(a.length+2)*n',
+    'const a=[];a.push(n*2);const total=(a[1]??2)*n',
+    'const a=[1];a.fill(n*2);a[0]=2;const total=a[0]*n',
+    'const a=[];a[0]=n*2;a.pop();const total=(a.length+2)*n',
+    'const a=[];a.push(n*2);const total=a.map(x=>1).length*2*n',
+    'const a=[];a.push(n*2);const total=(a.at(1)??2)*n',
+    'const a=[];a.push(n*2);const v=a.length;const total=v*n*2',
+    'const a=[];a[1]=n*2;a.splice(1,1);const total=(a[1]??2)*n',
+    'const a=[];a.push(n*2);a.push(2);const total=a[1]*n',
+    'const a=[];a.push(n*2);a.unshift(2);const total=a[0]*n',
+    'const a=[];a.push(n*2);a.reverse();a[0]=2;const total=a[0]*n',
+    'const a=[];a["push"](n*2);const total=a.length*2*n',
+    'const a=[];const b=a;b.unshift(n*2);const total=a.length*2*n',
+    'const a=[];a.push(n*2);a.push(n*2);const total=a.length*n',
+    'const a=[];a.push(n*2);const total=(a[123]??2)*n',
+    'const a=[];a.push(n*2);const size=x=>x.length;const total=size(a)*2*n',
+    'const a=[];a.push(n*2);const total=Reflect.get(a,"length")*2*n',
+    'const a=[];a.push(n*2);const total=a.length*2*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})
+
+test('structural array edits keep external and user-defined effects live', async () => {
+  for (const [declarations, setup] of [
+    ['const outside=[];', 'outside.push(n*2);expose=()=>outside.at(-1);'],
+    ['', 'const a=[];a.push(n*2);expose=()=>a.at(-1);'],
+    ['', 'const a=[];a.push=x=>{value=x};a.push(n*2);'],
+    ['', 'const a=[];const b=a;b.push=x=>{value=x};a.push(n*2);'],
+    ['', 'const a=[];a.push(+record(n*2));'],
+    ['', 'const a=[];Object.defineProperty(a,"0",{set(v){value=v}});a[0]=n*2;'],
+  ]) {
+    for (const fine of [true, false]) {
+      assert.deepEqual(
+        await renderCase(
+          {
+            declarations:
+              'let value=0;let expose=()=>value;const record=x=>{value=x;return x};' + declarations,
+            body: 'let n=$state(1);' + setup + 'return <button onClick={()=>n++}>{n}</button>',
+            observe: 'expose()',
+            steps: [record, click, record, click, record],
+          },
+          fine,
+        ),
+        [2, 4, 6],
+        setup,
+      )
+    }
+  }
+})
