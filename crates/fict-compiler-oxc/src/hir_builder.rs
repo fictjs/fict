@@ -25054,8 +25054,15 @@ impl StaticHookAliasCollector<'_> {
             .insert((span.start, span.end), self.function_depth);
         let mut getter_index = 0usize;
         let mut final_getter_owner = None;
-        while let Some((property, suffix, element_wildcard)) = self.local_getter_path_prefix(&path)
-        {
+        let element_wildcard = path.element_wildcard;
+        let mut visited = BTreeSet::new();
+        while let Some((property, suffix, getters)) = self.local_getter_path_prefix(&path) {
+            // Each materialization creates a new synthetic alias. Compare the
+            // actual getters and the unconsumed suffix instead: a.next.next
+            // makes progress, whereas a getter returning itself does not.
+            if !visited.insert((getters, suffix.len())) {
+                break;
+            }
             let mut getter_owner = property.clone();
             getter_owner.properties.pop();
             getter_owner.element_wildcard = false;
@@ -29396,17 +29403,14 @@ impl StaticHookAliasCollector<'_> {
     fn local_getter_path_prefix(
         &self,
         path: &StaticAliasPath,
-    ) -> Option<(StaticAliasPath, Vec<String>, bool)> {
+    ) -> Option<(StaticAliasPath, Vec<String>, BTreeSet<StaticAliasPath>)> {
         for length in 1..=path.properties.len() {
             let mut prefix = path.clone();
             prefix.properties.truncate(length);
             prefix.element_wildcard = length == path.properties.len() && path.element_wildcard;
-            if !self.local_getter_resolution(&prefix, false).1.is_empty() {
-                return Some((
-                    prefix,
-                    path.properties[length..].to_vec(),
-                    path.element_wildcard,
-                ));
+            let (_, getters) = self.local_getter_resolution(&prefix, false);
+            if !getters.is_empty() {
+                return Some((prefix, path.properties[length..].to_vec(), getters));
             }
         }
         None

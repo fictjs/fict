@@ -7096,3 +7096,43 @@ test('read class getters on their receiver and snapshot enumerable copies', () =
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('terminate recursive getter aliases without dropping repeated member reads', async () => {
+  const examples = [
+    'const o={get v(){return o.v}};',
+    'const o={get v(){return this.v}};',
+    'const o={get a(){return o.b},get b(){return o.a}};',
+    'const o={get a(){return o.b.x},get b(){return o.a.y}};',
+    'const o={get a(){return o.a.x}};',
+    'const o={get a(){return o.a}};const f=()=>o.a.x;',
+    'const o={get ["v"](){return o["v"]}};',
+    'const C=class{static get v(){return C.v}}',
+    'const o={};Object.defineProperty(o,"v",{get(){return o.v}});',
+    'const a={get v(){return b.v}},b={get v(){return a.v}};',
+    'const o={get v(){return o}};const c=o.v.v.v.v.v;',
+    'const o={get v(){return o.w},get w(){return o.x},get x(){return 42}};export const result=o.v;',
+    'const UI={get View(){return UI.View}};class Other{};export function Parent(){return <UI.View/>}',
+    'const UI={get View(){return this.C},get C(){return this.View}};class Other{};export function Parent(){return <UI.View/>}',
+  ]
+  const script = `
+    const assert = require('node:assert/strict')
+    const compiler = require(process.argv[1])
+    for (const code of JSON.parse(require('node:fs').readFileSync(0,'utf8'))) {
+      for (const fineGrainedDom of [true,false]) {
+        const r = compiler.transformSync({filename:'/getters.tsx',code,options:{dev:false,fineGrainedDom,strictGuarantee:true}})
+        assert.deepEqual(r.diagnostics.filter(d=>d.severity==='error'),[],code)
+        assert.ok(r.code,code)
+      }
+    }
+  `
+  execFileSync(process.execPath, ['-e', script, nativePath], {
+    input: JSON.stringify(examples),
+    timeout: 10000,
+    killSignal: 'SIGKILL',
+  })
+  for (const setup of [
+    'const a={get next(){return a},get value(){return n*2}};const total=a.next.next.value',
+    'const a={get v(){return a.w},get w(){return a.x},get x(){return n*2}};const total=a.v',
+  ])
+    await assertLiveDouble(setup)
+})
