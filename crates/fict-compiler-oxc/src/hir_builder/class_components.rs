@@ -264,6 +264,27 @@ struct BranchWrites {
     visibility: BTreeMap<(Value, String), bool>,
 }
 
+impl BranchWrites {
+    // A saved exit may override an earlier value. In that case the next
+    // earlier exit still needs to see the value preceding that write.
+    fn inherit(&mut self, earlier: &mut Self) {
+        fn take<K: Clone + Ord, V: Copy>(to: &mut BTreeMap<K, V>, from: &mut BTreeMap<K, V>) {
+            from.retain(|k, v| {
+                if let std::collections::btree_map::Entry::Vacant(slot) = to.entry(k.clone()) {
+                    slot.insert(*v);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        take(&mut self.locals, &mut earlier.locals);
+        take(&mut self.fields, &mut earlier.fields);
+        take(&mut self.arrays, &mut earlier.arrays);
+        take(&mut self.visibility, &mut earlier.visibility);
+    }
+}
+
 #[derive(Default)]
 struct ReturnScope {
     called: bool,
@@ -390,7 +411,9 @@ impl<'s> ClassBindingCollector<'s> {
                     scope.branches.pop();
                     let (mut left, first) = branches.pop().expect("matching branch");
                     if first.is_some() == returned.is_some() {
-                        self.branch_writes(from, &mut left, false);
+                        let mut previous = BranchWrites::default();
+                        self.branch_writes(&self.changes[from..], &mut previous, false);
+                        left.inherit(&mut previous);
                         self.join(left);
                         if let (Some(a), Some(b)) = (first, returned) {
                             returned = Some(self.join_value(a, b));
@@ -996,49 +1019,53 @@ impl<'s> ClassBindingCollector<'s> {
     // only by the second arm using their original values from the undo log.
     fn snapshot(&self, from: usize) -> BranchWrites {
         let mut writes = BranchWrites::default();
-        self.branch_writes(from, &mut writes, true);
+        self.branch_writes(&self.changes[from..], &mut writes, true);
         writes
     }
 
     fn finish_exits(&mut self, scope: ReturnScope, mut result: Option<Value>) -> Option<Value> {
+        // Walk each interval once. Do not replay writes produced by the
+        // merges themselves as part of the original execution history.
+        let mut previous = BranchWrites::default();
+        let mut end = self.changes.len();
         for (from, value, mut data) in scope.exits.into_iter().rev() {
-            self.branch_writes(from, &mut data, false);
+            self.branch_writes(&self.changes[from..end], &mut previous, false);
+            end = from;
+            data.inherit(&mut previous);
             self.join(data);
             result = Some(result.map_or(value, |v| self.join_value(value, v)));
         }
         result
     }
 
-    fn branch_writes(&self, from: usize, left: &mut BranchWrites, first: bool) {
-        for change in &self.changes[from..] {
+    fn branch_writes(&self, changes: &[Change], writes: &mut BranchWrites, current: bool) {
+        for change in changes.iter().rev() {
             match change {
                 Change::Local(id, old) => {
-                    left.locals
-                        .entry(*id)
-                        .or_insert_with(|| if first { self.local(*id) } else { *old });
+                    writes
+                        .locals
+                        .insert(*id, if current { self.local(*id) } else { *old });
                 }
                 Change::Field(owner, key, old) => {
-                    left.fields.entry((*owner, key.clone())).or_insert_with(|| {
-                        if first {
-                            self.fields[owner].get(key).copied()
-                        } else {
-                            *old
-                        }
-                    });
+                    let value = if current {
+                        self.fields[owner].get(key).copied()
+                    } else {
+                        *old
+                    };
+                    writes.fields.insert((*owner, key.clone()), value);
                 }
                 Change::Shape(owner, old) => {
-                    left.arrays
-                        .entry(*owner)
-                        .or_insert_with(|| if first { self.arrays[owner] } else { *old });
+                    writes
+                        .arrays
+                        .insert(*owner, if current { self.arrays[owner] } else { *old });
                 }
                 Change::Visibility(slot, old) => {
-                    left.visibility.entry(slot.clone()).or_insert_with(|| {
-                        if first {
-                            self.hidden.contains(slot)
-                        } else {
-                            *old
-                        }
-                    });
+                    let hidden = if current {
+                        self.hidden.contains(slot)
+                    } else {
+                        *old
+                    };
+                    writes.visibility.insert(slot.clone(), hidden);
                 }
             }
         }

@@ -7854,3 +7854,25 @@ test('join early component returns and their external writes at the call boundar
   ])
     assertClassComponent(prefix + body, 'View')
 })
+
+test('bound repeated exit analysis across independent component writes', () => {
+  const script = `
+    const compiler = require(process.argv[1])
+    const body=Array.from({length:768}, (_,i)=>'if(globalThis.flag)return C;ui.x'+i+'=C;').join('')
+    const code='const C=class{},ui={};function make(){'+body+'return C}const View=make();export function Parent(){return <View/>}'
+    const result=compiler.transformSync({code,filename:'/exits.tsx',options:{dev:false,strictGuarantee:true}})
+    require('node:assert/strict').deepEqual(result.diagnostics.map(d=>d.code),['FICT-COMPONENT-CLASS'])
+  `
+  execFileSync(process.execPath, ['-e', script, nativePath], { timeout: 15000 })
+  const prefix = 'const C=class {},D=class {},F=()=>null,a=globalThis.a,b=globalThis.b;'
+  for (const body of [
+    'let View=F;function set(){if(a)return;if(b){View=C;return}View=D}set()',
+    'let View=C;function set(){if(a)return;View=F;if(b)return;View=D}set()',
+    'const ui={View:F};function set(){if(a)return;if(b){ui.View=C;return}ui.View=D}set();const View=ui.View',
+  ])
+    assertClassComponent(prefix + body, 'View', false)
+  assertClassComponent(
+    prefix + 'let View=C;function set(){if(a)return;if(b){View=C;return}View=D}set()',
+    'View',
+  )
+})
