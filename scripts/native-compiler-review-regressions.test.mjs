@@ -2642,3 +2642,83 @@ test('slot writes respect deferred invocation order, aliases and unrelated field
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('memo invokes functions returned by getters only when the selected value is called', async () => {
+  for (const body of [
+    'const box={get f(){return ()=>hits++}};box.f()',
+    'const box={get f(){return ()=>hits++}};const f=box.f;f()',
+    'const box={get f(){return ()=>hits++}};const {f}=box;f()',
+    'const box={get f(){const g=()=>hits++;return g}};box.f()',
+    'const box={get f(){return ()=>hits++}};box["f"].call(null)',
+    'const box={get f(){return ()=>hits++}};[1].map(box.f)',
+    'const run=({f})=>f();run({get f(){return ()=>hits++}})',
+    'const run=x=>x.f();run({get f(){return ()=>hits++}})',
+    'const run=x=>x.f();const pass=o=>run(o);pass({get f(){return ()=>hits++}});pass({f(){}})',
+    'const box={get f(){return ()=>hits++}};const copy={...box};copy.f()',
+    'const box={get f(){return ()=>hits++}};Reflect.get(box,"f")()',
+    'const box={get f(){return ()=>hits++}};const f=Reflect.get(box,"f");f()',
+    'const box={get f(){return ()=>hits++}};const f=box.f.bind(null);f()',
+    'const box={get f(){return ()=>hits++}};box.f.apply(null,[])',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const box={get f(){return ()=>hits++}};box.f',
+    'const box={get f(){return ()=>hits++}};const f=box.f',
+    'const box={get f(){return ()=>hits++}};const {f}=box',
+    'const run=({f})=>1;run({get f(){return ()=>hits++}})',
+    'const run=x=>x.f;run({get f(){return ()=>hits++}})',
+    'const box={get f(){return ()=>1}};box.f()',
+    'const box={get f(){return ()=>hits++}};const f=box.f.bind(null)',
+    'const box={get f(){return ()=>hits++}};const copy={...box}',
+    'const box={get f(){return ()=>hits++}};Reflect.get(box,"f")',
+    'const box={get f(){return v=>v*2}};[1].map(box.f)',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('calls through getter results retain reactive reads after selection', async () => {
+  const box = 'const box={get f(){return ()=>n*2}};'
+  for (const [select, call] of [
+    ['', 'box.f()'],
+    ['const f=box.f;', 'f()'],
+    ['const {f}=box;', 'f()'],
+  ]) {
+    assertStrictDiagnostic(box + select + 'let total=0;total=' + call, 'FICT-R006')
+    await assertLiveDouble(box + select + 'const total=' + call)
+  }
+})
+
+test('getter results flow through branches, optional selection and bound aliases', async () => {
+  for (const body of [
+    'const box={get f(){if(n)return ()=>hits++;return ()=>0}};const f=box.f;f()',
+    'const box={get f(){return ()=>hits++},set f(v){}};const f=box.f;f()',
+    'const box={get f(){return (g)=>g()}};const f=box.f.bind(null,()=>hits++);f()',
+    'const box={get f(){return ()=>hits++}};const f=Reflect.get(box,"f");const g=f.bind(null);g()',
+    'const box={get x(){return {f:()=>hits++}}};const f=box.x.f;f()',
+    'const box={get f(){return ()=>hits++}};const f=box?.f;f()',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const box={get f(){return ()=>hits++},f:()=>1};box.f()',
+    'const box={f:()=>hits++,get f(){return ()=>1}};box.f()',
+    'const box={get f(){return ()=>1},set f(v){hits++}};const f=box.f;f()',
+    'const box={get f(){return ()=>hits++}};const {f}=box;f.bind(null)',
+    'const box={get f(){return ()=>1}};const {f=()=>hits++}=box;f()',
+    'const box={get f(){return v=>v}};[1].map(box.f.bind(null))',
+    'const box={get f(){return ()=>hits++}};const copy={...box};copy.f',
+    'const box={get f(){function other(){return ()=>hits++}if(n)return ()=>1;return ()=>2}};box.f()',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})

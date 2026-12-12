@@ -165,7 +165,7 @@ impl<'a> Callbacks<'a> {
                     continue;
                 }
             }
-            if matches!(value, Expression::Identifier(_)) || value.is_member_expression() {
+            if matches!(value, Expression::Identifier(_)) || value.get_member_expr().is_some() {
                 let (selected, complete) = self.project(
                     semantic,
                     value,
@@ -179,8 +179,38 @@ impl<'a> Callbacks<'a> {
                 if complete {
                     continue;
                 }
+                // The read itself schedules the accessor. This separate use
+                // calls the function it returned, including through aliases.
+                if let Some(getter) =
+                    literal_members::lookup(semantic, value, Vec::new(), PropertyKind::Get, false)
+                {
+                    pending.extend(literal_members::results(semantic, getter));
+                    continue;
+                }
+                // A stored alias may have projected a data field of the object
+                // returned by an intermediate getter. Keep ordinary checks too.
+                pending.extend(literal_members::lookup(
+                    semantic,
+                    value,
+                    Vec::new(),
+                    PropertyKind::Init,
+                    false,
+                ));
             }
             match value {
+                Expression::CallExpression(call)
+                    if let Some(getter) = literal_members::reflected_getter(semantic, call) =>
+                {
+                    pending.extend(literal_members::results(semantic, getter));
+                }
+                Expression::CallExpression(call)
+                    if let Some(member) = call.callee.get_member_expr()
+                        && member.static_property_name() == Some("bind")
+                        && literal_members::access(semantic, member, PropertyKind::Init)
+                            .is_none() =>
+                {
+                    pending.push(member.object());
+                }
                 Expression::SequenceExpression(e) => pending.extend(e.expressions.last()),
                 Expression::ConditionalExpression(e) => {
                     pending.extend([&e.alternate, &e.consequent])

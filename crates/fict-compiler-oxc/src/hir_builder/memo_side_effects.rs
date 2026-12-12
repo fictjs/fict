@@ -715,6 +715,12 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
                 && self.enqueue_call(member.object(), Some(call.node_id.get()))
             {
                 return;
+            } else if member.static_property_name() == Some("bind")
+                && callable(self.semantic, member.object()).is_some()
+            {
+                // Evaluating the receiver may have run a getter. Binding
+                // its result does not invoke the returned function.
+                return;
             }
         }
         self.found = self.is_effectful_call(call);

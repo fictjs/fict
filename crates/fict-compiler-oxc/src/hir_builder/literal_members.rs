@@ -136,9 +136,9 @@ pub(super) fn callable<'a>(
 /// Branching exits and suspended bodies do not establish a single return value.
 pub(super) fn returned<'a>(
     semantic: &Semantic<'a>,
-    call: &CallExpression<'a>,
+    function: &Expression<'a>,
 ) -> Option<&'a Expression<'a>> {
-    let (body, implicit) = match local_function(semantic, &call.callee)? {
+    let (body, implicit) = match local_function(semantic, function)? {
         AstKind::ArrowFunctionExpression(f) if !f.r#async => (&*f.body, f.expression),
         AstKind::Function(f) if !f.r#async && !f.generator => (f.body.as_deref()?, false),
         _ => return None,
@@ -159,6 +159,34 @@ pub(super) fn returned<'a>(
         Statement::ExpressionStatement(s) if implicit => Some(&s.expression),
         _ => None,
     }
+}
+
+/// A caller may invoke the result of any reachable return. Only collect
+/// exits from this body, never from a nested declaration or lazy expression.
+pub(super) fn results<'a>(
+    semantic: &Semantic<'a>,
+    function: &Expression<'a>,
+) -> Vec<&'a Expression<'a>> {
+    if let Some(value) = returned(semantic, function) {
+        return vec![value];
+    }
+    struct Exits<'a>(Vec<&'a Expression<'a>>);
+    impl<'a> Visit<'a> for Exits<'a> {
+        fn visit_return_statement(&mut self, s: &ReturnStatement<'a>) {
+            if let Some(value) = &s.argument {
+                self.0.push(self.alloc(value));
+            }
+        }
+        fn visit_expression(&mut self, _: &Expression<'a>) {}
+        fn visit_function(&mut self, _: &Function<'a>, _: oxc::syntax::scope::ScopeFlags) {}
+    }
+    let mut exits = Exits(Vec::new());
+    if let Some((_, body)) =
+        local_function(semantic, function).and_then(super::invocation::synchronous)
+    {
+        exits.visit_function_body(body);
+    }
+    exits.0
 }
 
 fn resolve_function<'a>(
@@ -195,13 +223,18 @@ fn resolve_function<'a>(
             Expression::CallExpression(call) if slots && members.insert(call.node_id.get()) => {
                 source = match call.callee.get_member_expr() {
                     Some(m) if m.static_property_name() == Some("bind") => m.object(),
-                    _ => returned(semantic, call)?,
+                    _ => returned(semantic, &call.callee)?,
                 };
             }
             member
                 if slots && member.is_member_expression() && members.insert(member.node_id()) =>
             {
-                source = value(semantic, member)?;
+                source = value(semantic, member).or_else(|| {
+                    returned(
+                        semantic,
+                        select(semantic, member, Vec::new(), PropertyKind::Get)?,
+                    )
+                })?;
             }
             _ => return None,
         }
@@ -476,7 +509,7 @@ pub(super) fn base<'r, 'a: 'r>(
 ) -> Option<&'r Expression<'a>> {
     loop {
         current = current.get_inner_expression();
-        if let Some(member) = current.as_member_expression() {
+        if let Some(member) = current.get_member_expr() {
             keys.push(member_key(semantic, member)?);
             current = member.object();
         } else if let Expression::Identifier(id) = current
@@ -510,7 +543,19 @@ pub(super) fn lookup<'r, 'a: 'r>(
         let key = keys.last()?;
         let slot = match current {
             Expression::ObjectExpression(object) => {
+                // A spread copies the result of a read, never the accessor.
+                // Follow a single source only for possible values, not for
+                // proving that an escaped slot has remained unchanged.
+                if !require_stable
+                    && kind == PropertyKind::Init
+                    && let [ObjectPropertyKind::SpreadProperty(spread)] =
+                        object.properties.as_slice()
+                {
+                    current = &spread.argument;
+                    continue;
+                }
                 let mut selected = None;
+                let mut setter = false;
                 for entry in object.properties.iter().rev() {
                     // A later spread or unknown key could override an earlier literal slot.
                     let ObjectPropertyKind::ObjectProperty(prop) = entry else {
@@ -523,8 +568,19 @@ pub(super) fn lookup<'r, 'a: 'r>(
                             PropertyKind::Init
                         };
                         // A setter preserves the getter of the same accessor descriptor.
-                        if expected == PropertyKind::Get && prop.kind == PropertyKind::Set {
+                        if prop.kind == PropertyKind::Set {
+                            setter = true;
                             continue;
+                        }
+                        if setter && prop.kind == PropertyKind::Init {
+                            return None;
+                        }
+                        if !require_stable
+                            && expected == PropertyKind::Init
+                            && prop.kind == PropertyKind::Get
+                        {
+                            selected = returned(semantic, &prop.value);
+                            break;
                         }
                         if prop.kind != expected
                             || (key == "__proto__"

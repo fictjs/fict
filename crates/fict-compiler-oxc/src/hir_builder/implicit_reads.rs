@@ -941,7 +941,9 @@ impl<'a> LexicalCaptures<'a, '_> {
                             && member.static_property_name() == Some("bind")
                         {
                             pending.push(member.object());
-                        } else if let Some(value) = literal_members::returned(self.semantic, call) {
+                        } else if let Some(value) =
+                            literal_members::returned(self.semantic, &call.callee)
+                        {
                             pending.push(value);
                         }
                     }
