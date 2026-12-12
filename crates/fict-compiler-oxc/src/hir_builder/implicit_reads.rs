@@ -97,7 +97,7 @@ pub(super) fn collect<'a>(
             repeatable: true,
             budget: 192,
         };
-        let (captured, repeatable) = if eval.expr(expr, &BTreeMap::new()).is_some() {
+        let (mut captured, repeatable) = if eval.expr(expr, &BTreeMap::new()).is_some() {
             (eval.captured, eval.repeatable)
         } else {
             // The evaluation could not prove which callbacks run. Fail closed: every
@@ -108,6 +108,18 @@ pub(super) fn collect<'a>(
             let repeatable = eval.repeatable;
             (lexical_reads(semantic, &roots, expr, false), repeatable)
         };
+        if let AstKind::VariableDeclarator(d) = node.kind()
+            && !matches!(d.id, BindingPattern::BindingIdentifier(_))
+        {
+            for id in d.id.get_binding_identifiers() {
+                if let Some(getter) =
+                    literal_members::pattern_input(semantic, id.node_id.get(), node.id(), expr)
+                        .getter
+                {
+                    captured.extend(getter_reads(semantic, &roots, getter));
+                }
+            }
+        }
         let captured: BTreeSet<_> = captured
             .iter()
             .filter_map(|s| bindings.get(s).copied())
@@ -852,6 +864,25 @@ pub(super) fn lexical_reads<'a>(
     expression: &Expression<'a>,
     include_direct: bool,
 ) -> BTreeSet<SymbolId> {
+    scan_reads(semantic, roots, include_direct, |scan| {
+        scan.visit_expression(expression)
+    })
+}
+
+pub(super) fn getter_reads<'a>(
+    semantic: &Semantic<'a>,
+    roots: &BTreeSet<SymbolId>,
+    getter: &Expression<'a>,
+) -> BTreeSet<SymbolId> {
+    scan_reads(semantic, roots, false, |scan| scan.invoke(getter, None))
+}
+
+fn scan_reads<'a>(
+    semantic: &Semantic<'a>,
+    roots: &BTreeSet<SymbolId>,
+    include_direct: bool,
+    start: impl FnOnce(&mut LexicalCaptures<'a, '_>),
+) -> BTreeSet<SymbolId> {
     let mut scan = LexicalCaptures {
         semantic,
         roots,
@@ -861,7 +892,7 @@ pub(super) fn lexical_reads<'a>(
         include_direct,
         invoked: false,
     };
-    scan.visit_expression(expression);
+    start(&mut scan);
     scan.invoked = true;
     while let Some((node, site)) = scan.pending.pop() {
         match semantic.nodes().get_node(node).kind() {

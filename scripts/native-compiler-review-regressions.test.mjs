@@ -1978,3 +1978,21 @@ test('accessors on immutable object aliases retain their reactive reads', async 
   ])
     await assertLiveDouble(setup)
 })
+
+test('destructuring a getter observes its body at projection time', async () => {
+  for (const setup of [
+    'const {total}={get total(){return n*2}}',
+    'const obj={get v(){return n*2}};const {v:total}=obj',
+    'const obj={get v(){return n*2}};const alias=obj;const {v:total}=alias',
+    'const {nested:{total}}={nested:{get total(){return n*2}}}',
+    'const [{total}]=[{get total(){return n*2}}]',
+    'const {data:{total}}={get data(){return {total:n*2}}}',
+  ])
+    await assertLiveDouble(setup)
+  for (const setup of [
+    'let total=0;const obj={get v(){return n*2}};({v:total}=obj)',
+    'const obj={get v(){return n*2}};let {v:total}=obj;total+=0',
+  ])
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  await assertLiveDouble('let t=0;({t}={get v(){return n},t:2});const total=t*n')
+})

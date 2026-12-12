@@ -320,7 +320,13 @@ impl<'a> LetSnapshots<'_, 'a> {
         let input = literal_members::pattern_input(self.semantic, target, root, source);
         let reads = |e: &Expression<'a>| self.reads_source(e, &mut BTreeSet::new());
         input.evaluated.into_iter().any(reads)
-            || (!self.is_container_reference(input.value) && reads(input.value))
+            || if let Some(getter) = input.getter {
+                implicit_reads::getter_reads(self.semantic, &self.roots, getter)
+                    .into_iter()
+                    .any(|symbol| self.is_source(symbol, &mut BTreeSet::new()))
+            } else {
+                !self.is_container_reference(input.value) && reads(input.value)
+            }
     }
 
     fn write_is_reactive(&self, assignment: &AssignmentExpression<'a>, reference: NodeId) -> bool {

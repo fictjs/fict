@@ -308,6 +308,7 @@ fn lookup<'r, 'a: 'r>(
 
 pub(super) struct PatternInput<'r, 'a> {
     pub value: &'r Expression<'a>,
+    pub getter: Option<&'r Expression<'a>>,
     pub evaluated: Vec<&'a Expression<'a>>,
     pub skipped: Vec<Span>,
 }
@@ -337,6 +338,7 @@ pub(super) fn pattern_input<'r, 'a: 'r>(
         .collect();
     let mut path = Vec::new();
     let mut value = Some(source);
+    let mut getter = None;
     let mut evaluated = Vec::new();
     let mut skipped = Vec::new();
     for parent in parents.into_iter().rev() {
@@ -356,14 +358,13 @@ pub(super) fn pattern_input<'r, 'a: 'r>(
         };
         if let Some(key) = key {
             path.push(key);
-            value = value.and_then(|_| {
-                select(
-                    semantic,
-                    source,
-                    path.iter().rev().cloned().collect(),
-                    PropertyKind::Init,
-                )
-            });
+            if value.is_some() {
+                let keys = || path.iter().rev().cloned().collect();
+                value = select(semantic, source, keys(), PropertyKind::Init);
+                if value.is_none() {
+                    getter = lookup(semantic, source, keys(), PropertyKind::Get, false);
+                }
+            }
         } else if default.is_none() {
             let computed = match parent.kind() {
                 AstKind::AssignmentTargetPropertyProperty(p) => p.name.as_expression(),
@@ -383,6 +384,7 @@ pub(super) fn pattern_input<'r, 'a: 'r>(
     }
     PatternInput {
         value: value.unwrap_or(source),
+        getter,
         evaluated,
         skipped,
     }
