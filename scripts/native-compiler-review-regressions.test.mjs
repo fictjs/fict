@@ -6146,3 +6146,29 @@ test('share local property overwrites and deletion between snapshots and replay'
     await assertLiveDouble(setup)
   }
 })
+
+test('distinguish intact Object descriptor targets from retained callback values', async () => {
+  for (const setup of [
+    'const a={};a.x=n*2;const Object={defineProperty(t){globalThis.saved=t}};Object.defineProperty(a,"x",{value:2});const total=n*2',
+    'const a={};a.x=n*2;const Object={defineProperties(t){globalThis.saved=t}};Object.defineProperties(a,{x:{value:2}});const total=n*2',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R002')
+  }
+  for (const setup of [
+    'const a={};a.x=n*2;Object.defineProperty(a,"p",{value:()=>n});const total=n*2',
+    'const a={};a.x=n*2;Object.defineProperties(a,{p:{value:()=>n}});const total=n*2',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R005')
+  }
+  for (const setup of [
+    'const a={};a.x=n*2;Object.defineProperty(a,"y",{value:2});const total=a.y*n',
+    'const a={};a.x=n*2;Object.defineProperties(a,{y:{value:2}});const total=a.y*n',
+    'const a={};a.x=n*2;const define=Object.defineProperty;define(a,"y",{value:2});const total=a.y*n',
+    'const a={};a.x=n*2;const define=Object.defineProperties;define(a,{y:{value:2}});const total=a.y*n',
+    'const a={};a.x=n*2;const b=Object.defineProperty(a,"y",{value:2});const total=b.y*n',
+    'const a={};a.x=n*2;const b=Object.defineProperties(a,{y:{value:2}});const total=b.y*n',
+    'const a={};a.x=n*2;Object.defineProperty(a,"x",{value:2});const total=a.x*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

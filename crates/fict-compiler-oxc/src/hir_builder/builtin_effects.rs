@@ -63,6 +63,16 @@ const BUILTINS: &[BuiltinEffect] = &[
         arguments: ARG0_WRITE_RETURN,
     },
     BuiltinEffect {
+        owner: "Object",
+        method: "defineProperty",
+        arguments: ARG0_WRITE_RETURN,
+    },
+    BuiltinEffect {
+        owner: "Object",
+        method: "defineProperties",
+        arguments: ARG0_WRITE_RETURN,
+    },
+    BuiltinEffect {
         owner: "Reflect",
         method: "apply",
         arguments: ARG0_CALL_SYNC,
