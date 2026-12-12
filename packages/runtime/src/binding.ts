@@ -52,6 +52,7 @@ import {
   pushRoot,
   popRoot,
   queueDeferredRefAssignment,
+  registerManagedEffectCleanup,
   registerRootCleanup,
   resolveParentOwnerDocument,
   resolveParentRenderNamespace,
@@ -2122,7 +2123,8 @@ export function createChildBinding(
     restoreHydration()
     initializingHydration = false
   }
-  registerRootCleanup(cleanup)
+  // Nested ranges can be replaced many times during one host lifetime.
+  registerManagedEffectCleanup(cleanup)
   return { marker, dispose: cleanup }
 }
 
@@ -3210,7 +3212,10 @@ export function assign(
     }
   }
   for (const prop of Object.keys(prevProps)) {
-    if (!propertyIsEnumerable.call(props, prop)) write(prop, prop === 'children' ? undefined : null)
+    if (propertyIsEnumerable.call(props, prop) || excludedProps?.has(prop)) continue
+    write(prop, prop === 'children' ? undefined : null)
+    // Clearing a removed content property again would destroy the new range.
+    delete prevProps[prop]
   }
   for (const prop of Object.keys(props)) {
     if (owners) withRootContext(owners[prop], () => write(prop, props[prop]))

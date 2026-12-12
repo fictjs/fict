@@ -950,33 +950,36 @@ function createElementWithContext(
         resolvedNamespace === 'mathml' ? 'mathml' : resolvedNamespace === 'svg',
       )
     } else applyProps(el, vnode.props ?? {}, resolvedNamespace)
-    // A live child range inserts markers. HTML parsing discards every child
-    // of a void element, so materialize only explicitly supplied children there.
     const props = source ? source() : vnode.props
-    if (props && propertyOwnsContents(el, props)) {
-      claimPropertyContents(childParent)
-      if (source) {
-        // A reconciled VNode can transfer its children between a property and
-        // explicit child VNodes without replacing the host element.
-        const owned = computed(() => propertyOwnsContents(el, source()))
-        createRenderBinding(owned, propertyOwned => {
-          if (propertyOwned) return
-          const childNamespace = resolveChildNamespace(resolvedNamespace, el)
-          return createChildBinding(
-            childParent,
-            () => source().children as FictNode,
-            node => createElementWithContext(node, childNamespace, ownerDocument),
-          ).dispose
-        })
-      }
+    const textOnly = namespaceURI === null && textOnlyTags.has(semanticTagName)
+    // A property write replaces the whole child list, including range markers.
+    // Observe ownership from either initial state. Keep the range (and keyed
+    // children) alive while ownership stays unchanged.
+    if (source && !(namespaceURI === null && isHTMLVoidElement(semanticTagName))) {
+      const owned = computed(() => propertyOwnsContents(el, source()))
+      createRenderBinding(owned, propertyOwned => {
+        if (propertyOwned || textOnly) claimPropertyContents(childParent)
+        if (propertyOwned) return
+        const children = () => source().children as FictNode
+        if (textOnly) {
+          bindTextContent(el, () => readTextChildren(children(), semanticTagName))
+          return
+        }
+        const childNamespace = resolveChildNamespace(resolvedNamespace, el)
+        createChildBinding(childParent, children, node =>
+          createElementWithContext(node, childNamespace, ownerDocument),
+        )
+      })
+      syncSelectValue(el)
       return
     }
-    const children = source
-      ? namespaceURI === null && isHTMLVoidElement(semanticTagName)
-        ? source().children
-        : reactive(() => source().children)
-      : vnode.props?.children
-    if (namespaceURI === null && textOnlyTags.has(semanticTagName) && hasReactiveText(children)) {
+    if (props && propertyOwnsContents(el, props)) {
+      claimPropertyContents(childParent)
+      return
+    }
+    // HTML parsing discards child markers on void elements.
+    const children = props?.children as FictNode
+    if (textOnly && hasReactiveText(children)) {
       bindTextContent(el, () => readTextChildren(children, semanticTagName))
       claimPropertyContents(childParent)
       return

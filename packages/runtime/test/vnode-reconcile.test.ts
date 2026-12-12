@@ -209,6 +209,49 @@ describe('VNode reconciliation', () => {
     expect(upper.current).toBe(null)
   })
 
+  it.each(['textContent', 'innerHTML', 'dangerouslySetInnerHTML'])(
+    'restores a live child range after %s replaces its contents',
+    property => {
+      const host = document.createElement('div')
+      const version = createSignal(0)
+      const text = createSignal('C')
+      const removed: number[] = []
+      function Child() {
+        const id = version()
+        onCleanup(() => removed.push(id))
+        return { type: 'b', props: { children: dynamic(text) } }
+      }
+      const snapshots = [
+        { children: 'A' },
+        { [property]: property === 'dangerouslySetInnerHTML' ? { __html: 'B' } : 'B' },
+        { children: { type: Child, props: {} } },
+        { children: { type: Child, props: {} } },
+        { [property]: property === 'dangerouslySetInnerHTML' ? { __html: 'D' } : 'D' },
+        { children: 'E' },
+      ]
+      const stop = render(
+        () => dynamic(() => ({ type: 'div', key: 1, props: snapshots[version()]! })),
+        host,
+      )
+      const element = host.firstElementChild!
+      try {
+        for (const [index, expected] of ['A', 'B', 'C', 'C', 'D', 'E'].entries()) {
+          batch(() => version(index))
+          expect(host.firstElementChild).toBe(element)
+          expect(element.textContent).toBe(expected)
+          if (index === 3) {
+            expect(removed).toEqual([])
+            batch(() => text('updated'))
+            expect(element.textContent).toBe('updated')
+          }
+        }
+        expect(removed).toEqual([2])
+      } finally {
+        stop()
+      }
+    },
+  )
+
   it.each(['div', 'textarea'])(
     'switches a live <%s> between property content and children',
     tag => {
