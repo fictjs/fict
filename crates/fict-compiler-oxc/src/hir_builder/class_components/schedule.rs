@@ -7,6 +7,7 @@ use super::*;
 pub(super) struct Body {
     pub(super) operations: Vec<Step>,
     pub(super) nested: Vec<NodeId>,
+    may_throw: bool,
 }
 
 struct Schedule<'s> {
@@ -194,9 +195,33 @@ impl<'a> Visit<'a> for Schedule<'a> {
     fn visit_try_statement(&mut self, s: &TryStatement<'a>) {
         let at = self.current().operations.len();
         self.run(s.node_id.get());
-        self.visit_block_statement(&s.block);
         if let Some(handler) = &s.handler {
+            let id = handler.node_id.get();
+            let outer = std::mem::take(&mut self.current().may_throw);
+            let mut uncertain = None;
+            for statement in &s.block.body {
+                let start = self.current().operations.len();
+                self.visit_statement(statement);
+                if self.current().may_throw {
+                    uncertain.get_or_insert(start);
+                }
+            }
+            self.current().may_throw = outer;
+            let end = self.current().operations.len();
+            self.run(id);
             self.visit_catch_clause(handler);
+            let ops = &mut self.current().operations;
+            let len = ops.len() - end - 1;
+            // Calls and accessors may transfer control to the handler. Keep the
+            // common prefix and join normal completion with the exceptional path.
+            if let Some(start) = uncertain {
+                ops.remove(end);
+                ops.insert(start, Step::Branch(id, end - start, len));
+            } else {
+                ops[end] = Step::Catch(id, len);
+            }
+        } else {
+            self.visit_block_statement(&s.block);
         }
         if let Some(f) = &s.finalizer {
             let end = self.current().operations.len();
@@ -241,7 +266,20 @@ impl<'a> Visit<'a> for Schedule<'a> {
     }
 
     fn leave_node(&mut self, node: AstKind<'a>) {
+        if matches!(
+            node,
+            AstKind::CallExpression(_)
+                | AstKind::NewExpression(_)
+                | AstKind::StaticMemberExpression(_)
+                | AstKind::ComputedMemberExpression(_)
+                | AstKind::AwaitExpression(_)
+        ) {
+            self.current().may_throw = true;
+        }
         match node {
+            AstKind::ThrowStatement(_) => {
+                self.current().operations.push(Step::Jump(node.node_id()))
+            }
             AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => {
                 self.stack.pop();
             }

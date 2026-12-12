@@ -8023,3 +8023,39 @@ test('guard JSX writes after a conditional loop exit with unknown inputs', () =>
   ])
     assertClassComponent(prefix + body, 'View')
 })
+
+test('choose JSX catch handlers only for possible exceptions and preserve thrown values', () => {
+  const prefix = 'const C=class {},D=class {},F=()=>null;'
+  for (const [body, rejected] of [
+    ['let View=C;try{View=F}catch{View=C}', false],
+    ['let View=F;try{View=C}catch{View=F}', true],
+    ['let View=C;try{throw F;View=C}catch(e){View=e}', false],
+    ['let View=F;try{View=C;throw F;View=F}catch{}', true],
+    ['let View=F;try{throw {v:C}}catch({v}){View=v}', true],
+    ['let View=F;try{invoke()}catch{View=C}', false],
+    ['let View=F;try{invoke();View=C}catch{View=F}', false],
+    ['let View=F;try{throw 1}catch{View=F}finally{View=C}', true],
+    ['let View=F;try{try{throw C}finally{View=F}}catch(e){View=e}', true],
+    ['let View=F;try{throw C;try{}catch{View=F}}catch(e){View=e}', true],
+  ]) {
+    assertClassComponent(prefix + body, 'View', rejected)
+  }
+  for (const [first, second, rejected] of [
+    ['C', 'F', false],
+    ['F', 'C', false],
+    ['C', 'D', true],
+  ]) {
+    const make =
+      prefix +
+      'const make=x=>{let v=' +
+      first +
+      ';try{if(x)throw ' +
+      first +
+      ';v=' +
+      second +
+      '}catch(e){v=e}return v};'
+    assertClassComponent(make + 'const View=make(globalThis.flag);make(false)', 'View', rejected)
+    assertClassComponent(make + 'make(true);const View=make(false)', 'View', second !== 'F')
+    assertClassComponent(make + 'make(false);const View=make(true)', 'View', first !== 'F')
+  }
+})
