@@ -290,6 +290,11 @@ impl<'a> LetSnapshots<'_, 'a> {
                 continue;
             }
             let site = node.kind().span();
+            let replayed = self.overwrites.replayed.get(&site.end).filter(|_| {
+                values
+                    .iter()
+                    .any(|u| self.reads_source(u.value, &mut BTreeSet::new()))
+            });
             for Update {
                 key,
                 value,
@@ -310,7 +315,8 @@ impl<'a> LetSnapshots<'_, 'a> {
                     continue;
                 }
                 // Repeating a protected definition can throw without a reader.
-                let sites = self.setup_sites(node.id(), home, Some(value));
+                let restored = matches!(&key, Property::Data(k) | Property::Hidden(k) if replayed.is_some_and(|keys| keys.contains(k)));
+                let sites = self.setup_sites(node.id(), home, (!restored).then_some(value));
                 if !sites.is_empty()
                     && (protected
                         || self.follow_transfers(
@@ -327,6 +333,29 @@ impl<'a> LetSnapshots<'_, 'a> {
                 }
             }
         }
+    }
+
+    fn unused_function(&self, f: NodeId) -> bool {
+        let nodes = self.semantic.nodes();
+        let binding = match (nodes.get_node(f).kind(), nodes.parent_kind(f)) {
+            (AstKind::Function(func), _) if func.is_declaration() => func.id.as_ref(),
+            (_, AstKind::VariableDeclarator(d)) => d.id.get_binding_identifier(),
+            _ => None,
+        };
+        binding
+            .map(|id| id.symbol_id())
+            .is_some_and(|s| !self.semantic.symbol_references(s).any(|r| r.is_read()))
+    }
+
+    pub(super) fn captured(&self, slot: &Slot) -> bool {
+        let fields = self.fields.get_or_init(|| self.index());
+        let home = owner(self.semantic, slot.0);
+        let reads = fields.reads.get(slot).into_iter().flatten().map(|r| &r.0);
+        let copies = fields.copies.get(&slot.0).into_iter().flatten();
+        reads
+            .chain(copies)
+            .filter_map(|&id| owner(self.semantic, id))
+            .any(|f| Some(f) != home && !self.unused_function(f))
     }
 
     // Share one lazy index for field transfers and projected invocations.
@@ -552,14 +581,19 @@ impl<'a> LetSnapshots<'_, 'a> {
             }
             Property::Data(key) | Property::Hidden(key) => {
                 let slot = (root, key);
+                let replay = self.overwrites.replayed.get(&start);
+                let restored = replay.is_some_and(|keys| keys.contains(&slot.1));
+                if restored && self.captured(&slot) {
+                    return true;
+                }
                 let end = fields
                     .overwrites
                     .get(&slot)
                     .into_iter()
-                    .chain(self.overwrites.get(&slot))
+                    .chain(self.overwrites.ends.get(&slot))
                     .flatten()
                     .copied()
-                    .filter(|&e| e > start)
+                    .filter(|&e| e > start && !restored)
                     .min()
                     .unwrap_or(u32::MAX);
                 let nodes = self.semantic.nodes();

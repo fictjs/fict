@@ -5,6 +5,7 @@
 
 use super::*;
 use literal_members::{global_method, possible_member, stored, unconditional};
+use oxc::syntax::node::NodeId;
 
 #[derive(Clone, Copy)]
 enum PlainValue {
@@ -19,7 +20,7 @@ enum Descriptor {
     Removed,
 }
 
-type Slot = (oxc::syntax::node::NodeId, String);
+type Slot = (NodeId, String);
 
 fn argument<'a>(c: &'a CallExpression<'a>, i: usize) -> Option<&'a Expression<'a>> {
     c.arguments.get(i)?.as_expression()
@@ -33,7 +34,11 @@ struct Setup<'s, 'a> {
     params: Option<&'a FormalParameters<'a>>,
 }
 
-pub(super) type Overwrites = BTreeMap<Slot, Vec<u32>>;
+#[derive(Default)]
+pub(super) struct Overwrites {
+    pub(super) ends: BTreeMap<Slot, Vec<u32>>,
+    pub(super) replayed: BTreeMap<u32, BTreeSet<String>>,
+}
 
 pub(super) fn retain_effects(
     semantic: &Semantic<'_>,
@@ -41,6 +46,7 @@ pub(super) fn retain_effects(
     primitives: &BTreeSet<SymbolId>,
     imports: &runtime_callbacks::RuntimeImports,
     functions: &mut [HirFunction],
+    captured: impl Fn(&Slot) -> bool,
 ) -> Overwrites {
     let mut candidates = BTreeSet::new();
     for f in functions
@@ -50,7 +56,7 @@ pub(super) fn retain_effects(
         candidates.extend(f.effect_statements.iter().filter_map(|o| o.primary_span));
     }
     if candidates.is_empty() || !invocation::intact_array_prototypes(aliases) {
-        return Overwrites::new();
+        return Overwrites::default();
     }
     let setup = Setup {
         semantic,
@@ -60,8 +66,8 @@ pub(super) fn retain_effects(
         params: None,
     };
     let nodes = semantic.nodes();
-    let mut later = Overwrites::new();
-    let mut required = BTreeMap::<SourceSpan, Vec<Slot>>::new();
+    let mut later = Overwrites::default();
+    let mut required = Vec::new();
     let mut defined = BTreeMap::new();
     let mut once = BTreeSet::new();
     let mut local = BTreeMap::new();
@@ -106,16 +112,16 @@ pub(super) fn retain_effects(
             }
             if let Some(properties) = setup.definitions(c, &global, &method) {
                 if isolated(root) {
+                    let mut slots = Vec::new();
                     for (key, desc) in properties {
                         let slot = (id, key);
                         if let Descriptor::Data { dynamic } = desc {
-                            later.entry(slot.clone()).or_default().push(span.end());
-                            if dynamic {
-                                required.entry(span).or_default().push(slot.clone());
-                            }
+                            later.ends.entry(slot.clone()).or_default().push(span.end());
+                            slots.push((slot.clone(), dynamic));
                         }
                         defined.insert(slot, desc);
                     }
+                    required.push((span, slots));
                     if matches!(root, Expression::ArrayExpression(_)) {
                         once.insert(span);
                     }
@@ -169,23 +175,34 @@ pub(super) fn retain_effects(
                 ));
         let slot = (id, key);
         if !array {
-            later.entry(slot.clone()).or_default().push(span.end());
+            later.ends.entry(slot.clone()).or_default().push(span.end());
         }
         if pure {
             if array || matches!(input, PlainValue::Snapshot) {
                 once.insert(span);
             } else {
-                required.entry(span).or_default().push(slot);
+                required.push((span, vec![(slot, true)]));
             }
         }
     }
-    // An Object.defineProperties call replays as a unit. A live sibling
-    // prevents discarding a statement that also writes an overwritten slot.
+    // A batch replays together. A surviving field only requires an effect
+    // if a closure can observe it. Replaying also restores overwritten keys.
     for (span, slots) in required {
+        let replaced = |slot: &Slot| later.ends[slot].last().is_some_and(|&end| end > span.end());
+        let keys: BTreeSet<_> = slots
+            .iter()
+            .filter(|(slot, _)| replaced(slot))
+            .map(|(slot, _)| slot.1.clone())
+            .collect();
+        if keys.is_empty() {
+            continue;
+        }
         if slots
             .iter()
-            .all(|slot| later[slot].last().is_some_and(|&end| end > span.end()))
+            .any(|(slot, dynamic)| *dynamic && !keys.contains(&slot.1) && captured(slot))
         {
+            later.replayed.insert(span.end(), keys);
+        } else {
             once.insert(span);
         }
     }
@@ -203,20 +220,12 @@ impl<'a> Setup<'_, 'a> {
         let mut pending = vec![value];
         while let Some(e) = pending.pop() {
             match e.get_inner_expression() {
-                Expression::NullLiteral(_)
-                | Expression::NumericLiteral(_)
-                | Expression::BooleanLiteral(_)
-                | Expression::BigIntLiteral(_)
-                | Expression::StringLiteral(_) => (),
+                v if v.is_literal() && !matches!(v, Expression::RegExpLiteral(_)) => {}
                 Expression::Identifier(i)
                     if identifier_symbol(self.semantic.scoping(), i).is_some_and(|s| {
                         self.primitives.contains(&s)
-                            || self.params.is_some_and(|params| {
-                                params.items.iter().any(|p| {
-                                    p.pattern
-                                        .get_binding_identifier()
-                                        .is_some_and(|id| id.symbol_id() == s)
-                                })
+                            || self.params.is_some_and(|p| {
+                                (0..p.items.len()).any(|i| simple_parameter_symbol(p, i) == Some(s))
                             })
                     }) => {}
                 Expression::BinaryExpression(b)
@@ -327,10 +336,7 @@ impl<'a> Setup<'_, 'a> {
         };
         if params.rest.is_some()
             || params.items.len() > 2
-            || params
-                .items
-                .iter()
-                .any(|p| p.initializer.is_some() || p.pattern.get_binding_identifier().is_none())
+            || (0..params.items.len()).any(|i| simple_parameter_symbol(params, i).is_none())
         {
             return None;
         }
@@ -371,11 +377,9 @@ impl<'a> Setup<'_, 'a> {
             return None;
         };
         let m = a.left.as_member_expression()?;
+        let receiver = m.object().get_inner_expression();
         if a.operator != OxcAssignmentOperator::Assign
-            || !matches!(
-                m.object().get_inner_expression(),
-                Expression::ThisExpression(_)
-            )
+            || !matches!(receiver, Expression::ThisExpression(_))
         {
             return None;
         }
@@ -413,58 +417,56 @@ impl<'a> Setup<'_, 'a> {
         global: &str,
         method: &str,
     ) -> Option<Vec<(String, Descriptor)>> {
-        let entries = literal_members::descriptors(self.semantic, c, global, method)?;
-        if method == "defineProperties" {
-            let source = argument(c, 1)?;
-            if !literal_members::single_use(self.semantic, source) {
-                return None;
-            }
-            let Expression::ObjectExpression(map) = stored(self.semantic, source) else {
-                return None;
-            };
+        let entries = if global == "Object" && method == "defineProperties" {
+            let entries = self.entries(argument(c, 1)?)?;
             let mut keys = BTreeSet::new();
-            for entry in &map.properties {
-                let OxcObjectPropertyKind::ObjectProperty(p) = entry else {
-                    return None;
-                };
-                if p.kind != PropertyKind::Init || p.computed || !keys.insert(p.key.static_name()?)
-                {
-                    return None;
-                }
+            if !entries.iter().all(|(k, _)| keys.insert(k)) {
+                return None;
             }
-        }
+            entries
+        } else {
+            literal_members::descriptors(self.semantic, c, global, method)?
+        };
         entries
             .into_iter()
             .map(|(key, v)| Some((key, self.descriptor(v)?)))
             .collect()
     }
 
-    fn descriptor(&self, value: &'a Expression<'a>) -> Option<Descriptor> {
-        if !literal_members::single_use(self.semantic, value) {
-            return None;
-        }
-        let Expression::ObjectExpression(o) = stored(self.semantic, value) else {
+    // The descriptor and its containing map both need stable, plain entries.
+    fn entries(&self, source: &'a Expression<'a>) -> Option<Vec<(String, &'a Expression<'a>)>> {
+        let Expression::ObjectExpression(o) = stored(self.semantic, source) else {
             return None;
         };
+        if !literal_members::single_use(self.semantic, source) {
+            return None;
+        }
+        o.properties
+            .iter()
+            .map(|entry| {
+                let OxcObjectPropertyKind::ObjectProperty(p) = entry else {
+                    return None;
+                };
+                let key = p.key.static_name()?;
+                (p.kind == PropertyKind::Init && !p.computed).then(|| (key.into_owned(), &p.value))
+            })
+            .collect()
+    }
+
+    fn descriptor(&self, value: &'a Expression<'a>) -> Option<Descriptor> {
         let mut desc = Descriptor::Metadata;
-        for entry in &o.properties {
-            let OxcObjectPropertyKind::ObjectProperty(p) = entry else {
-                return None;
-            };
-            if p.computed || p.kind != PropertyKind::Init {
-                return None;
-            }
-            match p.key.static_name()?.as_ref() {
-                "value" if self.scalar(&p.value) => {
+        for (key, value) in self.entries(value)? {
+            match key.as_str() {
+                "value" if self.scalar(value) => {
                     desc = Descriptor::Data {
-                        dynamic: !p.value.is_literal(),
+                        dynamic: !value.is_literal(),
                     }
                 }
                 "set" if self.params.is_none() => {
-                    let (key, value) = self.forwarded(&p.value)?;
+                    let (key, value) = self.forwarded(value)?;
                     desc = Descriptor::Setter(key, value);
                 }
-                "configurable" | "enumerable" | "writable" if self.scalar(&p.value) => {}
+                "configurable" | "enumerable" | "writable" if self.scalar(value) => {}
                 _ => return None,
             }
         }
@@ -472,14 +474,12 @@ impl<'a> Setup<'_, 'a> {
     }
 
     fn write(&self, e: &'a Expression<'a>) -> Option<(&'a Expression<'a>, String, bool)> {
-        match e.get_inner_expression() {
+        let (member, pure) = match e.get_inner_expression() {
             Expression::AssignmentExpression(a) if a.operator == OxcAssignmentOperator::Assign => {
-                let member = a.left.as_member_expression()?;
-                Some((
-                    member.object(),
-                    literal_members::member_key(self.semantic, member)?,
-                    self.scalar(&a.right),
-                ))
+                (a.left.as_member_expression()?, self.scalar(&a.right))
+            }
+            Expression::UnaryExpression(u) if u.operator == OxcUnaryOperator::Delete => {
+                (u.argument.get_member_expr()?, false)
             }
             Expression::CallExpression(c)
                 if let Some(m) = c.callee.get_member_expr()
@@ -495,15 +495,7 @@ impl<'a> Setup<'_, 'a> {
                 let intact = literal_members::replacements(self.semantic, m.object(), key)
                     .0
                     .is_empty();
-                (intact && self.args_pure(c)).then(|| (m.object(), key.to_owned(), true))
-            }
-            Expression::UnaryExpression(u) if u.operator == OxcUnaryOperator::Delete => {
-                let m = u.argument.get_member_expr()?;
-                Some((
-                    m.object(),
-                    literal_members::member_key(self.semantic, m)?,
-                    false,
-                ))
+                return (intact && self.args_pure(c)).then(|| (m.object(), key.to_owned(), true));
             }
             Expression::CallExpression(c) if (2..=3).contains(&c.arguments.len()) => {
                 let (g, k) = global_method(self.semantic, self.aliases, c)?;
@@ -513,10 +505,12 @@ impl<'a> Setup<'_, 'a> {
                     ("Reflect", "deleteProperty") => false,
                     _ => return None,
                 };
-                Some((argument(c, 0)?, key, pure))
+                return Some((argument(c, 0)?, key, pure));
             }
-            _ => None,
-        }
+            _ => return None,
+        };
+        let key = literal_members::member_key(self.semantic, member)?;
+        Some((member.object(), key, pure))
     }
 
     fn reads_length(&self, c: &CallExpression<'a>) -> bool {
@@ -526,19 +520,15 @@ impl<'a> Setup<'_, 'a> {
         let Some((params, body)) = invocation::synchronous(f) else {
             return false;
         };
-        let Some(binding) = params
-            .items
-            .first()
-            .and_then(|p| p.pattern.get_binding_identifier())
-        else {
+        let [param] = params.items.as_slice() else {
             return false;
         };
-        params.items.len() == 1
-            && params.rest.is_none()
+        params.rest.is_none()
             && body.statements.len() == 1
-            && matches!(literal_members::return_expression(f),Some(Expression::StaticMemberExpression(m))
-                if m.property.name=="length" && m.object.get_identifier_reference()
-                    .and_then(|id|identifier_symbol(self.semantic.scoping(),id))==Some(binding.symbol_id()))
+            && matches!((param.pattern.get_binding_identifier(), literal_members::return_expression(f)),
+                (Some(binding), Some(Expression::StaticMemberExpression(m)))
+                if m.property.name == "length" && m.object.get_identifier_reference()
+                    .and_then(|id| identifier_symbol(self.semantic.scoping(), id)) == Some(binding.symbol_id()))
     }
 
     fn local(&self, root: &'a Expression<'a>) -> bool {
@@ -564,6 +554,9 @@ impl<'a> Setup<'_, 'a> {
         };
         let array = matches!(root, Expression::ArrayExpression(_));
         let home = invocation::owner(self.semantic, root.node_id());
+        let helper = self
+            .params
+            .and_then(|p| invocation::owner(self.semantic, p.node_id.get()));
         let mut pending = vec![binding.symbol_id()];
         let mut seen = BTreeSet::new();
         while let Some(symbol) = pending.pop() {
@@ -576,12 +569,7 @@ impl<'a> Setup<'_, 'a> {
             for r in self.semantic.symbol_references(symbol) {
                 let id = r.node_id();
                 let owner = invocation::owner(self.semantic, id);
-                if (array || self.params.is_some())
-                    && owner != home
-                    && !self
-                        .params
-                        .is_some_and(|p| invocation::owner(self.semantic, p.node_id.get()) == owner)
-                {
+                if (array || self.params.is_some()) && owner != home && owner != helper {
                     return false;
                 }
                 if let AstKind::UnaryExpression(u) = nodes.parent_kind(nodes.parent_id(id))

@@ -170,24 +170,16 @@ impl<'a> LetSnapshots<'_, 'a> {
         {
             return false;
         }
-        for ancestor in nodes.ancestors(access).take_while(|a| a.id() != f) {
-            match ancestor.kind() {
-                AstKind::CallExpression(c) if self.is_untrack(c) => return false,
+        !nodes
+            .ancestors(access)
+            .take_while(|a| a.id() != f)
+            .any(|a| match a.kind() {
+                AstKind::CallExpression(c) => self.is_untrack(c),
                 AstKind::ArrowFunctionExpression(_) | AstKind::Function(_) => {
-                    if let AstKind::VariableDeclarator(d) = nodes.parent_kind(ancestor.id())
-                        && let Some(id) = d.id.get_binding_identifier()
-                        && !self
-                            .semantic
-                            .symbol_references(id.symbol_id())
-                            .any(|r| r.is_read())
-                    {
-                        return false;
-                    }
+                    self.unused_function(a.id())
                 }
-                _ => {}
-            }
-        }
-        true
+                _ => false,
+            })
     }
 
     // Attribute an implicit read to the call/get site. The method body can

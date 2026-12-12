@@ -20,7 +20,7 @@ impl Builder<'_, '_> {
         state_symbols: &BTreeSet<SymbolId>,
         imports: &runtime_callbacks::RuntimeImports,
         aliases: &StaticHookAliases,
-        overwrites: setup_writes::Overwrites,
+        primitives: &BTreeSet<SymbolId>,
     ) {
         let owners: BTreeMap<(u32, u32), bool> = self
             .function_facts
@@ -44,8 +44,8 @@ impl Builder<'_, '_> {
             })
             .map(|call| (call.span.start(), call.span.end()))
             .collect();
-        let analysis = LetSnapshots {
-            overwrites,
+        let mut analysis = LetSnapshots {
+            overwrites: setup_writes::Overwrites::default(),
             fields: std::cell::OnceCell::new(),
             receivers: std::cell::OnceCell::new(),
             semantic: self.semantic,
@@ -64,6 +64,14 @@ impl Builder<'_, '_> {
             imports,
             aliases,
         };
+        analysis.overwrites = setup_writes::retain_effects(
+            self.semantic,
+            aliases,
+            primitives,
+            imports,
+            &mut self.functions,
+            |slot| analysis.captured(slot),
+        );
         let mut diagnostics = Vec::new();
         for node in self.semantic.nodes().iter() {
             let AstKind::VariableDeclarator(declarator) = node.kind() else {

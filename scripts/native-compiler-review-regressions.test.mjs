@@ -6407,3 +6407,60 @@ test('resolve single use descriptor aliases before replay decisions', async () =
     await assertLiveDouble(setup)
   }
 })
+
+test('account for surviving fields in partial descriptor overwrites', async () => {
+  const batch =
+    'const a={get g(){return this.y},read(){return this.y}};' +
+    'Object.defineProperties(a,{x:{value:n*2,writable:true},y:{value:n*3,writable:true}});a.x=2;'
+  for (const [read, expected] of [
+    ['a.y', [3, 6, 9]],
+    ['a.g', [3, 6, 9]],
+    ['a.read()', [3, 6, 9]],
+    ['Reflect.get(a,"y")', [3, 6, 9]],
+    ['a.x', [2, 2, 2]],
+    ['Reflect.get(a,"x")', [2, 2, 2]],
+  ]) {
+    for (const fine of [true, false]) {
+      const values = await renderCase(
+        {
+          declarations: 'let expose;',
+          body:
+            'let n=$state(1);' +
+            batch +
+            'expose=()=>' +
+            read +
+            ';return <button onClick={()=>n++}>{n}</button>',
+          observe: 'expose()',
+          steps: [record, click, record, click, record],
+        },
+        fine,
+      )
+      assert.deepEqual(values, expected, read)
+    }
+  }
+  assertStrictDiagnostic(batch + 'expose=()=>a.x+a.y;const total=n*2', 'FICT-R006', 'let expose;')
+  for (const value of ['n*2', '1']) {
+    assertStrictDiagnostic(
+      `const a={};Object.defineProperties(a,{x:{value:${value},writable:true},y:{value:n*3,writable:true}});a.x=2;expose=()=>a.y;const total=a.x*n`,
+      'FICT-R006',
+      'let expose;',
+    )
+  }
+  for (const setup of [
+    'const a={};Object.defineProperties(a,{x:{value:n*2,writable:true},y:{value:n*3,writable:true}});a.x=2;const total=a.y',
+    'const a={};Object.defineProperties(a,{x:{value:n*2,writable:true},y:{value:n*3,writable:true}});a.x=2;const read=()=>a.y;const total=a.x*n+read()',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a={};Object.defineProperties(a,{x:{value:n*2,writable:true},y:{value:n*3,writable:true}});a.x=2;const total=a.x*n',
+    'const a={};Object.defineProperties(a,{x:{value:n*2,writable:true},y:{value:n*3,writable:true}});a.y=2;const total=a.y*n',
+    'const a={};Object.defineProperties(a,{x:{value:n*2,writable:true},y:{value:n*3,writable:true}});a.x=2;const read=()=>a.y;const total=a.x*n',
+    'const a={};Object.defineProperties(a,{x:{value:n*2,writable:true},y:{value:1+1,writable:true}});a.x=2;const total=a.x*n',
+    'const a={};Object.defineProperties(a,{x:{value:n*2,writable:true},y:{value:1+1,writable:true}});a.x=2;const total=a.y*n',
+    'const a={};Object.defineProperties(a,{x:{value:1,writable:true},y:{value:n*3,writable:true}});a.x=2;const total=a.x*n',
+    'const a={};Object.defineProperties(a,{x:{value:1,writable:true},y:{value:n*3,writable:true}});const read=()=>a.y;a.x=2;const total=a.x*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

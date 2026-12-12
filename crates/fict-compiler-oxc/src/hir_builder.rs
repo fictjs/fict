@@ -3475,20 +3475,13 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 reactive_functions: &self.reactive_functions,
             },
         );
-        let overwrites = setup_writes::retain_effects(
-            self.semantic,
-            callback_aliases,
-            &snapshots.primitive_symbols,
-            &runtime_imports,
-            &mut self.functions,
-        );
         self.validate_reactive_let_snapshots(
             calls,
             &reactive.reactive,
             &reactive.state,
             &runtime_imports,
             callback_aliases,
-            overwrites,
+            &snapshots.primitive_symbols,
         );
         let hook_accessors = self.hook_accessors(calls);
         let mut collector = ReactiveEscapeCollector {
