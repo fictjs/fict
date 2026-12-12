@@ -4253,3 +4253,48 @@ test('a local alias never makes an outer write memo local', () => {
     )
   }
 })
+
+test('fill materializes the covered holes in edited arrays', async () => {
+  for (const body of [
+    'const a=[,,,];a.fill(()=>hits++);a.shift();a.map(f=>f())',
+    'const a=[,,,];a.fill(()=>hits++);a[0]=()=>0;a.map(f=>f())',
+    'const a=[,,,];a.fill(()=>hits++);a.copyWithin(0,1);a.map(f=>f())',
+    'const a=[,];a.fill();a.map((x=hits++)=>x)',
+    'const a=[,];a.splice(0,1,...[,]);a.map((x=hits++)=>x)',
+    'const a=[,,];a.fill(()=>hits++);a.pop();a.map(f=>f())',
+    'const a=[,,];a.fill(()=>hits++);const run=(x,y)=>y();run(...a)',
+    'const a=[,,,];a.fill(()=>hits++,-2);a.shift();a.shift();a.map(f=>f())',
+    'const a=[,,,];a.fill(()=>hits++,1,3);a.splice(0,2);a.map(f=>f())',
+    'const a=[,];a.fill(()=>hits++,-0);a.map(f=>f())',
+    'const a=[,];a.fill(()=>hits++,-0.5);a.map(f=>f())',
+    'const a=[,,,];a.fill(()=>hits++);a.reduce((f,g)=>g())',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const a=[,,,];a.fill(()=>hits++,1,2);a.shift();a.shift();a.map(f=>f())',
+    'const a=[,,,];a.fill(()=>hits++,2,1);a.map(f=>f())',
+    'const a=[,,,];a.fill(()=>hits++);a.fill(()=>1,0,3);a.map(f=>f())',
+    'const a=[,,,];a.fill(()=>hits++,-2);a.splice(1);a.map(f=>f())',
+    'const a=[,,,];a.fill(()=>hits++);a.length=0;a.map(f=>f())',
+    'const a=[,,,];a.fill(()=>1);a.find((x=hits++)=>x)',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('sparse fill readers survive later shifts, writes and spread calls', async () => {
+  for (const [setup, expr] of [
+    ['const a=[,,,];a.fill({f:()=>n*2});a.shift();', 'a.map(x=>x.f())[0]'],
+    ['const a=[,];a.fill();', 'a.map((x=n*2)=>x)[0]'],
+    ['const a=[,,,];a.fill({f:()=>n*2});a[0]={f:()=>1};', 'a.map(x=>x.f())[1]'],
+    ['const a=[,,];a.fill({f:()=>n*2});const run=(x,y)=>y.f();', 'run(...a)'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+})

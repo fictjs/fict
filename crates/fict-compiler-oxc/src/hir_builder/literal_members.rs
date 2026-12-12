@@ -679,21 +679,17 @@ fn mutated_array<'a>(
             let Some(arg) = call.arguments.get(i) else {
                 return Some(default);
             };
-            match stored(semantic, arg.as_expression()?) {
-                Expression::NumericLiteral(n) => Some((n.value as usize).min(len)),
-                Expression::UnaryExpression(e)
-                    if e.operator == oxc::syntax::operator::UnaryOperator::UnaryNegation
-                        && let Expression::NumericLiteral(n) =
-                            e.argument.get_inner_expression() =>
-                {
-                    Some(if key == "splice" && i == 1 {
-                        0
-                    } else {
-                        len.saturating_sub(n.value as usize)
-                    })
-                }
-                _ => None,
-            }
+            let n = super::StaticHookAliasCollector::static_array_integer(stored(
+                semantic,
+                arg.as_expression()?,
+            ))?;
+            Some(if n >= 0 {
+                len.min(n as usize)
+            } else if key == "splice" && i == 1 {
+                0
+            } else {
+                len.saturating_sub(n.unsigned_abs() as usize)
+            })
         };
         let bounds = match key.as_str() {
             "unshift" => Some((0, 0)),
@@ -731,7 +727,13 @@ fn mutated_array<'a>(
                 let bounds = number(1, 0).zip(number(2, len));
                 let (start, end) = bounds.unwrap_or((0, len));
                 if start < end {
-                    slots.entry(start).or_default();
+                    // A fill creates own properties, even when no position
+                    // was previously occupied. Never allocate the full extent
+                    // of an arbitrarily large length assignment.
+                    for i in (start..end).take(super::MAX_PRECISE_ARRAY_PROVENANCE_SLOTS) {
+                        slots.entry(i).or_default();
+                    }
+                    slots.entry(end - 1).or_default();
                     for (_, values) in slots.range_mut(start..end) {
                         if definite && bounds.is_some() {
                             values.clear();
