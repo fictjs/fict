@@ -112,7 +112,7 @@ function descriptorContentChanged(
 ): boolean {
   if (descriptorShapeChanged(before, after)) return true
   if (!before || !after) return false
-  if ('value' in before && 'value' in after) return before.value !== after.value
+  if ('value' in before && 'value' in after) return !Object.is(before.value, after.value)
   return false
 }
 
@@ -449,7 +449,7 @@ function track(
         : useProvidedInitial
           ? initialValue
           : getLastValue(target, prop)
-    s = signal(initial)
+    s = signal(initial, { equals: Object.is })
     signals.set(prop, s)
   }
   s() // subscribe
@@ -612,7 +612,7 @@ function reconcile(target: object, value: unknown, seenPairs?: WeakMap<object, W
     if (!hasNext && hasCurrent) {
       // deleted
       delete (target as Record<string | symbol, unknown>)[key] // Triggers proxy trap
-    } else if (hasNext && (!hasCurrent || current !== next)) {
+    } else if (hasNext && (!hasCurrent || !Object.is(current, next))) {
       if (canReconcileNestedValues(current, next)) {
         reconcile((target as Record<string | symbol, unknown>)[key] as object, next, seen)
       } else {
@@ -934,7 +934,7 @@ export function createDiffingSignal<T extends object>(initialValue: T) {
         shouldBindMethod(prev as object, prop, oldVal) ||
         shouldBindMethod(next as object, prop, newVal)
       if (
-        oldVal !== newVal ||
+        !Object.is(oldVal, newVal) ||
         oldHas !== newHas ||
         oldOwn !== newOwn ||
         descriptorShapeChanged(oldDescriptor, newDescriptor) ||

@@ -60,6 +60,36 @@ describe.each([
     }
   })
 
+  it('keeps signed zero and NaN consistent for values and descriptors', () => {
+    const state = store({ value: 0 })
+    const values: number[] = []
+    const descriptors: number[] = []
+    const stop = createEffect(() => {
+      values.push(state.value)
+    })
+    const stopDescriptors = createEffect(() => {
+      descriptors.push(Object.getOwnPropertyDescriptor(state, 'value')!.value)
+    })
+    try {
+      batch(() => {
+        state.value = -0
+      })
+      expect(state.value).toBe(-0)
+      batch(() => Object.defineProperty(state, 'value', { value: 0 }))
+      batch(() => {
+        state.value = NaN
+      })
+      batch(() => {
+        state.value = NaN
+      })
+      expect(values).toEqual([0, -0, 0, NaN])
+      expect(descriptors).toEqual(values)
+    } finally {
+      stop()
+      stopDescriptors()
+    }
+  })
+
   it('does not subscribe a writer to the implicit descriptor read', () => {
     const state = store({ total: 0 })
     let writes = 0

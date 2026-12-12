@@ -507,6 +507,30 @@ describe('createStore reconciliation', () => {
   })
 })
 
+it('preserves signed zero across store reconciliation and list item replacement', () => {
+  const [state, update] = createStore({ value: 0 })
+  const [read, write] = createDiffingSignal({ value: 0 })
+  const storeValues: number[] = []
+  const rowValues: number[] = []
+  const stopStore = createEffect(() => {
+    storeValues.push(state.value)
+  })
+  const stopRow = createEffect(() => {
+    rowValues.push(read().value)
+  })
+  try {
+    for (const value of [-0, 0, NaN, NaN]) {
+      update(() => ({ value }))
+      batch(() => write({ value }))
+    }
+    expect(storeValues).toEqual([0, -0, 0, NaN])
+    expect(rowValues).toEqual(storeValues)
+  } finally {
+    stopStore()
+    stopRow()
+  }
+})
+
 describe('createDiffingSignal reactivity', () => {
   it('tracks key iteration updates', async () => {
     const [read, write] = createDiffingSignal<{ foo?: number; bar?: number }>({ foo: 1 })

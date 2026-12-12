@@ -125,7 +125,7 @@ function getSignal(target: object, prop: string | symbol, initialValue: unknown)
     signals = Object.create(null) as SignalBucket
     SIGNAL_CACHE.set(target, signals)
   }
-  return (signals[prop] ??= createSignal(initialValue))
+  return (signals[prop] ??= createSignal(initialValue, { equals: Object.is }))
 }
 
 /**
@@ -301,7 +301,7 @@ function descriptorContentChanged(
 ): boolean {
   if (descriptorShapeChanged(before, after)) return true
   if (!before || !after) return false
-  if ('value' in before && 'value' in after) return before.value !== after.value
+  if ('value' in before && 'value' in after) return !Object.is(before.value, after.value)
   return false
 }
 
@@ -390,7 +390,7 @@ export function $store<T extends object>(initialValue: T): T {
       // In dev mode, warn once per object if we detect the underlying object was mutated directly
       if (
         isDev &&
-        currentValue !== trackedValue &&
+        !Object.is(currentValue, trackedValue) &&
         !isValueInvalidation(trackedValue) &&
         !getPropertyDescriptor(target, prop)?.get &&
         !SKIP_MUTATION_WARNING_PROPS.includes(prop) &&
