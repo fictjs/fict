@@ -679,6 +679,69 @@ pub(super) fn unconditional(semantic: &Semantic<'_>, node: NodeId) -> bool {
         )
 }
 
+/// Direct invocations and candidate synchronous callback sites, including
+/// immutable function aliases. Callers check whether an iteration is empty.
+pub(super) fn local_calls<'a>(
+    semantic: &Semantic<'a>,
+    function: NodeId,
+) -> Vec<(&'a CallExpression<'a>, Option<usize>)> {
+    let nodes = semantic.nodes();
+    let mut pending = vec![function];
+    let mut seen = BTreeSet::new();
+    let mut calls = Vec::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let mut current = id;
+        while matches!(
+            nodes.parent_kind(current),
+            AstKind::ParenthesizedExpression(_)
+        ) {
+            current = nodes.parent_id(current);
+        }
+        let binding = match (nodes.get_node(id).kind(), nodes.parent_kind(current)) {
+            (AstKind::Function(f), _) if f.is_declaration() => f.id.as_ref(),
+            (_, AstKind::VariableDeclarator(d))
+                if d.init.as_ref().is_some_and(|v| v.node_id() == current) =>
+            {
+                d.id.get_binding_identifier()
+            }
+            (_, AstKind::CallExpression(c)) => {
+                if c.callee.node_id() == current {
+                    calls.push((c, None));
+                } else if let Some(method) = c
+                    .callee
+                    .get_member_expr()
+                    .and_then(MemberExpression::static_property_name)
+                {
+                    let i = usize::from(method == "from");
+                    if (i == 1
+                        || super::invocation::ARRAY_CALLBACK_METHODS.contains(&method)
+                        || method == "sort")
+                        && c.arguments.get(i).is_some_and(|a| a.node_id() == current)
+                    {
+                        calls.push((c, Some(i)));
+                    }
+                }
+                None
+            }
+            _ => None,
+        };
+        if let Some(binding) = binding
+            && !semantic.scoping().symbol_is_mutated(binding.symbol_id())
+        {
+            pending.extend(
+                semantic
+                    .symbol_references(binding.symbol_id())
+                    .filter(|r| r.is_read())
+                    .map(|r| r.node_id()),
+            );
+        }
+    }
+    calls
+}
+
 /// Find writes that can reach a member read. A straight-line assignment kills
 /// the previous value only if it precedes every use of a deferred reader.
 fn writes_to_slots<'a>(
@@ -709,28 +772,28 @@ fn writes_to_slots<'a>(
         }
         let home = super::invocation::owner(semantic, semantic.symbol_declaration(symbol).id());
         let positions = |node: NodeId| {
-            let helper = super::invocation::owner(semantic, node).filter(|&n| Some(n) != home);
-            let id = helper.and_then(|body| match nodes.get_node(body).kind() {
-                AstKind::Function(f) if f.is_declaration() => f.id.as_ref(),
-                _ => match nodes.parent_kind(body) {
-                    AstKind::VariableDeclarator(d) => d.id.get_binding_identifier(),
-                    _ => None,
-                },
-            });
-            if let Some(id) = id {
-                return semantic
-                    .symbol_references(id.symbol_id())
-                    .filter_map(|r| {
-                        let AstKind::CallExpression(c) = nodes.parent_kind(r.node_id()) else {
-                            return None;
-                        };
-                        (c.callee.node_id() == r.node_id()
-                            && super::invocation::owner(semantic, r.node_id()) == home)
-                            .then_some(c.span.start)
-                    })
-                    .collect::<Vec<_>>();
+            let mut pending = vec![node];
+            let mut sites = BTreeSet::new();
+            let mut seen = BTreeSet::new();
+            while let Some(at) = pending.pop() {
+                if let Some(helper) =
+                    super::invocation::owner(semantic, at).filter(|&f| Some(f) != home)
+                {
+                    if !seen.insert(helper) {
+                        continue;
+                    }
+                    let calls = local_calls(semantic, helper);
+                    if !calls.is_empty()
+                        || matches!(nodes.parent_kind(helper), AstKind::VariableDeclarator(_))
+                        || matches!(nodes.get_node(helper).kind(),AstKind::Function(f) if f.is_declaration())
+                    {
+                        pending.extend(calls.into_iter().map(|(c, _)| c.node_id.get()));
+                        continue;
+                    }
+                }
+                sites.insert(nodes.get_node(at).kind().span().start);
             }
-            vec![nodes.get_node(node).kind().span().start]
+            sites
         };
         let reads = positions(source.node_id());
         let (Some(&first), Some(&last)) = (reads.iter().min(), reads.iter().max()) else {

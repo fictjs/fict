@@ -3,6 +3,7 @@
 
 mod arguments;
 mod arrays;
+mod calls;
 mod receivers;
 
 use super::*;
@@ -291,9 +292,7 @@ impl<'a> LetSnapshots<'_, 'a> {
             let Some(&hook) = owners.get(&(span.start, span.end)) else {
                 continue;
             };
-            if owner(self.semantic, node.id()) != Some(home)
-                || self.in_region_control_flow(node.id(), hook)
-            {
+            if self.in_region_control_flow(node.id(), hook) {
                 continue;
             }
             let site = node.kind().span();
@@ -310,24 +309,27 @@ impl<'a> LetSnapshots<'_, 'a> {
                     .and_then(|id| identifier_symbol(self.semantic.scoping(), id));
                 let props = !hook && symbol.is_some_and(|symbol| {
                     let decl = self.semantic.symbol_declaration(symbol);
-                    matches!(decl.kind(), AstKind::FormalParameter(p) if matches!(p.pattern, BindingPattern::BindingIdentifier(_)))
+                    owner(self.semantic,decl.id())==Some(home)
+                        && matches!(decl.kind(), AstKind::FormalParameter(p) if matches!(p.pattern, BindingPattern::BindingIdentifier(_)))
                 });
-                if !props
-                    && !self.is_container_reference(value)
-                    && self.reads_source(value, &mut BTreeSet::new())
-                {
-                    // Repeating a protected property definition can throw even
-                    // when no later consumer observes that property.
-                    if (protected
+                if props || self.is_container_reference(value) {
+                    continue;
+                }
+                // Repeating a protected definition can throw without a reader.
+                let sites = self.setup_sites(node.id(), home, value);
+                if !sites.is_empty()
+                    && (protected
                         || self.follow_transfers(
                             home,
                             hook,
-                            vec![(Storage::Field(root, key), site.end, None)],
+                            sites
+                                .into_iter()
+                                .map(|start| (Storage::Field(root, key.clone()), start, None))
+                                .collect(),
                         ))
-                        && emitted.insert(node.id())
-                    {
-                        diagnostics.push(snapshot_diagnostic(site, protected));
-                    }
+                    && emitted.insert(node.id())
+                {
+                    diagnostics.push(snapshot_diagnostic(site, protected));
                 }
             }
         }

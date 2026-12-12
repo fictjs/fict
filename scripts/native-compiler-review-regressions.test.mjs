@@ -5458,3 +5458,55 @@ test('local helper results follow selected parameters back to stored field value
     await assertLiveDouble(setup)
   }
 })
+
+test('setup property writes follow synchronous calls and visited iteration callbacks', async () => {
+  for (const setup of [
+    'const a={};const fn=()=>{a.x=n*2};const execute=fn;execute();const total=a.x',
+    'const a={};function fn(){a.x=n*2};fn();const total=a.x',
+    'const a={};const set=(v=n*2)=>{a.x=v};set();const total=a.x',
+    'const a={};const set=v=>{a.x=v};const go=v=>set(v);go(n*2);const total=a.x',
+    'const a=[];const set=v=>a.push(v);const go=v=>set(v);go(n*2);const total=a[0]',
+    'const a={};function set(v){a.x=n*v};function run(){set(2)};run();const total=a.x',
+    'const a=[];const xs=[2];const read=()=>xs.forEach(v=>a.push(n*v));read();const total=a[0]',
+    'const a={};const arr=[2];arr.forEach(function(x){a.x=n*x});const total=a.x',
+    'const a=[];[2].forEach(x=>a.push(n*x));const total=a[0]',
+    'const a={};[2].forEach(x=>{a.x=n*x});const total=a.x',
+    'const a=[];[2].forEach(x=>{a[0]=n*x});const total=a[0]',
+    'const a={};[n*2].forEach(x=>{a.x=x});const total=a.x',
+    'const a=[];[n*2].forEach(x=>a.push(x));const total=a[0]',
+    'const a=[];const b=[n*2];b.forEach(x=>a.push(x));const total=a[0]',
+    'const a={};const set=x=>{a.x=n*x};[2].forEach(set);const total=a.x',
+    'const a=[];const add=x=>a.push(n*x);[2].forEach(add);const total=a[0]',
+    'const a={};(()=>{a.x=n*2})();const total=a.x',
+    'const a={};const set=()=>{a.x=n*2};set();const total=a.x',
+    'const a={};const set=x=>{a.x=x};set(n*2);const total=a.x',
+    'const a={};[2].forEach(x=>[1].forEach(y=>{a.x=n*x*y}));const total=a.x',
+    'const a=[];[2].map(x=>a.push(n*x));const total=a[0]',
+    'const a={};[2].reduce((_,x)=>{a.x=n*x;return 0},0);const total=a.x',
+    'const a={};Array.from([2],x=>{a.x=n*x});const total=a.x',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a={x:2};Array.from([],x=>{a.x=n*x});const total=a.x*n',
+    'const a={x:2};const put=v=>{a.x=n*v};[].forEach(put);const total=a.x*n',
+    'const a={};const put=()=>{a.x=untrack(()=>n*2)};put();const total=a.x*n',
+    'const a={};const set=(v=n*2)=>{a.x=v};set(2);const total=a.x*n',
+    'const a={};const read=()=>[].forEach(x=>a.x=n*x);read();const total=n*2',
+    'const a={};[n*2].forEach(v=>{a.x=v});a.x=2;const val=a.x;const total=val*n',
+    'const a={x:2};[].forEach(x=>{a.x=n*x});const total=a.x*n',
+    'const a={x:2};[,].forEach(x=>{a.x=n*x});const total=a.x*n',
+    'const a={x:2};const b=[2];b.pop();b.forEach(x=>{a.x=n*x});const total=a.x*n',
+    'const a={x:2};[2].forEach(x=>{a.x=n*x});const total=n*2',
+    'const a={};[2].forEach(x=>{a.x=untrack(()=>n*x)});const total=a.x*n',
+    'const a={};untrack(()=>[2].forEach(x=>{a.x=n*x}));const total=a.x*n',
+    'const a={x:2};const later=()=>[2].forEach(x=>{a.x=n*x});const total=a.x*n',
+    'const a={};[n].forEach(()=>{a.x=2});const total=a.x*n',
+    'const a={x:2};const added=()=>{a.x=n*2};const v=a.x;added();const total=v*n',
+    'const a={x:2};[2].forEach(x=>{a.y=n*x});const total=a.x*n',
+    'const a={x:2};[1].reduce((_,x)=>{a.x=n*x;return 0});const total=a.x*n',
+    'const a={x:2};const set=()=>{a.x=n*2};const total=a.x*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})
