@@ -5590,3 +5590,85 @@ test('follow stored elements through synchronous loop and callback bindings', as
     await assertLiveDouble(setup)
   }
 })
+
+test('reflective array edits and deletion preserve call positions', async () => {
+  for (const [setup, expr] of [
+    ['const a=[1];Reflect.set(a,"length",0);const run=(x=n*2)=>x;', 'run(...a)'],
+    ['const a=[1];Object.defineProperty(a,"length",{value:0});const run=(x=n*2)=>x;', 'run(...a)'],
+    ['const a=[1];Reflect.deleteProperty(a,0);const run=(x=n*2)=>x;', 'run(...a)'],
+    ['const a=[1];Reflect.set(a,0,undefined);const run=(x=n*2)=>x;', 'run(...a)'],
+    ['const a=[1];delete a[0];const run=(x=n*2)=>x;', 'run(...a)'],
+    ['const a=[1,2];delete a[1];const run=(x,y=n*2)=>y;', 'run.apply(null,a)'],
+    [
+      'const a=[1];Object.defineProperty(a,"0",{value:undefined});const run=(x=n*2)=>x;',
+      'run(...a)',
+    ],
+    [
+      'const a=[1];const b=a;const set=Reflect.set;set(b,0,undefined);const run=(x=n*2)=>x;',
+      'run.apply(null,a)',
+    ],
+    [
+      'const a=[1];const b=a;Reflect.defineProperty(b,"length",{value:0});const run=(x=n*2)=>x;',
+      'run.apply(null,a)',
+    ],
+    [
+      'const a=[1];const desc={value:0};Object.defineProperty(a,"length",desc);const run=(x=n*2)=>x;',
+      'run(...a)',
+    ],
+    ['const a=[1];const del=Reflect.deleteProperty;del(a,0);const run=(x=n*2)=>x;', 'run(...a)'],
+    [
+      'const a=[1];Object.defineProperties(a,{length:{value:0}});const run=(x=n*2)=>x;',
+      'run(...a)',
+    ],
+    [
+      'const a=[1];Object.defineProperties(a,{0:{value:undefined}});const run=(x=n*2)=>x;',
+      'run(...a)',
+    ],
+    ['const a=[1];const b=[1];Reflect.set(a,0,undefined,b);const run=(x=n*2)=>x;', 'run(...b)'],
+    [
+      'const a=[1];Object.defineProperty(a,"0",{writable:false,value:undefined});Reflect.set(a,0,1);const run=(x=n*2)=>x;',
+      'run(...a)',
+    ],
+    ['const a=[1];if(true)delete a[0];const run=(x=n*2)=>x;', 'run(...a)'],
+    ['const a=[1];const k="length";Reflect.set(a,k,0);const run=(x=n*2)=>x;', 'run(...a)'],
+    ['const a=[1];const b=a;delete b[0];const run=(x=n*2)=>x;', 'run(...a)'],
+    [
+      'const a=[1];Object.defineProperties(a,{length:{value:0},0:{value:2}});const run=(x=n*2)=>x;',
+      'run(...a)',
+    ],
+    ['const a=[1];const key=0;Reflect.deleteProperty(a,key);const run=(x=n*2)=>x;', 'run(...a)'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+})
+
+test('reflective array edits retain holes, unrelated receivers and omitted values', async () => {
+  for (const setup of [
+    'const a=[1];Object.defineProperty(a,"length",{value:0});a.push(2);const run=(x=n*2)=>x;let v=0;v=run(...a);const total=v*n',
+    'const a=[1];Object.defineProperty(a,"length",{value:0});a[0]=2;const run=(x=n*2)=>x;let v=0;v=run(...a);const total=v*n',
+    'const a=[2];const b=[2];Reflect.set(a,0,undefined,b);const run=(x=n*2)=>x;let v=0;v=run(...a);const total=v*n',
+    'const a=[2];Reflect.deleteProperty(a,0);a.push(2);const run=(x,y=n*2)=>y;let v=0;v=run(...a);const total=v*n',
+    'const a=[2];Reflect.deleteProperty(a,"length");const run=(x=n*2)=>x;let v=0;v=run(...a);const total=v*n',
+    'const a=[2];Reflect.set(a,"length",0);a.push(2);const run=(x=n*2)=>x;let v=0;v=run(...a);const total=v*n',
+    'const a=[2];Reflect.deleteProperty(a,"01");const run=(x=n*2)=>x;let v=0;v=run(...a);const total=v*n',
+    'const a=[2];Object.defineProperty(a,"0",{writable:false});const run=(x=n*2)=>x;let v=0;v=run(...a);const total=v*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})
+
+test('conditional reflective array edits preserve an earlier hole', async () => {
+  for (const [setup, expr] of [
+    ['const a=[,];if(false)Reflect.set(a,0,1);const run=(x=n*2)=>x;', 'run(...a)'],
+    ['const a=[,];Object.freeze(a);Reflect.set(a,0,1);const run=(x=n*2)=>x;', 'run(...a)'],
+    ['const a=[,];if(false)a[0]=1;const run=(x=n*2)=>x;', 'run(...a)'],
+    [
+      'const a=[,];if(false)Object.defineProperty(a,0,{value:1});const run=(x=n*2)=>x;',
+      'run(...a)',
+    ],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+})

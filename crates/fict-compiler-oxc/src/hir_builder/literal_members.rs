@@ -531,6 +531,7 @@ pub(super) fn isolated_edit_count<'a>(
             return None;
         }
         match action {
+            Write::Delete => return None,
             Write::Value(rhs) if key == "length" => {
                 Static::static_array_length(stored(semantic, rhs))?;
             }
@@ -832,8 +833,39 @@ fn writes_to_slots<'a>(
     writes
 }
 
+pub(super) fn descriptors<'a>(
+    semantic: &Semantic<'a>,
+    c: &'a CallExpression<'a>,
+    global: &str,
+    method: &str,
+) -> Option<Vec<(String, &'a Expression<'a>)>> {
+    let arg = |i: usize| c.arguments.get(i)?.as_expression();
+    let mut descriptors = Vec::new();
+    match (global, method) {
+        ("Object" | "Reflect", "defineProperty") => {
+            let key = static_from_entries_key_name(stored(semantic, arg(1)?))?;
+            descriptors.push((key, arg(2)?));
+        }
+        ("Object", "defineProperties") => {
+            let Expression::ObjectExpression(o) = stored(semantic, arg(1)?) else {
+                return None;
+            };
+            for entry in &o.properties {
+                if let ObjectPropertyKind::ObjectProperty(p) = entry
+                    && let Some(key) = p.key.static_name()
+                {
+                    descriptors.push((key.into_owned(), &p.value));
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(descriptors)
+}
+
 #[derive(Clone, Copy)]
 enum Write<'a> {
+    Delete,
     Value(&'a Expression<'a>),
     Method(&'a CallExpression<'a>),
 }
@@ -850,11 +882,28 @@ fn slot_write<'a>(
         AstKind::CallExpression(c) => {
             let path =
                 super::static_alias_source_path(semantic.scoping(), stored(semantic, &c.callee))?;
-            if path.properties != ["assign"]
-                || !matches!(path.root,super::StaticAliasRoot::UnresolvedGlobal(n) if n=="Object")
-                || c.arguments.first()?.as_expression()?.node_id() != reference
-            {
+            let (super::StaticAliasRoot::UnresolvedGlobal(global), [method]) =
+                (&path.root, path.properties.as_slice())
+            else {
                 return None;
+            };
+            let set = global == "Reflect" && method == "set";
+            let receiver = if set && c.arguments.len() >= 4 { 3 } else { 0 };
+            if c.arguments.get(receiver)?.as_expression()?.node_id() != reference {
+                return None;
+            }
+            if global != "Object" || method != "assign" {
+                if key.is_some() {
+                    return None;
+                }
+                return match (global.as_str(), method.as_str()) {
+                    ("Reflect", "set" | "deleteProperty")
+                    | ("Object" | "Reflect", "defineProperty")
+                    | ("Object", "defineProperties" | "freeze" | "seal" | "preventExtensions") => {
+                        Some((parent, method.clone(), Write::Method(c)))
+                    }
+                    _ => None,
+                };
             }
             let Some(key) = key else {
                 return Some((parent, "assign".into(), Write::Method(c)));
@@ -883,6 +932,12 @@ fn slot_write<'a>(
         && c.callee.node_id() == parent
     {
         return Some((c.node_id.get(), name, Write::Method(c)));
+    }
+    if key.is_none()
+        && let AstKind::UnaryExpression(u) = nodes.parent_kind(parent)
+        && u.operator == oxc::syntax::operator::UnaryOperator::Delete
+    {
+        return Some((u.node_id.get(), name, Write::Delete));
     }
     let AstKind::AssignmentExpression(a) = nodes.parent_kind(parent) else {
         return None;
@@ -967,18 +1022,45 @@ fn mutated_array<'a>(
             state.resize(|n| n + 1);
         }
     }
+    let mut restricted = false;
     for (_, definite, key, write) in writes {
-        let before = (!definite).then(|| state.clone());
+        // Reflect can fail without throwing after a descriptor change.
+        // Preserve the prior contents if the target might be read-only.
+        let fallible = restricted
+            && matches!(write, Write::Method(_))
+            && matches!(key.as_str(), "set" | "deleteProperty" | "defineProperty");
+        let before = (!definite || fallible).then(|| state.clone());
+        restricted |= matches!(write, Write::Method(_))
+            && matches!(
+                key.as_str(),
+                "defineProperty" | "defineProperties" | "freeze" | "seal" | "preventExtensions"
+            );
         state.apply(semantic, array.node_id.get(), &key, write, copies);
         if let Some(before) = before {
+            let written_len = state.len;
             state.widths.extend(before.widths);
             state.widths.insert(state.len.min(before.len));
             state.len = state.len.max(before.len);
             state.widths.remove(&state.len);
             // Repeated edits can reach the same expression along many paths.
             // Retain each alternative only once at a given position.
+            // A conditional insertion can fill a hole without changing
+            // the width. The path without the write still evaluates a default.
+            for (i, values) in state.slots.range_mut(..before.len) {
+                if !before.slots.contains_key(i) && !values.iter().any(Option::is_none) {
+                    values.push(None);
+                }
+            }
             for (i, old) in before.slots {
-                let current = state.slots.entry(i).or_default();
+                // A shorter spread supplies fewer arguments, not undefined
+                // arguments. Its trailing positions are handled by widths.
+                let current = state.slots.entry(i).or_insert_with(|| {
+                    if i < written_len {
+                        vec![None]
+                    } else {
+                        Vec::new()
+                    }
+                });
                 current.extend(old);
                 current.sort_unstable_by_key(|v| v.map(Expression::node_id));
                 current.dedup_by_key(|v| v.map(Expression::node_id));
@@ -1056,6 +1138,12 @@ impl<'a> ArrayState<'a> {
         let slots = &mut self.slots;
         let len = self.len;
         let call = match write {
+            Write::Delete => {
+                if let Some(i) = array_index(key) {
+                    slots.remove(&i);
+                }
+                return;
+            }
             Write::Value(value) => {
                 if let Some(i) = array_index(key) {
                     slots.insert(i, vec![Some(value)]);
@@ -1091,6 +1179,32 @@ impl<'a> ArrayState<'a> {
             })
         };
         let bounds = match key {
+            "set" | "deleteProperty" => {
+                let arg = |i: usize| call.arguments.get(i)?.as_expression();
+                if let Some(name) =
+                    arg(1).and_then(|e| static_from_entries_key_name(stored(semantic, e)))
+                {
+                    if key == "deleteProperty" {
+                        self.apply(semantic, root, &name, Write::Delete, copies);
+                    } else if let Some(rhs) = arg(2) {
+                        self.apply(semantic, root, &name, Write::Value(rhs), copies);
+                    }
+                }
+                return;
+            }
+            "defineProperty" | "defineProperties" => {
+                if let Some(mut properties) = descriptors(semantic, call, "Object", key) {
+                    // Own integer keys are defined before the length descriptor.
+                    properties.sort_by_key(|(k, _)| k == "length");
+                    for (name, d) in properties {
+                        if let Some(rhs) = possible_member(semantic, d, "value", PropertyKind::Init)
+                        {
+                            self.apply(semantic, root, &name, Write::Value(rhs), copies);
+                        }
+                    }
+                }
+                return;
+            }
             "assign" => {
                 if let Some(fields) = assigned_indices(semantic, call) {
                     for (name, rhs) in fields {

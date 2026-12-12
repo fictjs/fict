@@ -142,29 +142,7 @@ impl<'a> LetSnapshots<'_, 'a> {
             return None;
         };
         let arg = |i: usize| c.arguments.get(i)?.as_expression();
-        let mut descriptors = Vec::new();
-        match (global.as_str(), method.as_str()) {
-            ("Object" | "Reflect", "defineProperty") => {
-                let key =
-                    static_from_entries_key_name(literal_members::stored(self.semantic, arg(1)?))?;
-                descriptors.push((key, arg(2)?));
-            }
-            ("Object", "defineProperties") => {
-                let Expression::ObjectExpression(o) =
-                    literal_members::stored(self.semantic, arg(1)?)
-                else {
-                    return None;
-                };
-                for entry in &o.properties {
-                    if let OxcObjectPropertyKind::ObjectProperty(p) = entry
-                        && let Some(key) = p.key.static_name()
-                    {
-                        descriptors.push((key.into_owned(), &p.value));
-                    }
-                }
-            }
-            _ => return None,
-        }
+        let descriptors = literal_members::descriptors(self.semantic, c, global, method)?;
         Some(Definition {
             target: arg(0)?,
             throwing: global == "Object",
