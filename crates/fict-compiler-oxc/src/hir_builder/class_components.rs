@@ -1035,6 +1035,36 @@ impl<'s> ClassBindingCollector<'s> {
         }
     }
 
+    // Only compare primitive values. Object identity and coercion can depend
+    // on runtime state, and a missing argument is distinct from an unknown one.
+    fn primitive(&self, expr: &Expression<'s>) -> Option<LiteralValue> {
+        let value = self.value(expr);
+        Some(match self.semantic.nodes().get_node(value.0).kind() {
+            AstKind::BooleanLiteral(v) => LiteralValue::Boolean(v.value),
+            AstKind::NumericLiteral(v) => LiteralValue::Number(NumberLiteral::from_f64(v.value)),
+            AstKind::UnaryExpression(u)
+                if matches!(
+                    u.operator,
+                    OxcUnaryOperator::UnaryPlus | OxcUnaryOperator::UnaryNegation
+                ) && let Expression::NumericLiteral(n) = u.argument.get_inner_expression() =>
+            {
+                // Strict equality treats the two signed zeros as the same number.
+                let negative = u.operator == OxcUnaryOperator::UnaryNegation && n.value != 0.0;
+                LiteralValue::Number(NumberLiteral::from_f64(if negative {
+                    -n.value
+                } else {
+                    n.value
+                }))
+            }
+            AstKind::StringLiteral(v) => {
+                LiteralValue::String(oxc_javascript_string(&v.value, v.lone_surrogates)?)
+            }
+            AstKind::NullLiteral(_) => LiteralValue::Null,
+            _ if self.undefined(value) => LiteralValue::Undefined,
+            _ => return None,
+        })
+    }
+
     // Inspect the already bound argument. Re-evaluating a getter here can
     // recursively revisit the conditional that selected it.
     fn test(&self, expr: &Expression<'s>, nullish: bool) -> Option<bool> {
@@ -1048,6 +1078,18 @@ impl<'s> ClassBindingCollector<'s> {
             }
             negate = !negate;
             test = u.argument.get_inner_expression();
+        }
+        if let Expression::BinaryExpression(b) = test
+            && matches!(
+                b.operator,
+                OxcBinaryOperator::StrictEquality | OxcBinaryOperator::StrictInequality
+            )
+        {
+            if nullish {
+                return Some(false);
+            }
+            let equal = self.primitive(&b.left)? == self.primitive(&b.right)?;
+            return Some(equal ^ negate ^ (b.operator == OxcBinaryOperator::StrictInequality));
         }
         let value = test
             .get_identifier_reference()

@@ -7732,3 +7732,32 @@ test('skip loop bodies and updates on falsy component factory inputs', () => {
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('resolve strict equality against actual component factory arguments', () => {
+  const prefix = 'const C=class {},F=()=>null;'
+  for (const [factory, yes, no] of [
+    ['kind=>kind==="old"?C:F', '"old"', '"new"'],
+    ['kind=>{let t=F;if(kind==="old")t=C;return t}', '"old"', '"new"'],
+    ['x=>x===0?C:F', '-0', '-1'],
+    ['x=>x!==-1?F:C', '-1', '+1'],
+    ['x=>{if(x!==1)return F;return C}', '1', '"1"'],
+    ['x=>{const box={View:F};if(!(true!==x))box.View=C;return box.View}', 'true', '1'],
+    ['x=>{if(x===null)return C;return F}', 'null', 'void 0'],
+    ['x=>x===undefined?C:F', '', 'null'],
+    ['x=>{const active=x;return active!==false?C:F}', '0', 'false'],
+    ['x=>{if(x==="old")return C;return F}', '"old"', 'globalThis.kind'],
+  ]) {
+    const source = prefix + 'const make=' + factory + ';'
+    assertClassComponent(source + 'const View=make(' + yes + ');make(' + no + ')', 'View')
+    assertClassComponent(source + 'make(' + yes + ');const View=make(' + no + ')', 'View', false)
+  }
+  assertClassComponent(
+    prefix + 'const undefined="old",pick=x=>x===undefined?C:F;const View=pick("old")',
+    'View',
+  )
+  assertClassComponent(
+    prefix + 'const undefined="old",pick=x=>x===undefined?C:F;const View=pick()',
+    'View',
+    false,
+  )
+})
