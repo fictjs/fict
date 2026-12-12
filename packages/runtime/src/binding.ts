@@ -886,7 +886,31 @@ export function setProp(el: Element, key: string, value: unknown): void {
   propCache[key] = value
 }
 
-export function setElementProperty(el: Element, key: string, value: unknown): void {
+/**
+ * Set a property on an element, ensuring nullish values clear sensibly.
+ */
+export function setProperty(el: Element, key: string, value: unknown): void {
+  if (value === undefined || value === null) {
+    const fallback = key === 'checked' || key === 'selected' ? false : ''
+    setElementProperty(el, key, fallback)
+    return
+  }
+
+  // Handle style object binding style={{ color: 'red' }}
+  if (key === 'style' && typeof value === 'object' && value !== null) {
+    for (const k in value as Record<string, string>) {
+      const v = (value as Record<string, string>)[k]
+      if (v !== undefined) {
+        ;((el as HTMLElement).style as unknown as Record<string, string>)[k] = String(v)
+      }
+    }
+    return
+  }
+
+  setElementProperty(el, key, value)
+}
+
+function setElementProperty(el: Element, key: string, value: unknown): void {
   // linkedom exposes select.value as a getter, and some server DOMs select
   // every duplicate value. Apply the browser's first-match algorithm directly
   // so client and SSR output agree.
@@ -3337,7 +3361,7 @@ function assignProp(
 
   // Explicit property: prop:name
   if (prop.slice(0, 5) === 'prop:') {
-    setElementProperty(node, prop.slice(5), value)
+    setProperty(node, prop.slice(5), value)
     return value
   }
 
@@ -3372,13 +3396,12 @@ function assignProp(
         return value
       }
       const target = node as unknown as Record<string, unknown>
-      const targetProp = propName
       if (
-        target[targetProp] === value &&
-        !(targetProp === 'value' && (isHTMLSelect(node) || node.localName === 'input'))
+        target[propName] === value &&
+        !(propName === 'value' && (isHTMLSelect(node) || node.localName === 'input'))
       )
         return value
-      setElementProperty(node, targetProp, value)
+      setProperty(node, propName, value)
       return value
     }
   }

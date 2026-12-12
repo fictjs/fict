@@ -28,7 +28,7 @@ import {
   isReactive,
   parseDOMEvent,
   registerCreateElement,
-  setElementProperty,
+  setProperty,
   setCustomElementProp,
   reflectedAttributeSetter,
   isStandardEventKey,
@@ -1517,30 +1517,6 @@ const setAttribute: AttributeSetter = (el: Element, key: string, value: unknown)
     writeDOMAttribute(el, key, attributeValue(key, value), false)
   }
   syncFormAttribute(el, key)
-}
-
-/**
- * Set a property on an element, ensuring nullish values clear sensibly.
- */
-const setProperty: AttributeSetter = (el: Element, key: string, value: unknown): void => {
-  if (value === undefined || value === null) {
-    const fallback = key === 'checked' || key === 'selected' ? false : ''
-    setElementProperty(el, key, fallback)
-    return
-  }
-
-  // Handle style object binding style={{ color: 'red' }}
-  if (key === 'style' && typeof value === 'object' && value !== null) {
-    for (const k in value as Record<string, string>) {
-      const v = (value as Record<string, string>)[k]
-      if (v !== undefined) {
-        ;((el as HTMLElement).style as unknown as Record<string, string>)[k] = String(v)
-      }
-    }
-    return
-  }
-
-  setElementProperty(el, key, value)
 }
 
 /**

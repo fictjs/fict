@@ -9,6 +9,62 @@ import type { FictNode, FictVNode } from '../src/types'
 const dynamic = (read: () => FictNode) => reactive(read) as unknown as FictNode
 
 describe('VNode reconciliation', () => {
+  it.each(['value', 'prop:value'])('clears nullish %s on retained form controls', key => {
+    const form = document.createElement('form')
+    const value = createSignal<string | null | undefined>('yes')
+    const options = ['', 'yes', 'null', 'undefined'].map(text => ({
+      type: 'option',
+      props: { value: text, children: text || 'empty' },
+    }))
+    const stop = render(
+      () =>
+        dynamic(() =>
+          ['input', 'textarea', 'select'].map(type => ({
+            type,
+            key: type,
+            props: {
+              name: type,
+              [key]: value(),
+              ...(type === 'select' ? { children: options } : {}),
+            },
+          })),
+        ),
+      form,
+    )
+    const inputs = Array.from(form.querySelectorAll('input,textarea,select'))
+    try {
+      for (const next of ['yes', undefined, 'yes', null, 'yes']) {
+        batch(() => value(next))
+        const data = new FormData(form)
+        expect(inputs).toHaveLength(3)
+        for (const input of inputs) {
+          expect(form.querySelector(input.localName)).toBe(input)
+          expect(data.get(input.localName)).toBe(next ?? '')
+        }
+      }
+    } finally {
+      stop()
+    }
+  })
+
+  it('keeps a server-rendered empty value empty during strict VNode hydration', () => {
+    const host = document.createElement('div')
+    host.innerHTML =
+      '<!--fict:child-start--><!--fict:vnode-start--><input value=""><!--fict:vnode-end--><!--fict:child-->'
+    const input = host.querySelector('input')!
+    const stop = hydrateComponent(
+      () => dynamic(() => ({ type: 'input', props: { value: undefined } })),
+      host,
+      { strictHydration: true },
+    )
+    try {
+      expect(host.querySelector('input')).toBe(input)
+      expect(input.value).toBe('')
+    } finally {
+      stop()
+    }
+  })
+
   it('uses customized built-in setters and preserves native presence for inherited properties', () => {
     class ManualAnchor extends HTMLAnchorElement {
       override set href(value: string) {
