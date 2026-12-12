@@ -7876,3 +7876,29 @@ test('bound repeated exit analysis across independent component writes', () => {
     'View',
   )
 })
+
+test('honor break and continue when resolving JSX writes inside loops', () => {
+  const prefix = 'const C=class {},F=()=>null;'
+  for (const body of [
+    'let View=C;while(true){View=F;break;View=C}',
+    'let View=F;for(;true;View=C){break}',
+    'let View=F;do{continue;View=C}while(false)',
+    'let View=F;for(const x of [0]){break;View=C}',
+    'let View=F;for(const x in {x:0}){continue;View=C}',
+    'let View=F;while(true){try{break}finally{View=F}View=C}',
+    'let View=F;while(true){try{try{break}finally{View=C}}finally{View=F}View=C}',
+    'let View=F;function set(x){while(true){if(x)break;View=C;break}}set(true)',
+    'const View=(()=>{while(true){try{break}finally{return F}}return C})()',
+  ])
+    assertClassComponent(prefix + body, 'View', false)
+  for (const body of [
+    'let View=F;while(true){View=C;break;View=F}',
+    'let View=F;for(let run=true;run;View=C){run=false;continue;View=F}',
+    'let View=F;do{continue;View=F}while((View=C,false))',
+    'let View=F;while(true){switch(1){case 1:break} View=C;break}',
+    'let View=F;while(true){while(true){break} View=C;break}',
+    'let View=F;while(true){try{break}finally{View=C}View=F}',
+    'let View=F;function set(x){while(true){if(x)break;View=C;break}}set(false)',
+  ])
+    assertClassComponent(prefix + body, 'View')
+})

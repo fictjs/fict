@@ -30,6 +30,10 @@ enum Entry {
 }
 #[derive(Clone, Copy)]
 enum Step {
+    Break,
+    Continue,
+    NextIteration,
+    BreakTarget,
     Branch(NodeId, usize, usize),
     Alternate(usize),
     EndUnknownArm(usize),
@@ -128,9 +132,21 @@ impl<'a> Visit<'a> for Schedule<'a> {
         self.branch(
             s.node_id.get(),
             known,
-            |v| v.visit_statement(&s.body),
+            |v| {
+                v.visit_statement(&s.body);
+                v.current()
+                    .operations
+                    .extend([Step::NextIteration, Step::BreakTarget]);
+            },
             |_| {},
         );
+    }
+
+    fn visit_do_while_statement(&mut self, s: &DoWhileStatement<'a>) {
+        self.visit_statement(&s.body);
+        self.current().operations.push(Step::NextIteration);
+        self.visit_expression(&s.test);
+        self.current().operations.push(Step::BreakTarget);
     }
 
     fn visit_for_statement(&mut self, s: &ForStatement<'a>) {
@@ -146,9 +162,11 @@ impl<'a> Visit<'a> for Schedule<'a> {
             known,
             |v| {
                 v.visit_statement(&s.body);
+                v.current().operations.push(Step::NextIteration);
                 if let Some(update) = &s.update {
                     v.visit_expression(update);
                 }
+                v.current().operations.push(Step::BreakTarget);
             },
             |_| {},
         );
@@ -234,6 +252,18 @@ impl<'a> Visit<'a> for Schedule<'a> {
             }
             AstKind::UnaryExpression(u) if u.operator == OxcUnaryOperator::Delete => {
                 self.run(node.node_id())
+            }
+            AstKind::SwitchStatement(_) => self.current().operations.push(Step::BreakTarget),
+            AstKind::ForOfStatement(_) | AstKind::ForInStatement(_) => {
+                self.current()
+                    .operations
+                    .extend([Step::NextIteration, Step::BreakTarget]);
+            }
+            AstKind::BreakStatement(b) if b.label.is_none() => {
+                self.current().operations.push(Step::Break)
+            }
+            AstKind::ContinueStatement(c) if c.label.is_none() => {
+                self.current().operations.push(Step::Continue)
             }
             AstKind::VariableDeclarator(_)
             | AstKind::ReturnStatement(_)
@@ -387,6 +417,30 @@ impl<'s> ClassBindingCollector<'s> {
                         scope.branches.push(from);
                         pending.insert(split, Step::Alternate(from));
                         pending.insert(split - no, Step::EndUnknownArm(from));
+                    }
+                }
+                Step::NextIteration | Step::BreakTarget => {}
+                Step::Break | Step::Continue => {
+                    let Some(at) = pending.iter().rposition(|s| match s {
+                        Step::BreakTarget => matches!(step, Step::Break),
+                        Step::NextIteration => matches!(step, Step::Continue),
+                        Step::Alternate(_)
+                        | Step::EndUnknownArm(_)
+                        | Step::Finally(_)
+                        | Step::Leave(..)
+                        | Step::Result(..) => true,
+                        _ => false,
+                    }) else {
+                        continue;
+                    };
+                    if matches!(pending[at], Step::Leave(..) | Step::Result(..)) {
+                        continue;
+                    }
+                    pending.truncate(at + 1);
+                    // Continue evaluates a for update. Both exits still run
+                    // each enclosing finalizer before reaching their target.
+                    if let Step::Finally(len) = pending[at] {
+                        pending.insert(at - len, step);
                     }
                 }
                 Step::Try(protected, length) => {
