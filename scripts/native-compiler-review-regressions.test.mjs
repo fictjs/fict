@@ -4978,3 +4978,23 @@ test('JSX property snapshots are independent of event-only reads and untrack', (
     }
   }
 })
+
+test('descriptor values accept explicit primitive snapshots without hiding live closures', async () => {
+  for (const setup of [
+    'const a={};Object.defineProperty(a,"x",{value:untrack(()=>()=>n*2)});const total=a.x()',
+    'const a={};Object.defineProperty(a,"x",{value:{f:()=>n*2,s:untrack(()=>n)}});const total=a.x.f()',
+    'const a={};Reflect.defineProperty(a,"x",{get:()=>n*2});const total=a.x',
+    'const a=Object.create({read:()=>n*2,s:untrack(()=>n)});const total=a.read()',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R005')
+  }
+  for (const setup of [
+    'const a={};Object.defineProperty(a,"x",{value:untrack(()=>n*2)});const total=a.x*n',
+    'const a={};Reflect.defineProperty(a,"x",{value:untrack(()=>n*2)});const total=a.x*n',
+    'const a={};Object.defineProperties(a,{x:{value:untrack(()=>n*2)}});const total=a.x*n',
+    'const a=Object.create({x:untrack(()=>n*2)});const total=a.x*n',
+    'const a={};const v=untrack(()=>n*2);Object.defineProperty(a,"x",{value:v});const total=a.x*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

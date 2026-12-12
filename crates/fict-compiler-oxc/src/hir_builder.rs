@@ -42917,13 +42917,7 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
                         .callback_aliases
                         .non_escaping_local_array_mutation_arguments
                         .contains(&(argument.span.start(), argument.span.end())))
-                // A local target does not escape, but installing a getter or
-                // callback can retain its captures beyond the descriptor call.
-                // Object.create also retains its first argument as a prototype.
-                || (self.callback_aliases.non_escaping_local_call_arguments
-                    .contains(&(argument.span.start(), argument.span.end()))
-                    && ((index == 0 && !self.resolves_to_intact_global_method(&call.callee, "Object", "create"))
-                        || local_projection::fresh_data(self.semantic, argument.expression)))
+                || self.local_descriptor_argument(&call.callee, index, *argument)
                 || self.is_non_retaining_builtin_target(&call.callee, index, *argument)
                 || self.is_non_retaining_null_prototype_array_target(
                     &call.callee,
