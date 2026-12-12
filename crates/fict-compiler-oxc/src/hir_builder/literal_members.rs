@@ -305,7 +305,7 @@ fn lookup<'r, 'a: 'r>(
     }
 }
 
-fn binding_path(pattern: &BindingPattern<'_>, symbol: SymbolId) -> Option<Vec<String>> {
+pub(super) fn binding_path(pattern: &BindingPattern<'_>, symbol: SymbolId) -> Option<Vec<String>> {
     static_bindings(pattern)?
         .into_iter()
         .find_map(|(id, path)| (id == symbol).then_some(path))

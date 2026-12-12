@@ -429,7 +429,7 @@ impl<'a> LetSnapshots<'_, 'a> {
     /// Follow transfers in source order. An alias can outlive an overwrite of the
     /// original. Use a worklist so long chains and cycles cannot recurse indefinitely.
     fn has_consumer(&self, symbol: SymbolId, owner: NodeId, hook: bool, start: u32) -> bool {
-        let mut pending = vec![(symbol, start, false)];
+        let mut pending = vec![(symbol, start, None)];
         let mut visited = BTreeSet::new();
         while let Some((symbol, start, reader)) = pending.pop() {
             if !visited.insert((symbol, start, reader)) {
@@ -461,8 +461,8 @@ impl<'a> LetSnapshots<'_, 'a> {
         node: NodeId,
         owner: NodeId,
         hook: bool,
-        mut reader: bool,
-        pending: &mut Vec<(SymbolId, u32, bool)>,
+        mut reader: Option<NodeId>,
+        pending: &mut Vec<(SymbolId, u32, Option<NodeId>)>,
     ) -> bool {
         let nodes = self.semantic.nodes();
         let read = nodes.get_node(node).kind().span();
@@ -488,11 +488,11 @@ impl<'a> LetSnapshots<'_, 'a> {
                     let handler = name.len() > 2
                         && name.starts_with("on")
                         && name[2..].starts_with(|c: char| c.is_ascii_uppercase());
-                    return !reader && !handler && name != "ref";
+                    return reader.is_none() && !handler && name != "ref";
                 }
                 AstKind::JSXExpressionContainer(_) => {
                     if !matches!(nodes.parent_kind(ancestor.id()), AstKind::JSXAttribute(_)) {
-                        return !reader;
+                        return reader.is_none();
                     }
                 }
                 AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => {
@@ -503,10 +503,25 @@ impl<'a> LetSnapshots<'_, 'a> {
                         && f.is_declaration()
                         && let Some(id) = &f.id
                     {
-                        pending.push((id.symbol_id(), 0, true));
+                        pending.push((id.symbol_id(), 0, Some(ancestor.id())));
                         return false;
                     }
-                    reader = true;
+                    reader = Some(ancestor.id());
+                }
+                AstKind::StaticMemberExpression(m) if m.object.span().contains_inclusive(read) => {
+                    if !self.select_reader(&mut reader, Some(m.property.name.as_str())) {
+                        return false;
+                    }
+                }
+                AstKind::ComputedMemberExpression(m)
+                    if m.object.span().contains_inclusive(read) =>
+                {
+                    if !self.select_reader(
+                        &mut reader,
+                        static_from_entries_key_name(&m.expression).as_deref(),
+                    ) {
+                        return false;
+                    }
                 }
                 AstKind::CallExpression(call) => {
                     if self.is_untrack(call) {
@@ -515,14 +530,22 @@ impl<'a> LetSnapshots<'_, 'a> {
                     if self.owned_calls.contains(&(call.span.start, call.span.end)) {
                         return true;
                     }
-                    if reader && call.callee.span().contains_inclusive(read) {
-                        reader = false;
+                    if reader.is_some()
+                        && (call.callee.span().contains_inclusive(read)
+                            || implicit_reads::callback_index(
+                                self.semantic.scoping(),
+                                &call.callee,
+                            )
+                            .and_then(|i| call.arguments.get(i))
+                            .is_some_and(|arg| arg.span().contains_inclusive(read)))
+                    {
+                        reader = None;
                     }
                 }
                 AstKind::ReturnStatement(_)
                     if self.enclosing_function(ancestor.id()) == Some(owner) =>
                 {
-                    return !reader && (!hook || bare);
+                    return reader.is_none() && (!hook || bare);
                 }
                 AstKind::AssignmentExpression(a)
                     if a.right.span().contains_inclusive(read)
@@ -538,7 +561,14 @@ impl<'a> LetSnapshots<'_, 'a> {
                     if self.enclosing_function(ancestor.id()) == Some(owner) =>
                 {
                     for id in decl.id.get_binding_identifiers() {
-                        pending.push((id.symbol_id(), decl.span.end, reader));
+                        let mut selected = reader;
+                        if let Some(path) = literal_members::binding_path(&decl.id, id.symbol_id())
+                            && let Some(key) = path.first()
+                            && !self.select_reader(&mut selected, Some(key))
+                        {
+                            continue;
+                        }
+                        pending.push((id.symbol_id(), decl.span.end, selected));
                     }
                     return false;
                 }
@@ -546,6 +576,24 @@ impl<'a> LetSnapshots<'_, 'a> {
             }
         }
         false
+    }
+
+    // Accessing a matching getter runs it immediately. A data method still
+    // requires a call, and a different property never evaluates this reader.
+    fn select_reader(&self, reader: &mut Option<NodeId>, key: Option<&str>) -> bool {
+        if let Some(id) = *reader
+            && let AstKind::ObjectProperty(property) = self.semantic.nodes().parent_kind(id)
+        {
+            if let (Some(actual), Some(expected)) = (key, property.key.static_name())
+                && actual != expected
+            {
+                return false;
+            }
+            if property.kind == PropertyKind::Get {
+                *reader = None;
+            }
+        }
+        true
     }
 
     fn enclosing_function(&self, node: NodeId) -> Option<NodeId> {

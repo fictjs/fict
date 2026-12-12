@@ -949,6 +949,18 @@ impl<'a> LexicalCaptures<'a, '_> {
     }
 }
 
+pub(super) fn callback_index(scoping: &Scoping, callee: &Expression<'_>) -> Option<usize> {
+    if pure_global_call(scoping, callee).as_deref() == Some("Array.from") {
+        Some(1)
+    } else {
+        callee
+            .get_member_expr()
+            .and_then(|m| m.static_property_name())
+            .filter(|name| SYNCHRONOUS_CALLBACK_METHODS.contains(name))
+            .map(|name| usize::from(matches!(name, "replace" | "replaceAll")))
+    }
+}
+
 impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
     fn visit_member_expression(&mut self, member: &MemberExpression<'a>) {
         if let Some(getter) = literal_members::access(self.semantic, member, PropertyKind::Get) {
@@ -971,16 +983,7 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
 
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         let callee = call.callee.get_inner_expression();
-        let callback =
-            if pure_global_call(self.semantic.scoping(), callee).as_deref() == Some("Array.from") {
-                Some(1)
-            } else {
-                callee
-                    .get_member_expr()
-                    .and_then(|m| m.static_property_name())
-                    .filter(|name| SYNCHRONOUS_CALLBACK_METHODS.contains(name))
-                    .map(|name| usize::from(matches!(name, "replace" | "replaceAll")))
-            };
+        let callback = callback_index(self.semantic.scoping(), callee);
         // Inference handles direct call targets and arguments separately. A snapshot
         // must include their reads as well as those inside the invoked function.
         if self.include_direct || !matches!(callee, Expression::Identifier(_)) {

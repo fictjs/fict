@@ -1885,3 +1885,22 @@ test('mutable snapshots include reads inside invoked literal members', async () 
   ])
     await assertLiveDouble(setup)
 })
+
+test('mutable snapshot consumers distinguish invoked callbacks and selected getters', async () => {
+  for (const setup of [
+    'const total=[1].map(()=>t)[0]',
+    'const read=()=>t;const total=Array.from([1],read)[0]',
+    'const bag={get v(){return t}};const total=bag.v',
+    'const bag={get v(){return t}};const alias=bag;const total=alias["v"]',
+    'const bag={get v(){return t}};const {v:total}=bag',
+    'const bag={read(){return t}};const total=bag.read()',
+  ])
+    assertStrictDiagnostic('let t=0;t=n*2;' + setup, 'FICT-R006')
+  for (const setup of [
+    'const bag={get v(){return t},other:2};const total=bag.other*n',
+    'const bag={get v(){return t},other(){return 2}};const total=bag.other()*n',
+    'const total=[1].map(()=>n*2,()=>t)[0]',
+    'const bag={read(){return t}};const saved=bag.read;const total=n*2',
+  ])
+    await assertLiveDouble('let t=0;t=n*2;' + setup)
+})
