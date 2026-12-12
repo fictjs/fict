@@ -681,6 +681,23 @@ fn expanded_array<'a>(
     let Expression::ArrayExpression(root) = literal_members::stored(semantic, source) else {
         return None;
     };
+    Some(expand(semantic, root, holes, limit, forwarded))
+}
+
+pub(super) fn array_initializer<'a>(
+    semantic: &Semantic<'a>,
+    root: &'a ArrayExpression<'a>,
+) -> Vec<Actual<'a>> {
+    expand(semantic, root, true, usize::MAX, None)
+}
+
+fn expand<'a>(
+    semantic: &Semantic<'a>,
+    root: &'a ArrayExpression<'a>,
+    holes: bool,
+    limit: usize,
+    forwarded: Option<Spread<'a>>,
+) -> Vec<Actual<'a>> {
     let mut out = Vec::new();
     let mut seen = BTreeMap::from([(root.node_id.get(), None)]);
     let mut pending = vec![(root, root.elements.iter(), holes, 0)];
@@ -730,7 +747,7 @@ fn expanded_array<'a>(
             Some(element) => out.push(element.as_expression()),
         }
     }
-    Some(out)
+    out
 }
 
 fn spread<'a>(

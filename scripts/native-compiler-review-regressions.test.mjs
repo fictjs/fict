@@ -4090,3 +4090,39 @@ test('skip only unreachable callback reads in mutable snapshots', async () => {
   ])
     assertStrictDiagnostic(setup, 'FICT-R006')
 })
+
+test('array edits start with the expanded initializer', async () => {
+  for (const body of [
+    'const a=[...[()=>hits++]];a.reverse();a.map(f=>f())',
+    'const a=[...[()=>hits++]];a.unshift(()=>0);a.map(f=>f())',
+    'const a=[...[()=>hits++,()=>0]];a.pop();a.map(f=>f())',
+    'const a=[...[()=>hits++,()=>0]];a.push(()=>0);a.map(f=>f())',
+    'const a=[...[()=>0,()=>hits++],()=>0];a.reverse();a[1]()',
+    'const xs=[()=>hits++,()=>1];const a=[...xs,...xs];a.splice(0,2);a.map(f=>f())',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const a=[...[()=>1,()=>hits++]];a.fill(()=>1);a.map(f=>f())',
+    'const a=[...[()=>0,()=>hits++]];a.pop();a.map(f=>f())',
+    'const a=[...[()=>0],()=>hits++];a.pop();a.map(f=>f())',
+    'const a=[...[()=>hits++,()=>1]];a.shift();a.map(f=>f())',
+    'const a=[...[()=>1],()=>hits++];a.unshift(()=>1);a[1]()',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('array readers follow edited spread initializers', async () => {
+  for (const [setup, expr] of [
+    ['const a=[...[()=>n*2]];a.reverse();', 'a.map(f=>f())[0]'],
+    ['const a=[...[()=>1,()=>n*2]];a.shift();', 'a.map(f=>f())[0]'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+})

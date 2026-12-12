@@ -621,13 +621,14 @@ fn mutated_array<'a>(
     array: &'a ArrayExpression<'a>,
     writes: Vec<(u32, bool, String, Write<'a>)>,
 ) -> BTreeMap<String, Replacements<'a>> {
-    let mut slots: BTreeMap<_, _> = array
-        .elements
-        .iter()
+    let initial = super::invocation::array_initializer(semantic, array);
+    let original_len = initial.len();
+    let mut slots: BTreeMap<_, _> = initial
+        .into_iter()
         .enumerate()
-        .filter_map(|(i, e)| Some((i, vec![e.as_expression()?])))
+        .filter_map(|(i, e)| Some((i, vec![e?])))
         .collect();
-    let mut len = array.elements.len();
+    let mut len = original_len;
     for (_, definite, key, write) in writes {
         let call = match write {
             Write::Value(value) => {
@@ -750,7 +751,7 @@ fn mutated_array<'a>(
     }
     // Mark removed literal positions explicitly so lookup never falls back
     // to an initializer whose value is no longer present.
-    for i in 0..array.elements.len() {
+    for i in 0..original_len {
         slots.entry(i).or_default();
     }
     slots
