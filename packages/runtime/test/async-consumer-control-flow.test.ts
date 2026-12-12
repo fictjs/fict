@@ -131,6 +131,62 @@ it('ordinary effects follow current branches and clean up before each attempt', 
   expect(events[events.length - 1]).toBe('cleanup:off')
 })
 
+it('compares only successful values when the initial memo read suspended', async () => {
+  const first = deferred<number>()
+  const source = signal<number | undefined>(undefined)
+  const comparisons: number[][] = []
+  const scope = createRoot(() => {
+    const data = createAsyncMemo(() => source() ?? first.promise)
+    const memo = createMemo(() => ({ id: data() }), {
+      equals(previous, next) {
+        comparisons.push([previous.id, next.id])
+        return previous.id === next.id
+      },
+    })
+    const stable = createMemo(() => data(), { equals: () => true })
+    return { memo, stable }
+  })
+  disposers.push(scope.dispose)
+  const { memo, stable } = scope.value
+  expect(() => memo()).toThrow()
+  expect(() => stable()).toThrow()
+  first.resolve(42)
+  await drain()
+  expect(memo()).toEqual({ id: 42 })
+  expect(stable()).toBe(42)
+  expect(comparisons).toEqual([])
+  source(43)
+  await drain()
+  expect(memo()).toEqual({ id: 43 })
+  expect(comparisons).toEqual([[42, 43]])
+  expect(stable()).toBe(42)
+})
+
+it('distinguishes a first successful undefined from a missing memo value', async () => {
+  const first = deferred<number | undefined>()
+  const next = signal(false)
+  const comparisons: unknown[][] = []
+  const scope = createRoot(() => {
+    const data = createAsyncMemo(() => (next() ? 1 : first.promise))
+    return createMemo(data, {
+      equals(a, b) {
+        comparisons.push([a, b])
+        return Object.is(a, b)
+      },
+    })
+  })
+  disposers.push(scope.dispose)
+  expect(() => scope.value()).toThrow()
+  first.resolve(undefined)
+  await drain()
+  expect(scope.value()).toBeUndefined()
+  expect(comparisons).toEqual([])
+  next(true)
+  await drain()
+  expect(scope.value()).toBe(1)
+  expect(comparisons).toEqual([[undefined, 1]])
+})
+
 it.each([false, true])(
   'recovers through a local synchronous catch (direct invalidation: %s)',
   direct => {

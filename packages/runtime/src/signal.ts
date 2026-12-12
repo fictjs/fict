@@ -1121,15 +1121,17 @@ function updateComputed<T>(c: ComputedNode<T>): boolean {
     const newValue = c.transitionWork
       ? withNodeTransitions(c, () => withRootContext(c.root, () => c.getter(oldValue)))
       : withRootContext(c.root, () => c.getter(oldValue))
-    c.hasValue = true
     activeSub = prevSub
     c.flags &= ~Running
     if (isComputedDisposed(c)) c.depsTail = undefined
     purgeDeps(c)
     c.thrownError = undefined
-    if (valuesDiffer(c, oldValue, newValue)) {
+    // A suspended first read has no previous T, even when undefined is a
+    // valid result. Only compare values after the first successful commit.
+    if (!c.hasValue || valuesDiffer(c, oldValue, newValue)) {
       recordCleanupSnapshot(c, oldValue)
       c.value = newValue
+      c.hasValue = true
       if (isDev) updateComputedDevtools(c, newValue)
       return true
     }
