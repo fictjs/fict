@@ -7506,3 +7506,29 @@ test('respect array mutations when selecting and returning JSX components', () =
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('reject JSX choices only when every selectable value is a class', () => {
+  for (const [declarations, tag] of [
+    ['const View=class{};class Base{};const A=Math.random()>0.5 ? Base:View', 'A'],
+    ['class A{}class B{}const T=globalThis.flag?A:B;const UI={View:T}', 'UI.View'],
+    ['class A{}class B{}const T=globalThis.flag?A:globalThis.other?B:class{}', 'T'],
+    ['const UI={View:class{}};const T=globalThis.flag?UI:UI', 'T.View'],
+    [
+      'const f=(A,B)=>globalThis.flag?A:B;const T=f(class{},class{});const Other=f(()=>null,()=>null)',
+      'T',
+    ],
+    ['const T=false?()=>null:class{}', 'T'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['const T=globalThis.flag?class{}:()=>null', 'T'],
+    ['const T=globalThis.flag?()=>null:class{}', 'T'],
+    ['const T=globalThis.flag?class{static View=class{}}:class{static View=()=>null}', 'T.View'],
+    [
+      'const f=(A,B)=>globalThis.flag?A:B;const T=f(class{},class{});const Other=f(()=>null,()=>null)',
+      'Other',
+    ],
+    ['const T=true?()=>null:class{}', 'T'],
+  ])
+    assertClassComponent(declarations, tag, false)
+})

@@ -102,6 +102,9 @@ impl<'a> Visit<'a> for Schedule<'a> {
         if test != Some(true) {
             self.visit_expression(&e.alternate);
         }
+        if test.is_none() {
+            self.current().operations.push(e.node_id.get());
+        }
     }
 
     fn visit_logical_expression(&mut self, e: &LogicalExpression<'a>) {
@@ -176,6 +179,7 @@ pub(super) struct ClassBindingCollector<'s> {
     // Reactive escapes need the original class body, even after a reassignment.
     pub(super) bindings: BTreeMap<SymbolId, SourceSpan>,
     rejected: BTreeSet<SourceSpan>,
+    class_choices: BTreeSet<Value>,
     changes: Vec<Change>,
     hidden: BTreeSet<(Value, String)>,
     serial: usize,
@@ -197,6 +201,7 @@ impl<'s> ClassBindingCollector<'s> {
             semantic,
             bindings: BTreeMap::new(),
             rejected: BTreeSet::new(),
+            class_choices: BTreeSet::new(),
             changes: Vec::new(),
             hidden: BTreeSet::new(),
             serial: 0,
@@ -301,6 +306,20 @@ impl<'s> ClassBindingCollector<'s> {
                 }
                 Step::Run(id) => match self.semantic.nodes().get_node(id).kind() {
                     AstKind::Class(c) => self.class(c),
+                    AstKind::ConditionalExpression(e) => {
+                        let left = self.value(&e.consequent);
+                        let right = self.value(&e.alternate);
+                        if left == right {
+                            self.results.insert(id, left);
+                        } else {
+                            // Different classes need not have the same static members.
+                            // Preserve only the fact shared by both alternatives.
+                            let choice = self.fresh(id);
+                            if self.is_class(left) && self.is_class(right) {
+                                self.class_choices.insert(choice);
+                            }
+                        }
+                    }
                     AstKind::PropertyDefinition(p) => {
                         let dest = if p.r#static {
                             self.class_owner(id)
@@ -669,6 +688,14 @@ impl<'s> ClassBindingCollector<'s> {
         self.put(dest, key, value);
     }
 
+    fn is_class(&self, v: Value) -> bool {
+        self.class_choices.contains(&v)
+            || matches!(
+                self.semantic.nodes().get_node(v.0).kind(),
+                AstKind::Class(_)
+            )
+    }
+
     fn check(&mut self, element: &JSXElement<'s>) {
         let tag = raw_jsx_name(self.semantic.scoping(), &element.opening_element.name);
         let value = match tag {
@@ -676,12 +703,7 @@ impl<'s> ClassBindingCollector<'s> {
             RawJsxName::Member { root, properties } => self.select(self.local(root), &properties),
             _ => None,
         };
-        if value.is_some_and(|v| {
-            matches!(
-                self.semantic.nodes().get_node(v.0).kind(),
-                AstKind::Class(_)
-            )
-        }) {
+        if value.is_some_and(|v| self.is_class(v)) {
             self.rejected.insert(source_span(element.span));
         }
     }
