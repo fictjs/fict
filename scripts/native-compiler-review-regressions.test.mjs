@@ -4891,3 +4891,90 @@ test('local descriptor and prototype callbacks retain the reactive escape check'
     await assertLiveDouble(setup)
   }
 })
+
+test('plain local member writes cannot silently snapshot a reactive read', async () => {
+  for (const setup of [
+    'const a={};a.x=n;const total=a.x*2',
+    'const a={};const v=n*2;a.x=v;const total=a.x',
+    'const a={};const v=$memo(()=>n*2);a.x=v;const total=a.x',
+    'const a={};const b=a;const c=b;a.x=n*2;const total=c.x',
+    'const a={child:{}};a.child={};a.child.x=n*2;const total=a.child.x',
+    'const a={child:{}};const c=a.child;c.x=n*2;const total=a.child.x',
+    'const a={};a["x"]=n*2;const total=a.x',
+    'const a={};a.x=n*2;const v=a.x;const total=v',
+    'const a={};a.x=n*2;const [x]=[a.x];const total=x',
+    'const a={x:0};a.x||=n*2;const total=a.x',
+    'const a={};a.x=n*2;const total=a.x',
+    'const a={};const b=a;b.x=n*2;const total=a.x',
+    'const a={inner:{}};a.inner.x=n*2;const total=a.inner.x',
+    'const a=[];a[0]=n*2;const total=a[0]',
+    'const a=[];a.length=n*2;const total=a.length',
+    'const a={x:0};a.x+=n*2;const total=a.x',
+    'const a={};const read=()=>n*2;a.x=read();const total=a.x',
+    'const a={};a.x=n*2;const read=()=>a.x;const total=read()',
+    'const a={};a.x=n*2;const {x}=a;const total=x',
+    'const a={};a.inner={x:n*2};const total=a.inner.x',
+    'const a={};a.x=n*2;let total=0;total=a.x',
+    'const a={};a.x=n*2;const total=$memo(()=>a.x)',
+    'const a={};const key="x";a[key]=n*2;const total=a.x',
+    'const a={};a.x=n*2;const b=a;const total=b.x',
+    'const a={};a.x=n*2;const total=a.x;a.x=0',
+    'const a={};a.x=n*2;const b=a.x;const total=b',
+    'const a=[];a[0]=n*2;const [total]=a',
+    'const a={};a.x=n*2;const {x:total}=a',
+    'const a={};a.x=n*2;const total=Reflect.get(a,"x")',
+    'const a={};a.x=n*2;const total=a?.x',
+    'const a={};a.x=n*2;const total=a["x"]',
+    'const a={};a.x=n*2;const total=(()=>a.x)()',
+    'const a={};a.x=untrack(()=>1)+n;const total=a.x',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a={};a.x=n*2;const e=()=>a.x;const total=n*2',
+    'const a={};const total=n*2;a.x=n*2',
+    'const a={};const mk=()=>()=>n*2;a.x=mk();const total=a.x()',
+    'const a={set x(v){void v},get x(){return n*2}};a.x=n*2;const total=a.x',
+    'const a={x:2};a.y=n*2;const total=a.x*n',
+    'const a={x:2};a.y=n*2;const {x}=a;const total=x*n',
+    'const a={x:2};a.y=n*2;const total=Reflect.get(a,"x")*n',
+    'const a=[2];a[1]=n*2;const total=a[0]*n',
+    'const a={};a.x=()=>n*2;const total=a.x()',
+    'const a=[];a[0]=()=>n*2;const total=a[0]()',
+    'const a={};a.x=untrack(()=>n*2);const total=a.x*n',
+    'const a={};a.x=n*2;a.x=2;const v=a.x;const total=v*n',
+    'const a={x:2};const v=a.x;a.x=n*2;const total=v*n',
+    'const a={};a.x=n*2;void a.x;const total=n*2',
+    'const a={};const event=()=>a.x;a.x=n*2;const total=n*2',
+    'const a={};a.x=n*2;const v=untrack(()=>a.x);const total=v*n',
+    'const a={};a.x=n*2;const other={x:2};const total=other.x*n',
+    'const a={x:2};const update=()=>{a.x=n*2};const total=a.x*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})
+
+test('JSX property snapshots are independent of event-only reads and untrack', () => {
+  for (const [read, stale] of [
+    ['<output>{a.x}</output>', true],
+    ['<output title={a.x}/>', true],
+    ['<output onClick={()=>a.x}>{n}</output>', false],
+    ['<output>{untrack(()=>a.x)}</output>', false],
+    ['<output>{a.y}</output>', false],
+  ]) {
+    for (const fineGrainedDom of [true, false]) {
+      const result = transform(
+        "import {$state,untrack} from 'fict';function App(){let n=$state(1);const a={y:2};a.x=n*2;return " +
+          read +
+          '}',
+        { fineGrainedDom },
+      )
+      assert.equal(
+        result.diagnostics.some(d => d.code === 'FICT-R006'),
+        stale,
+        read,
+      )
+      assert.equal(Boolean(result.code), !stale, read)
+    }
+  }
+})

@@ -6,6 +6,8 @@
 //! guaranteed, so the shape reports `FICT-R006` and fails closed under `strictGuarantee`.
 //! Writes that only read `untrack(...)` snapshots, and locals read only by setup code or event
 //! handlers, keep ordinary JavaScript semantics.
+mod fields;
+
 use super::*;
 use oxc::ast::ast::{
     AssignmentExpression, JSXAttributeName, VariableDeclarationKind, VariableDeclarator,
@@ -106,6 +108,7 @@ impl Builder<'_, '_> {
                 );
             }
         }
+        analysis.validate_fields(&owners, &mut diagnostics);
         self.diagnostics.extend(diagnostics);
     }
 }
@@ -476,7 +479,15 @@ impl<'a> LetSnapshots<'_, 'a> {
     /// Follow transfers in source order. An alias can outlive an overwrite of the
     /// original. Use a worklist so long chains and cycles cannot recurse indefinitely.
     fn has_consumer(&self, symbol: SymbolId, owner: NodeId, hook: bool, start: u32) -> bool {
-        let mut pending = vec![(symbol, start, None)];
+        self.follow_transfers(owner, hook, vec![(symbol, start, None)])
+    }
+
+    fn follow_transfers(
+        &self,
+        owner: NodeId,
+        hook: bool,
+        mut pending: Vec<(SymbolId, u32, Option<Reader>)>,
+    ) -> bool {
         let mut visited = BTreeSet::new();
         while let Some((symbol, start, reader)) = pending.pop() {
             if !visited.insert((symbol, start, reader)) {
