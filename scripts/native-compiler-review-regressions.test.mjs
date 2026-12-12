@@ -3510,3 +3510,69 @@ test('array consumers use the slot assignments reaching the call', async () => {
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('array iterators and calls observe functions inserted by local array methods', async () => {
+  for (const [setup, expr] of [
+    ['const xs=[];xs.push({f:()=>n*2});', 'xs.map(f=>f.f())[0]'],
+    ['const xs=[{f:()=>1}];xs.unshift({f:()=>n*2});', 'xs.map(f=>f.f())[0]'],
+    ['const xs=[{f:()=>1}];xs.splice(0,1,{f:()=>n*2});', 'xs.map(f=>f.f())[0]'],
+    ['const xs=[{f:()=>1}];xs.fill({f:()=>n*2});', 'xs.map(f=>f.f())[0]'],
+    ['const xs=[];const ys=xs;ys.push({f:()=>n*2});', 'xs.map(f=>f.f())[0]'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+  for (const [setup, expr] of [
+    ['const xs=[];xs.push(()=>n*2);', 'xs.map(f=>f())[0]'],
+    ['const xs=[()=>1];xs.unshift(()=>n*2);', 'xs.map(f=>f())[0]'],
+    ['const xs=[()=>1];xs.splice(0,1,()=>n*2);', 'xs.map(f=>f())[0]'],
+    ['const xs=[()=>1];xs.fill(()=>n*2);', 'xs.map(f=>f())[0]'],
+    ['const xs=[];const ys=xs;ys.push(()=>n*2);', 'xs.map(f=>f())[0]'],
+  ]) {
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+  for (const body of [
+    'const xs=[];xs.push(()=>hits++);xs.map(f=>f())[0]',
+    'const xs=[()=>1];xs.unshift(()=>hits++);xs.map(f=>f())[0]',
+    'const xs=[()=>1];xs.splice(0,1,()=>hits++);xs.map(f=>f())[0]',
+    'const xs=[()=>1];xs.fill(()=>hits++);xs.map(f=>f())[0]',
+    'const xs=[];const ys=xs;ys.push(()=>hits++);xs.map(f=>f())[0]',
+    'const xs=[()=>1];xs.push(()=>hits++);xs.forEach(f=>f())',
+    'const xs=[];xs.push({get v(){return hits++}});xs.map(x=>x.v)',
+    'const xs=[()=>1];xs.unshift(()=>hits++);const [f]=xs;f()',
+    'const xs=[];xs.push(()=>hits++);const run=f=>f();run(...xs)',
+    'const xs=[()=>1];xs.unshift(()=>hits++);const run=f=>f();run.apply(null,xs)',
+    'const xs=[()=>1];if(n)xs.push(()=>hits++);xs.map(f=>f())',
+    'const xs=[()=>1];xs.splice(0,0,()=>hits++);xs.map(f=>f())',
+    'const xs=[];xs.push(...[()=>hits++]);xs.map(f=>f())',
+    'const xs=[()=>1,()=>hits++];xs.copyWithin(0,1);const run=f=>f();run(...xs)',
+    'const xs=[()=>1,()=>hits++];xs.reverse();const run=f=>f();run(...xs)',
+    'const xs=[()=>1,()=>hits++];xs.copyWithin(0,-1);const run=f=>f();run(...xs)',
+    'const xs=[];xs[4294967294]=()=>hits++;xs.map(f=>f())',
+    'const xs=[];xs.push(()=>hits++);xs[0]()',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const xs=[];xs.push(()=>hits++);xs.map(f=>1)',
+    'const xs=[];xs.push(()=>hits++);xs.pop();xs.map(f=>f())',
+    'const xs=[()=>hits++];xs.shift();xs.map(f=>f())',
+    'const xs=[()=>hits++];xs.fill(()=>1);xs.map(f=>f())',
+    'const xs=[()=>hits++];xs.splice(0,1,()=>1);xs.map(f=>f())',
+    'const xs=[()=>1];xs.map(f=>f());xs.push(()=>hits++)',
+    'const xs=[()=>1];xs.push(()=>hits++);const run=f=>f();run(...xs)',
+    'const xs=[()=>hits++];xs.unshift(()=>1);const run=f=>f();run(...xs)',
+    'const xs=[];xs.push(()=>1);xs.map(f=>f())',
+    'const xs=[()=>hits++,()=>1];xs.copyWithin(0,1);xs.map(f=>f())',
+    'const xs=[()=>hits++,()=>1];xs.reverse();const run=f=>f();run(...xs)',
+    'const xs=[];xs.push(...[()=>1]);xs.map(f=>f())',
+    'const xs=[()=>hits++];xs.fill();xs.map(f=>f?.())',
+    'const xs=[];xs.push(()=>hits++);xs[0]=()=>1;xs.map(f=>f())',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})

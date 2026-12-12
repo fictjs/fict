@@ -443,7 +443,7 @@ type Arguments<'a> = (Actual<'a>, Vec<Supplied<'a>>);
 /// A spread iterates holes as undefined. Unlike a spread, a sparse array
 /// passed to map skips its own holes. Expand only the positions a function
 /// can observe, and do not recursively expand a cyclic alias.
-fn array_values<'a>(
+pub(super) fn array_values<'a>(
     semantic: &Semantic<'a>,
     source: &'a Expression<'a>,
     holes: bool,

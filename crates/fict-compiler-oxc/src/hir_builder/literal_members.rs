@@ -457,11 +457,13 @@ fn writes_to_slots<'a>(
     if !matches!(source.get_inner_expression(), Expression::Identifier(_)) {
         return result;
     }
-    match base(semantic, source, &mut Vec::new(), &mut bindings) {
-        Some(Expression::ObjectExpression(_)) if key.is_some() => {}
-        Some(Expression::ArrayExpression(_)) if key.is_none_or(|k| array_index(k).is_some()) => {}
+    let array = match base(semantic, source, &mut Vec::new(), &mut bindings) {
+        Some(Expression::ObjectExpression(_)) if key.is_some() => None,
+        Some(Expression::ArrayExpression(a)) if key.is_none_or(|k| array_index(k).is_some()) => {
+            Some(a)
+        }
         _ => return result,
-    }
+    };
     let nodes = semantic.nodes();
     let mut writes = Vec::new();
     let mut pending: Vec<_> = bindings
@@ -512,7 +514,9 @@ fn writes_to_slots<'a>(
             {
                 pending.push(id.symbol_id());
             }
-            let Some((node, name, value)) = slot_write(semantic, r.node_id(), key) else {
+            let Some((node, name, value)) =
+                slot_write(semantic, r.node_id(), key.filter(|_| array.is_none()))
+            else {
                 continue;
             };
             let stmt = nodes.parent_id(node);
@@ -528,7 +532,16 @@ fn writes_to_slots<'a>(
         }
     }
     writes.sort_by_key(|w| w.0);
-    for (_, definite, name, value) in writes {
+    if let Some(array) = array
+        && writes.iter().any(|w| matches!(w.3, Write::Method(_)))
+        && let AstKind::ArrayExpression(array) = nodes.get_node(array.node_id.get()).kind()
+    {
+        return mutated_array(semantic, array, writes);
+    }
+    for (_, definite, name, write) in writes {
+        let Write::Value(value) = write else {
+            continue;
+        };
         let (values, replaced) = result.entry(name).or_default();
         if definite {
             values.clear();
@@ -539,11 +552,17 @@ fn writes_to_slots<'a>(
     result
 }
 
+#[derive(Clone, Copy)]
+enum Write<'a> {
+    Value(&'a Expression<'a>),
+    Method(&'a CallExpression<'a>),
+}
+
 fn slot_write<'a>(
     semantic: &Semantic<'a>,
     reference: NodeId,
     key: Option<&str>,
-) -> Option<(NodeId, String, &'a Expression<'a>)> {
+) -> Option<(NodeId, String, Write<'a>)> {
     let nodes = semantic.nodes();
     let parent = nodes.parent_id(reference);
     let member = nodes.get_node(parent).kind();
@@ -564,7 +583,7 @@ fn slot_write<'a>(
                 .rev()
                 .filter_map(Argument::as_expression)
                 .find_map(|source| possible_member(semantic, source, key, PropertyKind::Init))?;
-            return Some((parent, key.to_string(), value));
+            return Some((parent, key.to_string(), Write::Value(value)));
         }
         AstKind::StaticMemberExpression(m) => m.property.name.to_string(),
         AstKind::ComputedMemberExpression(m) => {
@@ -572,13 +591,168 @@ fn slot_write<'a>(
         }
         _ => return None,
     };
+    if key.is_none()
+        && matches!(
+            name.as_str(),
+            "push" | "unshift" | "splice" | "pop" | "shift" | "fill" | "reverse" | "copyWithin"
+        )
+        && let AstKind::CallExpression(c) = nodes.parent_kind(parent)
+        && c.callee.node_id() == parent
+    {
+        return Some((c.node_id.get(), name, Write::Method(c)));
+    }
     let AstKind::AssignmentExpression(a) = nodes.parent_kind(parent) else {
         return None;
     };
     (key.is_none_or(|key| name == key)
         && a.left.span() == member.span()
         && a.operator == oxc::syntax::operator::AssignmentOperator::Assign)
-        .then_some((a.node_id.get(), name, &a.right))
+        .then_some((a.node_id.get(), name, Write::Value(&a.right)))
+}
+
+/// Replay local array edits in source order. Keep the original alternatives
+/// across branches, and remove old slots only for unconditional operations.
+fn mutated_array<'a>(
+    semantic: &Semantic<'a>,
+    array: &'a ArrayExpression<'a>,
+    writes: Vec<(u32, bool, String, Write<'a>)>,
+) -> BTreeMap<String, Replacements<'a>> {
+    let mut slots: BTreeMap<_, _> = array
+        .elements
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| Some((i, vec![e.as_expression()?])))
+        .collect();
+    let mut len = array.elements.len();
+    for (_, definite, key, write) in writes {
+        let call = match write {
+            Write::Value(value) => {
+                if let Some(i) = array_index(&key) {
+                    let slot = slots.entry(i).or_default();
+                    if definite {
+                        slot.clear();
+                    }
+                    slot.push(value);
+                    len = len.max(i + 1);
+                }
+                continue;
+            }
+            Write::Method(c) => c,
+        };
+        let number = |i: usize, default: usize| {
+            let Some(arg) = call.arguments.get(i) else {
+                return Some(default);
+            };
+            match stored(semantic, arg.as_expression()?) {
+                Expression::NumericLiteral(n) => Some((n.value as usize).min(len)),
+                Expression::UnaryExpression(e)
+                    if e.operator == oxc::syntax::operator::UnaryOperator::UnaryNegation
+                        && let Expression::NumericLiteral(n) =
+                            e.argument.get_inner_expression() =>
+                {
+                    Some(if key == "splice" && i == 1 {
+                        0
+                    } else {
+                        len.saturating_sub(n.value as usize)
+                    })
+                }
+                _ => None,
+            }
+        };
+        let bounds = match key.as_str() {
+            "unshift" => Some((0, 0)),
+            "push" => Some((len, 0)),
+            "shift" => Some((0, 1)),
+            "pop" => Some((len.saturating_sub(1), 1)),
+            "splice" if !call.arguments.is_empty() => number(0, 0).zip(number(1, len)),
+            "reverse" => {
+                if definite {
+                    slots = slots.into_iter().map(|(i, s)| (len - 1 - i, s)).collect();
+                }
+                continue;
+            }
+            "copyWithin" => {
+                if let (Some(to), Some(from), Some(end)) =
+                    (number(0, 0), number(1, 0), number(2, len))
+                {
+                    // Copy the input range before changing overlapping destinations.
+                    let size = end.saturating_sub(from).min(len - to);
+                    let copied: Vec<_> = slots
+                        .range(from..from + size)
+                        .map(|(&i, vs)| (to + i - from, vs.clone()))
+                        .collect();
+                    if definite {
+                        slots.retain(|i, _| !(to..to + size).contains(i));
+                    }
+                    for (i, values) in copied {
+                        slots.entry(i).or_default().extend(values);
+                    }
+                }
+                continue;
+            }
+            "fill" => {
+                let value = call.arguments.first().and_then(Argument::as_expression);
+                let bounds = number(1, 0).zip(number(2, len));
+                let (start, end) = bounds.unwrap_or((0, len));
+                if start < end {
+                    slots.entry(start).or_default();
+                    for (_, values) in slots.range_mut(start..end) {
+                        if definite && bounds.is_some() {
+                            values.clear();
+                        }
+                        values.extend(value);
+                    }
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        let mut args = Vec::new();
+        if matches!(key.as_str(), "push" | "unshift" | "splice") {
+            for argument in call
+                .arguments
+                .iter()
+                .skip(if key == "splice" { 2 } else { 0 })
+            {
+                if let Argument::SpreadElement(s) = argument
+                    && let Some(items) =
+                        super::invocation::array_values(semantic, &s.argument, true, usize::MAX)
+                {
+                    args.extend(items);
+                } else {
+                    args.push(argument.as_expression());
+                }
+            }
+        }
+        if let Some((start, delete)) = bounds
+            && definite
+        {
+            let end = (start + delete).min(len);
+            let tail = slots.split_off(&end);
+            slots.split_off(&start);
+            let mut next = start;
+            for arg in args {
+                slots.insert(next, arg.into_iter().collect());
+                next += 1;
+            }
+            slots.extend(tail.into_iter().map(|(i, v)| (next + (i - end), v)));
+            len = next + (len - end);
+        } else {
+            for arg in args {
+                slots.entry(len).or_default().extend(arg);
+                len += 1;
+            }
+        }
+    }
+    // Mark removed literal positions explicitly so lookup never falls back
+    // to an initializer whose value is no longer present.
+    for i in 0..array.elements.len() {
+        slots.entry(i).or_default();
+    }
+    slots
+        .into_iter()
+        .map(|(i, values)| (i.to_string(), (values, true)))
+        .collect()
 }
 
 /// A named argument may already have escaped before its default was tested.
