@@ -692,7 +692,7 @@ fn writes_to_slots<'a>(
     }
     match base(semantic, source, &mut Vec::new(), &mut bindings) {
         Some(Expression::ObjectExpression(_)) if key.is_some() => (),
-        Some(Expression::ArrayExpression(_)) if key.is_none() => (),
+        Some(Expression::ArrayExpression(_)) => (),
         _ => return Vec::new(),
     }
     let nodes = semantic.nodes();

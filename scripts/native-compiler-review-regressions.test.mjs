@@ -5357,3 +5357,50 @@ test('array consumers observe only reachable snapshot values and used callback i
     await assertLiveDouble(setup)
   }
 })
+
+test('spread snapshot checks use the selected call argument and bound offset', async () => {
+  for (const setup of [
+    'const a=[];a.push(n*2);const v=Math.max.apply(null,a);const total=a[0]',
+    'const a=[];a.push(n*2);const total=Math.max.apply(null,[...a])',
+    'const a=[];a.push(n*2);const max=Math.max;const total=max.apply(null,a)',
+    'const a=[];a.push(n*2);const v=Reflect.apply(Math.max,null,a);const total=v',
+    'const a=[];a.push(n*2);const run=(x,y)=>y;const bound=run.bind(null,1);const total=Reflect.apply(bound,null,a)',
+    'const a=[];a.push(n*2);const run={fn:x=>x};const total=run.fn.apply(null,a)',
+    'const a=[2];a.push(n*2);const run=(x,y)=>y;const total=run.call(null,...a)',
+    'const a=[];a.push(n*2);const id=x=>x;const total=id(...a)',
+    'const a=[];a.push(n*2);const id=x=>x;const total=id.apply(null,a)',
+    'const a=[];a.push(n*2);const id=x=>x;const total=id.call(null,...a)',
+    'const a=[];a.push(n*2);const id=x=>x;const total=Reflect.apply(id,null,a)',
+    'const a=[];a.push(n*2);const total=Math.max(...a)',
+    'const a=[];a.push(n*2);const total=Math.max.apply(null,a)',
+    'const a=[0];a.push(n*2);const run=(x,y,z)=>z;const total=run(1,...a)',
+    'const a=[];a.push(n*2);const run=(x,y,z)=>z;const total=run(...[0,1],...a)',
+    'const a=[];a.push(n*2);const run=(...xs)=>xs[0];const total=run(...a)',
+    'const a=[];a.push(n*2);const run=(x,y)=>y;const total=run.bind(null,1)(...a)',
+    'const a=[];a.push(n*2);const run=(x,y)=>y;const bound=run.bind(null,1);const total=bound(...a)',
+    'const a=[];a.push(n*2);const run=x=>x;const read=()=>run(...a);const total=read()',
+    'const a=[];a.push(n*2);function run(){return arguments[0]}const total=run(...a)',
+    'const a=[];a.push(n*2);const run=x=>x;const total=run.apply(null,[...a])',
+    'const a=[];a.push(n*2);const run=(x=2)=>x;const total=run(...a)',
+    'const a=[];a.push(n*2);const run=x=>x;const total=run(...[...a])',
+    'const a=[];a.push(n*2);const run=x=>x;const exec=run.bind(null,...a);const total=exec()',
+    'const a=[];a.push(n*2);function run(x){return x};const total=run.apply(null,a)',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a=[];a.push(n*2);const run=(x,y)=>x;const bound=run.bind(null,2);const total=Reflect.apply(bound,null,a)*n',
+    'const a=[2];a.push(n*2);const run=(x,y)=>x;const total=run(...a)*n',
+    'const a=[2];a.push(n*2);const run=(x,y)=>x;const total=run.apply(null,a)*n',
+    'const a=[];a.push(n*2);const run=x=>2;const total=run(...a)*n',
+    'const a=[2];a.push(n*2);a.pop();const run=x=>x;const total=run(...a)*n',
+    'const a=[];a.push(n*2);const run={apply(ctx,v){return 2}};const total=run.apply(null,a)*n',
+    'const a=[];a.push(n*2);const run=x=>x;const v=untrack(()=>run(...a));const total=v*n',
+    'const a=[];a.push(n*2);const run=x=>x;run(...a);const total=n*2',
+    'const a=[2];a.push(n*2);const run=(...xs)=>xs[0];const total=run(...a)*n',
+    'const a=[];a.push(n*2);const run=x=>x;const exec=run.bind(null,...a);const total=n*2',
+    'const a=[];a.push(n*2);const run=(x,y)=>x;const total=run.apply(null,[2,...a])*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

@@ -1058,6 +1058,85 @@ fn arguments<'a>(
     Some((receiver, args))
 }
 
+// Use the same projected positions for snapshot checks as for invocation
+// dependencies. Binding a function retains the values; only a call consumes them.
+pub(super) fn expanded_inputs<'a>(
+    semantic: &Semantic<'a>,
+    aliases: &StaticHookAliases,
+    call: &'a CallExpression<'a>,
+    mut visit: impl FnMut(&'a Expression<'a>, usize, &'a Expression<'a>),
+) {
+    let member = call.callee.get_member_expr();
+    let method = member.and_then(|m| m.static_property_name());
+    let bound = matches!(literal_members::stored(semantic,&call.callee), Expression::CallExpression(c)
+        if c.callee.get_member_expr().and_then(|m|m.static_property_name())==Some("bind"));
+    if method == Some("bind")
+        || (!bound && method != Some("apply") && !call.arguments.iter().any(Argument::is_spread))
+    {
+        return;
+    }
+    let reflect = method == Some("apply")
+        && resolves_to_intact_global_method(
+            semantic.scoping(),
+            aliases,
+            &call.callee,
+            "Reflect",
+            "apply",
+        );
+    let target = if reflect {
+        let Some(f) = call.arguments.first().and_then(Argument::as_expression) else {
+            return;
+        };
+        f
+    } else if let Some(m) = member
+        && matches!(method, Some("call" | "apply"))
+    {
+        if literal_members::access(semantic, m, PropertyKind::Init).is_some() {
+            return;
+        }
+        m.object()
+    } else {
+        &call.callee
+    };
+    let mut callbacks = Callbacks::with_writes(&aliases.member_writes);
+    for (callee, site) in callbacks.targets(semantic, target, Site::new(call.node_id.get())) {
+        let forwarded = Spread {
+            width: site.width,
+            source: None,
+        };
+        let values = if reflect {
+            let Some(source) = call.arguments.get(2).and_then(Argument::as_expression) else {
+                continue;
+            };
+            let bound = Site { node: None, ..site };
+            let mut out = arguments(&callbacks, semantic, bound, forwarded, None)
+                .unwrap_or_default()
+                .1;
+            spread(&callbacks, semantic, source, None, forwarded, &mut out);
+            out
+        } else {
+            arguments(&callbacks, semantic, site, forwarded, None)
+                .unwrap_or_default()
+                .1
+        };
+        for (i, (arg, selection)) in values.into_iter().enumerate() {
+            let Some(arg) = arg else {
+                continue;
+            };
+            if selection == Selection::Direct {
+                visit(callee, i, arg);
+            } else {
+                for value in elements(&callbacks, semantic, Some(arg), selection, forwarded)
+                    .into_iter()
+                    .flatten()
+                {
+                    visit(callee, i, value);
+                }
+            }
+        }
+    }
+}
+
 type Call<'a> = (&'a Expression<'a>, Site);
 #[derive(Clone, Copy)]
 enum Pattern<'a> {

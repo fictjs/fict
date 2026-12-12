@@ -7,8 +7,15 @@ use literal_members::{array_index, array_writes, stored};
 impl<'a> LetSnapshots<'_, 'a> {
     fn array_method_intact(&self, c: &CallExpression<'a>) -> bool {
         invocation::intact_array_prototypes(self.aliases)
-            && static_alias_source_path(self.semantic.scoping(), &c.callee).is_none_or(|p| {
-                self.aliases.path_is_intact(&p) && !self.aliases.aliases.contains_key(&p)
+            && c.callee.get_member_expr().is_some_and(|m| {
+                let Some(key) = m.static_property_name() else {
+                    return false;
+                };
+                // A later escape of the receiver cannot replace the method
+                // that has already executed. Check reaching writes only.
+                literal_members::replacements(self.semantic, m.object(), key)
+                    .0
+                    .is_empty()
             })
     }
 
@@ -71,7 +78,24 @@ impl<'a> LetSnapshots<'_, 'a> {
             _ => return true,
         };
         let Some(p) = params.items.get(position) else {
-            return params.rest.is_some();
+            let Some(rest) = &params.rest else {
+                return false;
+            };
+            let Some(binding) = rest.rest.argument.get_binding_identifier() else {
+                return true;
+            };
+            let index = position - params.items.len();
+            return self
+                .semantic
+                .symbol_references(binding.symbol_id())
+                .any(|r| match self.semantic.nodes().parent_kind(r.node_id()) {
+                    AstKind::ComputedMemberExpression(m) if m.object.node_id() == r.node_id() => {
+                        static_from_entries_key_name(stored(self.semantic, &m.expression))
+                            .is_none_or(|key| array_index(&key) == Some(index))
+                    }
+                    AstKind::StaticMemberExpression(m) if m.property.name == "length" => false,
+                    _ => true,
+                });
         };
         p.initializer.is_some()
             || p.pattern.get_binding_identifier().is_none_or(|id| {
@@ -82,6 +106,15 @@ impl<'a> LetSnapshots<'_, 'a> {
     }
 
     pub(super) fn index_aggregate(&self, index: &mut Index, c: &'a CallExpression<'a>) {
+        invocation::expanded_inputs(self.semantic, self.aliases, c, |callee, i, value| {
+            if self.uses_argument(callee, i) {
+                index
+                    .elements
+                    .entry(value.node_id())
+                    .or_default()
+                    .push((c.node_id.get(), None));
+            }
+        });
         let global = |name, method| {
             resolves_to_intact_global_method(
                 self.semantic.scoping(),
