@@ -598,7 +598,10 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
 
     fn visit_object_property_kind(&mut self, entry: &ObjectPropertyKind<'a>) {
         if let ObjectPropertyKind::SpreadProperty(spread) = entry {
-            for getter in super::literal_members::copied_getters(self.semantic, &spread.argument) {
+            for getter in self
+                .arguments
+                .copied_getters(self.semantic, &spread.argument)
+            {
                 self.enqueue_callback(getter);
             }
         }
@@ -681,7 +684,7 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
         if self.enqueue_call(callee, Some(call.node_id.get())) {
             return;
         }
-        if let Some(getter) = super::literal_members::reflected_getter(self.semantic, call) {
+        for getter in self.arguments.reflected_getters(self.semantic, call) {
             self.enqueue_callback(getter);
         }
         if self
@@ -695,7 +698,7 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
                 .skip(1)
                 .filter_map(Argument::as_expression)
             {
-                for getter in super::literal_members::copied_getters(self.semantic, source) {
+                for getter in self.arguments.copied_getters(self.semantic, source) {
                     self.enqueue_callback(getter);
                 }
             }

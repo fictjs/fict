@@ -2722,3 +2722,60 @@ test('getter results flow through branches, optional selection and bound aliases
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('copying and reflecting helper arguments runs only the relevant getters', async () => {
+  for (const body of [
+    'const run=x=>({...x});run({get value(){return hits++}})',
+    'const run=x=>Reflect.get(x,"value");run({get value(){return hits++}})',
+    'const run=x=>Object.assign({},x);run({get value(){return hits++}})',
+    'const run=x=>{const {...copy}=x};run({get value(){return hits++}})',
+    'const run=({...copy})=>0;run({get value(){return hits++}})',
+    'const run=x=>({...x});const pass=x=>run(x);pass({value:1});pass({get value(){return hits++}})',
+    'const run=x=>({...x});const pass=x=>run(x);pass({get value(){return hits++}});pass({value:1})',
+    'const run=x=>Reflect.get(x,"value");const pass=x=>run(x);pass({value:1});pass({get value(){return hits++}})',
+    'const run=x=>Reflect.get(x,"value");const pass=x=>run(x);pass({get value(){return hits++}});pass({value:1})',
+    'const run=x=>({...x.child});run({child:{get value(){return hits++}}})',
+    'const run=x=>Reflect.get(x.child,"value");run({child:{get value(){return hits++}}})',
+    'const run=x=>{const read=Reflect.get;return read(x,"value")};run({get value(){return hits++}})',
+    'const run=x=>{const y=x;return {...y}};run({get value(){return hits++}})',
+    'const run=x=>{const key="value";return Reflect.get(x,key)};run({get value(){return hits++}})',
+    'const box={get value(){return hits++}};const x={child:box};const copy={...x.child}',
+    'const box={get value(){return hits++}};const x={child:box};const { ...copy }=x.child',
+    'const run=x=>{const id=Object.assign;id({},x)};run({get value(){return hits++}})',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const run=x=>({...x});run({f(){hits++}})',
+    'const run=x=>Reflect.get(x,"other");run({get value(){return hits++},other:1})',
+    'const run=x=>({...x});run({get value(){return ()=>hits++}})',
+    'const run=x=>Object.assign({},x);run({f(){hits++}})',
+    'const run=x=>Reflect.get(x,"value");run({get value(){return ()=>hits++}})',
+    'const run=x=>Object.keys(x);run({get value(){return hits++}})',
+    'const run=x=>Reflect.get(x.child,"other");run({child:{get value(){return hits++}}})',
+    'const run=x=>({...x.child});run({child:{get value(){return 1}},get parent(){return hits++}})',
+    'const run=x=>Reflect.get(x,"value");run({value:1});run({get other(){return hits++}})',
+    'const Reflect={get(){return 1}};const run=x=>Reflect.get(x,"value");run({get value(){return hits++}})',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('copy and reflection helpers capture reads from actual default objects', async () => {
+  for (const expression of [
+    '({...x}).v',
+    'Reflect.get(x,"v")',
+    'Object.assign({},x).v',
+    'Object.values(x)[0]',
+    'Object.entries(x)[0][1]',
+  ]) {
+    const run = 'const run=(x={get v(){return n*2}})=>' + expression + ';'
+    assertStrictDiagnostic(run + 'let total=0;total=run()', 'FICT-R006')
+    await assertLiveDouble(run + 'const total=run()')
+    await assertLiveDouble(run + 'let t=0;t=run({v:2});const total=t*n')
+  }
+})

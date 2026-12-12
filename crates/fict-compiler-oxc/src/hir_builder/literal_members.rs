@@ -274,7 +274,8 @@ pub(super) fn copied_getters<'r, 'a: 'r>(
     expr: &'r Expression<'a>,
 ) -> Vec<&'r Expression<'a>> {
     let mut getters = Vec::new();
-    if let Expression::ObjectExpression(object) = stored(semantic, expr) {
+    let source = lookup(semantic, expr, Vec::new(), PropertyKind::Init, false).unwrap_or(expr);
+    if let Expression::ObjectExpression(object) = stored(semantic, source) {
         let mut keys = BTreeSet::new();
         for entry in object.properties.iter().rev() {
             if let ObjectPropertyKind::ObjectProperty(p) = entry
@@ -289,10 +290,10 @@ pub(super) fn copied_getters<'r, 'a: 'r>(
     getters
 }
 
-pub(super) fn reflected_getter<'r, 'a: 'r>(
+pub(super) fn reflected<'r, 'a: 'r>(
     semantic: &Semantic<'a>,
     call: &'r CallExpression<'a>,
-) -> Option<&'r Expression<'a>> {
+) -> Option<(&'r Expression<'a>, String)> {
     let callee = stored(semantic, &call.callee);
     let path = super::static_alias_source_path(semantic.scoping(), callee)?;
     if !matches!(&path.root,super::StaticAliasRoot::UnresolvedGlobal(root) if root=="Reflect")
@@ -302,12 +303,7 @@ pub(super) fn reflected_getter<'r, 'a: 'r>(
     }
     let source = call.arguments.first()?.as_expression()?;
     let key = stored(semantic, call.arguments.get(1)?.as_expression()?);
-    possible_member(
-        semantic,
-        source,
-        &static_from_entries_key_name(key)?,
-        PropertyKind::Get,
-    )
+    Some((source, static_from_entries_key_name(key)?))
 }
 
 pub(super) fn access<'r, 'a: 'r>(

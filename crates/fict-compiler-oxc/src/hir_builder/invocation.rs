@@ -35,25 +35,38 @@ struct Parameter<'a> {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Use {
     path: Vec<String>,
-    getter: bool,
-    site: Option<NodeId>,
+    action: Action,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Action {
+    Invoke(Option<NodeId>),
+    Get,
+    Copy,
 }
 
 impl Use {
-    fn select<'a>(
+    fn select<'r, 'a: 'r>(
         &self,
         semantic: &Semantic<'a>,
-        source: &'a Expression<'a>,
-    ) -> Option<&'a Expression<'a>> {
-        if self.path.is_empty() {
-            return Some(source);
-        }
-        let kind = if self.getter {
-            PropertyKind::Get
+        source: &'r Expression<'a>,
+    ) -> Vec<&'r Expression<'a>> {
+        let slot = if self.path.is_empty() {
+            Some(source)
         } else {
-            PropertyKind::Init
+            let kind = if self.action == Action::Get {
+                PropertyKind::Get
+            } else {
+                PropertyKind::Init
+            };
+            literal_members::lookup(semantic, source, self.path.clone(), kind, false)
         };
-        literal_members::lookup(semantic, source, self.path.clone(), kind, false)
+        if self.action == Action::Copy {
+            return slot
+                .map(|obj| literal_members::copied_getters(semantic, obj))
+                .unwrap_or_default();
+        }
+        slot.into_iter().collect()
     }
 }
 
@@ -86,7 +99,7 @@ impl<'a> Callbacks<'a> {
             let mut selected = Vec::new();
             let mut complete = !binding.values.is_empty();
             for value in binding.values.values().flatten() {
-                if !usage.getter
+                if matches!(usage.action, Action::Invoke(_))
                     && let [key] = usage.path.as_slice()
                 {
                     let (writes, replaced) = literal_members::replacements(semantic, value, key);
@@ -123,16 +136,49 @@ impl<'a> Callbacks<'a> {
         let Some(key) = literal_members::member_key(semantic, member) else {
             return Vec::new();
         };
-        let (mut getters, _) = self.project(
-            semantic,
-            member.object(),
-            Use {
-                path: vec![key],
-                getter: true,
-                site: None,
-            },
-        );
-        getters.extend(literal_members::access(semantic, member, PropertyKind::Get));
+        self.read(semantic, member.object(), vec![key], Action::Get)
+    }
+
+    pub(super) fn reflected_getters<'r>(
+        &mut self,
+        semantic: &Semantic<'a>,
+        call: &'r CallExpression<'a>,
+    ) -> Vec<&'r Expression<'a>>
+    where
+        'a: 'r,
+    {
+        let Some((source, key)) = literal_members::reflected(semantic, call) else {
+            return Vec::new();
+        };
+        self.read(semantic, source, vec![key], Action::Get)
+    }
+
+    pub(super) fn copied_getters<'r>(
+        &mut self,
+        semantic: &Semantic<'a>,
+        source: &'r Expression<'a>,
+    ) -> Vec<&'r Expression<'a>>
+    where
+        'a: 'r,
+    {
+        self.read(semantic, source, Vec::new(), Action::Copy)
+    }
+
+    // Read a literal immediately and retain the same operation for receivers
+    // supplied through this parameter, including later forwarded arguments.
+    fn read<'r>(
+        &mut self,
+        semantic: &Semantic<'a>,
+        source: &'r Expression<'a>,
+        path: Vec<String>,
+        action: Action,
+    ) -> Vec<&'r Expression<'a>>
+    where
+        'a: 'r,
+    {
+        let usage = Use { path, action };
+        let mut getters = usage.select(semantic, source);
+        getters.extend(self.project(semantic, source, usage).0);
         getters
     }
 
@@ -171,8 +217,7 @@ impl<'a> Callbacks<'a> {
                     value,
                     Use {
                         path: Vec::new(),
-                        getter: false,
-                        site,
+                        action: Action::Invoke(site),
                     },
                 );
                 pending.extend(selected);
@@ -199,7 +244,14 @@ impl<'a> Callbacks<'a> {
             }
             match value {
                 Expression::CallExpression(call)
-                    if let Some(getter) = literal_members::reflected_getter(semantic, call) =>
+                    if let Some((receiver, key)) = literal_members::reflected(semantic, call)
+                        && let Some(getter) = literal_members::lookup(
+                            semantic,
+                            receiver,
+                            vec![key],
+                            PropertyKind::Get,
+                            false,
+                        ) =>
                 {
                     pending.extend(literal_members::results(semantic, getter));
                 }
@@ -473,13 +525,20 @@ fn bind<'a, V: Visit<'a>>(
                 }
                 if let Some(value) = value {
                     for usage in &binding.uses {
-                        if let Some(site) = usage.site
-                            && !usage.path.is_empty()
-                        {
-                            revisit.insert(site);
-                        } else if let Some(target) = usage.select(semantic, value) {
-                            calls.push((target, usage.site));
-                        }
+                        let site = match usage.action {
+                            Action::Invoke(Some(site)) if !usage.path.is_empty() => {
+                                revisit.insert(site);
+                                continue;
+                            }
+                            Action::Invoke(site) => site,
+                            _ => None,
+                        };
+                        calls.extend(
+                            usage
+                                .select(semantic, value)
+                                .into_iter()
+                                .map(|target| (target, site)),
+                        );
                     }
                 }
                 pending.extend(binding.forwards.values().map(|&target| (target, value)));

@@ -992,7 +992,10 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
 
     fn visit_object_property_kind(&mut self, entry: &OxcObjectPropertyKind<'a>) {
         if let OxcObjectPropertyKind::SpreadProperty(spread) = entry {
-            for getter in literal_members::copied_getters(self.semantic, &spread.argument) {
+            for getter in self
+                .arguments
+                .copied_getters(self.semantic, &spread.argument)
+            {
                 self.invoke(getter, None);
             }
         }
@@ -1021,7 +1024,7 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         let callee = call.callee.get_inner_expression();
         let callback = callback_index(self.semantic.scoping(), callee);
-        if let Some(getter) = literal_members::reflected_getter(self.semantic, call) {
+        for getter in self.arguments.reflected_getters(self.semantic, call) {
             self.invoke(getter, None);
         }
         if let Some(path) = static_alias_source_path(
@@ -1037,7 +1040,7 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
                 .skip(usize::from(method == "assign"))
                 .filter_map(Argument::as_expression)
             {
-                for getter in literal_members::copied_getters(self.semantic, arg) {
+                for getter in self.arguments.copied_getters(self.semantic, arg) {
                     self.invoke(getter, None);
                 }
                 if method != "assign" {
