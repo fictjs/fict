@@ -591,7 +591,7 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
 impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
     fn visit_member_expression(&mut self, member: &MemberExpression<'a>) {
         for getter in self.arguments.getters(self.semantic, member) {
-            self.enqueue_callback(getter);
+            self.enqueue_call(getter, Some(member.node_id()));
         }
         walk_member_expression(self, member);
     }
@@ -685,7 +685,7 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
             return;
         }
         for getter in self.arguments.reflected_getters(self.semantic, call) {
-            self.enqueue_callback(getter);
+            self.enqueue_call(getter, Some(call.node_id()));
         }
         if self
             .runtime_calls

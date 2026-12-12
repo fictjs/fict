@@ -1004,7 +1004,7 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
 
     fn visit_member_expression(&mut self, member: &MemberExpression<'a>) {
         for getter in self.arguments.getters(self.semantic, member) {
-            self.invoke(getter, None);
+            self.invoke(getter, Some(member.node_id()));
         }
         oxc::ast_visit::walk::walk_member_expression(self, member);
     }
@@ -1025,7 +1025,7 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
         let callee = call.callee.get_inner_expression();
         let callback = callback_index(self.semantic.scoping(), callee);
         for getter in self.arguments.reflected_getters(self.semantic, call) {
-            self.invoke(getter, None);
+            self.invoke(getter, Some(call.node_id()));
         }
         if let Some(path) = static_alias_source_path(
             self.semantic.scoping(),

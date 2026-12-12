@@ -23,12 +23,31 @@ pub(super) const ARRAY_CALLBACK_METHODS: &[&str] = &[
 /// Values and uses can arrive in either order when two callers share a
 /// forwarding function. Match each edge once, including in recursive calls.
 #[derive(Default)]
-pub(super) struct Callbacks<'a>(BTreeMap<SymbolId, Parameter<'a>>);
+pub(super) struct Callbacks<'a>(BTreeMap<Input, Parameter<'a>>);
+
+// Arrow functions inherit the closest non-arrow function's receiver.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Input {
+    Local(SymbolId),
+    This(NodeId),
+}
+
+fn input(semantic: &Semantic<'_>, expr: &Expression<'_>) -> Option<Input> {
+    match expr.get_inner_expression() {
+        Expression::Identifier(id) => identifier_symbol(semantic.scoping(), id).map(Input::Local),
+        Expression::ThisExpression(e) => semantic
+            .nodes()
+            .ancestors(e.node_id.get())
+            .find(|node| matches!(node.kind(), AstKind::Function(_)))
+            .map(|node| Input::This(node.id())),
+        _ => None,
+    }
+}
 
 #[derive(Default)]
 struct Parameter<'a> {
     values: BTreeMap<Option<NodeId>, Option<&'a Expression<'a>>>,
-    forwards: BTreeMap<u32, Pattern<'a>>,
+    forwards: BTreeMap<NodeId, Pattern<'a>>,
     uses: BTreeSet<Use>,
 }
 
@@ -42,7 +61,7 @@ struct Use {
 enum Action {
     Invoke(Option<NodeId>),
     Bind,
-    Get,
+    Get(NodeId),
     Copy,
 }
 
@@ -66,7 +85,7 @@ impl Use {
             {
                 return literal_members::results(semantic, getter);
             }
-            let kind = if self.action == Action::Get {
+            let kind = if matches!(self.action, Action::Get(_)) {
                 PropertyKind::Get
             } else {
                 PropertyKind::Init
@@ -91,20 +110,18 @@ impl<'a> Callbacks<'a> {
         source: &Expression<'a>,
         mut usage: Use,
     ) -> (Vec<&'a Expression<'a>>, bool) {
-        let direct = source
-            .get_inner_expression()
-            .get_identifier_reference()
-            .and_then(|id| identifier_symbol(semantic.scoping(), id))
-            .filter(|symbol| self.0.contains_key(symbol));
+        let direct = input(semantic, source).filter(|key| self.0.contains_key(key));
         let root = direct.or_else(|| {
             let e = literal_members::base(semantic, source, &mut usage.path, &mut BTreeMap::new())?;
-            let symbol = identifier_symbol(semantic.scoping(), e.get_identifier_reference()?)?;
-            (self.0.contains_key(&symbol)
-                || matches!(
+            let key = input(semantic, e)?;
+            let formal = match key {
+                Input::This(_) => true,
+                Input::Local(symbol) => matches!(
                     semantic.symbol_declaration(symbol).kind(),
                     AstKind::FormalParameter(_)
-                ))
-            .then_some(symbol)
+                ),
+            };
+            (formal || self.0.contains_key(&key)).then_some(key)
         });
         if let Some(symbol) = root {
             let binding = self.0.entry(symbol).or_default();
@@ -146,7 +163,12 @@ impl<'a> Callbacks<'a> {
         let Some(key) = literal_members::member_key(semantic, member) else {
             return Vec::new();
         };
-        self.read(semantic, member.object(), vec![key], Action::Get)
+        self.read(
+            semantic,
+            member.object(),
+            vec![key],
+            Action::Get(member.node_id()),
+        )
     }
 
     pub(super) fn reflected_getters<'r>(
@@ -160,7 +182,7 @@ impl<'a> Callbacks<'a> {
         let Some((source, key)) = literal_members::reflected(semantic, call) else {
             return Vec::new();
         };
-        self.read(semantic, source, vec![key], Action::Get)
+        self.read(semantic, source, vec![key], Action::Get(call.node_id()))
     }
 
     pub(super) fn copied_getters<'r>(
@@ -299,7 +321,11 @@ impl<'a> Callbacks<'a> {
                     }
                     if let Some(field) = slot(PropertyKind::Init) {
                         pending.push(field);
-                        if isolated && literal_members::single_use(semantic, source) {
+                        if isolated
+                            && (literal_members::single_use(semantic, source)
+                                || (action == Action::Bind
+                                    && !literal_members::may_have_changed(semantic, source, &key)))
+                        {
                             continue 'targets;
                         }
                         break;
@@ -347,10 +373,24 @@ impl<'a> Callbacks<'a> {
 
 /// A bound call prepends the stored arguments (excluding thisArg). Stop at
 /// the first spread, where positional correspondence becomes unknown.
-fn arguments<'a>(semantic: &Semantic<'a>, site: Option<NodeId>) -> Option<Vec<&'a Expression<'a>>> {
-    let AstKind::CallExpression(call) = semantic.nodes().get_node(site?).kind() else {
-        return None;
+type Arguments<'a> = (Actual<'a>, Vec<&'a Expression<'a>>);
+
+fn arguments<'a>(semantic: &Semantic<'a>, site: Option<NodeId>) -> Option<Arguments<'a>> {
+    let call = match semantic.nodes().get_node(site?).kind() {
+        AstKind::StaticMemberExpression(m) => return Some((Some(&m.object), Vec::new())),
+        AstKind::ComputedMemberExpression(m) => return Some((Some(&m.object), Vec::new())),
+        AstKind::CallExpression(call) => call,
+        _ => return None,
     };
+    if let Some((source, _)) = literal_members::reflected(semantic, call) {
+        let receiver = call
+            .arguments
+            .get(2)
+            .and_then(Argument::as_expression)
+            .unwrap_or(source);
+        return Some((Some(receiver), Vec::new()));
+    }
+    let mut receiver = call.callee.get_member_expr().map(MemberExpression::object);
     let mut direct = call.arguments.as_slice();
     let mut target = &call.callee;
     let mut applied = None;
@@ -362,6 +402,7 @@ fn arguments<'a>(semantic: &Semantic<'a>, site: Option<NodeId>) -> Option<Vec<&'
         if matches!(direct.first(), Some(Argument::SpreadElement(_))) {
             return None;
         }
+        receiver = direct.first().and_then(Argument::as_expression);
         direct = direct.get(1..).unwrap_or_default();
         if method == "apply" {
             if let Some(Expression::ArrayExpression(array)) = direct
@@ -385,13 +426,14 @@ fn arguments<'a>(semantic: &Semantic<'a>, site: Option<NodeId>) -> Option<Vec<&'
         {
             return None;
         }
+        receiver = bound.arguments.first().and_then(Argument::as_expression);
         groups.push(bound.arguments.get(1..).unwrap_or_default());
         target = member.object();
     }
     let mut args = Vec::new();
     for argument in groups.into_iter().rev().flatten() {
         let Some(value) = argument.as_expression() else {
-            return Some(args);
+            return Some((receiver, args));
         };
         args.push(value);
     }
@@ -403,11 +445,24 @@ fn arguments<'a>(semantic: &Semantic<'a>, site: Option<NodeId>) -> Option<Vec<&'
                 .map_while(ArrayExpressionElement::as_expression),
         );
     }
-    Some(args)
+    Some((receiver, args))
 }
 
 type Call<'a> = (&'a Expression<'a>, Option<NodeId>);
-type Pattern<'a> = (&'a BindingPattern<'a>, Option<&'a Expression<'a>>);
+#[derive(Clone, Copy)]
+enum Pattern<'a> {
+    This(NodeId),
+    Local(&'a BindingPattern<'a>, Actual<'a>),
+}
+
+impl Pattern<'_> {
+    fn id(self) -> NodeId {
+        match self {
+            Self::This(id) => id,
+            Self::Local(pattern, _) => pattern.node_id(),
+        }
+    }
+}
 type Actual<'a> = Option<&'a Expression<'a>>;
 
 /// Evaluate property reads at projection time. Even an empty nested pattern
@@ -418,7 +473,7 @@ fn inputs<'a>(
     pattern: &'a BindingPattern<'a>,
     arg: Actual<'a>,
     calls: &mut Vec<Call<'a>>,
-) -> Vec<(SymbolId, Actual<'a>)> {
+) -> Vec<(Input, Actual<'a>)> {
     let mut values = Vec::new();
     let mut work = vec![(pattern, arg)];
     while let Some((pattern, arg)) = work.pop() {
@@ -428,7 +483,10 @@ fn inputs<'a>(
                 let lookup = |kind, stable| {
                     literal_members::lookup(semantic, source, vec![key.clone()], kind, stable)
                 };
-                calls.extend(lookup(PropertyKind::Get, false).map(|getter| (getter, None)));
+                if let Some(getter) = lookup(PropertyKind::Get, false) {
+                    values.push((Input::This(getter.node_id()), Some(source)));
+                    calls.push((getter, None));
+                }
                 let (writes, replaced) = literal_members::replacements(semantic, source, &key);
                 work.extend(writes.iter().map(|&value| (pattern, Some(value))));
                 if replaced {
@@ -448,7 +506,9 @@ fn inputs<'a>(
             work.push((pattern, selected));
         };
         match pattern {
-            BindingPattern::BindingIdentifier(id) => values.push((id.symbol_id(), arg)),
+            BindingPattern::BindingIdentifier(id) => {
+                values.push((Input::Local(id.symbol_id()), arg))
+            }
             BindingPattern::AssignmentPattern(p) => {
                 if !arg.is_some_and(|e| definitely_defined(semantic, e, None)) {
                     visitor.visit_expression(&p.right);
@@ -472,11 +532,10 @@ fn inputs<'a>(
                 }
                 if let Some(rest) = &obj.rest {
                     if let Some(source) = arg {
-                        calls.extend(
-                            literal_members::copied_getters(semantic, source)
-                                .into_iter()
-                                .map(|getter| (getter, None)),
-                        );
+                        for getter in literal_members::copied_getters(semantic, source) {
+                            values.push((Input::This(getter.node_id()), Some(source)));
+                            calls.push((getter, None));
+                        }
                     }
                     work.push((&rest.argument, arg));
                 }
@@ -508,7 +567,7 @@ pub(super) fn declaration<'a, V: Visit<'a>>(
             visitor,
             callbacks,
             semantic,
-            (&d.id, None),
+            Pattern::Local(&d.id, None),
             Some(init),
             None,
         );
@@ -525,10 +584,23 @@ pub(super) fn parameters<'a, V: Visit<'a>>(
     site: Option<NodeId>,
     defined: Option<&BTreeSet<SymbolId>>,
 ) -> Vec<Call<'a>> {
-    let mut args = arguments(semantic, site).into_iter().flatten();
+    let (receiver, args) = arguments(semantic, site).unwrap_or_default();
+    let mut args = args.into_iter();
     let mut calls = Vec::new();
+    if receiver.is_some()
+        && let AstKind::Function(f) = semantic.nodes().parent_kind(params.node_id())
+    {
+        calls.extend(bind(
+            visitor,
+            callbacks,
+            semantic,
+            Pattern::This(f.node_id.get()),
+            receiver,
+            defined,
+        ));
+    }
     for param in &params.items {
-        let target = (&param.pattern, param.initializer.as_deref());
+        let target = Pattern::Local(&param.pattern, param.initializer.as_deref());
         calls.extend(bind(
             visitor,
             callbacks,
@@ -556,17 +628,20 @@ fn bind<'a, V: Visit<'a>>(
     let mut revisit = BTreeSet::new();
     let mut pending = Vec::new();
     // Forward actual values, including absence, across each edge only once.
-    if let Some(Expression::Identifier(id)) = arg.map(|e| literal_members::stored(semantic, e))
-        && let Some(symbol) = identifier_symbol(semantic.scoping(), id)
+    if let Some(symbol) = arg.and_then(|e| input(semantic, literal_members::stored(semantic, e)))
         && let Some(source) = callbacks(visitor).0.get_mut(&symbol)
         && !source.values.is_empty()
     {
-        source.forwards.insert(target.0.span().start, target);
+        source.forwards.insert(target.id(), target);
         pending.extend(source.values.values().map(|&value| (target, value)));
     } else {
         pending.push((target, arg));
     }
-    while let Some(((pattern, init), arg)) = pending.pop() {
+    while let Some((target, arg)) = pending.pop() {
+        let init = match target {
+            Pattern::Local(_, init) => init,
+            Pattern::This(_) => None,
+        };
         let default =
             init.filter(|_| !arg.is_some_and(|arg| definitely_defined(semantic, arg, defined)));
         if let Some(default) = default {
@@ -575,8 +650,14 @@ fn bind<'a, V: Visit<'a>>(
         // Missing without a default also flows through a forwarding call.
         let fallback = default.filter(|_| arg.is_some());
         for actual in std::iter::once(arg.or(default)).chain(fallback.map(Some)) {
-            for (symbol, value) in inputs(visitor, semantic, pattern, actual, &mut calls) {
-                if semantic.scoping().symbol_is_mutated(symbol) {
+            let values = match target {
+                Pattern::This(id) => vec![(Input::This(id), actual)],
+                Pattern::Local(pattern, _) => {
+                    inputs(visitor, semantic, pattern, actual, &mut calls)
+                }
+            };
+            for (symbol, value) in values {
+                if matches!(symbol, Input::Local(id) if semantic.scoping().symbol_is_mutated(id)) {
                     continue;
                 }
                 let binding = callbacks(visitor).0.entry(symbol).or_default();
@@ -592,6 +673,7 @@ fn bind<'a, V: Visit<'a>>(
                                 continue;
                             }
                             Action::Invoke(site) => site,
+                            Action::Get(site) => Some(site),
                             _ => None,
                         };
                         calls.extend(
