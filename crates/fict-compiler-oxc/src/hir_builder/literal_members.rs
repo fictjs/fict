@@ -286,7 +286,10 @@ pub(super) fn access<'r, 'a: 'r>(
     possible_member(semantic, member.object(), &key, kind)
 }
 
-fn member_key<'a>(semantic: &Semantic<'a>, member: &MemberExpression<'a>) -> Option<String> {
+pub(super) fn member_key<'a>(
+    semantic: &Semantic<'a>,
+    member: &MemberExpression<'a>,
+) -> Option<String> {
     match member {
         MemberExpression::ComputedMemberExpression(m) => {
             static_from_entries_key_name(stored(semantic, &m.expression))
@@ -306,7 +309,37 @@ fn possible_member<'r, 'a: 'r>(
     lookup(semantic, object, vec![key.to_owned()], kind, false)
 }
 
-fn lookup<'r, 'a: 'r>(
+/// Resolve a member chain through local aliases until reaching a literal or
+/// a parameter. Keys are stored in reverse order, ready to pop from the root.
+pub(super) fn base<'r, 'a: 'r>(
+    semantic: &Semantic<'a>,
+    mut current: &'r Expression<'a>,
+    keys: &mut Vec<String>,
+    bindings: &mut BTreeMap<SymbolId, usize>,
+) -> Option<&'r Expression<'a>> {
+    loop {
+        current = current.get_inner_expression();
+        if let Some(member) = current.as_member_expression() {
+            keys.push(member_key(semantic, member)?);
+            current = member.object();
+        } else if let Expression::Identifier(id) = current
+            && let Some(symbol) = identifier_symbol(semantic.scoping(), id)
+            && let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(symbol).kind()
+        {
+            if bindings.insert(symbol, keys.len()).is_some()
+                || semantic.scoping().symbol_is_mutated(symbol)
+            {
+                return None;
+            }
+            keys.extend(binding_path(&decl.id, symbol)?.into_iter().rev());
+            current = decl.init.as_ref()?;
+        } else {
+            return Some(current);
+        }
+    }
+}
+
+pub(super) fn lookup<'r, 'a: 'r>(
     semantic: &Semantic<'a>,
     expression: &'r Expression<'a>,
     mut keys: Vec<String>,
@@ -316,28 +349,9 @@ fn lookup<'r, 'a: 'r>(
     let mut current = expression.get_inner_expression();
     let mut bindings = BTreeMap::new();
     loop {
-        if let Some(member) = current.as_member_expression() {
-            keys.push(member_key(semantic, member)?);
-            current = member.object().get_inner_expression();
-            continue;
-        }
+        current = base(semantic, current, &mut keys, &mut bindings)?;
         let key = keys.last()?;
         let slot = match current {
-            Expression::Identifier(id) => {
-                let symbol = identifier_symbol(semantic.scoping(), id)?;
-                if bindings.insert(symbol, keys.len()).is_some()
-                    || semantic.scoping().symbol_is_mutated(symbol)
-                {
-                    return None;
-                }
-                let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(symbol).kind()
-                else {
-                    return None;
-                };
-                keys.extend(binding_path(&decl.id, symbol)?.into_iter().rev());
-                current = decl.init.as_ref()?.get_inner_expression();
-                continue;
-            }
             Expression::ObjectExpression(object) => {
                 let mut selected = None;
                 for entry in object.properties.iter().rev() {

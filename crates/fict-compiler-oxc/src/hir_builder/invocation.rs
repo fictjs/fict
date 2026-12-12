@@ -29,10 +29,95 @@ pub(super) struct Callbacks<'a>(BTreeMap<SymbolId, Parameter<'a>>);
 struct Parameter<'a> {
     values: BTreeMap<Option<NodeId>, Option<&'a Expression<'a>>>,
     forwards: BTreeMap<NodeId, &'a FormalParameter<'a>>,
-    uses: BTreeSet<Option<NodeId>>,
+    uses: BTreeSet<Use>,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Use {
+    path: Vec<String>,
+    getter: bool,
+    site: Option<NodeId>,
+}
+
+impl Use {
+    fn select<'a>(
+        &self,
+        semantic: &Semantic<'a>,
+        source: &'a Expression<'a>,
+    ) -> Option<&'a Expression<'a>> {
+        if self.path.is_empty() {
+            return Some(source);
+        }
+        let kind = if self.getter {
+            PropertyKind::Get
+        } else {
+            PropertyKind::Init
+        };
+        literal_members::lookup(semantic, source, self.path.clone(), kind, false)
+    }
 }
 
 impl<'a> Callbacks<'a> {
+    /// A call can arrive before its factory has supplied the receiver. Remember
+    /// the selected path so a later argument only activates the requested slot.
+    fn project(
+        &mut self,
+        semantic: &Semantic<'a>,
+        source: &Expression<'a>,
+        mut usage: Use,
+    ) -> (Vec<&'a Expression<'a>>, bool) {
+        if let Some(Expression::Identifier(id)) =
+            literal_members::base(semantic, source, &mut usage.path, &mut BTreeMap::new())
+            && let Some(symbol) = identifier_symbol(semantic.scoping(), id)
+            && matches!(
+                semantic.symbol_declaration(symbol).kind(),
+                AstKind::FormalParameter(_)
+            )
+        {
+            let binding = self.0.entry(symbol).or_default();
+            let mut selected = Vec::new();
+            let mut complete = !binding.values.is_empty();
+            for value in binding.values.values().flatten() {
+                selected.extend(usage.select(semantic, value));
+                // A possible method on a named object isn't proof that it
+                // still occupies that slot. Retain the ordinary call check.
+                complete &= usage.path.is_empty()
+                    || matches!(
+                        value.get_inner_expression(),
+                        Expression::ObjectExpression(_) | Expression::ArrayExpression(_)
+                    );
+            }
+            complete &= selected.len() == binding.values.len();
+            binding.uses.insert(usage);
+            return (selected, complete);
+        }
+        (Vec::new(), false)
+    }
+
+    pub(super) fn getters<'r>(
+        &mut self,
+        semantic: &Semantic<'a>,
+        member: &'r MemberExpression<'a>,
+    ) -> Vec<&'r Expression<'a>>
+    where
+        'a: 'r,
+    {
+        let Some(key) = literal_members::member_key(semantic, member) else {
+            return Vec::new();
+        };
+        let (mut getters, _) = self.project(
+            semantic,
+            member.object(),
+            Use {
+                path: vec![key],
+                getter: true,
+                site: None,
+            },
+        );
+        getters.extend(literal_members::access(semantic, member, PropertyKind::Get));
+        getters
+    }
+
     /// Selecting a callback doesn't execute it. Resolve the possible functions
     /// only when a use invokes the selected value.
     pub(super) fn targets<'r>(
@@ -52,17 +137,18 @@ impl<'a> Callbacks<'a> {
             if !seen.insert(value.node_id()) {
                 continue;
             }
-            if let Expression::Identifier(id) = value
-                && let Some(symbol) = identifier_symbol(semantic.scoping(), id)
-                && matches!(
-                    semantic.symbol_declaration(symbol).kind(),
-                    AstKind::FormalParameter(_)
-                )
-            {
-                let binding = self.0.entry(symbol).or_default();
-                binding.uses.insert(site);
-                if !binding.values.is_empty() {
-                    pending.extend(binding.values.values().flatten().copied());
+            if matches!(value, Expression::Identifier(_)) || value.is_member_expression() {
+                let (selected, complete) = self.project(
+                    semantic,
+                    value,
+                    Use {
+                        path: Vec::new(),
+                        getter: false,
+                        site,
+                    },
+                );
+                pending.extend(selected);
+                if complete {
                     continue;
                 }
             }
@@ -161,6 +247,7 @@ pub(super) fn parameters<'a, V: Visit<'a>>(
     defined: Option<&BTreeSet<SymbolId>>,
 ) -> Vec<(&'a Expression<'a>, Option<NodeId>)> {
     let mut calls = Vec::new();
+    let mut revisit = BTreeSet::new();
     let mut args = arguments(semantic, site).into_iter().flatten();
     let mut pending = Vec::new();
     for param in &params.items {
@@ -198,7 +285,15 @@ pub(super) fn parameters<'a, V: Visit<'a>>(
                 let key = value.map(Expression::node_id);
                 if binding.values.insert(key, value).is_none() {
                     if let Some(value) = value {
-                        calls.extend(binding.uses.iter().map(|&site| (value, site)));
+                        for usage in &binding.uses {
+                            if let Some(site) = usage.site
+                                && !usage.path.is_empty()
+                            {
+                                revisit.insert(site);
+                            } else if let Some(target) = usage.select(semantic, value) {
+                                calls.push((target, usage.site));
+                            }
+                        }
                     }
                     pending.extend(binding.forwards.values().map(|&target| (target, value)));
                 }
@@ -208,6 +303,13 @@ pub(super) fn parameters<'a, V: Visit<'a>>(
     }
     if let Some(rest) = &params.rest {
         visitor.visit_formal_parameter_rest(rest);
+    }
+    // Another caller may supply an array where a previous one supplied a
+    // custom method. Recheck the operation as well as its new target.
+    for site in revisit {
+        if let AstKind::CallExpression(call) = semantic.nodes().get_node(site).kind() {
+            visitor.visit_call_expression(call);
+        }
     }
     calls
 }

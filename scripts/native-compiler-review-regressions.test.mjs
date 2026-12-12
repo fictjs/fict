@@ -2389,3 +2389,56 @@ test('repeated eager calls with the same supplied callback retain its implementa
     'const total=$memo(()=>{const run=f=>{[1].map(f);return [2].map(f)[0]};return n*run(v=>v)})',
   )
 })
+
+test('only invoked methods and read accessors on helper arguments affect memo purity', async () => {
+  for (const body of [
+    'const run=obj=>obj.map(()=>hits++);const pass=x=>run(x);pass([1]);pass({map(){}})',
+    'const run=obj=>obj.map(()=>hits++);const pass=x=>run(x);pass({map(){}});pass([1])',
+    'const run=obj=>obj.map(()=>hits++);const box={map(){}};box.map=f=>f(1);run(box)',
+    'const run=obj=>obj.write();run({write(){hits++}})',
+    'const run=obj=>obj.write();const box={write(){hits++}};run(box)',
+    'const run=obj=>{const o=obj;return o.write()};run({write(){hits++}})',
+    'const run=obj=>obj.value;run({get value(){return hits++}})',
+    'const run=obj=>obj.value;const box={get value(){return hits++}};run(box)',
+    'const run=obj=>obj.m.value;run({m:{get value(){return hits++}}})',
+    'const run=obj=>obj.m.write();run({m:{write(){hits++}}})',
+    'const run=obj=>obj.value;const pass=x=>run(x);pass({get value(){return hits++}});pass({value:1})',
+    'const run=obj=>obj.value;const pass=x=>run(x);pass({value:1});pass({get value(){return hits++}})',
+    'const run=obj=>obj.write();const pass=x=>run(x);pass({write(){hits++}});pass({write(){}})',
+    'const run=obj=>obj.write();const pass=x=>run(x);pass({write(){}});pass({write(){hits++}})',
+    'const run=(obj={get x(){return hits++}})=>obj.x;run()',
+    'const run=x=>x[0]();run([()=>hits++])',
+    'const run=x=>[1].map(x.f);run({f(){hits++}})',
+    'const run=x=>x.map(()=>1);run({map(){hits++}})',
+    'const run=x=>{const f=x.write;f()};run({write(){hits++}})',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const run=obj=>obj.value;run({value:2,get other(){return hits++}})',
+    'const run=obj=>obj.read();run({read(){return 1},write(){hits++}})',
+    'const run=obj=>obj.write;run({write(){hits++}})',
+    'const run=obj=>obj.value;const pass=x=>run(x);pass({value:1});pass({value:2})',
+    'const run=obj=>obj.value;const ignore=()=>0;run({value:1});ignore({get value(){return hits++}})',
+    'const run=x=>[1].map(x.f);run({f(v){return v}})',
+    'const run=x=>x.map(()=>1);run({map(){return 1}})',
+    'const run=x=>x.map(2);run({map(v){return v}})',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('reactive reads in selected methods and getters of default receivers affect snapshots', async () => {
+  for (const setup of [
+    'const run=(obj={get x(){return n*2}})=>obj.x;',
+    'const run=(obj={read(){return n*2}})=>obj.read();',
+  ]) {
+    assertStrictDiagnostic(setup + 'let total=0;total=run()', 'FICT-R006')
+    await assertLiveDouble(setup + 'const total=run()')
+    await assertLiveDouble(setup + 'let t=0;t=run({x:2,read(){return 2}});const total=t*n')
+  }
+})

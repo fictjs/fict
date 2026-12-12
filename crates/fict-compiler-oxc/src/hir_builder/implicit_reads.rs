@@ -990,7 +990,7 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
     }
 
     fn visit_member_expression(&mut self, member: &MemberExpression<'a>) {
-        if let Some(getter) = literal_members::access(self.semantic, member, PropertyKind::Get) {
+        for getter in self.arguments.getters(self.semantic, member) {
             self.invoke(getter, None);
         }
         oxc::ast_visit::walk::walk_member_expression(self, member);
