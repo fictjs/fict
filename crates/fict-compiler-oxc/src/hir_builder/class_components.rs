@@ -1065,8 +1065,8 @@ impl<'s> ClassBindingCollector<'s> {
         })
     }
 
-    // Inspect the already bound argument. Re-evaluating a getter here can
-    // recursively revisit the conditional that selected it.
+    // Resolve members through the same cycle-checked slots as JSX reads.
+    // Getter traversal only consults choices that have already been made.
     fn test(&self, expr: &Expression<'s>, nullish: bool) -> Option<bool> {
         let mut test = expr.get_inner_expression();
         let mut negate = false;
@@ -1091,10 +1091,7 @@ impl<'s> ClassBindingCollector<'s> {
             let equal = self.primitive(&b.left)? == self.primitive(&b.right)?;
             return Some(equal ^ negate ^ (b.operator == OxcBinaryOperator::StrictInequality));
         }
-        let value = test
-            .get_identifier_reference()
-            .and_then(|id| identifier_symbol(self.semantic.scoping(), id))
-            .map_or_else(|| self.at(test.node_id()), |s| self.local(s));
+        let value = self.value(test);
         let kind = self.semantic.nodes().get_node(value.0).kind();
         if self.undefined(value) || matches!(kind, AstKind::NullLiteral(_)) {
             return Some(nullish || negate);

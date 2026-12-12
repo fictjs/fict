@@ -7761,3 +7761,29 @@ test('resolve strict equality against actual component factory arguments', () =>
     false,
   )
 })
+
+test('select JSX factories using a field of the current receiver or argument', () => {
+  const prefix = 'const C=class {},F=()=>null;'
+  for (const [factory, yes, no] of [
+    ['x=>x.active?C:F', '{active:true}', '{active:false}'],
+    ['x=>{let t=F;if(x.active)t=C;return t}', '{active:1}', '{active:0}'],
+    ['x=>{if (!x.cfg.on) return F;return C}', '{cfg:{on:true}}', '{cfg:{on:false}}'],
+    ['x=>{const ns={View:F};x[0]&&(ns.View=C);return ns.View}', '[true]', '[false]'],
+    [
+      'x=>{if(x.active)return C;return F}',
+      '{get active(){return this.flag},flag:true}',
+      '{get active(){return this.flag},flag:false}',
+    ],
+    ['x=>{let t=F;x.on??(t=C);return t}', '{on:null}', '{on:false}'],
+    ['x=>x.active?C:F', '{active:true}', '{get active(){return this.active}}'],
+  ]) {
+    const source = prefix + 'const make=' + factory + ';'
+    assertClassComponent(source + 'const View=make(' + yes + ');make(' + no + ')', 'View')
+    assertClassComponent(source + 'make(' + yes + ');const View=make(' + no + ')', 'View', false)
+  }
+  const setup =
+    prefix +
+    'const box={on:true,pick(){return this.on?C:F}};const Old=box.pick();box.on=false;const Current=box.pick()'
+  assertClassComponent(setup, 'Old')
+  assertClassComponent(setup, 'Current', false)
+})
