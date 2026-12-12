@@ -7937,3 +7937,36 @@ test('match switch clauses before following JSX component writes and fallthrough
   )
   assertClassComponent(prefix + 'let View=F;switch(globalThis.key){case (View=C,2):break}', 'View')
 })
+
+test('interpret signed numeric arguments as booleans in component factories', () => {
+  const prefix = 'const C=class {},F=()=>null;'
+  for (const [n, truthy] of [
+    ['-1', true],
+    ['+1', true],
+    ['-0', false],
+    ['+0', false],
+  ]) {
+    assertClassComponent(
+      prefix + 'const pick=x=>x.flag?C:F; const View=pick({flag:' + n + '})',
+      'View',
+      truthy,
+    )
+    assertClassComponent(
+      prefix + 'const pick=x=>{let v=F;if(x.flag)v=C;return v};const View=pick({flag:' + n + '})',
+      'View',
+      truthy,
+    )
+    assertClassComponent(
+      prefix +
+        'const pick=x=>{let v=F;while(true){if(x)break;v=C;break}return v};const View=pick(' +
+        n +
+        ')',
+      'View',
+      !truthy,
+    )
+    assertClassComponent(
+      prefix + 'const pick=x=>{let v=C;x.flag??(v=F);return v};const View=pick({flag:' + n + '})',
+      'View',
+    )
+  }
+})

@@ -1401,6 +1401,18 @@ impl<'s> ClassBindingCollector<'s> {
         }
     }
 
+    fn signed_number(unary: &oxc::ast::ast::UnaryExpression<'_>) -> Option<f64> {
+        let Expression::NumericLiteral(n) = unary.argument.get_inner_expression() else {
+            return None;
+        };
+        match unary.operator {
+            // Strict equality treats the two signed zeros as the same number.
+            OxcUnaryOperator::UnaryNegation if n.value != 0.0 => Some(-n.value),
+            OxcUnaryOperator::UnaryNegation | OxcUnaryOperator::UnaryPlus => Some(n.value),
+            _ => None,
+        }
+    }
+
     // Only compare primitive values. Object identity and coercion can depend
     // on runtime state, and a missing argument is distinct from an unknown one.
     fn primitive(&self, expr: &Expression<'s>) -> Option<LiteralValue> {
@@ -1408,25 +1420,14 @@ impl<'s> ClassBindingCollector<'s> {
         Some(match self.semantic.nodes().get_node(value.0).kind() {
             AstKind::BooleanLiteral(v) => LiteralValue::Boolean(v.value),
             AstKind::NumericLiteral(v) => LiteralValue::Number(NumberLiteral::from_f64(v.value)),
-            AstKind::UnaryExpression(u)
-                if matches!(
-                    u.operator,
-                    OxcUnaryOperator::UnaryPlus | OxcUnaryOperator::UnaryNegation
-                ) && let Expression::NumericLiteral(n) = u.argument.get_inner_expression() =>
-            {
-                // Strict equality treats the two signed zeros as the same number.
-                let negative = u.operator == OxcUnaryOperator::UnaryNegation && n.value != 0.0;
-                LiteralValue::Number(NumberLiteral::from_f64(if negative {
-                    -n.value
-                } else {
-                    n.value
-                }))
-            }
             AstKind::StringLiteral(v) => {
                 LiteralValue::String(oxc_javascript_string(&v.value, v.lone_surrogates)?)
             }
             AstKind::NullLiteral(_) => LiteralValue::Null,
             _ if self.undefined(value) => LiteralValue::Undefined,
+            AstKind::UnaryExpression(u) => {
+                LiteralValue::Number(NumberLiteral::from_f64(Self::signed_number(u)?))
+            }
             _ => return None,
         })
     }
@@ -1464,6 +1465,7 @@ impl<'s> ClassBindingCollector<'s> {
         }
         let truth = match kind {
             AstKind::BooleanLiteral(v) => v.value,
+            AstKind::UnaryExpression(u) => Self::signed_number(u)? != 0.0,
             AstKind::NumericLiteral(v) => v.value != 0.0,
             AstKind::StringLiteral(v) => !v.value.is_empty(),
             AstKind::Class(_)
