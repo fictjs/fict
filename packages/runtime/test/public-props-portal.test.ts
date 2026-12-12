@@ -110,6 +110,46 @@ describe('public portal and props contracts', () => {
     },
   )
 
+  it.each(['ref', 'mount'])(
+    'cancels remaining portal callbacks when the owner stops during the first %s',
+    phase => {
+      const target = document.createElement('div')
+      const parent = createScope()
+      const events: string[] = []
+      const portal = parent.run(() =>
+        createPortal(() => {
+          onCleanup(() => events.push('cleanup'))
+          onMount(() => {
+            events.push('mount')
+            if (phase === 'mount') parent.stop()
+            return () => events.push('unmount')
+          })
+          onMount(() => {
+            events.push('late mount')
+          })
+          return ['b', 'i'].map(type => ({
+            type,
+            props: {
+              ref: (node: Element | null) => {
+                events.push(node ? type : '-' + type)
+                if (node && type === 'b' && phase === 'ref') parent.stop()
+              },
+            },
+          }))
+        }, target),
+      )
+      portal.dispose()
+      parent.stop()
+      expect(target.childNodes).toHaveLength(0)
+      expect(events.filter(event => !event.startsWith('-'))).toEqual(
+        phase === 'ref' ? ['b', 'cleanup'] : ['b', 'i', 'mount', 'cleanup', 'unmount'],
+      )
+      expect(events.filter(event => event.startsWith('-'))).toEqual(
+        phase === 'ref' ? ['-b'] : ['-i', '-b'],
+      )
+    },
+  )
+
   it('removes the marker if the owner stops during initial portal preparation', () => {
     const target = document.createElement('div')
     const parent = createScope()
