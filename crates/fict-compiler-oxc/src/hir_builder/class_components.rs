@@ -36,7 +36,8 @@ enum Step {
     NextIteration(NodeId),
     BreakTarget(NodeId),
     Branch(NodeId, usize, usize),
-    Alternate(usize),
+    ConditionalThrow(NodeId, usize, usize, Value),
+    Alternate(usize, Option<(NodeId, usize, Value)>),
     EndUnknownArm(usize),
     Catch(NodeId, usize),
     Try(usize, usize),
@@ -175,7 +176,7 @@ impl<'s> ClassBindingCollector<'s> {
         while let Some(step) = pending.pop() {
             let scope = scopes.last_mut().expect("enclosing scope");
             match step {
-                Step::Branch(id, yes, no) => {
+                Step::Branch(id, yes, no) | Step::ConditionalThrow(id, yes, no, _) => {
                     let choice = match self.semantic.nodes().get_node(id).kind() {
                         AstKind::SwitchCase(_) => match searches
                             .get(&self.semantic.nodes().parent_id(id))
@@ -214,7 +215,11 @@ impl<'s> ClassBindingCollector<'s> {
                         let from = self.changes.len();
                         let split = pending.len() - yes;
                         scope.branches.push(from);
-                        pending.insert(split, Step::Alternate(from));
+                        let caught = match step {
+                            Step::ConditionalThrow(h, _, len, value) => Some((h, len, value)),
+                            _ => None,
+                        };
+                        pending.insert(split, Step::Alternate(from, caught));
                         pending.insert(split - no, Step::EndUnknownArm(from));
                     }
                 }
@@ -235,7 +240,7 @@ impl<'s> ClassBindingCollector<'s> {
                     };
                     let throwing = exception.is_some();
                     let boundary = |s: &Step| match s {
-                        Step::Catch(h, _) if throwing => {
+                        Step::Catch(h, _) | Step::ConditionalThrow(h, ..) if throwing => {
                             nodes.ancestor_ids(id).any(|a| a == nodes.parent_id(*h))
                         }
                         Step::BreakTarget(target) if !next && !throwing => {
@@ -244,7 +249,7 @@ impl<'s> ClassBindingCollector<'s> {
                         Step::NextIteration(target) if next => {
                             nodes.ancestor_ids(id).any(|a| a == *target)
                         }
-                        Step::Alternate(_)
+                        Step::Alternate(..)
                         | Step::EndUnknownArm(_)
                         | Step::Finally(_)
                         | Step::Leave(..)
@@ -258,22 +263,24 @@ impl<'s> ClassBindingCollector<'s> {
                         continue;
                     }
                     pending.truncate(at + 1);
-                    let mut bind_error = |h| {
-                        if let (AstKind::CatchClause(c), Some(value)) =
-                            (nodes.get_node(h).kind(), exception)
-                            && let Some(p) = &c.param
-                        {
-                            self.bind(&p.pattern, value);
-                        }
-                    };
                     // Continue evaluates a for update. Abrupt exits still run
                     // each enclosing finalizer before reaching their target.
                     if let Step::Catch(h, _) = pending[at] {
-                        bind_error(h);
+                        self.bind_exception(h, exception.unwrap());
                         pending.pop();
+                    } else if let Step::Alternate(_, Some((h, len, first))) = pending[at]
+                        && let Some(value) = exception
+                    {
+                        // A later unconditional throw also reaches the handler.
+                        // There is no longer a normally completing branch.
+                        pending.pop();
+                        pending.remove(at - len - 1);
+                        scope.branches.pop();
+                        let merged = self.join_value(first, value);
+                        self.bind_exception(h, merged);
                     } else if let Step::Finally(len) = pending[at] {
                         pending.insert(at - len, Step::Jump(id, exception));
-                    } else if matches!(pending[at], Step::Alternate(_) | Step::EndUnknownArm(_))
+                    } else if matches!(pending[at], Step::Alternate(..) | Step::EndUnknownArm(_))
                         && let Some(end) = pending
                             .iter()
                             .rposition(|s| matches!(s, Step::EndUnknownArm(_)))
@@ -284,9 +291,22 @@ impl<'s> ClassBindingCollector<'s> {
                         let rest = end - target - 1;
                         match pending[target] {
                             Step::Catch(h, len) => {
-                                bind_error(h);
                                 pending.remove(target);
-                                pending.insert(end - 1, Step::Branch(id, rest, len));
+                                pending.insert(
+                                    end - 1,
+                                    Step::ConditionalThrow(h, rest, len, exception.unwrap()),
+                                );
+                            }
+                            Step::ConditionalThrow(h, rest, _, first) => {
+                                // Both arms threw. Run their common handler once.
+                                pending.drain(target - rest..=target);
+                                let merged = self.join_value(first, exception.unwrap());
+                                self.bind_exception(h, merged);
+                            }
+                            Step::Alternate(from, Some((h, len, first))) if throwing => {
+                                let merged = self.join_value(first, exception.unwrap());
+                                pending[target] = Step::Alternate(from, Some((h, len, merged)));
+                                pending.insert(end, Step::Branch(id, rest, 0));
                             }
                             Step::BreakTarget(_) | Step::NextIteration(_) if rest > 0 => {
                                 pending.insert(end, Step::Branch(id, rest, 0));
@@ -303,7 +323,7 @@ impl<'s> ClassBindingCollector<'s> {
                     });
                     pending.insert(pending.len() - protected, Step::Finally(length));
                 }
-                Step::Alternate(from) => {
+                Step::Alternate(from, caught) => {
                     let start = if returned.is_some() {
                         scope.branches[0]
                     } else {
@@ -312,6 +332,9 @@ impl<'s> ClassBindingCollector<'s> {
                     let left = self.snapshot(start);
                     self.restore(from);
                     branches.push((left, returned.take()));
+                    if let Some((h, _, value)) = caught {
+                        self.bind_exception(h, value);
+                    }
                 }
                 Step::EndUnknownArm(from) => {
                     scope.branches.pop();
@@ -588,7 +611,7 @@ impl<'s> ClassBindingCollector<'s> {
                         matches!(
                             s,
                             Step::Result(..)
-                                | Step::Alternate(_)
+                                | Step::Alternate(..)
                                 | Step::EndUnknownArm(_)
                                 | Step::Finally(_)
                                 | Step::Resume(..)
@@ -597,6 +620,14 @@ impl<'s> ClassBindingCollector<'s> {
                     .expect("return in active call");
                 pending.truncate(next + 1);
             }
+        }
+    }
+
+    fn bind_exception(&mut self, handler: NodeId, value: Value) {
+        if let AstKind::CatchClause(c) = self.semantic.nodes().get_node(handler).kind()
+            && let Some(p) = &c.param
+        {
+            self.bind(&p.pattern, value);
         }
     }
 

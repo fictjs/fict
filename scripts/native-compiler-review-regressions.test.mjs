@@ -8079,3 +8079,25 @@ test('snapshot thrown JSX values before running intervening finalizers', () => {
     )
   }
 })
+
+test('merge thrown JSX values arriving from different paths in the same handler', () => {
+  const prefix = 'const C=class {},D=class {},F=()=>null;'
+  for (const [a, b] of [
+    ['C', 'F'],
+    ['F', 'C'],
+    ['C', 'D'],
+    ['F', 'F'],
+  ]) {
+    for (const mid of [';', ';else ', ';y=3;', ';else {y=3;']) {
+      const body = 'if(x)throw ' + a + mid + 'throw ' + b + (mid.includes('{') ? '}' : '')
+      const make = prefix + 'const pick=x=>{let y,v=F;try{' + body + '}catch(e){v=e}return v};'
+      assertClassComponent(
+        make + 'const View=pick(globalThis.flag)',
+        'View',
+        a !== 'F' && b !== 'F',
+      )
+      assertClassComponent(make + 'const View=pick(false)', 'View', b !== 'F')
+      assertClassComponent(make + 'const View=pick(true)', 'View', a !== 'F')
+    }
+  }
+})
