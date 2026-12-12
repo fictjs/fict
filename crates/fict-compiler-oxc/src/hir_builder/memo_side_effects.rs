@@ -169,45 +169,67 @@ pub(super) fn collect(
         .collect()
 }
 
+// Selection and creation are lazy. Only visit the function values that
+// can reach an actual invocation, including through immutable aliases.
+fn alternatives<'r, 'a: 'r>(
+    semantic: &Semantic<'a>,
+    expr: &'r Expression<'a>,
+) -> Vec<&'r Expression<'a>> {
+    let mut pending = vec![expr];
+    let mut values = Vec::new();
+    let mut seen = BTreeSet::new();
+    while let Some(expression) = pending.pop() {
+        let value = super::literal_members::stored(semantic, expression);
+        if !seen.insert(value.node_id()) {
+            continue;
+        }
+        match value {
+            Expression::SequenceExpression(e) => pending.extend(e.expressions.last()),
+            Expression::ConditionalExpression(e) => pending.extend([&e.alternate, &e.consequent]),
+            Expression::LogicalExpression(e) if callable(semantic, &e.left).is_some() => pending
+                .push(if e.operator == super::OxcLogicalOperator::And {
+                    &e.right
+                } else {
+                    &e.left
+                }),
+            Expression::LogicalExpression(e) => pending.extend([&e.right, &e.left]),
+            _ => values.push(value),
+        }
+    }
+    values
+}
+
 fn first_side_effectful_callback<'a>(
     expression: &Expression<'a>,
     semantic: &Semantic<'a>,
     runtime_calls: &RuntimeCallContracts,
 ) -> Option<SourceSpan> {
-    let inspect =
-        |expr: &Expression<'a>| first_side_effectful_callback(expr, semantic, runtime_calls);
-    match expression.get_inner_expression() {
-        Expression::SequenceExpression(sequence) => {
-            return sequence.expressions.last().and_then(inspect);
-        }
-        Expression::ConditionalExpression(e) => {
-            return inspect(&e.consequent).or_else(|| inspect(&e.alternate));
-        }
-        Expression::LogicalExpression(e) => return inspect(&e.left).or_else(|| inspect(&e.right)),
-        _ => {}
-    }
-    let function = callable(semantic, expression)?;
-    let (params, body) = match function {
-        AstKind::ArrowFunctionExpression(f) => (&f.params, &*f.body),
-        AstKind::Function(f) => (&f.params, f.body.as_deref()?),
-        _ => return None,
-    };
-    let mut analyzer = MemoSideEffectAnalyzer {
-        semantic,
-        runtime_calls,
-        locals: MemoLocals::default(),
-        found: false,
-        visited: BTreeSet::new(),
-        pending: Vec::new(),
-        arguments: Default::default(),
-    };
-    analyzer.inspect_body(params, body, None);
-    while !analyzer.found
-        && let Some((params, body, site)) = analyzer.pending.pop()
-    {
-        analyzer.inspect_body(params, body, site);
-    }
-    analyzer.found.then(|| source_span(function.span()))
+    alternatives(semantic, expression)
+        .into_iter()
+        .find_map(|expression| {
+            let function = callable(semantic, expression)?;
+            let (params, body) = match function {
+                AstKind::ArrowFunctionExpression(f) => (&f.params, &*f.body),
+                AstKind::Function(f) => (&f.params, f.body.as_deref()?),
+                _ => return None,
+            };
+            let mut analyzer = MemoSideEffectAnalyzer {
+                semantic,
+                runtime_calls,
+                locals: MemoLocals::default(),
+                found: false,
+                visited: BTreeSet::new(),
+                pending: Vec::new(),
+                arguments: Default::default(),
+            };
+            analyzer.inspect_body(params, body, None);
+            while !analyzer.found
+                && let Some((params, body, site)) = analyzer.pending.pop()
+            {
+                analyzer.inspect_body(params, body, site);
+            }
+            analyzer.found.then(|| source_span(function.span()))
+        })
 }
 
 #[derive(Default)]
@@ -276,6 +298,15 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
                 .unwrap_or(callee),
             _ => callee,
         };
+        let choices = alternatives(self.semantic, callee);
+        let mut resolved = !choices.is_empty();
+        for value in choices {
+            resolved &= self.enqueue_target(value, site);
+        }
+        resolved
+    }
+
+    fn enqueue_target(&mut self, callee: &Expression<'a>, site: Option<NodeId>) -> bool {
         let Some(function) = callable(self.semantic, callee) else {
             return false;
         };

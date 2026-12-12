@@ -2162,3 +2162,39 @@ test('nested assignment getters remain visible when the object also escapes', as
     'let t=0;const obj={nested:{get v(){return n},other:2}};({nested:{other:t}}=obj);const total=t*n',
   )
 })
+
+test('memo calls resolve stored conditional, logical and sequence function values', async () => {
+  for (const choice of [
+    'n>0?write:clean',
+    'write||clean',
+    'write??clean',
+    'clean&&write',
+    '(0,write)',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{const write=()=>hits++;const clean=()=>2;const read=' +
+        choice +
+        ';read();return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const choice of [
+    'n>0?clean:other',
+    'clean||bad',
+    'clean??bad',
+    'bad&&clean',
+    '(bad,clean)',
+  ]) {
+    await assertLiveDouble(
+      'const total=$memo(()=>{const clean=()=>n*2;const other=()=>n*2;const bad=()=>{throw Error()};const read=' +
+        choice +
+        ';return read()})',
+    )
+  }
+  assertStrictDiagnostic(
+    'const write=()=>hits++;const selected=n>0?write:()=>2;const total=$memo(selected)',
+    'FICT-M003',
+    'let hits=0;',
+  )
+})
