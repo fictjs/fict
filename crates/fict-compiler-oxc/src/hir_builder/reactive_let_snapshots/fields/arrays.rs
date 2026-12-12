@@ -46,6 +46,186 @@ impl<'a> LetSnapshots<'_, 'a> {
         Some((target, values))
     }
 
+    // A static callback with no use of a parameter cannot observe that
+    // argument. Unknown callables and nontrivial patterns stay conservative.
+    fn uses_argument(&self, callback: &Expression<'a>, position: usize) -> bool {
+        let params = match literal_members::callable(self.semantic, callback) {
+            Some(AstKind::ArrowFunctionExpression(f)) => &f.params,
+            Some(AstKind::Function(f)) => {
+                let scoping = self.semantic.scoping();
+                if scoping
+                    .root_unresolved_references()
+                    .get("arguments")
+                    .is_some_and(|ids| {
+                        ids.iter().any(|id| {
+                            f.span.contains_inclusive(
+                                self.semantic.reference_span(scoping.get_reference(*id)),
+                            )
+                        })
+                    })
+                {
+                    return true;
+                }
+                &f.params
+            }
+            _ => return true,
+        };
+        let Some(p) = params.items.get(position) else {
+            return params.rest.is_some();
+        };
+        p.initializer.is_some()
+            || p.pattern.get_binding_identifier().is_none_or(|id| {
+                self.semantic
+                    .symbol_references(id.symbol_id())
+                    .any(|r| r.is_read())
+            })
+    }
+
+    pub(super) fn index_aggregate(&self, index: &mut Index, c: &'a CallExpression<'a>) {
+        let global = |name, method| {
+            resolves_to_intact_global_method(
+                self.semantic.scoping(),
+                self.aliases,
+                &c.callee,
+                name,
+                method,
+            )
+        };
+        let arg = |i: usize| c.arguments.get(i)?.as_expression();
+        let (source, method) = if let Some(member) = c.callee.get_member_expr()
+            && let Some(key) = member.static_property_name()
+            && (invocation::ARRAY_CALLBACK_METHODS.contains(&key)
+                || matches!(
+                    key,
+                    "slice"
+                        | "concat"
+                        | "flat"
+                        | "toReversed"
+                        | "join"
+                        | "toString"
+                        | "toLocaleString"
+                        | "includes"
+                        | "indexOf"
+                        | "lastIndexOf"
+                        | "entries"
+                        | "values"
+                ))
+            && self.array_method_intact(c)
+        {
+            (member.object(), key)
+        } else if let Some(source) = arg(0)
+            && global("Array", "from")
+        {
+            (source, "from")
+        } else if let Some(source) = arg(0)
+            && (global("JSON", "stringify")
+                || matches!(c.callee.get_identifier_reference(),Some(id) if id.name=="String" && identifier_symbol(self.semantic.scoping(),id).is_none()))
+        {
+            (source, "serialize")
+        } else {
+            return;
+        };
+        let Some(state) = array_writes(self.semantic, source) else {
+            return;
+        };
+        let id = c.node_id.get();
+        let (result_index, length_only) = match self.semantic.nodes().parent_kind(id) {
+            AstKind::ComputedMemberExpression(m) if m.object.node_id() == id => {
+                let key = static_from_entries_key_name(stored(self.semantic, &m.expression));
+                (
+                    key.as_deref().and_then(array_index),
+                    key.as_deref() == Some("length"),
+                )
+            }
+            AstKind::StaticMemberExpression(m) if m.object.node_id() == id => {
+                (None, m.property.name == "length")
+            }
+            _ => (None, false),
+        };
+        let mut selected = result_index;
+        if matches!(
+            method,
+            "map"
+                | "flatMap"
+                | "from"
+                | "filter"
+                | "some"
+                | "every"
+                | "findIndex"
+                | "findLastIndex"
+        ) && let Some(callback) = arg(usize::from(method == "from"))
+        {
+            let all = method != "from" && self.uses_argument(callback, 2);
+            if all {
+                selected = None;
+            } else if !self.uses_argument(callback, 0) && (method != "filter" || length_only) {
+                return;
+            }
+        }
+        // Maps and slices preserve positional information. A filter or a
+        // reduction may combine several different indices into the result.
+        let mut from = 0;
+        let mut end = state.len;
+        if method == "slice" {
+            let bound = |i| match c.arguments.get(i) {
+                None => Some(if i == 0 { 0 } else { state.len }),
+                Some(_) => {
+                    let n = StaticHookAliasCollector::static_array_integer(stored(
+                        self.semantic,
+                        arg(i)?,
+                    ))?;
+                    Some(if n < 0 {
+                        state.len.saturating_sub(n.unsigned_abs() as usize)
+                    } else {
+                        state.len.min(n as usize)
+                    })
+                }
+            };
+            if let Some(start) = bound(0) {
+                from = start;
+            } else {
+                selected = None;
+            }
+            end = bound(1).unwrap_or(end);
+        }
+        match method {
+            "toReversed" => {
+                if let Some(i) = selected {
+                    if i >= state.len {
+                        return;
+                    }
+                    selected = Some(state.len - 1 - i);
+                }
+            }
+            "map" | "slice" | "from" | "concat" => {}
+            _ => selected = None,
+        }
+        if length_only
+            && matches!(
+                method,
+                "map" | "from" | "slice" | "concat" | "toReversed" | "toSorted"
+            )
+        {
+            return;
+        }
+        if let Some(i) = selected {
+            from = from.saturating_add(i);
+            end = end.min(from.saturating_add(1));
+        }
+        if from >= end {
+            return;
+        }
+        let values = state
+            .slots
+            .range(from..end)
+            .flat_map(|(_, items)| items.iter().flatten())
+            .map(|v| v.node_id())
+            .collect::<BTreeSet<_>>();
+        for value in values {
+            index.elements.entry(value).or_default().push((id, None));
+        }
+    }
+
     pub(super) fn index_array_copy(&self, index: &mut Index, source: &Expression<'a>, id: NodeId) {
         if let Some(state) = array_writes(self.semantic, source) {
             for (i, values) in state.slots {

@@ -397,6 +397,8 @@ impl<'a> LetSnapshots<'_, 'a> {
                 AstKind::CallExpression(c) => {
                     if let Some((source, key)) = literal_members::reflected(self.semantic, c) {
                         read(source, key, None);
+                    } else {
+                        self.index_aggregate(&mut index, c);
                     }
                 }
                 AstKind::VariableDeclarator(d)

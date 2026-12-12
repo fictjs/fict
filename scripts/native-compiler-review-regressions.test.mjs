@@ -5305,3 +5305,55 @@ test('array snapshots follow the inserted value through index changes and remova
     await assertLiveDouble(setup)
   }
 })
+
+test('array consumers observe only reachable snapshot values and used callback inputs', async () => {
+  for (const setup of [
+    'const a=[];a.push(n*2);const total=a.map(function(){return arguments[0]})[0]',
+    'const a=[];a[0]=n*2;const total=a.map(function helper(x){return x})[0]',
+    'const a=[];a[0]=n*2;const total=a.map(x=>x)[0]',
+    'const a=[];a[0]=n*2;const total=a.join()',
+    'const a=[];a.push(n*2);const total=a.reduce((x,y)=>x+y,0)',
+    'const a=[];a.push(n*2);const total=Array.from(a)[0]',
+    'const a=[];a.push(n*2);const total=a.flatMap(x=>[x])[0]',
+    'const a=[];a.push(n*2);const get=()=>a.join();const total=get()',
+    'const a=[];a[0]=n*2;const total=a.map((_,i,values)=>values[i])[0]',
+    'const a=[];a[0]=n*2;const total=a.reduce(x=>x)',
+    'const a=[];a[0]=n*2;const total=a.filter(Boolean)[0]',
+    'const a=[2];a.push(n*2);a.shift();const total=a.map(v=>v)[0]',
+    'const a=[];a.push(n*2);const total=a.includes(2)?2:4',
+    'const a=[2];a.push(n*2);const total=a.slice(1)[0]',
+    'const a=[];a.push(n*2);const total=a.concat()[0]',
+    'const a=[];a.push(n*2);const total=a.flat()[0]',
+    'const a=[1];a.push(n*2);const total=a.toReversed()[0]',
+    'const a=[];a.push(n*2);const total=Array.from(a,x=>x)[0]',
+    'const a=[];a[0]=n*2;const total=String(a)',
+    'const a=[];a[0]=n*2;const total=JSON.parse(JSON.stringify(a))[0]',
+    'const a=[];a[0]=n*2;const xs=a.map(x=>x);const total=xs[0]',
+    'const a=[];a.push(n*2);const total=a.toString()',
+    'const a=[];a[0]=n*2;const total=a.values().next().value',
+    'const a=[];a[0]=n*2;const [total]=a.map(x=>x)',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a=[];a[0]=n*2;const total=a.map(function(){return 2})[0]*n',
+    'const a=[];a[0]=n*2;const total=(a.toReversed()[1]??2)*n',
+    'const a=[];a.push(n*2);const total=a.map(()=>2)[0]*n',
+    'const a=[2];a[1]=n*2;const total=a.map(x=>x)[0]*n',
+    'const a=[];a[0]=n*2;const total=a.map(()=>2)[0]*n',
+    'const a=[];a[0]=n*2;const total=a.map(x=>2)[0]*n',
+    'const a=[];a[0]=n*2;const total=a.map((_,i)=>i+2)[0]*n',
+    'const a=[2];a.push(n*2);a.pop();const v=a.join();const total=v*n',
+    'const a=[];a.push(n*2);a.join();const total=n*2',
+    'const a=[];a.push(n*2);const v=untrack(()=>a.join());const total=v*n',
+    'const a=[2];a.push(n*2);const total=a.slice(0,1)[0]*n',
+    'const a=[];a.push(n*2);const total=Array.from(a,()=>2)[0]*n',
+    'const a=[];a[0]=n*2;a.join=()=>2;const total=a.join()*n',
+    'const a=[];a[0]=n*2;const v=a.join;const total=typeof v==="function"?n*2:0',
+    'const a=[2];a[1]=n*2;const total=Array.from(a)[0]*n',
+    'const a=[];a[0]=n*2;const total=a.map(x=>x).length*n*2',
+    'const a=[];a[0]=n*2;const total=a.filter(()=>false).length+n*2',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})
