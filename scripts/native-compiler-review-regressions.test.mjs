@@ -6669,3 +6669,36 @@ test('select only evaluated class defaults and keep rest identities separate', (
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('preserve write order and default reads in repeated component targets', () => {
+  for (const [declarations, tag] of [
+    ['let View;[View,View]=[()=>null,class{}]', 'View'],
+    ['let View;({A:View,B:View}={A:()=>null,B:class{}})', 'View'],
+    ['let View;({A:View,View}={A:()=>null,View:class{}})', 'View'],
+    ['let View;[View,View=class{}]=[()=>null]', 'View'],
+    ['let View;[View,View=View]=[class{}]', 'View'],
+    ['const [C,View=C]=[class{}]', 'View'],
+    ['let C,View;({C,View=C}={C:class{}})', 'View'],
+    ['let View;[[View],View]=[[()=>null],class{}]', 'View'],
+    ['const UI={};[UI.View,UI.View]=[()=>null,class{}]', 'UI.View'],
+    ['let View;[View,...View]=[()=>null,class{}];const V=View[0]', 'V'],
+    ['let C,View;[C,View=C]=[class{}]', 'View'],
+    ['const {C,View=C}={C:class{}}', 'View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['let View;[View,View]=[class{},()=>null]', 'View'],
+    ['let View;({A:View,B:View}={A:class{},B:()=>null})', 'View'],
+    ['let View;({A:View,View}={A:class{},View:()=>null})', 'View'],
+    ['let View;[View,View=()=>null]=[class{}]', 'View'],
+    ['let View=class{};[View,View=View]=[()=>null]', 'View'],
+    ['const [C,View=C]=[()=>null];class Other{}', 'View'],
+    ['let C=class{},View;({C,View=C}={C:()=>null})', 'View'],
+    ['let View;[[View],View]=[[class{}],()=>null]', 'View'],
+    ['const UI={};[UI.View,UI.View]=[class{},()=>null]', 'UI.View'],
+    ['let View;[View,...View]=[class{},()=>null];const V=View[0]', 'V'],
+    ['let C=class{},View;[C,View=C]=[()=>null]', 'View'],
+    ['let C=class{},View;[C]=[];[View=C]=[]', 'View'],
+  ])
+    assertClassComponent(declarations, tag, false)
+})

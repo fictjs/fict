@@ -6905,37 +6905,6 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
         true
     }
 
-    fn destructuring_value_is_undefined(&self, expression: &Expression<'_>) -> Option<bool> {
-        let expression = expression.get_inner_expression();
-        if matches!(
-            expression,
-            Expression::UnaryExpression(unary) if unary.operator == OxcUnaryOperator::Void
-        ) || static_alias_source_path(self.scoping, expression)
-            .is_some_and(|path| path == StaticAliasPath::unresolved_global("undefined".to_string()))
-        {
-            return Some(true);
-        }
-        matches!(
-            expression,
-            Expression::NullLiteral(_)
-                | Expression::BooleanLiteral(_)
-                | Expression::NumericLiteral(_)
-                | Expression::BigIntLiteral(_)
-                | Expression::StringLiteral(_)
-                | Expression::RegExpLiteral(_)
-                | Expression::TemplateLiteral(_)
-                | Expression::ArrayExpression(_)
-                | Expression::ObjectExpression(_)
-                | Expression::FunctionExpression(_)
-                | Expression::ArrowFunctionExpression(_)
-                | Expression::ClassExpression(_)
-                | Expression::NewExpression(_)
-                | Expression::ThisExpression(_)
-                | Expression::MetaProperty(_)
-        )
-        .then_some(false)
-    }
-
     fn select_destructuring_default<'a>(
         &self,
         initializer: Option<&'a Expression<'a>>,
@@ -6944,7 +6913,7 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
         let Some(initializer) = initializer else {
             return Some((default, true));
         };
-        match self.destructuring_value_is_undefined(initializer) {
+        match super::destructuring_value_is_undefined(self.scoping, initializer) {
             Some(true) => Some((default, true)),
             Some(false) => Some((initializer, false)),
             None => None,
@@ -6987,29 +6956,6 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
         } else {
             self.record_callable_initializer(target, initializer);
         }
-    }
-
-    fn collect_static_array_destructuring_values<'a>(
-        initializer: &'a ArrayExpression<'a>,
-        values: &mut Vec<Option<&'a Expression<'a>>>,
-    ) -> bool {
-        for element in &initializer.elements {
-            match element {
-                ArrayExpressionElement::Elision(_) => values.push(None),
-                ArrayExpressionElement::SpreadElement(spread) => {
-                    let Expression::ArrayExpression(spread) =
-                        spread.argument.get_inner_expression()
-                    else {
-                        return false;
-                    };
-                    if !Self::collect_static_array_destructuring_values(spread, values) {
-                        return false;
-                    }
-                }
-                _ => values.push(Some(element.to_expression())),
-            }
-        }
-        true
     }
 
     fn trailing_stored_array_spread(
@@ -7381,7 +7327,7 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
                     return;
                 }
                 let mut values = Vec::new();
-                if !Self::collect_static_array_destructuring_values(initializer, &mut values) {
+                if !super::collect_static_array_destructuring_values(initializer, &mut values) {
                     return;
                 }
                 let guard = Self::array_iterator_guard();
@@ -8050,7 +7996,7 @@ impl<'semantic> ExecutionStateCollector<'semantic> {
             return;
         }
         let mut values = Vec::new();
-        if !Self::collect_static_array_destructuring_values(initializer, &mut values) {
+        if !super::collect_static_array_destructuring_values(initializer, &mut values) {
             return;
         }
         let guard = Self::array_iterator_guard();

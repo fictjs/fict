@@ -43299,60 +43299,6 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         }
     }
 
-    fn destructuring_value_is_undefined(&self, expression: &Expression<'_>) -> Option<bool> {
-        let expression = expression.get_inner_expression();
-        if matches!(
-            expression,
-            Expression::UnaryExpression(unary) if unary.operator == OxcUnaryOperator::Void
-        ) || static_alias_source_path(self.scoping, expression)
-            .is_some_and(|path| path == StaticAliasPath::unresolved_global("undefined".to_string()))
-        {
-            return Some(true);
-        }
-        matches!(
-            expression,
-            Expression::NullLiteral(_)
-                | Expression::BooleanLiteral(_)
-                | Expression::NumericLiteral(_)
-                | Expression::BigIntLiteral(_)
-                | Expression::StringLiteral(_)
-                | Expression::RegExpLiteral(_)
-                | Expression::TemplateLiteral(_)
-                | Expression::ArrayExpression(_)
-                | Expression::ObjectExpression(_)
-                | Expression::FunctionExpression(_)
-                | Expression::ArrowFunctionExpression(_)
-                | Expression::ClassExpression(_)
-                | Expression::NewExpression(_)
-                | Expression::ThisExpression(_)
-                | Expression::MetaProperty(_)
-        )
-        .then_some(false)
-    }
-
-    fn collect_static_array_assignment_values<'node, 'ast>(
-        array: &'node ArrayExpression<'ast>,
-        values: &mut Vec<Option<&'node Expression<'ast>>>,
-    ) -> bool {
-        for element in &array.elements {
-            match element {
-                ArrayExpressionElement::Elision(_) => values.push(None),
-                ArrayExpressionElement::SpreadElement(spread) => {
-                    let Expression::ArrayExpression(spread) =
-                        spread.argument.get_inner_expression()
-                    else {
-                        return false;
-                    };
-                    if !Self::collect_static_array_assignment_values(spread, values) {
-                        return false;
-                    }
-                }
-                _ => values.push(Some(element.to_expression())),
-            }
-        }
-        true
-    }
-
     fn collect_static_object_assignment_values<'node, 'ast>(
         object: &'node ObjectExpression<'ast>,
         values: &mut BTreeMap<String, &'node Expression<'ast>>,
@@ -43393,7 +43339,7 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         values: &mut Vec<&'node Expression<'ast>>,
     ) -> bool {
         if let AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(default) = target {
-            return match value.map(|value| self.destructuring_value_is_undefined(value)) {
+            return match value.map(|value| destructuring_value_is_undefined(self.scoping, value)) {
                 None | Some(Some(true)) => self.collect_external_assignment_values(
                     &default.binding,
                     Some(&default.init),
@@ -43481,7 +43427,7 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
                     let Expression::ArrayExpression(array) = value.get_inner_expression() else {
                         return false;
                     };
-                    if !Self::collect_static_array_assignment_values(array, &mut source_values) {
+                    if !collect_static_array_destructuring_values(array, &mut source_values) {
                         return false;
                     }
                 }
@@ -45096,6 +45042,62 @@ fn collect_maybe_default_assignment_targets(
     } else if let Some(binding) = assignment_binding(target) {
         collect_pattern_assignment_targets(scoping, binding, targets, projected_targets);
     }
+}
+
+fn destructuring_value_is_undefined(
+    scoping: &Scoping,
+    expression: &Expression<'_>,
+) -> Option<bool> {
+    let expression = expression.get_inner_expression();
+    if matches!(
+        expression,
+        Expression::UnaryExpression(unary) if unary.operator == OxcUnaryOperator::Void
+    ) || static_alias_source_path(scoping, expression)
+        .is_some_and(|path| path == StaticAliasPath::unresolved_global("undefined".to_string()))
+    {
+        return Some(true);
+    }
+    matches!(
+        expression,
+        Expression::NullLiteral(_)
+            | Expression::BooleanLiteral(_)
+            | Expression::NumericLiteral(_)
+            | Expression::BigIntLiteral(_)
+            | Expression::StringLiteral(_)
+            | Expression::RegExpLiteral(_)
+            | Expression::TemplateLiteral(_)
+            | Expression::ArrayExpression(_)
+            | Expression::ObjectExpression(_)
+            | Expression::FunctionExpression(_)
+            | Expression::ArrowFunctionExpression(_)
+            | Expression::ClassExpression(_)
+            | Expression::NewExpression(_)
+            | Expression::ThisExpression(_)
+            | Expression::MetaProperty(_)
+    )
+    .then_some(false)
+}
+
+fn collect_static_array_destructuring_values<'node, 'ast>(
+    array: &'node ArrayExpression<'ast>,
+    values: &mut Vec<Option<&'node Expression<'ast>>>,
+) -> bool {
+    for element in &array.elements {
+        match element {
+            ArrayExpressionElement::Elision(_) => values.push(None),
+            ArrayExpressionElement::SpreadElement(spread) => {
+                let Expression::ArrayExpression(spread) = spread.argument.get_inner_expression()
+                else {
+                    return false;
+                };
+                if !collect_static_array_destructuring_values(spread, values) {
+                    return false;
+                }
+            }
+            _ => values.push(Some(element.to_expression())),
+        }
+    }
+    true
 }
 
 fn assignment_binding<'a, 'r>(

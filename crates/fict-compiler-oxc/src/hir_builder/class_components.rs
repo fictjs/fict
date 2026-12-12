@@ -5,6 +5,10 @@ use super::*;
 use oxc::ast_visit::walk;
 use oxc::syntax::node::NodeId;
 
+// A missing destructured field assigns undefined. Program nodes never occur
+// as values, so this also works for holes that have no expression of their own.
+const MISSING: NodeId = NodeId::ROOT;
+
 pub(super) struct ClassBindingCollector<'s> {
     semantic: &'s Semantic<'s>,
     // Reactive escapes need the original class body, even after a reassignment.
@@ -37,33 +41,20 @@ impl<'s> ClassBindingCollector<'s> {
         Some(value)
     }
 
-    fn defaulted(
-        &self,
-        value: Option<&NodeId>,
-        default: Option<&Expression<'_>>,
-    ) -> Option<NodeId> {
-        value
-            .copied()
-            .filter(|&v| match self.semantic.nodes().get_node(v).kind() {
-                AstKind::UnaryExpression(e) => e.operator != OxcUnaryOperator::Void,
-                AstKind::IdentifierReference(i) if i.name == "undefined" => {
-                    identifier_symbol(self.semantic.scoping(), i).is_some()
-                }
-                _ => true,
-            })
-            .or_else(|| default.map(|v| self.value(v)))
-    }
-
-    fn project<'a, 't>(
-        &self,
-        t: &'t AssignmentTargetMaybeDefault<'a>,
-        value: Option<&NodeId>,
-    ) -> Option<(&'t AssignmentTarget<'a>, NodeId)> {
-        let default = match t {
-            AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(d) => Some(&d.init),
-            _ => None,
+    fn defaulted(&self, value: NodeId, default: &Expression<'_>) -> NodeId {
+        let undefined = match self.semantic.nodes().get_node(value).kind() {
+            AstKind::Program(_) => true,
+            AstKind::UnaryExpression(e) => e.operator == OxcUnaryOperator::Void,
+            AstKind::IdentifierReference(i) if i.name == "undefined" => {
+                identifier_symbol(self.semantic.scoping(), i).is_none()
+            }
+            _ => false,
         };
-        Some((assignment_binding(t)?, self.defaulted(value, default)?))
+        if undefined {
+            self.value(default)
+        } else {
+            value
+        }
     }
 
     fn array_rest(&mut self, id: NodeId, value: NodeId, start: usize) {
@@ -133,13 +124,12 @@ impl<'a> Visit<'a> for ClassBindingCollector<'_> {
         {
             self.bindings.insert(id.symbol_id(), source_span(c.span));
         }
-        let mut pending = vec![(&d.id, Some(self.value(init)))];
-        while let Some((pattern, selected)) = pending.pop() {
+        let mut pending = vec![(&d.id, self.value(init))];
+        while let Some((pattern, value)) = pending.pop() {
             if let BindingPattern::AssignmentPattern(p) = pattern {
-                pending.push((&p.left, self.defaulted(selected.as_ref(), Some(&p.right))));
+                pending.push((&p.left, self.defaulted(value, &p.right)));
                 continue;
             }
-            let Some(value) = selected else { continue };
             if let BindingPattern::BindingIdentifier(id) = pattern {
                 self.values.insert(id.symbol_id(), value);
                 continue;
@@ -147,15 +137,17 @@ impl<'a> Visit<'a> for ClassBindingCollector<'_> {
             let Some(fields) = self.fields.get(&value) else {
                 continue;
             };
+            let first = pending.len();
             if let BindingPattern::ArrayPattern(a) = pattern {
                 for (i, item) in a.elements.iter().enumerate() {
                     if let Some(next) = item {
-                        pending.push((next, fields.get(&i.to_string()).copied()));
+                        pending
+                            .push((next, fields.get(&i.to_string()).copied().unwrap_or(MISSING)));
                     }
                 }
                 if let Some(r) = &a.rest {
                     self.array_rest(r.node_id.get(), value, a.elements.len());
-                    pending.push((&r.argument, Some(r.node_id.get())));
+                    pending.push((&r.argument, r.node_id.get()));
                 }
             } else if let BindingPattern::ObjectPattern(o) = pattern {
                 let mut rest = o.rest.as_ref().map(|_| fields.clone());
@@ -164,14 +156,17 @@ impl<'a> Visit<'a> for ClassBindingCollector<'_> {
                         if let Some(tail) = &mut rest {
                             tail.remove(k.as_ref());
                         }
-                        pending.push((&p.value, fields.get(k.as_ref()).copied()));
+                        pending
+                            .push((&p.value, fields.get(k.as_ref()).copied().unwrap_or(MISSING)));
                     }
                 }
                 if let (Some(r), Some(rest)) = (&o.rest, rest) {
                     self.fields.insert(r.node_id.get(), rest);
-                    pending.push((&r.argument, Some(r.node_id.get())));
+                    pending.push((&r.argument, r.node_id.get()));
                 }
             }
+            // A default can refer to a name initialized earlier in this pattern.
+            pending[first..].reverse();
         }
     }
 
@@ -219,8 +214,34 @@ impl<'a> Visit<'a> for ClassBindingCollector<'_> {
         if a.operator != OxcAssignmentOperator::Assign {
             return;
         }
-        let mut pending = vec![(&a.left, self.value(&a.right))];
-        while let Some((target, value)) = pending.pop() {
+        enum Write<'r, 'a> {
+            Target(&'r AssignmentTarget<'a>),
+            Element(&'r AssignmentTargetMaybeDefault<'a>),
+            Name(&'r oxc::ast::ast::AssignmentTargetPropertyIdentifier<'a>),
+        }
+        let mut pending = vec![(Write::Target(&a.left), self.value(&a.right))];
+        while let Some((next, mut value)) = pending.pop() {
+            let target = match next {
+                Write::Target(t) => t,
+                Write::Element(t) => {
+                    if let AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(d) = t {
+                        value = self.defaulted(value, &d.init);
+                    }
+                    let Some(t) = assignment_binding(t) else {
+                        continue;
+                    };
+                    t
+                }
+                Write::Name(t) => {
+                    if let Some(id) = identifier_symbol(self.semantic.scoping(), &t.binding) {
+                        if let Some(d) = &t.init {
+                            value = self.defaulted(value, d);
+                        }
+                        self.values.insert(id, value);
+                    }
+                    continue;
+                }
+            };
             if let Some(id) = direct_assignment_target_identifier(target)
                 && let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
             {
@@ -234,48 +255,46 @@ impl<'a> Visit<'a> for ClassBindingCollector<'_> {
                 let dest = self.value(m.object());
                 self.fields.entry(dest).or_default().insert(key, value);
             } else if let Some(fields) = self.fields.get(&value) {
+                let first = pending.len();
                 if let AssignmentTarget::ArrayAssignmentTarget(p) = target {
                     for (i, item) in p.elements.iter().enumerate() {
-                        pending.extend(
-                            item.as_ref()
-                                .and_then(|t| self.project(t, fields.get(&i.to_string()))),
-                        );
+                        if let Some(t) = item {
+                            pending.push((
+                                Write::Element(t),
+                                fields.get(&i.to_string()).copied().unwrap_or(MISSING),
+                            ));
+                        }
                     }
                     if let Some(r) = &p.rest {
                         self.array_rest(r.node_id.get(), value, p.elements.len());
-                        pending.push((&r.target, r.node_id.get()));
+                        pending.push((Write::Target(&r.target), r.node_id.get()));
                     }
                 } else if let AssignmentTarget::ObjectAssignmentTarget(p) = target {
                     let mut rest = p.rest.as_ref().map(|_| fields.clone());
                     for prop in &p.properties {
-                        let key = match prop {
+                        let (key, write) = match prop {
                             AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(t) => {
-                                let k = t.binding.name.as_str();
-                                if let Some(id) =
-                                    identifier_symbol(self.semantic.scoping(), &t.binding)
-                                    && let Some(v) = self.defaulted(fields.get(k), t.init.as_ref())
-                                {
-                                    self.values.insert(id, v);
-                                }
-                                k.to_owned()
+                                (t.binding.name.as_str().into(), Write::Name(t))
                             }
                             AssignmentTargetProperty::AssignmentTargetPropertyProperty(t) => {
                                 let Some(k) = t.name.static_name() else {
                                     continue;
                                 };
-                                pending.extend(self.project(&t.binding, fields.get(k.as_ref())));
-                                k.into_owned()
+                                (k, Write::Element(&t.binding))
                             }
                         };
+                        pending.push((write, fields.get(key.as_ref()).copied().unwrap_or(MISSING)));
                         if let Some(tail) = &mut rest {
-                            tail.remove(&key);
+                            tail.remove(key.as_ref());
                         }
                     }
                     if let (Some(r), Some(rest)) = (&p.rest, rest) {
                         self.fields.insert(r.node_id.get(), rest);
-                        pending.push((&r.target, r.node_id.get()));
+                        pending.push((Write::Target(&r.target), r.node_id.get()));
                     }
                 }
+                // Expand only this level in reverse so writes execute left to right.
+                pending[first..].reverse();
             }
         }
     }
