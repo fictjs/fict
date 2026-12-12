@@ -890,15 +890,7 @@ impl<'a> Visit<'a> for SignalMethodCalls<'_> {
                         | ("Reflect", "set" | "deleteProperty")
                 )
             {
-                if method == "assign" {
-                    self.contracts.copies.insert(span);
-                }
-                // Reflect.set can direct a write to a distinct fourth argument.
-                if method == "set" && call.arguments.len() > 3 {
-                    self.contracts.writes.insert(span);
-                } else {
-                    self.contracts.writes_first.insert(span);
-                }
+                self.contracts.writes_first.insert(span, method.clone());
             }
         }
         if let Some(member) = call.callee.get_member_expr()

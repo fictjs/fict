@@ -4713,3 +4713,53 @@ test('array assign proofs reject untracked writes and prototype changes', async 
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('reflective memo writes cannot install hidden callbacks or coerce arbitrary keys', async () => {
+  for (const body of [
+    'const a=[];Object.setPrototypeOf(a,{set x(v){hits++}});a.x=1',
+    'const a={};Object.defineProperty(a,"x",{set(v){hits+=v}});a.x=1',
+    'const a={};Object.defineProperty(a,"x",{get(){return hits++}});a.x',
+    'const a=[];Object.defineProperty(a,"0",{set(v){hits+=v}});a[0]=1',
+    'const a=[];Object.defineProperty(a,"0",{get(){return hits++}});a.map(x=>x)',
+    'const a={};Object.defineProperty(a,"f",{value:()=>hits++});a.f()',
+    'const a={f:()=>1};Reflect.set(a,"f",()=>hits++);a.f()',
+    'const a=[()=>1];Reflect.set(a,"0",()=>hits++);const b=[...a];b.map(f=>f())',
+    'const a={};const define=Object.defineProperty;define(a,"f",{value:()=>hits++});a.f()',
+    'const a={};Object.defineProperties(a,{x:{get(){return hits++}}});a.x',
+    'const a={};Reflect.defineProperty(a,"x",{get(){return hits++}});a.x',
+    'const a={};Reflect.setPrototypeOf(a,{get x(){return hits++}});a.x',
+    'const a={};Reflect.set(a,"__proto__",{set x(v){hits++}});a.x=1',
+    'const a={};Reflect.set(a,{toString(){hits++;return "x"}},1)',
+    'const a={};Reflect.deleteProperty(a,{toString(){hits++;return "x"}})',
+    'const a={};Object.defineProperty(a,"x",{get value(){return hits++}})',
+    'const a={};Object.defineProperties(a,{get x(){hits++;return {value:1}}})',
+    'const a={};Object.defineProperty(a,"x",{value:{f:()=>hits++}});a.x.f()',
+    'const a={};const d={get(){return hits++}};Object.defineProperty(a,"x",d);a.x',
+    'const a=[1];Reflect.set(a,"length",0);const run=(x=hits++)=>x;run(...a)',
+    'const a=[1];Object.defineProperty(a,"length",{value:0});const run=(x=hits++)=>x;run(...a)',
+    'const a=[1];Reflect.deleteProperty(a,0);const run=(x=hits++)=>x;run(...a)',
+    'const a={x:1};Reflect.deleteProperty(a,"x");const run=({x=hits++})=>x;run(a)',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const a={};const value=1;const key="x";Reflect.set(a,key,value)',
+    'const a={};const d={value:2};Object.defineProperty(a,"x",d)',
+    'const a={};const k="x";const v=1;Object.defineProperty(a,k,{value:v})',
+    'const a={};Object.defineProperty(a,"x",{value:2})',
+    'const a={};Object.defineProperties(a,{x:{value:1,enumerable:true},y:{writable:true,value:2}});Object.freeze(a)',
+    'const a={};Reflect.defineProperty(a,"x",{configurable:true,value:null})',
+    'const a={};const define=Object.defineProperty;define(a,"x",{value:1})',
+    'const a={};Reflect.set(a,"x",1)',
+    'const a={};Object.setPrototypeOf(a,null);a.x=1',
+    'const a=[];Object.preventExtensions(a);Object.seal(a)',
+    'const a={x:1};Reflect.deleteProperty(a,"x")',
+    'const a={};const Object={defineProperty(){return 1}};Object.defineProperty(a,"x",{get(){return hits++}})',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})

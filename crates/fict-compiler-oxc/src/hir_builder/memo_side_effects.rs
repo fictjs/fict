@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fict_diagnostics::SourceSpan;
 use oxc::{
@@ -106,8 +106,15 @@ pub(super) struct RuntimeCallContracts {
     pub(super) replaced_array_prototypes: BTreeSet<String>,
     pub(super) intact_array_methods: BTreeSet<(u32, u32)>,
     pub(super) writes: BTreeSet<(u32, u32)>,
-    pub(super) copies: BTreeSet<(u32, u32)>,
-    pub(super) writes_first: BTreeSet<(u32, u32)>,
+    pub(super) writes_first: BTreeMap<(u32, u32), String>,
+}
+
+impl RuntimeCallContracts {
+    fn copies(&self, call: &CallExpression<'_>) -> bool {
+        self.writes_first
+            .get(&(call.span.start, call.span.end))
+            .is_some_and(|method| method == "assign")
+    }
 }
 
 /// Locate memo callbacks that perform work when evaluated. Functions merely created or
@@ -322,10 +329,7 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
                     });
                 let member = match parents.next() {
                     Some(AstKind::CallExpression(c))
-                        if self
-                            .runtime_calls
-                            .copies
-                            .contains(&(c.span.start, c.span.end))
+                        if self.runtime_calls.copies(c)
                             && c.arguments.first().is_some_and(|a| {
                                 a.span() == nodes.get_node(reference.node_id()).kind().span()
                             })
@@ -570,18 +574,89 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         false
     }
 
+    // A fresh target alone cannot prove a reflective operation is isolated.
+    // Converting a key or a descriptor can invoke user code, and a newly
+    // installed accessor, prototype or callable can run on a later local read.
+    fn plain_metadata_write(
+        &self,
+        call: &CallExpression<'a>,
+        method: &str,
+        target: &Expression<'a>,
+        array: bool,
+    ) -> bool {
+        use super::literal_members::{single_use, stored};
+        let arg = |i: usize| {
+            call.arguments
+                .get(i)
+                .and_then(Argument::as_expression)
+                .map(Expression::get_inner_expression)
+        };
+        let data = |expr: &Expression<'_>| {
+            let value = stored(self.semantic, expr);
+            is_plain_primitive_memo_value(value)
+                && !matches!(value, Expression::UnaryExpression(u) if u.operator == UnaryOperator::Void)
+        };
+        let descriptor = |expr: &Expression<'_>| {
+            if !single_use(self.semantic, expr) {
+                return false;
+            }
+            let Expression::ObjectExpression(obj) = stored(self.semantic, expr) else {
+                return false;
+            };
+            obj.properties.iter().all(|entry| {
+                let ObjectPropertyKind::ObjectProperty(p) = entry else {
+                    return false;
+                };
+                p.kind == PropertyKind::Init
+                    && !p.computed
+                    && data(&p.value)
+                    && matches!(
+                        p.key.static_name().as_deref(),
+                        Some("value" | "writable" | "configurable" | "enumerable")
+                    )
+            })
+        };
+        let safe_key = |name: &str| name != "__proto__" && (!array || name != "length");
+        let key = || {
+            arg(1)
+                .and_then(|expr| super::static_from_entries_key_name(stored(self.semantic, expr)))
+                .is_some_and(|name| safe_key(&name))
+        };
+        match method {
+            "freeze" | "seal" | "preventExtensions" => true,
+            "setPrototypeOf" => matches!(arg(1), Some(Expression::NullLiteral(_))),
+            "set" => call.arguments.len() == 3 && key() && arg(2).is_some_and(data),
+            "deleteProperty" => key() && (!array || single_use(self.semantic, target)),
+            "defineProperty" => key() && arg(2).is_some_and(descriptor),
+            "defineProperties" => {
+                let Some(Expression::ObjectExpression(props)) = arg(1) else {
+                    return false;
+                };
+                props.properties.iter().all(|entry| {
+                    let ObjectPropertyKind::ObjectProperty(p) = entry else {
+                        return false;
+                    };
+                    p.kind == PropertyKind::Init
+                        && p.key.static_name().as_deref().is_some_and(safe_key)
+                        && descriptor(&p.value)
+                })
+            }
+            _ => false,
+        }
+    }
+
     fn is_effectful_call(&self, call: &CallExpression<'_>) -> bool {
         let span = (call.span.start, call.span.end);
         if self.runtime_calls.writes.contains(&span) {
             return true;
         }
-        if self.runtime_calls.writes_first.contains(&span) {
+        if let Some(method) = self.runtime_calls.writes_first.get(&span) {
             // The write is isolated only on a plain target constructed during this
             // evaluation. Object.assign can also trigger a setter on the target.
             let Some(target) = call.arguments.first().and_then(Argument::as_expression) else {
                 return true;
             };
-            let copy = self.runtime_calls.copies.contains(&span);
+            let copy = method == "assign";
             let target = if copy {
                 if call.arguments.iter().skip(1).any(|arg| {
                     arg.as_expression().is_none_or(|source| {
@@ -597,6 +672,16 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
             let literal = self
                 .local_literal(target)
                 .unwrap_or(target.get_inner_expression());
+            if !copy
+                && !self.plain_metadata_write(
+                    call,
+                    method,
+                    target,
+                    matches!(literal, Expression::ArrayExpression(_)),
+                )
+            {
+                return true;
+            }
             return !match literal {
                 Expression::ArrayExpression(_) => {
                     !copy || super::literal_members::assigned_indices(self.semantic, call).is_some()
@@ -788,11 +873,7 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
         for getter in self.arguments.reflected_getters(self.semantic, call) {
             self.enqueue_call(getter, invocation::Site::new(call.node_id()));
         }
-        if self
-            .runtime_calls
-            .copies
-            .contains(&(call.span.start, call.span.end))
-        {
+        if self.runtime_calls.copies(call) {
             for source in call
                 .arguments
                 .iter()
