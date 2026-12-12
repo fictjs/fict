@@ -1669,3 +1669,44 @@ test('destructured results inherit synchronous iterator dependencies', async () 
   ])
     await assertLiveDouble(setup)
 })
+
+function assertStrictDiagnostic(body, code, declarations = '') {
+  const source = `import {$state,$memo,$effect,untrack} from 'fict';${declarations}
+    function App(){let n=$state(1);${body};return <button onClick={()=>n++}>{n}:{total}</button>}`
+  for (const fineGrainedDom of [true, false]) {
+    for (const strictGuarantee of [true, false]) {
+      const result = transform(source, { fineGrainedDom, strictGuarantee })
+      const diagnostic = result.diagnostics.find(d => d.code === code)
+      assert.equal(diagnostic?.severity, strictGuarantee ? 'error' : 'warning', body)
+      assert.equal(Boolean(result.code), !strictGuarantee, body)
+    }
+  }
+}
+
+test('mutable snapshots track scalar calls, transfers, invoked readers and assignment patterns', async () => {
+  for (const setup of [
+    'const v=Math.max(0,n*2);let total=0;total=v',
+    'const v=String(n*2);let total=0;total=v',
+    'const double=x=>x*2;const v=double(n);let total=0;total=v',
+    'let t=0;t=n*2;let total=0;total=t',
+    'let t=0;t=n*2;let copy=t;const total=copy',
+    'let t=0;t=n*2;const total=t;t=0',
+    'let t=0;t=n*2;const read=()=>t;const total=read()',
+    'let t=0;t=n*2;function read(){return t}const total=read()',
+    'let t=0;t=n*2;const read=()=>t;const total=$memo(read)',
+    'let t=0;t=n*2;const total=(()=>t)()',
+    'let total=0;({total=n*2}={})',
+    'let total=0;({value:total=n*2}={})',
+    'let total=0;[total=n*2]=[]',
+    'let total=0;({[n]:total}={1:2,2:4})',
+  ])
+    assertStrictDiagnostic(setup, 'FICT-R006')
+
+  for (const setup of [
+    'let t=0;t=n+0;t=1;const total=n*2',
+    'let t=0;t=n+0;let copy=0;copy=t;copy=1;const total=copy*n*2',
+    'let t=0;t=n+0;const read=()=>t;const saved=untrack(read);const total=saved*n*2',
+    'let t=0;t=n+0;const read=()=>t;const total=n*2',
+  ])
+    await assertLiveDouble(setup)
+})

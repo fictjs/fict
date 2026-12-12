@@ -48,10 +48,12 @@ impl Builder<'_, '_> {
             owned_calls,
             roots: reactive_symbols.union(state_symbols).copied().collect(),
             state: state_symbols,
-            reader_calls: calls
+            containers: calls
                 .iter()
                 .filter(|call| {
-                    call.hook.is_none() && self.synchronous_reads.contains_key(&call.span)
+                    call.hook.is_some()
+                        || call.reactive_kind.is_some()
+                        || call.runtime_creation_kind.is_some()
                 })
                 .map(|call| call.span)
                 .collect(),
@@ -80,7 +82,6 @@ impl Builder<'_, '_> {
                 let symbol = identifier.symbol_id();
                 if state_symbols.contains(&symbol)
                     || !self.semantic.scoping().symbol_is_mutated(symbol)
-                    || !analysis.has_consumer(symbol, owner, hook, &mut BTreeSet::new())
                 {
                     continue;
                 }
@@ -114,7 +115,7 @@ struct LetSnapshots<'s, 'a> {
     owned_calls: BTreeSet<(u32, u32)>,
     roots: BTreeSet<SymbolId>,
     state: &'s BTreeSet<SymbolId>,
-    reader_calls: BTreeSet<SourceSpan>,
+    containers: BTreeSet<SourceSpan>,
     imports: &'s runtime_callbacks::RuntimeImports,
     aliases: &'s StaticHookAliases,
 }
@@ -170,12 +171,15 @@ impl<'a> LetSnapshots<'_, 'a> {
     ) -> Option<Span> {
         let nodes = self.semantic.nodes();
         let symbol = identifier.symbol_id();
-        let overwritten_before = self.last_statement_assignment(symbol, owner);
-        let killed = |node: NodeId, span: Span| {
-            overwritten_before.is_some_and(|position| span.end <= position)
-                && self.enclosing_function(node) == Some(owner)
+        let used = |node: NodeId, span: Span| {
+            let start = if self.enclosing_function(node) == Some(owner) {
+                span.end
+            } else {
+                0
+            };
+            self.has_consumer(symbol, owner, hook, start)
         };
-        if !killed(declarator.node_id.get(), declarator.span) {
+        if used(declarator.node_id.get(), declarator.span) {
             let init = literal_members::destructured_value(self.semantic, declarator, symbol)
                 .or(declarator.init.as_ref());
             if init.is_some_and(|init| {
@@ -214,17 +218,16 @@ impl<'a> LetSnapshots<'_, 'a> {
                         | AstKind::ArrowFunctionExpression(_) => Some(None),
                         _ => None,
                     })??;
-                (!killed(assignment_node, assignment.span)
-                    && !self.in_region_control_flow(assignment_node, hook)
-                    && self.write_is_reactive(assignment, reference.node_id()))
+                (!self.in_region_control_flow(assignment_node, hook)
+                    && self.write_is_reactive(assignment, reference.node_id())
+                    && used(assignment_node, assignment.span))
                 .then_some(assignment.span)
             })
             .min_by_key(|span| (span.start, span.end))
     }
 
-    /// Start of the last unconditional `symbol = ...` statement in the owner body. Setup writes
-    /// before it are overwritten before any later consumer can read them.
-    fn last_statement_assignment(&self, symbol: SymbolId, owner: NodeId) -> Option<u32> {
+    /// A setup write kills this value only after earlier readers have consumed it.
+    fn next_overwrite(&self, symbol: SymbolId, owner: NodeId, start: u32) -> Option<u32> {
         let nodes = self.semantic.nodes();
         self.semantic
             .symbol_references(symbol)
@@ -236,10 +239,11 @@ impl<'a> LetSnapshots<'_, 'a> {
                     return None;
                 };
                 (expression.operator == oxc::syntax::operator::AssignmentOperator::Assign
+                    && expression.span.start >= start
                     && self.is_unconditional_setup(assignment, owner))
-                .then_some(expression.span.start)
+                .then_some(expression.span.end)
             })
-            .max()
+            .min()
     }
 
     /// Whether `node` is evaluated exactly once by a statement directly in the owner body.
@@ -315,6 +319,23 @@ impl<'a> LetSnapshots<'_, 'a> {
     }
 
     fn write_is_reactive(&self, assignment: &AssignmentExpression<'a>, reference: NodeId) -> bool {
+        let nodes = self.semantic.nodes();
+        for parent in nodes
+            .ancestors(reference)
+            .take_while(|n| n.id() != assignment.node_id.get())
+        {
+            let input = match parent.kind() {
+                AstKind::AssignmentTargetPropertyIdentifier(p) => p.init.as_ref(),
+                AstKind::AssignmentTargetPropertyProperty(p) if p.computed => {
+                    p.name.as_expression()
+                }
+                AstKind::AssignmentTargetWithDefault(p) => Some(&p.init),
+                _ => None,
+            };
+            if input.is_some_and(|e| self.reads_source(e, &mut BTreeSet::new())) {
+                return true;
+            }
+        }
         if self.is_container_reference(&assignment.right) {
             return false;
         }
@@ -323,7 +344,6 @@ impl<'a> LetSnapshots<'_, 'a> {
         }
         // A synchronous iteration callback (`items.forEach(item => { total += item })`) stores
         // values derived from its reactive receiver.
-        let nodes = self.semantic.nodes();
         let Some(callback) = self.enclosing_function(reference) else {
             return false;
         };
@@ -335,8 +355,8 @@ impl<'a> LetSnapshots<'_, 'a> {
     }
 
     /// Whether `expression` is a whole hook or factory result, such as `state = other` for
-    /// `const other = useCounter()`. Storing the object keeps its accessors live; only the
-    /// value macros and calls known to synchronously read captured state store a value.
+    /// `const other = useCounter()`. Only recognized containers preserve live accessors.
+    /// Ordinary calls such as String(n) and Math.max(n, 0) can produce scalar values.
     fn is_container_reference(&self, expression: &Expression<'_>) -> bool {
         let Expression::Identifier(identifier) = expression.get_inner_expression() else {
             return false;
@@ -355,10 +375,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         matches!(
             declarator.init.as_ref().map(Expression::get_inner_expression),
             Some(Expression::CallExpression(call))
-                if !self.reader_calls.contains(&source_span(call.span))
-                    && !matches!(call.callee.get_inner_expression(),
-                    Expression::Identifier(callee)
-                        if matches!(callee.name.as_str(), "$state" | "$memo" | "$async"))
+                if self.containers.contains(&source_span(call.span))
         )
     }
 
@@ -384,20 +401,34 @@ impl<'a> LetSnapshots<'_, 'a> {
             })
     }
 
-    fn has_consumer(
-        &self,
-        symbol: SymbolId,
-        owner: NodeId,
-        hook: bool,
-        active: &mut BTreeSet<SymbolId>,
-    ) -> bool {
-        if !active.insert(symbol) {
-            return false;
+    /// Follow transfers in source order. An alias can outlive an overwrite of the
+    /// original. Use a worklist so long chains and cycles cannot recurse indefinitely.
+    fn has_consumer(&self, symbol: SymbolId, owner: NodeId, hook: bool, start: u32) -> bool {
+        let mut pending = vec![(symbol, start, false)];
+        let mut visited = BTreeSet::new();
+        while let Some((symbol, start, reader)) = pending.pop() {
+            if !visited.insert((symbol, start, reader)) {
+                continue;
+            }
+            let end = self
+                .next_overwrite(symbol, owner, start)
+                .unwrap_or(u32::MAX);
+            for reference in self
+                .semantic
+                .symbol_references(symbol)
+                .filter(|r| r.is_read())
+            {
+                let node = reference.node_id();
+                let pos = self.semantic.nodes().get_node(node).kind().span().start;
+                if self.enclosing_function(node) == Some(owner) && !(start..end).contains(&pos) {
+                    continue;
+                }
+                if self.is_consumer_read(node, owner, hook, reader, &mut pending) {
+                    return true;
+                }
+            }
         }
-        self.semantic
-            .symbol_references(symbol)
-            .filter(|reference| reference.is_read())
-            .any(|reference| self.is_consumer_read(reference.node_id(), owner, hook, active))
+        false
     }
 
     fn is_consumer_read(
@@ -405,10 +436,11 @@ impl<'a> LetSnapshots<'_, 'a> {
         node: NodeId,
         owner: NodeId,
         hook: bool,
-        active: &mut BTreeSet<SymbolId>,
+        mut reader: bool,
+        pending: &mut Vec<(SymbolId, u32, bool)>,
     ) -> bool {
         let nodes = self.semantic.nodes();
-        let mut deferred = false;
+        let read = nodes.get_node(node).kind().span();
         // A hook returns its own values: only a local returned unchanged, or as a member of the
         // returned object or array literal, becomes a returned accessor. A computed return is a
         // setup value either way.
@@ -431,40 +463,59 @@ impl<'a> LetSnapshots<'_, 'a> {
                     let handler = name.len() > 2
                         && name.starts_with("on")
                         && name[2..].starts_with(|c: char| c.is_ascii_uppercase());
-                    return !handler && name != "ref";
+                    return !reader && !handler && name != "ref";
                 }
                 AstKind::JSXExpressionContainer(_) => {
                     if !matches!(nodes.parent_kind(ancestor.id()), AstKind::JSXAttribute(_)) {
-                        return true;
+                        return !reader;
                     }
                 }
                 AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => {
                     if ancestor.id() == owner {
                         return false;
                     }
-                    let span = ancestor.kind().span();
-                    let (_, parent) = self.skip_parentheses(ancestor.id());
-                    if let AstKind::CallExpression(call) = parent
-                        && call
-                            .arguments
-                            .first()
-                            .is_some_and(|first| first.span() == span)
-                        && self.owned_calls.contains(&(call.span.start, call.span.end))
+                    if let AstKind::Function(f) = ancestor.kind()
+                        && f.is_declaration()
+                        && let Some(id) = &f.id
                     {
+                        pending.push((id.symbol_id(), 0, true));
+                        return false;
+                    }
+                    reader = true;
+                }
+                AstKind::CallExpression(call) => {
+                    if self.is_untrack(call) {
+                        return false;
+                    }
+                    if self.owned_calls.contains(&(call.span.start, call.span.end)) {
                         return true;
                     }
-                    deferred = true;
+                    if reader && call.callee.span().contains_inclusive(read) {
+                        reader = false;
+                    }
                 }
-                AstKind::ReturnStatement(_) if !deferred => {
-                    return (!hook || bare)
-                        && self.enclosing_function(ancestor.id()) == Some(owner);
+                AstKind::ReturnStatement(_)
+                    if self.enclosing_function(ancestor.id()) == Some(owner) =>
+                {
+                    return !reader && (!hook || bare);
                 }
-                AstKind::VariableDeclarator(declarator) if !deferred => {
-                    return declarator.kind == VariableDeclarationKind::Const
-                        && declarator.init.is_some()
-                        && self.enclosing_function(ancestor.id()) == Some(owner)
-                        && matches!(&declarator.id, BindingPattern::BindingIdentifier(derived)
-                            if self.has_consumer(derived.symbol_id(), owner, hook, active));
+                AstKind::AssignmentExpression(a)
+                    if a.right.span().contains_inclusive(read)
+                        && self.enclosing_function(ancestor.id()) == Some(owner) =>
+                {
+                    if let Some(id) = direct_assignment_target_identifier(&a.left)
+                        && let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
+                    {
+                        pending.push((symbol, a.span.end, reader));
+                    }
+                }
+                AstKind::VariableDeclarator(decl)
+                    if self.enclosing_function(ancestor.id()) == Some(owner) =>
+                {
+                    for id in decl.id.get_binding_identifiers() {
+                        pending.push((id.symbol_id(), decl.span.end, reader));
+                    }
+                    return false;
                 }
                 _ => {}
             }
