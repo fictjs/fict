@@ -136,6 +136,9 @@ impl<'a> Visit<'a> for Schedule<'a> {
             AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => {
                 self.stack.pop();
             }
+            AstKind::UnaryExpression(u) if u.operator == OxcUnaryOperator::Delete => {
+                self.current().operations.push(node.node_id())
+            }
             AstKind::VariableDeclarator(_)
             | AstKind::AssignmentExpression(_)
             | AstKind::ObjectExpression(_)
@@ -278,6 +281,13 @@ impl<'s> ClassBindingCollector<'s> {
                     AstKind::ObjectExpression(o) => self.object(o),
                     AstKind::ArrayExpression(a) => self.array(a),
                     AstKind::AssignmentExpression(a) => self.assign(a),
+                    AstKind::UnaryExpression(u) => {
+                        if let Some(m) = u.argument.get_inner_expression().get_member_expr()
+                            && let Some(key) = literal_members::member_key(self.semantic, m)
+                        {
+                            self.remove(self.value(m.object()), key);
+                        }
+                    }
                     AstKind::JSXElement(e) => self.check(e),
                     AstKind::NewExpression(n) => {
                         // Push derived classes first. Their fields run after the
@@ -336,6 +346,17 @@ impl<'s> ClassBindingCollector<'s> {
         let arg = |i: usize| c.arguments.get(i)?.as_expression();
         let dest = self.value(arg(0)?);
         match (global.as_str(), method.as_str()) {
+            ("Reflect", "get" | "set" | "deleteProperty") => {
+                let key =
+                    static_from_entries_key_name(literal_members::stored(self.semantic, arg(1)?))?;
+                let receiver = |index| arg(index).map_or(dest, |x| self.value(x));
+                match method.as_str() {
+                    "get" => return self.read(dest, &key, receiver(2)),
+                    "set" => self.put(receiver(3), key, self.value(arg(2)?)),
+                    _ => self.remove(dest, key),
+                }
+                None
+            }
             ("Object", "assign") => {
                 for source in c.arguments.iter().skip(1) {
                     for (key, value) in self.copy(self.value(source.as_expression()?)) {
@@ -368,6 +389,12 @@ impl<'s> ClassBindingCollector<'s> {
         self.values.insert(symbol, value);
         if let AstKind::Class(c) = self.semantic.nodes().get_node(value).kind() {
             self.bindings.insert(symbol, source_span(c.span));
+        }
+    }
+
+    fn remove(&mut self, dest: NodeId, key: String) {
+        if let Some(old) = self.fields.get_mut(&dest).and_then(|f| f.remove(&key)) {
+            self.changes.push(Change::Field(dest, key, Some(old)));
         }
     }
 
@@ -430,8 +457,12 @@ impl<'s> ClassBindingCollector<'s> {
             .collect()
     }
 
-    fn member(&self, mut owner: NodeId, key: &str) -> Option<NodeId> {
-        let mut slot = self.raw_member(owner, key)?;
+    fn member(&self, owner: NodeId, key: &str) -> Option<NodeId> {
+        self.read(owner, key, owner)
+    }
+
+    fn read(&self, source: NodeId, key: &str, mut owner: NodeId) -> Option<NodeId> {
+        let mut slot = self.raw_member(source, key)?;
         let mut path: Vec<String> = Vec::new();
         let mut seen = BTreeSet::new();
         loop {

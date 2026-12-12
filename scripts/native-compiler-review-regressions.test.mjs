@@ -7217,3 +7217,33 @@ test('follow the identity of native object merges and frozen JSX namespaces', ()
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('resolve reflected components on the selected receiver and drop deleted slots', () => {
+  for (const [declarations, tag] of [
+    ["const UI={};Reflect.set(UI,'View',class{})", 'UI.View'],
+    ["const UI={};Reflect.set({},'View',class{},UI)", 'UI.View'],
+    ["const k='View';const UI={};Reflect.set(UI,k,class{})", 'UI.View'],
+    ["const UI={View:class{}};const View=Reflect.get(UI,'View')", 'View'],
+    ["const UI={get View(){return this.C}};const View=Reflect.get(UI,'View',{C:class{}})", 'View'],
+    ['const UI={View:class{}};function later(){delete UI.View}', 'UI.View'],
+    [
+      'class A {static View=class{}}class UI extends A {static View=()=>null}delete UI.View',
+      'UI.View',
+    ],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ["const UI={View:class{}};Reflect.set(UI,'View',()=>null)", 'UI.View'],
+    ["const UI={View:class{}};Reflect.deleteProperty(UI,'View')", 'UI.View'],
+    ['const UI={View:class{}};delete UI.View', 'UI.View'],
+    ["const UI={View:class{}};delete (UI as any)['View']", 'UI.View'],
+    ["const UI={View:()=>null};Reflect.set(UI,'View',class{},{})", 'UI.View'],
+    ["const Reflect={set(){}};const UI={};Reflect.set(UI,'View',class{})", 'UI.View'],
+    [
+      "const UI={C:class{},get View(){return this.C}};const View=Reflect.get(UI,'View',{C:()=>null})",
+      'View',
+    ],
+    ['const UI={View:class{}};delete UI.View;const A={View:()=>null,...UI}', 'A.View'],
+  ])
+    assertClassComponent(declarations, tag, false)
+})
