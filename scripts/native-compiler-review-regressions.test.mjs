@@ -4630,3 +4630,86 @@ test('conditional removal exposes live defaults in spread and apply', async () =
     assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
   }
 })
+
+test('assigning local array data respects source order and keeps getter and receiver checks', async () => {
+  for (const body of [
+    'const a=[()=>0];Object.assign(a,{0:()=>hits++});a.map(f=>f())',
+    'const a=[()=>0];Object.assign(a,[()=>hits++]);a.map(f=>f())',
+    'const a=[()=>0];Object.assign(a,{0:()=>hits++});a[0]()',
+    'const a=[()=>0];Object.assign(a,{1:()=>hits++});a.shift();a.map(f=>f())',
+    'const a=[()=>0];Object.assign(a,{0:()=>hits++});const b=[...a];b.map(f=>f())',
+    'const a=[1];Object.assign(a,{length:0});const run=(v=hits++)=>v;run(...a)',
+    'const a={f:()=>0};const b=a;Object.assign(b,{f:()=>hits++});a.f()',
+    'const a=[()=>0];const b=a;Object.assign(b,{0:()=>hits++});a.map(f=>f())',
+    'const a=[()=>0];Object.assign(a,[()=>hits++]);const b=[...a];b.map(f=>f())',
+    'const a=[()=>0];Object.assign(a,{0:()=>1},{0:()=>hits++});const b=[...a];b.map(f=>f())',
+    'const a=[];Object.assign(a,{map:()=>hits++});a.map(()=>0)',
+    'const a=[];Object.assign(a,{get 0(){return hits++}})',
+    'const a={set x(v){hits+=v}};const b=a;Object.assign(b,{x:1})',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const a=[()=>hits++];Object.assign(a,{0:()=>1});a.map(f=>f())',
+    'const a=[()=>hits++];Object.assign(a,[()=>1]);a.map(f=>f())',
+    'const a=[()=>hits++];Object.assign(a,{0:()=>1});a[0]()',
+    'const a=[()=>hits++];Object.assign(a,{length:0});a.map(f=>f())',
+    'const a=[()=>hits++];Object.assign(a,{0:()=>1});a.shift();a.map(f=>f())',
+    'const a={f:()=>hits++};const b=a;Object.assign(b,{f:()=>1});a.f()',
+    'const a=[()=>hits++];const b=a;Object.assign(b,{0:()=>1});a.map(f=>f())',
+    'const a={x:1};const b=a;Object.assign(b,{x:2})',
+    'const a=[];const b=a;Object.assign(b,{0:2})',
+    'const a=[()=>hits++];Object.assign(a,{0:()=>hits++},{0:()=>1});const b=[...a];b.map(f=>f())',
+    'const a=[()=>hits++];const src={0:()=>1};Object.assign(a,src);a.map(f=>f())',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('Object.assign updates array length before reactive default reads', async () => {
+  for (const [setup, expr] of [
+    ['const a=[1];Object.assign(a,{length:0});const run=(x=n*2)=>x;', 'run(...a)'],
+    ['const a=[1,2];Object.assign(a,{length:1});const run=(x,y=n*2)=>y;', 'run.apply(null,a)'],
+    ['const a=[1];const b=a;Object.assign(b,{length:0});const run=(x=n*2)=>x;', 'run(...a)'],
+    ['const a=[1];Object.assign(a,{length:0,0:2});const run=(x=n*2)=>x;', 'run(...a)'],
+    ['const a=[1];const copy=Object.assign;copy(a,{length:0});const run=(x=n*2)=>x;', 'run(...a)'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+})
+
+test('array assign proofs reject untracked writes and prototype changes', async () => {
+  for (const body of [
+    'const a={};const key="__proto__";Object.assign(a,{[key]:{set f(v){hits++}}});a.f=1',
+    'const a={};Object.assign(a,{["__"+"proto__"]:{set f(v){hits++}}});a.f=1',
+    'const a={};const o={["__proto__"]:{set f(v){hits++}}};Object.assign(a,{...o});a.f=1',
+    'const a={};const o={child:{["__proto__"]:{set f(v){hits++}}}};Object.assign(a,o.child);a.f=1',
+    'const run=o=>{const a={};Object.assign(a,o);a.f=1};run({["__proto__"]:{set f(v){hits++}}})',
+    'const a=[];Object.assign(a,{length:{valueOf(){hits++;return 0}}})',
+    'const a=[];const b=a;Object.assign(b,{["__proto__"]:{set f(v){hits++}}});a.f=1',
+    'const a=[];const x=Object.assign(a,{0:1});x.map=()=>hits++;a.map(()=>1)',
+    'const a=[];const src={0:()=>1};src[0]=()=>hits++;Object.assign(a,src);const b=[...a];b.map(f=>f())',
+    'const a=[];Object.assign(a,{get 0(){return ()=>hits++}});const b=[...a];b.map(f=>f())',
+    'const a=[];Object.assign(a,{0:()=>0});a.map=()=>hits++;a.map(f=>f())',
+    'const a={};const b=a;Object.assign(b,{["__proto__"]:{set f(v){hits++}}});a.f=1',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const a={};const k="factor";Object.assign(a,{[k]:2})',
+    'const a={};Object.assign(a,{__proto__:{set f(v){hits++}}});a.f=1',
+    'const a=[];Object.assign(a,{get 0(){return ()=>1}});a.map(f=>f())',
+    'const a=[()=>hits++];Object.assign(a,{length:0,0:()=>hits++});a.map(f=>f())',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})

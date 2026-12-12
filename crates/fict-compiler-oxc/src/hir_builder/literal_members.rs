@@ -697,14 +697,17 @@ fn slot_write<'a>(
     let member = nodes.get_node(parent).kind();
     let name = match member {
         AstKind::CallExpression(c) => {
-            let key = key?;
-            let path = super::static_alias_source_path(semantic.scoping(), &c.callee)?;
+            let path =
+                super::static_alias_source_path(semantic.scoping(), stored(semantic, &c.callee))?;
             if path.properties != ["assign"]
                 || !matches!(path.root,super::StaticAliasRoot::UnresolvedGlobal(n) if n=="Object")
                 || c.arguments.first()?.as_expression()?.node_id() != reference
             {
                 return None;
             }
+            let Some(key) = key else {
+                return Some((parent, "assign".into(), Write::Method(c)));
+            };
             let value = c
                 .arguments
                 .iter()
@@ -737,6 +740,56 @@ fn slot_write<'a>(
         && a.left.span() == member.span()
         && a.operator == oxc::syntax::operator::AssignmentOperator::Assign)
         .then_some((a.node_id.get(), name, Write::Value(&a.right)))
+}
+
+// Only statically resolved entries can prove which array properties Object.assign
+// writes. Within each source JavaScript enumerates indices before length.
+pub(super) fn assigned_indices<'r, 'a: 'r>(
+    semantic: &Semantic<'a>,
+    call: &'r CallExpression<'a>,
+) -> Option<Vec<(String, &'r Expression<'a>)>> {
+    let mut writes = Vec::new();
+    for arg in call.arguments.iter().skip(1) {
+        let source = arg.as_expression()?;
+        if !single_use(semantic, source) {
+            return None;
+        }
+        match stored(semantic, source) {
+            Expression::ArrayExpression(a) => {
+                for (i, entry) in a.elements.iter().enumerate() {
+                    if !matches!(entry, ArrayExpressionElement::Elision(_)) {
+                        writes.push((i.to_string(), entry.as_expression()?));
+                    }
+                }
+            }
+            Expression::ObjectExpression(o) => {
+                let mut length = None;
+                for entry in &o.properties {
+                    let ObjectPropertyKind::ObjectProperty(p) = entry else {
+                        return None;
+                    };
+                    let rhs = match p.kind {
+                        PropertyKind::Init => &p.value,
+                        PropertyKind::Get => returned(semantic, &p.value)?,
+                        _ => return None,
+                    };
+                    let key = p.key.static_name()?;
+                    if key == "length" {
+                        super::StaticHookAliasCollector::static_array_length(stored(
+                            semantic, rhs,
+                        ))?;
+                        length = Some((key.into_owned(), rhs));
+                    } else {
+                        array_index(&key)?;
+                        writes.push((key.into_owned(), rhs));
+                    }
+                }
+                writes.extend(length);
+            }
+            _ => return None,
+        }
+    }
+    Some(writes)
 }
 
 pub(super) fn sets_array_length(semantic: &Semantic<'_>, node: NodeId) -> bool {
@@ -887,6 +940,14 @@ impl<'a> ArrayState<'a> {
             })
         };
         let bounds = match key {
+            "assign" => {
+                if let Some(fields) = assigned_indices(semantic, call) {
+                    for (name, rhs) in fields {
+                        self.apply(semantic, root, &name, Write::Value(rhs), copies);
+                    }
+                }
+                return;
+            }
             "unshift" => Some((0, 0)),
             "push" => Some((len, 0)),
             "shift" => Some((0, 1)),

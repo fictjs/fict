@@ -321,6 +321,20 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
                         )
                     });
                 let member = match parents.next() {
+                    Some(AstKind::CallExpression(c))
+                        if self
+                            .runtime_calls
+                            .copies
+                            .contains(&(c.span.start, c.span.end))
+                            && c.arguments.first().is_some_and(|a| {
+                                a.span() == nodes.get_node(reference.node_id()).kind().span()
+                            })
+                            && matches!(parents.next(), Some(AstKind::ExpressionStatement(_)))
+                            && super::literal_members::assigned_indices(self.semantic, c)
+                                .is_some() =>
+                    {
+                        continue;
+                    }
                     Some(AstKind::VariableDeclarator(d))
                         if d.kind == VariableDeclarationKind::Const =>
                     {
@@ -506,6 +520,56 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         }
     }
 
+    // Assign invokes the inherited __proto__ setter for an own enumerable key.
+    // A literal prototype initializer itself is not an own property. A named
+    // target can be written again through another alias after the copy.
+    fn may_copy_prototype(&self, source: &Expression<'a>, named: bool) -> bool {
+        use super::literal_members::{lookup, stored};
+        let mut pending = vec![source];
+        let mut seen = BTreeSet::new();
+        while let Some(source) = pending.pop() {
+            let source = stored(
+                self.semantic,
+                lookup(self.semantic, source, Vec::new(), PropertyKind::Init, false)
+                    .unwrap_or(source),
+            );
+            if !seen.insert(source.node_id()) {
+                continue;
+            }
+            let Expression::ObjectExpression(object) = source else {
+                if named
+                    && !matches!(source, Expression::ArrayExpression(_))
+                    && !is_plain_primitive_memo_value(source)
+                {
+                    return true;
+                }
+                continue;
+            };
+            for entry in &object.properties {
+                let prop = match entry {
+                    ObjectPropertyKind::SpreadProperty(s) => {
+                        pending.push(&s.argument);
+                        continue;
+                    }
+                    ObjectPropertyKind::ObjectProperty(prop) => prop,
+                };
+                if prop.computed {
+                    let name = prop.key.as_expression().and_then(|k| {
+                        super::static_from_entries_key_name(stored(self.semantic, k))
+                    });
+                    if name.as_deref().is_none_or(|k| k == "__proto__") {
+                        return true;
+                    }
+                } else if (prop.shorthand || prop.method || prop.kind != PropertyKind::Init)
+                    && prop.key.static_name().as_deref() == Some("__proto__")
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     fn is_effectful_call(&self, call: &CallExpression<'_>) -> bool {
         let span = (call.span.start, call.span.end);
         if self.runtime_calls.writes.contains(&span) {
@@ -517,8 +581,26 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
             let Some(target) = call.arguments.first().and_then(Argument::as_expression) else {
                 return true;
             };
-            return !match self.local_literal(target).unwrap_or(target.get_inner_expression()) {
-                Expression::ArrayExpression(_) => true,
+            let copy = self.runtime_calls.copies.contains(&span);
+            let target = if copy {
+                if call.arguments.iter().skip(1).any(|arg| {
+                    arg.as_expression().is_none_or(|source| {
+                        self.may_copy_prototype(source, target.get_identifier_reference().is_some())
+                    })
+                }) {
+                    return true;
+                }
+                self.local_origin(target).unwrap_or(target)
+            } else {
+                target
+            };
+            let literal = self
+                .local_literal(target)
+                .unwrap_or(target.get_inner_expression());
+            return !match literal {
+                Expression::ArrayExpression(_) => {
+                    !copy || super::literal_members::assigned_indices(self.semantic, call).is_some()
+                },
                 Expression::ObjectExpression(object) => object.properties.iter().all(|entry| {
                     matches!(entry, ObjectPropertyKind::ObjectProperty(p)
                         if p.kind == PropertyKind::Init && p.key.static_name().as_deref() != Some("__proto__"))
