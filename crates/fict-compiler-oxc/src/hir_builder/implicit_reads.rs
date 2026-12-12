@@ -1052,7 +1052,7 @@ fn scan_reads<'a>(
         aliases,
         roots,
         captured: BTreeSet::new(),
-        arguments: Default::default(),
+        arguments: invocation::Callbacks::with_writes(&aliases.member_writes),
         followed: BTreeSet::new(),
         pending: Vec::new(),
         include_direct,

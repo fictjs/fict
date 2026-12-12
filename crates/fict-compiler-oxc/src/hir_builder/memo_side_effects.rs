@@ -99,6 +99,7 @@ pub(super) fn local_array_method(method: &str) -> bool {
 
 #[derive(Default)]
 pub(super) struct RuntimeCallContracts {
+    pub(super) member_writes: invocation::MemberWrites,
     pub(super) defined_states: BTreeSet<SymbolId>,
     pub(super) readonly_methods: BTreeSet<(u32, u32)>,
     pub(super) intact_array_prototypes: bool,
@@ -143,7 +144,7 @@ fn first_side_effectful_callback<'a>(
     semantic: &Semantic<'a>,
     runtime_calls: &RuntimeCallContracts,
 ) -> Option<SourceSpan> {
-    invocation::Callbacks::default()
+    invocation::Callbacks::with_writes(&runtime_calls.member_writes)
         .targets(semantic, expression, invocation::Site::default())
         .into_iter()
         .find_map(|(expression, site)| {
@@ -160,7 +161,7 @@ fn first_side_effectful_callback<'a>(
                 found: false,
                 visited: BTreeSet::new(),
                 pending: Vec::new(),
-                arguments: Default::default(),
+                arguments: invocation::Callbacks::with_writes(&runtime_calls.member_writes),
             };
             analyzer.inspect_body(params, body, site);
             while !analyzer.found

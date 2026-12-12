@@ -562,6 +562,34 @@ fn array_index(key: &str) -> Option<usize> {
     (i != u32::MAX && i.to_string() == key).then_some(i as usize)
 }
 
+pub(super) fn receiver_id(semantic: &Semantic<'_>, source: &Expression<'_>) -> Option<NodeId> {
+    let value = stored(semantic, source);
+    let object = if let Some((parent, key)) = invoked_slot(semantic, value) {
+        let (values, replaced) = replacements(semantic, parent, &key);
+        match (values.as_slice(), replaced) {
+            ([v], true) => *v,
+            ([], false) => possible_member(semantic, parent, &key, PropertyKind::Init)?,
+            _ => return None,
+        }
+    } else {
+        value
+    };
+    let Expression::ObjectExpression(o) = stored(semantic, object) else {
+        return None;
+    };
+    Some(o.node_id.get())
+}
+
+pub(super) fn unconditional(semantic: &Semantic<'_>, node: NodeId) -> bool {
+    let nodes = semantic.nodes();
+    let stmt = nodes.parent_id(node);
+    matches!(nodes.parent_kind(node), AstKind::ExpressionStatement(_))
+        && matches!(
+            nodes.parent_kind(stmt),
+            AstKind::FunctionBody(_) | AstKind::Program(_)
+        )
+}
+
 /// Find writes that can reach a member read. A straight-line assignment kills
 /// the previous value only if it precedes every use of a deferred reader.
 fn writes_to_slots<'a>(
@@ -581,7 +609,8 @@ fn writes_to_slots<'a>(
     let nodes = semantic.nodes();
     let mut writes = Vec::new();
     let mut pending: Vec<_> = bindings
-        .into_keys()
+        .into_iter()
+        .filter_map(|(symbol, depth)| (depth == 0).then_some(symbol))
         .filter(|&symbol| semantic.symbol_references(symbol).nth(1).is_some())
         .collect();
     let mut seen = BTreeSet::new();
@@ -640,13 +669,8 @@ fn writes_to_slots<'a>(
             {
                 continue;
             }
-            let stmt = nodes.parent_id(node);
-            let straight = matches!(nodes.get_node(stmt).kind(), AstKind::ExpressionStatement(_))
-                && matches!(
-                    nodes.parent_kind(stmt),
-                    AstKind::FunctionBody(_) | AstKind::Program(_)
-                )
-                && super::invocation::owner(semantic, node) == home;
+            let straight =
+                unconditional(semantic, node) && super::invocation::owner(semantic, node) == home;
             for pos in positions(node).into_iter().filter(|&pos| pos < last) {
                 writes.push((pos, straight && pos < first, name.clone(), value));
             }

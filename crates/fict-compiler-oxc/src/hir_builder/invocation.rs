@@ -115,11 +115,16 @@ pub(super) fn skips_iteration<'a>(
     empty(receiver)
 }
 
+// Only node IDs are shared. The index belongs to one semantic program,
+// while parameter bindings remain local to each independent traversal.
+pub(super) type MemberWrites =
+    std::sync::Arc<std::sync::OnceLock<BTreeMap<(NodeId, String), Vec<NodeId>>>>;
+
 /// Treat a parameter as a callback only where it is actually invoked.
 /// Values and uses can arrive in either order when two callers share a
 /// forwarding function. Match each edge once, including in recursive calls.
 #[derive(Default)]
-pub(super) struct Callbacks<'a>(BTreeMap<Input, Parameter<'a>>);
+pub(super) struct Callbacks<'a>(BTreeMap<Input, Parameter<'a>>, MemberWrites);
 
 // Arrow functions inherit the closest non-arrow function's receiver.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -278,6 +283,56 @@ impl Use {
 }
 
 impl<'a> Callbacks<'a> {
+    pub(super) fn with_writes(writes: &MemberWrites) -> Self {
+        Self(BTreeMap::new(), writes.clone())
+    }
+
+    // A shallow copy stores the same object. A replacement stores a new
+    // one. Compare literal identities at the two accesses, not path text.
+    fn nested_writes(
+        &self,
+        semantic: &Semantic<'a>,
+        source: &Expression<'a>,
+        key: &str,
+    ) -> Option<literal_members::Replacements<'a>> {
+        literal_members::invoked_slot(semantic, literal_members::stored(semantic, source))?;
+        let target = literal_members::receiver_id(semantic, source)?;
+        let nodes = semantic.nodes();
+        let assignments = self.1.get_or_init(|| {
+            let mut index = BTreeMap::new();
+            for node in nodes.iter() {
+                if let AstKind::AssignmentExpression(a) = node.kind()
+                    && a.operator == oxc::syntax::operator::AssignmentOperator::Assign
+                    && let Some(m) = a.left.as_member_expression()
+                    && let Some(name) = literal_members::member_key(semantic, m)
+                    && let Some(id) = literal_members::receiver_id(semantic, m.object())
+                {
+                    index
+                        .entry((id, name))
+                        .or_insert_with(Vec::new)
+                        .push(node.id());
+                }
+            }
+            index
+        });
+        let home = owner(semantic, source.node_id());
+        let (mut values, mut replaced) = literal_members::Replacements::default();
+        for &id in assignments.get(&(target, key.to_owned()))? {
+            let AstKind::AssignmentExpression(a) = nodes.get_node(id).kind() else {
+                continue;
+            };
+            if a.span.end > source.span().start || owner(semantic, a.node_id.get()) != home {
+                continue;
+            }
+            if literal_members::unconditional(semantic, id) {
+                values.clear();
+                replaced = true;
+            }
+            values.push(&a.right);
+        }
+        (!values.is_empty()).then_some((values, replaced))
+    }
+
     fn is_input(&self, semantic: &Semantic<'a>, key: Input) -> bool {
         self.0.contains_key(&key)
             || match key {
@@ -575,8 +630,11 @@ impl<'a> Callbacks<'a> {
                         }
                         // Use the position at which this source was copied. Later
                         // writes to it cannot change the value stored in a copy.
-                        let (writes, replaced) =
-                            literal_members::replacements(semantic, source, &key);
+                        let (writes, replaced) = self
+                            .nested_writes(semantic, source, &key)
+                            .unwrap_or_else(|| {
+                                literal_members::replacements(semantic, source, &key)
+                            });
                         pending.extend(writes);
                         if replaced {
                             continue 'targets;

@@ -4535,3 +4535,51 @@ test('nested calls and getter reads follow replaced containers', async () => {
     assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
   }
 })
+
+test('parent property writes cannot stand in for a nested alias', async () => {
+  for (const body of [
+    'const a={x:{f:()=>hits++},f:()=>0};const b=a.x;a.f=()=>1;b.f()',
+    'const a=[{f:()=>1}];const b=a[0];b.f=()=>hits++;a[0].f()',
+    'const a=[{f:()=>1}];a[0].f=()=>hits++;a[0].f()',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const a={x:{f:()=>1},f:()=>0};const b=a.x;a.f=()=>hits++;b.f()',
+    'const a={x:{f:()=>1}};const b=a.x;a.x=()=>hits++;b.f()',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('nested method writes follow the identity of their object', async () => {
+  for (const [setup, expr] of [
+    ['const a=[{f:()=>1}];a[0].f=()=>n*2;', 'a[0].f()'],
+    ['const a={x:{f:()=>1}};a.x.f=()=>n*2;', 'a.x.f()'],
+    ['const a={x:{f:()=>1}};const b=a.x;b.f=()=>n*2;', 'a.x.f()'],
+    ['const a=[{f:()=>1}];const b=a[0];b.f=()=>n*2;', 'b.f()'],
+    ['const a=[{f:()=>1}];const b=a[0];b.f=()=>n*2;', 'a[0].f()'],
+    ['const a=[{f:()=>1}];a[0].f=()=>n*2;const b=a[0];', 'b.f()'],
+    ['const a={f:()=>0,x:{f:()=>n*2}};const b=a.x;a.f=()=>1;', 'b.f()'],
+    ['const a={f:()=>0,x:{f:()=>n*2}};a.f=()=>1;const b=a.x;', 'b.f()'],
+    ['const a={v:{f:()=>1}};a.v={f:()=>0};a.v.f=()=>n*2;', 'a.v.f()'],
+    ['const a=[{g:{f:()=>1}}];a[0].g.f=()=>n*2;', 'a[0].g.f()'],
+    ['const a=[{g:{f:()=>1}}];a[0]={g:{f:()=>n*2}};', 'a[0].g.f()'],
+    ['const a={x:{f:()=>n*2}};const b=a.x;a.x={f:()=>0};a.x.f=()=>1;', 'b.f()'],
+    ['const a=[{f:()=>n*2}];const b=a[0];a[0]={f:()=>0};a[0].f=()=>1;', 'b.f()'],
+    ['const a=[{f:()=>1}];a[0].f=()=>n*2;const b=[...a];', 'b[0].f()'],
+    ['const a=[];a.push({f:()=>1});a[0].f=()=>n*2;', 'a[0].f()'],
+    ['const a={x:{f:()=>1}};const b=a.x;const c=b;c.f=()=>n*2;', 'a.x.f()'],
+    ['const a=[{f:()=>1}];if(true)a[0].f=()=>n*2;', 'a[0].f()'],
+    ['const a={x:{f:()=>1}};a.x["f"]=()=>n*2;const alias=a.x;', 'alias.f()'],
+    ['const a=[{f:()=>1}];const b=[...a];a[0].f=()=>n*2;', 'b[0].f()'],
+    ['const a=[{f:()=>1},{f:()=>1}];a[0].f=()=>n*2;a.reverse();', 'a[1].f()'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+})

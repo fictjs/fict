@@ -8442,6 +8442,7 @@ struct StaticExpressionValueSnapshot {
 
 #[derive(Debug, Default)]
 struct StaticHookAliases {
+    member_writes: invocation::MemberWrites,
     aliases: BTreeMap<StaticAliasPath, StaticAliasPath>,
     member_invalidated: BTreeSet<StaticAliasPath>,
     externally_stored_value_paths: BTreeSet<StaticAliasPath>,
@@ -39157,6 +39158,7 @@ impl StaticHookAliasCollector<'_> {
             non_escaping_local_call_arguments: BTreeSet::new(),
             list_receivers: list_receivers::ListReceiverFacts::default(),
             exclusive_json_replacer_arrays: BTreeSet::new(),
+            member_writes: Default::default(),
         };
         let reflective_mutations = self
             .reflective_mutations
@@ -39268,6 +39270,7 @@ impl StaticHookAliasCollector<'_> {
             non_escaping_local_call_arguments: self.non_escaping_local_call_arguments,
             list_receivers: list_receivers::ListReceiverFacts::default(),
             exclusive_json_replacer_arrays: BTreeSet::new(),
+            member_writes: Default::default(),
         }
     }
 }
