@@ -23,7 +23,7 @@ use oxc::{
 
 use super::{
     identifier_symbol,
-    literal_members::{callable, possible_member},
+    literal_members::{access, callable},
     source_span,
 };
 
@@ -609,10 +609,7 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
 
 impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
     fn visit_member_expression(&mut self, member: &MemberExpression<'a>) {
-        if let Some(key) = member.static_property_name()
-            && let Some(getter) =
-                possible_member(self.semantic, member.object(), key, PropertyKind::Get)
-        {
+        if let Some(getter) = access(self.semantic, member, PropertyKind::Get) {
             self.enqueue_callback(getter);
         }
         walk_member_expression(self, member);
@@ -735,14 +732,10 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
                 self.array_call_has_effects(call, member.object().get_inner_expression(), method);
             return;
         }
-        if let Some(member) = callee.get_member_expr()
-            && let Some(key) = member.static_property_name()
-        {
-            if let Some(method) =
-                possible_member(self.semantic, member.object(), key, PropertyKind::Init)
-            {
+        if let Some(member) = callee.get_member_expr() {
+            if let Some(method) = access(self.semantic, member, PropertyKind::Init) {
                 self.enqueue_call(method, Some(call.node_id.get()));
-            } else if matches!(key, "call" | "apply") {
+            } else if matches!(member.static_property_name(), Some("call" | "apply")) {
                 self.enqueue_callback(member.object());
             }
         }

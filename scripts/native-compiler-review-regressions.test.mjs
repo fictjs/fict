@@ -2024,3 +2024,17 @@ test('object copying observes enumerable getters and rejects hidden memo writes'
   ])
     await assertLiveDouble('const total=$memo(()=>{const src={get v(){return 2}};' + setup + '})')
 })
+
+test('accessor lookup resolves constant keys and paired setters inside memos', async () => {
+  for (const setup of [
+    'const src={get v(){hits++;return 2}};const k="v";return src[k]*n',
+    'const src={get v(){hits++;return 2},set v(x){}};return src.v*n',
+    'const src={get v(){hits++;return 2},set v(x){}};const {v}=src;return v*n',
+    'const src={run(){hits++;return 2}};const k="run";return src[k]()*n',
+  ])
+    assertStrictDiagnostic('const total=$memo(()=>{' + setup + '})', 'FICT-M003', 'let hits=0;')
+  await assertLiveDouble(
+    'const total=$memo(()=>{const src={get v(){throw Error()},other:2};const k="other";return src[k]*n})',
+  )
+  await assertLiveDouble('const src={get v(){return n},set v(x){}};const total=src.v*2')
+})

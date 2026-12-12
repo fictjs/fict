@@ -33,7 +33,8 @@ pub(super) fn getters(
         let (receiver, key) = match node.kind() {
             AstKind::StaticMemberExpression(m) => (&m.object, m.property.name.to_string()),
             AstKind::ComputedMemberExpression(m) => {
-                let Some(key) = static_from_entries_key_name(&m.expression) else {
+                let Some(key) = static_from_entries_key_name(stored(semantic, &m.expression))
+                else {
                     continue;
                 };
                 (&m.object, key)
@@ -227,14 +228,14 @@ pub(super) fn access<'r, 'a: 'r>(
     member: &'r MemberExpression<'a>,
     kind: PropertyKind,
 ) -> Option<&'r Expression<'a>> {
-    let key = member_key(member)?;
+    let key = member_key(semantic, member)?;
     possible_member(semantic, member.object(), &key, kind)
 }
 
-fn member_key(member: &MemberExpression<'_>) -> Option<String> {
+fn member_key<'a>(semantic: &Semantic<'a>, member: &MemberExpression<'a>) -> Option<String> {
     match member {
         MemberExpression::ComputedMemberExpression(m) => {
-            static_from_entries_key_name(&m.expression)
+            static_from_entries_key_name(stored(semantic, &m.expression))
         }
         _ => member.static_property_name().map(str::to_owned),
     }
@@ -262,7 +263,7 @@ fn lookup<'r, 'a: 'r>(
     let mut bindings = BTreeMap::new();
     loop {
         if let Some(member) = current.as_member_expression() {
-            keys.push(member_key(member)?);
+            keys.push(member_key(semantic, member)?);
             current = member.object().get_inner_expression();
             continue;
         }
@@ -296,6 +297,10 @@ fn lookup<'r, 'a: 'r>(
                         } else {
                             PropertyKind::Init
                         };
+                        // A setter preserves the getter of the same accessor descriptor.
+                        if expected == PropertyKind::Get && prop.kind == PropertyKind::Set {
+                            continue;
+                        }
                         if prop.kind != expected
                             || (key == "__proto__"
                                 && !prop.computed
