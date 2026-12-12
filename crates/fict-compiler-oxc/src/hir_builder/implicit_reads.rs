@@ -141,6 +141,74 @@ pub(super) fn collect<'a>(
     reads
 }
 
+pub(super) type ReceiverReads = BTreeMap<NodeId, Vec<(Option<String>, NodeId)>>;
+
+// Keep the occurrence as well as the name. A method body runs when its
+// receiver slot is called, not when the function value is merely selected.
+pub(super) fn receiver_reads(semantic: &Semantic<'_>) -> ReceiverReads {
+    let nodes = semantic.nodes();
+    let mut reads = ReceiverReads::new();
+    for node in nodes.iter() {
+        if !matches!(node.kind(), AstKind::ThisExpression(_)) {
+            continue;
+        }
+        // Nested arrows share the nearest ordinary function's receiver.
+        let Some(f) = nodes
+            .ancestors(node.id())
+            .find(|n| matches!(n.kind(), AstKind::Function(_)))
+        else {
+            continue;
+        };
+        let entries = reads.entry(f.id()).or_default();
+        let mut pending = vec![node.id()];
+        let mut seen = BTreeSet::new();
+        while let Some(reference) = pending.pop() {
+            if !seen.insert(reference) {
+                continue;
+            }
+            let access = nodes.parent_id(reference);
+            let key = match nodes.get_node(access).kind() {
+                AstKind::StaticMemberExpression(m) => Some(m.property.name.to_string()),
+                AstKind::ComputedMemberExpression(m) if m.object.node_id() == reference => {
+                    static_from_entries_key_name(literal_members::stored(semantic, &m.expression))
+                }
+                AstKind::CallExpression(c) => literal_members::reflected(semantic, c)
+                    .and_then(|(source, key)| (source.node_id() == reference).then_some(key)),
+                AstKind::ParenthesizedExpression(_)
+                | AstKind::TSAsExpression(_)
+                | AstKind::TSNonNullExpression(_) => {
+                    pending.push(access);
+                    continue;
+                }
+                AstKind::VariableDeclarator(d) => {
+                    if let Some(id) = d.id.get_binding_identifier() {
+                        if !semantic.scoping().symbol_is_mutated(id.symbol_id()) {
+                            pending.extend(
+                                semantic
+                                    .symbol_references(id.symbol_id())
+                                    .filter(|r| r.is_read())
+                                    .map(|r| r.node_id()),
+                            );
+                        }
+                    } else {
+                        for id in d.id.get_binding_identifiers() {
+                            if let Some(path) = literal_members::binding_path(&d.id, id.symbol_id())
+                                && let Some(key) = path.first()
+                            {
+                                entries.push((Some(key.clone()), access));
+                            }
+                        }
+                    }
+                    None
+                }
+                _ => None,
+            };
+            entries.push((key, access));
+        }
+    }
+    reads
+}
+
 /// Later setup writes can replace an invoked function, or run a setter
 /// that changes the receiver observed by a getter. Defer only reads which
 /// remain valid on replay. Explicit memo and snapshot checks still inspect
@@ -148,30 +216,13 @@ pub(super) fn collect<'a>(
 fn ordered_receiver_reads(semantic: &Semantic<'_>) -> BTreeSet<NodeId> {
     let nodes = semantic.nodes();
     let mut writes = BTreeMap::new();
-    let mut reads = BTreeMap::<NodeId, Vec<Option<String>>>::new();
+    let reads = receiver_reads(semantic);
     for node in nodes.iter() {
         let member = match node.kind() {
             AstKind::AssignmentExpression(a) => a.left.as_member_expression(),
             AstKind::UpdateExpression(u) => u.argument.as_member_expression(),
             AstKind::UnaryExpression(u) if u.operator == OxcUnaryOperator::Delete => {
                 u.argument.get_member_expr()
-            }
-            AstKind::ThisExpression(_) => {
-                // Nested arrows share the nearest ordinary function's receiver.
-                if let Some(f) = nodes
-                    .ancestors(node.id())
-                    .find(|n| matches!(n.kind(), AstKind::Function(_)))
-                {
-                    let key = match nodes.parent_kind(node.id()) {
-                        AstKind::StaticMemberExpression(m) => Some(m.property.name.to_string()),
-                        AstKind::ComputedMemberExpression(m) => static_from_entries_key_name(
-                            literal_members::stored(semantic, &m.expression),
-                        ),
-                        _ => None,
-                    };
-                    reads.entry(f.id()).or_default().push(key);
-                }
-                continue;
             }
             AstKind::CallExpression(_) => None,
             _ => continue,
@@ -256,7 +307,7 @@ fn ordered_receiver_reads(semantic: &Semantic<'_>) -> BTreeSet<NodeId> {
                 && let Some(f) = literal_members::local_function(semantic, value)
                 && let Some(keys) = reads.get(&f.node_id())
             {
-                pending.extend(keys.iter().cloned());
+                pending.extend(keys.iter().map(|(key, _)| key.clone()));
             }
         }
     }

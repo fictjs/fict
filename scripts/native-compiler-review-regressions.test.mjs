@@ -5157,3 +5157,50 @@ test('snapshot analysis follows copied fields at each literal spread', async () 
     await assertLiveDouble(setup)
   }
 })
+
+test('snapshot analysis follows a getter or invoked method through its actual receiver', async () => {
+  for (const setup of [
+    'const a={read(){const self=this;return self.x}};a.x=n*2;const total=a.read()',
+    'const a={read(){const get=()=>this.x;return get()}};a.x=n*2;const total=a.read()',
+    'const a={get y(){return this.x}};a.x=n*2;const b={...a};const total=b.y',
+    'const a={read(){return this.x}};a.x=n*2;const total=a?.read?.()',
+    'const a={};const desc={get(){return this.x}};Object.defineProperty(a,"y",desc);a.x=n*2;const total=a.y',
+    'const a={read(){return this.x}};a.x=n*2;const total=a.read()',
+    'const a={get y(){return this.x},read(){return this.y}};a.x=n*2;const total=a.read()',
+    'const a={get y(){return this.x}};a.x=n*2;const total=a.y',
+    'const a={read(){return this.child()},child(){return this.x}};a.x=n*2;const total=a.read()',
+    'const a={read(){return this.x}};const b=a;b.x=n*2;const total=b.read()',
+    'const a={get y(){return this.x}};a.x=n*2;const total=Reflect.get(a,"y")',
+    'const a={read(){return this["x"]}};a.x=n*2;const total=a.read()',
+    'const a={read(){return (()=>this.x)()}};a.x=n*2;const total=a.read()',
+    'const a={get y(){return this.x}};a.x=n*2;const {y}=a;const total=y',
+    'const a={};a.read=function(){return this.x};a.x=n*2;const total=a.read()',
+    'const a={};Object.defineProperty(a,"y",{get(){return this.x}});a.x=n*2;const total=a.y',
+    'const a={read(){ const v=this.x; return v }};a.x=n*2;const total=a.read()',
+    'const a={get x2(){return this.x},get y(){return this.x2}};a.x=n*2;const total=a.y',
+    'const a={x:0,read(){return [this.x][0]}};a.x=n*2;const total=a.read()',
+    'const a={read(){const {x}=this;return x}};a.x=n*2;const total=a.read()',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a={read(){return untrack(()=>this.x)}};a.x=n*2;const v=a.read();const total=v*n',
+    'const a={get y(){return untrack(()=>this.x)}};a.x=n*2;const v=a.y;const total=v*n',
+    'const a={read(){const fn=()=>this.x;return 2}};a.x=n*2;const total=a.read()*n',
+    'const a={get y(){return this.x}};Object.defineProperty(a,"y",{value:2});a.x=n*2;const total=a.y*n',
+    'const a={read(){return this.info.x},info:{x:2}};a.x=n*2;const total=a.read()*n',
+    'const a={read(){ this.x=3;return 2 }};a.x=n;const total=a.read()*n',
+    'const a={y:2,read(){return this.y},unused(){return this.x}};a.x=n*2;const total=a.read()*n',
+    'const a={read(){return this.x}};a.x=n*2;const total=typeof a.read==="function"?n*2:0',
+    'const a={x:2,read(){return this.x}};const v=a.read();a.x=n*2;const total=v*n',
+    'const a={x:2,get y(){return this.x}};const v=a.y;a.x=n*2;const total=v*n',
+    'const a={get y(){return typeof this.read==="function"?2:0},read(){return this.x}};a.x=n*2;const total=a.y*n',
+    'const a={read(){return this.x}};a.x=n*2;const later=()=>a.read();const total=n*2',
+    'const a={get y(){return this.x}};a.x=n*2;const total=Reflect.get(a,"y",{x:2})*n',
+    'const a={read(){return this.x}};a.read=()=>2;a.x=n*2;const total=a.read()*n',
+    'const a={get y(){return this.x}};a.x=n*2;const v=untrack(()=>a.y);const total=v*n',
+    'const a={get y(){return this.x}};a.x=n*2;a.x=2;const v=a.y;const total=v*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

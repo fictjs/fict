@@ -1,6 +1,8 @@
 //! Reads of a plain object or array do not subscribe to later setup writes.
 //! Track the written slot, not the entire object, across immutable aliases.
 
+mod receivers;
+
 use super::*;
 use invocation::owner;
 
@@ -18,11 +20,18 @@ struct Update<'a> {
 
 type Slot = (NodeId, String);
 
+struct Definition<'a> {
+    target: &'a Expression<'a>,
+    throwing: bool,
+    descriptors: Vec<(String, &'a Expression<'a>)>,
+}
+
 #[derive(Default)]
 pub(super) struct Index {
     reads: BTreeMap<Slot, Vec<(NodeId, Option<SymbolId>)>>,
     overwrites: BTreeMap<Slot, Vec<u32>>,
     copies: BTreeMap<NodeId, Vec<NodeId>>,
+    copied_getters: BTreeMap<Slot, Vec<(NodeId, String)>>,
 }
 
 impl<'a> LetSnapshots<'_, 'a> {
@@ -116,6 +125,47 @@ impl<'a> LetSnapshots<'_, 'a> {
         )
     }
 
+    fn definition(
+        &self,
+        c: &'a CallExpression<'a>,
+        path: &StaticAliasPath,
+    ) -> Option<Definition<'a>> {
+        let (StaticAliasRoot::UnresolvedGlobal(global), [method]) =
+            (&path.root, path.properties.as_slice())
+        else {
+            return None;
+        };
+        let arg = |i: usize| c.arguments.get(i)?.as_expression();
+        let mut descriptors = Vec::new();
+        match (global.as_str(), method.as_str()) {
+            ("Object" | "Reflect", "defineProperty") => {
+                let key =
+                    static_from_entries_key_name(literal_members::stored(self.semantic, arg(1)?))?;
+                descriptors.push((key, arg(2)?));
+            }
+            ("Object", "defineProperties") => {
+                let Expression::ObjectExpression(o) =
+                    literal_members::stored(self.semantic, arg(1)?)
+                else {
+                    return None;
+                };
+                for entry in &o.properties {
+                    if let OxcObjectPropertyKind::ObjectProperty(p) = entry
+                        && let Some(key) = p.key.static_name()
+                    {
+                        descriptors.push((key.into_owned(), &p.value));
+                    }
+                }
+            }
+            _ => return None,
+        }
+        Some(Definition {
+            target: arg(0)?,
+            throwing: global == "Object",
+            descriptors,
+        })
+    }
+
     fn updates(&self, kind: AstKind<'a>) -> Option<(&'a Expression<'a>, Vec<Update<'a>>)> {
         let mut values = Vec::new();
         let target = match kind {
@@ -133,18 +183,31 @@ impl<'a> LetSnapshots<'_, 'a> {
                 m.object()
             }
             AstKind::CallExpression(c) => {
-                let arg = |i: usize| c.arguments.get(i)?.as_expression();
-                let target = arg(0)?;
                 let path = self.reflection(c)?;
-                let (StaticAliasRoot::UnresolvedGlobal(global), [method]) =
-                    (&path.root, path.properties.as_slice())
-                else {
-                    return None;
-                };
-                let key = || {
-                    static_from_entries_key_name(literal_members::stored(self.semantic, arg(1)?))
-                };
-                let mut descriptor = |name: String, d: &'a Expression<'a>| {
+                if matches!(&path.root, StaticAliasRoot::UnresolvedGlobal(g) if g=="Reflect")
+                    && path.properties == ["set"]
+                {
+                    // A distinct fourth argument receives the new property.
+                    let arg = |i: usize| c.arguments.get(i)?.as_expression();
+                    let key = static_from_entries_key_name(literal_members::stored(
+                        self.semantic,
+                        arg(1)?,
+                    ))?;
+                    return Some((
+                        arg(3).unwrap_or(arg(0)?),
+                        vec![Update {
+                            key: Property::Data(key),
+                            value: arg(2)?,
+                            protected: false,
+                        }],
+                    ));
+                }
+                let Definition {
+                    target,
+                    throwing,
+                    descriptors,
+                } = self.definition(c, &path)?;
+                for (name, d) in descriptors {
                     let (mut data, replaced) =
                         literal_members::replacements(self.semantic, d, "value");
                     if !replaced {
@@ -166,38 +229,9 @@ impl<'a> LetSnapshots<'_, 'a> {
                         values.extend(data.into_iter().map(|value| Update {
                             key: key.clone(),
                             value,
-                            protected: global == "Object" && protected,
+                            protected: throwing && protected,
                         }));
                     }
-                };
-                match (global.as_str(), method.as_str()) {
-                    ("Reflect", "set") => {
-                        // A distinct fourth argument receives the new property.
-                        return Some((
-                            arg(3).unwrap_or(target),
-                            vec![Update {
-                                key: Property::Data(key()?),
-                                value: arg(2)?,
-                                protected: false,
-                            }],
-                        ));
-                    }
-                    ("Object" | "Reflect", "defineProperty") => descriptor(key()?, arg(2)?),
-                    ("Object", "defineProperties") => {
-                        let Expression::ObjectExpression(o) =
-                            literal_members::stored(self.semantic, arg(1)?)
-                        else {
-                            return None;
-                        };
-                        for entry in &o.properties {
-                            if let OxcObjectPropertyKind::ObjectProperty(p) = entry
-                                && let Some(key) = p.key.static_name()
-                            {
-                                descriptor(key.into_owned(), &p.value);
-                            }
-                        }
-                    }
-                    _ => return None,
                 }
                 target
             }
@@ -284,9 +318,10 @@ impl<'a> LetSnapshots<'_, 'a> {
     fn index(&self) -> Index {
         let nodes = self.semantic.nodes();
         let mut index = Index::default();
+        let receivers = self.receivers();
         for node in nodes.iter() {
             let mut read =
-                |source: &Expression<'a>, key: String, destructured: Option<SymbolId>| {
+                |source: &'a Expression<'a>, key: String, destructured: Option<SymbolId>| {
                     let Some(root) = self.literal_id(source) else {
                         return;
                     };
@@ -302,11 +337,17 @@ impl<'a> LetSnapshots<'_, 'a> {
                         }
                         return;
                     }
-                    index
-                        .reads
-                        .entry(slot)
-                        .or_default()
-                        .push((node.id(), destructured));
+                    for field in self
+                        .receiver_slots(&receivers, node.id(), source, &slot)
+                        .into_iter()
+                        .chain([slot])
+                    {
+                        index
+                            .reads
+                            .entry(field)
+                            .or_default()
+                            .push((node.id(), destructured));
+                    }
                 };
             match node.kind() {
                 AstKind::SpreadElement(s)
@@ -316,6 +357,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                     ) && let Some(root) = self.literal_id(&s.argument) =>
                 {
                     index.copies.entry(root).or_default().push(node.id());
+                    self.index_copied_getters(&mut index, &receivers, node.id(), root, &s.argument);
                 }
                 AstKind::StaticMemberExpression(m) => {
                     read(&m.object, m.property.name.to_string(), None)
@@ -455,10 +497,22 @@ impl<'a> LetSnapshots<'_, 'a> {
             .and_then(|v| v.iter().copied().filter(|&e| e > start).min())
             .unwrap_or(u32::MAX);
         let nodes = self.semantic.nodes();
-        for &id in fields.copies.get(&root).into_iter().flatten() {
+        let direct = fields
+            .copies
+            .get(&root)
+            .into_iter()
+            .flatten()
+            .map(|&id| (id, &slot.1, enumerable));
+        let getters = fields
+            .copied_getters
+            .get(&slot)
+            .into_iter()
+            .flatten()
+            .map(|(id, key)| (*id, key, true));
+        for (id, key, enumerable) in direct.chain(getters) {
             if owner(self.semantic, id) == Some(home)
                 && (start..end).contains(&nodes.get_node(id).kind().span().start)
-                && let Some(key) = self.copied_slot(id, &slot.1, enumerable)
+                && let Some(key) = self.copied_slot(id, key, enumerable)
             {
                 let copy = nodes.parent_id(id);
                 // A fresh literal has no previous contents. The source span
