@@ -3425,3 +3425,44 @@ test('spread and apply calls retain positional arguments, holes and forwarded ca
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('a local receiver written after an invocation preserves setup evaluation order', async () => {
+  const { executeCommonJsAsync } = await import('./lib/compiler-semantic-harness.mjs')
+  for (const [expression, write, expected] of [
+    ['box.run()', 'box.last=3', [5, 3]],
+    ['box.read()', 'box.last=3', [5, 3]],
+    ['box.read()', 'Object.assign(box,{last:3})', [5, 3]],
+    ['box.read()', 'Reflect.set(box,"last",3)', [5, 3]],
+    ['box.read()', 'box.run=()=>88', [1, 0]],
+    ['Reflect.get(box,"read")()', 'Reflect.set(box,"write",3)', [1, 3]],
+    ['Reflect.get(box,"read")()', 'Object.assign(alias,{write:3})', [1, 3]],
+    ['Reflect.get(alias,"read")()', 'Object.assign(box,{write:3})', [1, 3]],
+    ['box.read()', 'box.write=3', [1, 3]],
+    ['box.run()', 'box.run=()=>88', [1, 0]],
+    ['Reflect.get(box,"run")()', 'box.run=()=>88', [1, 0]],
+    ['box.get()*2', 'box.run=()=>88', [2, 0]],
+    ['Reflect.get(box,"read")()', 'void box.last', [5, 0]],
+    ['Reflect.get(box,"read")()', 'const change=()=>Reflect.set(box,"write",3)', [5, 0]],
+  ]) {
+    const code =
+      "import {$state} from 'fict';export function Scenario(){let n=$state(1);" +
+      'const run=()=>n;const box={run,get read(){return this.run},get(){return this.run()},last:0,set write(v){this.last=v}};' +
+      'const alias=box;const first=' +
+      expression +
+      ';' +
+      write +
+      ';const before=[first,box.last];n=5;return before}'
+    for (const strictGuarantee of [false, true]) {
+      const result = transform(code, { strictGuarantee })
+      assert.deepEqual(result.diagnostics, [], code)
+      assert.deepEqual(
+        await executeCommonJsAsync(result.code, { exportName: 'Scenario', arguments: [] }),
+        expected,
+        code,
+      )
+    }
+  }
+  await assertLiveDouble(
+    'const box={run:()=>n*2,get read(){return this.run}};const total=Reflect.get(box,"read")()',
+  )
+})

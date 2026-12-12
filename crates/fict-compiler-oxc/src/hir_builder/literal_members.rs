@@ -663,8 +663,11 @@ pub(super) fn lookup<'r, 'a: 'r>(
                         } else {
                             PropertyKind::Init
                         };
-                        // A setter preserves the getter of the same accessor descriptor.
-                        if prop.kind == PropertyKind::Set {
+                        // A later accessor preserves the other half of the descriptor.
+                        if expected == PropertyKind::Set && prop.kind == PropertyKind::Get {
+                            continue;
+                        }
+                        if prop.kind == PropertyKind::Set && expected != PropertyKind::Set {
                             setter = true;
                             continue;
                         }

@@ -63,6 +63,7 @@ pub(super) fn collect<'a>(
     if roots.is_empty() {
         return reads;
     }
+    let eager = ordered_receiver_reads(semantic);
     for node in semantic.nodes().iter() {
         let control = matches!(
             node.kind(),
@@ -124,7 +125,7 @@ pub(super) fn collect<'a>(
             .iter()
             .filter_map(|s| bindings.get(s).copied())
             .collect();
-        if !captured.is_empty() {
+        if !captured.is_empty() && !eager.contains(&node.id()) {
             reads.insert(
                 source_span(expr.get_inner_expression().span()),
                 fict_hir::SynchronousReads {
@@ -135,6 +136,173 @@ pub(super) fn collect<'a>(
         }
     }
     reads
+}
+
+/// Later setup writes can replace an invoked function, or run a setter
+/// that changes the receiver observed by a getter. Defer only reads which
+/// remain valid on replay. Explicit memo and snapshot checks still inspect
+/// the original invocation independently.
+fn ordered_receiver_reads(semantic: &Semantic<'_>) -> BTreeSet<NodeId> {
+    let nodes = semantic.nodes();
+    let mut writes = BTreeMap::new();
+    let mut reads = BTreeMap::<NodeId, Vec<Option<String>>>::new();
+    for node in nodes.iter() {
+        let member = match node.kind() {
+            AstKind::AssignmentExpression(a) => a.left.as_member_expression(),
+            AstKind::UpdateExpression(u) => u.argument.as_member_expression(),
+            AstKind::UnaryExpression(u) if u.operator == OxcUnaryOperator::Delete => {
+                u.argument.get_member_expr()
+            }
+            AstKind::ThisExpression(_) => {
+                // Nested arrows share the nearest ordinary function's receiver.
+                if let Some(f) = nodes
+                    .ancestors(node.id())
+                    .find(|n| matches!(n.kind(), AstKind::Function(_)))
+                {
+                    let key = match nodes.parent_kind(node.id()) {
+                        AstKind::StaticMemberExpression(m) => Some(m.property.name.to_string()),
+                        AstKind::ComputedMemberExpression(m) => static_from_entries_key_name(
+                            literal_members::stored(semantic, &m.expression),
+                        ),
+                        _ => None,
+                    };
+                    reads.entry(f.id()).or_default().push(key);
+                }
+                continue;
+            }
+            AstKind::CallExpression(_) => None,
+            _ => continue,
+        };
+        let (target, keys) = if let Some(member) = member {
+            (
+                member.object(),
+                vec![literal_members::member_key(semantic, member)],
+            )
+        } else if let AstKind::CallExpression(call) = node.kind()
+            && let Some((target, keys)) = receiver_write(semantic, call)
+        {
+            (target, keys)
+        } else {
+            continue;
+        };
+        let Expression::ObjectExpression(obj) = literal_members::stored(semantic, target) else {
+            continue;
+        };
+        let index = (obj.node_id.get(), invocation::owner(semantic, node.id()));
+        let fields = writes.entry(index).or_insert_with(BTreeMap::new);
+        for key in keys {
+            let setter = key.as_ref().is_some_and(|key| {
+                literal_members::lookup(
+                    semantic,
+                    target,
+                    vec![key.clone()],
+                    PropertyKind::Set,
+                    false,
+                )
+                .is_some()
+            });
+            let last = fields
+                .entry(if setter { None } else { key })
+                .or_insert(0u32);
+            *last = (*last).max(node.kind().span().start);
+        }
+    }
+    let mut eager = BTreeSet::new();
+    if writes.is_empty() {
+        return eager;
+    }
+    for node in nodes.iter() {
+        let AstKind::CallExpression(call) = node.kind() else {
+            continue;
+        };
+        let Some((source, key)) =
+            literal_members::invoked_slot(semantic, call.callee.get_inner_expression())
+        else {
+            continue;
+        };
+        let Expression::ObjectExpression(obj) = literal_members::stored(semantic, source) else {
+            continue;
+        };
+        let owner = invocation::owner(semantic, node.id());
+        let Some(fields) = writes.get(&(obj.node_id.get(), owner)) else {
+            continue;
+        };
+        let mut pending = vec![Some(key)];
+        let mut seen = BTreeSet::new();
+        while let Some(key) = pending.pop() {
+            if fields.get(&None).is_some_and(|&at| at >= call.span.end)
+                || fields.get(&key).is_some_and(|&at| at >= call.span.end)
+                || (key.is_none() && fields.values().any(|&at| at >= call.span.end))
+            {
+                if let Some(decl) = nodes
+                    .ancestors(node.id())
+                    .take_while(|n| Some(n.id()) != owner)
+                    .find(|n| matches!(n.kind(), AstKind::VariableDeclarator(_)))
+                {
+                    eager.insert(decl.id());
+                }
+                break;
+            }
+            if let Some(key) = key
+                && seen.insert(key.clone())
+                && let Some(value) = [PropertyKind::Get, PropertyKind::Init]
+                    .into_iter()
+                    .find_map(|kind| {
+                        literal_members::lookup(semantic, source, vec![key.clone()], kind, false)
+                    })
+                && let Some(f) = literal_members::local_function(semantic, value)
+                && let Some(keys) = reads.get(&f.node_id())
+            {
+                pending.extend(keys.iter().cloned());
+            }
+        }
+    }
+    eager
+}
+
+fn receiver_write<'a>(
+    semantic: &Semantic<'a>,
+    call: &'a CallExpression<'a>,
+) -> Option<(&'a Expression<'a>, Vec<Option<String>>)> {
+    let target = call.arguments.first()?.as_expression()?;
+    let path = static_alias_source_path(
+        semantic.scoping(),
+        literal_members::stored(semantic, &call.callee),
+    )?;
+    let StaticAliasRoot::UnresolvedGlobal(name) = path.root else {
+        return None;
+    };
+    let [method] = path.properties.as_slice() else {
+        return None;
+    };
+    let mut keys = Vec::new();
+    match (name.as_str(), method.as_str()) {
+        ("Object", "assign" | "defineProperties") => {
+            for arg in call.arguments.iter().skip(1) {
+                if let Some(Expression::ObjectExpression(obj)) = arg
+                    .as_expression()
+                    .map(|v| literal_members::stored(semantic, v))
+                {
+                    keys.extend(obj.properties.iter().map(|p| match p {
+                        OxcObjectPropertyKind::ObjectProperty(p) => {
+                            p.key.static_name().map(|k| k.into_owned())
+                        }
+                        _ => None,
+                    }));
+                } else {
+                    keys.push(None);
+                }
+            }
+        }
+        ("Object" | "Reflect", "defineProperty") | ("Reflect", "set" | "deleteProperty") => keys
+            .push(
+                call.arguments.get(1)?.as_expression().and_then(|e| {
+                    static_from_entries_key_name(literal_members::stored(semantic, e))
+                }),
+            ),
+        _ => return None,
+    }
+    Some((target, keys))
 }
 
 type Locals<'a> = BTreeMap<SymbolId, Value<'a>>;
