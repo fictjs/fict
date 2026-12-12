@@ -3059,3 +3059,43 @@ test('receiver flow covers destructuring, delayed getters and repeated method ca
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('stored factory results preserve the first receiver binding across nested calls', async () => {
+  for (const body of [
+    'const x={get v(){return hits++},read(){return this.v}};const make=()=>x.read.bind(x);make()()',
+    'const x={get v(){return hits++},read(){return this.v}};const make=()=>x.read.bind(x);const f=make();f()',
+    'const x={get v(){return hits++},read(){return this.v}};const make=()=>x.read.bind(x);const f=make();f.call({v:1})',
+    'const make=()=>((f)=>f()).bind(null,()=>hits++);const f=make();f()',
+    'const run=f=>f();const make=()=>run.bind(null,()=>hits++);make()()',
+    'const f=(x=hits++)=>x;const make=()=>f.bind(null,undefined);const g=make();g()',
+    'const make=()=>{const fn=(f)=>f();return fn.bind(null,()=>hits++)};const g=make();g()',
+    'const x={get v(){return hits++},read(){return this.v}};const make=o=>x.read.bind(o);const f=make(x);f()',
+    'const x={get v(){return hits++},read(){return this.v}};const make=o=>o.read.bind(o);const f=make(x);f()',
+    'const x={get v(){return hits++},read(){return this.v}};const get=x=>x.read;const fn=get(x);fn.call(x)',
+    'const x={get v(){return hits++},read(){return this.v}};const f=x.read.bind(x);const g=f.bind({v:1});g()',
+    'const x={get v(){return hits++},read(){return this.v}};const f=x.read.bind(x);f.apply({v:1},[])',
+    'const x={get v(){return hits++},read(){return this.v}};const make=()=>x.read.bind(x);const newFn=()=>make();const f=newFn();f()',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const f=(x=hits++)=>x;const make=()=>f.bind(null,1);const g=make();g()',
+    'const f=(x=hits++)=>x;const make=()=>f.bind(null,1);const g=make();g(undefined)',
+    'const x={get v(){return hits++},read(){return this.v}};const make=()=>x.read.bind({v:1});const f=make();f()',
+    'const x={get v(){return hits++},read(){return this.v}};const make=()=>x.read.bind({v:1});const f=make();f.call(x)',
+    'const run=f=>f();const make=()=>run.bind(null,()=>1);const f=make();f(()=>hits++)',
+    'const x={get v(){return hits++},read(){return this.v}};const make=o=>x.read.bind(o);const f=make({v:1});f()',
+    'const x={get v(){return hits++},read(){return this.v}};const f=x.read.bind({v:1});const g=f.bind(x);g()',
+    'const x={get v(){return hits++},read(){return this.v}};const g=x.read.bind(x);const h=x.read.bind(x)',
+    'const x={get v(){return hits++},read(){return this.v}};const y={v:1};const fn=x.read.bind(y).bind(x);fn()',
+    'const x={get v(){return hits++},read(){return this.v}};const y={v:1};x.read.bind(y).call(x)',
+    'const x={get v(){return hits++},read(){return this.v}};const y={v:1};x.read.bind(y).bind(x)()',
+    'const x={get v(){return hits++},read(){return this.v}};const y={v:1};const b=x.read.bind(y);const f=b.bind(x);f()',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})

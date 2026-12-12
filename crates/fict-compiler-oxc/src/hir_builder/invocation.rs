@@ -102,6 +102,17 @@ impl Use {
 }
 
 impl<'a> Callbacks<'a> {
+    fn is_input(&self, semantic: &Semantic<'a>, key: Input) -> bool {
+        self.0.contains_key(&key)
+            || match key {
+                Input::This(_) => true,
+                Input::Local(symbol) => matches!(
+                    semantic.symbol_declaration(symbol).kind(),
+                    AstKind::FormalParameter(_)
+                ),
+            }
+    }
+
     /// A call can arrive before its factory has supplied the receiver. Remember
     /// the selected path so a later argument only activates the requested slot.
     fn project(
@@ -114,14 +125,7 @@ impl<'a> Callbacks<'a> {
         let root = direct.or_else(|| {
             let e = literal_members::base(semantic, source, &mut usage.path, &mut BTreeMap::new())?;
             let key = input(semantic, e)?;
-            let formal = match key {
-                Input::This(_) => true,
-                Input::Local(symbol) => matches!(
-                    semantic.symbol_declaration(symbol).kind(),
-                    AstKind::FormalParameter(_)
-                ),
-            };
-            (formal || self.0.contains_key(&key)).then_some(key)
+            self.is_input(semantic, key).then_some(key)
         });
         if let Some(symbol) = root {
             let binding = self.0.entry(symbol).or_default();
@@ -321,9 +325,14 @@ impl<'a> Callbacks<'a> {
                     }
                     if let Some(field) = slot(PropertyKind::Init) {
                         pending.push(field);
+                        let bound = action == Action::Bind
+                            || matches!(
+                                semantic.nodes().parent_kind(value.node_id()),
+                                AstKind::StaticMemberExpression(b) if b.property.name == "bind"
+                            );
                         if isolated
                             && (literal_members::single_use(semantic, source)
-                                || (action == Action::Bind
+                                || (bound
                                     && !literal_members::may_have_changed(semantic, source, &key)))
                         {
                             continue 'targets;
@@ -349,6 +358,11 @@ impl<'a> Callbacks<'a> {
                             .is_none() =>
                 {
                     pending.push(member.object());
+                }
+                Expression::CallExpression(call)
+                    if let Some(result) = literal_members::returned(semantic, &call.callee) =>
+                {
+                    pending.push(result);
                 }
                 Expression::SequenceExpression(e) => pending.extend(e.expressions.last()),
                 Expression::ConditionalExpression(e) => {
@@ -417,13 +431,24 @@ fn arguments<'a>(semantic: &Semantic<'a>, site: Option<NodeId>) -> Option<Argume
     }
     let mut groups = vec![direct];
     let mut seen = BTreeSet::new();
-    while let Expression::CallExpression(bound) = literal_members::stored(semantic, target)
-        && let Some(member) = bound.callee.get_member_expr()
-        && member.static_property_name() == Some("bind")
-    {
-        if !seen.insert(bound.node_id.get())
-            || matches!(bound.arguments.first(), Some(Argument::SpreadElement(_)))
-        {
+    // A factory can store a bound function. Follow its result without
+    // passing factory arguments to the returned function or running it again.
+    while let Expression::CallExpression(bound) = literal_members::stored(semantic, target) {
+        if !seen.insert(bound.node_id.get()) {
+            return None;
+        }
+        let Some(member) = bound
+            .callee
+            .get_member_expr()
+            .filter(|m| m.static_property_name() == Some("bind"))
+        else {
+            let Some(value) = literal_members::returned(semantic, &bound.callee) else {
+                break;
+            };
+            target = value;
+            continue;
+        };
+        if matches!(bound.arguments.first(), Some(Argument::SpreadElement(_))) {
             return None;
         }
         receiver = bound.arguments.first().and_then(Argument::as_expression);
@@ -629,12 +654,15 @@ fn bind<'a, V: Visit<'a>>(
     let mut pending = Vec::new();
     // Forward actual values, including absence, across each edge only once.
     if let Some(symbol) = arg.and_then(|e| input(semantic, literal_members::stored(semantic, e)))
-        && let Some(source) = callbacks(visitor).0.get_mut(&symbol)
-        && !source.values.is_empty()
+        && callbacks(visitor).is_input(semantic, symbol)
     {
+        // A returned bound function may execute before its factory has been
+        // visited. Retain the edge even when no argument has arrived yet.
+        let source = callbacks(visitor).0.entry(symbol).or_default();
         source.forwards.insert(target.id(), target);
         pending.extend(source.values.values().map(|&value| (target, value)));
-    } else {
+    }
+    if pending.is_empty() {
         pending.push((target, arg));
     }
     while let Some((target, arg)) = pending.pop() {

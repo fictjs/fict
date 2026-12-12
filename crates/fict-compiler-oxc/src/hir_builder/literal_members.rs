@@ -553,6 +553,28 @@ pub(super) fn may_have_changed(
             if nodes.get_node(id).kind().span().start >= source.span().start {
                 return false;
             }
+            // Extracting a bound method does not mutate the receiver, even
+            // when the same object is also supplied as its thisArg.
+            if let Some(c) = nodes.ancestors(id).take(3).find_map(|n| match n.kind() {
+                AstKind::CallExpression(c) => Some(c),
+                _ => None,
+            }) && let Some(bind) = c.callee.get_member_expr()
+                && bind.static_property_name() == Some("bind")
+                && let Some(method) = bind.object().get_member_expr()
+                && method.static_property_name() == Some(key)
+                && method
+                    .object()
+                    .get_identifier_reference()
+                    .and_then(|r| identifier_symbol(semantic.scoping(), r))
+                    == Some(symbol)
+                && (method.object().node_id() == id
+                    || c.arguments
+                        .first()
+                        .and_then(Argument::as_expression)
+                        .is_some_and(|arg| arg.node_id() == id))
+            {
+                return false;
+            }
             match nodes.parent_kind(id) {
                 AstKind::StaticMemberExpression(m) => m.property.name == key,
                 AstKind::VariableDeclarator(d) => {
