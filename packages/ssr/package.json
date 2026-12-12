@@ -60,7 +60,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "linkedom": "^0.18.12"
+    "linkedom": "^0.18.15"
   },
   "devDependencies": {
     "@fictjs/runtime": "workspace:*",
