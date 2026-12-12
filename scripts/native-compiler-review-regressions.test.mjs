@@ -1943,3 +1943,29 @@ test('mutable destructuring follows only the selected value and reachable defaul
   ])
     assertStrictDiagnostic(setup, 'FICT-R006')
 })
+
+test('unreachable destructuring defaults do not make local scalars read-only aliases', async () => {
+  for (const setup of [
+    'let {t=n*2}={t:1};t++',
+    'let [t=n*2]=[1];t++',
+    'let {a:{v:t=n*2}}={a:{v:1}};t++',
+    'let {t=n*2}={t:null};t=2',
+  ])
+    await assertLiveDouble(setup + ';const total=t*n')
+  for (const setup of [
+    'let {t=n*2}={};t++',
+    'let [t=n*2]=[undefined];t++',
+    'let {t=n*2}={t:n};t++',
+  ]) {
+    const result = transform(
+      "import {$state} from 'fict';function App(){let n=$state(1);" +
+        setup +
+        ';return <button onClick={()=>n++}>{t}</button>}',
+    )
+    assert.ok(
+      result.diagnostics.some(d => ['FICT-R006', 'FICT-R-ALIAS-WRITE'].includes(d.code)),
+      setup,
+    )
+    assert.ok(!result.code)
+  }
+})

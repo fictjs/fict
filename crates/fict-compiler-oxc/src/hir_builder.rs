@@ -4836,7 +4836,34 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 .iter()
                 .filter_map(|symbol| self.symbol_to_binding.get(symbol).copied())
                 .collect();
-            let mut referenced_bindings = self.referenced_bindings(declaration.pattern_span);
+            let mut skipped = Vec::new();
+            if declaration.has_defaults
+                && let Some(&symbol) = declaration.bindings.first()
+                && let AstKind::VariableDeclarator(d) =
+                    self.semantic.symbol_declaration(symbol).kind()
+                && let Some(source) = &d.init
+            {
+                for id in d.id.get_binding_identifiers() {
+                    skipped.extend(
+                        literal_members::pattern_input(
+                            self.semantic,
+                            id.node_id.get(),
+                            d.node_id.get(),
+                            source,
+                        )
+                        .skipped,
+                    );
+                }
+            }
+            let mut referenced_bindings = self.bindings_from_references(
+                self.references_in_span(declaration.pattern_span)
+                    .filter(|reference| {
+                        !self.is_class_self_reference(reference)
+                            && !skipped
+                                .iter()
+                                .any(|span| span_contains(source_span(*span), reference.span))
+                    }),
+            );
             // Defaults can refer to earlier bindings of this very pattern. Those reads run
             // inside the shared destructuring getter and are not dependencies of that getter.
             referenced_bindings.retain(|binding| !declared_bindings.contains(binding));

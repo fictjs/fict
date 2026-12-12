@@ -7,6 +7,7 @@ use oxc::{
     ast_visit::Visit,
     semantic::{Semantic, SymbolId},
     span::{GetSpan, Span},
+    syntax::node::NodeId,
 };
 
 use super::{identifier_symbol, static_from_entries_key_name};
@@ -173,7 +174,7 @@ fn resolve_function<'a>(
     }
 }
 
-pub(super) fn select<'r, 'a: 'r>(
+fn select<'r, 'a: 'r>(
     semantic: &Semantic<'a>,
     expression: &'r Expression<'a>,
     keys: Vec<String>,
@@ -302,6 +303,88 @@ fn lookup<'r, 'a: 'r>(
                 })
                 .then_some(current);
         }
+    }
+}
+
+pub(super) struct PatternInput<'r, 'a> {
+    pub value: &'r Expression<'a>,
+    pub evaluated: Vec<&'a Expression<'a>>,
+    pub skipped: Vec<Span>,
+}
+
+// Only a selected, definitely defined input eliminates a default. Computed
+// keys and defaults on unknown sources remain potential dependencies.
+pub(super) fn pattern_input<'r, 'a: 'r>(
+    semantic: &Semantic<'a>,
+    target: NodeId,
+    root: NodeId,
+    source: &'r Expression<'a>,
+) -> PatternInput<'r, 'a> {
+    fn index_of<T: GetSpan>(items: &[Option<T>], span: Span) -> Option<String> {
+        items
+            .iter()
+            .position(|e| {
+                e.as_ref()
+                    .is_some_and(|e| e.span().contains_inclusive(span))
+            })
+            .map(|i| i.to_string())
+    }
+    let nodes = semantic.nodes();
+    let span = nodes.get_node(target).kind().span();
+    let parents: Vec<_> = nodes
+        .ancestors(target)
+        .take_while(|n| n.id() != root)
+        .collect();
+    let mut path = Vec::new();
+    let mut value = Some(source);
+    let mut evaluated = Vec::new();
+    let mut skipped = Vec::new();
+    for parent in parents.into_iter().rev() {
+        let (key, default) = match parent.kind() {
+            AstKind::AssignmentTargetPropertyIdentifier(p) => {
+                (Some(p.binding.name.to_string()), p.init.as_ref())
+            }
+            AstKind::AssignmentTargetPropertyProperty(p) => {
+                (p.name.static_name().map(|k| k.into_owned()), None)
+            }
+            AstKind::BindingProperty(p) => (p.key.static_name().map(|k| k.into_owned()), None),
+            AstKind::ArrayPattern(p) => (index_of(&p.elements, span), None),
+            AstKind::ArrayAssignmentTarget(p) => (index_of(&p.elements, span), None),
+            AstKind::AssignmentPattern(p) => (None, Some(&p.right)),
+            AstKind::AssignmentTargetWithDefault(p) => (None, Some(&p.init)),
+            _ => continue,
+        };
+        if let Some(key) = key {
+            path.push(key);
+            value = value.and_then(|_| {
+                select(
+                    semantic,
+                    source,
+                    path.iter().rev().cloned().collect(),
+                    PropertyKind::Init,
+                )
+            });
+        } else if default.is_none() {
+            let computed = match parent.kind() {
+                AstKind::AssignmentTargetPropertyProperty(p) => p.name.as_expression(),
+                AstKind::BindingProperty(p) => p.key.as_expression(),
+                _ => None,
+            };
+            evaluated.extend(computed);
+            value = None;
+        }
+        if let Some(default) = default {
+            if value.is_some_and(|e| super::invocation::definitely_defined(semantic, e, None)) {
+                skipped.push(default.span());
+            } else {
+                evaluated.push(default);
+            }
+        }
+    }
+    PatternInput {
+        value: value.unwrap_or(source),
+        evaluated,
+        skipped,
     }
 }
 

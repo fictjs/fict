@@ -316,72 +316,11 @@ impl<'a> LetSnapshots<'_, 'a> {
         })
     }
 
-    // Walk just the path to the written name. A known input can eliminate a
-    // default or an unrelated sibling, but never the evaluation of a computed key.
     fn pattern_reads_source(&self, target: NodeId, root: NodeId, source: &Expression<'a>) -> bool {
-        fn index_of<T: GetSpan>(items: &[Option<T>], span: Span) -> Option<String> {
-            items
-                .iter()
-                .position(|e| {
-                    e.as_ref()
-                        .is_some_and(|e| e.span().contains_inclusive(span))
-                })
-                .map(|i| i.to_string())
-        }
-        let nodes = self.semantic.nodes();
-        let span = nodes.get_node(target).kind().span();
-        let parents: Vec<_> = nodes
-            .ancestors(target)
-            .take_while(|n| n.id() != root)
-            .collect();
-        let mut path = Vec::new();
-        let mut value = Some(source);
+        let input = literal_members::pattern_input(self.semantic, target, root, source);
         let reads = |e: &Expression<'a>| self.reads_source(e, &mut BTreeSet::new());
-        for parent in parents.into_iter().rev() {
-            let (key, default) = match parent.kind() {
-                AstKind::AssignmentTargetPropertyIdentifier(p) => {
-                    (Some(p.binding.name.to_string()), p.init.as_ref())
-                }
-                AstKind::AssignmentTargetPropertyProperty(p) => {
-                    (p.name.static_name().map(|k| k.into_owned()), None)
-                }
-                AstKind::BindingProperty(p) => (p.key.static_name().map(|k| k.into_owned()), None),
-                AstKind::ArrayPattern(p) => (index_of(&p.elements, span), None),
-                AstKind::ArrayAssignmentTarget(p) => (index_of(&p.elements, span), None),
-                AstKind::AssignmentPattern(p) => (None, Some(&p.right)),
-                AstKind::AssignmentTargetWithDefault(p) => (None, Some(&p.init)),
-                _ => continue,
-            };
-            if let Some(key) = key {
-                path.push(key);
-                value = value.and_then(|_| {
-                    literal_members::select(
-                        self.semantic,
-                        source,
-                        path.iter().rev().cloned().collect(),
-                        PropertyKind::Init,
-                    )
-                });
-            } else if default.is_none() {
-                let computed = match parent.kind() {
-                    AstKind::AssignmentTargetPropertyProperty(p) => p.name.as_expression(),
-                    AstKind::BindingProperty(p) => p.key.as_expression(),
-                    _ => None,
-                };
-                if computed.is_some_and(reads) {
-                    return true;
-                }
-                value = None;
-            }
-            if let Some(default) = default
-                && !value.is_some_and(|e| invocation::definitely_defined(self.semantic, e, None))
-                && reads(default)
-            {
-                return true;
-            }
-        }
-        let init = value.unwrap_or(source);
-        !self.is_container_reference(init) && reads(init)
+        input.evaluated.into_iter().any(reads)
+            || (!self.is_container_reference(input.value) && reads(input.value))
     }
 
     fn write_is_reactive(&self, assignment: &AssignmentExpression<'a>, reference: NodeId) -> bool {
