@@ -1,6 +1,7 @@
 //! Reads of a plain object or array do not subscribe to later setup writes.
 //! Track the written slot, not the entire object, across immutable aliases.
 
+mod arrays;
 mod receivers;
 
 use super::*;
@@ -10,6 +11,7 @@ use invocation::owner;
 pub(super) enum Property {
     Data(String),
     Hidden(String),
+    Element(NodeId),
 }
 
 struct Update<'a> {
@@ -29,6 +31,8 @@ struct Definition<'a> {
 #[derive(Default)]
 pub(super) struct Index {
     reads: BTreeMap<Slot, Vec<(NodeId, Option<SymbolId>)>>,
+    elements: BTreeMap<NodeId, Vec<(NodeId, Option<SymbolId>)>>,
+    element_copies: BTreeMap<NodeId, Vec<(NodeId, String)>>,
     overwrites: BTreeMap<Slot, Vec<u32>>,
     copies: BTreeMap<NodeId, Vec<NodeId>>,
     copied_getters: BTreeMap<Slot, Vec<(NodeId, String)>>,
@@ -175,14 +179,28 @@ impl<'a> LetSnapshots<'_, 'a> {
                 if literal_members::access(self.semantic, m, PropertyKind::Set).is_some() {
                     return None;
                 }
+                let key = if a.operator == OxcAssignmentOperator::Assign
+                    && literal_members::array_index(&key).is_some()
+                    && m.object().get_identifier_reference().is_some()
+                    && matches!(
+                        literal_members::stored(self.semantic, m.object()),
+                        Expression::ArrayExpression(_)
+                    ) {
+                    Property::Element(a.right.node_id())
+                } else {
+                    Property::Data(key)
+                };
                 values.push(Update {
-                    key: Property::Data(key),
+                    key,
                     value: &a.right,
                     protected: false,
                 });
                 m.object()
             }
             AstKind::CallExpression(c) => {
+                if let Some(update) = self.array_edits(c) {
+                    return Some(update);
+                }
                 let path = self.reflection(c)?;
                 if matches!(&path.root, StaticAliasRoot::UnresolvedGlobal(g) if g=="Reflect")
                     && path.properties == ["set"]
@@ -337,6 +355,9 @@ impl<'a> LetSnapshots<'_, 'a> {
                         }
                         return;
                     }
+                    if matches!(nodes.get_node(root).kind(), AstKind::ArrayExpression(_)) {
+                        self.index_array(&mut index, source, &slot.1, node.id(), destructured);
+                    }
                     for field in self
                         .receiver_slots(&receivers, node.id(), source, &slot)
                         .into_iter()
@@ -357,6 +378,9 @@ impl<'a> LetSnapshots<'_, 'a> {
                     ) && let Some(root) = self.literal_id(&s.argument) =>
                 {
                     index.copies.entry(root).or_default().push(node.id());
+                    if matches!(nodes.parent_kind(node.id()), AstKind::ObjectExpression(_)) {
+                        self.index_array_copy(&mut index, &s.argument, node.id());
+                    }
                     self.index_copied_getters(&mut index, &receivers, node.id(), root, &s.argument);
                 }
                 AstKind::StaticMemberExpression(m) => {
@@ -489,38 +513,57 @@ impl<'a> LetSnapshots<'_, 'a> {
     ) -> bool {
         let fields = self.fields.get_or_init(|| self.index());
         let enumerable = matches!(property, Property::Data(_));
-        let (Property::Data(key) | Property::Hidden(key)) = property;
-        let slot = (root, key);
-        let end = fields
-            .overwrites
-            .get(&slot)
-            .and_then(|v| v.iter().copied().filter(|&e| e > start).min())
-            .unwrap_or(u32::MAX);
-        let nodes = self.semantic.nodes();
-        let direct = fields
-            .copies
-            .get(&root)
-            .into_iter()
-            .flatten()
-            .map(|&id| (id, &slot.1, enumerable));
-        let getters = fields
-            .copied_getters
-            .get(&slot)
-            .into_iter()
-            .flatten()
-            .map(|(id, key)| (*id, key, true));
-        for (id, key, enumerable) in direct.chain(getters) {
-            if owner(self.semantic, id) == Some(home)
-                && (start..end).contains(&nodes.get_node(id).kind().span().start)
-                && let Some(key) = self.copied_slot(id, key, enumerable)
-            {
-                let copy = nodes.parent_id(id);
-                // A fresh literal has no previous contents. The source span
-                // of a destructuring read or ({...a}).x starts before it.
-                pending.push((Storage::Field(copy, Property::Data(key)), 0, reader));
+        let (end, reads) = match property {
+            Property::Element(value) => {
+                let nodes = self.semantic.nodes();
+                for (id, key) in fields.element_copies.get(&value).into_iter().flatten() {
+                    if owner(self.semantic, *id) == Some(home)
+                        && let Some(name) = self.copied_slot(*id, key, true)
+                    {
+                        pending.push((
+                            Storage::Field(nodes.parent_id(*id), Property::Data(name)),
+                            0,
+                            reader,
+                        ));
+                    }
+                }
+                (u32::MAX, fields.elements.get(&value))
             }
-        }
-        for &(id, destructured) in fields.reads.get(&slot).into_iter().flatten() {
+            Property::Data(key) | Property::Hidden(key) => {
+                let slot = (root, key);
+                let end = fields
+                    .overwrites
+                    .get(&slot)
+                    .and_then(|v| v.iter().copied().filter(|&e| e > start).min())
+                    .unwrap_or(u32::MAX);
+                let nodes = self.semantic.nodes();
+                let direct = fields
+                    .copies
+                    .get(&root)
+                    .into_iter()
+                    .flatten()
+                    .map(|&id| (id, &slot.1, enumerable));
+                let getters = fields
+                    .copied_getters
+                    .get(&slot)
+                    .into_iter()
+                    .flatten()
+                    .map(|(id, key)| (*id, key, true));
+                for (id, key, enumerable) in direct.chain(getters) {
+                    if owner(self.semantic, id) == Some(home)
+                        && (start..end).contains(&nodes.get_node(id).kind().span().start)
+                        && let Some(key) = self.copied_slot(id, key, enumerable)
+                    {
+                        let copy = nodes.parent_id(id);
+                        // A fresh literal has no previous contents. The source span
+                        // of a destructuring read or ({...a}).x starts before it.
+                        pending.push((Storage::Field(copy, Property::Data(key)), 0, reader));
+                    }
+                }
+                (end, fields.reads.get(&slot))
+            }
+        };
+        for &(id, destructured) in reads.into_iter().flatten() {
             let span = self.semantic.nodes().get_node(id).kind().span();
             if owner(self.semantic, id) == Some(home) && !(start..end).contains(&span.start) {
                 continue;

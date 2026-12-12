@@ -646,7 +646,7 @@ fn projected_array<'a>(
     copies.remove(&root)
 }
 
-fn array_index(key: &str) -> Option<usize> {
+pub(super) fn array_index(key: &str) -> Option<usize> {
     let i = key.parse::<u32>().ok()?;
     (i != u32::MAX && i.to_string() == key).then_some(i as usize)
 }

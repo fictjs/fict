@@ -5251,3 +5251,57 @@ test('synchronous local accessors keep setup order across reads, writes and flag
     )
   }
 })
+
+test('array snapshots follow the inserted value through index changes and removal', async () => {
+  for (const setup of [
+    'const a=[];const b=a;a.push(n*2);const total=b[0]',
+    'const a=[];a.push(0);a.push(n*2);const total=a[1]',
+    'const a=[];a.push(n*2);a.push(...a);const total=a[1]',
+    'const a=[0];a[0]=n*2;const b={...a};a[0]=2;const total=b[0]',
+    'const a=[];a.push(n*2);const b={a};const total=b.a[0]',
+    'const a=[];a.push(n*2);const first=()=>a[0];const total=first()',
+    'const a=[];a.push(n*2);const b=[];b.push(a[0]);const total=b[0]',
+    'const a=[];a[9000]=n*2;const total=a.at(-1)',
+    'const a=[];a.length=5000;a.fill(n*2);const total=a[4029]',
+    'const a=[];a.push(n*2);const index=0;const total=a[index]',
+    'const a=[];a.push(n*2);const total=a[0]',
+    'const a=[];a.push(n*2);const total=a.at(-1)',
+    'const a=[];a.unshift(n*2);const total=a[0]',
+    'const a=[1];a.splice(0,1,n*2);const total=a[0]',
+    'const a=[1];a.fill(n*2);const total=a[0]',
+    'const a=[];a.push(n*2);const total=a.pop()',
+    'const a=[];a.push(n*2);const total=a.shift()',
+    'const a=[2];a.push(n*2);a.reverse();const total=a[0]',
+    'const a=[];const b=a;b.push(n*2);const total=a[0]',
+    'const a=[];a.push(n*2);const b=[...a];const total=b[0]',
+    'const a=[];a.push(n*2);const b={...a};const total=b[0]',
+    'const a=[0];a[1]=n*2;a.shift();const total=a[0]',
+    'const a=[];a.push(n*2);const total=Reflect.get(a,0)',
+    'const a=[];a.push(n*2);const [x]=a;const total=x',
+    'const a=[];a.push(n*2);const total=a.splice(0,1)[0]',
+    'const a=[];const last=-1;a.push(n*2);const total=a.at(last)',
+    'const a=[];a.push(n*2);const total=[...a][0]',
+    'const a=[1,2];a.fill(n*2,0,1);const total=a[0]',
+    'const a=[1,2];a[0]=n*2;a.copyWithin(1,0);const total=a[1]',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a=[2];a.push=()=>0;a.push(n*2);const total=a[0]*n',
+    'const a=[];a[0]=n;a.at=()=>2;const total=a.at(0)*n',
+    'const a=[];a.push(n*2);const b=[...a];b.shift();b.push(2);const v=b[0];const total=v*n',
+    'const a=[2];a.push(n*2);a.pop();const total=a[0]*n',
+    'const a=[2];a.unshift(n*2);const v=a[1];const total=v*n',
+    'const a=[2,2];a.fill(n*2,1);const total=a[0]*n',
+    'const a=[];a.push(n*2);a[0]=2;const v=a[0];const total=v*n',
+    'const a=[0,2];a[0]=n*2;a.shift();const v=a[0];const total=v*n',
+    'const a=[2];a.push(n*2);const total=a.at(0)*n',
+    'const a=[2];const v=a.at(0);a.unshift(n*2);const total=v*n',
+    'const a=[];a.push(untrack(()=>n*2));const total=a[0]*n',
+    'const a=[];a.push(n*2,2);const total=a[1]*n',
+    'const a={push(x){}};a.push(n*2);const total=n*2',
+    'const a=[];a.push(n*2);const event=()=>a[0];const total=n*2',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})
