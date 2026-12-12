@@ -1786,3 +1786,46 @@ test('memo purity rejects builtin writes to external arrays and objects', async 
   ])
     await assertLiveDouble(setup)
 })
+
+test('only invoked callback arguments and reachable parameter defaults contribute reads or writes', async () => {
+  for (const setup of [
+    'function read(v=n){return v}let total=0;total=read(42)',
+    'const read=(v=n)=>v;const f=read;let total=0;total=f(42)',
+    'const read=()=>n;let total=0;total=[1].map(()=>42,read)[0]',
+    'const read=()=>n;let total=0;total=Array.from([1],()=>42,read)[0]',
+    'let hits=0;function read(v=hits++){return v}const total=$memo(()=>read(42))',
+  ]) {
+    for (const fine of [true, false]) {
+      const trace = await renderCase(
+        {
+          body:
+            'let n=$state(1);' + setup + ';return <button onClick={()=>n++}>{n}:{total}</button>',
+          steps: [record, click, record],
+        },
+        fine,
+      )
+      assert.deepEqual(trace, ['1:42', '2:42'], setup)
+    }
+  }
+  await assertLiveDouble(
+    'let hits=0;function read(x=hits++){return x}const total=$memo(()=>read(n)*2)',
+  )
+  for (const arg of ['', 'undefined', 'void 0', '...[]']) {
+    assertStrictDiagnostic(
+      'function read(v=n){return v}let total=0;total=read(' + arg + ')',
+      'FICT-R006',
+    )
+    assertStrictDiagnostic(
+      'function read(v=hits++){return v}const total=$memo(()=>read(' + arg + ')+n)',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  assertStrictDiagnostic('const read=(v=n)=>v;let total=0;total=read(42)+read()', 'FICT-R006')
+  assertStrictDiagnostic(
+    'let hits=0;function read(v=hits++){return v}const total=$memo(()=>read(42)+read())',
+    'FICT-M003',
+  )
+  assertStrictDiagnostic('let total=0;total=Array.from([0],()=>n*2)[0]', 'FICT-R006')
+  assertStrictDiagnostic('let total=0;total=[0]["map"](()=>n*2)[0]', 'FICT-R006')
+})

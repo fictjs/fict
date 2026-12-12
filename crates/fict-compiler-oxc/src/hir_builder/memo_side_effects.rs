@@ -131,6 +131,7 @@ pub(super) fn local_array_method(method: &str) -> bool {
 
 #[derive(Default)]
 pub(super) struct RuntimeCallContracts {
+    pub(super) defined_states: BTreeSet<SymbolId>,
     pub(super) readonly_methods: BTreeSet<(u32, u32)>,
     pub(super) replaced_array_prototypes: BTreeSet<String>,
     pub(super) intact_array_methods: BTreeSet<(u32, u32)>,
@@ -198,11 +199,11 @@ fn first_side_effectful_callback<'a>(
         visited: BTreeSet::new(),
         pending: Vec::new(),
     };
-    analyzer.inspect_body(params, body);
+    analyzer.inspect_body(params, body, None);
     while !analyzer.found
-        && let Some((params, body)) = analyzer.pending.pop()
+        && let Some((params, body, site)) = analyzer.pending.pop()
     {
-        analyzer.inspect_body(params, body);
+        analyzer.inspect_body(params, body, site);
     }
     analyzer.found.then(|| source_span(function.span()))
 }
@@ -220,21 +221,40 @@ struct MemoSideEffectAnalyzer<'s, 'a> {
     semantic: &'s Semantic<'a>,
     runtime_calls: &'s RuntimeCallContracts,
     locals: MemoLocals,
-    visited: BTreeSet<NodeId>,
-    pending: Vec<(&'a FormalParameters<'a>, &'a FunctionBody<'a>)>,
+    visited: BTreeSet<(NodeId, Option<NodeId>)>,
+    pending: Vec<(
+        &'a FormalParameters<'a>,
+        &'a FunctionBody<'a>,
+        Option<NodeId>,
+    )>,
     found: bool,
 }
 
 impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
-    fn inspect_body(&mut self, params: &FormalParameters<'a>, body: &FunctionBody<'a>) {
+    fn inspect_body(
+        &mut self,
+        params: &FormalParameters<'a>,
+        body: &FunctionBody<'a>,
+        site: Option<NodeId>,
+    ) {
         self.locals.visit_formal_parameters(params);
         self.locals.visit_function_body(body);
-        self.visit_formal_parameters(params);
+        super::invocation::parameters(
+            self,
+            self.semantic,
+            params,
+            site,
+            Some(&self.runtime_calls.defined_states),
+        );
         self.visit_function_body(body);
     }
 
-    // Resolve stable aliases and visit each invoked function once, even for recursive helpers.
     fn enqueue_callback(&mut self, callee: &Expression<'a>) -> bool {
+        self.enqueue_call(callee, None)
+    }
+
+    // The same function can be called both with and without a defaulted argument.
+    fn enqueue_call(&mut self, callee: &Expression<'a>, site: Option<NodeId>) -> bool {
         let Some(function) = local_function(self.semantic, callee) else {
             return false;
         };
@@ -249,8 +269,8 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
             }
             _ => return false,
         };
-        if self.visited.insert(function.node_id()) {
-            self.pending.push((params, body));
+        if self.visited.insert((function.node_id(), site)) {
+            self.pending.push((params, body, site));
         }
         true
     }
@@ -646,7 +666,7 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
             return;
         }
         let callee = call.callee.get_inner_expression();
-        if self.enqueue_callback(callee) {
+        if self.enqueue_call(callee, Some(call.node_id.get())) {
             return;
         }
         if let Some(member) = callee.get_member_expr()
@@ -663,7 +683,7 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
             if let Some(method) =
                 possible_member(self.semantic, member.object(), key, PropertyKind::Init)
             {
-                self.enqueue_callback(method);
+                self.enqueue_call(method, Some(call.node_id.get()));
             } else if matches!(key, "call" | "apply") {
                 self.enqueue_callback(member.object());
             }

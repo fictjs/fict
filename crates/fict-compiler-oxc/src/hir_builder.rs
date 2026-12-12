@@ -122,6 +122,7 @@ mod literal_members;
 use list_receivers::raw_jsx_list_expression;
 pub(crate) mod eager_jsx;
 mod implicit_reads;
+mod invocation;
 mod local_derivations;
 mod local_projection;
 mod macro_policy;
@@ -2410,10 +2411,18 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         self.reflect_apply_intact = static_hook_aliases.path_is_intact(
             &StaticAliasPath::unresolved_global("Reflect".into()).with_property("apply".into()),
         );
-        let memo_contracts = factory_callbacks.memo_contracts(
+        let mut memo_contracts = factory_callbacks.memo_contracts(
             program,
             self.semantic.scoping(),
             &static_hook_aliases,
+        );
+        memo_contracts.defined_states.extend(
+            reactive_symbols
+                .state_receivers
+                .iter()
+                .filter_map(|(&symbol, &kind)| {
+                    (kind != StateReceiverKind::Unknown).then_some(symbol)
+                }),
         );
         self.validate_advisory_diagnostics(
             program,

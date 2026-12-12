@@ -2,6 +2,7 @@
 //! Function creation is inert. Only synchronous invocation exposes the captured bindings.
 use super::*;
 use oxc::ast::ast::{FormalParameters, FunctionBody};
+use oxc::syntax::node::NodeId;
 
 #[derive(Clone, Copy)]
 enum Value<'a> {
@@ -830,8 +831,8 @@ struct LexicalCaptures<'a, 's> {
     semantic: &'s Semantic<'a>,
     roots: &'s BTreeSet<SymbolId>,
     captured: BTreeSet<SymbolId>,
-    followed: BTreeSet<SymbolId>,
-    pending: Vec<SymbolId>,
+    followed: BTreeSet<(SymbolId, Option<NodeId>)>,
+    pending: Vec<(SymbolId, Option<NodeId>)>,
     include_direct: bool,
     invoked: u32,
 }
@@ -854,8 +855,8 @@ pub(super) fn lexical_reads<'a>(
     };
     scan.visit_expression(expression);
     scan.invoked = 1;
-    while let Some(symbol) = scan.pending.pop() {
-        scan.follow(symbol);
+    while let Some((symbol, site)) = scan.pending.pop() {
+        scan.follow(symbol, site);
     }
     scan.captured
 }
@@ -863,21 +864,20 @@ pub(super) fn lexical_reads<'a>(
 impl<'a> LexicalCaptures<'a, '_> {
     /// Visit a function value the expression invokes: an inline function body, or the
     /// declaration of a local function or constant named in that position.
-    fn invoke(&mut self, callee: &Expression<'a>) {
+    fn invoke(&mut self, callee: &Expression<'a>, site: Option<NodeId>) {
         self.invoked += 1;
         // Only a synchronous body runs during the call. A generator body waits for its
         // iterator, and an async body may continue after the expression has completed;
         // the evaluation treats neither as invoked either.
         match callee.get_inner_expression() {
             Expression::ArrowFunctionExpression(function) if !function.r#async => {
-                walk_arrow_function_expression(self, function)
+                invocation::parameters(self, self.semantic, &function.params, site, None);
+                self.visit_function_body(&function.body);
             }
             Expression::FunctionExpression(function)
                 if !function.r#async && !function.generator =>
             {
-                if self.include_direct {
-                    self.visit_formal_parameters(&function.params);
-                }
+                invocation::parameters(self, self.semantic, &function.params, site, None);
                 if let Some(body) = &function.body {
                     self.visit_function_body(body);
                 }
@@ -889,23 +889,23 @@ impl<'a> LexicalCaptures<'a, '_> {
                     && (self.include_direct
                         || !self.roots.contains(&symbol)
                         || !self.semantic.scoping().symbol_is_mutated(symbol))
-                    && self.followed.insert(symbol)
+                    && self.followed.insert((symbol, site))
                 {
-                    self.pending.push(symbol);
+                    self.pending.push((symbol, site));
                 }
             }
             Expression::SequenceExpression(seq) => {
                 if let Some(last) = seq.expressions.last() {
-                    self.invoke(last);
+                    self.invoke(last, site);
                 }
             }
             Expression::ConditionalExpression(cond) => {
-                self.invoke(&cond.consequent);
-                self.invoke(&cond.alternate);
+                self.invoke(&cond.consequent, site);
+                self.invoke(&cond.alternate, site);
             }
             Expression::LogicalExpression(logical) => {
-                self.invoke(&logical.left);
-                self.invoke(&logical.right);
+                self.invoke(&logical.left, site);
+                self.invoke(&logical.right, site);
             }
             Expression::CallExpression(call) => {
                 // Creating a bound function is inert. Its target runs only here,
@@ -913,14 +913,14 @@ impl<'a> LexicalCaptures<'a, '_> {
                 if let Some(member) = call.callee.get_member_expr()
                     && member.static_property_name() == Some("bind")
                 {
-                    self.invoke(member.object());
+                    self.invoke(member.object(), None);
                 }
             }
             expr if expr.is_member_expression() => {
                 if let Some(member) = expr.as_member_expression()
                     && matches!(member.static_property_name(), Some("call" | "apply"))
                 {
-                    self.invoke(member.object());
+                    self.invoke(member.object(), None);
                 }
             }
             _ => {}
@@ -928,12 +928,10 @@ impl<'a> LexicalCaptures<'a, '_> {
         self.invoked -= 1;
     }
 
-    fn follow(&mut self, symbol: SymbolId) {
+    fn follow(&mut self, symbol: SymbolId, site: Option<NodeId>) {
         match self.semantic.symbol_declaration(symbol).kind() {
             AstKind::Function(function) if !function.r#async && !function.generator => {
-                if self.include_direct {
-                    self.visit_formal_parameters(&function.params);
-                }
+                invocation::parameters(self, self.semantic, &function.params, site, None);
                 if let Some(body) = &function.body {
                     self.visit_function_body(body);
                 }
@@ -942,7 +940,7 @@ impl<'a> LexicalCaptures<'a, '_> {
                 if let Some(init) = &decl.init
                     && matches!(decl.id, BindingPattern::BindingIdentifier(_))
                 {
-                    self.invoke(init);
+                    self.invoke(init, site);
                 }
             }
             _ => {}
@@ -965,24 +963,29 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
 
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         let callee = call.callee.get_inner_expression();
-        let host = match callee {
-            Expression::StaticMemberExpression(member) => {
-                SYNCHRONOUS_CALLBACK_METHODS.contains(&member.property.name.as_str())
-            }
-            _ => pure_global_call(self.semantic.scoping(), callee).as_deref() == Some("Array.from"),
-        };
+        let callback =
+            if pure_global_call(self.semantic.scoping(), callee).as_deref() == Some("Array.from") {
+                Some(1)
+            } else {
+                callee
+                    .get_member_expr()
+                    .and_then(|m| m.static_property_name())
+                    .filter(|name| SYNCHRONOUS_CALLBACK_METHODS.contains(name))
+                    .map(|name| usize::from(matches!(name, "replace" | "replaceAll")))
+            };
         // Inference handles direct call targets and arguments separately. A snapshot
         // must include their reads as well as those inside the invoked function.
         if self.include_direct || !matches!(callee, Expression::Identifier(_)) {
             self.visit_expression(&call.callee);
         }
-        self.invoke(callee);
-        for argument in &call.arguments {
-            if self.include_direct || !host || argument.as_expression().is_none() {
+        self.invoke(callee, Some(call.node_id.get()));
+        for (index, argument) in call.arguments.iter().enumerate() {
+            let invoked = callback == Some(index);
+            if self.include_direct || !invoked || argument.as_expression().is_none() {
                 self.visit_argument(argument);
             }
-            if host && let Some(argument) = argument.as_expression() {
-                self.invoke(argument);
+            if invoked && let Some(argument) = argument.as_expression() {
+                self.invoke(argument, None);
             }
         }
     }
