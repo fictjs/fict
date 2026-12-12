@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 
@@ -6,9 +7,10 @@ import { executeDomCommonJs } from './lib/compiler-dom-semantic-harness.mjs'
 import { executeCommonJsAsync } from './lib/compiler-semantic-harness.mjs'
 
 const require = createRequire(import.meta.url)
-const native = require(
+const nativePath = require.resolve(
   process.env.FICT_COMPILER_NATIVE_PATH ?? '../target/release/fict_compiler_napi.node',
 )
+const native = require(nativePath)
 
 function transform(code, options = {}, request = {}) {
   return native.transformSync({
@@ -6822,4 +6824,32 @@ test('check class components at each JSX use and isolate uncalled bodies', () =>
     ],
   ])
     assertClassSite(code, index)
+})
+
+test('terminate branch analysis on cyclic negated aliases', () => {
+  // A synchronous native call cannot be interrupted by the test runner's timeout.
+  const script = `
+    const assert = require('node:assert/strict')
+    const compiler = require(process.argv[1])
+    for (const [branch, expected] of [
+      ['const f=!f', ['FICT-R006']],
+      ['const f=!g,g=!f', ['FICT-R006']],
+      ['const f=!g,g=f', ['FICT-R006']],
+      ['const f=!!true', ['FICT-R006']],
+      ['const t=true,f=!t', []],
+      ['const f=false', []],
+    ]) {
+      const code = "import {$state} from 'fict';export function App(){let n=$state(1);" + branch +
+        ";const a={};if(f){a.x=n*2}return <button onClick={()=>n++}>{a.x}</button>}"
+      for (const fineGrainedDom of [true,false]) {
+        const result = compiler.transformSync({filename:'/cycle.tsx',code,options:{dev:false,fineGrainedDom,strictGuarantee:true}})
+        assert.deepEqual(result.diagnostics.filter(d => d.severity==='error').map(d => d.code),expected,branch)
+        assert.equal(Boolean(result.code), !expected.length, branch)
+      }
+    }
+  `
+  execFileSync(process.execPath, ['-e', script, nativePath], {
+    timeout: 15000,
+    killSignal: 'SIGKILL',
+  })
 })

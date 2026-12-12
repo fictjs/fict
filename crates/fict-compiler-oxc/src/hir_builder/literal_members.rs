@@ -26,6 +26,32 @@ pub(super) fn known_truthiness(expression: &Expression<'_>) -> Option<bool> {
     }
 }
 
+/// Follow immutable boolean aliases without re-visiting a negation through a cycle.
+pub(super) fn branch_truth<'a>(
+    semantic: &Semantic<'a>,
+    test: &Expression<'a>,
+    input: Option<(SymbolId, bool)>,
+) -> Option<bool> {
+    let mut value = stored(semantic, test);
+    let mut seen = BTreeSet::new();
+    let mut invert = false;
+    while let Expression::UnaryExpression(u) = value
+        && u.operator == super::OxcUnaryOperator::LogicalNot
+    {
+        if !seen.insert(u.node_id.get()) {
+            return None;
+        }
+        invert = !invert;
+        value = stored(semantic, &u.argument);
+    }
+    let truth = known_truthiness(value).or_else(|| {
+        let (symbol, truth) = input?;
+        (identifier_symbol(semantic.scoping(), value.get_identifier_reference()?)? == symbol)
+            .then_some(truth)
+    })?;
+    Some(invert != truth)
+}
+
 pub(super) fn getters(
     semantic: &Semantic<'_>,
     bindings: &BTreeMap<SymbolId, fict_hir::BindingId>,

@@ -7,11 +7,10 @@ impl<'a> LetSnapshots<'_, 'a> {
     // For a branch controlled by a parameter, exclude a write only if
     // every possible visit takes the other branch.
     pub(super) fn unreachable_write(&self, node: NodeId, input: Option<(SymbolId, bool)>) -> bool {
-        use literal_members::{known_truthiness, stored};
         let nodes = self.semantic.nodes();
         let span = nodes.get_node(node).kind().span();
         for parent in nodes.ancestor_kinds(node) {
-            let (test, mut taken) = match parent {
+            let (test, taken) = match parent {
                 AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => break,
                 AstKind::IfStatement(s) if !s.test.span().contains_inclusive(span) => {
                     (&s.test, s.consequent.span().contains_inclusive(span))
@@ -30,19 +29,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                 }
                 _ => continue,
             };
-            let mut value = stored(self.semantic, test);
-            while let Expression::UnaryExpression(u) = value
-                && u.operator == OxcUnaryOperator::LogicalNot
-            {
-                taken = !taken;
-                value = stored(self.semantic, &u.argument);
-            }
-            let truth = known_truthiness(value).or_else(|| {
-                let (symbol, truth) = input?;
-                (identifier_symbol(self.semantic.scoping(), value.get_identifier_reference()?)?
-                    == symbol)
-                    .then_some(truth)
-            });
+            let truth = literal_members::branch_truth(self.semantic, test, input);
             if truth.is_some_and(|actual| actual != taken) {
                 return true;
             }
