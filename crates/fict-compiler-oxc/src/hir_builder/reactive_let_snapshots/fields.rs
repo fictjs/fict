@@ -166,6 +166,15 @@ impl<'a> LetSnapshots<'_, 'a> {
         })
     }
 
+    fn array_slot(&self, target: &Expression<'a>, key: &str) -> bool {
+        literal_members::array_index(key).is_some()
+            && target.get_identifier_reference().is_some()
+            && matches!(
+                literal_members::stored(self.semantic, target),
+                Expression::ArrayExpression(_)
+            )
+    }
+
     fn updates(&self, kind: AstKind<'a>) -> Option<(&'a Expression<'a>, Vec<Update<'a>>)> {
         let mut values = Vec::new();
         let target = match kind {
@@ -183,12 +192,8 @@ impl<'a> LetSnapshots<'_, 'a> {
                     return None;
                 }
                 let key = if a.operator == OxcAssignmentOperator::Assign
-                    && literal_members::array_index(&key).is_some()
-                    && m.object().get_identifier_reference().is_some()
-                    && matches!(
-                        literal_members::stored(self.semantic, m.object()),
-                        Expression::ArrayExpression(_)
-                    ) {
+                    && self.array_slot(m.object(), &key)
+                {
                     Property::Element(a.right.node_id())
                 } else {
                     Property::Data(key)
@@ -244,14 +249,18 @@ impl<'a> LetSnapshots<'_, 'a> {
                     {
                         return Some((receiver, values));
                     }
-                    return Some((
-                        receiver,
-                        vec![Update {
-                            key: Property::Data(key),
-                            value: arg(2)?,
-                            protected: false,
-                        }],
-                    ));
+                    let value = arg(2)?;
+                    let key = if self.array_slot(receiver, &key) {
+                        Property::Element(value.node_id())
+                    } else {
+                        Property::Data(key)
+                    };
+                    values.push(Update {
+                        key,
+                        value,
+                        protected: false,
+                    });
+                    return Some((receiver, values));
                 }
                 let Definition {
                     target,

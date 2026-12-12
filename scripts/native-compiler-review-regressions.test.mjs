@@ -6267,3 +6267,34 @@ test('allow local destructuring reads after a proven setup overwrite', async () 
     await assertLiveDouble(setup)
   }
 })
+
+test('track the actual elements written by Reflect.set on arrays', async () => {
+  for (const setup of [
+    'const a=[];Reflect.set(a,0,n*2);const total=a.at(0)',
+    'const a=[];Reflect.set(a,"0",n*2);const total=a.map(v=>v)[0]',
+    'const a=[];Reflect.set(a,0,n*2);a.unshift(0);const total=a[1]',
+    'const a=[];const b=a;Reflect.set(b,0,n*2);const total=a.at(-1)',
+    'const a=[];const set=Reflect.set;set(a,0,n*2);const total=a.pop()',
+    'const a=[];const o={};Reflect.set(o,0,n*2,a);const total=a.at(0)',
+    'const a=[];Reflect.set(a,0,n*2);const total=a.join("")',
+    'const a=[];Reflect.set(a,0,n*2);const total=Reflect.get(a,"0")',
+    'const a=[];Reflect.set(a,0,n*2);const total=({...a})[0]',
+    'const a=[];Reflect.set(a,0,n*2);const run=v=>v;const total=run(...a)',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a=[];Reflect.set(a,0,n*2);a.fill(2);const total=a[0]*n',
+    'const a=[];Reflect.set(a,0,n*2);a.length=0;const [v=2]=a;const total=v*n',
+    'const a=[];Reflect.set(a,0,n*2);a.shift();const total=(a[0]??2)*n',
+    'const a=[];Reflect.set(a,0,n*2);a.splice(0,1,2);const total=a[0]*n',
+    'const a=[];Reflect.set(a,0,n*2);Reflect.set(a,0,2);const total=a[0]*n',
+    'const a=[];Reflect.set(a,0,n*2);a.unshift(2);const total=a[0]*n',
+    'const a=[];Reflect.set(a,0,n*2);delete a[0];const total=(a.at(0)??2)*n',
+    'const a=[];Reflect.set(a,0,n*2);a.shift();const total=(Reflect.get(a,0)??2)*n',
+    'const a=[];Reflect.set(a,0,n*2);a.fill(2);const b=[...a];const total=b[0]*n',
+    'const a=[];Reflect.set(a,0,untrack(()=>n*2));const total=a.at(0)*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})
