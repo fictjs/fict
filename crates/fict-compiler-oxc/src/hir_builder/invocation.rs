@@ -47,7 +47,7 @@ fn input(semantic: &Semantic<'_>, expr: &Expression<'_>) -> Option<Input> {
 #[derive(Default)]
 struct Parameter<'a> {
     values: BTreeMap<Option<NodeId>, Option<&'a Expression<'a>>>,
-    forwards: BTreeMap<NodeId, Pattern<'a>>,
+    forwards: BTreeMap<(NodeId, Selection), Pattern<'a>>,
     uses: BTreeSet<Use>,
 }
 
@@ -63,27 +63,13 @@ struct Use {
 pub(super) struct Site {
     node: Option<NodeId>,
     bindings: Vec<NodeId>,
-    callback_receiver: Option<(NodeId, usize)>,
+    callback: Option<(NodeId, usize)>,
 }
 
 impl Site {
-    // Iteration callbacks receive thisArg after the callback. Reduction
-    // seeds, comparator arguments and replacement strings have no such role.
     pub(super) fn callback(call: &CallExpression<'_>, index: usize) -> Self {
-        let method = call
-            .callee
-            .get_member_expr()
-            .and_then(|m| m.static_property_name());
-        let receiver = match method {
-            Some("from") if index == 1 => true,
-            Some("reduce" | "reduceRight" | "toSorted") => false,
-            Some(name) => ARRAY_CALLBACK_METHODS.contains(&name),
-            None => false,
-        };
-        let callback_receiver =
-            (receiver && call.arguments.len() > index + 1).then_some((call.node_id(), index + 1));
         Self {
-            callback_receiver,
+            callback: Some((call.node_id(), index)),
             ..Self::default()
         }
     }
@@ -457,11 +443,19 @@ type Arguments<'a> = (Actual<'a>, Vec<&'a Expression<'a>>);
 
 fn arguments<'a>(semantic: &Semantic<'a>, site: Site) -> Option<Arguments<'a>> {
     let nodes = semantic.nodes();
-    let mut receiver = site.callback_receiver.and_then(|(node, index)| {
+    let mut receiver = site.callback.and_then(|(node, index)| {
         let AstKind::CallExpression(call) = nodes.get_node(node).kind() else {
             return None;
         };
-        call.arguments.get(index)?.as_expression()
+        let method = call.callee.get_member_expr()?.static_property_name()?;
+        // Neither a reduction seed nor a comparator input is a receiver.
+        match method {
+            "from" if index == 1 => (),
+            "reduce" | "reduceRight" | "toSorted" => return None,
+            name if ARRAY_CALLBACK_METHODS.contains(&name) => (),
+            _ => return None,
+        }
+        call.arguments.get(index + 1)?.as_expression()
     });
     let mut applied = None;
     let mut direct: &[Argument<'a>] = &[];
@@ -539,13 +533,15 @@ type Call<'a> = (&'a Expression<'a>, Site);
 enum Pattern<'a> {
     This(NodeId),
     Local(&'a BindingPattern<'a>, Actual<'a>),
+    Selected(&'a FormalParameter<'a>, Selection),
 }
 
 impl Pattern<'_> {
-    fn id(self) -> NodeId {
+    fn id(self) -> (NodeId, Selection) {
         match self {
-            Self::This(id) => id,
-            Self::Local(pattern, _) => pattern.node_id(),
+            Self::This(id) => (id, Selection::Direct),
+            Self::Local(pattern, _) => (pattern.node_id(), Selection::Direct),
+            Self::Selected(param, selection) => (param.pattern.node_id(), selection),
         }
     }
 }
@@ -662,6 +658,88 @@ pub(super) fn declaration<'a, V: Visit<'a>>(
     Vec::new()
 }
 
+/// Apply the projection to *each* source reaching a forwarded argument,
+/// including arrays supplied later by another caller of the same helper.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Selection {
+    Direct,
+    Index,
+    Elements,
+    WithHoles,
+    First,
+    Last,
+    Tail,
+    Prefix,
+}
+
+fn iteration<'a>(
+    semantic: &Semantic<'a>,
+    (node, index): (NodeId, usize),
+) -> Option<Vec<(Actual<'a>, Selection)>> {
+    use Selection::*;
+    let AstKind::CallExpression(call) = semantic.nodes().get_node(node).kind() else {
+        return None;
+    };
+    let member = call.callee.get_member_expr()?;
+    let method = member.static_property_name()?;
+    if method == "from" && index == 1 {
+        return Some(vec![
+            (call.arguments.first()?.as_expression(), WithHoles),
+            (None, Index),
+        ]);
+    }
+    let source = Some(member.object());
+    let mut slots = Vec::new();
+    let selection = match method {
+        "sort" | "toSorted" => return Some(vec![(source, Elements); 2]),
+        "reduce" | "reduceRight" => {
+            if let Some(seed) = call.arguments.get(1) {
+                slots.push((seed.as_expression(), Direct));
+                Elements
+            } else if method == "reduceRight" {
+                slots.push((source, Last));
+                Prefix
+            } else {
+                slots.push((source, First));
+                Tail
+            }
+        }
+        "find" | "findIndex" | "findLast" | "findLastIndex" => WithHoles,
+        name if ARRAY_CALLBACK_METHODS.contains(&name) => Elements,
+        _ => return None,
+    };
+    slots.extend([(source, selection), (None, Index), (source, Direct)]);
+    Some(slots)
+}
+
+fn elements<'a>(semantic: &Semantic<'a>, arg: Actual<'a>, selection: Selection) -> Vec<Actual<'a>> {
+    let Some(Expression::ArrayExpression(array)) =
+        arg.map(|e| literal_members::stored(semantic, e))
+    else {
+        return vec![None];
+    };
+    let mut values = array
+        .elements
+        .iter()
+        .filter(|element| {
+            selection == Selection::WithHoles
+                || !matches!(element, ArrayExpressionElement::Elision(_))
+        })
+        .map(ArrayExpressionElement::as_expression);
+    match selection {
+        Selection::First => return vec![values.next().flatten()],
+        Selection::Last => return vec![values.next_back().flatten()],
+        Selection::Tail => {
+            values.next();
+        }
+        Selection::Prefix => {
+            values.next_back();
+        }
+        _ => {}
+    }
+    values.collect()
+}
+
 pub(super) fn parameters<'a, V: Visit<'a>>(
     visitor: &mut V,
     callbacks: fn(&mut V) -> &mut Callbacks<'a>,
@@ -670,6 +748,11 @@ pub(super) fn parameters<'a, V: Visit<'a>>(
     site: Site,
     defined: Option<&BTreeSet<SymbolId>>,
 ) -> Vec<Call<'a>> {
+    let mut iterated = site
+        .callback
+        .and_then(|callback| iteration(semantic, callback))
+        .unwrap_or_default()
+        .into_iter();
     let (receiver, args) = arguments(semantic, site).unwrap_or_default();
     let mut args = args.into_iter();
     let mut calls = Vec::new();
@@ -686,15 +769,19 @@ pub(super) fn parameters<'a, V: Visit<'a>>(
         ));
     }
     for param in &params.items {
-        let target = Pattern::Local(&param.pattern, param.initializer.as_deref());
-        calls.extend(bind(
-            visitor,
-            callbacks,
-            semantic,
-            target,
-            args.next(),
-            defined,
-        ));
+        // Bound arguments precede the iterator's arguments. The numeric
+        // index is always defined and cannot contain a callable or accessor.
+        let (actual, selection) = args
+            .next()
+            .map(|arg| (Some(arg), Selection::Direct))
+            .or_else(|| iterated.next())
+            .unwrap_or((None, Selection::Direct));
+        let target = match selection {
+            Selection::Index => continue,
+            Selection::Direct => Pattern::Local(&param.pattern, param.initializer.as_deref()),
+            _ => Pattern::Selected(param, selection),
+        };
+        calls.extend(bind(visitor, callbacks, semantic, target, actual, defined));
     }
     if let Some(rest) = &params.rest {
         visitor.visit_formal_parameter_rest(rest);
@@ -728,6 +815,15 @@ fn bind<'a, V: Visit<'a>>(
     }
     while let Some((target, arg)) = pending.pop() {
         let init = match target {
+            Pattern::Selected(param, selection) => {
+                let local = Pattern::Local(&param.pattern, param.initializer.as_deref());
+                pending.extend(
+                    elements(semantic, arg, selection)
+                        .into_iter()
+                        .map(|value| (local, value)),
+                );
+                continue;
+            }
             Pattern::Local(_, init) => init,
             Pattern::This(_) => None,
         };
@@ -741,6 +837,7 @@ fn bind<'a, V: Visit<'a>>(
         for actual in std::iter::once(arg.or(default)).chain(fallback.map(Some)) {
             let values = match target {
                 Pattern::This(id) => vec![(Input::This(id), actual)],
+                Pattern::Selected(..) => unreachable!(),
                 Pattern::Local(pattern, _) => {
                     inputs(visitor, semantic, pattern, actual, &mut calls)
                 }

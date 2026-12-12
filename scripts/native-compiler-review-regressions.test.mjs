@@ -3302,3 +3302,71 @@ test('receiver escape checks retain unknown, replaced, retained and async calls'
     assert.ok(codes.includes('FICT-R002') && codes.includes('FICT-R005'), setup)
   }
 })
+
+test('array iterators supply invoked element functions and real callback arguments', async () => {
+  for (const [setup, expr] of [
+    ['', '[()=>n*2].map(f=>f())[0]'],
+    ['const xs=[()=>n*2];', 'xs.map(fn=>fn())[0]'],
+    ['', '[{run(){return n*2}}].map(obj=>obj.run())[0]'],
+    ['', '[{get value(){return n*2}}].map(obj=>obj.value)[0]'],
+    ['', '[{run(){return n*2}}].map(({run})=>run())[0]'],
+    ['const call=fn=>fn();', '[()=>n*2].map(call)[0]'],
+    ['', '[()=>1,()=>n*2].map(f=>f())[1]'],
+    ['const call=(x,fn)=>fn();', '[()=>n*2].map(call.bind(null,5))[0]'],
+    ['', '[()=>n*2].map((v,i,all)=>all[0]())[0]'],
+    ['', '[1].reduce(a=>a(),()=>n*2)'],
+    ['', '[()=>n*2].reduce((_,v)=>v(),1)'],
+    ['', '[()=>n*2,0].reduce(a=>a())'],
+    ['', '[0,()=>n*2].reduceRight(a=>a())'],
+    ['', '[()=>n*2].flatMap(f=>f())[0]'],
+    ['', 'Array.from([()=>n*2],f=>f())[0]'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+  for (const body of [
+    '[()=>hits++].map(f=>f())[0]',
+    'const xs=[()=>hits++];xs.map(fn=>fn())[0]',
+    '[{run(){return hits++}}].map(obj=>obj.run())[0]',
+    '[{get value(){return hits++}}].map(obj=>obj.value)[0]',
+    '[{run(){return hits++}}].map(({run})=>run())[0]',
+    'const call=fn=>fn();[()=>hits++].map(call)[0]',
+    '[()=>1,()=>hits++].map(f=>f())[1]',
+    'const call=(x,fn)=>fn();[()=>hits++].map(call.bind(null,5))[0]',
+    '[()=>hits++].map((v,i,all)=>all[0]())[0]',
+    'const run=xs=>xs.map(f=>f());run([()=>hits++]);run([()=>1])',
+    'const run=xs=>xs.map(f=>f());const pass=x=>run(x);pass([()=>hits++]);pass([()=>1])',
+    'const run=xs=>xs.map(f=>f());const pass=x=>run(x);pass([()=>1]);pass([()=>hits++])',
+    'const run=xs=>xs.map(f=>f());run([()=>hits++])[0]',
+    '[1].reduce(a=>a(),()=>hits++)',
+    '[()=>hits++].reduce((_,v)=>v(),1)',
+    '[()=>hits++,0].reduce(a=>a())',
+    '[0,()=>hits++].reduceRight(a=>a())',
+    '[()=>hits++].flatMap(f=>f())[0]',
+    '[()=>hits++].forEach(f=>f())',
+    '[()=>hits++,()=>1].sort((f,g)=>f()-g())',
+    '[()=>1,()=>hits++].filter(f=>f())',
+    '[()=>hits++].some(f=>f())',
+    '[{get value(){return hits++}}].every(({value})=>value)',
+    '[undefined].map((x=hits++)=>x)',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    '[()=>hits++].map(f=>1)',
+    '[()=>hits++].forEach(f=>()=>f())',
+    '[1].map((v=hits++,i=hits++,xs=hits++)=>v+i+xs.length)',
+    '[()=>1,()=>2].map(f=>f())',
+    '[()=>1].map((v,i,xs)=>xs[0]())',
+    '[()=>1,()=>hits++].reduce(first=>first())',
+    '[()=>hits++,()=>1].reduceRight(first=>first())',
+    '[1].reduce((seed=hits++,v=hits++)=>v,2)',
+    '[()=>hits++].map(((bound)=>bound()).bind(null,()=>1))',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
