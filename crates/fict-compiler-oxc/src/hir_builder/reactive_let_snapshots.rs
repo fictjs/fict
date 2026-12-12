@@ -117,7 +117,7 @@ impl Builder<'_, '_> {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Storage {
     Local(SymbolId),
-    Field(NodeId, String),
+    Field(NodeId, fields::Property),
 }
 
 type Transfers = Vec<(Storage, u32, Option<Reader>)>;

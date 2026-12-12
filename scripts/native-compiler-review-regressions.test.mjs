@@ -5120,3 +5120,40 @@ test('converging projected aliases do not exhaust storage analysis', async () =>
     assertStrictDiagnostic('const a0={};a0.x=n*2;' + copy, 'FICT-R006')
   }
 })
+
+test('snapshot analysis follows copied fields at each literal spread', async () => {
+  for (const setup of [
+    'const a={};a.x=n*2;const b={...a};const total=b.x',
+    'const a={};a.x=n*2;const b={...a};a.x=2;const c={...b};const total=c.x',
+    'const a=[];a[0]=n*2;const b=[...a];const total=b[0]',
+    'const a=[];a[0]=n*2;const b={...a};const total=b[0]',
+    'const a=[];a[0]=n*2;const b=[0,...a];const total=b[1]',
+    'const a={};a.x=n*2;const total=({...a}).x',
+    'const a=[];a[0]=n*2;const total=[...a][0]',
+    'const a={};a.x=n*2;const {x}={...a};const total=x',
+    'const a=[];a[0]=n*2;const b=[...a,...a];const total=b[1]',
+    'const a={x:2};a.x=n*2;const b={...a};const total=b.x',
+    'const a=[];a[0]=n*2;const b=[...[1,2],...a];const total=b[2]',
+    'const a={};a.x=n*2;const b={x:3,...a};const total=b.x',
+    'const a={};Object.defineProperty(a,"x",{value:n*2,configurable:true,enumerable:true});const b={...a};const total=b.x',
+    'const a=[];a[0]=n*2;const b={x:[...a]};const total=b.x[0]',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a={};a.x=n*2;const b={...a,x:2};const total=b.x*n',
+    'const a={};a.x=n*2;const b={...a};b.x=2;const total=b.x*n',
+    'const a={y:2};a.x=n*2;const b={...a};const total=b.y*n',
+    'const a={x:2};const b={...a};a.x=n*2;const total=b.x*n',
+    'const a=[1];a[0]=n;const b=[...a,2];const total=b[1]*n',
+    'const a={};a.x=n*2;const b={...a,...{x:2}};const total=b.x*n',
+    'const a={};a.x=n*2;const other={x:2};const b={...a,...other};const total=b.x*n',
+    'const a={};a.x=n*2;const key="x";const b={...a,[key]:2};const total=b.x*n',
+    'const a={};a.x=n*2;const b=untrack(()=>({...a}));const total=b.x*n',
+    'const a={};Object.defineProperty(a,"x",{value:n*2,configurable:true});const b={x:2,...a};const total=b.x*n',
+    'const a=[];a.length=n*2;const b={length:2,...a};const total=b.length*n',
+    'const a=[];a[0]=n*2;a.length=0;const b=[...a,2];const total=b[0]*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

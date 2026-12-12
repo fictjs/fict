@@ -4,8 +4,14 @@
 use super::*;
 use invocation::owner;
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Property {
+    Data(String),
+    Hidden(String),
+}
+
 struct Update<'a> {
-    key: String,
+    key: Property,
     value: &'a Expression<'a>,
     protected: bool,
 }
@@ -16,6 +22,7 @@ type Slot = (NodeId, String);
 pub(super) struct Index {
     reads: BTreeMap<Slot, Vec<(NodeId, Option<SymbolId>)>>,
     overwrites: BTreeMap<Slot, Vec<u32>>,
+    copies: BTreeMap<NodeId, Vec<NodeId>>,
 }
 
 impl<'a> LetSnapshots<'_, 'a> {
@@ -60,7 +67,7 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     // New properties default to read-only and non-configurable. Redefining
     // an existing data property instead preserves its omitted attributes.
-    fn protected(&self, target: &Expression<'a>, key: &str, d: &Expression<'a>) -> bool {
+    fn attributes(&self, target: &Expression<'a>, key: &str, d: &Expression<'a>) -> (bool, bool) {
         use literal_members::{known_truthiness, lookup, replacements, stored};
         let existing = (key == "length"
             && matches!(
@@ -76,8 +83,9 @@ impl<'a> LetSnapshots<'_, 'a> {
             )
             .is_some()
             || replacements(self.semantic, target, key).1;
-        !["writable", "configurable"].iter().any(|&name| {
+        let attribute = |name: &str, possible: bool| {
             let (mut values, replaced) = replacements(self.semantic, d, name);
+            let mut fallback = None;
             if !replaced {
                 if let Some(initial) = lookup(
                     self.semantic,
@@ -87,14 +95,25 @@ impl<'a> LetSnapshots<'_, 'a> {
                     false,
                 ) {
                     values.push(initial);
-                } else if !existing {
-                    return false;
+                } else {
+                    // Omitted descriptor attributes retain the previous flags.
+                    fallback = Some(Some(existing));
                 }
             }
-            values
-                .iter()
-                .all(|expr| known_truthiness(stored(self.semantic, expr)) == Some(true))
-        })
+            let mut flags = values
+                .into_iter()
+                .map(|v| known_truthiness(stored(self.semantic, v)))
+                .chain(fallback);
+            if possible {
+                flags.any(|v| v != Some(false))
+            } else {
+                flags.all(|v| v == Some(true))
+            }
+        };
+        (
+            !attribute("writable", false) && !attribute("configurable", false),
+            attribute("enumerable", true),
+        )
     }
 
     fn updates(&self, kind: AstKind<'a>) -> Option<(&'a Expression<'a>, Vec<Update<'a>>)> {
@@ -107,7 +126,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                     return None;
                 }
                 values.push(Update {
-                    key,
+                    key: Property::Data(key),
                     value: &a.right,
                     protected: false,
                 });
@@ -137,13 +156,19 @@ impl<'a> LetSnapshots<'_, 'a> {
                             false,
                         ));
                     }
-                    let protected =
-                        global == "Object" && !data.is_empty() && self.protected(target, &name, d);
-                    values.extend(data.into_iter().map(|value| Update {
-                        key: name.clone(),
-                        value,
-                        protected,
-                    }));
+                    if !data.is_empty() {
+                        let (protected, enumerable) = self.attributes(target, &name, d);
+                        let key = if enumerable {
+                            Property::Data(name)
+                        } else {
+                            Property::Hidden(name)
+                        };
+                        values.extend(data.into_iter().map(|value| Update {
+                            key: key.clone(),
+                            value,
+                            protected: global == "Object" && protected,
+                        }));
+                    }
                 };
                 match (global.as_str(), method.as_str()) {
                     ("Reflect", "set") => {
@@ -151,7 +176,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                         return Some((
                             arg(3).unwrap_or(target),
                             vec![Update {
-                                key: key()?,
+                                key: Property::Data(key()?),
                                 value: arg(2)?,
                                 protected: false,
                             }],
@@ -284,6 +309,14 @@ impl<'a> LetSnapshots<'_, 'a> {
                         .push((node.id(), destructured));
                 };
             match node.kind() {
+                AstKind::SpreadElement(s)
+                    if matches!(
+                        nodes.parent_kind(node.id()),
+                        AstKind::ObjectExpression(_) | AstKind::ArrayExpression(_)
+                    ) && let Some(root) = self.literal_id(&s.argument) =>
+                {
+                    index.copies.entry(root).or_default().push(node.id());
+                }
                 AstKind::StaticMemberExpression(m) => {
                     read(&m.object, m.property.name.to_string(), None)
                 }
@@ -319,9 +352,93 @@ impl<'a> LetSnapshots<'_, 'a> {
         index
     }
 
+    // A spread takes its own snapshot. Later edits of the original cannot
+    // update the copy. Object spread enumerates keys, array spread uses indices.
+    fn copied_slot(&self, id: NodeId, key: &str, enumerable: bool) -> Option<String> {
+        use literal_members::{array_writes, stored};
+        let nodes = self.semantic.nodes();
+        let AstKind::SpreadElement(s) = nodes.get_node(id).kind() else {
+            return None;
+        };
+        let array = matches!(
+            stored(self.semantic, &s.argument),
+            Expression::ArrayExpression(_)
+        );
+        let index = key.parse::<usize>().ok().filter(|i| i.to_string() == key);
+        if array
+            && let Some(i) = index
+            && array_writes(self.semantic, &s.argument).is_some_and(|a| !a.slots.contains_key(&i))
+        {
+            return None;
+        }
+        match nodes.parent_kind(id) {
+            AstKind::ObjectExpression(o) if enumerable && !(array && key == "length") => {
+                for entry in o.properties.iter().rev() {
+                    if entry.span().start <= s.span.start {
+                        break;
+                    }
+                    let overwritten = match entry {
+                        OxcObjectPropertyKind::ObjectProperty(p) => {
+                            if p.computed {
+                                p.key
+                                    .as_expression()
+                                    .and_then(|k| {
+                                        static_from_entries_key_name(stored(self.semantic, k))
+                                    })
+                                    .as_deref()
+                                    == Some(key)
+                            } else {
+                                p.key.static_name().as_deref() == Some(key)
+                            }
+                        }
+                        OxcObjectPropertyKind::SpreadProperty(other) => literal_members::lookup(
+                            self.semantic,
+                            &other.argument,
+                            vec![key.to_owned()],
+                            PropertyKind::Init,
+                            false,
+                        )
+                        .is_some(),
+                    };
+                    if overwritten {
+                        return None;
+                    }
+                }
+                Some(key.to_owned())
+            }
+            AstKind::ArrayExpression(a) if array => {
+                let mut position = index?;
+                for element in &a.elements {
+                    if element.span().start >= s.span.start {
+                        break;
+                    }
+                    let width = match element {
+                        ArrayExpressionElement::SpreadElement(previous) => {
+                            if let Some(state) = array_writes(self.semantic, &previous.argument) {
+                                state.len
+                            } else {
+                                invocation::array_values(
+                                    self.semantic,
+                                    &previous.argument,
+                                    true,
+                                    usize::MAX,
+                                )?
+                                .len()
+                            }
+                        }
+                        _ => 1,
+                    };
+                    position = position.checked_add(width)?;
+                }
+                Some(position.to_string())
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn field_consumer(
         &self,
-        slot: Slot,
+        (root, property): (NodeId, Property),
         home: NodeId,
         hook: bool,
         start: u32,
@@ -329,11 +446,26 @@ impl<'a> LetSnapshots<'_, 'a> {
         pending: &mut Transfers,
     ) -> bool {
         let fields = self.fields.get_or_init(|| self.index());
+        let enumerable = matches!(property, Property::Data(_));
+        let (Property::Data(key) | Property::Hidden(key)) = property;
+        let slot = (root, key);
         let end = fields
             .overwrites
             .get(&slot)
             .and_then(|v| v.iter().copied().filter(|&e| e > start).min())
             .unwrap_or(u32::MAX);
+        let nodes = self.semantic.nodes();
+        for &id in fields.copies.get(&root).into_iter().flatten() {
+            if owner(self.semantic, id) == Some(home)
+                && (start..end).contains(&nodes.get_node(id).kind().span().start)
+                && let Some(key) = self.copied_slot(id, &slot.1, enumerable)
+            {
+                let copy = nodes.parent_id(id);
+                // A fresh literal has no previous contents. The source span
+                // of a destructuring read or ({...a}).x starts before it.
+                pending.push((Storage::Field(copy, Property::Data(key)), 0, reader));
+            }
+        }
         for &(id, destructured) in fields.reads.get(&slot).into_iter().flatten() {
             let span = self.semantic.nodes().get_node(id).kind().span();
             if owner(self.semantic, id) == Some(home) && !(start..end).contains(&span.start) {
@@ -372,7 +504,11 @@ impl<'a> LetSnapshots<'_, 'a> {
                         )
                     })
                 {
-                    pending.push((Storage::Field(literal, key.into_owned()), d.span.end, None));
+                    pending.push((
+                        Storage::Field(literal, Property::Data(key.into_owned())),
+                        d.span.end,
+                        None,
+                    ));
                     return true;
                 }
                 return false;
