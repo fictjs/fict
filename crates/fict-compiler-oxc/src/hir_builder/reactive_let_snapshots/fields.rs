@@ -4,7 +4,7 @@
 mod arguments;
 mod arrays;
 mod calls;
-mod receivers;
+pub(super) mod receivers;
 
 use super::*;
 use invocation::owner;
@@ -172,6 +172,13 @@ impl<'a> LetSnapshots<'_, 'a> {
             AstKind::AssignmentExpression(a) => {
                 let m = a.left.as_member_expression()?;
                 let key = literal_members::member_key(self.semantic, m)?;
+                if let Some(updates) =
+                    self.receiver_updates(m.object(), &key, a.span.start, true, |i| {
+                        (i == 0).then_some(&a.right)
+                    })
+                {
+                    return Some((m.object(), updates));
+                }
                 if literal_members::access(self.semantic, m, PropertyKind::Set).is_some() {
                     return None;
                 }
@@ -197,6 +204,28 @@ impl<'a> LetSnapshots<'_, 'a> {
                 if let Some(update) = self.array_edits(c) {
                     return Some(update);
                 }
+                if let Some(m) = c.callee.get_member_expr() {
+                    let bound = m.static_property_name() == Some("call");
+                    let method = if bound {
+                        m.object().get_member_expr()
+                    } else {
+                        Some(m)
+                    };
+                    if let Some(method) = method
+                        && let Some(key) = literal_members::member_key(self.semantic, method)
+                        && let Some(values) =
+                            self.receiver_updates(method.object(), &key, c.span.start, false, |i| {
+                                c.arguments.get(i + usize::from(bound))?.as_expression()
+                            })
+                    {
+                        let receiver = if bound {
+                            c.arguments.first()?.as_expression()?
+                        } else {
+                            method.object()
+                        };
+                        return Some((receiver, values));
+                    }
+                }
                 let path = self.reflection(c)?;
                 if matches!(&path.root, StaticAliasRoot::UnresolvedGlobal(g) if g=="Reflect")
                     && path.properties == ["set"]
@@ -207,8 +236,16 @@ impl<'a> LetSnapshots<'_, 'a> {
                         self.semantic,
                         arg(1)?,
                     ))?;
+                    let receiver = arg(3).unwrap_or(arg(0)?);
+                    if let Some(values) =
+                        self.receiver_updates(arg(0)?, &key, c.span.start, true, |i| {
+                            if i == 0 { arg(2) } else { None }
+                        })
+                    {
+                        return Some((receiver, values));
+                    }
                     return Some((
-                        arg(3).unwrap_or(arg(0)?),
+                        receiver,
                         vec![Update {
                             key: Property::Data(key),
                             value: arg(2)?,
@@ -358,7 +395,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                     self.index_array(&mut index, source, &slot.1, node.id(), (node.id(), usage));
                 }
                 for field in self
-                    .receiver_slots(&receivers, node.id(), source, &slot)
+                    .receiver_slots(receivers, node.id(), source, &slot)
                     .into_iter()
                     .chain([slot])
                 {
@@ -380,7 +417,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                     if matches!(nodes.parent_kind(node.id()), AstKind::ObjectExpression(_)) {
                         self.index_array_copy(&mut index, &s.argument, node.id());
                     }
-                    self.index_copied_getters(&mut index, &receivers, node.id(), root, &s.argument);
+                    self.index_copied_getters(&mut index, receivers, node.id(), root, &s.argument);
                 }
                 AstKind::StaticMemberExpression(m) => {
                     read(&m.object, m.property.name.to_string(), None)
@@ -398,7 +435,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                         read(source, key, None);
                     } else {
                         self.index_aggregate(&mut index, c, None);
-                        self.index_inputs(&mut index, &receivers, c);
+                        self.index_inputs(&mut index, receivers, c);
                     }
                 }
                 AstKind::ForOfStatement(s)

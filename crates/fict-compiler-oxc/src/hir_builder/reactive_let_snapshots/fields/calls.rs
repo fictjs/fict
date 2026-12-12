@@ -6,7 +6,7 @@ use super::*;
 impl<'a> LetSnapshots<'_, 'a> {
     // For a branch controlled by a parameter, exclude a write only if
     // every possible visit takes the other branch.
-    fn unreachable_write(&self, node: NodeId, input: Option<(SymbolId, bool)>) -> bool {
+    pub(super) fn unreachable_write(&self, node: NodeId, input: Option<(SymbolId, bool)>) -> bool {
         use literal_members::{known_truthiness, stored};
         let nodes = self.semantic.nodes();
         let span = nodes.get_node(node).kind().span();
@@ -94,6 +94,31 @@ impl<'a> LetSnapshots<'_, 'a> {
         None
     }
 
+    fn fixed_parameter(&self, params: &FormalParameters<'a>, i: usize) -> Option<SymbolId> {
+        params
+            .items
+            .get(i)?
+            .pattern
+            .get_binding_identifier()
+            .map(|id| id.symbol_id())
+            .filter(|&s| !self.semantic.scoping().symbol_is_mutated(s))
+    }
+
+    pub(super) fn excluded_by_arguments(
+        &self,
+        node: NodeId,
+        params: &FormalParameters<'a>,
+        arg: impl Fn(usize) -> Option<&'a Expression<'a>>,
+    ) -> bool {
+        (0..params.items.len()).any(|i| {
+            self.fixed_parameter(params, i)
+                .zip(arg(i).and_then(|e| {
+                    literal_members::known_truthiness(literal_members::stored(self.semantic, e))
+                }))
+                .is_some_and(|input| self.unreachable_write(node, Some(input)))
+        })
+    }
+
     pub(super) fn input_positions(
         &self,
         function: NodeId,
@@ -175,15 +200,6 @@ impl<'a> LetSnapshots<'_, 'a> {
                 .filter(|_| !active)
                 .map(|v| self.input_positions(function, params, v))
                 .unwrap_or_default();
-            let binding = |i: usize| {
-                params
-                    .items
-                    .get(i)?
-                    .pattern
-                    .get_binding_identifier()
-                    .map(|id| id.symbol_id())
-                    .filter(|&s| !self.semantic.scoping().symbol_is_mutated(s))
-            };
             let fields = self.fields.get_or_init(|| self.index());
             let projected = fields.calls.get(&function).map_or(&[][..], Vec::as_slice);
             let resolved: BTreeSet<_> = projected.iter().map(|p| p.call.node_id()).collect();
@@ -230,7 +246,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                     if !reduction
                         && name != "sort"
                         && name != "toSorted"
-                        && let Some(symbol) = binding(element)
+                        && let Some(symbol) = self.fixed_parameter(params, element)
                         && let Some(callback) = arg(i)
                         && let Some(truth) = self.iteration_truth(source, name, callback, symbol)
                         && self.unreachable_write(node, Some((symbol, truth)))
@@ -256,16 +272,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                     }
                 } else {
                     if !c.arguments.iter().any(Argument::is_spread)
-                        && (0..params.items.len()).any(|i| {
-                            binding(i)
-                                .zip(arg(i).and_then(|e| {
-                                    literal_members::known_truthiness(literal_members::stored(
-                                        self.semantic,
-                                        e,
-                                    ))
-                                }))
-                                .is_some_and(|input| self.unreachable_write(node, Some(input)))
-                        })
+                        && self.excluded_by_arguments(node, params, arg)
                     {
                         continue;
                     }

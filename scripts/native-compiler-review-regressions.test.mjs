@@ -6058,3 +6058,57 @@ test('local helper replay retains observable calls and captured writes', async (
     }
   }
 })
+
+test('follow setup writes to this through local methods and setters', async () => {
+  for (const setup of [
+    'const a={x:2,put(v){if(v)this.x=n*2}};a.put(true);const total=a.x',
+    'const a={x:2,set y(v){if(v)this.x=n*2}};a.y=true;const total=a.x',
+    'const a={x:2,put(v){v=true;if(v)this.x=n*2}};a.put(false);const total=a.x',
+    'const a={set(v){this.x=v}};a.set(n*2);const total=a.x',
+    'const a={set y(v){this.x=v}};a.y=n*2;const total=a.x',
+    'const a={x:0,set y(v){this.x=v}};a.y=n*2;const total=a.x',
+    'const a={put(v){this.x=v*2}};a.put(n+0);const total=a.x',
+    'const a={put(v){this.x=v}};const b=a;b.put(n*2);const total=a.x',
+    'const a={put(v){const b=this;b.x=v}};a.put(n*2);const total=a.x',
+    'const a={put(v){this.x=v},get double(){return this.x}};a.put(n*2);const total=a.double',
+    'const a={set y(v){this.x=v}};const b=a;b.y=n*2;const total=a.x',
+    'const a={put(x,y){this.x=y}};a.put(1,n*2);const total=a.x',
+    'const a={put(v=n*2){this.x=v}};a.put();const total=a.x',
+    'const a={put(){this.x=n*2}};a.put();const total=a.x',
+    'const a={set y(_){this.x=n*2}};a.y=2;const total=a.x',
+    'const a={put(v){this["x"]=v}};a["put"](n*2);const total=a.x',
+    'const a={put(v){this.x=v}};const b=[];b.push(n*2);a.put(b[0]);const total=a.x',
+    'const a={set y(v){this.x=v}};Reflect.set(a,"y",n*2);const total=a.x',
+    'const a={};Object.defineProperty(a,"y",{set(v){this.x=v}});a.y=n*2;const total=a.x',
+    'const a={};a.put=function(v){this.x=v};a.put(n*2);const total=a.x',
+    'const a={put(v){this.x=v}};const b={};a.put.call(b,n*2);const total=b.x',
+    'const a={set y(v){this.x=v}};const b={};Reflect.set(a,"y",n*2,b);const total=b.x',
+    'const a={put(v){this.x=v}};a.put(n*2);const {x}=a;const total=x',
+    'const a={set y(v){this.x=v}};a.y=n*2;const b={...a};const total=b.x',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a={x:2,put(v){if(v)this.x=n*2}};a.put(false);const total=a.x*n',
+    'const a={x:2,put(v){this.x=v}};const original=a.put;a.put=()=>0;a.put(n*2);const total=a.x*n',
+    'const a={x:2,set y(v){if(v)this.x=n*2}};a.y=false;const total=a.x*n',
+    'const a={x:2,put(v){this.y=v}};a.put(n*2);const total=a.x*n',
+    'const a={x:2,set y(v){this.y2=v}};a.y=n*2;const total=a.x*n',
+    'const a={put(v){this.x=2}};a.put(n*2);const total=a.x*n',
+    'const a={set y(v){this.x=2}};a.y=n*2;const total=a.x*n',
+    'const a={put(v){this.x=v}};a.put(2);const total=a.x*n',
+    'const a={put(v=n*2){this.x=v}};a.put(2);const total=a.x*n',
+    'const a={put(v){this.x=v}};a.put(n*2);const total=n*2',
+    'const a={put(v){this.x=v}};a.put(untrack(()=>n*2));const total=a.x*n',
+    'const a={x:2,put(){this.x=n*2}};const total=a.x*n',
+    'const a={x:2,put(v){if(false)this.x=v}};a.put(n*2);const total=a.x*n',
+    'const a={x:2,put(v){const later=()=>{this.x=v}}};a.put(n*2);const total=a.x*n',
+    'const a={put(x,y){this.x=y}};a.put(n*2,2);const total=a.x*n',
+    'const a={put(x,y){this.x=x}};a.put(2,n*2);const total=a.x*n',
+    'const a={x:2,put(v){this.x=v}};const before=a.x;a.put(n*2);const total=before*n',
+    'const a={x:2,put(v){this.x=v}};a.put=function(v){this.y=v};a.put(n*2);const total=a.x*n',
+    'const a={x:2,put(v){this.x=v}};const b={};a.put.call(b,n*2);const total=a.x*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})

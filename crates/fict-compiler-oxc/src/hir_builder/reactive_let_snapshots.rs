@@ -45,6 +45,7 @@ impl Builder<'_, '_> {
             .collect();
         let analysis = LetSnapshots {
             fields: std::cell::OnceCell::new(),
+            receivers: std::cell::OnceCell::new(),
             semantic: self.semantic,
             owned_calls,
             roots: reactive_symbols.union(state_symbols).copied().collect(),
@@ -122,6 +123,7 @@ type Transfers = Vec<(Storage, u32, Option<Reader>)>;
 
 struct LetSnapshots<'s, 'a> {
     fields: std::cell::OnceCell<fields::Index<'a>>,
+    receivers: std::cell::OnceCell<fields::receivers::Receivers>,
     semantic: &'s Semantic<'a>,
     owned_calls: BTreeSet<(u32, u32)>,
     roots: BTreeSet<SymbolId>,

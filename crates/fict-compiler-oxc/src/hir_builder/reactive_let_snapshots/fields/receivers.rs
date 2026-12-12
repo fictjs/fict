@@ -1,4 +1,4 @@
-//! Reads performed through the receiver of a local getter or method.
+//! Reads and writes through the receiver of a local accessor or method.
 
 use super::*;
 
@@ -6,26 +6,29 @@ struct Accessor {
     end: u32,
     definite: bool,
     getter: Option<NodeId>,
+    setter: Option<NodeId>,
     method: Option<NodeId>,
     enumerable: bool,
 }
 
 type Accessors = BTreeMap<Slot, Vec<Accessor>>;
 
-pub(super) struct Receivers {
+pub(in crate::hir_builder::reactive_let_snapshots) struct Receivers {
     reads: implicit_reads::ReceiverReads,
     descriptors: Accessors,
 }
 
 impl<'a> LetSnapshots<'_, 'a> {
-    pub(super) fn receivers(&self) -> Receivers {
-        let reads = implicit_reads::receiver_reads(self.semantic);
-        let descriptors = if reads.is_empty() {
-            Accessors::new()
-        } else {
-            self.accessors()
-        };
-        Receivers { reads, descriptors }
+    pub(super) fn receivers(&self) -> &Receivers {
+        self.receivers.get_or_init(|| {
+            let reads = implicit_reads::receiver_reads(self.semantic);
+            let descriptors = if reads.is_empty() {
+                Accessors::new()
+            } else {
+                self.accessors()
+            };
+            Receivers { reads, descriptors }
+        })
     }
 
     fn accessors(&self) -> Accessors {
@@ -57,8 +60,8 @@ impl<'a> LetSnapshots<'_, 'a> {
                         false,
                     )
                 };
-                let (get, value) = (prop("get"), prop("value"));
-                if get.is_none() && value.is_none() {
+                let (get, set, value) = (prop("get"), prop("set"), prop("value"));
+                if get.is_none() && set.is_none() && value.is_none() {
                     continue;
                 }
                 let function = |v| local_function(self.semantic, v).map(|f| f.node_id());
@@ -67,12 +70,102 @@ impl<'a> LetSnapshots<'_, 'a> {
                     end: c.span.end,
                     definite,
                     getter: get.and_then(function),
+                    setter: set.and_then(function),
                     method: value.and_then(function),
                     enumerable,
                 });
             }
         }
         accessors
+    }
+
+    // Only a call or a setter invocation executes these assignments.
+    // Parameter reads refer to the supplied arguments at that occurrence.
+    pub(super) fn receiver_updates(
+        &self,
+        target: &'a Expression<'a>,
+        key: &str,
+        at: u32,
+        setter: bool,
+        arg: impl Fn(usize) -> Option<&'a Expression<'a>>,
+    ) -> Option<Vec<Update<'a>>> {
+        use literal_members::{local_function, lookup, replacements};
+        let Receivers { reads, descriptors } = self.receivers();
+        if reads.is_empty() {
+            return None;
+        }
+        let root = self.literal_id(target)?;
+        let (mut values, replaced) = if setter {
+            Default::default()
+        } else {
+            replacements(self.semantic, target, key)
+        };
+        let mut functions = Vec::new();
+        if !replaced {
+            let definition = descriptors
+                .get(&(root, key.to_owned()))
+                .and_then(|defs| defs.iter().rev().find(|d| d.end <= at));
+            if let Some(d) = definition {
+                functions.extend(if setter { d.setter } else { d.method });
+            }
+            if !definition.is_some_and(|d| d.definite) {
+                let kind = if setter {
+                    PropertyKind::Set
+                } else {
+                    PropertyKind::Init
+                };
+                values.extend(lookup(self.semantic, target, vec![key.into()], kind, false));
+            }
+        }
+        functions.extend(
+            values
+                .into_iter()
+                .filter_map(|v| local_function(self.semantic, v).map(|f| f.node_id())),
+        );
+        if functions.is_empty() {
+            return None;
+        }
+        let nodes = self.semantic.nodes();
+        let mut updates = Vec::new();
+        for f in functions {
+            let Some((params, _)) = invocation::synchronous(nodes.get_node(f).kind()) else {
+                continue;
+            };
+            for (name, access) in reads.get(&f).into_iter().flatten() {
+                let Some(name) = name else { continue };
+                let AstKind::AssignmentExpression(a) = nodes.parent_kind(*access) else {
+                    continue;
+                };
+                if a.left.span() != nodes.get_node(*access).kind().span()
+                    || owner(self.semantic, *access) != Some(f)
+                    || self.unreachable_write(*access, None)
+                    || self.excluded_by_arguments(*access, params, &arg)
+                {
+                    continue;
+                }
+                let mut add = |value| {
+                    updates.push(Update {
+                        key: Property::Data(name.clone()),
+                        value,
+                        protected: false,
+                    })
+                };
+                add(&a.right);
+                for i in self.input_positions(f, params, &a.right).into_keys() {
+                    let input = arg(i);
+                    if let Some(value) = input {
+                        add(value);
+                    }
+                    if !input
+                        .is_some_and(|v| invocation::definitely_defined(self.semantic, v, None))
+                        && let Some(default) = params.items[i].initializer.as_deref()
+                    {
+                        add(default)
+                    }
+                }
+            }
+        }
+        Some(updates)
     }
 
     fn reads_receiver(&self, f: NodeId, access: NodeId) -> bool {
