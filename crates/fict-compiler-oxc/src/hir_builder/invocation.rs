@@ -227,45 +227,59 @@ impl<'a> Callbacks<'a> {
                     continue;
                 }
             }
-            if let Some((mut source, key)) = literal_members::invoked_slot(semantic, value) {
-                // A copy preserves the selected value, not a live link to
-                // subsequent mutations of its source. Check each occurrence
-                // independently, starting at the actual call.
+            if let Some((source, key)) = literal_members::invoked_slot(semantic, value) {
+                use literal_members::Slot;
+                let mut sources = vec![Slot::Receiver(source)];
                 let mut copies = BTreeSet::new();
-                loop {
+                while let Some(slot) = sources.pop() {
+                    let source = match slot {
+                        Slot::Receiver(source) => source,
+                        Slot::Field(prop) => {
+                            if prop.kind == PropertyKind::Get {
+                                pending.extend(literal_members::results(semantic, &prop.value));
+                            } else {
+                                pending.push(&prop.value);
+                            }
+                            continue 'targets;
+                        }
+                    };
+                    if !copies.insert(source.node_id()) {
+                        continue;
+                    }
+                    // Use the position at which this source was copied. Later
+                    // writes to it cannot change the value stored in a copy.
                     let (writes, replaced) = literal_members::replacements(semantic, source, &key);
                     pending.extend(writes);
                     if replaced {
                         continue 'targets;
                     }
-                    let Some(from) = literal_members::copy_source(semantic, source) else {
-                        break;
-                    };
-                    if !copies.insert(from.node_id()) {
+                    if literal_members::copy_sources(semantic, source, &key, &mut sources) {
+                        continue;
+                    }
+                    let (selected, complete) = self.project(
+                        semantic,
+                        source,
+                        Use {
+                            path: vec![key.clone()],
+                            action,
+                        },
+                    );
+                    pending.extend(selected);
+                    if complete {
                         continue 'targets;
                     }
-                    source = from;
+                    let slot = |kind| {
+                        literal_members::lookup(semantic, source, vec![key.clone()], kind, false)
+                    };
+                    if let Some(getter) = slot(PropertyKind::Get) {
+                        pending.extend(literal_members::results(semantic, getter));
+                        continue 'targets;
+                    }
+                    if let Some(field) = slot(PropertyKind::Init) {
+                        pending.push(field);
+                        break;
+                    }
                 }
-                let (selected, complete) = self.project(
-                    semantic,
-                    source,
-                    Use {
-                        path: vec![key.clone()],
-                        action,
-                    },
-                );
-                pending.extend(selected);
-                if complete {
-                    continue;
-                }
-                let slot = |kind| {
-                    literal_members::lookup(semantic, source, vec![key.clone()], kind, false)
-                };
-                if let Some(getter) = slot(PropertyKind::Get) {
-                    pending.extend(literal_members::results(semantic, getter));
-                    continue;
-                }
-                pending.extend(slot(PropertyKind::Init));
             } else if matches!(value, Expression::Identifier(_)) {
                 // Destructured bindings may project through multiple levels.
                 pending.extend(literal_members::lookup(

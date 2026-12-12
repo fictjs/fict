@@ -2851,3 +2851,68 @@ test('calls through copied and reflected functions retain their captured reads',
       await assertLiveDouble(run + 'const total=run()')
     }
 })
+
+test('methods on merged objects honor later fields and earlier sources with missing keys', async () => {
+  for (const body of [
+    'const x={f(){hits++}};const y={...x,b:1};y.f()',
+    'const x={get f(){return ()=>hits++}};const y={b:1,...x};y.f()',
+    'const x={f(){hits++}};const y=Object.assign({},x,{b:1});y.f()',
+    'const x={f(){hits++}};const y=Object.assign({b:1},x);y.f()',
+    'const x={f(){hits++}};const y={...x,...{b:1}};y.f()',
+    'const x={f(){hits++}};const extra={b:1};const y={...x,...extra};y.f()',
+    'const x={f(){hits++}};const extra={b:1};const y=Object.assign({},x,extra);y.f()',
+    'const x={f(){hits++}};const y={f(){},...x};y.f()',
+    'const x={f(){hits++}};const y=Object.assign({f(){}},x);y.f()',
+    'const run=x=>{const y={...x,b:1};y.f()};run({f(){hits++}})',
+    'const run=x=>{const y={b:1,...x};const {f}=y;f()};run({f(){hits++}})',
+    'const run=x=>{const y=Object.assign({},x,{b:1});const f=Reflect.get(y,"f");f()};run({f(){hits++}})',
+    'const x={b:1};const y={f(){hits++},...x};y.f()',
+    'const x={b:1};const y=Object.assign({f(){hits++}},x);y.f()',
+    'const run=x=>{const y={f(){hits++},...x};y.f()};run({b:1})',
+    'const run=x=>{const y=Object.assign({f(){hits++}},x);y.f()};run({b:1})',
+    'const run=x=>{const y={...x,b:1};const z={...y,c:2};z.f()};run({get f(){return ()=>hits++}})',
+    'const x={f(){hits++}};const extra={b:1};const y={...x,...extra};const f=y.f;f()',
+    'const x={get f(){hits++;return ()=>1}};const y={...x,f(){}};y.f()',
+    'const x={get f(){hits++;return ()=>1}};const y=Object.assign({},x,{f(){}});y.f()',
+    'const x={f(){}};const o={};o.f=()=>hits++;const y=Object.assign({},x,o);y.f()',
+    'const x={f(){}};const o={};o.f=()=>hits++;const y={...x,...o};y.f()',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const x={f(){hits++}};const y={...x,f(){return 1}};y.f()',
+    'const x={f(){hits++}};const y=Object.assign({},x,{f(){return 1}});y.f()',
+    'const x={f(){hits++}};const y={...x,...{f(){return 1}}};y.f()',
+    'const x={f(){}};const y={f(){hits++},...x};y.f()',
+    'const run=x=>{const y={f(){hits++},...x};y.f()};run({f(){}})',
+    'const run=x=>{const y=Object.assign({f(){hits++}},x);y.f()};run({f(){}})',
+    'const run=x=>{const y={...x,b:1};y.f()};run({f(){},b(){hits++}})',
+    'const run=x=>{const y={...x,f(){}};y.f()};run({f(){hits++}})',
+    'const run=x=>{const y=Object.assign({},x,{f(){}});y.f()};run({f(){hits++}})',
+    'const x={f(){hits++}};const y={...x,b:1};const f=y.f',
+    'const x={f(){hits++}};const extra={f(){}};const y={...x,...extra};y.f()',
+    'const x={f(){hits++}};const extra={f(){}};const y=Object.assign({},x,extra);y.f()',
+    'const x={f(){hits++}};const o={};o.f=()=>1;const y={...x,...o};y.f()',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('unrelated merged fields preserve method dependencies', async () => {
+  for (const copy of [
+    '{...x,b:1}',
+    '{b:1,...x}',
+    'Object.assign({},x,{b:1})',
+    'Object.assign({b:1},x)',
+    '{...x,...{b:1}}',
+  ]) {
+    const run = 'const run=(x={f(){return n*2}})=>{const y=' + copy + ';return y.f()};'
+    assertStrictDiagnostic(run + 'let total=0;total=run()', 'FICT-R006')
+    await assertLiveDouble(run + 'const total=run()')
+    await assertLiveDouble(run + 'let t=0;t=run({f(){return 2}});const total=t*n')
+  }
+})

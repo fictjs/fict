@@ -306,37 +306,61 @@ pub(super) fn reflected<'r, 'a: 'r>(
     Some((source, static_from_entries_key_name(key)?))
 }
 
-/// A fresh, single-source copy stores the values read at the copy site.
-/// Keep that source occurrence for ordering with writes to the original.
-pub(super) fn copy_source<'r, 'a: 'r>(
+pub(super) enum Slot<'r, 'a> {
+    Receiver(&'r Expression<'a>),
+    Field(&'r ObjectProperty<'a>),
+}
+
+/// Push candidate definitions in source order. Popping the stack checks the
+/// last writer first. An unrelated property does not hide an earlier method.
+pub(super) fn copy_sources<'r, 'a: 'r>(
     semantic: &Semantic<'a>,
     source: &'r Expression<'a>,
-) -> Option<&'r Expression<'a>> {
+    key: &str,
+    pending: &mut Vec<Slot<'r, 'a>>,
+) -> bool {
     match stored(semantic, source) {
         Expression::ObjectExpression(obj)
-            if let [ObjectPropertyKind::SpreadProperty(spread)] = obj.properties.as_slice() =>
+            if obj
+                .properties
+                .iter()
+                .any(|p| matches!(p, ObjectPropertyKind::SpreadProperty(_))) =>
         {
-            Some(&spread.argument)
+            for entry in &obj.properties {
+                match entry {
+                    ObjectPropertyKind::SpreadProperty(s) => {
+                        pending.push(Slot::Receiver(&s.argument))
+                    }
+                    ObjectPropertyKind::ObjectProperty(p)
+                        if p.key.static_name().as_deref() == Some(key)
+                            && p.kind != PropertyKind::Set =>
+                    {
+                        pending.push(Slot::Field(p));
+                    }
+                    _ => {}
+                }
+            }
         }
         Expression::CallExpression(call)
-            if let [dest, from] = call.arguments.as_slice()
-                && let Expression::ObjectExpression(obj) =
-                    dest.as_expression()?.get_inner_expression()
-                && obj.properties.is_empty() =>
+            if let Some(dest) = call.arguments.first().and_then(Argument::as_expression)
+                && matches!(dest.get_inner_expression(), Expression::ObjectExpression(_))
+                && let Some(path) = super::static_alias_source_path(
+                    semantic.scoping(),
+                    stored(semantic, &call.callee),
+                )
+                && matches!(&path.root, super::StaticAliasRoot::UnresolvedGlobal(root) if root == "Object")
+                && path.properties == ["assign"] =>
         {
-            let path = super::static_alias_source_path(
-                semantic.scoping(),
-                stored(semantic, &call.callee),
-            )?;
-            if matches!(&path.root, super::StaticAliasRoot::UnresolvedGlobal(root) if root == "Object")
-                && path.properties == ["assign"]
-            {
-                return from.as_expression();
-            }
-            None
+            pending.extend(
+                call.arguments
+                    .iter()
+                    .filter_map(Argument::as_expression)
+                    .map(Slot::Receiver),
+            );
         }
-        _ => None,
+        _ => return false,
     }
+    true
 }
 
 pub(super) fn invoked_slot<'r, 'a: 'r>(
