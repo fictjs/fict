@@ -32,40 +32,35 @@ impl<'a> LetSnapshots<'_, 'a> {
     }
 
     fn accessors(&self) -> Accessors {
-        use literal_members::{local_function, lookup};
+        use literal_members::local_function;
         let mut accessors = Accessors::new();
         for node in self.semantic.nodes().iter() {
             let AstKind::CallExpression(c) = node.kind() else {
                 continue;
             };
-            let Some(path) = self.reflection(c) else {
+            let Some((global, method)) = global_method(self.semantic, self.aliases, c) else {
                 continue;
             };
-            let Some(def) = self.definition(c, &path) else {
+            let Some(entries) = descriptors(self.semantic, c, &global, &method) else {
                 continue;
             };
-            let Some(root) = self.literal_id(def.target) else {
+            let Some(target) = c.arguments.first().and_then(Argument::as_expression) else {
                 continue;
             };
-            let definite = def.throwing
+            let Some(root) = self.literal_id(target) else {
+                continue;
+            };
+            let definite = global == "Object"
                 && owner(self.semantic, root)
                     .is_some_and(|home| self.is_unconditional_setup(node.id(), home));
-            for (key, d) in def.descriptors {
-                let prop = |name: &str| {
-                    lookup(
-                        self.semantic,
-                        d,
-                        vec![name.into()],
-                        PropertyKind::Init,
-                        false,
-                    )
-                };
+            for (key, d) in entries {
+                let prop = |name: &str| possible_member(self.semantic, d, name, PropertyKind::Init);
                 let (get, set, value) = (prop("get"), prop("set"), prop("value"));
                 if get.is_none() && set.is_none() && value.is_none() {
                     continue;
                 }
                 let function = |v| local_function(self.semantic, v).map(|f| f.node_id());
-                let enumerable = self.attributes(def.target, &key, d).1;
+                let enumerable = self.attributes(target, &key, d).1;
                 accessors.entry((root, key)).or_default().push(Accessor {
                     end: c.span.end,
                     definite,
@@ -89,7 +84,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         setter: bool,
         arg: impl Fn(usize) -> Option<&'a Expression<'a>>,
     ) -> Option<Vec<Update<'a>>> {
-        use literal_members::{local_function, lookup, replacements};
+        use literal_members::{local_function, replacements};
         let Receivers { reads, descriptors } = self.receivers();
         if reads.is_empty() {
             return None;
@@ -114,7 +109,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                 } else {
                     PropertyKind::Init
                 };
-                values.extend(lookup(self.semantic, target, vec![key.into()], kind, false));
+                values.extend(possible_member(self.semantic, target, key, kind));
             }
         }
         functions.extend(
@@ -204,7 +199,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         source: &'a Expression<'a>,
         slot: &Slot,
     ) -> BTreeSet<Slot> {
-        use literal_members::{local_function, lookup, replacements};
+        use literal_members::{local_function, replacements};
         let nodes = self.semantic.nodes();
         let Receivers { reads, descriptors } = receivers;
         let mut result = BTreeSet::new();
@@ -251,13 +246,7 @@ impl<'a> LetSnapshots<'_, 'a> {
             }
             let key = &member.1;
             if !defined
-                && let Some(value) = lookup(
-                    self.semantic,
-                    target,
-                    vec![key.clone()],
-                    PropertyKind::Get,
-                    false,
-                )
+                && let Some(value) = possible_member(self.semantic, target, key, PropertyKind::Get)
                 && let Some(f) = local_function(self.semantic, value)
             {
                 functions.push(f.node_id());
@@ -265,12 +254,11 @@ impl<'a> LetSnapshots<'_, 'a> {
             if called {
                 let (mut values, replaced) = replacements(self.semantic, target, key);
                 if !replaced && !defined {
-                    values.extend(lookup(
+                    values.extend(possible_member(
                         self.semantic,
                         target,
-                        vec![key.clone()],
+                        key,
                         PropertyKind::Init,
-                        false,
                     ));
                 }
                 functions.extend(

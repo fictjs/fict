@@ -833,6 +833,24 @@ fn writes_to_slots<'a>(
     writes
 }
 
+pub(super) fn global_method(
+    semantic: &Semantic<'_>,
+    aliases: &super::StaticHookAliases,
+    c: &CallExpression<'_>,
+) -> Option<(String, String)> {
+    let path = super::static_alias_source_path(semantic.scoping(), &c.callee)?;
+    let resolved = aliases.resolve(&path);
+    if !aliases.path_is_intact(&path) || !aliases.path_is_intact(&resolved) {
+        return None;
+    }
+    let (super::StaticAliasRoot::UnresolvedGlobal(g), [k]) =
+        (resolved.root, resolved.properties.as_slice())
+    else {
+        return None;
+    };
+    Some((g, k.clone()))
+}
+
 pub(super) fn descriptors<'a>(
     semantic: &Semantic<'a>,
     c: &'a CallExpression<'a>,
@@ -1364,7 +1382,7 @@ pub(super) fn may_have_changed(
 
 /// A possible body is sufficient to detect effects. It is not proof that a slot
 /// still holds the original function, so never use this to certify a pure call.
-fn possible_member<'r, 'a: 'r>(
+pub(super) fn possible_member<'r, 'a: 'r>(
     semantic: &Semantic<'a>,
     object: &'r Expression<'a>,
     key: &str,

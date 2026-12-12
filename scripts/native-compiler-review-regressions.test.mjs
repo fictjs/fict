@@ -5924,6 +5924,11 @@ test('overwritten local data writes leave observable effects and captures intact
     ['', 'const a={put(v){this.x=v}};a.put(n*2);expose=()=>a.x;'],
     ['', 'const a={set y(v){this.x=v}};a.y=n*2;expose=()=>a.x;'],
     ['', 'const a={put(v){this.x=v}};a.put=v=>{external=v};a.put(n*2);a.x=2;'],
+    [
+      '',
+      'const a={};Object.defineProperties(a,{x:{value:n*2,writable:true},y:{value:n*2,writable:true}});a.x=2;expose=()=>a.y;',
+    ],
+    ['', 'const a={};Object.defineProperties(a,{x:{value:record(n*2),writable:true}});a.x=2;'],
   ]) {
     for (const fine of [true, false]) {
       const values = await renderCase(
@@ -6343,6 +6348,36 @@ test('follow indexed array descriptors through movement and iteration', async ()
     'const a=[];Reflect.defineProperty(a,0,{value:n*2,writable:true,configurable:true});const total=({...a})[0]??2*n',
     'const a=[];Object.defineProperty(a,0,{value:untrack(()=>n*2),writable:true});const total=a.at(0)*n',
     'const a=[];Object.defineProperty(a,0,{value:n*2,writable:true,configurable:true});a.unshift(2);const total=a[0]*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})
+
+test('respect overwrite order across complete descriptor batches', async () => {
+  for (const setup of [
+    'const a={};a.x=n*2;Object.defineProperties(a,{x:{enumerable:true}});const total=a.x',
+    'const a={};a.x=n*2;Object.defineProperties(a,{y:{value:2}});const total=a.x',
+    'const a={};a.x=n*2;Object.defineProperties(a,{x:{writable:false}});Reflect.set(a,"x",2);const total=a.x',
+    'const a={};a.x=n*2;const before=a.x;Object.defineProperties(a,{x:{value:2},y:{value:3}});const total=before',
+    'const a={};Object.defineProperties(a,{x:{value:n*2,writable:true},y:{value:n*2,writable:true}});a.x=2;const total=a.y',
+    'const a={};a.x=n*2;Object.defineProperties(a,{x:{configurable:false}});Reflect.deleteProperty(a,"x");const total=a.x',
+    'const a=[];Object.defineProperties(a,{0:{value:n*2,writable:true}});const total=a.at(0)',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a=[];Object.defineProperties(a,{0:{value:n*2,writable:true}});a[0]=2;const total=a[0]*n',
+    'const a=[];Object.defineProperties(a,{0:{value:n*2,writable:true},1:{value:2}});a[0]=2;const total=a[0]*n',
+    'const a=[];Object.defineProperties(a,{0:{value:n*2,writable:true}});a.fill(2);const total=a[0]*n',
+    'const a={};Object.defineProperties(a,{x:{value:n*2,writable:true}});a.x=2;const total=a.x*n',
+    'const a={};Object.defineProperties(a,{x:{value:n*2,writable:true},y:{value:2}});a.x=2;const total=a.x*n',
+    'const a={};a.x=n*2;Object.defineProperties(a,{x:{value:2}});const total=a.x*n',
+    'const a=[];a[0]=n*2;Object.defineProperties(a,{0:{value:2}});const total=a[0]*n',
+    'const a={};a.x=n*2;Object.defineProperties(a,{x:{value:2},y:{value:1}});const total=a.x*n',
+    'const a={};Object.defineProperties(a,{x:{value:n*2,writable:true},y:{value:n*2,writable:true}});a.x=2;a.y=2;const total=a.x*n',
+    'const a=[];Object.defineProperties(a,{0:{value:n*2,writable:true,configurable:true}});a.length=0;const total=(a[0]??2)*n',
+    'const a={};const define=Object.defineProperties;define(a,{x:{value:n*2,writable:true}});a.x=2;const total=a.x*n',
+    'const a={};const b=a;Object.defineProperties(b,{x:{value:n*2,writable:true}});a.x=2;const total=a.x*n',
   ]) {
     await assertLiveDouble(setup)
   }

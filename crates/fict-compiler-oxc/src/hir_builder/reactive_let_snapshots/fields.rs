@@ -8,6 +8,7 @@ pub(super) mod receivers;
 
 use super::*;
 use invocation::owner;
+use literal_members::{descriptors, global_method, possible_member};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Property {
@@ -24,12 +25,6 @@ struct Update<'a> {
 }
 
 type Slot = (NodeId, String);
-
-struct Definition<'a> {
-    target: &'a Expression<'a>,
-    throwing: bool,
-    descriptors: Vec<(String, &'a Expression<'a>)>,
-}
 
 #[derive(Clone, Copy)]
 enum Use {
@@ -58,20 +53,13 @@ pub(super) struct Index<'a> {
 }
 
 impl<'a> LetSnapshots<'_, 'a> {
-    fn reflection(&self, call: &CallExpression<'_>) -> Option<StaticAliasPath> {
-        let path = static_alias_source_path(self.semantic.scoping(), &call.callee)?;
-        let resolved = self.aliases.resolve(&path);
-        (matches!(&resolved.root, StaticAliasRoot::UnresolvedGlobal(n) if n == "Object" || n == "Reflect")
-            && self.aliases.path_is_intact(&path) && self.aliases.path_is_intact(&resolved)).then_some(resolved)
-    }
-
     fn literal_id(&self, source: &Expression<'a>) -> Option<NodeId> {
         let mut value = literal_members::stored(self.semantic, source);
         let mut seen = BTreeSet::new();
         while let Expression::CallExpression(c) = value
-            && let Some(path) = self.reflection(c)
-            && matches!(path.root, StaticAliasRoot::UnresolvedGlobal(n) if n == "Object")
-            && matches!(path.properties.as_slice(), [k] if k == "defineProperty" || k == "defineProperties")
+            && let Some((global, method)) = global_method(self.semantic, self.aliases, c)
+            && global == "Object"
+            && matches!(method.as_str(), "defineProperty" | "defineProperties")
             && seen.insert(c.node_id.get())
         {
             value = literal_members::stored(self.semantic, c.arguments.first()?.as_expression()?);
@@ -100,32 +88,19 @@ impl<'a> LetSnapshots<'_, 'a> {
     // New properties default to read-only and non-configurable. Redefining
     // an existing data property instead preserves its omitted attributes.
     fn attributes(&self, target: &Expression<'a>, key: &str, d: &Expression<'a>) -> (bool, bool) {
-        use literal_members::{known_truthiness, lookup, replacements, stored};
+        use literal_members::{known_truthiness, replacements, stored};
         let existing = (key == "length"
             && matches!(
                 stored(self.semantic, target),
                 Expression::ArrayExpression(_)
             ))
-            || lookup(
-                self.semantic,
-                target,
-                vec![key.to_owned()],
-                PropertyKind::Init,
-                false,
-            )
-            .is_some()
+            || possible_member(self.semantic, target, key, PropertyKind::Init).is_some()
             || replacements(self.semantic, target, key).1;
         let attribute = |name: &str, possible: bool| {
             let (mut values, replaced) = replacements(self.semantic, d, name);
             let mut fallback = None;
             if !replaced {
-                if let Some(initial) = lookup(
-                    self.semantic,
-                    d,
-                    vec![name.to_owned()],
-                    PropertyKind::Init,
-                    false,
-                ) {
+                if let Some(initial) = possible_member(self.semantic, d, name, PropertyKind::Init) {
                     values.push(initial);
                 } else {
                     // Omitted descriptor attributes retain the previous flags.
@@ -146,25 +121,6 @@ impl<'a> LetSnapshots<'_, 'a> {
             !attribute("writable", false) && !attribute("configurable", false),
             attribute("enumerable", true),
         )
-    }
-
-    fn definition(
-        &self,
-        c: &'a CallExpression<'a>,
-        path: &StaticAliasPath,
-    ) -> Option<Definition<'a>> {
-        let (StaticAliasRoot::UnresolvedGlobal(global), [method]) =
-            (&path.root, path.properties.as_slice())
-        else {
-            return None;
-        };
-        let arg = |i: usize| c.arguments.get(i)?.as_expression();
-        let descriptors = literal_members::descriptors(self.semantic, c, global, method)?;
-        Some(Definition {
-            target: arg(0)?,
-            throwing: global == "Object",
-            descriptors,
-        })
     }
 
     fn array_slot(&self, target: &Expression<'a>, key: &str) -> bool {
@@ -232,10 +188,8 @@ impl<'a> LetSnapshots<'_, 'a> {
                         return Some((receiver, values));
                     }
                 }
-                let path = self.reflection(c)?;
-                if matches!(&path.root, StaticAliasRoot::UnresolvedGlobal(g) if g=="Reflect")
-                    && path.properties == ["set"]
-                {
+                let (global, method) = global_method(self.semantic, self.aliases, c)?;
+                if global == "Reflect" && method == "set" {
                     // A distinct fourth argument receives the new property.
                     let arg = |i: usize| c.arguments.get(i)?.as_expression();
                     let key = static_from_entries_key_name(literal_members::stored(
@@ -263,21 +217,16 @@ impl<'a> LetSnapshots<'_, 'a> {
                     });
                     return Some((receiver, values));
                 }
-                let Definition {
-                    target,
-                    throwing,
-                    descriptors,
-                } = self.definition(c, &path)?;
-                for (name, d) in descriptors {
+                let target = c.arguments.first()?.as_expression()?;
+                for (name, d) in descriptors(self.semantic, c, &global, &method)? {
                     let (mut data, replaced) =
                         literal_members::replacements(self.semantic, d, "value");
                     if !replaced {
-                        data.extend(literal_members::lookup(
+                        data.extend(possible_member(
                             self.semantic,
                             d,
-                            vec!["value".into()],
+                            "value",
                             PropertyKind::Init,
-                            false,
                         ));
                     }
                     if !data.is_empty() {
@@ -294,7 +243,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                                 (false, false) => Property::Hidden(name.clone()),
                             },
                             value,
-                            protected: throwing && protected,
+                            protected: global == "Object" && protected,
                         }));
                     }
                 }
@@ -530,14 +479,10 @@ impl<'a> LetSnapshots<'_, 'a> {
                                 p.key.static_name().as_deref() == Some(key)
                             }
                         }
-                        OxcObjectPropertyKind::SpreadProperty(other) => literal_members::lookup(
-                            self.semantic,
-                            &other.argument,
-                            vec![key.to_owned()],
-                            PropertyKind::Init,
-                            false,
-                        )
-                        .is_some(),
+                        OxcObjectPropertyKind::SpreadProperty(other) => {
+                            possible_member(self.semantic, &other.argument, key, PropertyKind::Init)
+                                .is_some()
+                        }
                     };
                     if overwritten {
                         return None;
