@@ -217,8 +217,6 @@ interface ResourceEntry<T, Args> {
   expiresAt: number | undefined
   /** Currently in-flight fetch promise */
   inFlight: Promise<void> | undefined
-  /** Args used for the current in-flight request */
-  inFlightArgs: Args | undefined
   /** AbortController for cancelling in-flight requests */
   controller: AbortController | undefined
 }
@@ -242,15 +240,12 @@ const STRUCTURAL_KEY_PREFIX = '\u0000fict:args:'
 function stableStringify(value: unknown, seen: WeakSet<object>): string {
   if (value === null) return 'null'
   if (value === undefined) return 'undefined'
-  if (typeof value === 'boolean') return value ? 'boolean:true' : 'boolean:false'
   if (typeof value === 'string') return `string:${JSON.stringify(value)}`
-  if (typeof value === 'bigint') return `bigint:${value.toString()}`
-  if (typeof value === 'number') {
-    if (Number.isNaN(value)) return 'number:NaN'
-    if (Object.is(value, -0)) return 'number:-0'
-    if (value === Number.POSITIVE_INFINITY) return 'number:+Infinity'
-    if (value === Number.NEGATIVE_INFINITY) return 'number:-Infinity'
-    return `number:${String(value)}`
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+    // String already distinguishes NaN and both infinities. Keep the signed key
+    // for positive infinity and preserve negative zero across conversions.
+    const key = Object.is(value, -0) ? '-0' : value === Infinity ? '+Infinity' : String(value)
+    return `${typeof value}:${key}`
   }
   if (typeof value !== 'object') {
     throw new Error('non-serializable')
@@ -465,7 +460,6 @@ export function resource<T, Args = void>(
       lastReset: undefined,
       expiresAt: undefined,
       inFlight: undefined,
-      inFlightArgs: undefined,
       controller: undefined,
     }
     if (resolvedCacheOptions.mode === 'none') {
@@ -566,7 +560,6 @@ export function resource<T, Args = void>(
     // before calling startFetch.
     if (entry.inFlight) return
     entry.controller?.abort()
-    entry.inFlight = undefined
     const controller = new AbortController()
     entry.controller = controller
     entry.revalidating = isRevalidating
@@ -595,7 +588,6 @@ export function resource<T, Args = void>(
       .finally(() => {
         if (entry.source.peek().generation !== currentGen || entry.inFlight !== fetchPromise) return
         entry.inFlight = undefined
-        entry.inFlightArgs = undefined
         if (entry.controller === controller) {
           entry.controller = undefined
         }
@@ -606,28 +598,26 @@ export function resource<T, Args = void>(
       })
 
     entry.inFlight = fetchPromise
-    entry.inFlightArgs = args
+  }
+
+  const invalidateEntry = (entry: ResourceEntry<T, Args>) => {
+    entry.controller?.abort()
+    entry.source.dispose()
+    entry.version(untrack(() => entry.version()) + 1)
+    entry.expiresAt = Date.now() - 1
   }
 
   const invalidate = (key?: unknown) => {
     const cache = resolveCache()
     if (key === undefined) {
-      cache.forEach(entry => {
-        entry.controller?.abort()
-        entry.source.dispose()
-        entry.version(untrack(() => entry.version()) + 1)
-        entry.expiresAt = Date.now() - 1
-      })
+      cache.forEach(invalidateEntry)
       cache.clear()
       return
     }
     const normalizedKey = structuralArgsKey(key)
     const entry = cache.get(normalizedKey)
     if (entry) {
-      entry.controller?.abort()
-      entry.source.dispose()
-      entry.version(untrack(() => entry.version()) + 1)
-      entry.expiresAt = Date.now() - 1
+      invalidateEntry(entry)
       cache.delete(normalizedKey)
     }
   }
@@ -666,7 +656,6 @@ export function resource<T, Args = void>(
 
     entry.controller?.abort()
     entry.inFlight = undefined
-    entry.inFlightArgs = undefined
     const generation = entry.source.begin()
     entry.revalidating = false
     entry.source.resolve(generation, nextValue)
