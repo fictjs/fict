@@ -463,6 +463,7 @@ type Alternatives<'a> = Vec<Option<&'a Expression<'a>>>;
 #[derive(Clone, Default)]
 pub(super) struct ArrayState<'a> {
     pub len: usize,
+    pub widths: BTreeSet<usize>,
     pub slots: BTreeMap<usize, Alternatives<'a>>,
 }
 
@@ -759,14 +760,17 @@ fn mutated_array<'a>(
             if let Some(value) = item.as_expression() {
                 state.slots.insert(state.len, vec![Some(value)]);
             }
-            state.len += 1;
+            state.resize(|n| n + 1);
         }
     }
     for (_, definite, key, write) in writes {
         let before = (!definite).then(|| state.clone());
         state.apply(semantic, array.node_id.get(), &key, write, copies);
         if let Some(before) = before {
+            state.widths.extend(before.widths);
+            state.widths.insert(state.len.min(before.len));
             state.len = state.len.max(before.len);
+            state.widths.remove(&state.len);
             // Repeated edits can reach the same expression along many paths.
             // Retain each alternative only once at a given position.
             for (i, old) in before.slots {
@@ -781,13 +785,27 @@ fn mutated_array<'a>(
 }
 
 impl<'a> ArrayState<'a> {
+    fn resize(&mut self, change: impl Fn(usize) -> usize) {
+        self.len = change(self.len);
+        if !self.widths.is_empty() {
+            self.widths = self
+                .widths
+                .iter()
+                .copied()
+                .map(change)
+                .filter(|&w| w != self.len)
+                .take(super::MAX_PRECISE_ARRAY_PROVENANCE_SLOTS)
+                .collect();
+        }
+    }
+
     fn spread(&mut self, semantic: &Semantic<'a>, input: &'a Expression<'a>, copies: &Copies<'a>) {
         let Some(source) = copies.get(&input.node_id()) else {
             for item in super::invocation::array_values(semantic, input, true, usize::MAX)
                 .unwrap_or_else(|| vec![None])
             {
                 self.slots.insert(self.len, vec![item]);
-                self.len += 1;
+                self.resize(|n| n + 1);
             }
             return;
         };
@@ -818,7 +836,9 @@ impl<'a> ArrayState<'a> {
                 self.slots.insert(self.len + i, values.clone());
             }
         }
-        self.len += source.len.min(u32::MAX as usize);
+        let offset = self.len;
+        self.resize(|len| len + source.len.min(u32::MAX as usize));
+        self.widths.extend(source.widths.iter().map(|n| offset + n));
     }
 
     fn apply(
@@ -835,7 +855,7 @@ impl<'a> ArrayState<'a> {
             Write::Value(value) => {
                 if let Some(i) = array_index(key) {
                     slots.insert(i, vec![Some(value)]);
-                    self.len = len.max(i + 1);
+                    self.resize(|n| n.max(i + 1));
                 } else if key == "length"
                     && let Some(width) = super::StaticHookAliasCollector::static_array_length(
                         stored(semantic, value),
@@ -844,7 +864,7 @@ impl<'a> ArrayState<'a> {
                     if width < len {
                         slots.split_off(&width);
                     }
-                    self.len = width;
+                    self.resize(|_| width);
                 }
                 return;
             }
@@ -934,7 +954,7 @@ impl<'a> ArrayState<'a> {
                     }
                 } else {
                     args.slots.insert(args.len, vec![argument.as_expression()]);
-                    args.len += 1;
+                    args.resize(|n| n + 1);
                 }
             }
         }
@@ -946,7 +966,15 @@ impl<'a> ArrayState<'a> {
         let next = start + args.len;
         slots.extend(args.slots.into_iter().map(|(i, v)| (start + i, v)));
         slots.extend(tail.into_iter().map(|(i, v)| (next + (i - end), v)));
-        self.len = next + (len - end);
+        self.resize(|w| {
+            if key == "pop" {
+                w.saturating_sub(1)
+            } else {
+                w - (end.min(w) - start.min(w)) + args.len
+            }
+        });
+        self.widths
+            .extend(args.widths.into_iter().map(|n| len - (end - start) + n));
     }
 }
 

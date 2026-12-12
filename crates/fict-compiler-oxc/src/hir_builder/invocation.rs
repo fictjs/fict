@@ -169,6 +169,7 @@ pub(super) struct Site {
     bindings: Vec<NodeId>,
     callback: Option<(NodeId, usize)>,
     spread: Option<(Input, NodeId)>,
+    width: Option<(NodeId, usize)>,
 }
 
 impl Site {
@@ -470,9 +471,10 @@ impl<'a> Callbacks<'a> {
         'a: 'r,
     {
         let mut targets = self.resolve(semantic, callee, Action::Invoke(site));
+        let mut shorter = Vec::new();
         for i in 0..targets.len() {
             let (function, site) = &targets[i];
-            if site.spread.is_some() {
+            if site.spread.is_some() || site.width.is_some() {
                 continue;
             }
             let mut sources = Vec::new();
@@ -517,6 +519,23 @@ impl<'a> Callbacks<'a> {
                     }));
                 }
             }
+            // Conditional edits can expose a default or move a trailing
+            // argument. Revisit every distinct width, including forwarded arrays.
+            let mut widths = |source: &Expression<'a>, spread| {
+                if site.callback.is_none()
+                    && let Some(array) = literal_members::array_writes(semantic, source)
+                {
+                    for width in array.widths {
+                        let mut other = site.clone();
+                        other.width = Some((source.node_id(), width));
+                        other.spread = spread;
+                        shorter.push((*function, other));
+                    }
+                }
+            };
+            for source in &sources {
+                widths(source, None);
+            }
             // The position of arguments following a spread, including the
             // receiver of call/bind, depends on this particular caller.
             let mut seen = BTreeSet::new();
@@ -539,6 +558,7 @@ impl<'a> Callbacks<'a> {
                         .spread_calls
                         .extend(site.node.or_else(|| site.callback.map(|v| v.0)));
                     choices.extend(binding.values.values().flatten().filter_map(|expr| {
+                        widths(expr, Some((key, expr.node_id())));
                         (reduction
                             || matches!(
                                 literal_members::stored(semantic, expr),
@@ -562,6 +582,7 @@ impl<'a> Callbacks<'a> {
                 }));
             }
         }
+        targets.extend(shorter);
         targets
     }
 
@@ -753,15 +774,18 @@ impl<'a> Callbacks<'a> {
 type Supplied<'a> = (Actual<'a>, Selection);
 type Arguments<'a> = (Actual<'a>, Vec<Supplied<'a>>);
 
-#[derive(Clone, Copy)]
-struct Spread<'a>(Input, &'a Expression<'a>);
+#[derive(Clone, Copy, Default)]
+struct Spread<'a> {
+    source: Option<(Input, &'a Expression<'a>)>,
+    width: Option<(NodeId, usize)>,
+}
 
 fn actual_source<'a>(
     semantic: &Semantic<'a>,
     source: &'a Expression<'a>,
-    spread: Option<Spread<'a>>,
+    spread: Spread<'a>,
 ) -> &'a Expression<'a> {
-    if let Some(Spread(key, value)) = spread
+    if let Some((key, value)) = spread.source
         && input(semantic, literal_members::stored(semantic, source)) == Some(key)
     {
         value
@@ -779,7 +803,7 @@ pub(super) fn array_values<'a>(
     holes: bool,
     limit: usize,
 ) -> Option<Vec<Actual<'a>>> {
-    expanded_array(semantic, source, holes, limit, None)
+    expanded_array(semantic, source, holes, limit, Spread::default())
 }
 
 fn expanded_array<'a>(
@@ -787,7 +811,7 @@ fn expanded_array<'a>(
     source: &'a Expression<'a>,
     holes: bool,
     limit: usize,
-    forwarded: Option<Spread<'a>>,
+    forwarded: Spread<'a>,
 ) -> Option<Vec<Actual<'a>>> {
     let Expression::ArrayExpression(root) = literal_members::stored(semantic, source) else {
         return None;
@@ -849,7 +873,7 @@ fn spread<'a>(
     semantic: &Semantic<'a>,
     source: &'a Expression<'a>,
     limit: Option<usize>,
-    forwarded: Option<Spread<'a>>,
+    forwarded: Spread<'a>,
     out: &mut Vec<Supplied<'a>>,
 ) {
     let source = actual_source(semantic, source, forwarded);
@@ -857,13 +881,17 @@ fn spread<'a>(
     if let Some(array) = literal_members::array_writes(semantic, source) {
         let limit =
             remaining.unwrap_or_else(|| MAX_PRECISE_ARRAY_PROVENANCE_SLOTS.max(array.slots.len()));
-        out.extend((0..array.len.min(limit)).map(
-            |i| match array.slots.get(&i).map(Vec::as_slice) {
+        let len = match forwarded.width {
+            Some((id, width)) if id == source.node_id() => width,
+            _ => array.len,
+        };
+        out.extend(
+            (0..len.min(limit)).map(|i| match array.slots.get(&i).map(Vec::as_slice) {
                 None => (None, Selection::Direct),
                 Some([value]) => (*value, Selection::Direct),
                 _ => (Some(source), Selection::Slot(i)),
-            },
-        ));
+            }),
+        );
     } else if let Some(values) = expanded_array(
         semantic,
         source,
@@ -911,7 +939,7 @@ fn supplied<'a>(
     semantic: &Semantic<'a>,
     list: &'a [Argument<'a>],
     limit: Option<usize>,
-    forwarded: Option<Spread<'a>>,
+    forwarded: Spread<'a>,
 ) -> Vec<Supplied<'a>> {
     let mut out = Vec::new();
     for argument in list {
@@ -931,7 +959,7 @@ fn arguments<'a>(
     callbacks: &Callbacks<'a>,
     semantic: &Semantic<'a>,
     site: Site,
-    forwarded: Option<Spread<'a>>,
+    forwarded: Spread<'a>,
     width: Option<usize>,
 ) -> Option<Arguments<'a>> {
     let nodes = semantic.nodes();
@@ -1024,7 +1052,7 @@ type Call<'a> = (&'a Expression<'a>, Site);
 enum Pattern<'a> {
     This(NodeId),
     Local(&'a BindingPattern<'a>, Actual<'a>),
-    Selected(&'a FormalParameter<'a>, Selection, Option<Spread<'a>>),
+    Selected(&'a FormalParameter<'a>, Selection, Spread<'a>),
     Rest(&'a BindingPattern<'a>, usize),
 }
 
@@ -1310,7 +1338,7 @@ fn elements<'a>(
     semantic: &Semantic<'a>,
     arg: Actual<'a>,
     selection: Selection,
-    forwarded: Option<Spread<'a>>,
+    forwarded: Spread<'a>,
 ) -> Vec<Actual<'a>> {
     let Some(source) = arg else {
         return vec![None];
@@ -1390,17 +1418,13 @@ pub(super) fn parameters<'a, V: Visit<'a>>(
         .and_then(|callback| iteration(semantic, callback))
         .unwrap_or_default()
         .into_iter();
-    let forwarded = site.spread.and_then(|(key, node)| {
-        Some(Spread(
-            key,
-            callbacks(visitor)
-                .0
-                .get(&key)?
-                .values
-                .get(&Some(node))?
-                .as_ref()?,
-        ))
-    });
+    let forwarded = Spread {
+        width: site.width,
+        source: site.spread.and_then(|(key, node)| {
+            let binding = callbacks(visitor).0.get(&key)?;
+            Some((key, binding.values.get(&Some(node))?.as_ref().copied()?))
+        }),
+    };
     let (receiver, args) = arguments(
         callbacks(visitor),
         semantic,

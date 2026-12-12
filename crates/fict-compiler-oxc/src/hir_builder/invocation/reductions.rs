@@ -8,7 +8,7 @@ pub(super) fn accumulators<'a>(
     params: &'a FormalParameters<'a>,
     bound: usize,
     node: NodeId,
-    forwarded: Option<Spread<'a>>,
+    forwarded: Spread<'a>,
 ) -> Vec<Actual<'a>> {
     let nodes = semantic.nodes();
     let AstKind::CallExpression(call) = nodes.get_node(node).kind() else {

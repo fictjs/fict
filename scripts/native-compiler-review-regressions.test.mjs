@@ -4583,3 +4583,50 @@ test('nested method writes follow the identity of their object', async () => {
     assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
   }
 })
+
+test('conditional spread widths preserve defaults and following arguments', async () => {
+  for (const body of [
+    'const a=[1];if(n>1)a.pop();const run=(x=hits++)=>x;run(...a)',
+    'const a=[];if(n>1)a.push(1);const run=(x=hits++)=>x;run(...a)',
+    'const a=[()=>0];if(n>1)a.shift();const run=x=>x();run(...a,()=>hits++)',
+    'const a=[1];if(n>1)a.length=0;const run=(x=hits++)=>x;run.apply(null,a)',
+    'const a=[1];if(n>1)a.splice(0,1);const run=(x=hits++)=>x;run.bind(null,...a)()',
+    'const a=[];if(n>1)a[0]=1;const run=(x=hits++)=>x;run(...a)',
+    'const a=[1,2];if(n>1)a.pop();const run=(a,b=hits++)=>a;run(...a)',
+    'const a=[1];if(n>1)a.pop();const run=(x=hits++)=>x;run.call(null,...a)',
+    'const a=[()=>0,()=>0];if(n>1)a.pop();if(n>2)a.pop();const run=(x=()=>0,y=()=>0)=>y();run(...a,()=>hits++)',
+    'const a=[];if(n>1)a.push(()=>1);if(n>2)a.push(()=>1);const run=(x=()=>0,y=()=>0)=>y();run(...a,()=>hits++)',
+    'const a=[1];if(n>1)a.pop();const run=(x=hits++)=>x;const pass=b=>run(...b);pass(a)',
+    'const a=[1];if(n>1)a.pop();const run=(x=hits++)=>x;const b=[...a];run(...b)',
+    'const a=[1];if(n>1)a.pop();const run=(x=hits++)=>x;run(...[...a])',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const a=[1];if(n>1)a.pop();const run=(x=hits++)=>x;run(...a,1)',
+    'const a=[1,2];if(n>1)a.pop();const run=(x=hits++)=>x;run(...a)',
+    'const a=[1];if(n>1)a.push(1);const run=(x=hits++)=>x;run(...a)',
+    'const a=[1];if(n>1)a.pop();a.length=1;a[0]=1;const run=(x=hits++)=>x;run(...a)',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('conditional removal exposes live defaults in spread and apply', async () => {
+  for (const [setup, expr] of [
+    ['const a=[1];if(true)a.pop();const run=(x=n*2)=>x;', 'run(...a)'],
+    ['const a=[1];if(true)a.length=0;const run=(x=n*2)=>x;', 'run.apply(null,a)'],
+    ['const a=[1];if(true)a.shift();const run=(x=n*2)=>x;', 'run.bind(null,...a)()'],
+    ['const a=[];if(false)a.push(1);const run=(x=n*2)=>x;', 'run(...a)'],
+    ['const a=[1];if(true)a.pop();const run=(x=n*2)=>x;const pass=b=>run(...b);', 'pass(a)'],
+    ['const a=[1];if(true)a.pop();const run=(x=n*2)=>x;const b=[...a];', 'run(...b)'],
+    ['const a=[1];if(true)a.pop();const run=(x=n*2)=>x;', 'run(...[...a])'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+})
