@@ -69,10 +69,10 @@
       "rationale": "Keep the remaining dispatcher bounded while lowering and optimizer logic moves into focused submodules."
     },
     "crates/fict-compiler-oxc/src/hir_builder.rs": {
-      "reviewedLines": 45734,
-      "maxLines": 45942,
+      "reviewedLines": 45557,
+      "maxLines": 45765,
       "owner": "OXC HIR construction",
-      "rationale": "Unify reactive identity selection for retained values and call arguments. Lower the builder ceiling by another 147 lines and retain its previous reserve."
+      "rationale": "Resolve Function prototype methods once for inline and named callables. Lower the HIR builder ceiling by 177 lines while keeping the previous reserve."
     },
     "crates/fict-compiler-oxc/src/hir_builder/execution_state.rs": {
       "reviewedLines": 9319,

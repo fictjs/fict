@@ -18144,28 +18144,10 @@ impl StaticHookAliasCollector<'_> {
             if let Some(raw_callee) = static_alias_source_path(self.scoping, &call.callee) {
                 let resolved_callee = resolve_static_alias_path(&self.aliases, &raw_callee);
                 let (raw_source, _) =
-                    self.intact_function_bind_target(&raw_callee, &resolved_callee)?;
+                    self.intact_function_target(&raw_callee, &resolved_callee, "bind")?;
                 self.default_derived_path_alternatives(raw_source)
             } else {
-                if !self.path_is_currently_intact(
-                    &StaticAliasPath::unresolved_global("Function".to_string())
-                        .with_property("prototype".to_string())
-                        .with_property("bind".to_string()),
-                ) {
-                    return None;
-                }
-                let (object, method) = match unwrap_transparent_call_expression(&call.callee) {
-                    Expression::StaticMemberExpression(member) => {
-                        (&member.object, member.property.name.to_string())
-                    }
-                    Expression::ComputedMemberExpression(member) => {
-                        (&member.object, static_member_name(&member.expression)?)
-                    }
-                    _ => return None,
-                };
-                if method != "bind" {
-                    return None;
-                }
+                let object = self.function_indirection_target(&call.callee, "bind")?;
                 self.default_derived_constructor_alternatives(object)
             };
         if alternatives.is_empty() {
@@ -21528,8 +21510,8 @@ impl StaticHookAliasCollector<'_> {
             let raw_callee = raw_target.clone().with_property(method.to_string());
             let callee = resolve_static_alias_path(&self.aliases, &raw_callee);
             let (raw_target, target) = match method {
-                "call" => self.intact_function_call_target(&raw_callee, &callee),
-                "apply" => self.intact_function_apply_target(&raw_callee, &callee),
+                "call" => self.intact_function_target(&raw_callee, &callee, "call"),
+                "apply" => self.intact_function_target(&raw_callee, &callee, "apply"),
                 _ => None,
             }?;
             let invocation = LocalInvocationFact {
@@ -21582,25 +21564,7 @@ impl StaticHookAliasCollector<'_> {
         arguments: &[oxc::ast::ast::Argument<'_>],
         expected_method: &str,
     ) -> Option<Vec<LocalInvocationFact>> {
-        if !self.path_is_currently_intact(
-            &StaticAliasPath::unresolved_global("Function".to_string())
-                .with_property("prototype".to_string())
-                .with_property(expected_method.to_string()),
-        ) {
-            return None;
-        }
-        let (target, method) = match unwrap_transparent_call_expression(callee) {
-            Expression::StaticMemberExpression(member) => {
-                (&member.object, member.property.name.to_string())
-            }
-            Expression::ComputedMemberExpression(member) => {
-                (&member.object, static_member_name(&member.expression)?)
-            }
-            _ => return None,
-        };
-        if method != expected_method {
-            return None;
-        }
+        let target = self.function_indirection_target(callee, expected_method)?;
         let (local_arguments, argument_offset, receiver) = if expected_method == "call" {
             let local_arguments = self.collect_local_invocation_arguments(arguments);
             let receiver = LocalInvocationFact::arguments_at(&local_arguments, 0);
@@ -21682,7 +21646,13 @@ impl StaticHookAliasCollector<'_> {
         arguments: Vec<LocalInvocationArgumentSegment>,
     ) -> Option<LocalInvocationFact> {
         let call_receiver = LocalInvocationFact::arguments_at(&arguments, 0);
-        if let Some(parameters) = self.inline_function_indirection_parameters(callee, "call") {
+        if let Some(target) = self.function_indirection_target(callee, "call")
+            && !matches!(
+                unwrap_transparent_call_expression(target),
+                Expression::ClassExpression(_)
+            )
+            && let Some(parameters) = Self::inline_callable_parameters(target)
+        {
             return Some(LocalInvocationFact {
                 parameters: Some(parameters),
                 parameters_resolved: true,
@@ -21697,11 +21667,11 @@ impl StaticHookAliasCollector<'_> {
                 external_storage_context: self.external_storage_inline_indirection_context(callee),
                 bound_receiver: call_receiver,
                 dynamic_receiver: LocalInvocationDynamicReceiver::Known(
-                    self.inline_function_indirection_receiver(callee, "call"),
+                    Self::inline_callable_receiver(target),
                 ),
-                generator: LocalInvocationGenerator::Known(
-                    self.inline_function_indirection_is_generator(callee, "call"),
-                ),
+                generator: LocalInvocationGenerator::Known(Self::inline_callable_is_generator(
+                    target,
+                )),
                 result_discarded: false,
                 force_argument_exposure: false,
                 construct: false,
@@ -21718,7 +21688,7 @@ impl StaticHookAliasCollector<'_> {
                 resolve_static_alias_path(&self.aliases, &raw_callee)
             };
             if let Some((raw_target, target)) =
-                self.intact_function_call_target(&raw_callee, &resolved_callee)
+                self.intact_function_target(&raw_callee, &resolved_callee, "call")
             {
                 let invocation = LocalInvocationFact {
                     parameters: self.current_invocation_parameters(&raw_target, &target),
@@ -21817,174 +21787,44 @@ impl StaticHookAliasCollector<'_> {
         invocation
     }
 
-    fn inline_function_indirection_parameters(
-        &self,
-        callee: &Expression<'_>,
-        expected_method: &str,
-    ) -> Option<Vec<LocalCallableParameter>> {
-        if !self.path_is_currently_intact(
+    fn intact_function_method(&self, method: &str) -> bool {
+        self.path_is_currently_intact(
             &StaticAliasPath::unresolved_global("Function".to_string())
                 .with_property("prototype".to_string())
-                .with_property(expected_method.to_string()),
-        ) {
+                .with_property(method.to_owned()),
+        )
+    }
+
+    fn function_indirection_target<'a>(
+        &self,
+        callee: &'a Expression<'_>,
+        expected: &str,
+    ) -> Option<&'a Expression<'a>> {
+        if !self.intact_function_method(expected) {
             return None;
         }
-        let (object, method) = match unwrap_transparent_call_expression(callee) {
-            Expression::StaticMemberExpression(member) => {
-                (&member.object, member.property.name.to_string())
-            }
-            Expression::ComputedMemberExpression(member) => {
-                (&member.object, static_member_name(&member.expression)?)
-            }
-            _ => return None,
-        };
-        if method != expected_method {
-            return None;
-        }
-        match unwrap_transparent_call_expression(object) {
-            Expression::FunctionExpression(function) => {
-                Some(Self::local_callable_parameters(&function.params))
-            }
-            Expression::ArrowFunctionExpression(function) => {
-                Some(Self::local_callable_parameters(&function.params))
-            }
-            Expression::ClassExpression(class) if expected_method == "bind" => {
-                Some(Self::class_constructor_parameters(class))
+        match unwrap_transparent_call_expression(callee) {
+            Expression::StaticMemberExpression(m) if m.property.name == expected => Some(&m.object),
+            Expression::ComputedMemberExpression(m)
+                if static_member_name(&m.expression).as_deref() == Some(expected) =>
+            {
+                Some(&m.object)
             }
             _ => None,
         }
     }
 
-    fn inline_function_indirection_receiver(
-        &self,
-        callee: &Expression<'_>,
-        expected_method: &str,
-    ) -> Option<StaticAliasPath> {
-        if !self.path_is_currently_intact(
-            &StaticAliasPath::unresolved_global("Function".to_string())
-                .with_property("prototype".to_string())
-                .with_property(expected_method.to_string()),
-        ) {
-            return None;
-        }
-        let (object, method) = match unwrap_transparent_call_expression(callee) {
-            Expression::StaticMemberExpression(member) => {
-                (&member.object, member.property.name.to_string())
-            }
-            Expression::ComputedMemberExpression(member) => {
-                (&member.object, static_member_name(&member.expression)?)
-            }
-            _ => return None,
-        };
-        (method == expected_method)
-            .then(|| Self::inline_callable_receiver(object))
-            .flatten()
-    }
-
-    fn inline_function_indirection_is_generator(
-        &self,
-        callee: &Expression<'_>,
-        expected_method: &str,
-    ) -> bool {
-        if !self.path_is_currently_intact(
-            &StaticAliasPath::unresolved_global("Function".to_string())
-                .with_property("prototype".to_string())
-                .with_property(expected_method.to_string()),
-        ) {
-            return false;
-        }
-        let (object, method) = match unwrap_transparent_call_expression(callee) {
-            Expression::StaticMemberExpression(member) => {
-                (&member.object, member.property.name.to_string())
-            }
-            Expression::ComputedMemberExpression(member) => {
-                let Some(method) = static_member_name(&member.expression) else {
-                    return false;
-                };
-                (&member.object, method)
-            }
-            _ => return false,
-        };
-        method == expected_method && Self::inline_callable_is_generator(object)
-    }
-
-    fn intact_function_call_target(
+    // Both the authored and resolved paths must still refer to the original method.
+    fn intact_function_target(
         &self,
         raw_callee: &StaticAliasPath,
         callee: &StaticAliasPath,
+        method: &str,
     ) -> Option<(StaticAliasPath, StaticAliasPath)> {
-        if raw_callee
-            .properties
-            .last()
-            .is_none_or(|method| method != "call")
-            || callee
-                .properties
-                .last()
-                .is_none_or(|method| method != "call")
+        if raw_callee.properties.last()? != method
+            || callee.properties.last()? != method
             || !self.path_is_currently_intact(raw_callee)
-            || !self.path_is_currently_intact(
-                &StaticAliasPath::unresolved_global("Function".to_string())
-                    .with_property("prototype".to_string())
-                    .with_property("call".to_string()),
-            )
-        {
-            return None;
-        }
-        let mut raw_target = raw_callee.clone();
-        raw_target.properties.pop();
-        let mut target = callee.clone();
-        target.properties.pop();
-        Some((raw_target, target))
-    }
-
-    fn intact_function_apply_target(
-        &self,
-        raw_callee: &StaticAliasPath,
-        callee: &StaticAliasPath,
-    ) -> Option<(StaticAliasPath, StaticAliasPath)> {
-        if raw_callee
-            .properties
-            .last()
-            .is_none_or(|method| method != "apply")
-            || callee
-                .properties
-                .last()
-                .is_none_or(|method| method != "apply")
-            || !self.path_is_currently_intact(raw_callee)
-            || !self.path_is_currently_intact(
-                &StaticAliasPath::unresolved_global("Function".to_string())
-                    .with_property("prototype".to_string())
-                    .with_property("apply".to_string()),
-            )
-        {
-            return None;
-        }
-        let mut raw_target = raw_callee.clone();
-        raw_target.properties.pop();
-        let mut target = callee.clone();
-        target.properties.pop();
-        Some((raw_target, target))
-    }
-
-    fn intact_function_bind_target(
-        &self,
-        raw_callee: &StaticAliasPath,
-        callee: &StaticAliasPath,
-    ) -> Option<(StaticAliasPath, StaticAliasPath)> {
-        if raw_callee
-            .properties
-            .last()
-            .is_none_or(|method| method != "bind")
-            || callee
-                .properties
-                .last()
-                .is_none_or(|method| method != "bind")
-            || !self.path_is_currently_intact(raw_callee)
-            || !self.path_is_currently_intact(
-                &StaticAliasPath::unresolved_global("Function".to_string())
-                    .with_property("prototype".to_string())
-                    .with_property("bind".to_string()),
-            )
+            || !self.intact_function_method(method)
         {
             return None;
         }
@@ -29590,7 +29430,7 @@ impl StaticHookAliasCollector<'_> {
             let raw_callee = raw_target.with_property("bind".to_string());
             let resolved_callee = resolve_static_alias_path(&self.aliases, &raw_callee);
             let (raw_source, source) =
-                self.intact_function_bind_target(&raw_callee, &resolved_callee)?;
+                self.intact_function_target(&raw_callee, &resolved_callee, "bind")?;
             historical = [&raw_source, &source].into_iter().any(|path| {
                 self.path_owner_depth(path) < self.function_depth
                     || self
@@ -30260,7 +30100,7 @@ impl StaticHookAliasCollector<'_> {
         let mut explicit_receiver = false;
         if !construct && let Some(call_arguments) = call_arguments {
             if let Some((raw_target, target)) =
-                self.intact_function_call_target(&callee, &resolved_callee)
+                self.intact_function_target(&callee, &resolved_callee, "call")
             {
                 bound_receiver = LocalInvocationFact::arguments_at(&arguments, 0);
                 argument_offset = 1;
@@ -30268,7 +30108,7 @@ impl StaticHookAliasCollector<'_> {
                 callee = raw_target;
                 resolved_callee = target;
             } else if let Some((raw_target, target)) =
-                self.intact_function_apply_target(&callee, &resolved_callee)
+                self.intact_function_target(&callee, &resolved_callee, "apply")
             {
                 bound_receiver = call_arguments
                     .first()
@@ -31428,13 +31268,7 @@ impl StaticHookAliasCollector<'_> {
             }
             _ => return None,
         };
-        if !matches!(method.as_str(), "call" | "apply")
-            || !self.path_is_currently_intact(
-                &StaticAliasPath::unresolved_global("Function".to_string())
-                    .with_property("prototype".to_string())
-                    .with_property(method.clone()),
-            )
-        {
+        if !matches!(method.as_str(), "call" | "apply") || !self.intact_function_method(&method) {
             return None;
         }
         let receiver = call
@@ -31507,24 +31341,7 @@ impl StaticHookAliasCollector<'_> {
             },
             _ => return None,
         };
-        if !self.path_is_currently_intact(
-            &StaticAliasPath::unresolved_global("Function".to_string())
-                .with_property("prototype".to_string())
-                .with_property("bind".to_string()),
-        ) {
-            return None;
-        }
-        let target = match unwrap_transparent_call_expression(&call.callee) {
-            Expression::StaticMemberExpression(member) if member.property.name == "bind" => {
-                &member.object
-            }
-            Expression::ComputedMemberExpression(member)
-                if static_member_name(&member.expression).as_deref() == Some("bind") =>
-            {
-                &member.object
-            }
-            _ => return None,
-        };
+        let target = self.function_indirection_target(&call.callee, "bind")?;
         Some((call, target))
     }
 
@@ -31580,7 +31397,7 @@ impl StaticHookAliasCollector<'_> {
         let bind_callee = raw_member.with_property("bind".to_string());
         let resolved_bind_callee = resolve_static_alias_path(&self.aliases, &bind_callee);
         let (raw_member, _) =
-            self.intact_function_bind_target(&bind_callee, &resolved_bind_callee)?;
+            self.intact_function_target(&bind_callee, &resolved_bind_callee, "bind")?;
         let (receiver, arguments) = self.bound_arguments(call);
         Some((raw_member, receiver, arguments))
     }
@@ -33634,7 +33451,10 @@ impl StaticHookAliasCollector<'_> {
     fn callee_may_mutate_arguments(&self, callee: &Expression<'_>) -> bool {
         if let Some(path) = static_alias_source_path(self.scoping, callee) {
             let resolved = resolve_static_alias_path(&self.aliases, &path);
-            if self.intact_function_bind_target(&path, &resolved).is_some() {
+            if self
+                .intact_function_target(&path, &resolved, "bind")
+                .is_some()
+            {
                 return false;
             }
             return self.callable_path_may_mutate_arguments(&path);
@@ -35894,7 +35714,10 @@ impl StaticHookAliasCollector<'_> {
         {
             return false;
         }
-        if self.intact_function_bind_target(path, &resolved).is_some() {
+        if self
+            .intact_function_target(path, &resolved, "bind")
+            .is_some()
+        {
             return false;
         }
         self.callable_path_may_mutate_arguments(path)
