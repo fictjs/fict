@@ -1710,3 +1710,27 @@ test('mutable snapshots track scalar calls, transfers, invoked readers and assig
   ])
     await assertLiveDouble(setup)
 })
+
+test('memo purity checks eager callbacks on aliased, outer and reactive arrays', async () => {
+  for (const body of [
+    'const xs=[1];const ys=xs;ys.forEach(()=>hits++);return n',
+    'const xs=[n];const ys=xs;return ys.map(x=>{hits++;return x*2})[0]',
+    'const xs=Array.of(1);xs.forEach(()=>hits++);return n',
+    'outer.forEach(()=>hits++);return n',
+    'return values.map(x=>{hits++;return x*n})[0]',
+    'return state.filter(()=>{hits++;return true})[0]*n',
+    'const copy=state;copy.forEach(()=>hits++);return n',
+    'return outer.reduce((a,x)=>{hits++;return a+x},n)',
+  ])
+    assertStrictDiagnostic(
+      'const values=[1];const state=$state([1]);const total=$memo(()=>{' + body + '})',
+      'FICT-M003',
+      'let hits=0;const outer=[1];',
+    )
+  for (const setup of [
+    'const total=$memo(()=>{const xs=[n];const ys=xs;return ys.map(x=>x*2)[0]})',
+    'const xs=$state([2]);const total=$memo(()=>xs.map(x=>x*n)[0])',
+    'const values=[1];const total=$memo(()=>{let sum=0;values.forEach(x=>sum+=x*n);return sum*2})',
+  ])
+    await assertLiveDouble(setup)
+})

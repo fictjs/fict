@@ -354,13 +354,12 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
             }
         } else if ARRAY_MUTATORS.contains(&method)
             || matches!(literal, Some(Expression::ObjectExpression(_)))
+            || (method != "toSorted" && self.is_effectful_call(call))
         {
             return true;
-        } else if method != "toSorted" && !self.runtime_calls.readonly_methods.contains(&span) {
-            return self.is_effectful_call(call);
         }
-        // Sorting can omit the comparator. Every provided callback executes eagerly and
-        // needs its own proof even when changing the receiver itself is harmless.
+        // Receiver safety alone says nothing about writes performed by the callback.
+        // Check it for aliases and outer arrays too. Sorting can omit the comparator.
         let callback = call.arguments.first();
         if matches!(method, "sort" | "toSorted") {
             if callback.is_none_or(|arg| self.is_undefined_argument(arg)) {
