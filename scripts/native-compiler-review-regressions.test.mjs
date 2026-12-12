@@ -3956,3 +3956,137 @@ test('JSON analysis reuses only completed shared paths without serialization hoo
   assert.ok(!large.code)
   assert.ok(large.diagnostics.some(d => d.code === 'FICT-PASS-BUDGET'))
 })
+
+test('skip only iterator callbacks known to have no visits', async () => {
+  for (const body of [
+    '[1].map(()=>hits++)',
+    '[,1].forEach(()=>hits++)',
+    '[,].find(()=>hits++)',
+    '[,].findIndex(()=>hits++)',
+    '[,,].findLast(()=>hits++)',
+    '[...[,]].map(()=>hits++)',
+    '[0,1].reduce(()=>hits++)',
+    '[0].reduceRight(()=>hits++,0)',
+    '[1,2].sort(()=>hits++)',
+    'const a=[];a.push(1);a.map(()=>hits++)',
+    'const a=[];a[3]=1;a.forEach(()=>hits++)',
+    'const a=[];a.splice(0,0,1);a.map(()=>hits++)',
+    'const a=[];const b=a;b.push(1);a.map(()=>hits++)',
+    'const a=[];a.map=(fn)=>fn();a.map(()=>hits++)',
+    'const run=xs=>xs.map(()=>hits++);run([1]);run([])',
+    '[].map((hits++,()=>1))',
+    '[].reduce(()=>1,hits++)',
+    '[].map(()=>0,hits++)',
+    'const run=xs=>xs.map(()=>hits++);run([]);run([1])',
+    'const run=xs=>{xs.push(1);xs.map(()=>hits++)};run([])',
+    'const a=[];const run=xs=>xs.map(()=>hits++);a.push(1);run(a)',
+    'const x=[1];[...x].forEach(()=>hits++)',
+    'const x=[];x[0]=1;[...x].map(()=>hits++)',
+    'const items=[,];items.findLastIndex(()=>hits++)',
+    '[,1].reduceRight(()=>hits++,1)',
+    '[,1,2].reduceRight(()=>hits++)',
+    '[undefined,1,2].sort(()=>hits++)',
+    'const a=[];Object.defineProperty(a,"0",{value:1});a.map(()=>hits++)',
+    'const a=[];const callback=()=>hits++;callback();a.map(callback)',
+    'const run=xs=>xs.map(()=>hits++);const outer=a=>run(a);outer([1]);outer([])',
+    'const run=xs=>xs.map(()=>hits++);const outer=a=>run(a);outer([]);outer([1])',
+    'const a=[];const run=xs=>xs.map(()=>hits++);run(a);a.push(1);run(a)',
+    'const arr=[];const use=(cb)=>{arr.push(0);return cb};arr.map(use(()=>hits++))',
+    'const cb=()=>hits++;const run=xs=>xs.map(cb);run([1]);run([])',
+    '({map(cb){cb()}}).map(()=>hits++)',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    '[].map(()=>hits++)',
+    '[,].map(()=>hits++)',
+    '[,,].forEach(()=>hits++)',
+    '[].some(()=>hits++)',
+    '[].every(()=>hits++)',
+    '[].filter(()=>hits++)',
+    '[].find(()=>hits++)',
+    '[].findLast(()=>hits++)',
+    '[].flatMap(()=>hits++)',
+    '[].reduce(a=>a(),()=>hits++)',
+    '[()=>hits++].reduce(a=>a())',
+    '[,()=>hits++,].reduceRight(a=>a())',
+    '[,].reduce(()=>hits++,0)',
+    '[].reduceRight(()=>hits++,1)',
+    '[1].sort(()=>hits++)',
+    '[,1].sort(()=>hits++)',
+    '[undefined,1].sort(()=>hits++)',
+    'const a=[];a.map(()=>hits++)',
+    'const a=[,,];const b=a;b.forEach(()=>hits++)',
+    'const a=[];[...a].map(()=>hits++)',
+    'const run=xs=>xs.map(()=>hits++);run([])',
+    'const x=[];[...x].map(()=>hits++)',
+    'const run=xs=>xs.map(()=>hits++);run([]);run([,])',
+    'const f=()=>hits++;[].map(f)',
+    '[].reduceRight((a=hits++)=>a,undefined)',
+    '[,,].map((a=hits++)=>a)',
+    'const a=[];const b=a;b.map(()=>hits++)',
+    '[1].reduce(a=>{hits++;return a})',
+    'const run=xs=>xs.map(()=>hits++);const outer=a=>run(a);outer([]);outer([])',
+    'const cb=async ()=>hits++;[].map(cb)',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('skip only unreachable callback reads in mutable snapshots', async () => {
+  for (const [setup, value] of [
+    ['let total=0;total=[].map(()=>n).length', 0],
+    ['let total=0;total=[,].map(()=>n).length', 1],
+    ['let total=0;total=[].reduce(()=>n,0)', 0],
+    ['let total=0;total=[0].reduceRight(()=>n)', 0],
+    ['let total=0;total=[0].sort(()=>n)[0]', 0],
+    ['let total=0;[].forEach(()=>{total=n})', 0],
+    ['let total=0;const a=[];a.forEach(()=>{total=n})', 0],
+    ['let total=0;const a=[];const b=a;total=b.map(()=>n).length', 0],
+    ['let x=0;x=n*2;const total=[].map(()=>x).length', 0],
+    ['let x=0;x=n*2;const total=[,].map(()=>x).length', 1],
+    ['let x=0;x=n*2;const total=[].reduce(()=>x,0)', 0],
+    ['let x=0;x=n*2;const total=[0].reduceRight(()=>x)', 0],
+    ['let total=0;const run=()=>{total=n};[].forEach(run)', 0],
+    ['let total=0;([].forEach)(()=>{total=n})', 0],
+    ['let total=0;function run(){total=n} [].forEach(run)', 0],
+  ]) {
+    for (const fine of [true, false]) {
+      assert.deepEqual(
+        await renderCase(
+          {
+            body:
+              'let n=$state(1);' + setup + ';return <button onClick={()=>n++}>{n}:{total}</button>',
+            steps: [record, click, record],
+          },
+          fine,
+        ),
+        ['1:' + value, '2:' + value],
+        setup,
+      )
+    }
+  }
+  for (const setup of [
+    'let total=0;total=[1].map(()=>n).length',
+    'let total=0;total=[,].find(()=>n)',
+    'let total=0;total=[1].reduce(()=>n,0)',
+    'let total=0;total=[0,1].reduceRight(()=>n)',
+    'let total=0;total=[0,1].sort(()=>n)[0]',
+    'let total=0;[1].forEach(()=>{total=n})',
+    'let total=0;const a=[];a.push(1);a.forEach(()=>{total=n})',
+    'let total=0;const a=[];const b=a;a[0]=1;total=b.map(()=>n).length',
+    'let x=0;x=n*2;const total=[1].map(()=>x)[0]',
+    'let x=0;x=n*2;const total=[,].find(()=>x)',
+    'let x=0;x=n*2;const total=[0].reduce(()=>x,0)',
+    'let x=0;x=n*2;const total=[0,1].reduceRight(()=>x)',
+    'let total=0;const run=()=>{total=n};[1].forEach(run)',
+    'let total=0;[].map(()=>n, total=n)',
+    'let total=0;function run(){total=n} [].forEach(run);run()',
+    'let total=0;const run=()=>{total=n};[].forEach(run);[1].forEach(run)',
+  ])
+    assertStrictDiagnostic(setup, 'FICT-R006')
+})

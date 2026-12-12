@@ -820,6 +820,7 @@ impl FactoryCallbacks {
             aliases,
             contracts: Default::default(),
         };
+        collector.contracts.intact_array_prototypes = invocation::intact_array_prototypes(aliases);
         collector.visit_program(program);
         collector.contracts
     }

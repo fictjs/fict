@@ -237,8 +237,11 @@ const total = $memo(() => {
 ```
 
 The compiler also checks callbacks invoked during memo evaluation. A local array can use
-`sort` or `toSorted` with a pure comparator. A comparator that writes an outer variable, or
-whose implementation the compiler cannot resolve, triggers `FICT-M003`.
+`sort` or `toSorted` with a pure comparator. An invoked comparator that writes an outer variable,
+or one whose implementation the compiler cannot resolve, triggers `FICT-M003`.
+When the compiler can prove that an intact array method skips a callback, the callback body
+does not contribute effects. For example, `[,].map(fn)` skips the hole while `[,].find(fn)`
+visits it. The receiver and arguments are still evaluated, including a reduction’s initial value.
 
 Local object writes must target ordinary data properties. An invoked getter, setter or method
 can affect outer state, as can writing nested values such as `out[0].field`. A stable local

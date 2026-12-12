@@ -326,21 +326,62 @@ impl<'a> LetSnapshots<'_, 'a> {
         let reads = |e: &Expression<'a>| self.reads_source(e, &mut BTreeSet::new());
         input.evaluated.into_iter().any(reads)
             || input.getters.into_iter().any(|getter| {
-                implicit_reads::getter_reads(self.semantic, &self.roots, getter)
+                implicit_reads::getter_reads(self.semantic, self.aliases, &self.roots, getter)
                     .into_iter()
                     .any(|symbol| self.is_source(symbol, &mut BTreeSet::new()))
             })
             || (!self.is_container_reference(input.value) && reads(input.value))
     }
 
+    fn skipped_callback(&self, callback: NodeId) -> bool {
+        let skipped = |node| {
+            let (node, parent) = self.skip_parentheses(node);
+            matches!(parent,AstKind::CallExpression(call)
+                if call.arguments.first().is_some_and(|arg|arg.node_id()==node)
+                && super::invocation::skips_iteration(self.semantic,call,None)
+                && super::invocation::intact_array_prototypes(self.aliases))
+        };
+        if skipped(callback) {
+            return true;
+        }
+        if super::invocation::owner(self.semantic, callback).is_none() {
+            return false;
+        }
+        let (id, parent) = self.skip_parentheses(callback);
+        let binding = match parent {
+            AstKind::VariableDeclarator(d)
+                if d.kind == VariableDeclarationKind::Const
+                    && d.init.as_ref().is_some_and(|init| init.node_id() == id) =>
+            {
+                d.id.get_binding_identifier()
+            }
+            _ => match self.semantic.nodes().get_node(callback).kind() {
+                AstKind::Function(f) if f.is_declaration() => f.id.as_ref(),
+                _ => None,
+            },
+        };
+        let Some(binding) = binding else {
+            return false;
+        };
+        let mut uses = self
+            .semantic
+            .symbol_references(binding.symbol_id())
+            .peekable();
+        uses.peek().is_some() && uses.all(|r| skipped(r.node_id()))
+    }
+
     fn write_is_reactive(&self, assignment: &AssignmentExpression<'a>, reference: NodeId) -> bool {
         let nodes = self.semantic.nodes();
+        let callback = super::invocation::owner(self.semantic, reference);
+        if callback.is_some_and(|id| self.skipped_callback(id)) {
+            return false;
+        }
         if self.pattern_reads_source(reference, assignment.node_id.get(), &assignment.right) {
             return true;
         }
         // A synchronous iteration callback (`items.forEach(item => { total += item })`) stores
         // values derived from its reactive receiver.
-        let Some(callback) = super::invocation::owner(self.semantic, reference) else {
+        let Some(callback) = callback else {
             return false;
         };
         let callback_span = nodes.get_node(callback).kind().span();
@@ -422,7 +463,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         }
         let scope = nodes.get_node(expr.node_id()).scope_id();
         let scoping = self.semantic.scoping();
-        implicit_reads::lexical_reads(self.semantic, &self.roots, expr, true)
+        implicit_reads::lexical_reads(self.semantic, self.aliases, &self.roots, expr, true)
             .into_iter()
             .any(|symbol| {
                 scoping
@@ -551,12 +592,9 @@ impl<'a> LetSnapshots<'_, 'a> {
                     }
                     if let Some(deferred) = reader
                         && (call.callee.span().contains_inclusive(read)
-                            || implicit_reads::callback_index(
-                                self.semantic.scoping(),
-                                &call.callee,
-                            )
-                            .and_then(|i| call.arguments.get(i))
-                            .is_some_and(|arg| arg.span().contains_inclusive(read)))
+                            || implicit_reads::callback_index(self.semantic, self.aliases, call)
+                                .and_then(|i| call.arguments.get(i))
+                                .is_some_and(|arg| arg.span().contains_inclusive(read)))
                     {
                         if super::invocation::owner(self.semantic, ancestor.id()) == Some(owner)
                             && !deferred.live(call.span.start)

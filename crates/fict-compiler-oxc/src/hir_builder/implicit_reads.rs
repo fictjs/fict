@@ -107,7 +107,10 @@ pub(super) fn collect<'a>(
             // that reads those bindings directly; side effects already observed during the
             // partial evaluation still withhold the repeatable certification.
             let repeatable = eval.repeatable;
-            (lexical_reads(semantic, &roots, expr, false), repeatable)
+            (
+                lexical_reads(semantic, aliases, &roots, expr, false),
+                repeatable,
+            )
         };
         if let AstKind::VariableDeclarator(d) = node.kind()
             && !matches!(d.id, BindingPattern::BindingIdentifier(_))
@@ -117,7 +120,7 @@ pub(super) fn collect<'a>(
                     literal_members::pattern_input(semantic, id.node_id.get(), node.id(), expr)
                         .getters
                 {
-                    captured.extend(getter_reads(semantic, &roots, getter));
+                    captured.extend(getter_reads(semantic, aliases, &roots, getter));
                 }
             }
         }
@@ -1003,6 +1006,7 @@ fn is_opaque_reactive_binding(semantic: &Semantic<'_>, symbol: SymbolId) -> bool
 /// created or passed to an unknown call is inert here, exactly as in the evaluation.
 struct LexicalCaptures<'a, 's> {
     semantic: &'s Semantic<'a>,
+    aliases: &'s StaticHookAliases,
     roots: &'s BTreeSet<SymbolId>,
     captured: BTreeSet<SymbolId>,
     arguments: invocation::Callbacks<'a>,
@@ -1015,33 +1019,37 @@ struct LexicalCaptures<'a, 's> {
 /// Collect reads at the evaluation site and/or inside the synchronous functions it calls.
 pub(super) fn lexical_reads<'a>(
     semantic: &Semantic<'a>,
+    aliases: &StaticHookAliases,
     roots: &BTreeSet<SymbolId>,
     expression: &Expression<'a>,
     include_direct: bool,
 ) -> BTreeSet<SymbolId> {
-    scan_reads(semantic, roots, include_direct, |scan| {
+    scan_reads(semantic, aliases, roots, include_direct, |scan| {
         scan.visit_expression(expression)
     })
 }
 
 pub(super) fn getter_reads<'a>(
     semantic: &Semantic<'a>,
+    aliases: &StaticHookAliases,
     roots: &BTreeSet<SymbolId>,
     getter: &Expression<'a>,
 ) -> BTreeSet<SymbolId> {
-    scan_reads(semantic, roots, false, |scan| {
+    scan_reads(semantic, aliases, roots, false, |scan| {
         scan.invoke(getter, invocation::Site::default())
     })
 }
 
 fn scan_reads<'a>(
     semantic: &Semantic<'a>,
+    aliases: &StaticHookAliases,
     roots: &BTreeSet<SymbolId>,
     include_direct: bool,
     start: impl FnOnce(&mut LexicalCaptures<'a, '_>),
 ) -> BTreeSet<SymbolId> {
     let mut scan = LexicalCaptures {
         semantic,
+        aliases,
         roots,
         captured: BTreeSet::new(),
         arguments: Default::default(),
@@ -1128,7 +1136,18 @@ impl<'a> LexicalCaptures<'a, '_> {
     }
 }
 
-pub(super) fn callback_index(scoping: &Scoping, callee: &Expression<'_>) -> Option<usize> {
+pub(super) fn callback_index<'a>(
+    semantic: &Semantic<'a>,
+    aliases: &StaticHookAliases,
+    call: &CallExpression<'a>,
+) -> Option<usize> {
+    let scoping = semantic.scoping();
+    let callee = call.callee.get_inner_expression();
+    if invocation::skips_iteration(semantic, call, None)
+        && invocation::intact_array_prototypes(aliases)
+    {
+        return None;
+    }
     if pure_global_call(scoping, callee).as_deref() == Some("Array.from") {
         Some(1)
     } else {
@@ -1185,7 +1204,7 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
 
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         let callee = call.callee.get_inner_expression();
-        let callback = callback_index(self.semantic.scoping(), callee);
+        let callback = callback_index(self.semantic, self.aliases, call);
         for getter in self.arguments.reflected_getters(self.semantic, call) {
             self.invoke(getter, invocation::Site::new(call.node_id()));
         }

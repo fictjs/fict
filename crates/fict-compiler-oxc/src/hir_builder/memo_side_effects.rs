@@ -101,6 +101,7 @@ pub(super) fn local_array_method(method: &str) -> bool {
 pub(super) struct RuntimeCallContracts {
     pub(super) defined_states: BTreeSet<SymbolId>,
     pub(super) readonly_methods: BTreeSet<(u32, u32)>,
+    pub(super) intact_array_prototypes: bool,
     pub(super) replaced_array_prototypes: BTreeSet<String>,
     pub(super) intact_array_methods: BTreeSet<(u32, u32)>,
     pub(super) writes: BTreeSet<(u32, u32)>,
@@ -410,6 +411,11 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
                 return false;
             }
         } else if !invocation::ARRAY_CALLBACK_METHODS.contains(&method) {
+            return false;
+        }
+        if self.runtime_calls.intact_array_prototypes
+            && invocation::skips_iteration(self.semantic, call, Some(&self.arguments))
+        {
             return false;
         }
         !callback

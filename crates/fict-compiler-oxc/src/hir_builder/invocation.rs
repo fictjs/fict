@@ -21,6 +21,100 @@ pub(super) const ARRAY_CALLBACK_METHODS: &[&str] = &[
     "toSorted",
 ];
 
+/// An overwritten iterator or an inherited numeric property can invalidate
+/// the visit count even on a new sparse array.
+pub(super) fn intact_array_prototypes(aliases: &StaticHookAliases) -> bool {
+    ["Array", "Object"].into_iter().all(|name| {
+        let prototype =
+            StaticAliasPath::unresolved_global(name.into()).with_property("prototype".into());
+        aliases.path_is_intact(&prototype)
+            && !aliases
+                .member_invalidated
+                .iter()
+                .any(|path| path.starts_with(&prototype))
+    })
+}
+
+/// Prove that there is no callback invocation, without skipping evaluation
+/// of the receiver, the callback expression, or the other arguments.
+pub(super) fn skips_iteration<'a>(
+    semantic: &Semantic<'a>,
+    call: &CallExpression<'a>,
+    inputs: Option<&Callbacks<'a>>,
+) -> bool {
+    let Some(member) = call.callee.get_member_expr() else {
+        return false;
+    };
+    let Some(method) = member.static_property_name() else {
+        return false;
+    };
+    let sort = matches!(method, "sort" | "toSorted");
+    if (!sort && !ARRAY_CALLBACK_METHODS.contains(&method))
+        || call.arguments.iter().any(Argument::is_spread)
+        || !call
+            .arguments
+            .first()
+            .and_then(Argument::as_expression)
+            .is_some_and(|cb| literal_members::local_function(semantic, cb).is_some())
+    {
+        return false;
+    }
+    let holes = matches!(method, "find" | "findIndex" | "findLast" | "findLastIndex");
+    let implicit_seed = matches!(method, "reduce" | "reduceRight") && call.arguments.len() == 1;
+    let empty = |array: &Expression<'a>| {
+        let mut count = 0;
+        let mut pending = vec![(array, holes)];
+        let mut seen = BTreeSet::new();
+        while let Some((source, holes)) = pending.pop() {
+            let Expression::ArrayExpression(a) = literal_members::stored(semantic, source) else {
+                return false;
+            };
+            if !seen.insert(a.node_id.get()) || !literal_members::single_use(semantic, source) {
+                return false;
+            }
+            for item in &a.elements {
+                match item {
+                    ArrayExpressionElement::Elision(_) if !holes || sort => continue,
+                    ArrayExpressionElement::SpreadElement(spread) => {
+                        pending.push((&spread.argument, true));
+                        continue;
+                    }
+                    _ if sort
+                        && item
+                            .as_expression()
+                            .and_then(Expression::get_identifier_reference)
+                            .is_some_and(|id| {
+                                id.name == "undefined"
+                                    && identifier_symbol(semantic.scoping(), id).is_none()
+                            }) =>
+                    {
+                        continue;
+                    }
+                    _ => {}
+                }
+                count += 1;
+                if count > usize::from(sort || implicit_seed) {
+                    return false;
+                }
+            }
+        }
+        true
+    };
+    let receiver = member.object();
+    if let Some(inputs) = inputs
+        && let Some(Input::Local(symbol)) = input(semantic, receiver)
+        && let Some(source) = inputs.0.get(&Input::Local(symbol))
+    {
+        return semantic.symbol_references(symbol).count() == 1
+            && !source.values.is_empty()
+            && source
+                .values
+                .values()
+                .all(|actual| actual.is_some_and(empty));
+    }
+    empty(receiver)
+}
+
 /// Treat a parameter as a callback only where it is actually invoked.
 /// Values and uses can arrive in either order when two callers share a
 /// forwarding function. Match each edge once, including in recursive calls.
