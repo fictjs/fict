@@ -23626,49 +23626,31 @@ impl StaticHookAliasCollector<'_> {
         }
     }
 
-    fn local_getter_function_definedness(
+    fn local_getter_facts(
         &self,
         function: &Function<'_>,
-    ) -> LocalGetterResultDefinedness {
+    ) -> (LocalGetterResultDefinedness, LocalValueTruthiness) {
+        use LocalGetterResultDefinedness as Definedness;
+        use LocalValueTruthiness as Truth;
+        let unknown = (Definedness::Unknown, Truth::Unknown);
         let Some(body) = &function.body else {
-            return LocalGetterResultDefinedness::Unknown;
+            return unknown;
         };
         if let [Statement::ReturnStatement(statement)] = body.statements.as_slice() {
-            return statement
-                .argument
-                .as_ref()
-                .map_or(LocalGetterResultDefinedness::Undefined, |expression| {
-                    self.local_getter_expression_definedness(expression)
-                });
-        }
-        let mut returns = ReturnStatementPresenceCollector::default();
-        returns.visit_function_body(body);
-        if returns.found {
-            LocalGetterResultDefinedness::Unknown
+            if let Some(expr) = &statement.argument {
+                return (
+                    self.local_getter_expression_definedness(expr),
+                    self.local_expression_truthiness(expr),
+                );
+            }
         } else {
-            LocalGetterResultDefinedness::Undefined
+            let mut returns = ReturnStatementPresenceCollector::default();
+            returns.visit_function_body(body);
+            if returns.found {
+                return unknown;
+            }
         }
-    }
-
-    fn local_getter_function_truthiness(&self, function: &Function<'_>) -> LocalValueTruthiness {
-        let Some(body) = &function.body else {
-            return LocalValueTruthiness::Unknown;
-        };
-        if let [Statement::ReturnStatement(statement)] = body.statements.as_slice() {
-            return statement
-                .argument
-                .as_ref()
-                .map_or(LocalValueTruthiness::Falsy, |expression| {
-                    self.local_expression_truthiness(expression)
-                });
-        }
-        let mut returns = ReturnStatementPresenceCollector::default();
-        returns.visit_function_body(body);
-        if returns.found {
-            LocalValueTruthiness::Unknown
-        } else {
-            LocalValueTruthiness::Falsy
-        }
+        (Definedness::Undefined, Truth::Falsy)
     }
 
     fn record_local_getter_result_definedness(
@@ -23676,8 +23658,7 @@ impl StaticHookAliasCollector<'_> {
         getter: StaticAliasPath,
         function: &Function<'_>,
     ) {
-        let definedness = self.local_getter_function_definedness(function);
-        let truthiness = self.local_getter_function_truthiness(function);
+        let (definedness, truthiness) = self.local_getter_facts(function);
         self.local_getter_result_definedness_history
             .entry(getter.clone())
             .or_default()
@@ -23712,219 +23693,131 @@ impl StaticHookAliasCollector<'_> {
         self.local_value_truthiness.insert(value, truthiness);
     }
 
+    fn local_value_paths(
+        &self,
+        value: &StaticAliasPath,
+    ) -> Option<(bool, BTreeSet<StaticAliasPath>)> {
+        if !self.path_is_currently_intact(value) {
+            return None;
+        }
+        let resolved = resolve_static_alias_path(&self.aliases, value);
+        if resolved != *value
+            && self
+                .invalidated
+                .iter()
+                .any(|invalidated| invalidated.overlaps(&resolved))
+        {
+            return None;
+        }
+        let historical = [value, &resolved]
+            .into_iter()
+            .any(|value| self.path_requires_historical_aliases(value, self.function_depth));
+        let candidates = if historical {
+            resolve_historical_alias_paths(&self.alias_history, value)
+        } else {
+            BTreeSet::from([value.clone(), resolved])
+        };
+        Some((historical, candidates))
+    }
+
+    fn path_facts<T: Ord + Copy>(
+        (historical, paths): (bool, BTreeSet<StaticAliasPath>),
+        current: &BTreeMap<StaticAliasPath, T>,
+        history: &BTreeMap<StaticAliasPath, BTreeSet<T>>,
+        undefined: Option<T>,
+    ) -> BTreeSet<T> {
+        let mut facts = BTreeSet::new();
+        for path in paths {
+            if let Some(fact) = undefined
+                && path == StaticAliasPath::unresolved_global("undefined".to_string())
+            {
+                facts.insert(fact);
+            }
+            if historical {
+                facts.extend(history.get(&path).into_iter().flatten().copied());
+            } else if let Some(value) = current.get(&path) {
+                facts.insert(*value);
+            }
+        }
+        facts
+    }
+
+    fn current_local_fact<T: Copy>(
+        &self,
+        value: &StaticAliasPath,
+        current: &BTreeMap<StaticAliasPath, T>,
+        undefined: T,
+        merge: fn(T, T) -> T,
+    ) -> Option<T> {
+        let resolved = resolve_static_alias_path(&self.aliases, value);
+        if self
+            .ambiguous_alias_targets
+            .iter()
+            .any(|a| a.overlaps(value) || a.overlaps(&resolved))
+        {
+            return None;
+        }
+        [value, &resolved]
+            .into_iter()
+            .filter_map(|path| {
+                if path == &StaticAliasPath::unresolved_global("undefined".to_string()) {
+                    Some(undefined)
+                } else {
+                    current.get(path).copied()
+                }
+            })
+            .reduce(merge)
+    }
+
     fn resolved_local_value_definedness(
         &self,
         value: &StaticAliasPath,
     ) -> Option<LocalGetterResultDefinedness> {
-        if !self.path_is_currently_intact(value) {
-            return None;
-        }
-        let resolved = resolve_static_alias_path(&self.aliases, value);
-        if resolved != *value
-            && self
-                .invalidated
-                .iter()
-                .any(|invalidated| invalidated.overlaps(&resolved))
-        {
-            return None;
-        }
-        let historical = [value, &resolved]
-            .into_iter()
-            .any(|value| self.path_requires_historical_aliases(value, self.function_depth));
-        let candidates = if historical {
-            resolve_historical_alias_paths(&self.alias_history, value)
-        } else {
-            BTreeSet::from([value.clone(), resolved])
-        };
-        let mut definedness = BTreeSet::new();
-        for candidate in candidates {
-            if candidate == StaticAliasPath::unresolved_global("undefined".to_string()) {
-                definedness.insert(LocalGetterResultDefinedness::Undefined);
-            }
-            if historical {
-                definedness.extend(
-                    self.local_value_definedness_history
-                        .get(&candidate)
-                        .into_iter()
-                        .flatten()
-                        .copied(),
-                );
-            } else if let Some(value) = self.local_value_definedness.get(&candidate) {
-                definedness.insert(*value);
-            }
-        }
-        (definedness.len() == 1)
-            .then(|| *definedness.first().expect("single local value definedness"))
-    }
-
-    fn current_local_value_definedness(
-        &self,
-        value: &StaticAliasPath,
-    ) -> Option<LocalGetterResultDefinedness> {
-        let resolved = resolve_static_alias_path(&self.aliases, value);
-        if self
-            .ambiguous_alias_targets
-            .iter()
-            .any(|ambiguous| ambiguous.overlaps(value) || ambiguous.overlaps(&resolved))
-        {
-            return None;
-        }
-        let values = [value, &resolved]
-            .into_iter()
-            .filter_map(|candidate| {
-                if candidate == &StaticAliasPath::unresolved_global("undefined".to_string()) {
-                    Some(LocalGetterResultDefinedness::Undefined)
-                } else {
-                    self.local_value_definedness.get(candidate).copied()
-                }
-            })
-            .collect::<BTreeSet<_>>();
-        (values.len() == 1).then(|| *values.first().expect("single current value definedness"))
-    }
-
-    fn resolved_local_value_truthiness(
-        &self,
-        value: &StaticAliasPath,
-    ) -> Option<LocalValueTruthiness> {
-        if !self.path_is_currently_intact(value) {
-            return None;
-        }
-        let resolved = resolve_static_alias_path(&self.aliases, value);
-        if resolved != *value
-            && self
-                .invalidated
-                .iter()
-                .any(|invalidated| invalidated.overlaps(&resolved))
-        {
-            return None;
-        }
-        let historical = [value, &resolved]
-            .into_iter()
-            .any(|value| self.path_requires_historical_aliases(value, self.function_depth));
-        let candidates = if historical {
-            resolve_historical_alias_paths(&self.alias_history, value)
-        } else {
-            BTreeSet::from([value.clone(), resolved])
-        };
-        let mut truthiness = BTreeSet::new();
-        for candidate in candidates {
-            if candidate == StaticAliasPath::unresolved_global("undefined".to_string()) {
-                truthiness.insert(LocalValueTruthiness::Falsy);
-            }
-            if historical {
-                truthiness.extend(
-                    self.local_value_truthiness_history
-                        .get(&candidate)
-                        .into_iter()
-                        .flatten()
-                        .copied(),
-                );
-            } else if let Some(value) = self.local_value_truthiness.get(&candidate) {
-                truthiness.insert(*value);
-            }
-        }
-        if truthiness.is_empty() {
-            None
-        } else if truthiness.len() == 1 {
-            truthiness.first().copied()
-        } else {
-            Some(LocalValueTruthiness::Unknown)
-        }
-    }
-
-    fn current_local_value_truthiness(
-        &self,
-        value: &StaticAliasPath,
-    ) -> Option<LocalValueTruthiness> {
-        let resolved = resolve_static_alias_path(&self.aliases, value);
-        if self
-            .ambiguous_alias_targets
-            .iter()
-            .any(|ambiguous| ambiguous.overlaps(value) || ambiguous.overlaps(&resolved))
-        {
-            return None;
-        }
-        let values = [value, &resolved]
-            .into_iter()
-            .filter_map(|candidate| {
-                if candidate == &StaticAliasPath::unresolved_global("undefined".to_string()) {
-                    Some(LocalValueTruthiness::Falsy)
-                } else {
-                    self.local_value_truthiness.get(candidate).copied()
-                }
-            })
-            .collect::<BTreeSet<_>>();
-        if values.is_empty() {
-            None
-        } else if values.len() == 1 {
-            values.first().copied()
-        } else {
-            Some(LocalValueTruthiness::Unknown)
-        }
+        let facts = Self::path_facts(
+            self.local_value_paths(value)?,
+            &self.local_value_definedness,
+            &self.local_value_definedness_history,
+            Some(LocalGetterResultDefinedness::Undefined),
+        );
+        // Conflicting value paths allow fallback to the current assignment.
+        (facts.len() == 1).then(|| *facts.first().expect("single local value definedness"))
     }
 
     fn resolved_local_getter_result_definedness(
         &self,
         property: &StaticAliasPath,
     ) -> Option<LocalGetterResultDefinedness> {
-        let (historical, getters) = self.local_getter_resolution(property, false);
-        if getters.is_empty() {
+        let resolution = self.local_getter_resolution(property, false);
+        if resolution.1.is_empty() {
             return None;
         }
-        let mut values = BTreeSet::new();
-        for getter in getters {
-            if historical {
-                values.extend(
-                    self.local_getter_result_definedness_history
-                        .get(&getter)
-                        .into_iter()
-                        .flatten()
-                        .copied(),
-                );
-            } else if let Some(definedness) =
-                self.local_getter_result_definedness.get(&getter).copied()
-            {
-                values.insert(definedness);
-            }
-        }
-        Some(if values.len() == 1 {
-            *values.first().expect("single getter result definedness")
-        } else {
-            LocalGetterResultDefinedness::Unknown
-        })
+        let facts = Self::path_facts(
+            resolution,
+            &self.local_getter_result_definedness,
+            &self.local_getter_result_definedness_history,
+            None,
+        );
+        // A getter exists even when no return value can be proven.
+        Some(
+            facts
+                .into_iter()
+                .reduce(LocalGetterResultDefinedness::merge)
+                .unwrap_or(LocalGetterResultDefinedness::Unknown),
+        )
     }
 
-    fn resolved_local_getter_result_truthiness(
+    fn resolved_local_value_truthiness(
         &self,
-        property: &StaticAliasPath,
+        value: &StaticAliasPath,
     ) -> Option<LocalValueTruthiness> {
-        let (historical, getters) = self.local_getter_resolution(property, false);
-        if getters.is_empty() {
-            return None;
-        }
-        let mut values = BTreeSet::new();
-        for getter in getters {
-            if historical {
-                values.extend(
-                    self.local_getter_result_truthiness_history
-                        .get(&getter)
-                        .into_iter()
-                        .flatten()
-                        .copied(),
-                );
-            } else if let Some(truthiness) =
-                self.local_getter_result_truthiness.get(&getter).copied()
-            {
-                values.insert(truthiness);
-            }
-        }
-        if values.is_empty() {
-            None
-        } else if values.len() == 1 {
-            values.first().copied()
-        } else {
-            Some(LocalValueTruthiness::Unknown)
-        }
+        Self::path_facts(
+            self.local_value_paths(value)?,
+            &self.local_value_truthiness,
+            &self.local_value_truthiness_history,
+            Some(LocalValueTruthiness::Falsy),
+        )
+        .into_iter()
+        .reduce(LocalValueTruthiness::merge)
     }
 
     fn resolved_local_default_definedness(
@@ -34944,7 +34837,14 @@ impl StaticHookAliasCollector<'_> {
             }
             LocalDescriptorValue::Path(value) => self
                 .resolved_local_value_definedness(value)
-                .or_else(|| self.current_local_value_definedness(value))
+                .or_else(|| {
+                    self.current_local_fact(
+                        value,
+                        &self.local_value_definedness,
+                        LocalGetterResultDefinedness::Undefined,
+                        LocalGetterResultDefinedness::merge,
+                    )
+                })
                 .unwrap_or(LocalGetterResultDefinedness::Unknown),
             LocalDescriptorValue::GetterResult { property, .. } => self
                 .resolved_local_getter_result_definedness(property)
@@ -34960,11 +34860,24 @@ impl StaticHookAliasCollector<'_> {
             LocalDescriptorValue::Expression(value) => self.local_expression_truthiness(value),
             LocalDescriptorValue::Path(value) => self
                 .resolved_local_value_truthiness(value)
-                .or_else(|| self.current_local_value_truthiness(value))
+                .or_else(|| {
+                    self.current_local_fact(
+                        value,
+                        &self.local_value_truthiness,
+                        LocalValueTruthiness::Falsy,
+                        LocalValueTruthiness::merge,
+                    )
+                })
                 .unwrap_or(LocalValueTruthiness::Unknown),
-            LocalDescriptorValue::GetterResult { property, .. } => self
-                .resolved_local_getter_result_truthiness(property)
-                .unwrap_or(LocalValueTruthiness::Unknown),
+            LocalDescriptorValue::GetterResult { property, .. } => Self::path_facts(
+                self.local_getter_resolution(property, false),
+                &self.local_getter_result_truthiness,
+                &self.local_getter_result_truthiness_history,
+                None,
+            )
+            .into_iter()
+            .reduce(LocalValueTruthiness::merge)
+            .unwrap_or(LocalValueTruthiness::Unknown),
         }
     }
 
