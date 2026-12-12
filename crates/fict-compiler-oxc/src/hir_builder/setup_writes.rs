@@ -552,10 +552,12 @@ impl<'a> Setup<'_, 'a> {
                 }
                 match nodes.parent_kind(id) {
                     AstKind::VariableDeclarator(d)
-                        if d.init.as_ref().is_some_and(|e| e.node_id() == id)
-                            && let Some(alias) = d.id.get_binding_identifier() =>
+                        if d.init.as_ref().is_some_and(|e| e.node_id() == id) =>
                     {
-                        pending.push(alias.symbol_id())
+                        // A pattern reads the slots without aliasing the receiver.
+                        if let Some(alias) = d.id.get_binding_identifier() {
+                            pending.push(alias.symbol_id())
+                        }
                     }
                     AstKind::StaticMemberExpression(m)
                         if m.object.node_id() == id && m.property.name != "__proto__" => {}

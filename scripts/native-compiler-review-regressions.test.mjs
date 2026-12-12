@@ -6242,3 +6242,28 @@ test('respect setup ordering for local receiver writes through methods and sette
     await assertLiveDouble(setup)
   }
 })
+
+test('allow local destructuring reads after a proven setup overwrite', async () => {
+  for (const setup of [
+    'const a={put(v){this.x=v}};a.put(n*2);const {x}=a;a.put(2);const total=x',
+    'const a={set y(v){this.x=v}};a.y=n*2;const {x:v}=a;a.y=2;const total=v',
+    'const a={};a.x=n*2;const {x}=a;Reflect.set(a,"x",2);const total=x',
+    'const a={};a.x=n*2;Reflect.set(a,"z",2);const {x}=a;const total=x',
+    'const a=[];a.push(n*2);const [v]=a;const total=v',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a={};a.x=n*2;Reflect.set(a,"x",2);const {x}=a;const total=x*n',
+    'const a={};a.x=n*2;delete a.x;const {x=2}=a;const total=x*n',
+    'const a={put(v){this.x=v}};a.put(n*2);a.put(2);const {x}=a;const total=x*n',
+    'const a={set y(v){this.x=v}};a.x=n*2;a.y=2;const {x:v}=a;const total=v*n',
+    'const a={set y(v){this.x=v}};a.y=n*2;Reflect.set(a,"y",2);const b=a;const {x}=b;const total=x*n',
+    'const a={put(v){this.x=v}};a.x=n*2;a["put"](2);const b=a;const {x}=b;const total=x*n',
+    'const a=[];a.push(n*2);a.push(2);const [,v]=a;const total=v*n',
+    'const a=[];a.push(n*2);const {length}=a;const total=length*n*2',
+    'const a=[];a.push(n*2);const [v]=a;const total=a.length*n*2',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})
