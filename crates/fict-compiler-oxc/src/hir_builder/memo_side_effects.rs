@@ -99,6 +99,7 @@ pub(super) fn local_array_method(method: &str) -> bool {
 
 #[derive(Default)]
 pub(super) struct RuntimeCallContracts {
+    pub(super) reflect_apply: BTreeSet<(u32, u32)>,
     pub(super) member_writes: invocation::MemberWrites,
     pub(super) defined_states: BTreeSet<SymbolId>,
     pub(super) readonly_methods: BTreeSet<(u32, u32)>,
@@ -865,6 +866,15 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
         let callee = call.callee.get_inner_expression();
         if self.shadows_builtin_method(callee) {
             self.found = true;
+            return;
+        }
+        if self
+            .runtime_calls
+            .reflect_apply
+            .contains(&(call.span.start, call.span.end))
+            && let Some(target) = call.arguments.first().and_then(Argument::as_expression)
+            && self.enqueue_call(target, invocation::Site::reflect(call))
+        {
             return;
         }
         if self.enqueue_call(callee, invocation::Site::new(call.node_id.get())) {

@@ -176,6 +176,7 @@ struct Use {
 /// bound functions. Keep those argument lists separate throughout resolution.
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Site {
+    reflect: bool,
     node: Option<NodeId>,
     bindings: Vec<NodeId>,
     callback: Option<(NodeId, usize)>,
@@ -184,6 +185,13 @@ pub(super) struct Site {
 }
 
 impl Site {
+    pub(super) fn reflect(call: &CallExpression<'_>) -> Self {
+        Self {
+            reflect: true,
+            ..Self::new(call.node_id())
+        }
+    }
+
     pub(super) fn callback(call: &CallExpression<'_>, index: usize) -> Self {
         Self {
             callback: Some((call.node_id(), index)),
@@ -516,7 +524,9 @@ impl<'a> Callbacks<'a> {
             }
             for id in site.node.iter().chain(&site.bindings) {
                 if let AstKind::CallExpression(call) = semantic.nodes().get_node(*id).kind() {
-                    if call
+                    if site.reflect && site.node == Some(*id) {
+                        sources.extend(call.arguments.get(2).and_then(Argument::as_expression));
+                    } else if call
                         .callee
                         .get_member_expr()
                         .and_then(|m| m.static_property_name())
@@ -1005,7 +1015,11 @@ fn arguments<'a>(
             return Some((Some(receiver), Vec::new()));
         }
         receiver = call.callee.get_member_expr().map(MemberExpression::object);
-        if let Some(member) = call.callee.get_member_expr()
+        if site.reflect {
+            receiver = call.arguments.get(1).and_then(Argument::as_expression);
+            let source = call.arguments.get(2)?.as_expression()?;
+            spread(callbacks, semantic, source, width, forwarded, &mut args);
+        } else if let Some(member) = call.callee.get_member_expr()
             && let Some(method @ ("call" | "apply")) = member.static_property_name()
             && literal_members::access(semantic, member, PropertyKind::Init).is_none()
         {
@@ -1058,6 +1072,22 @@ fn arguments<'a>(
     Some((receiver, args))
 }
 
+// Only an intact Reflect.apply has a target, receiver and argument-list
+// triple. A shadowed property still uses ordinary method resolution.
+pub(super) fn reflect_target<'r, 'a>(
+    scoping: &Scoping,
+    aliases: &StaticHookAliases,
+    call: &'r CallExpression<'a>,
+) -> Option<&'r Expression<'a>> {
+    if call.arguments.len() < 3
+        || !resolves_to_intact_global_method(scoping, aliases, &call.callee, "Reflect", "apply")
+    {
+        return None;
+    }
+    call.arguments.get(2)?.as_expression()?;
+    call.arguments.first()?.as_expression()
+}
+
 // Use the same projected positions for snapshot checks as for invocation
 // dependencies. Binding a function retains the values; only a call consumes them.
 pub(super) fn expanded_inputs<'a>(
@@ -1085,18 +1115,8 @@ pub(super) fn expanded_inputs<'a>(
     {
         return;
     }
-    let reflect = method == Some("apply")
-        && resolves_to_intact_global_method(
-            semantic.scoping(),
-            aliases,
-            &call.callee,
-            "Reflect",
-            "apply",
-        );
-    let target = if reflect {
-        let Some(f) = call.arguments.first().and_then(Argument::as_expression) else {
-            return;
-        };
+    let reflect = reflect_target(semantic.scoping(), aliases, call);
+    let target = if let Some(f) = reflect {
         f
     } else if let Some(m) = member
         && matches!(method, Some("call" | "apply"))
@@ -1107,26 +1127,19 @@ pub(super) fn expanded_inputs<'a>(
         &call.callee
     };
     let mut callbacks = Callbacks::with_writes(&aliases.member_writes);
-    for (callee, site) in callbacks.targets(semantic, target, Site::new(call.node_id.get())) {
+    let site = if reflect.is_some() {
+        Site::reflect(call)
+    } else {
+        Site::new(call.node_id.get())
+    };
+    for (callee, site) in callbacks.targets(semantic, target, site) {
         let forwarded = Spread {
             width: site.width,
             source: None,
         };
-        let values = if reflect {
-            let Some(source) = call.arguments.get(2).and_then(Argument::as_expression) else {
-                continue;
-            };
-            let bound = Site { node: None, ..site };
-            let mut out = arguments(&callbacks, semantic, bound, forwarded, None)
-                .unwrap_or_default()
-                .1;
-            spread(&callbacks, semantic, source, None, forwarded, &mut out);
-            out
-        } else {
-            arguments(&callbacks, semantic, site, forwarded, None)
-                .unwrap_or_default()
-                .1
-        };
+        let values = arguments(&callbacks, semantic, site, forwarded, None)
+            .unwrap_or_default()
+            .1;
         for (i, (arg, selection)) in values.into_iter().enumerate() {
             let Some(arg) = arg else {
                 continue;

@@ -1285,7 +1285,13 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
         if self.include_direct || !matches!(callee, Expression::Identifier(_)) {
             self.visit_expression(&call.callee);
         }
-        self.invoke(callee, invocation::Site::new(call.node_id.get()));
+        if let Some(target) =
+            invocation::reflect_target(self.semantic.scoping(), self.aliases, call)
+        {
+            self.invoke(target, invocation::Site::reflect(call));
+        } else {
+            self.invoke(callee, invocation::Site::new(call.node_id.get()));
+        }
         for (index, argument) in call.arguments.iter().enumerate() {
             let invoked = callback == Some(index);
             if self.include_direct || !invoked || argument.as_expression().is_none() {

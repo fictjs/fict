@@ -5672,3 +5672,65 @@ test('conditional reflective array edits preserve an earlier hole', async () => 
     assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
   }
 })
+
+test('Reflect.apply projects actual arguments into reactive reads and defaults', async () => {
+  for (const [setup, expr] of [
+    [
+      'const a=[1];const b=a;Reflect.defineProperty(b,"length",{value:0});const run=(x=n*2)=>x;',
+      'Reflect.apply(run,null,a)',
+    ],
+    ['const run=(x=n*2)=>x;', 'Reflect.apply(run,null,[])'],
+    ['const run=(x=n*2)=>x;const invoke=Reflect.apply;', 'invoke(run,null,[,])'],
+    ['const run=(x=n*2)=>x;const {apply}=Reflect;', 'apply(run,null,[])'],
+    ['function run(x=n*2){return x}', 'Reflect.apply(run,{},[undefined])'],
+    ['const run=(x,y=n*2)=>y;', 'Reflect.apply(run,null,[2])'],
+    ['const run=(x,y=n*2)=>y;const a=[1,2];a.pop();', 'Reflect.apply(run,null,a)'],
+    ['const run=()=>n*2;', 'Reflect.apply(run,null,[])'],
+    ['const run=({x=n*2})=>x;', 'Reflect.apply(run,null,[{}])'],
+    ['const run=(x,y=n*2)=>y;const bound=run.bind(null,2);', 'Reflect.apply(bound,null,[])'],
+    ['const run=(x=n*2)=>x;const a=[1];if(true)a.length=0;', 'Reflect.apply(run,null,a)'],
+    ['const run=(x=n*2)=>x;', 'Reflect["apply"](run,null,[])'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+})
+
+test('Reflect.apply projects supplied arguments without taking skipped defaults', async () => {
+  for (const setup of [
+    'const run=(x=n*2)=>x;let v=0;v=Reflect.apply(run,null,[2]);const total=v*n',
+    'const run=(x=n*2)=>x;const invoke=Reflect.apply;let v=0;v=invoke(run,null,[2]);const total=v*n',
+    'const run=(x,y=n*2)=>y;let v=0;v=Reflect.apply(run,null,[1,2]);const total=v*n',
+    'const run=(x=n*2)=>x;const bound=run.bind(null,2);let v=0;v=Reflect.apply(bound,null,[]);const total=v*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})
+
+test('Reflect.apply projects the invocation into memo purity checks', async () => {
+  for (const body of [
+    'const run=(v=hits++)=>v;Reflect.apply(run,null,[])',
+    'const run=()=>hits++;Reflect.apply(run,null,[])',
+    'const run=(x,y=hits++)=>y;const apply=Reflect.apply;apply(run,{},[1])',
+    'const run=({x=hits++})=>x;Reflect.apply(run,{},[{}])',
+    'const a=[1];a.pop();const run=(v=hits++)=>v;Reflect.apply(run,null,a)',
+    'const run=(a,b=hits++)=>a;const bound=run.bind(null,2);Reflect.apply(bound,null,[])',
+    'const run=x=>x();Reflect.apply(run,null,[()=>hits++])',
+    'const run=(v=hits++)=>v;const {apply}=Reflect;apply(run,null,[])',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const run=(v=hits++)=>v;Reflect.apply(run,null,[1])',
+    'const run=(v=hits++)=>v;const apply=Reflect.apply;apply(run,null,[1])',
+    'const run=(v=hits++)=>v;const bound=run.bind(null,2);Reflect.apply(bound,null,[])',
+    'const Reflect={apply(){return 2}};const run=()=>hits++;Reflect.apply(run,null,[])',
+    'const run=(a,b=hits++)=>a;Reflect.apply(run,null,[1,2])',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})

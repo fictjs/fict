@@ -871,6 +871,9 @@ impl SignalMethodCalls<'_> {
 impl<'a> Visit<'a> for SignalMethodCalls<'_> {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         let span = (call.span.start, call.span.end);
+        if invocation::reflect_target(self.scoping, self.aliases, call).is_some() {
+            self.contracts.reflect_apply.insert(span);
+        }
         if !call.arguments.is_empty()
             && let Some(path) = static_alias_source_path(self.scoping, &call.callee)
         {
