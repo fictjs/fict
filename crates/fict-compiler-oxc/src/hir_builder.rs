@@ -10495,6 +10495,40 @@ fn span_is_within_owned_pattern(
         .any(|(pattern_owner, pattern)| *pattern_owner == owner && span_contains(*pattern, span))
 }
 
+// Call sites choose how to unwrap the callee. Array projections require a
+// definite member access while escape checks must also cover optional reads.
+fn static_method_parts<'e, 'a>(
+    callee: &'e Expression<'a>,
+    allow_optional: bool,
+) -> Option<(&'e Expression<'a>, String)> {
+    match callee {
+        Expression::StaticMemberExpression(m) if allow_optional || !m.optional => {
+            Some((&m.object, m.property.name.to_string()))
+        }
+        Expression::ComputedMemberExpression(m) if allow_optional || !m.optional => {
+            Some((&m.object, static_member_name(&m.expression)?))
+        }
+        _ => None,
+    }
+}
+
+// Built-in identity proofs accept literal names only. In particular they
+// must not turn an arbitrary numeric property into a known method.
+fn literal_method_parts<'e, 'a>(
+    callee: &'e Expression<'a>,
+) -> Option<(&'e Expression<'a>, &'e str)> {
+    match callee {
+        Expression::StaticMemberExpression(m) => Some((&m.object, m.property.name.as_str())),
+        Expression::ComputedMemberExpression(m) => {
+            let Expression::StringLiteral(key) = m.expression.get_inner_expression() else {
+                return None;
+            };
+            Some((&m.object, key.value.as_str()))
+        }
+        _ => None,
+    }
+}
+
 fn static_member_name(expression: &Expression<'_>) -> Option<String> {
     match expression.get_inner_expression() {
         Expression::StringLiteral(property) => Some(property.value.to_string()),
@@ -14307,17 +14341,10 @@ impl StaticHookAliasCollector<'_> {
         if call.optional {
             return false;
         }
-        let (receiver, method) = match call.callee.get_inner_expression() {
-            Expression::StaticMemberExpression(member) if !member.optional => {
-                (&member.object, member.property.name.to_string())
-            }
-            Expression::ComputedMemberExpression(member) if !member.optional => {
-                let Some(method) = static_member_name(&member.expression) else {
-                    return false;
-                };
-                (&member.object, method)
-            }
-            _ => return false,
+        let Some((receiver, method)) =
+            static_method_parts(call.callee.get_inner_expression(), false)
+        else {
+            return false;
         };
         if !matches_shape(&method) {
             return false;
@@ -14623,17 +14650,10 @@ impl StaticHookAliasCollector<'_> {
                         );
                     }
                 }
-                let (receiver, method) = match call.callee.get_inner_expression() {
-                    Expression::StaticMemberExpression(member) => {
-                        (&member.object, member.property.name.to_string())
-                    }
-                    Expression::ComputedMemberExpression(member) => {
-                        let Some(method) = static_member_name(&member.expression) else {
-                            return opaque();
-                        };
-                        (&member.object, method)
-                    }
-                    _ => return opaque(),
+                let Some((receiver, method)) =
+                    static_method_parts(call.callee.get_inner_expression(), true)
+                else {
+                    return opaque();
                 };
                 if array_mutation_returns_receiver(&method)
                     && let Some(source) = self.alias_source_path(receiver)
@@ -14701,15 +14721,7 @@ impl StaticHookAliasCollector<'_> {
         if call.optional {
             return None;
         }
-        let (receiver, method) = match call.callee.get_inner_expression() {
-            Expression::StaticMemberExpression(member) if !member.optional => {
-                (&member.object, member.property.name.to_string())
-            }
-            Expression::ComputedMemberExpression(member) if !member.optional => {
-                (&member.object, static_member_name(&member.expression)?)
-            }
-            _ => return None,
-        };
+        let (receiver, method) = static_method_parts(call.callee.get_inner_expression(), false)?;
         let mutation = array_mutation_returns_receiver(&method);
         if !mutation && !array_method_returns_fresh_container(&method) {
             return None;
@@ -14751,15 +14763,7 @@ impl StaticHookAliasCollector<'_> {
         if call.optional {
             return None;
         }
-        let (receiver, method) = match call.callee.get_inner_expression() {
-            Expression::StaticMemberExpression(member) if !member.optional => {
-                (&member.object, member.property.name.to_string())
-            }
-            Expression::ComputedMemberExpression(member) if !member.optional => {
-                (&member.object, static_member_name(&member.expression)?)
-            }
-            _ => return None,
-        };
+        let (receiver, method) = static_method_parts(call.callee.get_inner_expression(), false)?;
         if !array_mutation_returns_element(&method) {
             return None;
         }
@@ -14881,17 +14885,10 @@ impl StaticHookAliasCollector<'_> {
                 if self.intact_array_mutation_call(call, array_mutation_returns_receiver) {
                     return true;
                 }
-                let (receiver, method) = match call.callee.get_inner_expression() {
-                    Expression::StaticMemberExpression(member) => {
-                        (&member.object, member.property.name.to_string())
-                    }
-                    Expression::ComputedMemberExpression(member) => {
-                        let Some(method) = static_member_name(&member.expression) else {
-                            return false;
-                        };
-                        (&member.object, method)
-                    }
-                    _ => return false,
+                let Some((receiver, method)) =
+                    static_method_parts(call.callee.get_inner_expression(), true)
+                else {
+                    return false;
                 };
                 if !array_method_returns_fresh_container(&method) {
                     return false;
@@ -27109,15 +27106,7 @@ impl StaticHookAliasCollector<'_> {
         if call.optional {
             return None;
         }
-        let (receiver, method) = match call.callee.get_inner_expression() {
-            Expression::StaticMemberExpression(member) if !member.optional => {
-                (&member.object, member.property.name.to_string())
-            }
-            Expression::ComputedMemberExpression(member) if !member.optional => {
-                (&member.object, static_member_name(&member.expression)?)
-            }
-            _ => return None,
-        };
+        let (receiver, method) = static_method_parts(call.callee.get_inner_expression(), false)?;
         if !is_mutating_array_method(&method) {
             return None;
         }
@@ -27346,15 +27335,7 @@ impl StaticHookAliasCollector<'_> {
         if call.optional {
             return None;
         }
-        let (receiver, method) = match call.callee.get_inner_expression() {
-            Expression::StaticMemberExpression(member) if !member.optional => {
-                (&member.object, member.property.name.to_string())
-            }
-            Expression::ComputedMemberExpression(member) if !member.optional => {
-                (&member.object, static_member_name(&member.expression)?)
-            }
-            _ => return None,
-        };
+        let (receiver, method) = static_method_parts(call.callee.get_inner_expression(), false)?;
         if !is_mutating_array_method(&method) {
             return None;
         }
@@ -27830,17 +27811,10 @@ impl StaticHookAliasCollector<'_> {
         target: &StaticAliasPath,
         call: &CallExpression<'_>,
     ) -> bool {
-        let (receiver, method) = match call.callee.get_inner_expression() {
-            Expression::StaticMemberExpression(member) => {
-                (&member.object, member.property.name.to_string())
-            }
-            Expression::ComputedMemberExpression(member) => {
-                let Some(method) = static_member_name(&member.expression) else {
-                    return false;
-                };
-                (&member.object, method)
-            }
-            _ => return false,
+        let Some((receiver, method)) =
+            static_method_parts(call.callee.get_inner_expression(), true)
+        else {
+            return false;
         };
         if !array_method_returns_fresh_container(&method) {
             return false;
@@ -28164,17 +28138,10 @@ impl StaticHookAliasCollector<'_> {
         if call.optional {
             return false;
         }
-        let (receiver, method) = match call.callee.get_inner_expression() {
-            Expression::StaticMemberExpression(member) if !member.optional => {
-                (&member.object, member.property.name.to_string())
-            }
-            Expression::ComputedMemberExpression(member) if !member.optional => {
-                let Some(method) = static_member_name(&member.expression) else {
-                    return false;
-                };
-                (&member.object, method)
-            }
-            _ => return false,
+        let Some((receiver, method)) =
+            static_method_parts(call.callee.get_inner_expression(), false)
+        else {
+            return false;
         };
         if !array_mutation_returns_receiver(&method)
             && !array_mutation_returns_element(&method)
@@ -33136,17 +33103,10 @@ impl StaticHookAliasCollector<'_> {
     }
 
     fn known_synchronous_callback_indices(&self, call: &CallExpression<'_>) -> Vec<usize> {
-        let (receiver, method) = match unwrap_transparent_call_expression(&call.callee) {
-            Expression::StaticMemberExpression(member) => {
-                (&member.object, member.property.name.to_string())
-            }
-            Expression::ComputedMemberExpression(member) => {
-                let Some(method) = static_member_name(&member.expression) else {
-                    return Vec::new();
-                };
-                (&member.object, method)
-            }
-            _ => return Vec::new(),
+        let Some((receiver, method)) =
+            static_method_parts(unwrap_transparent_call_expression(&call.callee), true)
+        else {
+            return Vec::new();
         };
         let callback_index = match method.as_str() {
             "forEach" | "map" | "flatMap" | "filter" | "some" | "every" | "find" | "findIndex"
@@ -41623,17 +41583,10 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         &self,
         expression: &CallExpression<'_>,
     ) -> bool {
-        let (receiver, method) = match expression.callee.get_inner_expression() {
-            Expression::StaticMemberExpression(member) => {
-                (&member.object, member.property.name.to_string())
-            }
-            Expression::ComputedMemberExpression(member) => {
-                let Some(method) = static_member_name(&member.expression) else {
-                    return false;
-                };
-                (&member.object, method)
-            }
-            _ => return false,
+        let Some((receiver, method)) =
+            static_method_parts(expression.callee.get_inner_expression(), true)
+        else {
+            return false;
         };
         if !array_method_returns_fresh_container(&method) {
             return false;
@@ -42096,18 +42049,9 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
             return static_alias_source_path(self.scoping, &call.callee)
                 .is_some_and(|path| self.callback_aliases.path_is_intact(&path));
         }
-        let (receiver, method) = match call.callee.get_inner_expression() {
-            Expression::StaticMemberExpression(member) => {
-                (&member.object, member.property.name.as_str())
-            }
-            Expression::ComputedMemberExpression(member) => {
-                let Expression::StringLiteral(property) = member.expression.get_inner_expression()
-                else {
-                    return false;
-                };
-                (&member.object, property.value.as_str())
-            }
-            _ => return false,
+        let Some((receiver, method)) = literal_method_parts(call.callee.get_inner_expression())
+        else {
+            return false;
         };
         let receiver_kind =
             classify_state_receiver_assignment(self.scoping, receiver, self.proven_receivers);
@@ -42145,18 +42089,10 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
             };
         }
 
-        let (receiver, method) = match unwrap_transparent_call_expression(callee) {
-            Expression::StaticMemberExpression(member) => {
-                (&member.object, member.property.name.as_str())
-            }
-            Expression::ComputedMemberExpression(member) => {
-                let Expression::StringLiteral(property) = member.expression.get_inner_expression()
-                else {
-                    return false;
-                };
-                (&member.object, property.value.as_str())
-            }
-            _ => return false,
+        let Some((receiver, method)) =
+            literal_method_parts(unwrap_transparent_call_expression(callee))
+        else {
+            return false;
         };
         let mut receiver_kind =
             classify_state_receiver_assignment(self.scoping, receiver, self.proven_receivers);
@@ -42424,18 +42360,10 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         if index != 0 || argument.spread {
             return false;
         }
-        let (receiver, method) = match unwrap_transparent_call_expression(callee) {
-            Expression::StaticMemberExpression(member) => {
-                (&member.object, member.property.name.as_str())
-            }
-            Expression::ComputedMemberExpression(member) => {
-                let Expression::StringLiteral(property) = member.expression.get_inner_expression()
-                else {
-                    return false;
-                };
-                (&member.object, property.value.as_str())
-            }
-            _ => return false,
+        let Some((receiver, method)) =
+            literal_method_parts(unwrap_transparent_call_expression(callee))
+        else {
+            return false;
         };
         let mut receiver_kind =
             classify_state_receiver_assignment(self.scoping, receiver, self.proven_receivers);
@@ -42585,18 +42513,10 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         if !builtin_search_dispatch {
             return false;
         }
-        let (receiver, method) = match unwrap_transparent_call_expression(callee) {
-            Expression::StaticMemberExpression(member) => {
-                (&member.object, member.property.name.as_str())
-            }
-            Expression::ComputedMemberExpression(member) => {
-                let Expression::StringLiteral(property) = member.expression.get_inner_expression()
-                else {
-                    return false;
-                };
-                (&member.object, property.value.as_str())
-            }
-            _ => return false,
+        let Some((receiver, method)) =
+            literal_method_parts(unwrap_transparent_call_expression(callee))
+        else {
+            return false;
         };
         if !matches!(method, "replace" | "replaceAll") {
             return false;
@@ -42706,24 +42626,14 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         callee: &Expression<'_>,
         arguments: &[EscapeArgument<'_, '_>],
     ) -> bool {
-        let (receiver, method) = match unwrap_transparent_call_expression(callee) {
-            Expression::StaticMemberExpression(member)
-                if is_mutating_array_method(member.property.name.as_str()) =>
-            {
-                (&member.object, member.property.name.as_str())
-            }
-            Expression::ComputedMemberExpression(member) => {
-                let Expression::StringLiteral(property) = member.expression.get_inner_expression()
-                else {
-                    return false;
-                };
-                if !is_mutating_array_method(property.value.as_str()) {
-                    return false;
-                }
-                (&member.object, property.value.as_str())
-            }
-            _ => return false,
+        let Some((receiver, method)) =
+            literal_method_parts(unwrap_transparent_call_expression(callee))
+        else {
+            return false;
         };
+        if !is_mutating_array_method(method) {
+            return false;
+        }
         if !self.is_known_array_receiver(receiver) {
             return false;
         }
