@@ -5510,3 +5510,38 @@ test('setup property writes follow synchronous calls and visited iteration callb
     await assertLiveDouble(setup)
   }
 })
+
+test('unreachable setup assignments leave ordinary properties unchanged', async () => {
+  for (const setup of [
+    'const a={};[true,false].some(v=>{if(!v){a.x=n*2;return v}});const total=a.x',
+    'const a={};[false,false].forEach((v,i,xs)=>{xs[1]=true;if(v)a.x=n*2});const total=a.x',
+    'const a={x:2};[true,false].every(v=>{if(v)a.x=n*2;return v});const total=a.x',
+    'const a={x:2};[false,true].some(v=>{if(v)a.x=n*2;return v});const total=a.x',
+    'const a={};function put(v){if(v)a.x=n*2}put(true);const total=a.x',
+    'const a={};[false,true].forEach(x=>{if(x)a.x=n*2});const total=a.x',
+    'const a={};if(true)a.x=n*2;const total=a.x',
+    'const a={};true&&(a.x=n*2);const total=a.x',
+    'const a={};false||(a.x=n*2);const total=a.x',
+    'const a={};false?0:(a.x=n*2);const total=a.x',
+    'const a={};const xs=[false];xs.push(true);xs.forEach(v=>{if(v)a.x=n*2});const total=a.x',
+  ]) {
+    assertStrictDiagnostic(setup, 'FICT-R006')
+  }
+  for (const setup of [
+    'const a={x:2};if(false)a.x=n*2;const total=a.x*n',
+    'const a={x:2};false&&(a.x=n*2);const total=a.x*n',
+    'const a={x:2};[false,true].every(v=>{if(v)a.x=n*2;return v});const total=a.x*n',
+    'const a={x:2};[false].forEach(v=>{if(v)a.x=n*2});const total=a.x*n',
+    'const a={x:2};[2].forEach(v=>{if(false)a.x=n*2});const total=a.x*n',
+    'const a={x:2};if(false){[2].forEach(v=>{a.x=n*v})};const total=a.x*n',
+    'const a={x:2};function assign(v){if(v)a.x=n*2}assign(false);const total=a.x*n',
+    'const a={x:2};[1].forEach(()=>{if(false)a.x=n*2});const total=a.x*n',
+    'const a={x:2};const noop=()=>{if(false)a.x=n*2};noop();const total=a.x*n',
+    'const a={x:2};true||(a.x=n*2);const total=a.x*n',
+    'const a={x:2};true?0:(a.x=n*2);const total=a.x*n',
+    'const a={x:2};if(true){}else a.x=n*2;const total=a.x*n',
+    'const a={x:2};[true,false].some(v=>{if(!v)a.x=n*2;return v});const total=a.x*n',
+  ]) {
+    await assertLiveDouble(setup)
+  }
+})
