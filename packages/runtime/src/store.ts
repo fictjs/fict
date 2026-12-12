@@ -419,29 +419,7 @@ function wrap<T>(value: T): T {
         if (isArrayLength) {
           const nextLength = target.length
           if (typeof oldLength === 'number' && nextLength < oldLength) {
-            triggerTruncatedDescriptors(target, nextLength, oldLength)
-            const signals = signalCache.get(target)
-            if (signals) {
-              for (const key of signals.keys()) {
-                if (typeof key !== 'string') continue
-                const index = Number(key)
-                if (!Number.isInteger(index) || String(index) !== key) continue
-                if (index >= nextLength && index < oldLength) {
-                  trigger(target, key)
-                }
-              }
-            }
-            const presenceSignals = presenceSignalCache.get(target)
-            if (presenceSignals) {
-              for (const key of presenceSignals.keys()) {
-                if (typeof key !== 'string') continue
-                const index = Number(key)
-                if (!Number.isInteger(index) || String(index) !== key) continue
-                if (index >= nextLength && index < oldLength) {
-                  triggerPresence(target, key)
-                }
-              }
-            }
+            triggerTruncatedProperties(target, nextLength, oldLength)
           }
           if (lengthChanged) trigger(target, ITERATE_KEY)
         }
@@ -475,29 +453,7 @@ function wrap<T>(value: T): T {
           triggerDescriptor(target, 'length')
         }
         if (prop === 'length' && typeof oldLength === 'number' && target.length < oldLength) {
-          triggerTruncatedDescriptors(target, target.length, oldLength)
-          const signals = signalCache.get(target)
-          if (signals) {
-            for (const key of signals.keys()) {
-              if (typeof key !== 'string') continue
-              const index = Number(key)
-              if (!Number.isInteger(index) || String(index) !== key) continue
-              if (index >= target.length && index < oldLength) {
-                trigger(target, key, undefined, true)
-              }
-            }
-          }
-          const presenceSignals = presenceSignalCache.get(target)
-          if (presenceSignals) {
-            for (const key of presenceSignals.keys()) {
-              if (typeof key !== 'string') continue
-              const index = Number(key)
-              if (!Number.isInteger(index) || String(index) !== key) continue
-              if (index >= target.length && index < oldLength) {
-                triggerPresence(target, key)
-              }
-            }
-          }
+          triggerTruncatedProperties(target, target.length, oldLength)
           trigger(target, ITERATE_KEY)
         }
       }
@@ -507,13 +463,11 @@ function wrap<T>(value: T): T {
     deleteProperty(target, prop) {
       const hadKey = Object.prototype.hasOwnProperty.call(target, prop)
       const result = Reflect.deleteProperty(target, prop)
-      if (result) {
-        trigger(target, prop)
+      if (result && hadKey) {
+        triggerRemovedValue(target, prop)
         triggerPresence(target, prop)
         triggerDescriptor(target, prop)
-        if (hadKey) {
-          trigger(target, ITERATE_KEY)
-        }
+        trigger(target, ITERATE_KEY)
       }
       return result
     },
@@ -617,13 +571,27 @@ function triggerDescriptor(target: object, prop: string | symbol) {
   if (s) s(Reflect.getOwnPropertyDescriptor(target, prop))
 }
 
-function triggerTruncatedDescriptors(target: object, nextLength: number, oldLength: number) {
-  const signals = descriptorSignalCache.get(target)
-  if (!signals) return
-  for (const key of signals.keys()) {
-    if (isArrayIndexKey(key) && Number(key) >= nextLength && Number(key) < oldLength) {
-      triggerDescriptor(target, key)
-    }
+function triggerRemovedValue(target: object, prop: string | symbol) {
+  const value = signalCache.get(target)?.get(prop)
+  if (!value) return
+  // A removed own key may reveal an inherited property. Never invoke a
+  // newly visible getter as part of a write, especially with a raw receiver.
+  const descriptor = getPropertyDescriptor(target, prop)
+  if (descriptor && !('value' in descriptor)) invalidateProperty(target, prop)
+  else value(descriptor?.value)
+}
+
+function triggerTruncatedProperties(target: object, nextLength: number, oldLength: number) {
+  const removed = (key: string | symbol) =>
+    isArrayIndexKey(key) && Number(key) >= nextLength && Number(key) < oldLength
+  for (const key of signalCache.get(target)?.keys() ?? []) {
+    if (removed(key)) triggerRemovedValue(target, key)
+  }
+  for (const key of presenceSignalCache.get(target)?.keys() ?? []) {
+    if (removed(key)) triggerPresence(target, key)
+  }
+  for (const key of descriptorSignalCache.get(target)?.keys() ?? []) {
+    if (removed(key)) triggerDescriptor(target, key)
   }
 }
 
