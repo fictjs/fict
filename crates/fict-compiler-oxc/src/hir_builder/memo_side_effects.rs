@@ -708,6 +708,9 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
         if self.enqueue_call(callee, Some(call.node_id.get())) {
             return;
         }
+        if let Some(getter) = super::literal_members::reflected_getter(self.semantic, call) {
+            self.enqueue_callback(getter);
+        }
         if self
             .runtime_calls
             .copies

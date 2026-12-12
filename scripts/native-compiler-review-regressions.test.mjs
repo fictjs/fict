@@ -2038,3 +2038,26 @@ test('accessor lookup resolves constant keys and paired setters inside memos', a
   )
   await assertLiveDouble('const src={get v(){return n},set v(x){}};const total=src.v*2')
 })
+
+test('Reflect.get invokes the selected getter for reactive reads and memo checks', async () => {
+  for (const call of ['Reflect.get(src,"v")', 'get(src,key)']) {
+    const prefix = 'const get=Reflect.get;const key="v";'
+    await assertLiveDouble(prefix + 'const src={get v(){return n}};const total=' + call + '*2')
+    assertStrictDiagnostic(
+      prefix + 'const src={get v(){return n}};let total=0;total=' + call + '*2',
+      'FICT-R006',
+    )
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' +
+        prefix +
+        'const src={get v(){hits++;return 2}};return ' +
+        call +
+        '*n})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  await assertLiveDouble(
+    'const total=$memo(()=>{const src={get other(){throw Error()},v:2};return Reflect.get(src,"v")*n})',
+  )
+})

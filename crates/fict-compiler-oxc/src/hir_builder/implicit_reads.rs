@@ -1032,6 +1032,9 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         let callee = call.callee.get_inner_expression();
         let callback = callback_index(self.semantic.scoping(), callee);
+        if let Some(getter) = literal_members::reflected_getter(self.semantic, call) {
+            self.invoke(getter, None);
+        }
         if let Some(path) = static_alias_source_path(
             self.semantic.scoping(),
             literal_members::stored(self.semantic, callee),

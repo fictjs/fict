@@ -223,6 +223,27 @@ pub(super) fn copied_getters<'r, 'a: 'r>(
     getters
 }
 
+pub(super) fn reflected_getter<'r, 'a: 'r>(
+    semantic: &Semantic<'a>,
+    call: &'r CallExpression<'a>,
+) -> Option<&'r Expression<'a>> {
+    let callee = stored(semantic, &call.callee);
+    let path = super::static_alias_source_path(semantic.scoping(), callee)?;
+    if !matches!(&path.root,super::StaticAliasRoot::UnresolvedGlobal(root) if root=="Reflect")
+        || path.properties != ["get"]
+    {
+        return None;
+    }
+    let source = call.arguments.first()?.as_expression()?;
+    let key = stored(semantic, call.arguments.get(1)?.as_expression()?);
+    possible_member(
+        semantic,
+        source,
+        &static_from_entries_key_name(key)?,
+        PropertyKind::Get,
+    )
+}
+
 pub(super) fn access<'r, 'a: 'r>(
     semantic: &Semantic<'a>,
     member: &'r MemberExpression<'a>,
@@ -243,7 +264,7 @@ fn member_key<'a>(semantic: &Semantic<'a>, member: &MemberExpression<'a>) -> Opt
 
 /// A possible body is sufficient to detect effects. It is not proof that a slot
 /// still holds the original function, so never use this to certify a pure call.
-pub(super) fn possible_member<'r, 'a: 'r>(
+fn possible_member<'r, 'a: 'r>(
     semantic: &Semantic<'a>,
     object: &'r Expression<'a>,
     key: &str,
