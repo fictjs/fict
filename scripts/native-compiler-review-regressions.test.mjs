@@ -7468,3 +7468,41 @@ test('track indexed writes and length changes before component array reads', () 
   ])
     assertClassComponent(declarations, tag, false)
 })
+
+test('respect array mutations when selecting and returning JSX components', () => {
+  for (const [declarations, tag] of [
+    ['const a=[];a.push(class{});const [View]=a', 'View'],
+    [
+      'const a=[()=>null];const alias=a;alias.unshift(class{});const f=x=>x;const View=f(...a)',
+      'View',
+    ],
+    ['const a=[()=>null,class{}];const [View]=a.reverse()', 'View'],
+    ['const a=[class{}];const View=a.pop()', 'View'],
+    ['const a=[()=>null,class{}];a.shift();const [View]=a', 'View'],
+    ['const a=[()=>null,class{}];const [View]=a.splice(-1,1)', 'View'],
+    ['const a=[()=>null];a.splice(0,1,class{});const [View]=a', 'View'],
+    ['const a=[()=>null];a.fill(class{});const [View]=a', 'View'],
+    ['const a=[()=>null,class{}];a.copyWithin(0,1);const [View]=a', 'View'],
+    ['const a=[class{}];a.push(...a);const [,View]=a', 'View'],
+  ])
+    assertClassComponent(declarations, tag)
+  for (const [declarations, tag] of [
+    ['const f=(x=class{})=>x;const a=[];a.push(()=>null);const View=f(...a)', 'View'],
+    ['const a=[class{}];a.pop();const [View=()=>null]=a', 'View'],
+    ['const a=[class{},()=>null];a.shift();const [View]=a', 'View'],
+    ['const a=[class{},()=>null];a.reverse();const [View]=a', 'View'],
+    ['const a=[class{}];a.splice(0,1,()=>null);const [View]=a', 'View'],
+    ['const a=[class{}];a.fill(()=>null);const [View]=a', 'View'],
+    ['const a=[class{},()=>null];a.copyWithin(0,1);const [View]=a', 'View'],
+    ['const a=[];a.push=()=>{};a.push(class{});const [View=()=>null]=a', 'View'],
+    [
+      'const a=[()=>null];function unused(){a.unshift(class{})}const UI={get View(){return a[0]}}',
+      'UI.View',
+    ],
+    ['const a=[class{}];a.length=4294967295;a.reverse();const [View=()=>null]=a', 'View'],
+    ['const a=[class{},()=>null];a.fill(()=>null,0,1);const [View]=a', 'View'],
+    ['const a=[class{},()=>null];a.splice(0);const [View=()=>null]=a', 'View'],
+    ['const a=[];const View=a.shift()', 'View'],
+  ])
+    assertClassComponent(declarations, tag, false)
+})

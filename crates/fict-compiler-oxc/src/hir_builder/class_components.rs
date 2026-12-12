@@ -415,21 +415,12 @@ impl<'s> ClassBindingCollector<'s> {
         let Some((params, _)) = invocation::synchronous(nodes.get_node(callee).kind()) else {
             return;
         };
-        let mut args = Vec::new();
-        let mut complete = true;
-        for arg in &call.arguments {
-            if args.len() >= params.items.len() && params.rest.is_none() {
-                break;
-            }
-            if let Argument::SpreadElement(spread) = arg {
-                if !self.spread(&spread.argument, &mut args) {
-                    complete = false;
-                    break;
-                }
-            } else if let Some(e) = arg.as_expression() {
-                args.push(Some(self.value(e)));
-            }
-        }
+        let limit = if params.rest.is_some() {
+            usize::MAX
+        } else {
+            params.items.len()
+        };
+        let (args, complete) = self.arguments(call, limit);
         for (i, p) in params.items.iter().enumerate() {
             let mut value =
                 args.get(i)
@@ -448,8 +439,127 @@ impl<'s> ClassBindingCollector<'s> {
         }
     }
 
+    fn arguments(&mut self, call: &CallExpression<'s>, limit: usize) -> (Vec<Option<Value>>, bool) {
+        let mut args = Vec::new();
+        let mut complete = true;
+        for arg in &call.arguments {
+            if args.len() >= limit {
+                break;
+            }
+            if let Argument::SpreadElement(spread) = arg {
+                if !self.spread(&spread.argument, &mut args) {
+                    complete = false;
+                    break;
+                }
+            } else if let Some(e) = arg.as_expression() {
+                args.push(Some(self.value(e)));
+            }
+        }
+        (args, complete)
+    }
+
+    fn mutate_array(
+        &mut self,
+        c: &CallExpression<'s>,
+        aliases: &StaticHookAliases,
+    ) -> Option<Value> {
+        let member = c.callee.get_inner_expression().get_member_expr()?;
+        let source = self.value(member.object());
+        let shape = *self.arrays.get(&source)?;
+        let method = literal_members::member_key(self.semantic, member)?;
+        if !is_mutating_array_method(&method)
+            || self.fields[&source].contains_key(&method)
+            || !aliases.builtin_prototype_method_is_intact(StateReceiverKind::Array, &method)
+        {
+            return None;
+        }
+        use PreciseArrayMutation as Edit;
+        let len = shape.prefix;
+        let edit =
+            StaticHookAliasCollector::parse_array_mutation(&method, c.arguments.len(), |i| {
+                let e = c.arguments.get(i)?.as_expression()?;
+                StaticHookAliasCollector::static_array_integer(literal_members::stored(
+                    self.semantic,
+                    e,
+                ))
+            });
+        let (args, complete) = self.arguments(c, usize::MAX);
+        // Never materialize an arbitrary length assignment. Unknown edits
+        // invalidate the old slots rather than retaining a stale class value.
+        if !complete || !shape.complete || len > self.spread_budget {
+            self.resize(source, 0, false);
+            return None;
+        }
+        self.spread_budget -= len;
+        let mut slots: Vec<_> = (0..len)
+            .map(|i| self.member(source, &i.to_string()))
+            .collect();
+        let index = |n| StaticHookAliasCollector::normalized_array_start(n, len);
+        let mut result = None;
+        match edit {
+            Some(Edit::Push(_)) => slots.extend(args),
+            Some(Edit::Unshift(_)) => {
+                slots.splice(0..0, args);
+            }
+            Some(Edit::Pop) => result = Some(slots.pop().flatten().unwrap_or(MISSING)),
+            Some(Edit::Shift) => {
+                result = Some(if len == 0 {
+                    MISSING
+                } else {
+                    slots.remove(0).unwrap_or(MISSING)
+                })
+            }
+            Some(Edit::Reverse) => slots.reverse(),
+            Some(Edit::Splice { start, delete, .. }) => {
+                let start = index(start);
+                let count = delete.map_or(len, |n| n.max(0) as usize).min(len - start);
+                let removed: Vec<_> = slots
+                    .splice(start..start + count, args.into_iter().skip(2))
+                    .collect();
+                let id = self.fresh(c.node_id.get());
+                self.store_array(id, removed.into_iter(), true);
+                result = Some(id);
+            }
+            Some(Edit::Fill { start, end }) => {
+                let start = index(start);
+                slots[start..end.map_or(len, index).max(start)]
+                    .fill(Some(args.first().copied().flatten().unwrap_or(MISSING)));
+            }
+            Some(Edit::CopyWithin { target, start, end }) => {
+                let to = index(target);
+                let start = index(start);
+                let count = end.map_or(len, index).saturating_sub(start).min(len - to);
+                slots.copy_within(start..start + count, to);
+            }
+            Some(Edit::Sort) if len <= 1 => {}
+            Some(Edit::Sort) | None => {
+                self.resize(source, 0, false);
+                return None;
+            }
+        }
+        self.resize(source, slots.len(), true);
+        for (i, value) in slots.into_iter().enumerate() {
+            let key = i.to_string();
+            if self.fields[&source].get(&key).copied() != value {
+                if let Some(v) = value {
+                    self.put(source, key, v);
+                } else {
+                    self.remove(source, key);
+                }
+            }
+        }
+        if array_mutation_returns_receiver(&method) {
+            Some(source)
+        } else {
+            result
+        }
+    }
+
     fn builtin(&mut self, c: &CallExpression<'s>, aliases: &StaticHookAliases) -> Option<Value> {
-        let (global, method) = literal_members::global_method(self.semantic, aliases, c)?;
+        let Some((global, method)) = literal_members::global_method(self.semantic, aliases, c)
+        else {
+            return self.mutate_array(c, aliases);
+        };
         let arg = |i: usize| c.arguments.get(i)?.as_expression();
         let dest = self.value(arg(0)?);
         match (global.as_str(), method.as_str()) {
