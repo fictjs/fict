@@ -172,6 +172,69 @@ describe('public portal and props contracts', () => {
     }
   })
 
+  it.each(['node', 'array', 'fragment', 'sibling', 'error'])(
+    'leaves existing DOM in place when a portal replacement is cancelled (%s)',
+    kind => {
+      const parent = createScope()
+      const target = document.createElement('div')
+      const source = kind === 'sibling' ? target : document.createElement('aside')
+      const button = source.appendChild(document.createElement('button'))
+      const after = source.appendChild(document.createTextNode('after'))
+      const fragment = document.createDocumentFragment()
+      if (kind === 'fragment') fragment.append(button, after)
+      const origin = button.parentNode
+      const next = createSignal(false)
+      const cleaned: boolean[] = []
+      const portal = parent.run(() =>
+        createPortal(() => {
+          const replacing = next()
+          onCleanup(() => {
+            cleaned.push(replacing)
+            if (replacing) return
+            if (kind === 'error') throw new Error('failed to retire previous portal')
+            parent.stop()
+          })
+          if (!replacing) return 'previous'
+          if (kind === 'array') return ['before', [button], after]
+          return kind === 'fragment' ? fragment : button
+        }, target),
+      )
+      try {
+        const replace = () => batch(() => next(true))
+        if (kind === 'error') expect(replace).toThrow('failed to retire previous portal')
+        else replace()
+        expect(button.parentNode).toBe(origin)
+        expect(button.nextSibling).toBe(after)
+        expect(cleaned).toEqual([false, true])
+      } finally {
+        portal.dispose()
+        parent.stop()
+      }
+      expect(target.textContent).toBe(kind === 'sibling' ? 'after' : '')
+    },
+  )
+
+  it('moves mixed portal children on a successful commit and removes them on disposal', () => {
+    const source = document.createElement('aside')
+    const button = source.appendChild(document.createElement('button'))
+    button.textContent = 'live'
+    const target = document.createElement('div')
+    const next = createSignal(false)
+    const portal = createPortal(
+      () => (next() ? [0, [false, button], null, { type: 'i', props: { children: '!' } }] : 'old'),
+      target,
+    )
+    try {
+      batch(() => next(true))
+      expect(target.querySelector('button')).toBe(button)
+      expect(target.textContent).toBe('0live!')
+      expect(target.childNodes).toHaveLength(4)
+    } finally {
+      portal.dispose()
+    }
+    expect(target.childNodes).toHaveLength(0)
+  })
+
   it('reports a missing selector before running portal children', () => {
     let calls = 0
     expect(() =>

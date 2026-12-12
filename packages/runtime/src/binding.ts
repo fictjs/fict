@@ -3815,6 +3815,21 @@ export function createPortal(
     }
   }
 
+  // Collect siblings without appending them to a temporary fragment. Existing
+  // DOM belongs to its current parent until the portal starts inserting it.
+  const prepare = (value: FictNode): Node[] => {
+    if (publicSignature && Array.isArray(value) && !isHydratingActive()) {
+      return value.flatMap(item =>
+        item == null ||
+        typeof item === 'boolean' ||
+        (typeof item === 'function' && !isReactive(item))
+          ? []
+          : prepare(item),
+      )
+    }
+    return toNodeArray(create(value), markerOwnerDocument)
+  }
+
   // Initial refs and mounts run inside the transaction. The owner must be
   // able to cancel the remaining callbacks before the transaction returns.
   if (inactive()) portalDispose()
@@ -3832,14 +3847,11 @@ export function createPortal(
       try {
         const output = render()
         if (inactive()) return
-        if (output != null && output !== false) {
-          const el = untrack(() => create(output))
-          nodes = toNodeArray(el, root.ownerDocument ?? markerOwnerDocument)
-        }
-        // Cleanup and custom element callbacks can dispose the portal while
-        // the replacement is still private. Only a live portal may adopt it.
+        const next = output == null || output === false ? [] : untrack(() => prepare(output))
+        // Until the previous cleanup succeeds, rollback only owns the root.
         clearCurrentContent()
         if (inactive() || !marker.parentNode) return
+        nodes = next
         nodes = insertNodesBefore(marker.parentNode, nodes, marker)
         if (inactive()) return
         currentNodes = nodes
