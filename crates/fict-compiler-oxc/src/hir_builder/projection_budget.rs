@@ -77,6 +77,45 @@ pub(super) fn repeated_spreads_exhausted(
 /// Fail through the same diagnostic as other storage projections. Array
 /// lengths can be much larger than the number of nodes in the source.
 impl super::StaticHookAliasCollector<'_> {
+    /// JSON reads every array index, including non-enumerable getters. For a
+    /// closed sparse array only own indices can run code. An open array or a
+    /// custom prototype still needs a full projection.
+    pub(super) fn json_array_indices(&self, source: &StaticAliasPath, length: usize) -> Vec<usize> {
+        if length <= MAX_SYNTHESIZED_ALIAS_STATES {
+            return (0..length).collect();
+        }
+        let resolved = super::resolve_static_alias_path(&self.aliases, source);
+        if let Some(properties) = self.known_structured_own_properties(source)
+            && [source, &resolved].into_iter().all(|p| {
+                !self.local_object_prototypes.contains_key(p)
+                    && !self.dynamic_getter_properties.contains_key(p)
+            })
+            && ["Object", "Array"].into_iter().all(|root| {
+                let prototype = StaticAliasPath::unresolved_global(root.into())
+                    .with_property("prototype".into());
+                self.path_is_currently_intact(&prototype)
+                    && !self
+                        .member_invalidated
+                        .iter()
+                        .any(|p| p.starts_with(&prototype))
+            })
+        {
+            let mut indices = properties
+                .into_iter()
+                .filter_map(|key| {
+                    let index = key.parse::<usize>().ok()?;
+                    (index < length && index.to_string() == key).then_some(index)
+                })
+                .collect::<Vec<_>>();
+            indices.sort_unstable();
+            return indices;
+        }
+        self.external_storage_flow
+            .incomplete_projection
+            .store(true, Ordering::Relaxed);
+        Vec::new()
+    }
+
     pub(super) fn array_projection_fits(&self, count: usize) -> bool {
         let incomplete = &self.external_storage_flow.incomplete_projection;
         if count > MAX_SYNTHESIZED_ALIAS_STATES {

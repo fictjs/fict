@@ -3904,3 +3904,29 @@ test('storage analysis bounds repeated spread projections before copying callabl
   const reset = chain('1', 18).replace('const a2=', 'a1.length=0;const a2=')
   assert.ok(transform('export function size(){' + reset + 'return a18.length}').code)
 })
+
+test('JSON analysis skips unoccupied slots without dropping indexed getters or toJSON hooks', () => {
+  for (const body of [
+    'const a=[];a.length=50000;return JSON.stringify(a)',
+    'const a=[];a.length=50000;return JSON.stringify({value:1},a)',
+    'const a=[{toJSON(){return 1}}];a.length=50000;return JSON.stringify(a)',
+  ]) {
+    const result = transform('export function encode(){' + body + '}')
+    assert.ok(result.code, JSON.stringify(result.diagnostics))
+  }
+  for (const body of [
+    'const a=[{toJSON(){values.forEach=null;return 1}}];a.length=5000;JSON.stringify(a)',
+    'const a=[];Object.defineProperty(a,"0",{get(){values.forEach=null;return 1}});a.length=5000;JSON.stringify(a)',
+    'const a=[];Object.defineProperty(a,"0",{get(){values.forEach=null;return "key"}});a.length=5000;JSON.stringify({key:1},a)',
+  ]) {
+    assertStrictDiagnostic(
+      'const values=[];' + body + ';values.forEach(()=>n);const total=n*2',
+      'FICT-R005',
+    )
+  }
+  const open = transform(
+    'export function encode(){const a=[];Object.setPrototypeOf(a,{get 0(){return 1}});a.length=5000;return JSON.stringify(a)}',
+  )
+  assert.ok(!open.code)
+  assert.ok(open.diagnostics.some(d => d.code === 'FICT-PASS-BUDGET'))
+})

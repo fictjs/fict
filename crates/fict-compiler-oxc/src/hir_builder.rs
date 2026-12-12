@@ -20761,7 +20761,7 @@ impl StaticHookAliasCollector<'_> {
             let Some(length) = self.known_array_length(&source) else {
                 continue;
             };
-            for index in 0..length {
+            for index in self.json_array_indices(&source, length) {
                 let target = StaticAliasPath::dynamic_this(span)
                     .with_property(format!("json-stringify-replacer-value-{}", *result_index));
                 *result_index = result_index.saturating_add(1);
@@ -20965,7 +20965,10 @@ impl StaticHookAliasCollector<'_> {
         let getter_names = self.enumerable_local_getter_names(&source);
         let known_properties = self.known_structured_own_properties(&source);
         let mut properties = if let Some(length) = array_length {
-            (0..length).map(|index| index.to_string()).collect()
+            self.json_array_indices(&source, length)
+                .into_iter()
+                .map(|index| index.to_string())
+                .collect()
         } else if known_properties.is_some()
             && let Some(property_list) = property_list
         {
