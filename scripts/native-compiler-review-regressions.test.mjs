@@ -4298,3 +4298,55 @@ test('sparse fill readers survive later shifts, writes and spread calls', async 
     assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
   }
 })
+
+test('conditional array edits include callable values at their possible positions', async () => {
+  for (const body of [
+    'const a=[()=>0,()=>hits++];if(n>0)a.reverse();a[0]()',
+    'const a=[()=>0,()=>hits++];if(n>0)a.shift();a[0]()',
+    'const a=[()=>0];if(n>0)a.unshift(()=>hits++);a[0]()',
+    'const a=[()=>0];if(n>0)a.splice(0,1,()=>hits++);a[0]()',
+    'const a=[()=>0,()=>hits++];if(n>0)a.copyWithin(0,1);a[0]()',
+    'const a=[];if(n>0)a.push(()=>hits++);a.map(f=>f())',
+    'const a=[()=>hits++,()=>0];if(n>1)a.reverse();a[0]()',
+    'const a=[()=>0,()=>hits++];if(n>1)a.shift();const f=x=>x();f(...a)',
+    'const a=[()=>0,()=>hits++];if(n>1)a.splice(0,1);const [f]=a;f()',
+    'const a=[()=>hits++,()=>0];if(n>1)a.unshift(()=>0);a[1]()',
+    'const a=[()=>0,()=>hits++];if(n>1)a.copyWithin(0,1);if(n>1)a.copyWithin(0,0);a[0]()',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const a=[()=>0,()=>hits++,()=>0];if(n>1)a.reverse();a[0]()',
+    'const a=[()=>0,()=>0,()=>hits++];if(n>1)a.shift();a[0]()',
+    'const a=[()=>0,()=>0];if(n>1)a.splice(1,0,()=>hits++);a[0]()',
+    'const a=[()=>0,()=>hits++];if(n>1)a.reverse();a[0]=()=>0;a[0]()',
+    'const a=[()=>0,()=>0];if(n>1)a.copyWithin(0,1);a[0]()',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('conditional array movements expose possible reactive reads', async () => {
+  for (const [setup, expr] of [
+    ['const a=[()=>1,()=>n*2];if(true)a.reverse();', 'a[0]()'],
+    ['const a=[()=>1,()=>n*2];if(true)a.shift();', 'a[0]()'],
+    ['const a=[()=>1,()=>n*2];if(true)a.splice(0,1);', 'a[0]()'],
+    ['const a=[()=>1,()=>n*2];if(true)a.copyWithin(0,1);', 'a[0]()'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+})
+
+test('repeated conditional array copies retain a bounded set of possible callbacks', () => {
+  const body = 'const a=[()=>hits++,()=>0];' + 'if(n>1)a.copyWithin(0,0);'.repeat(40)
+  assertStrictDiagnostic(
+    'const total=$memo(()=>{' + body + 'a[0]();return n*2})',
+    'FICT-M003',
+    'let hits=0;',
+  )
+})

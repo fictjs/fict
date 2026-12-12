@@ -444,6 +444,7 @@ enum Writes<'a> {
 
 // Missing keys are holes. A present key can carry an explicit undefined,
 // and an array can retain trailing holes after its last occupied index.
+#[derive(Clone)]
 pub(super) struct ArrayState<'a> {
     pub len: usize,
     pub slots: BTreeMap<usize, Vec<Option<&'a Expression<'a>>>>,
@@ -645,33 +646,51 @@ fn mutated_array<'a>(
     writes: Vec<(u32, bool, String, Write<'a>)>,
 ) -> ArrayState<'a> {
     let initial = super::invocation::array_initializer(semantic, array);
-    let mut len = initial.len();
-    let mut slots: BTreeMap<_, _> = initial
+    let len = initial.len();
+    let slots = initial
         .into_iter()
         .enumerate()
         .filter_map(|(i, e)| Some((i, vec![Some(e?)])))
         .collect();
+    let mut state = ArrayState { slots, len };
     for (_, definite, key, write) in writes {
+        let before = (!definite).then(|| state.clone());
+        state.apply(semantic, &key, write);
+        if let Some(before) = before {
+            state.len = state.len.max(before.len);
+            // Repeated edits can reach the same expression along many paths.
+            // Retain each alternative only once at a given position.
+            for (i, old) in before.slots {
+                let current = state.slots.entry(i).or_default();
+                current.extend(old);
+                current.sort_unstable_by_key(|v| v.map(Expression::node_id));
+                current.dedup_by_key(|v| v.map(Expression::node_id));
+            }
+        }
+    }
+    state
+}
+
+impl<'a> ArrayState<'a> {
+    fn apply(&mut self, semantic: &Semantic<'a>, key: &str, write: Write<'a>) {
+        let slots = &mut self.slots;
+        let len = self.len;
         let call = match write {
             Write::Value(value) => {
-                if let Some(i) = array_index(&key) {
-                    let slot = slots.entry(i).or_default();
-                    if definite {
-                        slot.clear();
-                    }
-                    slot.push(Some(value));
-                    len = len.max(i + 1);
+                if let Some(i) = array_index(key) {
+                    slots.insert(i, vec![Some(value)]);
+                    self.len = len.max(i + 1);
                 } else if key == "length"
                     && let Some(width) = super::StaticHookAliasCollector::static_array_length(
                         stored(semantic, value),
                     )
                 {
-                    if definite && width < len {
+                    if width < len {
                         slots.split_off(&width);
                     }
-                    len = if definite { width } else { len.max(width) };
+                    self.len = width;
                 }
-                continue;
+                return;
             }
             Write::Method(c) => c,
         };
@@ -691,17 +710,18 @@ fn mutated_array<'a>(
                 len.saturating_sub(n.unsigned_abs() as usize)
             })
         };
-        let bounds = match key.as_str() {
+        let bounds = match key {
             "unshift" => Some((0, 0)),
             "push" => Some((len, 0)),
             "shift" => Some((0, 1)),
             "pop" => Some((len.saturating_sub(1), 1)),
             "splice" if !call.arguments.is_empty() => number(0, 0).zip(number(1, len)),
             "reverse" => {
-                if definite {
-                    slots = slots.into_iter().map(|(i, s)| (len - 1 - i, s)).collect();
-                }
-                continue;
+                *slots = std::mem::take(slots)
+                    .into_iter()
+                    .map(|(i, s)| (len - 1 - i, s))
+                    .collect();
+                return;
             }
             "copyWithin" => {
                 if let (Some(to), Some(from), Some(end)) =
@@ -713,14 +733,10 @@ fn mutated_array<'a>(
                         .range(from..from + size)
                         .map(|(&i, vs)| (to + i - from, vs.clone()))
                         .collect();
-                    if definite {
-                        slots.retain(|i, _| !(to..to + size).contains(i));
-                    }
-                    for (i, values) in copied {
-                        slots.entry(i).or_default().extend(values);
-                    }
+                    slots.retain(|i, _| !(to..to + size).contains(i));
+                    slots.extend(copied);
                 }
-                continue;
+                return;
             }
             "fill" => {
                 let value = call.arguments.first().and_then(Argument::as_expression);
@@ -735,18 +751,18 @@ fn mutated_array<'a>(
                     }
                     slots.entry(end - 1).or_default();
                     for (_, values) in slots.range_mut(start..end) {
-                        if definite && bounds.is_some() {
+                        if bounds.is_some() {
                             values.clear();
                         }
                         values.push(value);
                     }
                 }
-                continue;
+                return;
             }
-            _ => continue,
+            _ => return,
         };
         let mut args = Vec::new();
-        if matches!(key.as_str(), "push" | "unshift" | "splice") {
+        if matches!(key, "push" | "unshift" | "splice") {
             for argument in call
                 .arguments
                 .iter()
@@ -762,9 +778,7 @@ fn mutated_array<'a>(
                 }
             }
         }
-        if let Some((start, delete)) = bounds
-            && definite
-        {
+        if let Some((start, delete)) = bounds {
             let end = (start + delete).min(len);
             let tail = slots.split_off(&end);
             slots.split_off(&start);
@@ -774,15 +788,14 @@ fn mutated_array<'a>(
                 next += 1;
             }
             slots.extend(tail.into_iter().map(|(i, v)| (next + (i - end), v)));
-            len = next + (len - end);
+            self.len = next + (len - end);
         } else {
             for arg in args {
-                slots.entry(len).or_default().push(arg);
-                len += 1;
+                slots.entry(self.len).or_default().push(arg);
+                self.len += 1;
             }
         }
     }
-    ArrayState { slots, len }
 }
 
 /// A named argument may already have escaped before its default was tested.
