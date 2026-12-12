@@ -428,7 +428,7 @@ pub(super) fn replacements<'a>(
     key: &str,
 ) -> Replacements<'a> {
     if let Some(i) = array_index(key)
-        && let Some(mut array) = array_writes(semantic, source)
+        && let Some(mut array) = projected_array(semantic, source, true)
     {
         return (
             array
@@ -472,6 +472,14 @@ pub(super) fn array_writes<'a>(
     semantic: &Semantic<'a>,
     source: &Expression<'a>,
 ) -> Option<ArrayState<'a>> {
+    projected_array(semantic, source, false)
+}
+
+fn projected_array<'a>(
+    semantic: &Semantic<'a>,
+    source: &Expression<'a>,
+    indexed: bool,
+) -> Option<ArrayState<'a>> {
     // A spread takes its snapshot before later writes to the source. Walk
     // dependencies in postorder by occurrence, never by binding. The same
     // array can be copied at several different points in the program.
@@ -484,6 +492,8 @@ pub(super) fn array_writes<'a>(
             Vec<&'a Expression<'a>>,
         ),
     }
+    let root = source.node_id();
+    let mut unknown = BTreeSet::new();
     let mut copies = Copies::new();
     let mut seen = BTreeSet::new();
     let mut pending = vec![Step::Read(source)];
@@ -491,7 +501,15 @@ pub(super) fn array_writes<'a>(
         let source = match step {
             Step::Read(e) => e,
             Step::Replay(id, array, writes, inputs) => {
-                if !writes.is_empty() || inputs.iter().any(|e| copies.contains_key(&e.node_id())) {
+                // An ordinary literal lookup cannot walk past a spread.
+                // Only treat its offsets as fixed if all inputs are known.
+                if inputs.iter().any(|e| unknown.contains(&e.node_id())) {
+                    unknown.insert(id);
+                }
+                if (indexed && id == root && !unknown.contains(&id))
+                    || !writes.is_empty()
+                    || inputs.iter().any(|e| copies.contains_key(&e.node_id()))
+                {
                     let state = mutated_array(semantic, array, writes, &copies);
                     copies.insert(id, state);
                 }
@@ -503,6 +521,7 @@ pub(super) fn array_writes<'a>(
             continue;
         }
         let Expression::ArrayExpression(a) = stored(semantic, source) else {
+            unknown.insert(id);
             continue;
         };
         let AstKind::ArrayExpression(array) = semantic.nodes().get_node(a.node_id.get()).kind()
@@ -535,7 +554,7 @@ pub(super) fn array_writes<'a>(
             pending.extend(inputs.into_iter().map(Step::Read));
         }
     }
-    copies.remove(&source.node_id())
+    copies.remove(&root)
 }
 
 fn array_index(key: &str) -> Option<usize> {

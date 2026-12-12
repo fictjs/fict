@@ -4432,3 +4432,46 @@ test('edited array copies keep distant slots and reuse pre-call values', () => {
     )
   }
 })
+
+test('static spread positions select only invoked callbacks', async () => {
+  for (const body of [
+    'const a=[...[()=>hits++]];a[0]()',
+    'const a=[...[1,2],()=>hits++];a[2]()',
+    'const a=[...[()=>hits++]];const [f]=a;f()',
+    'const a=[...[()=>hits++]];const f=a[0];f()',
+    'const a=[...[()=>hits++]];Reflect.get(a,"0")()',
+    'const inner=[()=>hits++];const a=[...inner,...inner];a[1]()',
+  ]) {
+    assertStrictDiagnostic(
+      'const total=$memo(()=>{' + body + ';return n*2})',
+      'FICT-M003',
+      'let hits=0;',
+    )
+  }
+  for (const body of [
+    'const a=[...[()=>0]];a[0]()',
+    '[...[()=>0]][0]()',
+    'const a=[...[1,2],()=>1];a[2]()',
+    'const a=[...[()=>0,()=>hits++]];a[0]()',
+    'const inner=[()=>0];const a=[...inner,...inner];a[1]()',
+    'const a=[...[()=>0,()=>hits++]];const [f]=a;f()',
+    'const a=[...[()=>0]];Reflect.get(a,"0")()',
+  ]) {
+    await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
+  }
+})
+
+test('indexed and destructured spread readers keep their dependencies', async () => {
+  for (const [setup, expr] of [
+    ['const a=[...[()=>n*2]];', 'a[0]()'],
+    ['', '[...[()=>n*2]][0]()'],
+    ['const a=[...[1,2],()=>n*2];', 'a[2]()'],
+    ['const a=[...[()=>n*2]];const [f]=a;', 'f()'],
+    ['const a=[...[()=>n*2]];const f=a[0];', 'f()'],
+    ['const inner=[()=>n*2];const a=[...inner,...inner];', 'a[1]()'],
+    ['const a=[...[()=>n*2]];', 'Reflect.get(a,"0")()'],
+  ]) {
+    await assertLiveDouble(setup + 'const total=' + expr)
+    assertStrictDiagnostic(setup + 'let total=0;total=' + expr, 'FICT-R006')
+  }
+})
