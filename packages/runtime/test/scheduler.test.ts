@@ -355,6 +355,55 @@ describe('Multi-Priority Scheduler', () => {
       expect(isPending()).toBe(false)
     })
 
+    it('assimilates a transition thenable using one read and its original receiver', async () => {
+      const [isPending, start] = useTransition()
+      let reads = 0
+      let resolveWork: (() => void) | undefined
+      let receiver: unknown
+      const result = Object.defineProperty({}, 'then', {
+        get() {
+          if (++reads > 1) return undefined
+          return Object.assign(
+            function (this: unknown, resolve: () => void) {
+              receiver = this
+              resolveWork = resolve
+            },
+            { bind: undefined },
+          )
+        },
+      }) as PromiseLike<unknown>
+
+      start(() => result)
+      expect(resolveWork).toBeUndefined()
+      await tick()
+      await tick()
+      expect(reads).toBe(1)
+      expect(receiver).toBe(result)
+      expect(isPending()).toBe(true)
+      resolveWork!()
+      await tick()
+      await tick()
+      expect(isPending()).toBe(false)
+    })
+
+    it('does not read the then property twice on a native transition Promise', async () => {
+      const [isPending, start] = useTransition()
+      let reads = 0
+      const work = Promise.resolve()
+      Object.defineProperty(work, 'then', {
+        get() {
+          if (++reads > 1) throw new Error('unexpected second read')
+          return Promise.prototype.then
+        },
+      })
+      start(() => work)
+      expect(isPending()).toBe(true)
+      await tick()
+      await tick()
+      expect(reads).toBe(1)
+      expect(isPending()).toBe(false)
+    })
+
     it('clears pending when inspecting a transition thenable throws', () => {
       const [isPending, start] = useTransition()
       const error = new Error('broken then getter')

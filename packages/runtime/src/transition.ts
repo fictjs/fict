@@ -112,37 +112,29 @@ export function useTransition(): [() => boolean, (fn: () => void | PromiseLike<u
     scopes.add(scope)
     const context = new Set(captureTransitionContext())
     context.add(scope)
-    let result: void | PromiseLike<unknown> | undefined
-    let thrown: unknown
-    let didThrow = false
-
-    withTransitionContext(context, () =>
-      startTransition(() => {
-        try {
-          result = withRootContext(owner ?? getCurrentRoot(), fn)
-        } catch (err) {
-          thrown = err
-          didThrow = true
-        }
-      }),
-    )
-
-    if (didThrow) {
-      scope.cancel()
-      throw thrown
-    }
-
-    let isThenable: boolean
+    let result!: void | PromiseLike<unknown>
     try {
-      isThenable = Boolean(result && typeof (result as PromiseLike<unknown>).then === 'function')
-    } catch (error) {
-      scope.cancel()
-      throw error
-    }
+      withTransitionContext(context, () =>
+        startTransition(() => {
+          result = withRootContext(owner ?? getCurrentRoot(), fn)
+        }),
+      )
 
-    if (isThenable) {
-      try {
-        void Promise.resolve(result)
+      let promise: Promise<unknown> | undefined
+      if (result instanceof Promise) {
+        promise = Promise.resolve(result)
+      } else {
+        // A thenable may expose a one-shot getter. Capture its method once,
+        // retaining the receiver and normal asynchronous Promise assimilation.
+        const then = result?.then
+        if (typeof then === 'function') {
+          promise = Promise.resolve({
+            then: (...args: unknown[]) => Reflect.apply(then, result, args),
+          })
+        }
+      }
+      if (promise) {
+        void promise
           .catch(error => {
             if (typeof console !== 'undefined' && typeof console.error === 'function') {
               console.error('[fict/transition] Async transition failed.', error)
@@ -151,11 +143,11 @@ export function useTransition(): [() => boolean, (fn: () => void | PromiseLike<u
           .finally(() => {
             scope.close()
           })
-      } catch (error) {
-        scope.cancel()
-        throw error
+        return
       }
-      return
+    } catch (error) {
+      scope.cancel()
+      throw error
     }
 
     // Keep pending true for at least one microtask so UI can observe it.
