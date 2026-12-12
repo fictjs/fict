@@ -1656,3 +1656,16 @@ test('synchronous calls retain captured state through immutable function aliases
   ])
     await assertLiveDouble(setup)
 })
+
+test('destructured results inherit synchronous iterator dependencies', async () => {
+  for (const setup of [
+    'const [total]=[0].map(()=>n*2)',
+    'const [,total]=[1,2].map(x=>x*n)',
+    'const {0:total}=[2].map(x=>n*x)',
+    'const [{total}]=[0].map(()=>({total:n*2}))',
+    'const [total]=Array.from([0],()=>n*2)',
+    'const [total]=[2,4,6].filter(x=>x>=n*2)',
+    'const read=()=>n;const [total]=[0].map(()=>read()*2)',
+  ])
+    await assertLiveDouble(setup)
+})

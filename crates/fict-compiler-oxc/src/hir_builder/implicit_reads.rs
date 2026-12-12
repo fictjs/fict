@@ -75,10 +75,9 @@ pub(super) fn collect<'a>(
             AstKind::SwitchStatement(s) => Some(&s.discriminant),
             AstKind::ConditionalExpression(e) => Some(&e.test),
             AstKind::SwitchCase(s) => s.test.as_ref(),
-            AstKind::VariableDeclarator(d)
-                if d.kind == VariableDeclarationKind::Const
-                    && matches!(d.id, BindingPattern::BindingIdentifier(_)) =>
-            {
+            // A destructuring pattern consumes the same initializer as an explicit
+            // intermediate binding. Attribute the reads once, before projection.
+            AstKind::VariableDeclarator(d) if d.kind == VariableDeclarationKind::Const => {
                 d.init.as_ref()
             }
             _ => None,
