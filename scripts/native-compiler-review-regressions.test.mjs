@@ -3697,3 +3697,51 @@ test('forwarded spreads retain their lengths, trailing arguments and receiver sl
     await assertLiveDouble('let hits=0;const total=$memo(()=>{' + body + ';return n*2+hits})')
   }
 })
+
+test('isolated local arrays can collect and synchronously call readers', async () => {
+  for (const body of [
+    'const xs=[];xs.push(()=>n*2);const total=xs.map(f=>f())[0]',
+    'const xs=[()=>1];xs.unshift(()=>n*2);const total=xs.map(f=>f())[0]',
+    'const xs=[()=>1];xs.splice(0,1,()=>n*2);const total=xs.map(f=>f())[0]',
+    'const xs=[()=>1];xs.fill(()=>n*2);const total=xs.map(f=>f())[0]',
+    'const xs=[];const ys=xs;ys.push(()=>n*2);const total=xs.map(f=>f())[0]',
+    'const xs=[];const alias=xs;alias["push"](()=>n*2);const total=alias["map"](fn=>fn())[0]',
+    'const xs=[];xs.push(()=>n*2);const a=xs;const total=a.map(fn=>fn())[0]',
+  ]) {
+    await assertLiveDouble(body)
+    const snapshot = body.replace('const total=', 'let total=0;total=')
+    assertStrictDiagnostic(snapshot, 'FICT-R006')
+    const output = transform(
+      "import {$state} from 'fict';function App(){let n=$state(1);" +
+        snapshot +
+        ';return <div>{total}</div>}',
+    )
+    assert.deepEqual([...new Set(output.diagnostics.map(d => d.code))], ['FICT-R006'], body)
+  }
+})
+
+test('local reader arrays retain escape checks for other consumers and replaced methods', () => {
+  for (const body of [
+    'const xs=[];xs.push(()=>n*2);consume(xs);const total=xs.map(f=>f())[0]',
+    'const xs=[];const a=xs;xs.push(()=>n*2);consume(a);const total=xs.map(f=>f())[0]',
+    'const xs=[];xs.push(()=>n*2);const total=xs.map(f=>consume(f))[0]',
+    'const xs=[];xs.push(()=>n*2);const total=xs.map(f=>f)[0]()',
+    'const xs=[];xs.push(()=>n*2);const total=xs.map(async f=>f())[0]',
+    'const xs=[];xs.push(async ()=>n*2);const total=xs.map(f=>f())[0]',
+    'const xs=[];xs.push(()=>n*2);xs.map((f,i,a)=>consume(a));const total=n*2',
+    'const xs=[];xs.push(()=>n*2);const total=xs.filter(f=>f())[0]()',
+    'const xs=[];xs.push(()=>n*2);const total=(()=>xs.map(f=>f())[0])()',
+    'const xs=[];xs.push=consume;xs.push(()=>n*2);const total=xs.map(f=>f())[0]',
+    'const xs=[];xs.map=consume;xs.push(()=>n*2);const total=xs.map(f=>f())[0]',
+    'const xs=[];Array.prototype.push=consume;xs.push(()=>n*2);const total=xs.map(f=>f())[0]',
+    'const xs=[];Array.prototype.map=consume;xs.push(()=>n*2);const total=xs.map(f=>f())[0]',
+    'const xs=[];consume(xs.fill(()=>n*2));const total=xs.map(f=>f())[0]',
+    'const xs=[];xs.push(()=>n*2);const total=xs.map(f=>{consume(f);return f()})[0]',
+    'const xs=[];xs.push(()=>n*2);const cb=xs[0];const total=xs.map(f=>f())[0]',
+    'const xs=[];xs.push(()=>n*2);const ext={xs};const total=xs.map(f=>f())[0]',
+    'const xs=[];xs.push(()=>n*2);const total=xs.map(function(f){save(arguments);return f()})[0]',
+  ]) {
+    assertStrictDiagnostic(body, 'FICT-R002')
+    assertStrictDiagnostic(body, 'FICT-R005')
+  }
+})

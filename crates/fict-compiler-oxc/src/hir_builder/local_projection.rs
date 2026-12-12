@@ -238,3 +238,157 @@ fn bound_called_locally(semantic: &Semantic<'_>, call: &CallExpression<'_>) -> b
                 && invocation::owner(semantic, r.node_id()) == invocation::owner(semantic, id)
         })
 }
+
+/// An inline reader may be kept only in a fresh local array if every alias
+/// is confined to this insertion and immediate synchronous calls of the
+/// elements. Returning the array, its elements or a retaining callback fails.
+pub(super) fn collects_readers(
+    semantic: &Semantic<'_>,
+    aliases: &StaticHookAliases,
+    call: &CallExpression<'_>,
+) -> bool {
+    let nodes = semantic.nodes();
+    let Some(member) = call.callee.get_member_expr() else {
+        return false;
+    };
+    let Some(method) = member.static_property_name() else {
+        return false;
+    };
+    let reader = match (method, call.arguments.as_slice()) {
+        ("push" | "unshift" | "fill", [reader]) => reader,
+        ("splice", [at, delete, reader])
+            if [at, delete]
+                .iter()
+                .all(|a| matches!(a.as_expression(), Some(Expression::NumericLiteral(_)))) =>
+        {
+            reader
+        }
+        _ => return false,
+    };
+    let Some(Expression::ArrowFunctionExpression(f)) = reader.as_expression() else {
+        return false;
+    };
+    let [Statement::ExpressionStatement(v)] = f.body.statements.as_slice() else {
+        return false;
+    };
+    if !f.expression
+        || f.r#async
+        || f.params.rest.is_some()
+        || !f.params.items.is_empty()
+        || !simple_read(&v.expression)
+        || !matches!(
+            nodes.parent_kind(call.node_id()),
+            AstKind::ExpressionStatement(_)
+        )
+        || !aliases.receiver_method_is_intact(
+            semantic.scoping(),
+            member.object(),
+            StateReceiverKind::Array,
+            method,
+        )
+    {
+        return false;
+    }
+    let Some(owner) = invocation::owner(semantic, call.node_id()) else {
+        return false;
+    };
+    let mut bindings = BTreeMap::new();
+    let mut path = Vec::new();
+    if !matches!(
+        literal_members::base(semantic, member.object(), &mut path, &mut bindings),
+        Some(Expression::ArrayExpression(_))
+    ) || !path.is_empty()
+    {
+        return false;
+    }
+    let mut pending: Vec<_> = bindings.into_keys().collect();
+    let mut seen = BTreeSet::new();
+    let mut consumed = false;
+    while let Some(symbol) = pending.pop() {
+        if !seen.insert(symbol) {
+            continue;
+        }
+        let AstKind::VariableDeclarator(d) = semantic.symbol_declaration(symbol).kind() else {
+            return false;
+        };
+        if d.kind != VariableDeclarationKind::Const
+            || !matches!(d.id, BindingPattern::BindingIdentifier(_))
+            || invocation::owner(semantic, d.node_id()) != Some(owner)
+            || semantic.scoping().symbol_is_mutated(symbol)
+        {
+            return false;
+        }
+        for r in semantic.symbol_references(symbol) {
+            let node = r.node_id();
+            if invocation::owner(semantic, node) != Some(owner) {
+                return false;
+            }
+            if let AstKind::VariableDeclarator(alias) = nodes.parent_kind(node)
+                && let Some(id) = alias.id.get_binding_identifier()
+                && alias.init.as_ref().is_some_and(|v| v.node_id() == node)
+            {
+                pending.push(id.symbol_id());
+                continue;
+            }
+            let AstKind::CallExpression(use_site) = nodes.parent_kind(nodes.parent_id(node)) else {
+                return false;
+            };
+            let Some(m) = use_site.callee.get_member_expr() else {
+                return false;
+            };
+            if m.object().node_id() != node {
+                return false;
+            }
+            if use_site.node_id() == call.node_id() {
+                continue;
+            }
+            let Some(name @ ("map" | "forEach")) = m.static_property_name() else {
+                return false;
+            };
+            if use_site.span.start < call.span.end
+                || !aliases.receiver_method_is_intact(
+                    semantic.scoping(),
+                    m.object(),
+                    StateReceiverKind::Array,
+                    name,
+                )
+                || !calls_element(semantic, use_site)
+            {
+                return false;
+            }
+            consumed = true;
+        }
+    }
+    consumed
+}
+
+fn calls_element(semantic: &Semantic<'_>, call: &CallExpression<'_>) -> bool {
+    let [cb] = call.arguments.as_slice() else {
+        return false;
+    };
+    let Some(Expression::ArrowFunctionExpression(f)) = cb.as_expression() else {
+        return false;
+    };
+    let [param] = f.params.items.as_slice() else {
+        return false;
+    };
+    let [Statement::ExpressionStatement(body)] = f.body.statements.as_slice() else {
+        return false;
+    };
+    let Expression::CallExpression(invoke) = body.expression.get_inner_expression() else {
+        return false;
+    };
+    let Some(id) = param.pattern.get_binding_identifier() else {
+        return false;
+    };
+    !f.r#async
+        && f.expression
+        && f.params.rest.is_none()
+        && param.initializer.is_none()
+        && invoke.arguments.is_empty()
+        && invoke
+            .callee
+            .get_identifier_reference()
+            .and_then(|v| identifier_symbol(semantic.scoping(), v))
+            == Some(id.symbol_id())
+}

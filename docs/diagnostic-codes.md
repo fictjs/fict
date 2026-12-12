@@ -483,6 +483,10 @@ warningLevels: {
 
 **Impact:** Dependency boundaries may become implicit and harder to reason about.
 Non-escaping callbacks for common synchronous iterator patterns like `map`/`filter`/`forEach` are not flagged.
+A fresh local array can hold a simple inline reader in a pattern such as
+`const readers = []; readers.push(() => n * 2); const values = readers.map(f => f())`.
+All aliases must stay local and the array methods must be intact. Passing the array
+to another function or returning a reader from the callback still requires an ownership check.
 An isolated local object may supply its own receiver to a synchronous reader such as
 `box.read.call(box)` or `box.read.apply(box, [])`. The reader must return a simple
 value directly or through a getter on that object. A bound reader such as

@@ -42773,7 +42773,10 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         {
             return;
         }
-        if local_projection::reads_own_receiver(self.semantic, self.callback_aliases, call) {
+        if local_projection::reads_own_receiver(self.semantic, self.callback_aliases, call)
+            || (local_array_arguments_are_non_escaping
+                && local_projection::collects_readers(self.semantic, self.callback_aliases, call))
+        {
             return;
         }
         if local_projection::reads_scalar(self.semantic, self.callback_aliases, call)
