@@ -1407,7 +1407,7 @@ function applyProps(
     }
 
     // Style
-    if (key === 'style') {
+    if (key === 'style' || key === 'prop:style') {
       createStyleBinding(
         el,
         value as MaybeReactive<string | Record<string, string | number> | null>,

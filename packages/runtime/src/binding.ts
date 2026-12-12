@@ -897,24 +897,7 @@ export function setProp(el: Element, key: string, value: unknown): void {
  * Set a property on an element, ensuring nullish values clear sensibly.
  */
 export function setProperty(el: Element, key: string, value: unknown): void {
-  if (value === undefined || value === null) {
-    const fallback = key === 'checked' || key === 'selected' ? false : ''
-    setElementProperty(el, key, fallback)
-    return
-  }
-
-  // Handle style object binding style={{ color: 'red' }}
-  if (key === 'style' && typeof value === 'object' && value !== null) {
-    for (const k in value as Record<string, string>) {
-      const v = (value as Record<string, string>)[k]
-      if (v !== undefined) {
-        ;((el as HTMLElement).style as unknown as Record<string, string>)[k] = String(v)
-      }
-    }
-    return
-  }
-
-  setElementProperty(el, key, value)
+  setElementProperty(el, key, normalizePropertyValue(key, value, true))
 }
 
 function setElementProperty(el: Element, key: string, value: unknown): void {
@@ -1047,8 +1030,8 @@ function setOrdinaryElementProperty(el: Element, key: string, value: unknown): v
   ;(el as unknown as Record<string, unknown>)[key] = value
 }
 
-function normalizePropertyValue(key: string, value: unknown): unknown {
-  if (PROPERTY_BINDING_KEYS.has(key) && (value === undefined || value === null)) {
+function normalizePropertyValue(key: string, value: unknown, force = false): unknown {
+  if (value == null && (force || PROPERTY_BINDING_KEYS.has(key))) {
     return key === 'checked' || key === 'selected' ? false : ''
   }
   return value
@@ -1066,9 +1049,7 @@ export function createStyleBinding(
   value: MaybeReactive<string | Record<string, string | number> | null | undefined>,
 ): void {
   if (isReactive(value)) {
-    createRenderBinding(value as () => string | Record<string, string | number> | null, next =>
-      setStyle(el, next),
-    )
+    bindStyle(el, value as () => string | Record<string, string | number> | null)
   } else {
     setStyle(el, value)
   }
@@ -1095,7 +1076,7 @@ export function setStyle(
   const cache = target as unknown as Record<PropertyKey, unknown>
   const prev = cache[STYLE_CACHE]
   if (typeof value === 'string' && prev === value) return
-  if ((value === null || value === undefined) && (prev === null || prev === undefined)) return
+  if (value == null && prev == null) return
   cache[STYLE_CACHE] = applyStyle(target, value, prev)
 }
 
@@ -3245,7 +3226,7 @@ function assignProp(
   const isSVG = namespace === true
   const isForeign = isSVG || namespace === 'mathml'
   // Style handling
-  if (prop === 'style') {
+  if (prop === 'style' || prop === 'prop:style') {
     return applyStyle(node as Element & { style: CSSStyleDeclaration }, value, prev)
   }
 

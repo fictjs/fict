@@ -65,47 +65,59 @@ describe('VNode reconciliation', () => {
     }
   })
 
-  it('diffs the last applied style even when a live VNode reuses a mutable object', () => {
-    const host = document.createElement('div')
-    const version = createSignal(0)
-    const style: Record<string, string> = { color: 'red', '--accent': 'red' }
-    let reads = 0
-    Object.defineProperty(style, 'backgroundColor', {
-      enumerable: true,
-      get() {
-        reads++
-        return 'blue'
-      },
-    })
-    const stop = render(
-      () =>
-        dynamic(() => ({
-          type: 'span',
-          props: { style: version() === 2 ? 'display: block' : style },
-        })),
-      host,
-    )
-    try {
-      const el = host.querySelector('span')!
-      el.style.borderWidth = '2px'
-      expect(reads).toBe(1)
-      delete style.color
-      delete style['--accent']
-      batch(() => version(1))
-      expect(host.firstElementChild).toBe(el)
-      expect(el.style.color).toBe('')
-      expect(el.style.getPropertyValue('--accent')).toBe('')
-      expect(el.style.backgroundColor).toBe('blue')
-      expect(el.style.borderWidth).toBe('2px')
-      expect(reads).toBe(2)
-      batch(() => version(2))
-      expect(el.style.display).toBe('block')
-      batch(() => version(3))
-      expect(el.style.display).toBe('')
-      expect(el.style.backgroundColor).toBe('blue')
-    } finally {
-      stop()
-    }
+  it.each(['style', 'prop:style'])(
+    'diffs the last applied %s even when a live VNode reuses a mutable object',
+    key => {
+      const host = document.createElement('div')
+      const version = createSignal(0)
+      const style: Record<string, string> = { color: 'red', '--accent': 'red' }
+      let reads = 0
+      Object.defineProperty(style, 'backgroundColor', {
+        enumerable: true,
+        get() {
+          reads++
+          return 'blue'
+        },
+      })
+      const stop = render(
+        () =>
+          dynamic(() => ({
+            type: 'span',
+            props: { [key]: version() === 2 ? 'display: block' : style },
+          })),
+        host,
+      )
+      try {
+        const el = host.querySelector('span')!
+        el.style.borderWidth = '2px'
+        expect(reads).toBe(1)
+        delete style.color
+        delete style['--accent']
+        batch(() => version(1))
+        expect(host.firstElementChild).toBe(el)
+        expect(el.style.color).toBe('')
+        expect(el.style.getPropertyValue('--accent')).toBe('')
+        expect(el.style.backgroundColor).toBe('blue')
+        expect(el.style.borderWidth).toBe('2px')
+        expect(reads).toBe(2)
+        batch(() => version(2))
+        expect(el.style.display).toBe('block')
+        batch(() => version(3))
+        expect(el.style.display).toBe('')
+        expect(el.style.backgroundColor).toBe('blue')
+      } finally {
+        stop()
+      }
+    },
+  )
+
+  it('applies custom properties and numeric styles from prop:style on initial creation', () => {
+    const el = createElement({
+      type: 'span',
+      props: { 'prop:style': { '--accent': 'red', marginTop: 2 } },
+    }) as HTMLElement
+    expect(el.style.getPropertyValue('--accent')).toBe('red')
+    expect(el.style.marginTop).toBe('2px')
   })
 
   it('uses customized built-in setters and preserves native presence for inherited properties', () => {
