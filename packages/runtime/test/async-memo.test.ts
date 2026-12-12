@@ -228,6 +228,38 @@ describe('explicit async computed node', () => {
     },
   )
 
+  it.each(['pending', 'ready'])('publishes disposal even when %s cleanup throws', async phase => {
+    const failure = new Error('cleanup failed')
+    const seen: string[] = []
+    const request = deferred<number>()
+    let cleanups = 0
+    const root = createRoot(() => {
+      const data = createAsyncMemo(() => {
+        onCleanup(() => {
+          cleanups++
+          throw failure
+        })
+        return phase === 'pending' ? request.promise : 1
+      })
+      const status = createMemo(() => data.state().status)
+      createEffect(() => {
+        seen.push(status())
+      })
+      return { data, status }
+    })
+    disposers.push(root.dispose)
+    const { data, status } = root.value
+    expect(status()).toBe(phase)
+    expect(() => data.dispose()).toThrow(failure)
+    expect(data.state().status).toBe('disposed')
+    expect(status()).toBe('disposed')
+    request.resolve(2)
+    await drain()
+    data.dispose()
+    expect(cleanups).toBe(1)
+    expect(seen).toEqual([phase, 'disposed'])
+  })
+
   it('detaches the graph even when a generation cleanup throws during disposal', () => {
     const source = signal(1)
     let node: ReactiveNode | undefined

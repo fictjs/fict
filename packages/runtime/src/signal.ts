@@ -1611,7 +1611,7 @@ function createComputedNode<T>(
 /** Internal bridge: one computed node owns both input links and async snapshots. */
 export function createAsyncGraphNode<T>(
   getter: () => T,
-  onDispose: () => T,
+  onDispose: (publish: (value: T) => void) => void,
   onError: (error: unknown, rejection: boolean) => T,
   options?: MemoOptions<T>,
 ): { read: () => T; publish: (value: T) => void; invalidate: () => void; dispose: () => void } {
@@ -1672,7 +1672,7 @@ export function createAsyncGraphNode<T>(
   const dispose = () => {
     if (node.disposed) return
     try {
-      publish(onDispose())
+      onDispose(publish)
     } finally {
       delete node.onInvalidate
       disposeComputedPermanently(node)

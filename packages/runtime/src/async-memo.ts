@@ -228,12 +228,14 @@ export function createAsyncMemo<T>(
 
   const node = createAsyncGraphNode(
     evaluate,
-    () => {
+    publish => {
       state.dispose()
       const flight = active
       active = undefined
+      // Notify surviving observers before user teardown can throw. The graph
+      // detaches its subscriptions in finally even on a cleanup failure.
+      publish(state.snapshot)
       close(flight)
-      return state.snapshot
     },
     failInputs,
     options,

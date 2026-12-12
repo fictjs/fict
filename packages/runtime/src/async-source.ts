@@ -34,9 +34,9 @@ export function __fictCreateAsyncSource<T>(): AsyncSource<T> {
   const node = withRootContext(undefined, () =>
     createAsyncGraphNode(
       () => state.snapshot,
-      () => {
+      publish => {
         state.dispose()
-        return state.snapshot
+        publish(state.snapshot)
       },
       error => {
         throw error
