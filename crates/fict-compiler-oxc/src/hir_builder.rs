@@ -30678,8 +30678,12 @@ impl StaticHookAliasCollector<'_> {
         );
         let mut recorded = false;
         for (index, candidate) in candidates.into_iter().enumerate() {
-            if receiver_override.is_some()
-                && !self.local_getter_resolution(&candidate, false).1.is_empty()
+            // This is a read for effects. A direct slot has no remaining
+            // member chain to project. Its getter body records any nested
+            // reads, and value consumers materialize their own result.
+            if candidate.properties.len() == 1
+                || (receiver_override.is_some()
+                    && !self.local_getter_resolution(&candidate, false).1.is_empty())
             {
                 recorded |= self.record_local_getter_read_with_receiver(
                     candidate,

@@ -7163,3 +7163,25 @@ test('resolve shared getter call paths without enumerating empty creator chains'
     'let hits=0;',
   )
 })
+
+test('discard unused getter results without replaying nested getter chains', async () => {
+  const script = `
+    const compiler = require(process.argv[1])
+    const getters = Array.from({length:96},(_,i)=> 'get v'+i+'(){return a.v'+((i+1)%96)+'}')
+    const result = compiler.transformSync({code:'const a={'+getters.join(',')+'};export const ok=1;',filename:'/cycle.tsx'})
+    require('node:assert/strict').deepEqual(result.diagnostics,[])
+    require('node:assert/strict').ok(result.code)
+  `
+  execFileSync(process.execPath, ['-e', script, nativePath], {
+    timeout: 15000,
+    killSignal: 'SIGKILL',
+  })
+  assertStrictDiagnostic(
+    'const total=$memo(()=>{const a={get x(){return a.y},get y(){hits++;return 1}};a.x;return n*2})',
+    'FICT-M003',
+    'let hits=0;',
+  )
+  await assertLiveDouble(
+    'const a={get x(){return b}};const b={get y(){return n*2}};const total=a.x.y',
+  )
+})
