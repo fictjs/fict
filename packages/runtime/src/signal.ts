@@ -1184,133 +1184,68 @@ function runEffect(e: EffectNode): void {
 
 function runEffectInRoot(e: EffectNode): void {
   const flags = e.flags
-  const isDisposed = () => e.disposed === true
-  if (isDisposed()) return
+  if (e.disposed) return
   if (!e.prepare) e.asyncSuspension?.release()
-  const runCleanup = () => {
-    if (!e.runCleanup) return
+  let dirty = (flags & Dirty) !== 0
+  if (!dirty && flags & Pending && e.deps) {
+    try {
+      dirty = checkDirty(e.deps, e)
+    } catch {
+      // Let the consumer's current branch handle cached errors and pending reads.
+      dirty = true
+    }
+    if (e.disposed) return
+  }
+  if (!dirty) {
+    e.flags = Watching
+    return
+  }
+
+  // Both direct writes and changed memos prepare before replacing committed work.
+  if (e.prepare && !prepareEffect(e)) return
+  if (e.runCleanup) {
     if (isDev) effectCleanupDevtools(e)
     inCleanup = true
     activeCleanupFlushId = currentFlushId
     try {
-      withRootContext(e.root, () => {
-        e.runCleanup!()
-      })
+      e.runCleanup()
+    } catch (err) {
+      // Keep the subscription live so a later write can retry the effect.
+      if (!e.disposed) e.flags = Watching
+      throw err
     } finally {
       activeCleanupFlushId = 0
       inCleanup = false
     }
   }
-  const runCleanupOrDetach = () => {
-    try {
-      runCleanup()
-    } catch (err) {
-      // A throwing cleanup must not brick the effect: leave it subscribed
-      // with plain Watching flags so future writes re-queue it (this run is
-      // skipped), then let the error propagate.
-      if (!isDisposed()) {
-        e.flags = Watching
-      }
-      throw err
-    }
+  if (e.disposed) return
+  if (!e.prepare) {
+    ++cycle
+    e.depsTail = undefined
+    e.asyncReads?.clear()
+    if (e.asyncFailure) e.asyncFailure = undefined
   }
-  if (flags & Dirty) {
-    if (e.prepare && !prepareEffect(e)) return
-    // Run cleanup before re-run; values are still the previous commit.
-    runCleanupOrDetach()
-    if (isDisposed()) return
-    if (!e.prepare) {
-      ++cycle
+  e.flags = WatchingRunning
+  const prevSub = activeSub
+  activeSub = e
+  try {
+    e.fn()
+    activeSub = prevSub
+    const ranFlags = e.flags
+    if (e.disposed) {
       e.depsTail = undefined
-      e.asyncReads?.clear()
-      if (e.asyncFailure) e.asyncFailure = undefined
-    }
-    e.flags = WatchingRunning
-    const prevSub = activeSub
-    activeSub = e
-    try {
-      e.fn()
-      activeSub = prevSub
-      const ranFlags = e.flags
-      if (isDisposed()) {
-        e.depsTail = undefined
-        purgeDeps(e)
-        return
-      }
-      e.flags = Watching
       purgeDeps(e)
-      if ((ranFlags & SelfNotified) === SelfNotified) {
-        requeueSelfNotifiedEffect(e)
-      }
-    } catch (err) {
-      activeSub = prevSub
-      if (!isDisposed()) {
-        e.flags = Watching
-      } else {
-        e.depsTail = undefined
-      }
-      // Keep dependency graph consistent even when effect throws.
-      // Without this, stale old deps can remain subscribed.
-      purgeDeps(e)
-      throw err
+      return
     }
-  } else if (flags & Pending && e.deps) {
-    let isDirty: boolean
-    try {
-      isDirty = checkDirty(e.deps, e)
-    } catch {
-      // Dependency checking may encounter a cached error or pending read before
-      // reaching this consumer's current branch. Let its own callback (or pure
-      // preparation) decide whether to read it and how to handle the exception.
-      isDirty = true
-    }
-    if (isDisposed()) return
-    if (isDirty) {
-      if (e.prepare && !prepareEffect(e)) return
-      // Only run cleanup if the effect will actually re-run.
-      // Cleanup reads should observe previous values for this flush.
-      runCleanupOrDetach()
-      if (isDisposed()) return
-      if (!e.prepare) {
-        ++cycle
-        e.depsTail = undefined
-        e.asyncReads?.clear()
-        if (e.asyncFailure) e.asyncFailure = undefined
-      }
-      e.flags = WatchingRunning
-      const prevSub = activeSub
-      activeSub = e
-      try {
-        e.fn()
-        activeSub = prevSub
-        const ranFlags = e.flags
-        if (isDisposed()) {
-          e.depsTail = undefined
-          purgeDeps(e)
-          return
-        }
-        e.flags = Watching
-        purgeDeps(e)
-        if ((ranFlags & SelfNotified) === SelfNotified) {
-          requeueSelfNotifiedEffect(e)
-        }
-      } catch (err) {
-        activeSub = prevSub
-        if (!isDisposed()) {
-          e.flags = Watching
-        } else {
-          e.depsTail = undefined
-        }
-        // Keep dependency graph consistent even when effect throws.
-        // Without this, stale old deps can remain subscribed.
-        purgeDeps(e)
-        throw err
-      }
-    } else {
-      e.flags = Watching
-    }
-  } else {
     e.flags = Watching
+    purgeDeps(e)
+    if ((ranFlags & SelfNotified) === SelfNotified) requeueSelfNotifiedEffect(e)
+  } catch (err) {
+    activeSub = prevSub
+    if (e.disposed) e.depsTail = undefined
+    else e.flags = Watching
+    purgeDeps(e)
+    throw err
   }
 }
 

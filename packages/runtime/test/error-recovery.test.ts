@@ -157,6 +157,32 @@ describe('scheduler error recovery', () => {
     expect(memo()).toBe(1)
   })
 
+  it('skips unchanged memo cleanups and retries a pending effect after cleanup fails', () => {
+    const source = rawSignal(0)
+    const parity = rawComputed(() => source() % 2)
+    const values: number[] = []
+    const cleanups: number[] = []
+    const stop = rawEffectWithCleanup(
+      () => {
+        values.push(parity())
+      },
+      () => {
+        cleanups.push(parity())
+        if (cleanups.length === 1) throw new Error('retry')
+      },
+    )
+    try {
+      rawBatch(() => source(2))
+      expect(cleanups).toEqual([])
+      expect(() => rawBatch(() => source(3))).toThrow('retry')
+      rawBatch(() => source(4))
+      expect(values).toEqual([0, 0])
+      expect(cleanups).toEqual([0, 1])
+    } finally {
+      stop()
+    }
+  })
+
   it('does not brick an effect whose cleanup throws', async () => {
     __resetReactiveState()
     const s = rawSignal(0)
