@@ -19,7 +19,7 @@ import {
   useContext,
 } from '../src/index'
 import { createSignal, reactive } from '../src/advanced'
-import { addEventListener, createKeyedList, createConditional } from '../src/internal'
+import { addEventListener, createKeyedList, createConditional, setClass } from '../src/internal'
 
 const tick = () =>
   new Promise<void>(resolve =>
@@ -41,6 +41,31 @@ describe('Memory and Lifecycle Tests', () => {
   })
 
   const collect = (globalThis as typeof globalThis & { gc?: () => void }).gc
+  async function collectGarbage() {
+    // Leave the task that created the WeakRef before asking V8 to collect.
+    for (let i = 0; i < 4; i++) {
+      await new Promise(resolve => setTimeout(resolve, 0))
+      collect!()
+    }
+  }
+
+  it.skipIf(!collect)(
+    'keeps the applied class names without retaining the input object',
+    async () => {
+      const apply = () => {
+        const classes = { active: true, disabled: false }
+        setClass(container, classes)
+        return new WeakRef(classes)
+      }
+      const input = apply()
+      await collectGarbage()
+      expect(input.deref()).toBeUndefined()
+      expect(container.className).toBe('active')
+      setClass(container, { disabled: true })
+      expect(container.className).toBe('disabled')
+    },
+  )
+
   it.skipIf(!collect).each([false, true])(
     'releases manually removed handlers before their owner is disposed (delegated: %s)',
     async delegated => {
@@ -53,10 +78,7 @@ describe('Memory and Lifecycle Tests', () => {
         return new WeakRef(handler)
       })
       try {
-        for (let i = 0; i < 4; i++) {
-          await new Promise(resolve => setTimeout(resolve, 0))
-          collect!()
-        }
+        await collectGarbage()
         expect(owner.value.deref()).toBeUndefined()
       } finally {
         owner.dispose()
@@ -85,10 +107,7 @@ describe('Memory and Lifecycle Tests', () => {
         items(keepSibling ? [items()[1]!] : [{ id: 3 }])
         await tick()
         // No subsequent update or dispose should be needed to release the old buffers.
-        for (let i = 0; i < 4; i++) {
-          await new Promise(resolve => setTimeout(resolve, 0))
-          collect!()
-        }
+        await collectGarbage()
         expect(value.deref()).toBeUndefined()
         expect(node.deref()).toBeUndefined()
         expect(container.textContent).toBe(keepSibling ? '2' : '3')

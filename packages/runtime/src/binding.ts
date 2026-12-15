@@ -86,7 +86,6 @@ const ATTR_CACHE = Symbol('fict:attr')
 const PROP_CACHE = Symbol('fict:prop')
 const STYLE_CACHE = Symbol('fict:style')
 const CLASS_STATE_CACHE = Symbol('fict:class-state')
-const CLASS_VALUE_CACHE = Symbol('fict:class-value')
 const EVENT_LISTENER_CACHE = Symbol('fict:event-listener-cache')
 const REF_ASSIGN_CACHE = Symbol('fict:ref-assign-cache')
 const CHILDREN_BINDING_CACHE = Symbol('fict:children-binding-cache')
@@ -1218,24 +1217,18 @@ export function setClass(
   el: Element,
   value: string | Record<string, boolean> | null | undefined,
 ): void {
-  const cache = el as unknown as Record<PropertyKey, unknown>
-  const prevValue = cache[CLASS_VALUE_CACHE]
-  const prevState = (cache[CLASS_STATE_CACHE] as Record<string, boolean> | undefined) ?? {}
-
-  // Preserve existing behavior: short-circuit only for stable string values.
+  // A string replaces every class. Only object values need a set of
+  // previously applied keys, independent of the caller's mutable input.
+  const cache = el as Element & { [CLASS_STATE_CACHE]?: string | Record<string, boolean> }
+  const prev = cache[CLASS_STATE_CACHE]
   if (typeof value === 'string') {
-    if (typeof prevValue === 'string' && prevValue === value && getClassString(el) === value) return
+    if (prev === value && getClassString(el) === value) return
     setClassString(el, value)
-    cache[CLASS_STATE_CACHE] = {}
-    cache[CLASS_VALUE_CACHE] = value
-    return
+    cache[CLASS_STATE_CACHE] = value
+  } else {
+    if (typeof prev === 'string') setClassString(el, '')
+    cache[CLASS_STATE_CACHE] = applyClass(el, value, prev)
   }
-
-  if (typeof prevValue === 'string') {
-    setClassString(el, '')
-  }
-  cache[CLASS_STATE_CACHE] = applyClass(el, value, prevState)
-  cache[CLASS_VALUE_CACHE] = value
 }
 
 /**
