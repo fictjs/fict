@@ -95,14 +95,14 @@ JSX text and reactive-write integration tests, frozen replay, and crate guardrai
 The earlier 893-case full Rust workspace run is preserved with its original source
 identity; it is not presented as a fresh full-workspace execution.
 
-## Current performance
+## Performance at `b8598af2`
 
-The [new five-framework archive](./benchmarks/runtime-review-fixed-2026-09-14.json)
-and [runtime report](./runtime-benchmark.md) measure this exact compiler/runtime
+The [September five-framework archive](./benchmarks/runtime-review-fixed-2026-09-14.json)
+and [historical report](./runtime-benchmark.md#september-review-fixes-for-0350) measure this exact compiler/runtime
 revision after correctness fixes. Two complete rounds retain all 1,450 CPU
 samples; a separate memory run retains 45 whole-page samples. All five frozen
 implementations pass the official keyed checks, and Fict passes the maintained
-model/identity checks. The README checker recomputes every published score and the creation-cost figures.
+model/identity checks. The [0.37.0 npm comparison](./runtime-benchmark.md) supplies the current README figures.
 
 Fict's pooled score is **1.113341327503323**. The unrounded **≤1.10** result is
 **FAIL** pooled and

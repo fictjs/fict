@@ -1,6 +1,6 @@
 # Fict Framework Comparison Report
 
-> **Context**: This report compares **Fict** with **React 19 + Compiler**, **SolidJS**, **Svelte 5.0+ (Runes)**, and **Vue 3.4 Vapor**, based on the provided `README.md`, `architecture.md`, and `compiler-spec.md`.
+> This report compares Fict, React 19 with React Compiler, Solid, Svelte 5 and Vue Vapor. The [keyed benchmark](./runtime-benchmark.md) records the exact versions and build settings.
 
 ## 1. Executive Summary
 
@@ -20,7 +20,7 @@ replacement.
 
 ### 2.1 Reactivity & Rendering Model
 
-| Feature                   | Fict                             | React 19 + Compiler    | SolidJS                           | Svelte 5 (Runes)        | Vue 3.4 Vapor           |
+| Feature                   | Fict                             | React 19 + Compiler    | SolidJS                           | Svelte 5 (Runes)        | Vue Vapor               |
 | :------------------------ | :------------------------------- | :--------------------- | :-------------------------------- | :---------------------- | :---------------------- |
 | **Update Granularity**    | **Fine-grained (DOM Node)**      | Component-level (VDOM) | Fine-grained (DOM Node)           | Fine-grained (DOM Node) | Fine-grained (DOM Node) |
 | **Component Execution**   | **Run once + reactive bindings** | Runs on every render   | Run Once (Setup)                  | Run Once (Setup)        | Run Once (Setup)        |
@@ -41,16 +41,29 @@ replacement.
 - **Svelte 5**: Compiles `.svelte` files. Handles reactivity at the statement level. Components run once.
 - **Vue Vapor**: Compiles templates into direct DOM manipulation code, bypassing the VDOM.
 
-### 2.3 Runtime Size & Overhead
+### 2.3 Keyed table performance
 
-- **Fict**: ~10kb brotli compressed for the main package. Current
-  js-framework-benchmark results are in the fine-grained tier, but the primary
-  tradeoff is DX + strict guarantees rather than beating Solid on size or raw
-  benchmark mean.
-- **React**: Larger runtime (Scheduler, Reconciler, VDOM). ~50kb compressed.
-- **Solid**: ~4.5kb brotli compressed. The smallest runtime among major frameworks.
-- **Svelte**: Runtime is small, but code size can grow with component complexity (though Runes improves this).
-- **Vue**: Larger runtime due to supporting Options/Composition API and legacy VDOM (unless using a Vapor-only build).
+The [December 2026 run](./runtime-benchmark.md) used the published Fict 0.37.0
+packages and four production builds from the benchmark lockfiles. The CPU
+score weights nine per-operation medians, each relative to the fastest of
+these five entries. Memory and first paint are medians. Lower is better.
+
+<!-- runtime-benchmark:start -->
+
+| Keyed benchmark                | Vue Vapor | Solid | Svelte 5 |  Fict | React Compiler |
+| :----------------------------- | --------: | ----: | -------: | ----: | -------------: |
+| **Weighted score (medians)**   |     1.012 | 1.014 |    1.058 | 1.165 |          1.420 |
+| Page memory with 1k rows (MiB) |     3.091 | 2.671 |    2.862 | 5.676 |          4.574 |
+| Brotli (KiB)                   |      18.7 |   4.5 |      9.7 |  29.6 |           50.0 |
+| First paint (ms)               |     108.8 |  66.5 |     74.2 | 165.3 |          269.3 |
+
+<!-- runtime-benchmark:end -->
+
+Fict was second for selection and fourth on aggregate CPU time. Its page
+used the most memory with 1,000 rows. The transfer figures include each
+application's HTML, JavaScript and runtime code. Package import sizes depend
+on the entry points and tree shaking. See the [full CPU table](../README.md#performance)
+and [raw samples](./benchmarks/runtime-npm-2026-12-15.json).
 
 ---
 

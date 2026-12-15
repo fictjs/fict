@@ -21,11 +21,12 @@ and CI/budget governance.
 | Runtime cost          | Fewer binding allocations, separate repeated CPU and forced-GC page-memory measurements                                                                                     | [G4](./benchmarks/runtime-creation-cost-2026-09-14.json), [G5](./benchmarks/runtime-qualified-2026-09-14.json)                                                                       |
 | Continuous coverage   | Normal CI and release use the same complete native behavior entry point                                                                                                     | [Q1a](./testing/native-ci-suite-evidence-2026-09-14.json)                                                                                                                            |
 
-The current five-framework CPU score is **1.1131642824390815**. Both complete
+The five-framework CPU score at `6a716534` was **1.1131642824390815**. Both complete
 rounds and the pooled score **fail the unrounded ≤1.10 target**. The adopted
 allocation change reduces 1k live page memory by 3.20% in its controlled comparison;
 its repeated CPU results do not establish a stable overall speed improvement.
-README is checked directly against the raw samples, versions and artifact hashes.
+These figures apply to the September workspace build. The README now uses
+the [0.37.0 npm benchmark](./runtime-benchmark.md).
 
 The [final validation report](./testing/reactivity-final-evidence-2026-09-14.json)
 records 24 successful command gates, production/native/application identities,

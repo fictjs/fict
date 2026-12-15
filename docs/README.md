@@ -48,8 +48,9 @@ boundary lives in [SCOPE.md](../SCOPE.md); Preview policy lives in
 ## Guides
 
 - `fiction-ui.md` — Product/design philosophy around the fiction layer
-- `framework-comparison.md` — Comparison with React, Solid, Vue, Svelte
-- `runtime-benchmark.md` — Runtime benchmark results, raw samples, and reproduction
+- [Framework comparison](./framework-comparison.md) — Fict, Vue Vapor, Solid, Svelte 5 and React Compiler
+- [Runtime benchmark](./runtime-benchmark.md) — Fict 0.37.0 from npm, CPU, page memory, size, first paint and reproduction
+- [Benchmark data](./benchmarks/runtime-npm-2026-12-15.json) — Both CPU rounds, memory and size samples, versions and artifact hashes
 - `migration-guide.md` — Practical migration paths from React, Vue, Svelte, and Solid
 - `strict-guarantee-cookbook.md` — Common strictGuarantee failures and rewrites
 - `third-party-libraries.md` — Package metadata ABI for third-party Fict hook libraries

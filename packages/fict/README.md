@@ -30,6 +30,8 @@ yarn add fict
 ```
 
 You can visit [Fict](https://github.com/fictjs/fict) for more documentation.
+The [keyed benchmark report](https://github.com/fictjs/fict/blob/main/docs/runtime-benchmark.md)
+covers the 0.37.0 npm build, CPU timings, page memory, transfer size and first paint.
 
 ## Package Surfaces
 

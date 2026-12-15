@@ -134,33 +134,30 @@ Recommendation:
 
 ## Performance
 
-The latest five-framework CPU score is **1.100919**; the original fixed-baseline
-score is **1.104012**. The strict **≤1.10** check did **not** pass under either normalization.
+<!-- runtime-benchmark:start -->
 
-Separate three-sample page-memory measurements compare the original fixture and
-runtime with the combined implementation: **5.324 → 4.440 MiB** after creating
-1,000 rows and **1.411 → 1.292 MiB** after clearing. Ready-page memory changes from
-**0.894 → 0.905 MiB**. The detailed results also include a baseline using the
-optimized fixture with the original runtime.
+The [December 2026 keyed benchmark](../../docs/runtime-benchmark.md) used the
+published Fict 0.37.0 runtime, compiler and Vite plugin. Across 1,450 samples
+for five frameworks, Fict placed fourth in both CPU rounds. The benchmark
+weights per-case medians. Pooling the samples gave a weighted score of **1.164963**.
+Fict's historical calculation gives each case mean equal weight.
+The pooled equal-weight score of **1.143386** missed Fict's **≤1.10** target.
 
-The [2026-09-13 implementation](../../docs/runtime-benchmark.md#implemented-optimizations-2026-09-13)
-optimizes template traversal, text-property bindings, render-effect ownership,
-keyed-item signal allocation, and root/list disposal. The default benchmark also
-adopts a selector, per-row label signals, and stable row objects. Those source
-choices are explicit; the compiler does not infer them for arbitrary row models.
+With 1,000 rows, the Fict page used **5.676 MiB** after garbage collection.
+The median was **0.952 MiB** at startup and **1.387 MiB** after five cycles of
+creating and clearing 1,000 rows. These measurements cover the whole page.
 
-The [main README](../../README.md#performance) contains the latest complete CPU
-comparison with Vue Vapor, Solid, Svelte, and React Compiler. The
-[implementation archive](../../docs/benchmarks/runtime-implementation-2026-09-13.json)
-preserves all samples, both normalization baselines, the strict unrounded 1.10
-check, and exact runtime/compiler/source/bundle provenance. The
-[measurement guide](../../docs/runtime-benchmark.md#setup-and-validation) covers
-reproduction and separate correctness checks.
+<!-- runtime-benchmark:end -->
 
-The [earlier runtime audit](../../docs/runtime-benchmark.md#recorded-snapshot-2026-09-12)
-and [source-only experiments](../../docs/runtime-benchmark.md#source-optimization-experiments-2026-09-12)
-remain available as history. They measured different stages of the implementation
-and are not the latest workspace results.
+The benchmark uses a selector for a single selected ID, per-row label signals
+and stable row objects. Replacing objects under existing keys requires
+reactive item reads.
+
+See the [CPU table](../../README.md#performance), [raw samples](../../docs/benchmarks/runtime-npm-2026-12-15.json)
+and [reproduction instructions](../../docs/runtime-benchmark.md#reproduce-the-npm-comparison).
+The [workspace measurement guide](../../docs/runtime-benchmark.md#setup-and-validation)
+covers local runtime experiments. Earlier [allocation and disposal experiments](../../docs/runtime-benchmark.md#implemented-optimizations-2026-09-13)
+used different builds and remain historical comparisons.
 
 ## Runtime Stability Stress
 

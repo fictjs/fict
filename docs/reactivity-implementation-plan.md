@@ -5,12 +5,12 @@ review of `af3d5fc0`. Each independent item receives its own commit, implementat
 evidence, and applicable validation. A checked item must describe working behavior,
 not only an analysis pass, an API sketch, or a passing unrelated test suite.
 
-The [post-review qualification](./reactivity-review-fixes-2026-09-14.md) is the
-current validation record at `b8598af2`, including shared call-prop caching,
-initial rejection identity, current consumer branches/catches, no-cache ownership,
-and executable receiver contracts. The dated implementation sections below retain
-their original evidence; current CPU measurements are in the
-[review-fix benchmark archive](./benchmarks/runtime-review-fixed-2026-09-14.json).
+The [post-review qualification](./reactivity-review-fixes-2026-09-14.md)
+covers `b8598af2`, including shared call-prop caching, initial rejection identity,
+current consumer branches/catches, no-cache ownership and executable receiver
+contracts. The [September archive](./benchmarks/runtime-review-fixed-2026-09-14.json)
+preserves those measurements. See the [0.37.0 npm comparison](./runtime-benchmark.md)
+for the current CPU, memory, size and first-paint results.
 
 | Item | Required result                                                                                                                                                       | Completion evidence                                                                                                                                                                           | Status   |
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
