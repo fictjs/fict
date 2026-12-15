@@ -19,7 +19,7 @@ import {
   useContext,
 } from '../src/index'
 import { createSignal, reactive } from '../src/advanced'
-import { createKeyedList, createConditional } from '../src/internal'
+import { addEventListener, createKeyedList, createConditional } from '../src/internal'
 
 const tick = () =>
   new Promise<void>(resolve =>
@@ -41,6 +41,29 @@ describe('Memory and Lifecycle Tests', () => {
   })
 
   const collect = (globalThis as typeof globalThis & { gc?: () => void }).gc
+  it.skipIf(!collect).each([false, true])(
+    'releases manually removed handlers before their owner is disposed (delegated: %s)',
+    async delegated => {
+      const button = document.createElement('button')
+      container.append(button)
+      const owner = createRoot(() => {
+        const handler = () => button.focus()
+        addEventListener(button, 'click', handler, delegated)
+        addEventListener(button, 'click', null, delegated)
+        return new WeakRef(handler)
+      })
+      try {
+        for (let i = 0; i < 4; i++) {
+          await new Promise(resolve => setTimeout(resolve, 0))
+          collect!()
+        }
+        expect(owner.value.deref()).toBeUndefined()
+      } finally {
+        owner.dispose()
+      }
+    },
+  )
+
   it.skipIf(!collect).each([false, true])(
     'releases removed keyed rows while the list stays mounted (retain a sibling: %s)',
     async keepSibling => {

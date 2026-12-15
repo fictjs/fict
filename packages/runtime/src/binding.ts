@@ -92,7 +92,9 @@ const REF_ASSIGN_CACHE = Symbol('fict:ref-assign-cache')
 const CHILDREN_BINDING_CACHE = Symbol('fict:children-binding-cache')
 const SPREAD_STATE_CACHE = Symbol('fict:spread-state-cache')
 const EVENT_ERROR_ROOTS = new WeakMap<EventTarget, RootContext>()
-const eventCleanups = new WeakMap<RootContext, WeakMap<Element, Map<string, Cleanup>>>()
+const EVENT_CLEANUPS = Symbol('fict:event-cleanups')
+type EventRegistry = Record<string, WeakMap<Element | EventListener, Element>>
+type EventOwner = RootContext & { [EVENT_CLEANUPS]?: EventRegistry | undefined }
 const NON_REACTIVE_FN_MARKER = Symbol.for('fict:non-reactive-fn')
 const REACTIVE_FN_MARKER = Symbol.for('fict:reactive-fn')
 const NON_REACTIVE_FN_REGISTRY_KEY = Symbol.for('fict:non-reactive-fn-registry')
@@ -2335,21 +2337,14 @@ export function addEventListener(
     const wrapped = createEventInvoker(name, handler, node, rootRef)
     host[key] = wrapped
     host[dataKey] = undefined
-    ownEventCleanup(rootRef, node, key, () => {
-      if (host[key] !== wrapped) return
-      host[key] = undefined
-      host[dataKey] = undefined
-    })
+    if (rootRef) ownEventCleanup(rootRef, node, key, wrapped)
     return
   }
 
   const rootRef = getCurrentRoot()
-  if (!handler) {
-    removeStoredEventListener(node, name, options)
-    return
-  }
   const key = getEventListenerStoreKey(name, options)
-  removeStoredEventListener(node, name, options)
+  removeStoredEventListener(node, name, key)
+  if (!handler) return
   const wrapped = createEventInvoker(name, handler, node, rootRef)
   node.addEventListener(name, wrapped, options)
   getStoredEventListenerStore(node).set(key, {
@@ -2358,35 +2353,39 @@ export function addEventListener(
     owner: rootRef,
     options,
   })
-  ownEventCleanup(rootRef, node, key, () => removeStoredEventListener(node, name, options, wrapped))
+  if (rootRef) ownEventCleanup(rootRef, node, key, name)
 }
 
+// One weak table per owner and event key. The element records that its cleanup
+// is registered. Delegated invokers point back to their element without a
+// retained closure over the handler after it has been replaced or removed.
 function ownEventCleanup(
-  owner: RootContext | undefined,
+  owner: EventOwner,
   node: Element,
   key: string,
-  cleanup: Cleanup,
+  listener: EventListener | string,
 ): void {
-  if (!owner) return
-  let nodes = eventCleanups.get(owner)
-  if (!nodes) {
-    nodes = new WeakMap()
-    eventCleanups.set(owner, nodes)
-  }
-  let listeners = nodes.get(node)
-  if (!listeners) {
-    listeners = new Map()
-    nodes.set(node, listeners)
-  }
-  const registered = listeners.has(key)
-  listeners.set(key, cleanup)
-  if (!registered) {
-    registerRootCleanup(() => {
-      const release = listeners.get(key)
-      listeners.delete(key)
-      release?.()
-    })
-  }
+  const first = !owner[EVENT_CLEANUPS]
+  const registry: EventRegistry = (owner[EVENT_CLEANUPS] ??= {})
+  const nodes = hasOwn.call(registry, key) ? registry[key]! : (registry[key] = new WeakMap())
+  const nativeName = typeof listener === 'string' ? listener : undefined
+  if (typeof listener !== 'string') nodes.set(listener, node)
+  if (nodes.has(node)) return
+  nodes.set(node, node)
+  registerRootCleanup(() => {
+    // Root cleanups are LIFO. Drop all event tables after the last listener,
+    // including when a still-live root is cleared and then reused.
+    if (first) owner[EVENT_CLEANUPS] = undefined
+    nodes.delete(node)
+    if (nativeName !== undefined) {
+      removeStoredEventListener(node, nativeName, key, owner)
+    } else {
+      const host = node as unknown as Record<string, unknown>
+      if (nodes.get(host[key] as EventListener) !== node) return
+      host[key] = undefined
+      host[key + 'Data'] = undefined
+    }
+  })
 }
 
 function assignEventListener(
@@ -2429,14 +2428,15 @@ function getEventListenerStoreKey(
   const capture = typeof options === 'boolean' ? options : options?.capture === true
   const passive = typeof options === 'object' && options?.passive === true
   const once = typeof options === 'object' && options?.once === true
-  return `${name}:${capture ? 1 : 0}:${passive ? 1 : 0}:${once ? 1 : 0}`
+  // Native keys cannot collide with a delegated event named `$$...`.
+  return `:${name}:${capture ? 1 : 0}:${passive ? 1 : 0}:${once ? 1 : 0}`
 }
 
 function removeStoredEventListener(
   node: Element,
   name: string,
-  options?: boolean | AddEventListenerOptions,
-  expectedListener?: EventListener,
+  key = getEventListenerStoreKey(name),
+  expectedOwner?: RootContext,
 ): void {
   const host = node as unknown as {
     [EVENT_LISTENER_CACHE]?: EventListenerStore
@@ -2444,12 +2444,12 @@ function removeStoredEventListener(
   const store = host[EVENT_LISTENER_CACHE]
   if (!store) return
 
-  const entry = store.get(getEventListenerStoreKey(name, options))
+  const entry = store.get(key)
   if (!entry) return
-  if (expectedListener && entry.listener !== expectedListener) return
+  if (expectedOwner && entry.owner !== expectedOwner) return
 
   node.removeEventListener(name, entry.listener, entry.options)
-  store.delete(getEventListenerStoreKey(name, options))
+  store.delete(key)
   if (store.size === 0) {
     delete host[EVENT_LISTENER_CACHE]
   }
@@ -2566,7 +2566,8 @@ export function bindEvent(
     false,
     options,
   )
-  const cleanup = () => removeStoredEventListener(el, eventName, options)
+  const key = getEventListenerStoreKey(eventName, options)
+  const cleanup = () => removeStoredEventListener(el, eventName, key)
   return cleanup
 }
 

@@ -43,6 +43,7 @@ import {
   callEventHandler,
 } from '../src/internal'
 import {
+  clearRoot,
   createRootContext,
   destroyRoot,
   getCurrentRoot,
@@ -50,6 +51,7 @@ import {
   pushRoot,
   registerErrorHandler,
   registerSuspenseHandler,
+  withRootContext,
 } from '../src/lifecycle'
 
 const tick = () =>
@@ -2685,6 +2687,54 @@ describe('Binding Edge Cases', () => {
       button.click()
       button.dispatchEvent(new Event('focus'))
       expect(replacement).toHaveBeenCalledTimes(2)
+    })
+
+    it('isolates listener cleanups by element, key and owner across root reuse', () => {
+      const a = document.createElement('button')
+      const b = document.createElement('button')
+      container.append(a, b)
+      const first = createRootContext()
+      const second = createRootContext()
+      const dropped = vi.fn()
+      const live = vi.fn()
+      const replacement = vi.fn()
+      try {
+        withRootContext(first, () => {
+          addEventListener(a, 'click', dropped, true)
+          addEventListener(a, 'focus', dropped, false)
+          addEventListener(a, 'focus', dropped, false, true)
+          addEventListener(b, 'click', live, true)
+        })
+        withRootContext(second, () => {
+          addEventListener(a, 'click', dropped, true)
+          addEventListener(a, 'focus', replacement, false)
+        })
+        const count = first.cleanups.length
+        withRootContext(first, () => addEventListener(a, 'click', live, true))
+        expect(first.cleanups).toHaveLength(count)
+        a.click()
+        b.click()
+        expect(live).toHaveBeenCalledTimes(2)
+        clearRoot(first)
+        a.click()
+        b.click()
+        a.dispatchEvent(new Event('focus'))
+        expect(dropped).not.toHaveBeenCalled()
+        expect(replacement).toHaveBeenCalledTimes(1)
+        expect(live).toHaveBeenCalledTimes(2)
+        withRootContext(first, () => addEventListener(b, 'click', live, true))
+        destroyRoot(second)
+        a.dispatchEvent(new Event('focus'))
+        b.click()
+        expect(replacement).toHaveBeenCalledTimes(1)
+        expect(live).toHaveBeenCalledTimes(3)
+        destroyRoot(first)
+        b.click()
+        expect(live).toHaveBeenCalledTimes(3)
+      } finally {
+        destroyRoot(first)
+        destroyRoot(second)
+      }
     })
 
     it('allows an explicit registration to rearm a consumed native once listener', () => {
