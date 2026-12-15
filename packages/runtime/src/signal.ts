@@ -219,17 +219,17 @@ export interface EffectNode extends BaseNode {
   /** Effect function to execute */
   fn: () => void
   /** Optional pure preparation which precedes cleanup and DOM/effect commit. */
-  prepare?: () => boolean
+  prepare?: (() => boolean) | undefined
   /** First dependency link */
   deps: Link | undefined
   /** Last dependency link */
   depsTail: Link | undefined
   /** Optional cleanup runner to be called before checkDirty */
-  runCleanup?: () => void
+  runCleanup?: (() => void) | undefined
   /** Final cleanup when ownership links dispose this effect */
   onDispose?: (() => void) | undefined
   /** Root context captured when the effect was created */
-  root?: RootContext
+  root?: RootContext | undefined
   /** Debug name */
   name?: string
   /** Source location */
@@ -1744,59 +1744,7 @@ function readDisposedComputed<T>(computed: ComputedNode<T>): T {
  * @returns An effect disposer function
  */
 export function effect(fn: () => void, options?: EffectOptions): EffectDisposer {
-  const e: EffectNode = {
-    fn,
-    disposed: false,
-    subs: undefined,
-    subsTail: undefined,
-    deps: undefined,
-    depsTail: undefined,
-    flags: WatchingRunning,
-    ...(options?.name !== undefined ? { name: options.name } : {}),
-    ...(options?.devToolsSource !== undefined ? { devToolsSource: options.devToolsSource } : {}),
-    __id: undefined as number | undefined,
-  }
-  const root = getCurrentRoot()
-  if (root) {
-    e.root = root
-  }
-
-  if (isDev) registerEffectDevtools(e)
-  e.fn = wrapEffectFnWithDevtoolsTiming(e, fn)
-
-  const prevSub = activeSub
-  if (prevSub !== undefined) link(e, prevSub, 0)
-  activeSub = e
-
-  let didThrow = false
-  let thrown: unknown
-  try {
-    withRootContext(e.root, e.fn)
-  } catch (err) {
-    didThrow = true
-    thrown = err
-  } finally {
-    activeSub = prevSub
-    if (e.disposed === true) {
-      // A parent can dispose this effect during its initial body. Reads made
-      // after that disposal must not reconnect the terminal node to the graph.
-      e.depsTail = undefined
-      purgeDeps(e)
-    } else if (didThrow) {
-      // Initial execution failed: fully detach partially collected graph links.
-      disposeNode(e)
-    } else {
-      e.flags &= ~Running
-    }
-  }
-  if (didThrow) throw thrown
-  if ((e.flags & SelfNotified) === SelfNotified) {
-    requeueSelfNotifiedEffect(e)
-  }
-
-  const disposer = effectOper.bind(e) as EffectDisposer & Record<symbol, boolean>
-  disposer[EFFECT_MARKER] = true
-  return disposer as EffectDisposer
+  return effectWithCleanup(fn, undefined, undefined, options)
 }
 
 /**
@@ -1810,7 +1758,7 @@ export function effect(fn: () => void, options?: EffectOptions): EffectDisposer 
  */
 export function effectWithCleanup(
   fn: () => void,
-  cleanupRunner: () => void,
+  cleanupRunner: (() => void) | undefined,
   root?: RootContext,
   options?: EffectOptions,
   onDispose?: () => void,
@@ -1827,18 +1775,16 @@ export function effectWithCleanup(
     flags: WatchingRunning,
     runCleanup: cleanupRunner,
     onDispose,
-    ...(options?.name !== undefined ? { name: options.name } : {}),
-    ...(options?.devToolsSource !== undefined ? { devToolsSource: options.devToolsSource } : {}),
-    __id: undefined as number | undefined,
+    prepare,
+    root: root ?? getCurrentRoot(),
+    __id: undefined,
   }
-  const resolvedRoot = root ?? getCurrentRoot()
-  if (prepare) e.prepare = prepare
-  if (resolvedRoot) {
-    e.root = resolvedRoot
+  if (options?.name !== undefined) e.name = options.name
+  if (options?.devToolsSource !== undefined) e.devToolsSource = options.devToolsSource
+  if (isDev) {
+    registerEffectDevtools(e)
+    e.fn = wrapEffectFnWithDevtoolsTiming(e, fn)
   }
-
-  if (isDev) registerEffectDevtools(e)
-  e.fn = wrapEffectFnWithDevtoolsTiming(e, fn)
 
   const prevSub = activeSub
   if (prevSub !== undefined) link(e, prevSub, 0)
@@ -1847,9 +1793,13 @@ export function effectWithCleanup(
   let didThrow = false
   let thrown: unknown
   try {
-    withRootContext(e.root, () => {
-      if (!e.prepare || e.prepare()) e.fn()
-    })
+    if (cleanupRunner || prepare) {
+      withRootContext(e.root, () => {
+        if (!e.prepare || e.prepare()) e.fn()
+      })
+    } else {
+      withRootContext(e.root, e.fn)
+    }
   } catch (err) {
     didThrow = true
     thrown = err

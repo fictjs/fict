@@ -764,6 +764,41 @@ describe('signal runtime robustness', () => {
     selectorOwner.dispose()
   })
 
+  it.each([false, true])('keeps low-level effects in their initial root (cleanup: %s)', cleanup => {
+    const source = rawSignal(0)
+    const calls: Array<[RootContext | undefined, number]> = []
+    const run = () => {
+      calls.push([getCurrentRoot(), source()])
+    }
+    const owner = createRoot(() => {
+      const root = getCurrentRoot()
+      const stop = cleanup ? rawEffectWithCleanup(run, run) : rawEffect(run)
+      return { root, stop }
+    })
+    const { root, stop } = owner.value
+    try {
+      rawBatch(() => source(1))
+      stop()
+      rawBatch(() => source(2))
+      expect(calls).toEqual(
+        cleanup
+          ? [
+              [root, 0],
+              [root, 0],
+              [root, 1],
+            ]
+          : [
+              [root, 0],
+              [root, 1],
+            ],
+      )
+      expect(getCurrentRoot()).toBeUndefined()
+    } finally {
+      stop()
+      owner.dispose()
+    }
+  })
+
   it('removes stale dependencies when low-level effects throw during re-run', () => {
     const mode = rawSignal(false)
     const active = rawSignal(0)
