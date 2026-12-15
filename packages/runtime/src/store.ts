@@ -1,4 +1,4 @@
-import { signal, batch, getActiveSub, untrack, type SignalAccessor } from './signal'
+import { signal, batch, getSignalSubscriber, untrack, type SignalAccessor } from './signal'
 
 // The marker belongs to the proxy itself. Inheriting it would unwrap a
 // child record to its prototype and redirect writes to the wrong object.
@@ -439,7 +439,7 @@ export function unwrapStore<T>(value: T): T {
 
 function track(target: object, prop: string | symbol, initialValue?: unknown) {
   // Avoid allocating per-property signals when no reactive subscriber is active.
-  if (!getActiveSub()) return
+  if (!getSignalSubscriber()) return
 
   let signals = signalCache.get(target)
   if (!signals) {
@@ -473,7 +473,7 @@ function trackedPresence(target: object, prop: string | symbol, present?: boolea
 
 function trackPresence(target: object, prop: string | symbol, initialValue?: boolean) {
   // Keep presence tracking as lazy as ordinary property tracking.
-  if (!getActiveSub()) return
+  if (!getSignalSubscriber()) return
 
   let signals = presenceSignalCache.get(target)
   if (!signals) {
@@ -501,7 +501,7 @@ function trackDescriptor(
   prop: string | symbol,
   descriptor: PropertyDescriptor | undefined,
 ) {
-  if (!getActiveSub()) return
+  if (!getSignalSubscriber()) return
   let signals = descriptorSignalCache.get(target)
   if (!signals) {
     signals = new Map()

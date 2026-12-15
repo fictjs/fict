@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createSelector, createSignal } from '../src/advanced'
 import { batch, createEffect, createMemo, createRoot } from '../src/index'
 import { getCurrentRoot } from '../src/lifecycle'
-import { effect as rawEffect } from '../src/signal'
+import { effect as rawEffect, effectScope } from '../src/signal'
 
 describe('selector predicates', () => {
   it('reads the latest source imperatively before flush and inside a batch', () => {
@@ -219,6 +219,46 @@ describe('selector subscriptions', () => {
     try {
       for (let i = 1; i <= 100; i++) batch(() => generation(i))
       expect(owner.value.cleanups).toHaveLength(1)
+    } finally {
+      owner.dispose()
+    }
+  })
+
+  it('treats detached scopes as imperative reads but tracks through nested scopes', () => {
+    const selected = createSignal(0)
+    let comparisons = 0
+    const owner = createRoot(() =>
+      createSelector(
+        () => selected(),
+        (key, value) => {
+          comparisons++
+          return key === value
+        },
+      ),
+    )
+    try {
+      selected(1)
+      const detached = effectScope(() => {
+        for (let key = 0; key < 100; key++) expect(owner.value(key)).toBe(key === 1)
+      })
+      detached()
+      comparisons = 0
+      batch(() => selected(2))
+      expect(comparisons).toBe(0)
+      const seen: boolean[] = []
+      const stop = createEffect(() => {
+        effectScope(() => {
+          effectScope(() => {
+            seen.push(owner.value(2))
+          })
+        })
+      })
+      try {
+        batch(() => selected(3))
+        expect(seen).toEqual([true, false])
+      } finally {
+        stop()
+      }
     } finally {
       owner.dispose()
     }

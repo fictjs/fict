@@ -30,7 +30,7 @@ import {
   createSignal,
   effectScope,
   flush,
-  getActiveSub,
+  getSignalSubscriber,
   setActiveSub,
   untrack,
   type Signal,
@@ -295,7 +295,7 @@ export function createVersionedSignalAccessor<T>(initialValue: T): Signal<T> {
 
   function accessor(value?: T): T | void {
     if (arguments.length === 0) {
-      if (!track && getActiveSub()) track = createSignal(version)
+      if (!track && getSignalSubscriber()) track = createSignal(version)
       track?.()
       return current
     }

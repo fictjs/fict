@@ -1550,17 +1550,18 @@ function signalOper<T>(this: SignalNode<T>, value?: T): T | void {
     return this.currentValue
   }
 
-  let sub = activeSub
-  while (sub !== undefined) {
-    if (sub.flags & 3) {
-      link(this as any, sub, cycle)
-      break
-    }
-    const subSubs = sub.subs
-    sub = subSubs !== undefined ? subSubs.sub : undefined
-  }
-
+  const sub = getSignalSubscriber()
+  if (sub !== undefined) link(this as any, sub, cycle)
   return this.currentValue
+}
+
+/** Scopes own nested effects but only an enclosing computation can subscribe. */
+export function getSignalSubscriber(): ReactiveNode | undefined {
+  let sub = activeSub
+  while (sub !== undefined && !(sub.flags & (Mutable | Watching))) {
+    sub = sub.subs?.sub
+  }
+  return sub
 }
 // ============================================================================
 // Computed
@@ -2618,7 +2619,7 @@ export function createSelector<T, U = T>(
 
   return (key: U) => {
     // Imperative reads need the current answer, not a retained subscription.
-    if (activeSub === undefined) return equalityFn(key, stopped ? current : untrack(source))
+    if (!getSignalSubscriber()) return equalityFn(key, stopped ? current : untrack(source))
 
     let observer = observers.get(key)
     if (!observer) {

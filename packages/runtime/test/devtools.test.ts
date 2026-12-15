@@ -17,6 +17,9 @@ import {
   isDevtoolsHookCompatible,
 } from '../src/advanced'
 import { registerSuspenseHandler } from '../src/lifecycle'
+import { createVersionedSignalAccessor } from '../src/list-helpers'
+import { effectScope } from '../src/signal'
+import { createStore } from '../src/store'
 
 const tick = () => Promise.resolve()
 
@@ -125,6 +128,28 @@ describe('devtools hook integration', () => {
   afterEach(() => {
     ;(globalThis as any).__FICT_DEVTOOLS_HOOK__ = original
     container.remove()
+  })
+
+  it('allocates lazy store and row signals only for a subscribing scope', () => {
+    const [store] = createStore({ name: 'first' })
+    const item = createVersionedSignalAccessor(1)
+    const read = () => {
+      void item()
+      void store.name
+      void ('name' in store)
+      Object.getOwnPropertyDescriptor(store, 'name')
+    }
+    const scope = effectScope(read)
+    scope()
+    expect(events.filter(e => e.startsWith('signal:'))).toEqual([])
+    const stop = createEffect(() => {
+      effectScope(read)
+    })
+    try {
+      expect(events.filter(e => e.startsWith('signal:'))).toHaveLength(4)
+    } finally {
+      stop()
+    }
   })
 
   it('unregisters a selector key from DevTools when its last consumer leaves', () => {
