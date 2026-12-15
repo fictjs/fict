@@ -380,6 +380,7 @@ pub(super) fn raw_jsx_list_expression(
     };
     let key = direct_jsx_key_span(element).ok()?;
     let mut row_local = None;
+    let mut accessor_alias = None;
     let (key_source, key_alias_initializer) = match returned.key_alias {
         Some((alias, initializer)) => {
             key?;
@@ -409,6 +410,15 @@ pub(super) fn raw_jsx_list_expression(
                     })
                 {
                     row_local = Some(alias);
+                    // The runtime already supplies a live accessor for both parameters.
+                    // Copy that accessor and rewrite reads of the local, leaving only
+                    // the identifier in its initializer untouched.
+                    if let Expression::Identifier(id) = initializer.get_inner_expression()
+                        && let Some(symbol) = identifier_symbol(scoping, id)
+                        && (symbol == item || Some(symbol) == index)
+                    {
+                        accessor_alias = Some(source_span(id.span));
+                    }
                 }
                 (key, None)
             }
@@ -437,6 +447,10 @@ pub(super) fn raw_jsx_list_expression(
     references.item_references.dedup();
     references.index_references.sort_unstable();
     references.index_references.dedup();
+    if let Some(alias) = accessor_alias {
+        references.item_references.retain(|span| *span != alias);
+        references.index_references.retain(|span| *span != alias);
+    }
     if let Some(key) = key {
         references
             .item_references
@@ -463,6 +477,7 @@ pub(super) fn raw_jsx_list_expression(
         key_source,
         key_alias_initializer,
         reactive_row_local: row_local,
+        row_local_is_accessor: accessor_alias.is_some(),
         item_references: references.item_references,
         index_references: references.index_references,
         needs_index: index.is_some(),

@@ -115,6 +115,8 @@ pub struct JsxListExpression {
     pub key_alias_initializer: Option<Origin>,
     /// The leading callback-local const depends on the current row or index.
     pub reactive_row_local: Option<BindingId>,
+    /// The initializer aliases an item or index accessor and needs no derived memo.
+    pub row_local_is_accessor: bool,
     /// Exact semantic reads of the row or a derived callback local.
     pub item_references: Vec<Origin>,
     /// Exact semantic references to the callback index parameter.
@@ -316,7 +318,7 @@ pub struct JsxTemplate {
 }
 
 impl HirFile {
-    /// Collect item, index and memoized local bindings read inside JSX list callbacks.
+    /// Collect item, index and live local bindings read inside JSX list callbacks.
     #[must_use]
     pub fn jsx_list_live_bindings(&self) -> BTreeSet<BindingId> {
         let mut bindings = BTreeSet::new();

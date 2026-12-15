@@ -2774,7 +2774,8 @@ fn lower_jsx_instruction(
                     key: list.key,
                     key_source: list.key_source,
                     key_alias_initializer: list.key_alias_initializer,
-                    row_memo: list.reactive_row_local.map(|_| RuntimeHelper::Memo),
+                    row_memo: (list.reactive_row_local.is_some() && !list.row_local_is_accessor)
+                        .then_some(RuntimeHelper::Memo),
                     render: list.callback,
                     render_key,
                     item_references: list.item_references,

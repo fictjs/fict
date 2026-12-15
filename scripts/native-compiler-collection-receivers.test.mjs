@@ -220,6 +220,48 @@ for (const [index, profile] of profiles.filter(options => options.fineGrainedDom
   })
 }
 
+for (const [index, profile] of profiles.filter(options => options.fineGrainedDom).entries()) {
+  test(`direct keyed item and index aliases reuse the live accessors (${index})`, async t => {
+    const source = `
+      import { $state, render } from 'fict'
+      export const seen = []
+      function Rows() {
+        let rows = $state([{id: 1, text: 'one'}, {id: 2, text: 'two'}])
+        return <section>
+          <button onClick={() => rows = [{id: 2, text: 'B'}, {id: 1, text: 'A'}]} />
+          <ul>{rows.map(item => {
+            const row = item
+            return <li key={item.id} onClick={() => seen.push('' + row.text)}>{row.text}</li>
+          })}</ul>
+          <ol>{rows.map((item, i) => {
+            const position = i
+            return <li key={item.id}>{item.text}:{position}</li>
+          })}</ol>
+        </section>
+      }
+      export const mount = container => render(() => <Rows />, container)
+    `
+    const fixture = await load(`aliases-${index}`, source, profile)
+    const host = document.createElement('div')
+    document.body.append(host)
+    t.after(() => host.remove())
+    const dispose = fixture.mount(host)
+    t.after(dispose)
+    await settle()
+    const row = host.querySelector('ul li')
+    const position = host.querySelector('ol li')
+    assert.equal(host.textContent, 'onetwoone:0two:1')
+    host.querySelector('button').click()
+    await settle()
+    assert.equal(host.querySelector('ul li:last-child'), row)
+    assert.equal(host.querySelector('ol li:last-child'), position)
+    assert.equal(host.textContent, 'BAB:0A:1')
+    row.click()
+    assert.deepEqual(fixture.seen, ['A'])
+    assert.doesNotMatch(compile(source, profile).code, /const (row|position) = createMemo/)
+  })
+}
+
 test('the maintained optimized benchmark compiles without guarantee opt-outs', async () => {
   const fixture = await readFile(
     path.join(root, 'scripts/fixtures/runtime-benchmark/main.tsx'),

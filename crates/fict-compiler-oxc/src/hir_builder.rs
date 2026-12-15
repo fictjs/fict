@@ -6192,6 +6192,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             reactive_row_local: list
                 .reactive_row_local
                 .and_then(|symbol| self.symbol_to_binding.get(&symbol).copied()),
+            row_local_is_accessor: list.row_local_is_accessor,
             item_references: list
                 .item_references
                 .iter()
@@ -6602,6 +6603,7 @@ struct RawJsxListExpression {
     key_source: Option<SourceSpan>,
     key_alias_initializer: Option<SourceSpan>,
     reactive_row_local: Option<SymbolId>,
+    row_local_is_accessor: bool,
     item_references: Vec<SourceSpan>,
     index_references: Vec<SourceSpan>,
     needs_index: bool,
