@@ -2515,10 +2515,14 @@ if (
 
   untrackDependencyDevtools = (dep, sub) => {
     const hook = getDevtoolsHook()
-    if (!hook?.untrackDependency) return
     const depId = (dep as ReactiveNode & DevtoolsIdentifiable).__id
     const subId = (sub as ReactiveNode & DevtoolsIdentifiable).__id
-    if (depId && subId) hook.untrackDependency(subId, depId)
+    if (depId && subId) hook?.untrackDependency?.(subId, depId)
+    // A selector's private signal expires with its last subscription. Remove
+    // its global setter after reporting the edge, even if DevTools disconnected.
+    if (depId && !dep.subs && 'onUnwatched' in dep) {
+      disposeSignalDevtools(dep)
+    }
   }
 
   batchStartDevtools = () => {

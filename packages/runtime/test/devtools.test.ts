@@ -11,6 +11,7 @@ import {
 import {
   FICT_DEVTOOLS_MIN_PROTOCOL_VERSION,
   FICT_DEVTOOLS_PROTOCOL_VERSION,
+  createSelector,
   createSignal,
   getDevtoolsHook,
   isDevtoolsHookCompatible,
@@ -70,6 +71,9 @@ describe('devtools hook integration', () => {
           effectRunDurations.push(duration)
         }
       },
+      disposeSignal: (id: number) => {
+        lifecycleEvents.push(`signal:${id}:dispose`)
+      },
       disposeComputed: (id: number) => {
         lifecycleEvents.push(`computed:${id}:dispose`)
       },
@@ -121,6 +125,35 @@ describe('devtools hook integration', () => {
   afterEach(() => {
     ;(globalThis as any).__FICT_DEVTOOLS_HOOK__ = original
     container.remove()
+  })
+
+  it('unregisters a selector key from DevTools when its last consumer leaves', () => {
+    const owner = createRoot(() => createSelector(() => 1))
+    const read = () => {
+      owner.value(1)
+    }
+    const first = createEffect(read)
+    const last = createEffect(read)
+    try {
+      const registered = events.filter(event => event.startsWith('signal:'))
+      expect(registered).toHaveLength(1)
+      const id = Number(registered[0]!.split(':')[1])
+      const { __FICT_DEVTOOLS_SIGNALS__: setters } = globalThis as typeof globalThis & {
+        __FICT_DEVTOOLS_SIGNALS__: Map<number, unknown>
+      }
+      first()
+      expect(setters.has(id)).toBe(true)
+      last()
+      expect(setters.has(id)).toBe(false)
+      expect(lifecycleEvents.filter(e => e === `signal:${id}:dispose`)).toHaveLength(1)
+      expect(
+        dependencyEvents.filter(e => e.startsWith('untrack:') && e.endsWith(`:${id}`)),
+      ).toHaveLength(2)
+    } finally {
+      first()
+      last()
+      owner.dispose()
+    }
   })
 
   it('emits devtools events for signal and effect', () => {
