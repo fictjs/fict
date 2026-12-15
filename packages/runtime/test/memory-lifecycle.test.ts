@@ -40,6 +40,41 @@ describe('Memory and Lifecycle Tests', () => {
     container.remove()
   })
 
+  const collect = (globalThis as typeof globalThis & { gc?: () => void }).gc
+  it.skipIf(!collect).each([false, true])(
+    'releases removed keyed rows while the list stays mounted (retain a sibling: %s)',
+    async keepSibling => {
+      const items = createSignal([{ id: 1 }, { id: 2 }])
+      const list = createKeyedList(
+        items,
+        row => row.id,
+        row => {
+          const el = document.createElement('span')
+          el.textContent = String(row().id)
+          return [el]
+        },
+      )
+      container.append(list.marker)
+      list.flush?.()
+      try {
+        const value = new WeakRef(items()[0]!)
+        const node = new WeakRef(list.startMarker.nextSibling!)
+        items(keepSibling ? [items()[1]!] : [{ id: 3 }])
+        await tick()
+        // No subsequent update or dispose should be needed to release the old buffers.
+        for (let i = 0; i < 4; i++) {
+          await new Promise(resolve => setTimeout(resolve, 0))
+          collect!()
+        }
+        expect(value.deref()).toBeUndefined()
+        expect(node.deref()).toBeUndefined()
+        expect(container.textContent).toBe(keepSibling ? '2' : '3')
+      } finally {
+        list.dispose()
+      }
+    },
+  )
+
   describe('B031-B033: Signal Dependency Links', () => {
     it('B031: dependency links established on read', async () => {
       const source = createSignal(0)

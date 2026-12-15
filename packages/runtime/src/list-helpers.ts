@@ -1026,6 +1026,7 @@ function createFineGrainedKeyedList<T>(
         container.nextBlocks = oldBlocks
         container.orderedBlocks = nextOrderedBlocks
         container.nextOrderedBlocks = prevOrderedBlocks
+        prevOrderedBlocks.length = 0
         const mountFailure = mountKeyedBlocks(createdBlocks, newBlocks)
         if (mountFailure) throw mountFailure.error
         return
@@ -1084,6 +1085,9 @@ function createFineGrainedKeyedList<T>(
         if (!skipReconcile) reconcileArrays(parent, prevNodes, nextNodes)
         container.currentNodes = nextNodes
         container.nextNodes = prevNodes
+        // Scratch buffers can outlive this update indefinitely. Drop detached
+        // nodes and their row roots as soon as the new order is committed.
+        prevNodes.length = 0
       }
 
       // Swap block maps for reuse
@@ -1091,6 +1095,7 @@ function createFineGrainedKeyedList<T>(
       container.nextBlocks = oldBlocks
       container.orderedBlocks = nextOrderedBlocks
       container.nextOrderedBlocks = prevOrderedBlocks
+      prevOrderedBlocks.length = 0
       pruneDuplicateKeyIdentities(container, keyOccurrences)
       const mountFailure = mountKeyedBlocks(createdBlocks, newBlocks)
       if (removalFailure) throw removalFailure.error
