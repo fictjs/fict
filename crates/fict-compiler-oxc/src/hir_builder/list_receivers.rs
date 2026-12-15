@@ -17,6 +17,8 @@ enum Container<'a> {
 pub(super) struct ListReceiverFacts {
     pub(super) closed: BTreeMap<(u32, u32), SymbolId>,
     pub(super) signal_calls: BTreeMap<(u32, u32), SymbolId>,
+    /// Maps an untracked local to the bare binding read in its callback.
+    parameter_snapshots: BTreeMap<SymbolId, SymbolId>,
 }
 
 pub(super) fn collect(
@@ -85,6 +87,25 @@ pub(super) fn collect(
         let Some(value) = argument.as_expression() else {
             continue;
         };
+        // Only snapshot an exact read of a parameter. More complex callbacks may
+        // invoke getters or have other observable effects. Resolve the import so
+        // unrelated functions named untrack keep their normal reactive behavior.
+        if name == "untrack"
+            && !call.optional
+            && !scoping.symbol_is_mutated(symbol)
+            && imports.host(scoping, aliases, &call.callee)
+                == Some(runtime_callbacks::RuntimeCallbackHost::Snapshot)
+            && let Expression::ArrowFunctionExpression(arrow) = value.get_inner_expression()
+            && !arrow.r#async
+            && arrow.params.items.is_empty()
+            && arrow.params.rest.is_none()
+            && let Some(Expression::Identifier(id)) =
+                arrow.get_expression().map(Expression::get_inner_expression)
+            && let Some(parameter) = identifier_symbol(scoping, id)
+        {
+            result.parameter_snapshots.insert(symbol, parameter);
+            continue;
+        }
         let container = match (module, name.as_str()) {
             ("fict" | "@fictjs/runtime" | "fict/plus", "$state") if dense(value) => {
                 if let Some(proofs) = nested::receivers(semantic, symbol, value) {
@@ -404,10 +425,18 @@ pub(super) fn raw_jsx_list_expression(
                 if expression_references_symbol(scoping, key_expression, alias) {
                     return None;
                 }
-                if expression_references_symbol(scoping, initializer, item)
-                    || index.is_some_and(|index| {
-                        expression_references_symbol(scoping, initializer, index)
-                    })
+                // A snapshot must be captured when the row is created, even
+                // when its first read is deferred until an event after a move.
+                let snapshot = aliases
+                    .list_receivers
+                    .parameter_snapshots
+                    .get(&alias)
+                    .is_some_and(|&parameter| parameter == item || Some(parameter) == index);
+                if !snapshot
+                    && (expression_references_symbol(scoping, initializer, item)
+                        || index.is_some_and(|index| {
+                            expression_references_symbol(scoping, initializer, index)
+                        }))
                 {
                     row_local = Some(alias);
                     // The runtime already supplies a live accessor for both parameters.

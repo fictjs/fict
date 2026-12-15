@@ -262,6 +262,73 @@ for (const [index, profile] of profiles.filter(options => options.fineGrainedDom
   })
 }
 
+for (const [index, profile] of profiles.filter(options => options.fineGrainedDom).entries()) {
+  test(`untracked keyed parameters are snapshots even on first access after replacement (${index})`, async t => {
+    const source = `
+      import { $state, render, untrack as snapshot } from 'fict'
+      import { createSignal } from 'fict/advanced'
+      export const seen = []
+      const first = createSignal('one')
+      export const change = () => first('changed')
+      function Rows() {
+        let rows = $state([{id: 1, name: 'one', text: first}, {id: 2, name: 'two', text: createSignal('two')}])
+        return <section>
+          <button onClick={() => rows = [{id: 2, name: 'B', text: createSignal('B')}, {id: 1, name: 'A', text: createSignal('A')}]} />
+          <ul>{rows.map(item => {
+            const original = snapshot(() => item)
+            return <li key={item.id}>{original.text()}:{item.name}</li>
+          })}</ul>
+          <ol>{rows.map((item, i) => {
+            const initial = snapshot(() => i)
+            return <li key={item.id} onClick={() => seen.push(+initial)}>{i}</li>
+          })}</ol>
+        </section>
+      }
+      export const mount = container => render(() => <Rows />, container)
+    `
+    const fixture = await load(`snapshots-${index}`, source, profile)
+    const host = document.createElement('div')
+    document.body.append(host)
+    t.after(() => host.remove())
+    const dispose = fixture.mount(host)
+    t.after(dispose)
+    await settle()
+    const row = host.querySelector('ul li')
+    const position = host.querySelector('ol li')
+    assert.equal(row.textContent, 'one:one')
+    host.querySelector('button').click()
+    await settle()
+    assert.equal(host.querySelector('ul li:last-child'), row)
+    assert.equal(host.querySelector('ol li:last-child'), position)
+    assert.equal(row.textContent, 'one:A')
+    assert.equal(position.textContent, '1')
+    position.click()
+    assert.deepEqual(fixture.seen, [0])
+    fixture.change()
+    await settle()
+    assert.equal(row.textContent, 'changed:A')
+    assert.doesNotMatch(compile(source, profile).code, /const (original|initial) = .*createMemo/)
+  })
+}
+
+test('keyed snapshots require a proven untrack import and a direct parameter read', () => {
+  for (const value of ['untrack(() => item)', 'capture(() => item.text)', 'item.text']) {
+    const result = compile(`
+      import { $state, untrack as capture } from 'fict'
+      function untrack(fn) { return fn() }
+      export function Rows() {
+        let rows = $state([{id: 1, text: 'one'}])
+        return <ul>{rows.map(item => {
+          const result = ${value}
+          return <li key={item.id}>{result}</li>
+        })}</ul>
+      }
+    `)
+    assert.deepEqual(result.diagnostics, [])
+    assert.match(result.code, /const result = .*createMemo\(/)
+  }
+})
+
 test('the maintained optimized benchmark compiles without guarantee opt-outs', async () => {
   const fixture = await readFile(
     path.join(root, 'scripts/fixtures/runtime-benchmark/main.tsx'),
