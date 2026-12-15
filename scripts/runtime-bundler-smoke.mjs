@@ -58,7 +58,18 @@ mkdirSync(smokeDir, { recursive: true })
 try {
   writeFileSync(
     entryPath,
-    `import { assign, reactive, spread } from '@fictjs/runtime/internal'
+    `import { createPortal } from '@fictjs/runtime'
+import { assign, reactive, spread } from '@fictjs/runtime/internal'
+
+// The public portal must materialize VNodes without a prior render or spread.
+const target = document.createElement('section')
+const portal = createPortal(() => ({ type: 'strong', props: { children: 'ready' } }), target)
+if (target.querySelector('strong')?.textContent !== 'ready') {
+  throw new Error('Tree-shaken portal failed to render a VNode')
+}
+portal.dispose()
+if (target.childNodes.length) throw new Error('Portal failed to release its child nodes')
+
 
 const host = document.createElement('section')
 const assigned = document.createElement('section')
@@ -94,7 +105,7 @@ await Promise.resolve()
 
 const child = host.querySelector('#child')
 if (!child || child.textContent !== 'ok' || host.innerHTML !== '<span id="child">ok</span>') {
-  throw new Error(\`Expected tree-shaken internal spread bundle to preserve createElement registration, got: \${host.innerHTML}\`)
+  throw new Error(\`Expected tree-shaken internal spread bundle to render VNode children, got: \${host.innerHTML}\`)
 }
 
 const assignedChild = assigned.querySelector('#assigned-child')
@@ -103,7 +114,7 @@ if (
   assignedChild.textContent !== 'assigned' ||
   assigned.innerHTML !== '<span id="assigned-child">assigned</span>'
 ) {
-  throw new Error(\`Expected tree-shaken internal assign bundle to preserve createElement registration, got: \${assigned.innerHTML}\`)
+  throw new Error(\`Expected tree-shaken internal assign bundle to render VNode children, got: \${assigned.innerHTML}\`)
 }
 `,
   )
@@ -161,4 +172,4 @@ if (
   rmSync(smokeDir, { recursive: true, force: true })
 }
 
-console.log('[runtime-bundler-smoke] Runtime internal bundle preserves DOM registration.')
+console.log('[runtime-bundler-smoke] Tree-shaken portal, spread and assign render VNode children.')

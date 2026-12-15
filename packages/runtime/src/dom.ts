@@ -27,7 +27,6 @@ import {
   bindRef,
   isReactive,
   parseDOMEvent,
-  registerCreateElement,
   setProperty,
   setCustomElementProp,
   reflectedAttributeSetter,
@@ -537,8 +536,6 @@ export const __fictElementNamespaceMatches = /* @__PURE__ */ Object.assign(
     prepareChild,
   },
 )
-
-registerCreateElement(createElement)
 
 function resolveNamespace(tagName: string, namespace: NamespaceContext): ElementNamespaceContext {
   const semanticTagName = tagName.toLowerCase()

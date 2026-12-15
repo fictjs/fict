@@ -42,11 +42,19 @@ export default [
     modifyEsbuildConfig: production,
   },
   {
+    name: 'Fict package store and batching (ESM)',
+    path: 'packages/fict/dist/index.js',
+    import: '{ $store, batch }',
+    // State-only applications must be able to drop the DOM renderer.
+    limit: '8 KB',
+    modifyEsbuildConfig: production,
+  },
+  {
     name: 'Fict package resource (ESM)',
     path: 'packages/fict/dist/plus.js',
     import: '{ resource }',
-    // Resource measured 27,682 B with the shared Suspense renderer and reconciler.
-    limit: '27.7 KB',
+    // Keep resource independent of the DOM renderer and reconciler.
+    limit: '12 KB',
     modifyEsbuildConfig: production,
   },
 ]

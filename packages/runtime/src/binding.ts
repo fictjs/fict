@@ -20,6 +20,9 @@ import {
   normalizeSVGAttributeName,
   resolveNamespacedAttribute,
 } from './constants'
+// Reference the hoisted renderer only at call time. An eager registration
+// would keep the entire DOM runtime alive in state-only bundles.
+import { createElement } from './dom'
 import { isNodeLike } from './dom-guards'
 import { assertValidDOMAttributeName } from './dom-names'
 import { createRenderBinding, createRenderTransaction } from './effect'
@@ -281,12 +284,6 @@ export type MaybeReactive<T> = T | (() => T)
 
 /** Internal type for createElement function reference */
 export type CreateElementFn = (node: FictNode) => Node
-
-let registeredCreateElement: CreateElementFn | undefined
-
-export function registerCreateElement(fn: CreateElementFn): void {
-  registeredCreateElement = fn
-}
 
 /** Handle returned by conditional/list bindings for cleanup */
 export interface BindingHandle {
@@ -587,7 +584,7 @@ function formatTextValue(value: unknown): string {
   if (value == null || typeof value === 'boolean') {
     return ''
   }
-  return String(registeredCreateElement ? materializeTextValue(value) : value)
+  return String(materializeTextValue(value))
 }
 
 function materializeTextValue(value: unknown): unknown {
@@ -600,7 +597,7 @@ function materializeTextValue(value: unknown): unknown {
       typeof candidate.type === 'function') &&
     hasOwn.call(candidate, 'props')
   ) {
-    return registeredCreateElement!(candidate as FictVNode)
+    return createElement(candidate as FictVNode)
   }
   return value
 }
@@ -2719,7 +2716,6 @@ function createAssignedRefState(
 
 function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindingState {
   const hostRoot = getCurrentRoot()
-  const createFn = registeredCreateElement
   const revision = signal(0)
   let version = 0
   let currentNodes: Node[] = []
@@ -2838,7 +2834,7 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
       let committed = false
       try {
         const ownerDocument = root.ownerDocument ?? document
-        const createValue = () => materializeChild(value, createFn, ownerDocument)
+        const createValue = () => materializeChild(value, createElement, ownerDocument)
 
         const newNode =
           initialHydrating && isHydratingActive()
@@ -3723,7 +3719,7 @@ export function createPortal(
 export function createPortal(
   childrenOrContainer: (() => FictNode) | (ParentNode & Node),
   targetOrRender: Element | string | (() => FictNode),
-  createElementFn: CreateElementFn | undefined = registeredCreateElement,
+  createElementFn: CreateElementFn = createElement,
 ): BindingHandle {
   const publicSignature = typeof childrenOrContainer === 'function'
   const container = publicSignature

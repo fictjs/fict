@@ -12,12 +12,7 @@
  * @packageDocumentation
  */
 
-import {
-  assign as __fictAssign,
-  registerCreateElement as __fictRegisterCreateElement,
-  spread as __fictSpread,
-} from './binding'
-import { createElement as __fictCreateElement } from './dom'
+import { assign as __fictAssign } from './binding'
 
 // ============================================================================
 // Core Primitives (also exported from main, but needed by compiler)
@@ -142,21 +137,11 @@ export {
   insertBetween,
   createConditional,
   createPortal,
+  spread,
   classList,
   isReactive,
   unwrap,
 } from './binding'
-
-export function spread(
-  node: Element,
-  props: Record<string, unknown> | (() => Record<string, unknown>) = {},
-  namespace: boolean | 'mathml' = false,
-  skipChildren = false,
-  exclude: readonly string[] = [],
-): Record<string, unknown> {
-  __fictRegisterCreateElement(__fictCreateElement)
-  return __fictSpread(node, props, namespace, skipChildren, exclude)
-}
 
 export function assign(
   node: Element,
@@ -167,7 +152,6 @@ export function assign(
   skipRef = false,
   excludedProps?: ReadonlySet<string>,
 ): void {
-  __fictRegisterCreateElement(__fictCreateElement)
   __fictAssign(node, props, namespace, skipChildren, prevProps, skipRef, excludedProps)
 }
 
