@@ -2551,25 +2551,11 @@ if (
 // ============================================================================
 const selectorStrictEquality = (a: unknown, b: unknown): boolean => a === b
 
-interface SelectorObserver {
+// These nodes never escape the selector. Calling signalOper as a method
+// shares both the read/write implementation and the release hook across keys.
+interface SelectorObserver<U> extends SignalNode<boolean> {
+  key: U
   signal: SignalAccessor<boolean>
-}
-
-function createSelectorSignal(value: boolean, onUnwatched: () => void): SignalAccessor<boolean> {
-  const node: SignalNode<boolean> = {
-    currentValue: value,
-    pendingValue: value,
-    subs: undefined,
-    subsTail: undefined,
-    flags: Mutable,
-    __id: undefined,
-    onUnwatched,
-  }
-  if (isDev) registerSignalDevtools(node)
-  const accessor = (signalOper<boolean>).bind(node) as SignalAccessor<boolean> &
-    Record<symbol, boolean>
-  accessor[SIGNAL_MARKER] = true
-  return accessor
 }
 
 /**
@@ -2586,8 +2572,14 @@ export function createSelector<T, U = T>(
 ): (key: U) => boolean {
   let current = untrack(source)
   let stopped = false
-  const observers = new Map<U, SelectorObserver>()
+  const observers = new Map<U, SelectorObserver<U>>()
   const usesStrictEquality = equalityFn === selectorStrictEquality
+
+  function releaseObserver(this: SelectorObserver<U>) {
+    // An older consumer may detach after the selector was disposed and read
+    // again. Only remove the observer that lost its final subscription.
+    if (observers.get(this.key) === this) observers.delete(this.key)
+  }
 
   const dispose = effect(() => {
     const next = source()
@@ -2599,16 +2591,16 @@ export function createSelector<T, U = T>(
       // default selector predicate uses strict equality, so NaN never matches.
       if (next === next) observers.get(next as unknown as U)?.signal(true)
     } else {
-      const updates: [SignalAccessor<boolean>, boolean][] = []
+      const updates: [SelectorObserver<U>, boolean][] = []
       for (const [key, observer] of observers) {
         const wasSelected = equalityFn(key, current)
         const isSelected = equalityFn(key, next)
         if (wasSelected !== isSelected) {
-          updates.push([observer.signal, isSelected])
+          updates.push([observer, isSelected])
         }
       }
       for (const [observer, isSelected] of updates) {
-        observer(isSelected)
+        observer.signal(isSelected)
       }
     }
 
@@ -2626,13 +2618,19 @@ export function createSelector<T, U = T>(
 
     let observer = observers.get(key)
     if (!observer) {
+      const value = equalityFn(key, current)
       observer = {
-        signal: createSelectorSignal(equalityFn(key, current), () => {
-          // A disposed selector may have been read again before an older
-          // consumer detaches. Only release the observer that owns this hook.
-          if (observers.get(key) === observer) observers.delete(key)
-        }),
+        key,
+        currentValue: value,
+        pendingValue: value,
+        subs: undefined,
+        subsTail: undefined,
+        flags: Mutable,
+        __id: undefined,
+        signal: signalOper as SignalAccessor<boolean>,
+        onUnwatched: releaseObserver,
       }
+      if (isDev) registerSignalDevtools(observer)
       observers.set(key, observer)
     }
     return observer.signal()

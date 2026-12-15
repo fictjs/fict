@@ -128,6 +128,39 @@ describe('selector subscriptions', () => {
     }
   })
 
+  it('shares a key until its last consumer detaches and reinitializes it on demand', () => {
+    const selected = createSignal(1)
+    const owner = createRoot(() => createSelector(() => selected()))
+    const first: boolean[] = []
+    const second: boolean[] = []
+    const watch = (values: boolean[]) =>
+      createEffect(() => {
+        values.push(owner.value(1))
+      })
+    const stopFirst = watch(first)
+    const stopSecond = watch(second)
+    try {
+      batch(() => selected(2))
+      stopFirst()
+      batch(() => selected(1))
+      expect(first).toEqual([true, false])
+      expect(second).toEqual([true, false, true])
+      stopSecond()
+      batch(() => selected(3))
+      const stopAgain = watch(first)
+      try {
+        batch(() => selected(1))
+        expect(first).toEqual([true, false, false, true])
+      } finally {
+        stopAgain()
+      }
+    } finally {
+      stopFirst()
+      stopSecond()
+      owner.dispose()
+    }
+  })
+
   it('retains only the live keys of a consumer that changes its selection key', () => {
     const selected = createSignal(-1)
     const key = createSignal(0)
