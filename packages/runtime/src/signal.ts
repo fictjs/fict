@@ -1139,11 +1139,11 @@ function commitUnobservedSignal(node: SignalNode): void {
 
 function releaseCleanupSnapshots(): void {
   releaseUnobservedSignals()
-  for (const node of cleanupSnapshotNodes) {
+  while (cleanupSnapshotNodes.length) {
+    const node = cleanupSnapshotNodes.pop()!
     node.prevValue = undefined
     node.prevFlushId = undefined
   }
-  cleanupSnapshotNodes.length = 0
 }
 /**
  * Update a signal node
@@ -1401,7 +1401,8 @@ function drainQueue(queue: EffectNode[], priority: 1 | 2): void {
       effect.queuedPriority = undefined
       runEffect(effect)
     }
-    queue.length = 0
+    // Clear consumed entries without discarding capacity on small queues.
+    while (queue.length) queue.pop()
   } finally {
     // A preemption or ordinary effect failure leaves the unprocessed suffix
     // pending. The throwing effect itself has already consumed its slot.
