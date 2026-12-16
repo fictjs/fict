@@ -409,6 +409,30 @@ try {
     assert.equal(host.firstChild, null, label + ' failed to release the resumed root')
     assert.throws(() => loader.__fictUseLexicalScope(id, []), /Missing resumed scope/)
     dispose()
+
+    // Session flags may change after entry. Both module formats must read
+    // the current mode and share the host factory with the rendering entry.
+    const session = internal.__fictCreateSSRSession()
+    function Child() {
+      return 'ready'
+    }
+    const view = () => ({ type: Child, props: {} })
+    internal.__fictRunWithSSRSession(session, () => {
+      session.ssrEnabled = true
+      const stop = runtime.render(view, host)
+      assert.equal(host.firstChild.nodeType, Node.COMMENT_NODE)
+      stop()
+      session.captureScopes = true
+      const release = runtime.render(view, host)
+      const scope = host.firstChild
+      assert.equal(scope.localName, 'fict-host', label)
+      assert.equal(session.scopeRegistry.get(scope.getAttribute('data-fict-s'))?.host, scope)
+      release()
+      assert.equal(session.scopeRegistry.size, 0)
+    })
+    const stop = runtime.render(view, host)
+    assert.equal(host.firstChild.nodeType, Node.TEXT_NODE)
+    stop()
   }
 
   for (const [label, runtime, jsxRuntime, factoryName] of [

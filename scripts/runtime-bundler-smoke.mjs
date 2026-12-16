@@ -145,9 +145,13 @@ if (
     return readFileSync(bundlePath, 'utf8')
   }
   const hydrationDiagnostic = '[fict/hydration] Missing DOM node while claiming'
+  const hostDiagnostic = 'Cannot create resumable <fict-host>'
   const client = buildEntry()
   if (client.includes(hydrationDiagnostic)) {
     fail('A client-only bundle retained the template hydration matcher.')
+  }
+  if (client.includes(hostDiagnostic)) {
+    fail('A client-only bundle retained the SSR scope host implementation.')
   }
 
   const runtimeRequire = createRequire(path.join(runtimeDir, 'package.json'))
@@ -194,7 +198,58 @@ if (host.firstChild) throw new Error('Hydration failed to release its child node
     if (!hydrating.includes(hydrationDiagnostic)) {
       fail('Hydration bundle did not retain its template matcher.')
     }
+    if (hydrating.includes(hostDiagnostic)) {
+      fail('A hydration bundle retained the SSR scope host implementation.')
+    }
     await import(pathToFileURL(bundlePath).href + '?hydrate')
+
+    // Build each activation path alone. An unrelated import must not be what
+    // keeps the scope host builder reachable in a tree-shaken application.
+    for (const [activate, setup, teardown] of [
+      ['__fictEnableSSR', 'activate()', 'disableSSR()'],
+      ['__fictEnableResumable', 'activate()', 'disableResumable()'],
+      ['__fictRunWithSSRSession', 'activate(session, check)', ''],
+      [
+        '__fictInstallSSRSessionCarrier',
+        'const restore = activate({ getStore: () => session })',
+        'restore()',
+      ],
+    ]) {
+      writeFileSync(
+        entryPath,
+        `import { render } from '@fictjs/runtime'
+import {
+  ${activate} as activate, __fictDisableSSR as disableSSR,
+  __fictDisableResumable as disableResumable, __fictCreateSSRSession,
+  __fictGetScopeRegistry,
+} from '@fictjs/runtime/internal'
+
+const session = __fictCreateSSRSession()
+session.ssrEnabled = session.captureScopes = true
+const container = document.createElement('div')
+const view = () => ({ type: function Child() { return 'child' }, props: {} })
+function check() {
+  const stop = render(view, container)
+  const host = container.firstChild
+  const registry = __fictGetScopeRegistry()
+  if (host.localName !== 'fict-host' || host.textContent !== 'child' ||
+      registry.get(host.getAttribute('data-fict-s'))?.host !== host) {
+    throw new Error('Missing bundled scope host for ${activate}')
+  }
+  stop()
+  if (registry.size) throw new Error('Unmount retained an SSR scope')
+}
+${setup}
+${activate === '__fictRunWithSSRSession' ? '' : 'check()'}
+${teardown}
+const stop = render(view, container)
+if (container.firstChild.nodeType !== 3) throw new Error('Scope capture leaked to client render')
+stop()
+`,
+      )
+      if (!buildEntry().includes(hostDiagnostic)) fail(`Missing SSR guard for ${activate}`)
+      await import(pathToFileURL(bundlePath).href + '?' + activate)
+    }
   } finally {
     for (const [name, value] of previousGlobals) {
       if (value === undefined) {
@@ -209,4 +264,4 @@ if (host.firstChild) throw new Error('Hydration failed to release its child node
   rmSync(smokeDir, { recursive: true, force: true })
 }
 
-console.log('[runtime-bundler-smoke] Client-only rendering and hydration both passed.')
+console.log('[runtime-bundler-smoke] Client rendering, hydration and resumable hosts passed.')

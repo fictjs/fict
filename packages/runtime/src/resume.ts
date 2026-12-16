@@ -1,28 +1,37 @@
 import type { HookContext } from './hooks'
 import { materializePropsForSnapshot, unwrapProps } from './props'
+import { createResumableHost, getScopeRegistry, type ScopeRecord } from './resumable-host'
 import {
-  getScopeRegistry,
   getSSRSession,
   resumedScopeHosts,
-  type ScopeRecord,
   setResumableEnabled,
+  setScopeHostFactory,
 } from './resume-context'
 import { batch, createSignal, isSignal } from './signal'
-import { __fictGetCurrentSSRSession, __fictResetSSRSession } from './ssr-session'
+import {
+  __fictGetCurrentSSRSession,
+  __fictResetSSRSession,
+  installSSRSessionCarrier,
+  runWithSSRSession,
+  type FictSSRSession,
+  type FictSSRSessionCarrier,
+} from './ssr-session'
 import { createStore, isStoreProxy, unwrapStore } from './store'
 
 export {
-  __fictGetComponentMeta,
   __fictGetScopeRegistry,
   __fictGetScopesForBoundary,
+  __fictRegisterScope,
+  __fictSetSSRScopeIdentifierPrefix,
+  type ScopeRecord,
+} from './resumable-host'
+export {
+  __fictGetComponentMeta,
   __fictIsResumable,
   __fictIsSSR,
   __fictRegisterResumedScopeTeardown,
-  __fictRegisterScope,
   __fictSetComponentMeta,
-  __fictSetSSRScopeIdentifierPrefix,
   type ComponentMeta,
-  type ScopeRecord,
 } from './resume-context'
 
 // ============================================================================
@@ -262,7 +271,21 @@ function resetSSRTrackingState(session = getSSRSession()): void {
   disposeResumedScopes(resumedScopes.keys())
 }
 
+// A caller can supply a session with scope capture already enabled,
+// including via an async carrier. Suspense only re-enters existing
+// sessions and can use the lower-level runner directly.
+export function __fictRunWithSSRSession<T>(session: FictSSRSession, fn: () => T): T {
+  setScopeHostFactory(createResumableHost)
+  return runWithSSRSession(session, fn)
+}
+
+export function __fictInstallSSRSessionCarrier(carrier: FictSSRSessionCarrier): () => void {
+  setScopeHostFactory(createResumableHost)
+  return installSSRSessionCarrier(carrier)
+}
+
 export function __fictEnableSSR(captureScopes = true): void {
+  setScopeHostFactory(createResumableHost)
   const session = getSSRSession()
   resetSSRTrackingState(session)
   session.ssrEnabled = true
@@ -276,6 +299,7 @@ export function __fictDisableSSR(): void {
 }
 
 export function __fictEnableResumable(): void {
+  setScopeHostFactory(createResumableHost)
   setResumableEnabled(true)
 }
 

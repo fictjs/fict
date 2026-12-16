@@ -29,7 +29,7 @@ import {
 import { insertNodesBefore, removeNodes, toNodeArray } from './node-ops'
 import { resetKeysChanged } from './reset-keys'
 import { createSignal, hasAsyncReadConsumer, registerAsyncSuspension, untrack } from './signal'
-import { __fictGetCurrentSSRSession, __fictRunWithSSRSession } from './ssr-session'
+import { __fictGetCurrentSSRSession, runWithSSRSession } from './ssr-session'
 import { __fictGetSSRStreamHooks, __fictPopSSRBoundary, __fictPushSSRBoundary } from './ssr-stream'
 import { retainSuspenseToken } from './suspense-lease'
 import type { BaseProps, FictNode, SuspenseToken } from './types'
@@ -84,7 +84,7 @@ export function Suspense(props: SuspenseProps): FictNode {
       : props.fallback
 
   const runInCapturedSSRSession = <T>(fn: () => T): T =>
-    ssrSession ? __fictRunWithSSRSession(ssrSession, fn) : fn()
+    ssrSession ? runWithSSRSession(ssrSession, fn) : fn()
 
   const cleanupActive = () => {
     renderGeneration++

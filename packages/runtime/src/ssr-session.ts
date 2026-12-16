@@ -39,7 +39,7 @@ export function __fictCreateSSRSession(): FictSSRSession {
   }
 }
 
-export function __fictRunWithSSRSession<T>(session: FictSSRSession, fn: () => T): T {
+export function runWithSSRSession<T>(session: FictSSRSession, fn: () => T): T {
   const release = __fictRetainSSRSession()
 
   let result: T
@@ -92,7 +92,7 @@ export function __fictGetCurrentSSRSession(): FictSSRSession | null {
   return sessionCarrier?.getStore() ?? sessionStack[sessionStack.length - 1] ?? null
 }
 
-export function __fictInstallSSRSessionCarrier(carrier: FictSSRSessionCarrier): () => void {
+export function installSSRSessionCarrier(carrier: FictSSRSessionCarrier): () => void {
   const registration = { carrier, active: true }
   carrierRegistrations.push(registration)
   sessionCarrier = carrier

@@ -50,6 +50,8 @@ export {
 // ============================================================================
 
 export {
+  __fictRunWithSSRSession,
+  __fictInstallSSRSessionCarrier,
   __fictEnableSSR,
   __fictDisableSSR,
   __fictIsSSR,
@@ -80,9 +82,7 @@ export {
 export { __fictEnterHydration, __fictExitHydration, __fictIsHydrating } from './hydration'
 export {
   __fictCreateSSRSession,
-  __fictRunWithSSRSession,
   __fictGetCurrentSSRSession,
-  __fictInstallSSRSessionCarrier,
   __fictRetainSSRSession,
   __fictIsSSRSessionActive,
   type FictSSRSession,

@@ -53,7 +53,6 @@ import { assertValidDOMAttributeName, assertValidDOMElementName } from './dom-na
 import {
   type ElementNamespaceContext,
   type RenderNamespaceContext as NamespaceContext,
-  HTML_NS,
   MATHML_NS,
   SVG_NS,
   resolveChildNamespace,
@@ -106,9 +105,9 @@ import { toNodeArray } from './node-ops'
 import { createPropsProxy, unwrapProps } from './props'
 import { runComponentRender } from './render-phase'
 import {
+  createScopeHost,
   __fictIsResumable,
   __fictIsSSR,
-  __fictRegisterScope,
   __fictGetComponentMeta,
   __fictRegisterResumedScopeTeardown,
 } from './resume-context'
@@ -122,53 +121,6 @@ export interface HydrateComponentOptions {
   onHydrationIssue?: HydrationIssueHandler | undefined
   strictHydration?: boolean | undefined
 }
-
-const FOREIGN_CONTENT_HTML_BREAKOUT_TAGS = new Set([
-  'b',
-  'big',
-  'blockquote',
-  'body',
-  'br',
-  'center',
-  'code',
-  'dd',
-  'div',
-  'dl',
-  'dt',
-  'em',
-  'embed',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'head',
-  'hr',
-  'i',
-  'img',
-  'li',
-  'listing',
-  'menu',
-  'meta',
-  'nobr',
-  'ol',
-  'p',
-  'pre',
-  'ruby',
-  's',
-  'small',
-  'span',
-  'strong',
-  'strike',
-  'sub',
-  'sup',
-  'table',
-  'tt',
-  'u',
-  'ul',
-  'var',
-])
 
 const isDev =
   typeof __DEV__ !== 'undefined'
@@ -501,71 +453,6 @@ export const __fictElementNamespaceMatches = /* @__PURE__ */ Object.assign(
   },
 )
 
-function getDirectElementRoots(node: Node): Element[] {
-  const roots = node.nodeType === 11 ? Array.from(node.childNodes) : [node]
-  return roots.filter((root): root is Element => root.nodeType === 1)
-}
-
-function getElementNamespaceContext(element: Element): ElementNamespaceContext | null {
-  if (element.namespaceURI === SVG_NS) return 'svg'
-  if (element.namespaceURI === MATHML_NS) return 'mathml'
-  if (element.namespaceURI === null || element.namespaceURI === HTML_NS) return 'html'
-  return null
-}
-
-function describeElementNamespace(
-  namespace: ElementNamespaceContext | null,
-  element?: Element,
-): string {
-  if (namespace === 'svg') return 'the SVG namespace'
-  if (namespace === 'mathml') return 'the MathML namespace'
-  if (namespace === 'html') return 'the HTML namespace'
-  return `foreign namespace ${JSON.stringify(element?.namespaceURI ?? '<unknown>')}`
-}
-
-function resolveBrowserParsedRootNamespace(
-  root: Element,
-  physicalHostChildNamespace: NamespaceContext,
-): { namespace: ElementNamespaceContext; leavesHost: boolean } {
-  const tagName = root.localName.toLowerCase()
-  const isForeignContext =
-    physicalHostChildNamespace === 'svg' || physicalHostChildNamespace === 'mathml'
-  const breaksOut =
-    isForeignContext &&
-    (FOREIGN_CONTENT_HTML_BREAKOUT_TAGS.has(tagName) ||
-      (tagName === 'font' &&
-        (root.hasAttribute('color') || root.hasAttribute('face') || root.hasAttribute('size'))))
-  if (breaksOut) return { namespace: 'html', leavesHost: true }
-  return {
-    namespace: resolveNamespace(tagName, physicalHostChildNamespace),
-    leavesHost: false,
-  }
-}
-
-function assertResumableHostPreservesRootNamespaces(
-  content: Node,
-  physicalHostChildNamespace: NamespaceContext,
-  componentType: string,
-): void {
-  for (const root of getDirectElementRoots(content)) {
-    const actualNamespace = getElementNamespaceContext(root)
-    const reparsed = resolveBrowserParsedRootNamespace(root, physicalHostChildNamespace)
-    if (!reparsed.leavesHost && actualNamespace === reparsed.namespace) continue
-
-    const parserEffect = reparsed.leavesHost
-      ? `the HTML parser would exit foreign content, recreate it in ${describeElementNamespace(reparsed.namespace)}, and move it outside the host`
-      : `the physical host would make an HTML parser recreate it in ${describeElementNamespace(reparsed.namespace)}`
-
-    throw new Error(
-      `[fict] Cannot create resumable <fict-host> for component ${JSON.stringify(componentType)} around direct <${root.localName}>. ` +
-        `The logical component call-site creates that root in ${describeElementNamespace(actualNamespace, root)}, ` +
-        `but ${parserEffect}. ` +
-        'An element wrapper cannot preserve transparent component namespace semantics here. ' +
-        'Range-based scope anchors (range-v3) are required for this resumable boundary.',
-    )
-  }
-}
-
 function resolveOwnerDocument(ownerDocument?: Document): Document {
   return ownerDocument ?? getCurrentRoot()?.ownerDocument ?? document
 }
@@ -734,49 +621,19 @@ function createElementWithContext(
         })
         onCleanup(() => hook.componentUnmount?.(componentId))
       }
-      if (__fictIsResumable() && !__fictIsHydrating()) {
-        // Components are logically transparent: create their roots in the
-        // original call-site namespace, not as children of the physical host.
-        const content = createElementWithContext(rendered as FictNode, namespace, ownerDocument)
-        const hostNamespace = resolveNamespace('fict-host', namespace)
-        const host =
-          hostNamespace === 'svg'
-            ? ownerDocument.createElementNS(SVG_NS, 'fict-host')
-            : hostNamespace === 'mathml'
-              ? ownerDocument.createElementNS(MATHML_NS, 'fict-host')
-              : ownerDocument.createElement('fict-host')
-        const physicalHostChildNamespace = resolveChildNamespace(hostNamespace, host)
-        assertResumableHostPreservesRootNamespaces(
-          content,
-          physicalHostChildNamespace,
-          componentType,
-        )
-        host.setAttribute('data-fict-host', '')
-        if (hostNamespace === 'html' && (host as HTMLElement).style) {
-          ;(host as HTMLElement).style.display = 'contents'
-        }
-        const meta = componentMeta
-        const typeKey = componentType
-        __fictRegisterScope(ctx, host, typeKey, rawProps)
-        if (meta?.resume) {
-          host.setAttribute('data-fict-h', meta.resume)
-        }
-        if (isDocumentFragmentLike(content, ownerDocument)) {
-          host.append(...Array.from(content.childNodes))
-        } else {
-          host.appendChild(content)
-        }
-        if (hook && componentId !== undefined) {
-          mountElements = collectComponentMountElements(host)
-          annotateComponentElements(mountElements, componentId, componentName)
-        }
-        return host as DOMElement
-      }
-      const componentRoot = createElementWithContext(rendered as FictNode, namespace, ownerDocument)
+      // Check the mode before rendering any children. Nested renders can
+      // enter a different SSR session.
+      const makeHost =
+        createScopeHost && __fictIsResumable() && !__fictIsHydrating() ? createScopeHost : undefined
+      const content = createElementWithContext(rendered, namespace, ownerDocument)
+      const componentRoot = makeHost
+        ? makeHost(content, namespace, ownerDocument, ctx, componentType, rawProps, componentMeta)
+        : content
       if (hook && componentId !== undefined) {
         mountElements = collectComponentMountElements(componentRoot)
         annotateComponentElements(mountElements, componentId, componentName)
       }
+      if (makeHost) return componentRoot
       if (__fictIsSSR()) {
         const range = ownerDocument.createDocumentFragment()
         range.append(
