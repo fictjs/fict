@@ -2950,6 +2950,31 @@ describe('Binding Edge Cases', () => {
   })
 
   describe('addEventListener', () => {
+    it('keeps a replacement installed during native listener removal independently disposable', () => {
+      const button = document.createElement('button')
+      const handler = vi.fn()
+      const first = bindEvent(button, 'click', () => {}, false)
+      const other = bindEvent(button, 'focus', () => {})
+      const remove = button.removeEventListener.bind(button)
+      let replacement = () => {}
+      const spy = vi
+        .spyOn(button, 'removeEventListener')
+        .mockImplementationOnce((name, fn, options) => {
+          remove(name, fn, options)
+          replacement = bindEvent(button, 'click', handler, false)
+        })
+      try {
+        first()
+        button.click()
+        replacement()
+        button.click()
+        expect(handler).toHaveBeenCalledOnce()
+      } finally {
+        spy.mockRestore()
+        other()
+      }
+    })
+
     it('handles null handler', () => {
       const el = document.createElement('button')
 

@@ -2498,12 +2498,14 @@ function removeStoredEventListener(
   if (!entry) return
   if (expected && (entry.listener as Invoker)[EVENT_CLEANUPS] !== expected) return
 
-  node.removeEventListener(name, entry.listener, entry.capture)
+  // A custom element may register the next listener from removeEventListener.
+  // Retire only this registration before calling into the element.
   if (!expected) releaseEvent(node, key, entry.listener)
   store.delete(key)
   if (store.size === 0) {
     delete host[EVENT_LISTENER_CACHE]
   }
+  node.removeEventListener(name, entry.listener, entry.capture)
 }
 
 function resolveEventData(value: unknown, event: Event): unknown {
