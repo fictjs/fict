@@ -3,7 +3,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { createAsyncMemo, type AsyncMemo } from '../src/async-memo'
 import { AsyncDisposedError, AsyncEmptyError } from '../src/async-state'
 import { createEffect } from '../src/effect'
-import { createRoot, onCleanup } from '../src/lifecycle'
+import { createRoot, getCurrentRoot, onCleanup } from '../src/lifecycle'
 import { createMemo } from '../src/memo'
 import {
   __resetReactiveState,
@@ -39,6 +39,28 @@ const drain = async () => {
 }
 
 describe('explicit async computed node', () => {
+  it('compacts out-of-order stops without changing mixed root cleanup order', () => {
+    const closed: number[] = []
+    const parent = createRoot(() => {
+      onCleanup(() => closed.push(-1))
+      const memos = Array.from({ length: 100 }, (_, index) => {
+        const memo = createAsyncMemo(() => {
+          onCleanup(() => closed.push(index))
+          return index
+        })
+        memo()
+        return memo
+      })
+      onCleanup(() => closed.push(100))
+      for (const memo of memos.slice(0, 98)) memo.dispose()
+      expect(getCurrentRoot()!.cleanups.length).toBeLessThanOrEqual(8)
+      expect(memos[97]!.latest()).toBe(97)
+      expect(closed).toHaveLength(98)
+    })
+    parent.dispose()
+    expect(closed.slice(98)).toEqual([100, 99, 98, -1])
+  })
+
   it('owns one input graph, starts lazily, and publishes readiness through that node', async () => {
     const input = signal(1)
     const request = deferred<number>()

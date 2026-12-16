@@ -1,4 +1,5 @@
 import { isAsyncPending } from './async-state'
+import { unregisterCleanup } from './cleanup-list'
 import {
   beginFlushGuard,
   beforeEffectRunGuard,
@@ -1623,8 +1624,11 @@ export function createAsyncGraphNode<T>(
       }
     })
   }
+  const index = node.root?.cleanups.length ?? 0
   const dispose = () => {
     if (node.disposed) return
+    // Manual disposal must not pin latest() in a still-live parent.
+    if (node.root && !node.root.destroying) unregisterCleanup(node.root.cleanups, index, dispose)
     try {
       onDispose(publish)
     } finally {

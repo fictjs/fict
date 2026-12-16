@@ -104,6 +104,24 @@ describe('Memory and Lifecycle Tests', () => {
   )
 
   it.skipIf(!collect)(
+    'releases manually disposed async results while the parent stays live',
+    async () => {
+      const owner = createRoot(() => {
+        const memo = createAsyncMemo(() => ({ bytes: new Uint8Array(1024 * 1024) }))
+        const result = new WeakRef(memo())
+        memo.dispose()
+        return result
+      })
+      try {
+        await collectGarbage()
+        expect(owner.value.deref() === undefined).toBe(true)
+      } finally {
+        owner.dispose()
+      }
+    },
+  )
+
+  it.skipIf(!collect)(
     'drops inherited roots from a retained disposer even when cleanup fails',
     async () => {
       const retained = (() => {
