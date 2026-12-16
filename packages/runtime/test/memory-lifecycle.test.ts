@@ -20,6 +20,7 @@ import {
 } from '../src/index'
 import { createSignal, effectScope, reactive } from '../src/advanced'
 import { beginFlushGuard, beforeEffectRunGuard, endFlushGuard } from '../src/cycle-guard'
+import { getCurrentRoot } from '../src/lifecycle'
 import { createRenderBinding } from '../src/effect'
 import { addEventListener, createKeyedList, createConditional, setClass } from '../src/internal'
 
@@ -50,6 +51,24 @@ describe('Memory and Lifecycle Tests', () => {
       collect!()
     }
   }
+
+  it.skipIf(!collect)(
+    'allows a disposed memo to outlive its owner without retaining it',
+    async () => {
+      const { memo, root } = (() => {
+        const owner = createRoot(() => ({
+          root: new WeakRef(getCurrentRoot()!),
+          memo: createMemo(() => 42),
+        }))
+        expect(owner.value.memo()).toBe(42)
+        owner.dispose()
+        return owner.value
+      })()
+      await collectGarbage()
+      expect(root.deref()).toBeUndefined()
+      expect(memo()).toBe(42)
+    },
+  )
 
   it.skipIf(!collect)('releases the first guarded effect without another flush', async () => {
     const ref = (() => {

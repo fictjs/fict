@@ -187,7 +187,7 @@ export interface ComputedNode<T = unknown> extends BaseNode {
   /** Getter function to compute the value */
   getter: (oldValue: T | undefined) => T
   /** Root context captured when the computed was created */
-  root?: RootContext
+  root?: RootContext | undefined
   /** Whether the getter has completed successfully at least once */
   hasValue?: boolean
   /** Whether the owning root permanently disposed this computed */
@@ -209,7 +209,7 @@ export interface ComputedNode<T = unknown> extends BaseNode {
   /** Owned async computations retain inputs while suspended consumers retry. */
   retainDependencies?: boolean
   /** Queue an activated async producer when its inputs may have changed. */
-  onInvalidate?: () => void
+  onInvalidate?: (() => void) | undefined
 }
 
 /**
@@ -1067,7 +1067,7 @@ function disposeNode(node: ReactiveNode): void {
 function disposeComputedPermanently<T>(node: ComputedNode<T>): void {
   if (node.disposed === true) return
   node.disposed = true
-  delete node.root
+  node.root = undefined
   disposeNode(node)
 }
 
@@ -1569,7 +1569,7 @@ export function createAsyncGraphNode<T>(
     try {
       onDispose(publish)
     } finally {
-      delete node.onInvalidate
+      node.onInvalidate = undefined
       disposeComputedPermanently(node)
     }
   }
