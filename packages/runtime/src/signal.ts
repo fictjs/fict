@@ -2499,13 +2499,13 @@ export function createSelector<T, U = T>(
   equalityFn: (key: U, value: T) => boolean = selectorStrictEquality,
 ): (key: U) => boolean {
   let current = untrack(source)
-  let stopped = false
+  let read: (() => T) | undefined = source
   const observers = new Map<U, KeyedSignal<U, boolean>>()
   const usesStrictEquality = equalityFn === selectorStrictEquality
 
-  const dispose = effect(() => {
-    const next = source()
-    if (current === next) return
+  const update = () => {
+    const next = read!()
+    if (!read || current === next) return
 
     if (usesStrictEquality) {
       observers.get(current as unknown as U)?.signal(false)
@@ -2517,6 +2517,7 @@ export function createSelector<T, U = T>(
       for (const [key, observer] of observers) {
         const wasSelected = equalityFn(key, current)
         const isSelected = equalityFn(key, next)
+        if (!read) return
         if (wasSelected !== isSelected) {
           updates.push([observer, isSelected])
         }
@@ -2527,19 +2528,25 @@ export function createSelector<T, U = T>(
     }
 
     current = next
-  })
-  registerManagedEffectCleanup(() => {
-    stopped = true
-    dispose()
+  }
+
+  // Both a root and a detached effect scope can end the selector. Escaped
+  // predicates keep the frozen answer without keeping the source or owner.
+  const release = () => {
+    read = undefined
     observers.clear()
-  })
+  }
+  registerManagedEffectCleanup(effectWithCleanup(update, undefined, undefined, undefined, release))
 
   return (key: U) => {
-    // Imperative reads need the current answer, not a retained subscription.
-    if (!getSignalSubscriber()) return equalityFn(key, stopped ? current : untrack(source))
+    if (!read || !getSignalSubscriber()) return equalityFn(key, read ? untrack(read) : current)
 
-    const observer =
-      observers.get(key) ?? createKeyedSignal(observers, key, equalityFn(key, current))
+    let observer = observers.get(key)
+    if (!observer) {
+      const selected = equalityFn(key, current)
+      if (!read) return selected
+      observer = createKeyedSignal(observers, key, selected)
+    }
     return observer.signal()
   }
 }

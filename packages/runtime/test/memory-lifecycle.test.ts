@@ -18,7 +18,7 @@ import {
   createContext,
   useContext,
 } from '../src/index'
-import { createSignal, effectScope, reactive } from '../src/advanced'
+import { createSelector, createSignal, effectScope, reactive } from '../src/advanced'
 import { beginFlushGuard, beforeEffectRunGuard, endFlushGuard } from '../src/cycle-guard'
 import { getCurrentRoot } from '../src/lifecycle'
 import { createRenderBinding } from '../src/effect'
@@ -75,6 +75,36 @@ describe('Memory and Lifecycle Tests', () => {
       await collectGarbage()
       expect(root.deref()).toBeUndefined()
       expect(memo()).toBe(42)
+    },
+  )
+
+  it.skipIf(!collect)(
+    'releases a disposed selector source, owner and future lookup keys',
+    async () => {
+      const escaped = (() => {
+        const source = createSignal(7)
+        const owner = createRoot(() => ({
+          root: new WeakRef(getCurrentRoot()!),
+          matches: createSelector<number, object | number>(() => source()),
+        }))
+        owner.dispose()
+        return { ...owner.value, source: new WeakRef(source) }
+      })()
+      let ref: WeakRef<object> | undefined
+      const stop = createEffect(() => {
+        const key = {}
+        ref = new WeakRef(key)
+        escaped.matches(key)
+      })
+      try {
+        await collectGarbage()
+        expect(escaped.source.deref()).toBeUndefined()
+        expect(escaped.root.deref()).toBeUndefined()
+        expect(ref?.deref()).toBeUndefined()
+        expect(escaped.matches(7)).toBe(true)
+      } finally {
+        stop()
+      }
     },
   )
 

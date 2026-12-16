@@ -6,6 +6,63 @@ import { getCurrentRoot } from '../src/lifecycle'
 import { effect as rawEffect, effectScope } from '../src/signal'
 
 describe('selector predicates', () => {
+  it.each(['source', 'predicate'])(
+    'keeps the last result when the %s disposes its owner',
+    stage => {
+      const selected = createSignal(1)
+      let dispose = () => {}
+      const owner = createRoot(() =>
+        createSelector<number>(
+          () => {
+            const next = selected()
+            if (next === 2 && stage === 'source') dispose()
+            return next
+          },
+          (key, value) => {
+            if (value === 2 && stage === 'predicate') dispose()
+            return key === value
+          },
+        ),
+      )
+      dispose = owner.dispose
+      const seen: boolean[] = []
+      const stop = createEffect(() => {
+        seen.push(owner.value(1))
+      })
+      try {
+        batch(() => selected(2))
+        expect(seen).toEqual([true])
+        expect(owner.value(1)).toBe(true)
+        expect(owner.value(2)).toBe(false)
+      } finally {
+        stop()
+        owner.dispose()
+      }
+    },
+  )
+
+  it('freezes both tracked and imperative reads when a detached scope stops', () => {
+    const selected = createSignal(1)
+    let matches!: (key: number) => boolean
+    const stop = effectScope(() => {
+      matches = createSelector(() => selected())
+    })
+    batch(() => selected(2))
+    stop()
+    batch(() => selected(3))
+    const seen: boolean[] = []
+    const stopObserver = createEffect(() => {
+      seen.push(matches(2), matches(3))
+    })
+    try {
+      expect([matches(2), matches(3)]).toEqual([true, false])
+      batch(() => selected(4))
+      expect(seen).toEqual([true, false])
+    } finally {
+      stopObserver()
+    }
+  })
+
   it('reads the latest source imperatively before flush and inside a batch', () => {
     const selected = createSignal(1)
     const root = createRoot(() => ({
