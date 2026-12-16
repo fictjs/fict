@@ -112,7 +112,6 @@ function createManagedEffect<T = void>(
     depsTail: undefined,
     subs: undefined,
     subsTail: undefined,
-    __id: undefined,
     cleanups: undefined,
     body: fn,
     read: prepare,

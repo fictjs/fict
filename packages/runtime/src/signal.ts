@@ -1502,7 +1502,6 @@ export function signal<T>(initialValue: T, options?: SignalOptions<T>): SignalAc
     subs: undefined,
     subsTail: undefined,
     flags: Mutable,
-    __id: undefined as number | undefined,
   }
   if (options?.equals !== undefined) s.equals = options.equals
   if (options?.name !== undefined) s.name = options.name
@@ -1593,7 +1592,6 @@ function createComputedNode<T>(
     depsTail: undefined,
     flags: 0,
     getter,
-    __id: undefined as number | undefined,
   }
   if (options?.equals !== undefined) c.equals = options.equals
   if (options?.name !== undefined) c.name = options.name
@@ -1841,7 +1839,6 @@ export function effectWithCleanup(
     runCleanup: cleanupRunner,
     onDispose: onDispose && (() => onDispose()),
     root: root ?? getCurrentRoot(),
-    __id: undefined,
   }
   // Only managed render bindings opt into one-shot release at startup.
   startEffect(e, options)
@@ -2585,7 +2582,6 @@ export function createKeyedSignal<K, T>(
     subs: undefined,
     subsTail: undefined,
     flags: Mutable,
-    __id: undefined,
     signal: signalOper as SignalAccessor<T>,
   }
   if (equals) node.equals = equals
