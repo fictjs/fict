@@ -9,6 +9,21 @@ import type { FictNode, FictVNode } from '../src/types'
 const dynamic = (read: () => FictNode) => reactive(read) as unknown as FictNode
 
 describe('VNode reconciliation', () => {
+  it('does not remove a replaced child adopted elsewhere when its old range detaches', () => {
+    const host = document.createElement('div')
+    const destination = document.createElement('div')
+    const swapped = createSignal(false)
+    const Row = () => dynamic(() => ({ type: swapped() ? 'b' : 'i', props: {} }))
+    const stop = render(() => dynamic(() => ({ type: Row, props: {} })), host)
+    const first = host.querySelector('i')!
+    batch(() => swapped(true))
+    expect(host.querySelector('b')).toBeTruthy()
+    destination.append(first)
+    host.replaceChildren()
+    stop()
+    expect(destination.firstChild).toBe(first)
+  })
+
   it.each(['value', 'prop:value'])('clears nullish %s on retained form controls', key => {
     const form = document.createElement('form')
     const value = createSignal<string | null | undefined>('yes')

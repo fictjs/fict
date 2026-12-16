@@ -62,6 +62,26 @@ describe('Memory and Lifecycle Tests', () => {
     }
   }
 
+  it.skipIf(!collect)('releases replaced contents of a live component range', async () => {
+    const version = createSignal(0)
+    function Row() {
+      return reactive(() => ({ type: version() ? 'b' : 'i', props: {} })) as unknown as FictNode
+    }
+    const stop = render(
+      () => reactive(() => ({ type: Row, props: {} })) as unknown as FictNode,
+      container,
+    )
+    try {
+      const first = new WeakRef(container.querySelector('i')!)
+      batch(() => version(1))
+      expect(container.querySelector('b')).toBeTruthy()
+      await collectGarbage()
+      expect(first.deref()).toBeUndefined()
+    } finally {
+      stop()
+    }
+  })
+
   it.skipIf(!collect).each([false, true])(
     'releases superseded props of a retained component (observed: %s)',
     async observed => {

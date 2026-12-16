@@ -59,7 +59,8 @@ interface Block {
   root?: RootContext
   start?: Comment
   end?: Comment
-  nodes: Node[]
+  /** Non-VNode values own a fixed list. VNodes own a live marker range. */
+  nodes?: Node[]
   mounted?: boolean
 }
 
@@ -71,13 +72,14 @@ export interface VNodePlan {
 }
 
 function currentNodes(block: Block): Node[] {
-  if (!block.start?.parentNode || !block.end) return block.nodes
+  if (block.nodes) return block.nodes
+  if (!block.start || !block.end) return []
   const nodes: Node[] = []
   for (let node: Node | null = block.start; node; node = node.nextSibling) {
     nodes.push(node)
     if (node === block.end) return nodes
   }
-  return block.nodes
+  return [block.start, block.end]
 }
 
 function disposeBlock(block: Block): void {
@@ -125,7 +127,7 @@ export function createVNodeReconciler(
     root.ownerDocument = evaluationRoot?.ownerDocument ?? owner
     root.renderNamespace = evaluationRoot?.renderNamespace ?? root.renderNamespace
     const value = signal(vnode)
-    const block: Block = { vnode, root, value, nodes: [] }
+    const block: Block = { vnode, root, value }
     root.mountBoundary = {
       parent: root.mountBoundary,
       deferred: new Set(),
@@ -147,10 +149,12 @@ export function createVNodeReconciler(
             const content = range
               ? hydrateRange(range.start.nextSibling, range.end, owner, render)
               : render()
-            block.nodes = [block.start, ...toNodeArray(content, owner), block.end]
+            // The live range owns its children. An initial node snapshot would
+            // pin replaced subtrees and could remove them from a new parent if
+            // the markers are later detached.
             if (!range) {
               const fragment = owner.createDocumentFragment()
-              fragment.append(...block.nodes)
+              fragment.append(block.start, ...toNodeArray(content, owner), block.end)
               restore()
               finalizePendingHydrationRepair(repair, fragment)
             }
