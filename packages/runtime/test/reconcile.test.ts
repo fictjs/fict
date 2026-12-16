@@ -92,6 +92,22 @@ describe('reconcileArrays', () => {
     expect(insert).toHaveBeenCalledTimes(3)
   })
 
+  it('follows subsequence links across a small reorder after a long stable prefix', () => {
+    const prefix = Array.from({ length: 2048 }, () => document.createTextNode('.'))
+    const rows = createNodes(['a', 'b', 'c', 'd', 'e'])
+    const end = document.createComment('end')
+    const previous = [...prefix, ...rows, end]
+    const next = [...prefix, rows[4]!, ...rows.slice(0, 4), end]
+    parent.append(...previous)
+    Object.defineProperty(parent, 'moveBefore', { value: undefined })
+    const insert = vi.spyOn(parent, 'insertBefore')
+
+    reconcileArrays(parent, previous, next)
+    expect(insert).toHaveBeenCalledTimes(1)
+    expect(insert).toHaveBeenCalledWith(rows[4], rows[0])
+    expect(Array.from(parent.childNodes)).toEqual(next)
+  })
+
   it('keeps a retained input focused across permutations without a native state-preserving move', () => {
     document.body.append(parent)
     Object.defineProperty(parent, 'moveBefore', { value: undefined })

@@ -52,13 +52,14 @@ export default function reconcileArrays(parent: ParentNode, previous: Node[], ne
         if (tails[middle]! < position) low = middle + 1
         else high = middle
       }
-      predecessors[position] = tails[low - 1]
+      // Keep absolute DOM positions, but store links only for the changed window.
+      predecessors[position - start] = tails[low - 1]
       tails[low] = position
     }
     let retained: number | undefined = tails[tails.length - 1]
     for (let i = end - 1; i >= start; i--) {
       const child = next[i]!
-      if (i === retained) retained = predecessors[i]
+      if (i === retained) retained = predecessors[i - start]
       else moveChildBefore(parent, child, anchor)
       anchor = child
     }
