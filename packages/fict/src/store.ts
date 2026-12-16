@@ -210,9 +210,14 @@ function getPropertyDescriptor(
   target: object,
   prop: string | symbol,
 ): PropertyDescriptor | undefined {
-  const own = Reflect.getOwnPropertyDescriptor(target, prop)
-  if (own) return own
+  // Keep the captured prototype walk off the common own-property path.
+  return Reflect.getOwnPropertyDescriptor(target, prop) ?? inheritedPropertyDescriptor(target, prop)
+}
 
+function inheritedPropertyDescriptor(
+  target: object,
+  prop: string | symbol,
+): PropertyDescriptor | undefined {
   // An inherited descriptor lookup may enter another store's proxy. This
   // bookkeeping must not subscribe a writer to changes on the prototype.
   return untrack(() => {
