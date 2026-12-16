@@ -25,6 +25,7 @@ import {
   registerRootCleanup,
   registerSuspenseHandler,
   withRootContext,
+  type MountBoundary,
 } from './lifecycle'
 import { insertNodesBefore, removeNodes, toNodeArray } from './node-ops'
 import { resetKeysChanged } from './reset-keys'
@@ -307,9 +308,8 @@ export function Suspense(props: SuspenseProps): FictNode {
     legacyLeases = undefined
     if (leases) for (const release of leases) release()
   }
-  const mountBoundary = {
+  const mountBoundary: MountBoundary = {
     parent: hostRoot?.mountBoundary,
-    deferred: new Set<ReturnType<typeof createRootContext>>(),
     shouldDefer: () => renderingMain > 0 || !!parked || untrack(() => pending()) > 0,
   }
   boundaryRoot.mountBoundary = mountBoundary
@@ -540,7 +540,7 @@ export function Suspense(props: SuspenseProps): FictNode {
       } finally {
         try {
           graphTokens.clear()
-          mountBoundary.deferred.clear()
+          mountBoundary.deferred = undefined
           cleanupParked()
         } finally {
           destroyRoot(boundaryRoot)

@@ -36,7 +36,7 @@ export interface RootContext {
 
 export interface MountBoundary {
   parent?: MountBoundary | undefined
-  deferred: Set<RootContext>
+  deferred?: Set<RootContext> | undefined
   shouldDefer: () => boolean
 }
 
@@ -167,11 +167,7 @@ export function flushOnMount(root: RootContext): void {
   let boundary = root.mountBoundary
   while (boundary) {
     if (boundary.shouldDefer()) {
-      if (!boundary.deferred.has(root)) {
-        const pending = boundary.deferred
-        pending.add(root)
-        root.cleanups.push(() => pending.delete(root))
-      }
+      ;(boundary.deferred ??= new Set()).add(root)
       return
     }
     boundary = boundary.parent
@@ -200,8 +196,10 @@ export function flushOnMount(root: RootContext): void {
 }
 
 export function flushDeferredMounts(boundary: MountBoundary): void {
-  const roots = Array.from(boundary.deferred)
-  boundary.deferred.clear()
+  const roots = boundary.deferred
+  if (!roots) return
+  // Detach the batch before callbacks can enqueue more work.
+  boundary.deferred = undefined
   for (const root of roots) {
     try {
       flushOnMount(root)
@@ -264,6 +262,11 @@ export function clearRoot(root: RootContext): void {
   try {
     runCleanupList(root.cleanups, root)
   } finally {
+    // A root can be queued at more than one level of a nested boundary.
+    // Cancel pending mounts without retaining a cleanup per deferral.
+    for (let boundary = root.mountBoundary; boundary; boundary = boundary.parent) {
+      boundary.deferred?.delete(root)
+    }
     if (root.onMountCallbacks) {
       root.onMountCallbacks.length = 0
     }

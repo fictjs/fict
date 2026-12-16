@@ -150,7 +150,6 @@ export function createVNodeReconciler(
     const block: Block = { vnode, root, value }
     root.mountBoundary = {
       parent: root.mountBoundary,
-      deferred: new Set(),
       shouldDefer: () => !block.mounted,
     }
     const previous = setActiveSub(undefined)

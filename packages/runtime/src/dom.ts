@@ -224,7 +224,6 @@ export function render(view: () => FictNode, container: HTMLElement): () => void
   const root = createRootContext()
   let committed = false
   const mountBoundary = {
-    deferred: new Set<RootContext>(),
     shouldDefer: () => !committed,
   }
   root.mountBoundary = mountBoundary
