@@ -656,11 +656,10 @@ function unwatched(dep: ReactiveNode): void {
     dep.depsTail = undefined
     dep.flags = MutableDirty
     purgeDeps(dep)
-  } else if (isKeyedSignal(dep) && dep.keyMap.get(dep.key) === dep) {
-    // A stale observer may detach after a selector has been read again.
-    dep.keyMap.delete(dep.key)
-  } else if (dep.flags & Dirty && 'currentValue' in dep) {
-    settleUnobservedSignal(dep)
+  } else {
+    // A late unsubscribe can only release the same observer.
+    if (isKeyedSignal(dep) && dep.keyMap.remove(dep)) return
+    if (dep.flags & Dirty && 'currentValue' in dep) settleUnobservedSignal(dep)
   }
 }
 /**
@@ -2554,10 +2553,28 @@ const selectorStrictEquality = (a: unknown, b: unknown): boolean => a === b
 // Internal keyed dependencies share the signal operator. Never pass an
 // unbound signal method to user code.
 export interface KeyedSignalIndex<K, T> {
-  get(key: K): KeyedSignal<K, T> | undefined
-  set(key: K, node: KeyedSignal<K, T>): void
-  delete(key: K): void
+  /** Install a missing key or return the observer already subscribed to it. */
+  insert(entry: KeyedSignal<K, T>): KeyedSignal<K, T> | undefined
+  /** Delete only if this exact observer still owns the key. */
+  remove(entry: KeyedSignal<K, T>): boolean
   selector?: EffectNode | undefined
+}
+
+export class KeyedSignalMap<K, T>
+  extends Map<K, KeyedSignal<K, T>>
+  implements KeyedSignalIndex<K, T>
+{
+  selector?: EffectNode | undefined
+
+  insert(entry: KeyedSignal<K, T>) {
+    const existing = this.get(entry.key)
+    if (!existing) this.set(entry.key, entry)
+    return existing
+  }
+
+  remove(entry: KeyedSignal<K, T>) {
+    return this.get(entry.key) === entry && this.delete(entry.key)
+  }
 }
 
 export interface KeyedSignal<K, T> extends SignalNode<T> {
@@ -2594,17 +2611,12 @@ export function createPropertySignal<K, T>(
 }
 
 function registerKeyedSignal<K, T>(node: KeyedSignal<K, T>): KeyedSignal<K, T> {
-  const { keyMap, key } = node
   if (isDev) registerSignalDevtools(node)
   // A proxy trap, selector predicate or DevTools hook may have installed a
   // reader while the initial value was being sampled. Keep its live edges.
-  const existing = keyMap.get(key)
-  if (existing) {
-    if (isDev) disposeSignalDevtools(node)
-    return existing
-  }
-  keyMap.set(key, node)
-  return node
+  const existing = node.keyMap.insert(node)
+  if (isDev && existing) disposeSignalDevtools(node)
+  return existing ?? node
 }
 
 // Selectors only notify changed keys. A cached memo can be pulled before
@@ -2675,7 +2687,7 @@ export function createSelector<T, U = T>(
   let current: T
   let read: (() => T) | undefined = source
   type Key = U | typeof negativeZeroKey
-  const observers: Map<Key, KeyedSignal<Key, boolean>> & KeyedSignalIndex<Key, boolean> = new Map()
+  const observers = new KeyedSignalMap<Key, boolean>()
   const usesStrictEquality = equalityFn === selectorStrictEquality
 
   const update = () => {

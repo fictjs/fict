@@ -1,10 +1,84 @@
 import { describe, expect, it } from 'vitest'
 
-import { batch, createEffect } from '../src/index'
+import { batch, createEffect, createRoot } from '../src/index'
 import { createStore } from '../src/store'
 import { __fictCreateStoreTracker } from '../src/store-tracking'
 
 describe('store property subscriptions', () => {
+  it.each(['list', 'promotion', 'map'])(
+    'keeps the replacement when an old reader detaches (%s)',
+    mode => {
+      const tracker = __fictCreateStoreTracker<number>()
+      const target = {}
+      if (mode === 'map') {
+        const stop = createEffect(() => tracker.track(target, 'initial', 0))
+        expect([...tracker.keys(target)]).toEqual(['initial'])
+        stop()
+      }
+      const first = createEffect(() => tracker.track(target, 'key', 1))
+      // Retain the old observer across the switch to the native map as well.
+      if (mode === 'promotion') expect([...tracker.keys(target)]).toEqual(['key'])
+      const old = tracker.get(target, 'key')!
+      first()
+      const late = createEffect(() => {
+        old.signal()
+      })
+      let reads = 0
+      const current = createEffect(() => {
+        tracker.track(target, 'key', 2)
+        reads++
+      })
+      try {
+        const replacement = tracker.get(target, 'key')!
+        expect(replacement).not.toBe(old)
+        late()
+        expect(tracker.get(target, 'key')).toBe(replacement)
+        batch(() => replacement.signal(3))
+        expect(reads).toBe(2)
+      } finally {
+        late()
+        current()
+      }
+      expect(tracker.get(target, 'key')).toBeUndefined()
+    },
+  )
+
+  it('preserves a reader that promotes the index during initialization', () => {
+    const target = {}
+    let first = true
+    let nestedReads = 0
+    let outerReads = 0
+    let dispose = () => {}
+    const tracker = __fictCreateStoreTracker<number>((object, key, value) => {
+      if (first) {
+        first = false
+        dispose = createRoot(() => {
+          createEffect(() => {
+            for (let i = 0; i < 13; i++) tracker.track(object, String(i), i)
+            tracker.track(object, key, value)
+            nestedReads++
+          })
+        }).dispose
+      }
+      return value
+    })
+    const stop = createEffect(() => {
+      tracker.track(target, 'key', 0)
+      outerReads++
+    })
+    try {
+      batch(() => tracker.get(target, 'key')!.signal(1))
+      expect([outerReads, nestedReads]).toEqual([2, 2])
+      stop()
+      batch(() => tracker.get(target, 'key')!.signal(2))
+      expect([outerReads, nestedReads]).toEqual([2, 3])
+    } finally {
+      stop()
+      dispose()
+    }
+    expect([...tracker.keys(target)]).toEqual([])
+  })
+
   it.each([5, 12, 13, 50])('keeps live insertion order with %i observed keys', count => {
     const tracker = __fictCreateStoreTracker<number>()
     const target = {}

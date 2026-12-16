@@ -1,6 +1,7 @@
 import {
   createPropertySignal,
   getSignalSubscriber,
+  KeyedSignalMap,
   type KeyedSignal,
   type KeyedSignalIndex,
   type SignalAccessor,
@@ -14,7 +15,7 @@ const MAX_LINEAR_KEYS = 12
 // and preserve native Map iteration when truncation can run user code.
 export class PropertySignals<T> implements KeyedSignalIndex<Key, T> {
   private head: PropertySignal<T> | undefined
-  table?: Map<Key, PropertySignal<T>>
+  table?: KeyedSignalMap<Key, T>
 
   get(key: Key) {
     if (this.table) return this.table.get(key)
@@ -23,38 +24,44 @@ export class PropertySignals<T> implements KeyedSignalIndex<Key, T> {
     return node
   }
 
-  set(key: Key, entry: PropertySignal<T>): void {
-    if (this.table) this.table.set(key, entry)
-    else this.replace(key, entry)
-  }
-
-  delete(key: Key): void {
-    if (this.table) this.table.delete(key)
-    else this.replace(key)
-  }
-
-  private replace(key: Key, entry?: PropertySignal<T>): void {
+  insert(entry: PropertySignal<T>): PropertySignal<T> | undefined {
+    if (this.table) return this.table.insert(entry)
+    // A reentrant reader may have claimed the key. Check while finding
+    // the insertion point so a miss only walks the list once here.
     let previous: PropertySignal<T> | undefined
     let current = this.head
     let count = 0
-    while (current && current.key !== key) {
+    while (current) {
+      if (current.key === entry.key) return current
       previous = current
       current = current.nextKey
       count++
     }
-    // Preserve insertion order and never keep a chain alive through an
-    // expired signal (it may still be in the current flush).
-    const tail = current?.nextKey
-    if (current) current.nextKey = undefined
-    if (entry) entry.nextKey = tail
-    if (previous) previous.nextKey = entry ?? tail
-    else this.head = entry ?? tail
-    if (count >= MAX_LINEAR_KEYS && entry) this.promote()
+    if (previous) previous.nextKey = entry
+    else this.head = entry
+    if (count >= MAX_LINEAR_KEYS) this.promote()
+    return undefined
+  }
+
+  remove(entry: PropertySignal<T>): boolean {
+    if (this.table) return this.table.remove(entry)
+    let previous: PropertySignal<T> | undefined
+    let current = this.head
+    while (current && current !== entry) {
+      previous = current
+      current = current.nextKey
+    }
+    if (!current) return false
+    if (previous) previous.nextKey = entry.nextKey
+    else this.head = entry.nextKey
+    // An expired observer can outlive the index until this flush ends.
+    entry.nextKey = undefined
+    return true
   }
 
   // Previously created signals keep using this index for final disposal.
   private promote() {
-    const table = new Map<Key, PropertySignal<T>>()
+    const table = new KeyedSignalMap<Key, T>()
     let node = this.head
     while (node) {
       table.set(node.key, node)
