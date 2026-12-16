@@ -385,7 +385,7 @@ test('strict selector import aliases track updates and dispose their owners', as
       try {
         assert.deepEqual(classes(), ['selected', ''])
         const initialReads = reads
-        assert.equal(initialReads, 2, 'one initial snapshot and one tracked source read')
+        assert.equal(initialReads, 1, 'the tracked read also initializes the selector')
         button.click()
         await flushRuntime()
         assert.deepEqual(classes(), ['', 'selected'])
