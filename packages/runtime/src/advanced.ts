@@ -129,3 +129,6 @@ export {
  * ```
  */
 export { createSignal, type Signal } from './signal'
+
+/** @internal Used only by the fict package. Keep the compiler entry out of the public store. */
+export { __fictCreateStoreTracker } from './store-tracking'

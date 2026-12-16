@@ -13,7 +13,7 @@
  */
 
 import { batch, untrack } from '@fictjs/runtime'
-import { createSignal, type Signal } from '@fictjs/runtime/advanced'
+import { __fictCreateStoreTracker } from '@fictjs/runtime/advanced'
 
 /** Function type for bound methods */
 type AnyFn = (...args: unknown[]) => unknown
@@ -58,25 +58,36 @@ const SKIP_MUTATION_WARNING_PROPS: (string | symbol)[] = [
   Symbol.toPrimitive,
 ]
 
-// Every signal bucket has a null prototype, so even "constructor" and
-// "__proto__" can be looked up directly without inherited cache entries.
-type SignalBucket = Record<string | symbol, Signal<unknown>>
-type PresenceSignalBucket = Record<string | symbol, Signal<boolean>>
-interface DescriptorSignalEntry {
-  signal: Signal<number>
-  version: number
+// Dev-only mutation detection must work even for imperative reads, without
+// creating a subscriber or registering global DevTools setters.
+const samples = new WeakMap<object, Map<string | symbol, unknown>>()
+
+function checkRawMutation(target: object, prop: string | symbol, value: unknown): void {
+  if (MUTATION_WARNED.has(target) || SKIP_MUTATION_WARNING_PROPS.includes(prop)) return
+  let values = samples.get(target)
+  if (!values) {
+    values = new Map()
+    samples.set(target, values)
+  }
+  if (!values.has(prop)) {
+    if (!getPropertyDescriptor(target, prop)?.get) values.set(prop, value)
+  } else if (!Object.is(values.get(prop), value) && !getPropertyDescriptor(target, prop)?.get) {
+    MUTATION_WARNED.add(target)
+    samples.delete(target)
+    console.warn(`[fict] Use $store for ${String(prop)}.`)
+  }
 }
 
-type DescriptorSignalBucket = Record<string | symbol, DescriptorSignalEntry>
-
-/** Cache of signals per object property */
-const SIGNAL_CACHE = new WeakMap<object, SignalBucket>()
-
-/** Cache of property-presence signals used by the `in` operator. */
-const PRESENCE_SIGNAL_CACHE = new WeakMap<object, PresenceSignalBucket>()
-
-/** Cache of descriptor-version signals used by reflection APIs. */
-const DESCRIPTOR_SIGNAL_CACHE = new WeakMap<object, DescriptorSignalBucket>()
+function updateSample(
+  target: object,
+  prop: string | symbol,
+  descriptor?: PropertyDescriptor,
+): void {
+  const values = samples.get(target)
+  if (!values?.has(prop)) return
+  if (descriptor && 'value' in descriptor) values.set(prop, descriptor.value)
+  else values.delete(prop)
+}
 
 /** Cache of bound methods to preserve function identity across reads */
 const ARRAY_MUTATORS = new Set([
@@ -102,38 +113,13 @@ function clearBoundMethod(target: object, prop: string | symbol, keep?: unknown)
 /** Special key for tracking iteration (Object.keys, for-in, etc.) */
 const ITERATE_KEY = Symbol('iterate')
 
-/** Tokens used to invalidate a value signal without evaluating or wrapping it. */
-const VALUE_INVALIDATIONS = new WeakSet<object>()
-
-function createValueInvalidation(): object {
-  const token = {}
-  VALUE_INVALIDATIONS.add(token)
-  return token
-}
-
-function isValueInvalidation(value: unknown): boolean {
-  return typeof value === 'object' && value !== null && VALUE_INVALIDATIONS.has(value)
-}
-
-/**
- * Get or create a signal for a specific property on a target object.
- * @internal
- */
-function getSignal(target: object, prop: string | symbol, initialValue: unknown): Signal<unknown> {
-  let signals = SIGNAL_CACHE.get(target)
-  if (!signals) {
-    signals = Object.create(null) as SignalBucket
-    SIGNAL_CACHE.set(target, signals)
-  }
-  // Getter results can change through other dependencies without a write
-  // to this key. Replacing the getter must invalidate even its first result.
-  return (signals[prop] ??= createSignal(
-    prop !== ITERATE_KEY && getPropertyDescriptor(target, prop)?.get
-      ? createValueInvalidation()
-      : initialValue,
-    { equals: Object.is },
-  ))
-}
+// Accessors can depend on other keys. An opaque token invalidates a getter
+// when it becomes a data property, even when the values happen to match.
+const values = /* @__PURE__ */ __fictCreateStoreTracker<unknown>((target, key, value) =>
+  key !== ITERATE_KEY && getPropertyDescriptor(target, key)?.get ? {} : value,
+)
+const presence = /* @__PURE__ */ __fictCreateStoreTracker<boolean>(trackedPresence)
+const descriptors = /* @__PURE__ */ __fictCreateStoreTracker<number>()
 
 // A store prototype already tracks its own keys. Track shadowing separately
 // so deleting an equal-valued override can subscribe to the prototype again.
@@ -143,55 +129,18 @@ function trackedPresence(target: object, prop: string | symbol): boolean {
     : Reflect.has(target, prop)
 }
 
-/**
- * Get or create a signal that tracks whether a property exists on a target.
- * Presence must be tracked separately from value so an own `undefined` key can
- * be distinguished from a missing key.
- * @internal
- */
-function getPresenceSignal(target: object, prop: string | symbol): Signal<boolean> {
-  let signals = PRESENCE_SIGNAL_CACHE.get(target)
-  if (!signals) {
-    signals = Object.create(null) as PresenceSignalBucket
-    PRESENCE_SIGNAL_CACHE.set(target, signals)
-  }
-  return (signals[prop] ??= createSignal(trackedPresence(target, prop)))
-}
-
-/** Notify `in` subscribers when a property's presence changes. */
 function triggerPresence(target: object, prop: string | symbol): void {
-  PRESENCE_SIGNAL_CACHE.get(target)?.[prop]?.(trackedPresence(target, prop))
+  presence.get(target, prop)?.signal(trackedPresence(target, prop))
 }
 
-/** Get or create a version signal for an own-property descriptor. */
-function getDescriptorSignal(target: object, prop: string | symbol): Signal<number> {
-  let signals = DESCRIPTOR_SIGNAL_CACHE.get(target)
-  if (!signals) {
-    signals = Object.create(null) as DescriptorSignalBucket
-    DESCRIPTOR_SIGNAL_CACHE.set(target, signals)
-  }
-  return (signals[prop] ??= { signal: createSignal(0), version: 0 }).signal
-}
-
-/** Notify descriptor consumers without reading the property's value. */
 function triggerDescriptor(target: object, prop: string | symbol): void {
-  const entry = DESCRIPTOR_SIGNAL_CACHE.get(target)?.[prop]
-  if (!entry) return
-  entry.version += 1
-  entry.signal(entry.version)
+  const entry = descriptors.get(target, prop)
+  if (entry) entry.signal(entry.pendingValue + 1)
 }
 
-/**
- * Trigger iteration signal to notify consumers that keys have changed.
- * @internal
- */
 function triggerIteration(target: object): void {
-  const signals = SIGNAL_CACHE.get(target)
-  const signal = signals?.[ITERATE_KEY]
-  if (signal) {
-    const current = untrack(() => signal()) as number
-    signal(current + 1)
-  }
+  const entry = values.get(target, ITERATE_KEY)
+  if (entry) entry.signal((entry.pendingValue as number) + 1)
 }
 
 // Deleting an own property may expose inherited data or an accessor. Keep
@@ -201,16 +150,17 @@ function publishVisibleValue(
   prop: string | symbol,
   own?: PropertyDescriptor,
 ): void {
-  const signal = SIGNAL_CACHE.get(target)?.[prop]
-  const descriptor = own ?? (signal && getPropertyDescriptor(target, prop))
+  const entry = values.get(target, prop)
+  if (isDev) updateSample(target, prop, own)
+  const descriptor = own ?? (entry && getPropertyDescriptor(target, prop))
   const value = descriptor?.value
   const exact = mustReturnExactDataValue(descriptor)
   clearBoundMethod(target, prop, !exact && value)
-  if (signal) {
+  if (entry) {
     // A frozen data property exposes the exact value, even if the raw
     // reference behind a previously proxied object or bound method is unchanged.
     const unwrap = exact && (typeof value === 'function' || PROXY_CACHE.has(value))
-    signal((descriptor && !('value' in descriptor)) || unwrap ? createValueInvalidation() : value)
+    entry.signal((descriptor && !('value' in descriptor)) || unwrap ? {} : value)
   }
   triggerPresence(target, prop)
 }
@@ -229,20 +179,24 @@ function notifyArrayLength(target: unknown[], before: PropertyDescriptor | undef
   const length = target.length
   const previous = before.value as number
   if (length === previous) return
-  const signals = SIGNAL_CACHE.get(target)
-  signals?.['length']?.(length)
+  values.get(target, 'length')?.signal(length)
+  if (isDev) updateSample(target, 'length', after)
   if (length < previous) {
     // Keep small removals (e.g. pop) proportional to the suffix. For a large
     // sparse truncation, visit tracked keys instead of billions of holes.
     if (previous - length <= 64) {
       for (let i = length; i < previous; i++) notifyRemovedProperty(target, String(i))
     } else {
-      const tracked = {
-        ...signals,
-        ...PRESENCE_SIGNAL_CACHE.get(target),
-        ...DESCRIPTOR_SIGNAL_CACHE.get(target),
+      const tracked = new Set(values.keys(target))
+      for (const key of presence.keys(target)) tracked.add(key)
+      for (const key of descriptors.keys(target)) tracked.add(key)
+      // Untracked method reads still bind and cache the array as receiver.
+      for (const key of BOUND_METHOD_CACHE.get(target)?.keys() ?? []) tracked.add(key)
+      if (isDev) {
+        for (const key of samples.get(target)?.keys() ?? []) tracked.add(key)
       }
-      for (const key of Object.keys(tracked)) {
+      for (const key of tracked) {
+        if (typeof key !== 'string') continue
         const index = Number(key)
         if (Number.isInteger(index) && String(index) === key && index >= length && index < previous)
           notifyRemovedProperty(target, key)
@@ -292,7 +246,8 @@ function notifyWrite(
   if (descriptorShapeChanged(before, after)) triggerIteration(target)
 
   if (Array.isArray(target) && target.length !== oldLength) {
-    SIGNAL_CACHE.get(target)?.['length']?.(target.length)
+    values.get(target, 'length')?.signal(target.length)
+    if (isDev) updateSample(target, 'length', { value: target.length })
     triggerDescriptor(target, 'length')
   }
 }
@@ -389,7 +344,7 @@ export function $store<T extends object>(initialValue: T): T {
     get(target, prop, receiver) {
       // A record inheriting from a store still needs its own proxy.
       if (prop === STORE_PROXY) return proxy
-      if (proxyOwner) getPresenceSignal(target, prop)()
+      if (proxyOwner) presence.track(target, prop, false)
 
       let currentValue: unknown
       try {
@@ -397,27 +352,12 @@ export function $store<T extends object>(initialValue: T): T {
       } catch (error) {
         // A consumer that catches a getter error must be able to retry, even
         // if the first successful value is undefined.
-        getSignal(target, prop, createValueInvalidation())()
+        values.track(target, prop, {})
         throw error
       }
-      // Always touch the signal so reference changes to this property are tracked,
-      // even if the value is an object we proxy further.
-      const signal = getSignal(target, prop, currentValue)
-      const trackedValue = signal()
-
-      // Remove "read-time write" - direct mutation is now undefined behavior
-      // In dev mode, warn once per object if we detect the underlying object was mutated directly
-      if (
-        isDev &&
-        !Object.is(currentValue, trackedValue) &&
-        !isValueInvalidation(trackedValue) &&
-        (!proxyOwner || Object.prototype.hasOwnProperty.call(target, prop)) &&
-        !getPropertyDescriptor(target, prop)?.get &&
-        !SKIP_MUTATION_WARNING_PROPS.includes(prop) &&
-        !MUTATION_WARNED.has(target)
-      ) {
-        MUTATION_WARNED.add(target)
-        console.warn(`[fict] Use $store for ${String(prop)}.`)
+      values.track(target, prop, currentValue)
+      if (isDev && (!proxyOwner || Object.prototype.hasOwnProperty.call(target, prop))) {
+        checkRawMutation(target, prop, currentValue)
       }
 
       if (typeof currentValue === 'function') {
@@ -461,7 +401,6 @@ export function $store<T extends object>(initialValue: T): T {
         return $store(currentValue as Record<string, unknown>)
       }
 
-      // For primitives (and functions), we return the signal value (which tracks the read)
       return currentValue
     },
 
@@ -488,18 +427,18 @@ export function $store<T extends object>(initialValue: T): T {
     },
 
     ownKeys(target) {
-      getSignal(target, ITERATE_KEY, 0)()
+      values.track(target, ITERATE_KEY, 0)
       return Reflect.ownKeys(target)
     },
 
     has(target, prop) {
-      getPresenceSignal(target, prop)()
+      presence.track(target, prop, false)
       return Reflect.has(target, prop)
     },
 
     getOwnPropertyDescriptor(target, prop) {
-      getDescriptorSignal(target, prop)()
-      getSignal(target, ITERATE_KEY, 0)()
+      descriptors.track(target, prop, 0)
+      values.track(target, ITERATE_KEY, 0)
       return Reflect.getOwnPropertyDescriptor(target, prop)
     },
 

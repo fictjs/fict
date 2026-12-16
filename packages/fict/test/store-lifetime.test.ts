@@ -1,0 +1,96 @@
+import { batch, createEffect, untrack } from '@fictjs/runtime'
+import { effectScope } from '@fictjs/runtime/advanced'
+import { describe, expect, it, vi } from 'vitest'
+
+import { $store } from '../src/store'
+
+describe('$store subscription lifetime', () => {
+  it('creates dependencies only for subscribers and releases the final reader', () => {
+    const registerSignal = vi.fn()
+    const disposeSignal = vi.fn()
+    const global = globalThis as typeof globalThis & { __FICT_DEVTOOLS_HOOK__?: unknown }
+    const previous = global.__FICT_DEVTOOLS_HOOK__
+    global.__FICT_DEVTOOLS_HOOK__ = { registerSignal, disposeSignal }
+    const state = $store<Record<string, number>>({ value: 1 })
+    const read = () => {
+      void state.value
+      void ('value' in state)
+      Object.getOwnPropertyDescriptor(state, 'value')
+      Reflect.ownKeys(state)
+    }
+    try {
+      read()
+      untrack(read)
+      effectScope(read)()
+      expect(registerSignal).not.toHaveBeenCalled()
+      const a = createEffect(read)
+      const b = createEffect(read)
+      expect(registerSignal).toHaveBeenCalledTimes(4)
+      a()
+      expect(disposeSignal).not.toHaveBeenCalled()
+      b()
+      expect(disposeSignal).toHaveBeenCalledTimes(4)
+
+      delete state.value
+      const seen: unknown[] = []
+      const stop = createEffect(() => {
+        read()
+        seen.push(
+          state.value,
+          'value' in state,
+          Object.getOwnPropertyDescriptor(state, 'value')?.value,
+        )
+      })
+      batch(() => {
+        state.value = 3
+      })
+      stop()
+      expect(seen).toEqual([undefined, false, undefined, 3, true, 3])
+      expect(registerSignal).toHaveBeenCalledTimes(8)
+      expect(disposeSignal).toHaveBeenCalledTimes(8)
+    } finally {
+      global.__FICT_DEVTOOLS_HOOK__ = previous
+    }
+  })
+
+  const collect = (globalThis as typeof globalThis & { gc?: () => void }).gc
+  it.skipIf(!collect)(
+    'forgets methods read without a subscriber before sparse truncation',
+    async () => {
+      const { ref, state } = (() => {
+        const method = () => 3
+        const raw: Array<() => number> = []
+        raw[100_000] = method
+        const state = $store(raw)
+        expect(state[100_000]!()).toBe(3)
+        state.length = 0
+        return { ref: new WeakRef(method), state }
+      })()
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 0))
+        collect!()
+      }
+      expect(ref.deref()).toBeUndefined()
+      expect(state.length).toBe(0)
+    },
+  )
+
+  it.skipIf(!collect)('releases overwritten values after their last reader detaches', async () => {
+    const { ref, state } = (() => {
+      const item = { value: 1 }
+      const state = $store({ item })
+      const stop = createEffect(() => {
+        void state.item
+      })
+      stop()
+      state.item = { value: 2 }
+      return { ref: new WeakRef(item), state }
+    })()
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 0))
+      collect!()
+    }
+    expect(ref.deref()).toBeUndefined()
+    expect(state.item.value).toBe(2)
+  })
+})
