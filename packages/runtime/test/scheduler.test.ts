@@ -139,6 +139,33 @@ describe('Multi-Priority Scheduler', () => {
       expect(order[2]).toBe('low:1')
     })
 
+    it.each([false, true])(
+      'preserves parent-first cleanup on an urgent child write (already queued: %s)',
+      queued => {
+        const parent = createSignal(0)
+        const child = createSignal(0)
+        const calls: string[] = []
+        const stop = createEffect(() => {
+          const generation = parent()
+          createEffect(() => {
+            calls.push(generation + '/' + child())
+          })
+        })
+        try {
+          batch(() => {
+            startTransition(() => {
+              if (queued) child(1)
+              parent(1)
+            })
+            child(2)
+          })
+          expect(calls).toEqual(['0/0', '1/2'])
+        } finally {
+          stop()
+        }
+      },
+    )
+
     it('keeps transition-only work in the low-priority queue', async () => {
       const lowA = createSignal(0)
       const lowB = createSignal(0)

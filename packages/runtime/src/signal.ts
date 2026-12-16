@@ -928,16 +928,23 @@ function valuesDiffer<T>(
 function notify(effect: ReactiveNode): void {
   // Most notifications have no watching parent. Only nested effects need a
   // stack so their owner can dispose stale children before they run.
+  const priority = isInTransition ? QueuedLow : QueuedHigh
   let children: EffectNode[] | undefined
   for (;;) {
     effect.flags &= ~Watching
     const parent = effect.subs?.sub
-    if (!parent || !(parent.flags & Watching)) break
+    // An already queued owner no longer has Watching set. An urgent child
+    // must still promote that owner before it can run against stale state.
+    if (
+      !parent ||
+      (!(parent.flags & Watching) &&
+        (priority !== QueuedHigh || (parent as EffectNode).queuedPriority !== QueuedLow))
+    )
+      break
     ;(children ??= []).push(effect as EffectNode)
     effect = parent
   }
 
-  const priority = isInTransition ? QueuedLow : QueuedHigh
   queueEffect(effect as EffectNode, priority)
   if (children) {
     for (let i = children.length - 1; i >= 0; i--) queueEffect(children[i]!, priority)
@@ -960,9 +967,7 @@ function queueEffect(effect: EffectNode, priority: 1 | 2): void {
 function promoteQueuedEffect(node: ReactiveNode): void {
   if (isInTransition) return
   const effect = node as EffectNode
-  if (effect.queuedPriority === QueuedLow) {
-    queueEffect(effect, QueuedHigh)
-  }
+  if (effect.queuedPriority === QueuedLow) notify(effect)
 }
 /**
  * Purge all dependencies from a subscriber
