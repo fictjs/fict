@@ -63,6 +63,57 @@ describe('List Helpers', () => {
     }
   })
 
+  it('tracks only live entries as a dense list gains internal and trailing holes', () => {
+    const rows = createSignal([1, 2, 3, 4, 5])
+    const keys: number[] = []
+    const list = createKeyedList<number>(
+      rows,
+      (item, index) => {
+        keys.push(index)
+        return item
+      },
+      (item, index) => {
+        const node = document.createElement('span')
+        createEffect(() => {
+          node.textContent = `${item()}@${index()} `
+        })
+        return [node]
+      },
+      true,
+      undefined,
+      undefined,
+      true,
+    )
+    try {
+      container.append(list.marker)
+      list.flush?.()
+      const three = container.children[2]
+      const sparse = [1, 2, 3, 4, 5]
+      delete sparse[1]
+      delete sparse[3]
+      delete sparse[4]
+      keys.length = 0
+      batch(() => rows(sparse))
+      expect(keys).toEqual([0, 2])
+      expect(container.textContent).toBe('1@0 3@2 ')
+      const trailing = [3, 1]
+      trailing.length = 5
+      keys.length = 0
+      batch(() => rows(trailing))
+      expect(keys).toEqual([0, 1])
+      expect(container.textContent).toBe('3@0 1@1 ')
+      expect(container.firstElementChild).toBe(three)
+      keys.length = 0
+      batch(() => rows(new Array<number>(5)))
+      expect(keys).toEqual([])
+      expect(container.children).toHaveLength(0)
+      batch(() => rows([1, 2, 3]))
+      expect(container.textContent).toBe('1@0 2@1 3@2 ')
+    } finally {
+      list.dispose()
+    }
+  })
+
   it('reads each key once when a duplicate prefix is followed by a reorder', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const items = createSignal([1, 1, 2, 3])

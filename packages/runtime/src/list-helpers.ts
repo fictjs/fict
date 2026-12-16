@@ -150,21 +150,26 @@ type FineGrainedRenderItem<T> = (
 
 // Capture length once, as Array.prototype.map does. Finish reading the source
 // before calling user keys or rendering. Only sparse inputs need an index map.
-function collectListEntries<T>(items: T[], skipHoles: boolean) {
+function collectListEntries<T>(items: T[], skipHoles: boolean, previousCount: number) {
   const length = items.length
-  const values: T[] = []
+  // Bound the initial allocation by the last rendered count. A sparse
+  // source (or proxy) can report a length far larger than its live entries.
+  const capacity = Number.isInteger(length) && length > 0 ? Math.min(length, previousCount) : 0
+  const values = new Array<T>(capacity)
+  let count = 0
   let indices: number[] | undefined
   for (let index = 0; index < length; index++) {
-    if (skipHoles && !(index in items)) {
+    if (skipHoles && !(index in items)) continue
+    if (count !== index) {
       if (!indices) {
-        indices = []
-        for (let i = 0; i < index; i++) indices.push(i)
+        indices = new Array<number>(capacity)
+        for (let i = 0; i < count; i++) indices[i] = i
       }
-      continue
+      indices[count] = index
     }
-    indices?.push(index)
-    values.push(items[index]!)
+    values[count++] = items[index]!
   }
+  if (count < capacity) values.length = count
   return { values, indices }
 }
 
@@ -813,7 +818,7 @@ function createFineGrainedKeyedList<T>(
       }
       releaseMapped()
       if (!inputs) return
-      const { values, indices } = collectListEntries(newItems, skipHoles)
+      const { values, indices } = collectListEntries(newItems, skipHoles, prevOrderedBlocks.length)
       if (!inputs) return
       const newCount = values.length
 
