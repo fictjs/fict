@@ -721,9 +721,7 @@ pub fn emit_program_with_trace(
         };
         program.body.extend(statements);
     }
-    let used_runtime_locals = referenced_identifier_names(&program);
-    let (import_source, runtime_helpers) =
-        render_runtime_imports(emit, &removed_derived, &used_runtime_locals);
+    let (import_source, runtime_helpers) = render_runtime_imports(emit, &removed_derived, &program);
     if !import_source.is_empty() {
         let parsed_imports = Parser::new(&allocator, &import_source, SourceType::mjs()).parse();
         if !parsed_imports.diagnostics.is_empty() {
@@ -3508,12 +3506,17 @@ fn quote_javascript_string(value: &str) -> String {
 fn render_runtime_imports(
     emit: &EmitProgram,
     inlined_derived: &BTreeSet<BindingId>,
-    used_locals: &BTreeSet<String>,
+    program: &Program<'_>,
 ) -> (String, Vec<String>) {
+    if emit.imports.is_empty() {
+        return Default::default();
+    }
+    let mut used = IdentifierCollector::default();
+    used.visit_program(program);
     let mut output = String::new();
     let mut helpers = Vec::new();
     for intent in &emit.imports {
-        if !used_locals.contains(&intent.local)
+        if !used.names.contains(intent.local.as_str())
             || helper_only_used_by_inlined_derived(emit, intent.helper, inlined_derived)
         {
             continue;
@@ -3530,21 +3533,6 @@ fn render_runtime_imports(
         output.push_str(";\n");
     }
     (output, helpers)
-}
-
-fn referenced_identifier_names(program: &Program<'_>) -> BTreeSet<String> {
-    #[derive(Default)]
-    struct Collector {
-        names: BTreeSet<String>,
-    }
-    impl<'a> Visit<'a> for Collector {
-        fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
-            self.names.insert(identifier.name.to_string());
-        }
-    }
-    let mut collector = Collector::default();
-    collector.visit_program(program);
-    collector.names
 }
 
 fn helper_only_used_by_inlined_derived(
@@ -7728,7 +7716,7 @@ fn ignore_inline_event_handler_return<'a>(
     collector.visit_expression(&handler);
     let mut parameter = "__fictArgs".to_owned();
     let mut suffix = 1_u32;
-    while collector.names.contains(&parameter) {
+    while collector.names.contains(parameter.as_str()) {
         parameter = format!("__fictArgs_{suffix}");
         suffix = suffix.saturating_add(1);
     }
@@ -7905,12 +7893,12 @@ fn binding_pattern_binds_name(pattern: &BindingPattern<'_>, name: &str) -> bool 
     }
 }
 #[derive(Default)]
-struct IdentifierCollector {
-    names: BTreeSet<String>,
+struct IdentifierCollector<'a> {
+    names: BTreeSet<&'a str>,
 }
-impl<'a> Visit<'a> for IdentifierCollector {
+impl<'a> Visit<'a> for IdentifierCollector<'a> {
     fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
-        self.names.insert(identifier.name.to_string());
+        self.names.insert(identifier.name.as_str());
     }
 }
 fn insertion_create_callback<'a>(
