@@ -1273,9 +1273,7 @@ export function scheduleFlush(): void {
   if (flushScheduled || !hasWork) return
   if (batchDepth > 0) return
   flushScheduled = true
-  enqueueMicrotask(() => {
-    flush()
-  })
+  enqueueMicrotask(flush)
 }
 /**
  * Flush all queued effects with priority-based scheduling
@@ -1297,133 +1295,76 @@ function flush(): void {
 
 function flushQueues(): void {
   beginFlushGuard()
-  let flushReported = false
-  const finishFlush = () => {
-    if (flushReported && isDev) {
-      flushEndDevtools()
+  try {
+    if (batchDepth > 0) return
+    flushScheduled = false
+    if (highPriorityQueue.length === 0 && lowPriorityQueue.length === 0) return
+
+    currentFlushId++
+    if (isDev) flushStartDevtools()
+    try {
+      drainQueue(highPriorityQueue, QueuedHigh)
+      drainQueue(lowPriorityQueue, QueuedLow)
+    } finally {
+      if (isDev) flushEndDevtools()
     }
+  } finally {
     endFlushGuard()
   }
-  if (batchDepth > 0) {
-    // If batching is active, defer until the batch completes
-    scheduleFlush()
-    finishFlush()
-    return
-  }
-  const hasWork = highPriorityQueue.length > 0 || lowPriorityQueue.length > 0
-  if (!hasWork) {
-    flushScheduled = false
-    finishFlush()
-    return
-  }
-  currentFlushId++
-  flushScheduled = false
-  if (isDev) {
-    flushStartDevtools()
-    flushReported = true
-  }
+}
 
-  const dropQueuesAfterGuardFailure = () => {
-    // fix: When cycle guard fails, drop the current queues to avoid microtask spin.
-    // Non-throwing guards, including the immutable production tier, recover by dropping queues.
-    for (let i = 0; i < highPriorityQueue.length; i++) {
-      const queued = highPriorityQueue[i]
-      if (queued) {
-        releaseTransitionWork(queued)
-        queued.queuedPriority = undefined
-        if (queued.disposed === true) continue
-        queued.flags = Watching
-      }
-    }
-    for (let i = 0; i < lowPriorityQueue.length; i++) {
-      const queued = lowPriorityQueue[i]
-      if (queued) {
-        releaseTransitionWork(queued)
-        queued.queuedPriority = undefined
-        if (queued.disposed === true) continue
-        queued.flags = Watching
-      }
-    }
-    highPriorityQueue.length = 0
-    lowPriorityQueue.length = 0
-    flushScheduled = false
-  }
-
-  let highIndex = 0
-  let lowIndex = 0
-  let completed = false
-  const checkCycleGuard = (effect: EffectNode) => {
-    try {
-      if (beforeEffectRunGuard(effect)) return true
-    } catch (error) {
-      // A guard failure must terminate the queue before propagating the error.
-      // Ordinary effect errors still reschedule siblings in the finally block.
-      dropQueuesAfterGuardFailure()
-      completed = true
-      throw error
-    }
-    dropQueuesAfterGuardFailure()
-    completed = true
-    return false
-  }
+function drainQueue(queue: EffectNode[], priority: 1 | 2): void {
+  let index = 0
   try {
-    // 1. Process all high-priority effects first
-    while (highIndex < highPriorityQueue.length) {
-      const e = highPriorityQueue[highIndex]!
-      if (e.queuedPriority !== QueuedHigh) {
-        highIndex++
+    while (index < queue.length) {
+      if (priority === QueuedLow && highPriorityQueue.length > 0) return
+      const effect = queue[index]!
+      if (effect.queuedPriority !== priority) {
+        index++
         continue
       }
-      if (!checkCycleGuard(e)) return
-      highIndex++
-      e.queuedPriority = undefined
-      runEffect(e)
+      if (!checkCycleGuard(effect)) return
+      index++
+      effect.queuedPriority = undefined
+      runEffect(effect)
     }
-    highPriorityQueue.length = 0
-    highIndex = 0
-
-    // 2. Process low-priority effects, interruptible by high priority
-    while (lowIndex < lowPriorityQueue.length) {
-      // Check if high priority work arrived during low priority execution
-      if (highPriorityQueue.length > 0) {
-        if (lowIndex > 0) {
-          lowPriorityQueue.copyWithin(0, lowIndex)
-          lowPriorityQueue.length -= lowIndex
-        }
-        scheduleFlush()
-        completed = true
-        return
-      }
-      const e = lowPriorityQueue[lowIndex]!
-      if (e.queuedPriority !== QueuedLow) {
-        lowIndex++
-        continue
-      }
-      if (!checkCycleGuard(e)) return
-      lowIndex++
-      e.queuedPriority = undefined
-      runEffect(e)
-    }
-    lowPriorityQueue.length = 0
-    completed = true
+    queue.length = 0
   } finally {
-    if (!completed) {
-      // An effect threw out of the flush. Drop the already-processed prefix
-      // and reschedule the remainder so sibling effects still observe this
-      // update instead of being silently stranded until the next write.
-      if (highIndex > 0 && highIndex <= highPriorityQueue.length) {
-        highPriorityQueue.copyWithin(0, highIndex)
-        highPriorityQueue.length -= highIndex
-      }
-      if (lowIndex > 0 && lowIndex <= lowPriorityQueue.length) {
-        lowPriorityQueue.copyWithin(0, lowIndex)
-        lowPriorityQueue.length -= lowIndex
+    // A preemption or ordinary effect failure leaves the unprocessed suffix
+    // pending. The throwing effect itself has already consumed its slot.
+    if (queue.length > 0) {
+      if (index > 0 && index <= queue.length) {
+        queue.copyWithin(0, index)
+        queue.length -= index
       }
       scheduleFlush()
     }
-    finishFlush()
   }
 }
+
+function checkCycleGuard(effect: EffectNode): boolean {
+  let allowed = false
+  try {
+    allowed = beforeEffectRunGuard(effect)
+    return allowed
+  } finally {
+    // Both a rejected run and a throwing guard must stop the entire feedback
+    // loop. Keep unrelated watchers available for future writes.
+    if (!allowed) {
+      for (const queue of [highPriorityQueue, lowPriorityQueue]) {
+        for (const queued of queue) {
+          releaseTransitionWork(queued)
+          queued.queuedPriority = undefined
+          if (!queued.disposed) queued.flags = Watching
+        }
+      }
+      highPriorityQueue.length = 0
+      lowPriorityQueue.length = 0
+      flushScheduled = false
+    }
+  }
+}
+
 // ============================================================================
 // Signal - Inline optimized version
 // ============================================================================

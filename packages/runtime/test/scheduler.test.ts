@@ -173,6 +173,48 @@ describe('Multi-Priority Scheduler', () => {
       expect(order.slice(1).sort()).toEqual(['low-a:1', 'low-b:1'])
     })
 
+    it.each([false, true])(
+      'resumes the low-priority suffix once after an urgent write (throw: %s)',
+      async shouldThrow => {
+        const source = createSignal(0)
+        const sibling = createSignal(0)
+        const urgent = createSignal(0)
+        const order: string[] = []
+        const stops = [
+          createEffect(() => {
+            if (!source()) return
+            order.push('first')
+            batch(() => urgent(1))
+            if (shouldThrow) throw new Error('low priority failed')
+          }),
+          createEffect(() => {
+            if (sibling()) order.push('second')
+          }),
+          createEffect(() => {
+            if (urgent()) order.push('urgent')
+          }),
+        ]
+
+        try {
+          const update = () =>
+            batch(() =>
+              startTransition(() => {
+                source(1)
+                sibling(1)
+              }),
+            )
+          if (shouldThrow) expect(update).toThrow('low priority failed')
+          else update()
+          expect(order).toEqual(['first'])
+          await tick()
+          await tick()
+          expect(order).toEqual(['first', 'urgent', 'second'])
+        } finally {
+          for (const stop of stops) stop()
+        }
+      },
+    )
+
     it('schedules high-priority work queued by the final low-priority effect', async () => {
       const low = createSignal(0)
       const high = createSignal(0)
