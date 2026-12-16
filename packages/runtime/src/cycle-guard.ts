@@ -1,4 +1,4 @@
-import { getSafeDevtoolsHook as getDevtoolsHook } from './devtools'
+import { reportDevtoolsCycle } from './devtools'
 
 const isDev =
   typeof __DEV__ !== 'undefined'
@@ -252,8 +252,7 @@ const reportCycle = (
   reason: string,
   detail: Record<string, unknown> | undefined = undefined,
 ): void => {
-  const hook = getDevtoolsHook()
-  hook?.cycleDetected?.(detail ? { reason, detail } : { reason })
+  reportDevtoolsCycle(reason, detail)
   try {
     console.warn(`[fict] cycle protection triggered: ${reason}`, detail ?? '')
   } catch {

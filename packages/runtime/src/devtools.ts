@@ -56,7 +56,7 @@ export interface FictDevtoolsHook {
   componentRender?: (id: number) => void
 }
 
-const requiredHookMethods = new Set<PropertyKey>([
+const requiredHookMethods = /* @__PURE__ */ new Set<PropertyKey>([
   'registerSignal',
   'updateSignal',
   'registerComputed',
@@ -94,27 +94,29 @@ function readHookProperty(hook: FictDevtoolsHook, property: PropertyKey): unknow
   }
 }
 
+function invokeHook(hook: FictDevtoolsHook, property: PropertyKey, args: unknown[]): void {
+  const method = readHookProperty(hook, property)
+  if (typeof method !== 'function') return
+  try {
+    const result = Reflect.apply(method, hook, args) as unknown
+    if (
+      result !== null &&
+      (typeof result === 'object' || typeof result === 'function') &&
+      typeof (result as PromiseLike<unknown>).then === 'function'
+    ) {
+      void Promise.resolve(result).catch(error => reportHookFailure(hook, property, error))
+    }
+  } catch (error) {
+    reportHookFailure(hook, property, error)
+  }
+}
+
 function createSafeHook(hook: FictDevtoolsHook): FictDevtoolsHook {
   const methodCache = new Map<PropertyKey, (...args: unknown[]) => void>()
   const getSafeMethod = (property: PropertyKey): ((...args: unknown[]) => void) => {
     const cached = methodCache.get(property)
     if (cached) return cached
-    const safeMethod = (...args: unknown[]) => {
-      const method = readHookProperty(hook, property)
-      if (typeof method !== 'function') return
-      try {
-        const result = Reflect.apply(method, hook, args) as unknown
-        if (
-          result !== null &&
-          (typeof result === 'object' || typeof result === 'function') &&
-          typeof (result as PromiseLike<unknown>).then === 'function'
-        ) {
-          void Promise.resolve(result).catch(error => reportHookFailure(hook, property, error))
-        }
-      } catch (error) {
-        reportHookFailure(hook, property, error)
-      }
-    }
+    const safeMethod = (...args: unknown[]) => invokeHook(hook, property, args)
     methodCache.set(property, safeMethod)
     return safeMethod
   }
@@ -163,16 +165,26 @@ export function getDevtoolsHook(): FictDevtoolsHook | undefined {
   return hook
 }
 
-/** Internal observer-safe facade. Public consumers should use getDevtoolsHook(). */
-export function getSafeDevtoolsHook(): FictDevtoolsHook | undefined {
-  let hook: FictDevtoolsHook | undefined
+function getCompatibleHook(): FictDevtoolsHook | undefined {
   try {
-    hook = getDevtoolsHook()
+    return getDevtoolsHook()
   } catch (error) {
     const candidate = getGlobalHook()
     if (candidate) reportHookFailure(candidate, 'compatibility', error)
     return undefined
   }
+}
+
+// Production guards still report cycles without pulling in the entire
+// development proxy and its cache of reactive graph methods.
+export function reportDevtoolsCycle(reason: string, detail?: Record<string, unknown>): void {
+  const hook = getCompatibleHook()
+  if (hook) invokeHook(hook, 'cycleDetected', [detail ? { reason, detail } : { reason }])
+}
+
+/** Internal observer-safe facade. Public consumers should use getDevtoolsHook(). */
+export function getSafeDevtoolsHook(): FictDevtoolsHook | undefined {
+  const hook = getCompatibleHook()
   if (!hook) return undefined
 
   const cached = safeHookCache.get(hook)

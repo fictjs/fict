@@ -82,4 +82,30 @@ describe('cycle guard defaults', () => {
       mod.exitRootGuard(root)
     }
   })
+
+  it('reports production guard trips without trusting optional DevTools methods', async () => {
+    const mod = await loadCycleGuardForEnv('production')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const observer = vi.fn().mockRejectedValue(new Error('offline'))
+    const hook = { cycleDetected: observer }
+    vi.stubGlobal('__FICT_DEVTOOLS_HOOK__', hook)
+    try {
+      mod.setCycleProtectionOptions({ enabled: true, maxRootReentrantDepth: 0 })
+      expect(mod.enterRootGuard({})).toBe(false)
+      await Promise.resolve()
+      expect(observer).toHaveBeenCalledWith({
+        reason: 'root-reentry',
+        detail: { depth: 1, limit: 0, hardLimit: false },
+      })
+      expect(observer.mock.contexts[0]).toBe(hook)
+      expect(error).toHaveBeenCalledTimes(1)
+      vi.stubGlobal('__FICT_DEVTOOLS_HOOK__', { cycleDetected: 42 })
+      expect(mod.enterRootGuard({})).toBe(false)
+      expect(warn).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+      mod.resetCycleProtectionStateForTests()
+    }
+  })
 })
