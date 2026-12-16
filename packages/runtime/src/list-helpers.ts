@@ -23,7 +23,7 @@ import {
 } from './lifecycle'
 import { insertNodeBefore, insertNodesBefore, removeNodes, toNodeArray } from './node-ops'
 import reconcileArrays from './reconcile'
-import { __fictIsSSR } from './resume'
+import { __fictIsSSR } from './resume-context'
 import { batch } from './scheduler'
 import { syncSelectValue } from './select-value'
 import {

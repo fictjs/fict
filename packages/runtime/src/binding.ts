@@ -63,7 +63,7 @@ import {
 } from './lifecycle'
 import { toNodeArray, removeNodes, insertNodesBefore, takeHydratedInsertStart } from './node-ops'
 import { runOutsideComponentRender } from './render-phase'
-import { __fictIsSSR } from './resume'
+import { __fictIsSSR } from './resume-context'
 import { batch } from './scheduler'
 import {
   registerSelectDefaultSetter,

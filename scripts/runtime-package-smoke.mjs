@@ -374,6 +374,35 @@ for (const name of [
 }
 
 try {
+  for (const [label, entries] of [
+    ['ESM', esmEntries],
+    ['CJS', cjsEntries],
+  ]) {
+    // The loader and serializer live outside the ordinary DOM entry. A resumed
+    // host must still be owned by the same registry when the DOM entry hydrates.
+    const runtime = entries.get('.')
+    const internal = entries.get('./internal')
+    const loader = entries.get('./experimental/loader')
+    const host = document.createElement('section')
+    host.innerHTML = '<b>ready</b>'
+    const child = host.firstChild
+    const id = 'scope-' + label
+    internal.__fictEnsureScope(id, host, {
+      id,
+      slots: [[0, 'raw', 42]],
+      vars: { answer: 0 },
+    })
+    assert.deepEqual(loader.__fictUseLexicalScope(id, ['answer']), [42])
+    const dispose = runtime.hydrate(() => ({ type: 'b', props: { children: 'ready' } }), host, {
+      strictHydration: true,
+    })
+    assert.equal(host.firstChild, child)
+    internal.__fictDisableResumable()
+    assert.equal(host.firstChild, null, label + ' failed to release the resumed root')
+    assert.throws(() => loader.__fictUseLexicalScope(id, []), /Missing resumed scope/)
+    dispose()
+  }
+
   for (const [label, runtime, jsxRuntime, factoryName] of [
     ['ESM production', esmEntries.get('.'), esmEntries.get('./jsx-runtime'), 'jsxs'],
     ['ESM development', esmEntries.get('.'), esmEntries.get('./jsx-dev-runtime'), 'jsxDEV'],

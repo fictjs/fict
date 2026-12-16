@@ -103,7 +103,7 @@ import {
   __fictRegisterScope,
   __fictGetComponentMeta,
   __fictRegisterResumedScopeTeardown,
-} from './resume'
+} from './resume-context'
 import { untrack } from './scheduler'
 import { syncSelectValue } from './select-value'
 import { computed, isAsyncRejection, registerAsyncRejection, withAsyncErrorScope } from './signal'

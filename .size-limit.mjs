@@ -21,8 +21,8 @@ export default [
   {
     name: 'Fict package (CJS)',
     path: 'packages/fict/dist/index.cjs',
-    // Distributed CJS measured 49,355 B with the same runtime and advanced APIs.
-    limit: '49.4 KB',
+    // Keep the SSR snapshot codecs and resume reconciliation out of the public entry.
+    limit: '43 KB',
     modifyEsbuildConfig: production,
   },
   {
