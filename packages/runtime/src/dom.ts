@@ -170,46 +170,59 @@ const FOREIGN_CONTENT_HTML_BREAKOUT_TAGS = new Set([
   'ul',
   'var',
 ])
-const SVG_TAG_NAME_ADJUSTMENTS: Readonly<Record<string, string | null>> = {
-  __proto__: null,
-  altglyph: 'altGlyph',
-  altglyphdef: 'altGlyphDef',
-  altglyphitem: 'altGlyphItem',
-  animatecolor: 'animateColor',
-  animatemotion: 'animateMotion',
-  animatetransform: 'animateTransform',
-  clippath: 'clipPath',
-  feblend: 'feBlend',
-  fecolormatrix: 'feColorMatrix',
-  fecomponenttransfer: 'feComponentTransfer',
-  fecomposite: 'feComposite',
-  feconvolvematrix: 'feConvolveMatrix',
-  fediffuselighting: 'feDiffuseLighting',
-  fedisplacementmap: 'feDisplacementMap',
-  fedistantlight: 'feDistantLight',
-  fedropshadow: 'feDropShadow',
-  feflood: 'feFlood',
-  fefunca: 'feFuncA',
-  fefuncb: 'feFuncB',
-  fefuncg: 'feFuncG',
-  fefuncr: 'feFuncR',
-  fegaussianblur: 'feGaussianBlur',
-  feimage: 'feImage',
-  femerge: 'feMerge',
-  femergenode: 'feMergeNode',
-  femorphology: 'feMorphology',
-  feoffset: 'feOffset',
-  fepointlight: 'fePointLight',
-  fespecularlighting: 'feSpecularLighting',
-  fespotlight: 'feSpotLight',
-  fetile: 'feTile',
-  feturbulence: 'feTurbulence',
-  foreignobject: 'foreignObject',
-  glyphref: 'glyphRef',
-  lineargradient: 'linearGradient',
-  radialgradient: 'radialGradient',
-  textpath: 'textPath',
+
+// The HTML parser restores mixed-case SVG names. Build the same mapping
+// only when a render needs it, keeping each canonical spelling once.
+let svgTagNames: Record<string, string> | undefined
+function svgTagName(localName: string): string {
+  if (!svgTagNames) {
+    const names: Record<string, string> = Object.create(null)
+    for (const tag of [
+      'altGlyph',
+      'altGlyphDef',
+      'altGlyphItem',
+      'animateColor',
+      'animateMotion',
+      'animateTransform',
+      'clipPath',
+      'feBlend',
+      'feColorMatrix',
+      'feComponentTransfer',
+      'feComposite',
+      'feConvolveMatrix',
+      'feDiffuseLighting',
+      'feDisplacementMap',
+      'feDistantLight',
+      'feDropShadow',
+      'feFlood',
+      'feFuncA',
+      'feFuncB',
+      'feFuncG',
+      'feFuncR',
+      'feGaussianBlur',
+      'feImage',
+      'feMerge',
+      'feMergeNode',
+      'feMorphology',
+      'feOffset',
+      'fePointLight',
+      'feSpecularLighting',
+      'feSpotLight',
+      'feTile',
+      'feTurbulence',
+      'foreignObject',
+      'glyphRef',
+      'linearGradient',
+      'radialGradient',
+      'textPath',
+    ]) {
+      names[tag.toLowerCase()] = tag
+    }
+    svgTagNames = names
+  }
+  return svgTagNames[localName] ?? localName
 }
+
 const isDev =
   typeof __DEV__ !== 'undefined'
     ? __DEV__
@@ -556,8 +569,7 @@ function resolveNamespace(tagName: string, namespace: NamespaceContext): Element
   if (namespace === 'html') return 'html'
   if (namespace === 'mathml') return 'mathml'
   if (namespace === 'svg') return 'svg'
-  const adjustedSvgTagName = SVG_TAG_NAME_ADJUSTMENTS[semanticTagName] ?? semanticTagName
-  if (isDev && SVGElements.has(adjustedSvgTagName)) return 'svg'
+  if (isDev && SVGElements.has(svgTagName(semanticTagName))) return 'svg'
   return 'html'
 }
 
@@ -919,7 +931,7 @@ function createElementWithContext(
   const semanticTagName = tagName.toLowerCase()
   const domTagName =
     resolvedNamespace === 'svg'
-      ? (SVG_TAG_NAME_ADJUSTMENTS[semanticTagName] ?? semanticTagName)
+      ? svgTagName(semanticTagName)
       : resolvedNamespace === 'mathml'
         ? semanticTagName
         : tagName
