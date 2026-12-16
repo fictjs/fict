@@ -996,24 +996,33 @@ function createFineGrainedKeyedList<T>(
         oldBlocks.size === 0 &&
         prevOrderedBlocks.every((block, position) => block === nextOrderedBlocks[position])
       if (canAppend) {
-        const appendedNodes = createdBlocks.flatMap(block => block.nodes)
+        const appendedNodes = container.nextNodes
+        for (const block of createdBlocks) {
+          for (const node of block.nodes) appendedNodes.push(node)
+        }
         if (appendedNodes.length > 0) {
-          const insertedNodes = insertNodesBefore(parent, appendedNodes, container.endMarker)
-          let insertedOffset = 0
-          for (const block of createdBlocks) {
-            const nextBlockNodes = insertedNodes.slice(
-              insertedOffset,
-              insertedOffset + block.nodes.length,
-            )
-            if (nextBlockNodes.length === block.nodes.length) {
-              block.nodes = nextBlockNodes
-            }
-            insertedOffset += block.nodes.length
+          let inserted: Node[]
+          try {
+            inserted = insertNodesBefore(parent, appendedNodes, container.endMarker)
+          } finally {
+            appendedNodes.length = 0
           }
+          if (disposed) return
           const currentNodes = container.currentNodes
           currentNodes.pop()
-          for (let i = 0; i < insertedNodes.length; i++) {
-            currentNodes.push(insertedNodes[i]!)
+          let offset = 0
+          for (const block of createdBlocks) {
+            const nodes = block.nodes
+            const end = offset + nodes.length
+            // Adoption preserves identity. Only a clone fallback needs to
+            // replace the block's array, which may belong to the caller.
+            for (let i = offset; i < end; i++) {
+              if (nodes[i - offset] !== inserted[i] && block.nodes === nodes) {
+                block.nodes = inserted.slice(offset, end)
+              }
+              currentNodes.push(inserted[i]!)
+            }
+            offset = end
           }
           currentNodes.push(container.endMarker)
         }

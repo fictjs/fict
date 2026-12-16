@@ -500,6 +500,42 @@ describe('List Helpers', () => {
   })
 
   describe('createKeyedList', () => {
+    it('tracks an appended fallback clone without modifying caller-owned row arrays', () => {
+      const items = createSignal([1])
+      const second = document.createElement('span')
+      second.textContent = '2'
+      const frozen = [second]
+      Object.freeze(frozen)
+      const list = createKeyedList<number>(
+        items,
+        id => id,
+        item => (item() === 2 ? frozen : [document.createTextNode(String(item()))]),
+      )
+      const original = container.insertBefore.bind(container)
+      try {
+        container.append(list.marker)
+        list.flush?.()
+        container.insertBefore = ((node: Node, anchor: Node | null) => {
+          if (node === second) throw new Error('force clone fallback')
+          return original(node, anchor)
+        }) as typeof container.insertBefore
+        batch(() => items([1, 2]))
+        const clone = container.querySelector('span')
+        expect(clone).not.toBe(second)
+        expect(container.textContent).toBe('12')
+        batch(() => items([2, 1]))
+        expect(container.textContent).toBe('21')
+        expect(list.startMarker.nextSibling).toBe(clone)
+        batch(() => items([1]))
+        expect(container.textContent).toBe('1')
+        expect(clone?.parentNode).toBeNull()
+        expect(frozen[0]).toBe(second)
+      } finally {
+        container.insertBefore = original as typeof container.insertBefore
+        list.dispose()
+      }
+    })
+
     it('tracks the actual nodes of fragment rows through append, swap and removal', () => {
       const items = createSignal([1, 2])
       const list = createKeyedList<number>(
