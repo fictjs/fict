@@ -62,8 +62,12 @@ interface Block {
   end?: Comment
   /** Non-VNode values own a fixed list. VNodes own a live marker range. */
   nodes?: Node[]
-  mounted?: boolean
 }
+
+// Descendant roots share their mount boundary. Its predicate must not keep
+// the owning VNode, props or DOM alive after the instance is disposed.
+const deferMount = () => true
+const allowMount = () => false
 
 // Common keys and sites are unique. Build a stack only on a second
 // occurrence, preserving encounter order when consuming it.
@@ -150,7 +154,7 @@ export function createVNodeReconciler(
     const block: Block = { vnode, root, value }
     root.mountBoundary = {
       parent: root.mountBoundary,
-      shouldDefer: () => !block.mounted,
+      shouldDefer: deferMount,
     }
     const previous = setActiveSub(undefined)
     try {
@@ -162,9 +166,7 @@ export function createVNodeReconciler(
           block.start = range?.start ?? owner.createComment('fict:vnode-start')
           block.end = range?.end ?? owner.createComment('fict:vnode-end')
           try {
-            // The mount boundary closes over this frame for the entire
-            // instance lifetime. Keep only the current VNode in that frame.
-            const render = () => createElement({ ...block.vnode!, props: liveProps(value) })
+            const render = () => createElement({ ...vnode, props: liveProps(value) })
             const content = range
               ? hydrateRange(range.start.nextSibling, range.end, owner, render)
               : render()
@@ -360,8 +362,9 @@ export function createVNodeReconciler(
         }
         for (const block of plan.created) {
           try {
-            block.mounted = true
-            flushDeferredMounts(block.root!.mountBoundary!)
+            const boundary = block.root!.mountBoundary!
+            boundary.shouldDefer = allowMount
+            flushDeferredMounts(boundary)
             flushOnMount(block.root!)
           } catch (error) {
             failure ??= { error }

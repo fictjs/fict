@@ -62,6 +62,28 @@ describe('Memory and Lifecycle Tests', () => {
     }
   }
 
+  it.skipIf(!collect)('does not retain VNode props through a disposed mount boundary', async () => {
+    let retained: ReturnType<typeof getCurrentRoot>
+    let reference!: WeakRef<object>
+    function Row() {
+      retained = getCurrentRoot()
+      return 'row'
+    }
+    const stop = render(
+      () =>
+        reactive(() => {
+          const props = { value: 42 }
+          reference = new WeakRef(props)
+          return { type: Row, props }
+        }) as unknown as FictNode,
+      container,
+    )
+    stop()
+    await collectGarbage()
+    expect(retained?.destroyed).toBe(true)
+    expect(reference.deref()).toBeUndefined()
+  })
+
   it.skipIf(!collect)('releases replaced contents of a live component range', async () => {
     const version = createSignal(0)
     function Row() {
