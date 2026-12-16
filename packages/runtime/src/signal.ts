@@ -893,7 +893,8 @@ function shallowPropagate(firstLink: Link): void {
     const sub = link.sub
     const flags = sub.flags
     if ((flags & 48) === Pending) {
-      promoteQueuedEffect(sub)
+      // Confirming a change on read must not turn transition work into
+      // urgent work. Writes already handle promotion in propagate().
       sub.flags = flags | Dirty
       if ((flags & 6) === Watching) notify(sub)
     }

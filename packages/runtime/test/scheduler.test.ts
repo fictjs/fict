@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 
-import { createEffect, batch } from '../src/index'
+import { createEffect, createMemo, batch } from '../src/index'
 import { createSignal } from '../src/advanced'
 import { startTransition, useTransition, useDeferredValue } from '../src/scheduler'
 
@@ -171,6 +171,60 @@ describe('Multi-Priority Scheduler', () => {
 
       expect(order[0]).toBe('high:1')
       expect(order.slice(1).sort()).toEqual(['low-a:1', 'low-b:1'])
+    })
+
+    it.each(['signal', 'memo'])(
+      'keeps sibling %s reads at transition priority when urgent work arrives mid-flush',
+      async kind => {
+        const source = createSignal(0)
+        const read = kind === 'memo' ? createMemo(() => source()) : source
+        const urgent = createSignal(0)
+        const order: string[] = []
+        const stops = [
+          createEffect(() => {
+            if (!read()) return
+            order.push('first')
+            urgent(1)
+          }),
+          createEffect(() => {
+            if (read()) order.push('second')
+          }),
+          createEffect(() => {
+            if (urgent()) order.push('urgent')
+          }),
+        ]
+        try {
+          startTransition(() => source(1))
+          await tick()
+          await tick()
+          expect(order).toEqual(['first', 'urgent', 'second'])
+        } finally {
+          for (const stop of stops) stop()
+        }
+      },
+    )
+
+    it('does not promote transition subscribers on an imperative read', () => {
+      const low = createSignal(0)
+      const high = createSignal(0)
+      const order: string[] = []
+      const a = createEffect(() => {
+        if (low()) order.push('low')
+      })
+      const b = createEffect(() => {
+        if (high()) order.push('high')
+      })
+      try {
+        batch(() => {
+          startTransition(() => low(1))
+          expect(low()).toBe(1)
+          high(1)
+        })
+        expect(order).toEqual(['high', 'low'])
+      } finally {
+        a()
+        b()
+      }
     })
 
     it.each([false, true])(
