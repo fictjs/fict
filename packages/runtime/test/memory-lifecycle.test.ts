@@ -508,6 +508,42 @@ describe('Memory and Lifecycle Tests', () => {
     },
   )
 
+  it.skipIf(!collect).each(['before mount', 'mounted', 'failed cleanup'])(
+    'drops inputs and the parent root from a retained list handle (%s)',
+    async phase => {
+      const { list, refs } = (() => {
+        const owner = createRoot(() => {
+          const items = createSignal([{ id: 1 }])
+          const key = (item: { id: number }) => item.id
+          const renderRow = () => {
+            if (phase === 'failed cleanup') {
+              onDestroy(() => {
+                throw new Error('failed row cleanup')
+              })
+            }
+            return [document.createElement('i')]
+          }
+          const refs = [items, key, renderRow, getCurrentRoot()!].map(value => new WeakRef(value))
+          return { list: createKeyedList(items, key, renderRow), refs }
+        })
+        const { list } = owner.value
+        if (phase !== 'before mount') {
+          container.append(list.marker)
+          list.flush?.()
+        }
+        if (phase === 'failed cleanup') expect(list.dispose).toThrow('failed row cleanup')
+        else list.dispose()
+        owner.dispose()
+        return owner.value
+      })()
+      await collectGarbage()
+      expect(refs.map(ref => ref.deref() === undefined)).toEqual([true, true, true, true])
+      list.flush?.()
+      list.dispose()
+      expect(list.startMarker.isConnected).toBe(false)
+    },
+  )
+
   it.skipIf(!collect).each([false, true])(
     'releases removed keyed rows while the list stays mounted (retain a sibling: %s)',
     async keepSibling => {

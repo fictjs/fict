@@ -607,9 +607,7 @@ export function createKeyedList<T>(
   const resolvedNeedsIndex =
     arguments.length >= 4 ? !!needsIndex : renderItem.length > 1 /* has index param */
   return createFineGrainedKeyedList(
-    getItems,
-    keyFn,
-    renderItem,
+    { getItems, keyFn, renderItem, hostRoot: getCurrentRoot() },
     resolvedNeedsIndex,
     startMarker,
     endMarker,
@@ -629,10 +627,15 @@ function inheritsArrayMap(value: unknown): value is unknown[] {
   )
 }
 
+interface ListInputs<T> {
+  getItems: () => T[]
+  keyFn: (item: T, index: number) => ListKey
+  renderItem: FineGrainedRenderItem<T>
+  hostRoot: RootContext | undefined
+}
+
 function createFineGrainedKeyedList<T>(
-  getItems: () => T[],
-  keyFn: (item: T, index: number) => string | number,
-  renderItem: FineGrainedRenderItem<T>,
+  inputs: ListInputs<T> | undefined,
   needsIndex: boolean,
   startOverride?: Comment,
   endOverride?: Comment,
@@ -640,14 +643,9 @@ function createFineGrainedKeyedList<T>(
   namespace?: ListNamespaceContext,
   mapDispatch = false,
 ): KeyedListBinding {
-  const hostRoot = getCurrentRoot()
-  const container = createKeyedListContainer<T>(
-    startOverride,
-    endOverride,
-    hostRoot?.ownerDocument ?? document,
-  )
-  const markerOwnerDocument =
-    container.startMarker.ownerDocument ?? hostRoot?.ownerDocument ?? document
+  const owner = inputs?.hostRoot?.ownerDocument ?? document
+  const container = createKeyedListContainer<T>(startOverride, endOverride, owner)
+  const markerOwnerDocument = container.startMarker.ownerDocument ?? owner
   const useProvided = !!(startOverride && endOverride)
   const fragment = useProvided
     ? container.startMarker
@@ -655,7 +653,6 @@ function createFineGrainedKeyedList<T>(
   if (!useProvided) {
     ;(fragment as DocumentFragment).append(container.startMarker, container.endMarker)
   }
-  let disposed = false
   let effectDispose: (() => void) | undefined
   let connectObserver: MutationObserver | null = null
   let effectStarted = false
@@ -688,7 +685,7 @@ function createFineGrainedKeyedList<T>(
     let failure: DisposalFailure | undefined
     if (container.blocks.size > 0) {
       failure = destroyKeyedBlocks(container.orderedBlocks)
-      if (disposed) return failure
+      if (!inputs) return failure
       if (parent.firstChild === container.startMarker && parent.lastChild === container.endMarker) {
         // An exclusively owned child range can use the platform's whole-
         // container removal path while preserving both marker identities.
@@ -730,6 +727,8 @@ function createFineGrainedKeyedList<T>(
     // Hydration resolved the end marker from the template path, which records the
     // first server node after the start marker as the insertion range start.
     initialHydrating = false
+    if (!inputs) return
+    const { hostRoot, keyFn, renderItem } = inputs
     const state = {
       receiver,
       version: createSignal(mappedVersion),
@@ -757,13 +756,14 @@ function createFineGrainedKeyedList<T>(
   }
 
   const performDiff = () => {
-    if (disposed) return
+    if (!inputs) return
     // During SSR, render synchronously without waiting for DOM connection
     const isSSR = __fictIsSSR()
     const parent = isSSR
       ? (container.startMarker.parentNode as (ParentNode & Node) | null)
       : getUsableParent()
     if (!parent) return
+    const { getItems, keyFn, renderItem, hostRoot } = inputs
     batch(() => {
       const blocks = container.blocks
       const prevOrderedBlocks = container.orderedBlocks
@@ -774,7 +774,7 @@ function createFineGrainedKeyedList<T>(
         if (!mapped) {
           const failure = clearRows(parent)
           if (failure) throw failure.error
-          if (disposed) return
+          if (!inputs) return
         }
         renderMapped(parent, newItems)
         return
@@ -804,11 +804,11 @@ function createFineGrainedKeyedList<T>(
             parent.ownerDocument ?? markerOwnerDocument,
             () => {
               for (let entryIndex = 0; entryIndex < newCount; entryIndex++) {
-                if (disposed) break
+                if (!inputs) break
                 const item = values[entryIndex]!
                 const index = indices?.[entryIndex] ?? entryIndex
                 const key = keyFn(item, index)
-                if (disposed) break
+                if (!inputs) break
                 let identityKey: InternalListKey = key
                 if (blocks.has(key)) {
                   warnDuplicateListKey(key, 'hydration')
@@ -830,7 +830,7 @@ function createFineGrainedKeyedList<T>(
                   parent,
                 )
                 createdBlocks.push(block)
-                if (disposed) break
+                if (!inputs) break
                 block.position = entryIndex
                 blocks.set(identityKey, block)
                 nextOrderedBlocks.push(block)
@@ -842,7 +842,7 @@ function createFineGrainedKeyedList<T>(
           blocks.clear()
           nextOrderedBlocks.length = 0
           container.duplicateKeyIdentities.clear()
-          if (!disposed) {
+          if (inputs) {
             container.currentNodes = [
               container.startMarker,
               ...collectBetween(),
@@ -851,7 +851,7 @@ function createFineGrainedKeyedList<T>(
           }
           throw error
         }
-        if (disposed) {
+        if (!inputs) {
           rollbackKeyedBlocks(createdBlocks)
           return
         }
@@ -884,7 +884,7 @@ function createFineGrainedKeyedList<T>(
           const item = values[matched]!
           const index = indices?.[matched] ?? matched
           changedKey = keyFn(item, index)
-          if (disposed) return
+          if (!inputs) return
           if (prevOrderedBlocks[matched]!.key !== changedKey) break
         }
         if (matched === prevCount) {
@@ -912,7 +912,7 @@ function createFineGrainedKeyedList<T>(
       // makes duplicate detection independent of holes and abandoned passes.
       try {
         for (let i = 0; i < newCount; i++) {
-          if (disposed) break
+          if (!inputs) break
           const item = values[i]!
           const index = indices?.[i] ?? i
           // Reuse the entire probe, including the first mismatching key. A
@@ -923,7 +923,7 @@ function createFineGrainedKeyedList<T>(
               : i === matched && newCount === prevCount
                 ? changedKey
                 : keyFn(item, index)
-          if (disposed) break
+          if (!inputs) break
           let identityKey: InternalListKey = key
           let block = blocks.get(key)
           if (block && nextOrderedBlocks[block.position] === block) {
@@ -951,7 +951,7 @@ function createFineGrainedKeyedList<T>(
               parent,
             )
             createdBlocks.push(block)
-            if (disposed) break
+            if (!inputs) break
             blocks.set(identityKey, block)
           }
 
@@ -965,7 +965,7 @@ function createFineGrainedKeyedList<T>(
         }
       } catch (error) {
         rollbackKeyedBlocks(createdBlocks, container.currentNodes)
-        if (!disposed) {
+        if (inputs) {
           // Retained keys never left the index. Only staged rows and their
           // duplicate slots need to be removed before the next attempt.
           for (const block of createdBlocks) blocks.delete(block.identityKey)
@@ -984,7 +984,7 @@ function createFineGrainedKeyedList<T>(
         }
         throw error
       }
-      if (disposed) {
+      if (!inputs) {
         rollbackKeyedBlocks(createdBlocks)
         return
       }
@@ -1002,7 +1002,7 @@ function createFineGrainedKeyedList<T>(
           } finally {
             appendedNodes.length = 0
           }
-          if (disposed) return
+          if (!inputs) return
           const currentNodes = container.currentNodes
           currentNodes.pop()
           let offset = 0
@@ -1042,7 +1042,7 @@ function createFineGrainedKeyedList<T>(
           }
         }
         removalFailure = destroyKeyedBlocks(prevOrderedBlocks, true, container, transferred)
-        if (disposed) {
+        if (!inputs) {
           if (removalFailure) throw removalFailure.error
           return
         }
@@ -1109,7 +1109,8 @@ function createFineGrainedKeyedList<T>(
   }
 
   const ensureEffectStarted = (): boolean => {
-    if (disposed || effectStarted) return effectStarted
+    if (!inputs || effectStarted) return effectStarted
+    const { hostRoot } = inputs
     // During SSR, render synchronously without waiting for DOM connection
     const isSSR = __fictIsSSR()
     const parent = isSSR
@@ -1141,7 +1142,7 @@ function createFineGrainedKeyedList<T>(
     const shadowRoot =
       root && root.nodeType === 11 && isShadowRoot(root as Node) ? (root as ShadowRoot) : null
     connectObserver = new MutationObserver(() => {
-      if (disposed) return
+      if (!inputs) return
       if (getUsableParent()) {
         disconnectObserver()
         if (ensureEffectStarted()) {
@@ -1159,7 +1160,7 @@ function createFineGrainedKeyedList<T>(
   }
 
   const scheduleStart = () => {
-    if (startScheduled || disposed || effectStarted) return
+    if (startScheduled || !inputs || effectStarted) return
     startScheduled = true
     const run = () => {
       startScheduled = false
@@ -1187,7 +1188,7 @@ function createFineGrainedKeyedList<T>(
     endMarker: container.endMarker,
     // Flush pending items - call after markers are inserted into DOM
     flush: () => {
-      if (disposed) return
+      if (!inputs) return
       scheduleStart()
       if (ensureEffectStarted()) {
         flush()
@@ -1196,8 +1197,10 @@ function createFineGrainedKeyedList<T>(
       }
     },
     dispose: () => {
-      if (disposed) return
-      disposed = true
+      if (!inputs) return
+      // The handle can outlive its markers. Release all application inputs
+      // before running any teardown, including callbacks that throw or reenter.
+      inputs = undefined
       let failure: DisposalFailure | undefined
       try {
         effectDispose?.()
