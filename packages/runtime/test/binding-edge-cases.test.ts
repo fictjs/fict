@@ -5214,6 +5214,26 @@ describe('Binding Edge Cases', () => {
 })
 
 describe('controlled select option changes', () => {
+  it('reapplies the selection after an option textContent property write', () => {
+    const select = document.createElement('select')
+    select.innerHTML = '<option>other</option><optgroup><option>initial</option></optgroup>'
+    const option = select.options[1]!
+    const label = createSignal('target')
+    setProp(select, 'value', 'target')
+    expect(select.selectedIndex).toBe(-1)
+    const stop = bindProperty(option, 'textContent', label)
+    try {
+      expect(select.selectedIndex).toBe(1)
+      batch(() => label('other'))
+      expect(select.selectedIndex).toBe(-1)
+      batch(() => label('target'))
+      expect(select.selectedIndex).toBe(1)
+      expect(option.hasAttribute('value')).toBe(false)
+    } finally {
+      stop()
+    }
+  })
+
   it('applies spread values after children and preserves the target through replacements', async () => {
     const root = createRoot(() => {
       const select = document.createElement('select')

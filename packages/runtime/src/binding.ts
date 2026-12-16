@@ -715,6 +715,8 @@ export function bindProperty(el: Element, key: string, getValue: () => unknown):
       const next = value == null ? '' : value
       if (previous !== false && previous === value && el.textContent === next) return
       el.textContent = next as string
+      // Option text supplies its value when the value attribute is absent.
+      syncSelectValue(el)
       // Only string and nullish inputs can match the live text. Coercible
       // objects may change between reads and can retain arbitrary graphs.
       previous = value == null || typeof value === 'string' ? value : false
