@@ -458,6 +458,19 @@ describe('List Helpers', () => {
       expect(result).toEqual([div1, div2])
     })
 
+    it('flattens fragments among sibling nodes without detaching their children', () => {
+      const fragment = document.createDocumentFragment()
+      const text = document.createTextNode('child')
+      const sibling = document.createElement('span')
+      fragment.append(text)
+      const input = [sibling, fragment, document.createDocumentFragment()]
+      const result = toNodeArray(input)
+      expect(result).toHaveLength(2)
+      expect(result[0]).toBe(sibling)
+      expect(result[1]).toBe(text)
+      expect(text.parentNode).toBe(fragment)
+    })
+
     it('toNodeArray creates primitive fallback text in provided ownerDocument', () => {
       const foreignDoc = document.implementation.createHTMLDocument('foreign-toNodeArray')
       const result = toNodeArray('hello', foreignDoc)
@@ -487,6 +500,34 @@ describe('List Helpers', () => {
   })
 
   describe('createKeyedList', () => {
+    it('tracks the actual nodes of fragment rows through append, swap and removal', () => {
+      const items = createSignal([1, 2])
+      const list = createKeyedList<number>(
+        items,
+        id => id,
+        item => {
+          const fragment = document.createDocumentFragment()
+          fragment.append(String(item()), '!')
+          return [document.createTextNode('#'), fragment]
+        },
+      )
+      try {
+        container.append(list.marker)
+        list.flush?.()
+        const first = list.startMarker.nextSibling?.nextSibling
+        batch(() => items([1, 2, 3]))
+        expect(container.textContent).toBe('#1!#2!#3!')
+        batch(() => items([3, 2, 1]))
+        expect(container.textContent).toBe('#3!#2!#1!')
+        expect(list.endMarker.previousSibling?.previousSibling).toBe(first)
+        batch(() => items([2]))
+        expect(container.textContent).toBe('#2!')
+        expect(first?.parentNode).toBeNull()
+      } finally {
+        list.dispose()
+      }
+    })
+
     it('creates list with initial items', async () => {
       const items = createSignal([
         { id: 1, name: 'Alice' },

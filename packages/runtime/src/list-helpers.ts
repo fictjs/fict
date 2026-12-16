@@ -21,7 +21,13 @@ import {
   resolveParentRenderNamespace,
   type RootContext,
 } from './lifecycle'
-import { insertNodeBefore, insertNodesBefore, removeNodes, toNodeArray } from './node-ops'
+import {
+  flattenFragments,
+  insertNodeBefore,
+  insertNodesBefore,
+  removeNodes,
+  toNodeArray,
+} from './node-ops'
 import reconcileArrays from './reconcile'
 import { __fictIsSSR } from './resume-context'
 import { batch } from './scheduler'
@@ -480,7 +486,7 @@ function createKeyedBlock<T>(
         // Only fragments need flattening (and hydration's claimed-node lookup).
         nodes = rendered.nodeType === 11 ? toNodeArray(rendered, nodeOwnerDocument) : [rendered]
       } else if (Array.isArray(rendered) && rendered.every(n => isNodeLike(n, nodeOwnerDocument))) {
-        nodes = rendered
+        nodes = flattenFragments(rendered)
       } else {
         const element =
           namespace === 'parent' && namespaceParent

@@ -34,6 +34,16 @@ function getFragmentChildNodes(node: Node): Node[] {
   return getHydratedFragmentNodes(node) ?? Array.from(node.childNodes)
 }
 
+// A fragment empties on insertion. Keep its children as the identities used
+// by all subsequent moves and removals, including claimed hydration nodes.
+export function flattenFragments(nodes: Node[]): Node[] {
+  return nodes.some(node => node?.nodeType === DOCUMENT_FRAGMENT_NODE)
+    ? nodes.flatMap(node =>
+        node?.nodeType === DOCUMENT_FRAGMENT_NODE ? getFragmentChildNodes(node) : node,
+      )
+    : nodes
+}
+
 /**
  * Convert a value to a flat array of DOM nodes.
  * Defensively handles proxies and non-DOM values.
@@ -53,7 +63,7 @@ export function toNodeArray(
         }
       }
       if (allNodes) {
-        return node as Node[]
+        return flattenFragments(node as Node[])
       }
       const result: Node[] = []
       for (const item of node) {
@@ -143,11 +153,7 @@ export function insertNodesBefore(
     return [inserted]
   }
 
-  const children = nodes.some(node => node?.nodeType === DOCUMENT_FRAGMENT_NODE)
-    ? nodes.flatMap(node =>
-        node?.nodeType === DOCUMENT_FRAGMENT_NODE ? getFragmentChildNodes(node) : node,
-      )
-    : nodes
+  const children = flattenFragments(nodes)
   // Stage fresh nodes together. Retained children must move inside their
   // current parent so a focused subtree never passes through a fragment.
   const fragment =
