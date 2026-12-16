@@ -1,3 +1,5 @@
+/// <reference lib="es2021.weakref" />
+
 /**
  * Memory and Lifecycle Tests
  *
@@ -20,13 +22,7 @@ import {
   createContext,
   useContext,
 } from '../src/index'
-import {
-  createAsyncMemo,
-  createSelector,
-  createSignal,
-  effectScope,
-  reactive,
-} from '../src/advanced'
+import { createAsyncMemo, createSelector, createSignal, effectScope } from '../src/advanced'
 import { beginFlushGuard, beforeEffectRunGuard, endFlushGuard } from '../src/cycle-guard'
 import { getCurrentRoot } from '../src/lifecycle'
 import { createRenderBinding } from '../src/effect'
@@ -42,7 +38,8 @@ import {
   hydrateComponent,
   setClass,
 } from '../src/internal'
-import type { FictNode } from '../src/types'
+
+import { dynamic } from './compiled-child'
 
 const tick = () =>
   new Promise<void>(resolve =>
@@ -260,11 +257,11 @@ describe('Memory and Lifecycle Tests', () => {
     }
     const stop = render(
       () =>
-        reactive(() => {
+        dynamic(() => {
           const props = { value: 42 }
           reference = new WeakRef(props)
           return { type: Row, props }
-        }) as unknown as FictNode,
+        }),
       container,
     )
     stop()
@@ -276,12 +273,9 @@ describe('Memory and Lifecycle Tests', () => {
   it.skipIf(!collect)('releases replaced contents of a live component range', async () => {
     const version = createSignal(0)
     function Row() {
-      return reactive(() => ({ type: version() ? 'b' : 'i', props: {} })) as unknown as FictNode
+      return dynamic(() => ({ type: version() ? 'b' : 'i', props: {} }))
     }
-    const stop = render(
-      () => reactive(() => ({ type: Row, props: {} })) as unknown as FictNode,
-      container,
-    )
+    const stop = render(() => dynamic(() => ({ type: Row, props: {} })), container)
     try {
       const first = new WeakRef(container.querySelector('i')!)
       batch(() => version(1))
@@ -300,16 +294,16 @@ describe('Memory and Lifecycle Tests', () => {
       let setups = 0
       function Row(props: Record<string, unknown>) {
         setups++
-        return observed ? (reactive(() => String(props.version)) as unknown as FictNode) : 'row'
+        return observed ? dynamic(() => String(props.version)) : 'row'
       }
       const previous: WeakRef<object>[] = []
       const stop = render(
         () =>
-          reactive(() => {
+          dynamic(() => {
             const props = { version: version() }
             if (props.version < 2) previous.push(new WeakRef(props))
             return { type: Row, key: 1, props }
-          }) as unknown as FictNode,
+          }),
         container,
       )
       try {
@@ -1339,7 +1333,9 @@ describe('Memory and Lifecycle Tests', () => {
         }
 
         const div = document.createElement('div')
-        onDestroy(() => cleanupOrder.push(depth))
+        onDestroy(() => {
+          cleanupOrder.push(depth)
+        })
         div.appendChild(createNested(depth - 1))
         return div
       }
@@ -1828,7 +1824,7 @@ describe('Memory and Lifecycle Tests', () => {
 
       const Provider = ({ children, value }: { children?: Node; value: number }) => {
         const div = document.createElement('div')
-        TestContext.Provider({ value: { value }, children: reactive(() => div) })
+        TestContext.Provider({ value: { value }, children: dynamic(() => div) })
         if (children) div.appendChild(children)
         return div
       }

@@ -49,6 +49,7 @@
     "test/render-binding-call-contract.test.ts",
     "test/select-value.test.ts",
     "test/vnode-reconcile.test.ts",
+    "test/memory-lifecycle.test.ts",
     "../compiler/src/types/**/*.d.ts"
   ],
   "exclude": ["node_modules", "dist"]

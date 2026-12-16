@@ -7,7 +7,7 @@ import { batch, createRoot, createEffect, onCleanup, onMount, render } from '../
 import { registerSelectValueSetter } from '../src/select-value'
 import type { FictNode, FictVNode } from '../src/types'
 
-const dynamic = (read: () => FictNode) => reactive(read) as unknown as FictNode
+import { dynamic } from './compiled-child'
 
 describe('VNode reconciliation', () => {
   it('synchronizes stable option ranges and recovers a range moved to another parent', () => {
@@ -1025,7 +1025,7 @@ describe('VNode reconciliation', () => {
 
   it('guards cyclic reactive entries inside insert() arrays', () => {
     const host = document.createElement('div')
-    const cyclic: FictNode = reactive(() => cyclic) as unknown as FictNode
+    const cyclic: FictNode = dynamic(() => cyclic)
     const stop = render(() => {
       const div = document.createElement('div')
       insert(div, () => [cyclic, 'ok'], createElement)
