@@ -1,9 +1,15 @@
 import { reportDevtoolsCycle } from './devtools'
 
-const isDev =
+// Keep the development-only warning text behind a build-time condition.
+// Production can still enable limits and opt into throwing on a guard trip.
+const warnBackoff = (
   typeof __DEV__ !== 'undefined'
     ? __DEV__
     : typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production'
+)
+  ? warnAboutEffectLimit
+  : undefined
+const isDev = warnBackoff !== undefined
 
 export interface CycleProtectionOptions {
   /** Enable configurable guards and warnings. Immutable hard limits always remain active. */
@@ -33,7 +39,7 @@ const HARD_ROOT_DEPTH = 100
 const HARD_WINDOW_SIZE = 100
 
 /** Non-disableable ceilings that keep production from spinning indefinitely. */
-export const CYCLE_PROTECTION_HARD_LIMITS = Object.freeze({
+export const CYCLE_PROTECTION_HARD_LIMITS = /* @__PURE__ */ Object.freeze({
   effectRunsPerFlush: HARD_EFFECT_RUNS,
   rootReentrantDepth: HARD_ROOT_DEPTH,
   windowSize: HARD_WINDOW_SIZE,
@@ -119,6 +125,29 @@ function beginFlushGuard(): void {
   backoffWarned75 = false
 }
 
+function warnAboutEffectLimit(next: number, limit: number): void {
+  const ratio = next / limit
+  const backoffRatio = options.backoffWarningRatio ?? 0.5
+
+  if (!backoffWarned50 && ratio >= backoffRatio && ratio < backoffRatio + 0.25) {
+    backoffWarned50 = true
+    console.warn(
+      `[fict] cycle guard: approaching effect limit (${Math.round(ratio * 100)}% of budget used)\n` +
+        `  - Current: ${next} executions of one effect, Limit: ${limit}\n` +
+        `  - Tip: Check for effects that trigger other effects in a loop.\n` +
+        `  - Common causes: signal updates inside effects that read and write the same signal.`,
+    )
+  } else if (!backoffWarned75 && ratio >= backoffRatio + 0.25 && ratio < 1) {
+    backoffWarned75 = true
+    console.warn(
+      `[fict] cycle guard: nearing effect limit (${Math.round(ratio * 100)}% of budget used)\n` +
+        `  - Current: ${next} executions of one effect, Limit: ${limit}\n` +
+        `  - Warning: Consider breaking the reactive dependency cycle.\n` +
+        `  - Debug: Use browser devtools to identify the recursive effect chain.`,
+    )
+  }
+}
+
 function beforeEffectRunGuard(effect: EffectRunCounter = anonymousEffect): boolean {
   const next = effect.guardGeneration === guardGeneration ? effect.guardRuns! + 1 : 1
   effect.guardGeneration = guardGeneration
@@ -126,29 +155,7 @@ function beforeEffectRunGuard(effect: EffectRunCounter = anonymousEffect): boole
   effectRunsThisFlush = Math.max(effectRunsThisFlush, next)
   const limit = effectiveEffectRunLimit()
 
-  // Backoff warnings at 50% and 75% of limit
-  if (enabled && options.enableBackoffWarning && isDev) {
-    const ratio = next / limit
-    const backoffRatio = options.backoffWarningRatio ?? 0.5
-
-    if (!backoffWarned50 && ratio >= backoffRatio && ratio < backoffRatio + 0.25) {
-      backoffWarned50 = true
-      console.warn(
-        `[fict] cycle guard: approaching effect limit (${Math.round(ratio * 100)}% of budget used)\n` +
-          `  - Current: ${next} executions of one effect, Limit: ${limit}\n` +
-          `  - Tip: Check for effects that trigger other effects in a loop.\n` +
-          `  - Common causes: signal updates inside effects that read and write the same signal.`,
-      )
-    } else if (!backoffWarned75 && ratio >= backoffRatio + 0.25 && ratio < 1) {
-      backoffWarned75 = true
-      console.warn(
-        `[fict] cycle guard: nearing effect limit (${Math.round(ratio * 100)}% of budget used)\n` +
-          `  - Current: ${next} executions of one effect, Limit: ${limit}\n` +
-          `  - Warning: Consider breaking the reactive dependency cycle.\n` +
-          `  - Debug: Use browser devtools to identify the recursive effect chain.`,
-      )
-    }
-  }
+  if (enabled && options.enableBackoffWarning) warnBackoff?.(next, limit)
 
   if (next > limit) {
     const message = `[fict] cycle protection triggered: flush-budget-exceeded`

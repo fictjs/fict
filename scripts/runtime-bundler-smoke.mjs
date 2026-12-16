@@ -89,6 +89,10 @@ if (results.join(',') !== '2,6') throw new Error('Bundled state did not update')
   if (/fict:(?:prop-getter|(?:non-)?reactive-fn)/.test(code)) {
     fail('State-only bundle retained the DOM callback marker registries.')
   }
+  if (code.includes('approaching effect limit') || code.includes('nearing effect limit')) {
+    fail('Production bundle retained development-only cycle warnings.')
+  }
+  if (!code.includes('flush-budget-exceeded')) fail('Production cycle protection was dropped.')
   await import(pathToFileURL(outfile).href)
 }
 
