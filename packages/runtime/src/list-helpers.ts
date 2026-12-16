@@ -9,7 +9,7 @@ import { insert } from './binding'
 import { createElement, createElementInNamespace, createElementInParentNamespace } from './dom'
 import { isNodeLike } from './dom-guards'
 import { createRenderTransaction } from './effect'
-import { isHydratingActive, withHydrationRange } from './hydration'
+import { isHydratingActive, __fictIsHydrating, hydrateRange } from './hydration'
 import {
   createRootContext,
   destroyRoot,
@@ -23,7 +23,7 @@ import {
 } from './lifecycle'
 import { insertNodeBefore, insertNodesBefore, removeNodes, toNodeArray } from './node-ops'
 import reconcileArrays from './reconcile'
-import { __fictIsHydrating, __fictIsSSR } from './resume'
+import { __fictIsSSR } from './resume'
 import { batch } from './scheduler'
 import { syncSelectValue } from './select-value'
 import {
@@ -785,7 +785,7 @@ function createFineGrainedKeyedList<T>(
       const newEntries = collectListEntries(newItems, skipHoles)
       const newCount = newEntries.length
 
-      if (initialHydrating && isHydratingActive()) {
+      if (isHydratingActive() && initialHydrating) {
         initialHydrating = false
         newBlocks.clear()
         nextOrderedBlocks.length = 0
@@ -801,7 +801,7 @@ function createFineGrainedKeyedList<T>(
 
         const createdBlocks: KeyedBlock<T>[] = []
         try {
-          withHydrationRange(
+          hydrateRange(
             container.startMarker.nextSibling,
             container.endMarker,
             parent.ownerDocument ?? markerOwnerDocument,

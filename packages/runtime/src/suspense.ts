@@ -7,7 +7,7 @@ import { createEffect } from './effect'
 import {
   claimSuspenseRange,
   hydratedRangeFragment,
-  withHydrationRange,
+  hydrateRange,
   withoutHydrationClaims,
   getPendingHydrationRepairToken,
   finalizePendingHydrationRepair,
@@ -168,7 +168,7 @@ export function Suspense(props: SuspenseProps): FictNode {
     if (view == null || view === false) {
       if (initialHydration) {
         initialHydration = false
-        withHydrationRange(startMarker.nextSibling, endMarker, markerOwnerDocument, () => {})
+        hydrateRange(startMarker.nextSibling, endMarker, markerOwnerDocument, () => {})
       }
       return
     }
@@ -211,7 +211,7 @@ export function Suspense(props: SuspenseProps): FictNode {
         initialHydration = false
         output = untrack(() =>
           hydrate
-            ? withHydrationRange(startMarker.nextSibling, endMarker, markerOwnerDocument, () =>
+            ? hydrateRange(startMarker.nextSibling, endMarker, markerOwnerDocument, () =>
                 createElement(view),
               )
             : withoutHydrationClaims(() => createElement(view)),

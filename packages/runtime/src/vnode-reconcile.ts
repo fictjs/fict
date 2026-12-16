@@ -6,7 +6,7 @@ import {
   getPendingHydrationRepairToken,
   isHydratingActive,
   suppressHydrationClaimsForPendingRepair,
-  withHydrationRange,
+  hydrateRange,
 } from './hydration'
 import {
   createRootContext,
@@ -143,7 +143,7 @@ export function createVNodeReconciler(
           try {
             const render = () => createElement({ ...vnode, props: liveProps(value) })
             const content = range
-              ? withHydrationRange(range.start.nextSibling, range.end, owner, render)
+              ? hydrateRange(range.start.nextSibling, range.end, owner, render)
               : render()
             block.nodes = [block.start, ...toNodeArray(content, owner), block.end]
             if (!range) {

@@ -1,8 +1,32 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { claimText, isHydratingActive, withHydration, withHydrationRange } from '../src/hydration'
+import {
+  claimText,
+  hydrateRange,
+  isHydratingActive,
+  withHydration,
+  withHydrationRange,
+} from '../src/hydration'
 
 describe('nested hydration contexts', () => {
+  it('reuses the original range after its enclosing hydration frame has exited', () => {
+    const host = document.createElement('div')
+    const original = document.createTextNode('deferred')
+    const end = document.createComment('end')
+    host.append(original, end)
+    const resume = withHydration(
+      document.createElement('section'),
+      () => () =>
+        hydrateRange(original, end, document, () =>
+          claimText('deferred', () => document.createTextNode('fallback')),
+        ),
+    )
+    expect(isHydratingActive()).toBe(false)
+    expect(resume()).toBe(original)
+    expect(isHydratingActive()).toBe(false)
+    expect(host.lastChild).toBe(end)
+  })
+
   it('restores the parent cursor after either rendering or strict range cleanup throws', () => {
     const root = document.createElement('div')
     const original = document.createTextNode('outer')

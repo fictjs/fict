@@ -36,8 +36,9 @@ import {
   getPendingHydrationRepairToken,
   suppressHydrationClaimsForPendingRepair,
   finalizePendingHydrationRepair,
-  withHydration,
-  withHydrationRange,
+  hydrateChildren,
+  __fictIsHydrating,
+  hydrateRange,
   isHydratingActive,
 } from './hydration'
 import { registerInputValueSetter, syncInputValue } from './input-value'
@@ -62,7 +63,7 @@ import {
 } from './lifecycle'
 import { toNodeArray, removeNodes, insertNodesBefore, takeHydratedInsertStart } from './node-ops'
 import { runOutsideComponentRender } from './render-phase'
-import { __fictIsHydrating, __fictIsSSR } from './resume'
+import { __fictIsSSR } from './resume'
 import { batch } from './scheduler'
 import {
   registerSelectDefaultSetter,
@@ -1530,7 +1531,7 @@ export function insert(
     let reconciled = false
     let committed = false
     try {
-      const fragment = withHydrationRange(start, marker, markerOwnerDocument, () =>
+      const fragment = hydrateRange(start, marker, markerOwnerDocument, () =>
         hydrateFragment(markerOwnerDocument, () => {
           // A helper or children getter can itself create template nodes, so
           // evaluation must run inside the same range as materialization.
@@ -1576,7 +1577,7 @@ export function insert(
       const root = createRootContext(hostRoot)
       configureRootForDOMParent(root, parentNode ?? parent, markerOwnerDocument)
       const hydrationStart = takeHydratedInsertStart(marker)
-      if (initialHydrating && isHydratingActive() && hydrationStart && createFn) {
+      if (isHydratingActive() && initialHydrating && hydrationStart && createFn) {
         hydrateInitialContent(currentText ?? hydrationStart, root)
         return
       }
@@ -1641,8 +1642,8 @@ export function insert(
       try {
         const ownerDocument = root.ownerDocument ?? markerOwnerDocument
         const hydrationScopeHost =
-          initialHydrating &&
           isHydratingActive() &&
+          initialHydrating &&
           value !== null &&
           typeof value === 'object' &&
           !Array.isArray(value) &&
@@ -1656,7 +1657,7 @@ export function insert(
 
         let newNode: Node | Node[]
         if (hydrationScopeHost && parentNode) {
-          newNode = withHydrationRange(
+          newNode = hydrateRange(
             hydrationScopeHost,
             marker,
             parentNode.ownerDocument ?? markerOwnerDocument,
@@ -1817,7 +1818,7 @@ export function insertBetween(
       }
       if (isPrimitiveChild(value)) {
         destroyRoot(root)
-        if (initialHydrating && isHydratingActive() && parentNode) {
+        if (isHydratingActive() && initialHydrating && parentNode) {
           const existing = collectBetween()
           if (existing.length > 0) {
             currentNodes = existing
@@ -1865,8 +1866,8 @@ export function insertBetween(
         const ownerDocument = parentNode?.ownerDocument ?? markerOwnerDocument
         const createValue = () => materializeChild(value, createElementFn, ownerDocument)
 
-        if (initialHydrating && isHydratingActive() && parentNode) {
-          withHydrationRange(
+        if (isHydratingActive() && initialHydrating && parentNode) {
+          hydrateRange(
             start.nextSibling,
             end,
             parentNode.ownerDocument ?? markerOwnerDocument,
@@ -2033,7 +2034,7 @@ export function createChildBinding(
         if (initializingHydration && hydration) {
           // Helpers may claim DOM during evaluation; keep evaluation and instance
           // preparation in one hydration cursor, without moving claimed nodes.
-          withHydrationRange(hydration.start.nextSibling, marker, ownerDocument, () =>
+          hydrateRange(hydration.start.nextSibling, marker, ownerDocument, () =>
             hydrateFragment(ownerDocument, evaluate),
           )
         } else evaluate()
@@ -2740,7 +2741,7 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
       return
     }
 
-    if (initialHydrating && isHydratingActive()) {
+    if (isHydratingActive() && initialHydrating) {
       const hydratedNodes = collectCurrentChildren()
       if (hydratedNodes.length === 1 && hydratedNodes[0]?.nodeType === 3) {
         const hydratedText = hydratedNodes[0] as Text
@@ -2831,8 +2832,8 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
         const createValue = () => materializeChild(value, createElement, ownerDocument)
 
         const newNode =
-          initialHydrating && isHydratingActive()
-            ? withHydration(node, () => untrack(createValue))
+          isHydratingActive() && initialHydrating
+            ? hydrateChildren(node, () => untrack(createValue))
             : untrack(createValue)
 
         nodes = toNodeArray(newNode, ownerDocument)
@@ -3546,7 +3547,7 @@ export function createConditional(
       ? () => conditionValue as FictNode
       : renderFalse
 
-    if (initialHydrating && isHydratingActive()) {
+    if (isHydratingActive() && initialHydrating) {
       initialHydrating = false
       lastCondition = cond
 
@@ -3561,9 +3562,9 @@ export function createConditional(
       const prev = pushRoot(root)
       let committed = false
       try {
-        // Call render() INSIDE withHydrationRange so that template() and insertBetween
+        // Call render() INSIDE hydrateRange so that template() and insertBetween
         // see the correct hydration context for the conditional content
-        withHydrationRange(
+        hydrateRange(
           startMarker.nextSibling,
           endMarker,
           parent.ownerDocument ?? markerOwnerDocument,

@@ -57,9 +57,6 @@ export {
   __fictEnableResumable,
   __fictDisableResumable,
   __fictIsResumable,
-  __fictEnterHydration,
-  __fictExitHydration,
-  __fictIsHydrating,
   __fictRegisterScope,
   __fictGetScopeRegistry,
   __fictGetScopesForBoundary,
@@ -80,6 +77,7 @@ export {
   serializeValue,
   deserializeValue,
 } from './resume'
+export { __fictEnterHydration, __fictExitHydration, __fictIsHydrating } from './hydration'
 export {
   __fictCreateSSRSession,
   __fictRunWithSSRSession,

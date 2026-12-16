@@ -75,7 +75,6 @@ export interface ComponentMeta {
 }
 
 let resumableEnabled = false
-let hydrationDepth = 0
 const defaultSSRSession = __fictCreateSSRSession()
 
 type StoreSetter = (fn: (state: object) => void | object) => void
@@ -615,18 +614,6 @@ export function __fictIsSSR(): boolean {
 
 export function __fictSetSSRScopeIdentifierPrefix(prefix: string): void {
   getSSRSession().scopeIdentifierPrefix = prefix
-}
-
-export function __fictEnterHydration(): void {
-  hydrationDepth++
-}
-
-export function __fictExitHydration(): void {
-  hydrationDepth = Math.max(0, hydrationDepth - 1)
-}
-
-export function __fictIsHydrating(): boolean {
-  return hydrationDepth > 0
 }
 
 export function __fictRegisterScope(

@@ -68,8 +68,12 @@ import {
   getPendingHydrationRepairToken,
   isHydratingActive,
   suppressHydrationClaimsForPendingRepair,
+  __fictEnterHydration,
+  __fictExitHydration,
+  __fictIsHydrating,
   withHydration,
-  withHydrationRange,
+  hydrateChildren,
+  hydrateRange,
   type HydrationIssueHandler,
 } from './hydration'
 import { Fragment } from './jsx'
@@ -94,12 +98,9 @@ import { toNodeArray } from './node-ops'
 import { createPropsProxy, unwrapProps } from './props'
 import { runComponentRender } from './render-phase'
 import {
-  __fictIsHydrating,
   __fictIsResumable,
   __fictIsSSR,
   __fictRegisterScope,
-  __fictEnterHydration,
-  __fictExitHydration,
   __fictGetComponentMeta,
   __fictRegisterResumedScopeTeardown,
 } from './resume'
@@ -339,7 +340,7 @@ export function render(view: () => FictNode, container: HTMLElement): () => void
         const output = view()
         // Keep component lifecycle ownership inside this independent root.
         if (__fictIsHydrating()) {
-          withHydration(container, () => {
+          hydrateChildren(container, () => {
             dom = createElement(output)
           })
         } else {
@@ -428,7 +429,7 @@ function hydrateRoot(
       // Enable hydration flags for bindings that check __fictIsHydrating()
       __fictEnterHydration()
       hydrationEntered = true
-      // Run the view function INSIDE withHydration so template() can claim nodes
+      // Run the view inside the hydration frame so template() can claim nodes.
       withHydration(
         container,
         () => {
@@ -741,7 +742,7 @@ function createElementWithContext(
     if (isHydratingActive() && !componentHostClaimed) {
       const eagerRange = claimEagerComponentRange()
       if (eagerRange) {
-        withHydrationRange(eagerRange.start.nextSibling, eagerRange.end, ownerDocument, () =>
+        hydrateRange(eagerRange.start.nextSibling, eagerRange.end, ownerDocument, () =>
           createElementWithContext(node, namespace, ownerDocument, true),
         )
         return hydratedRangeFragment(eagerRange.start, eagerRange.end) as DOMElement
@@ -752,7 +753,7 @@ function createElementWithContext(
       }
       const eagerHost = claimEagerComponentHost()
       if (eagerHost) {
-        withHydration(eagerHost, () =>
+        hydrateChildren(eagerHost, () =>
           createElementWithContext(node, namespace, ownerDocument, true),
         )
         return eagerHost as DOMElement
@@ -988,7 +989,7 @@ function createElementWithContext(
     syncSelectValue(el)
   }
   if (isHydratingActive()) {
-    withHydration(childParent, applyElement)
+    hydrateChildren(childParent, applyElement)
   } else {
     applyElement()
   }

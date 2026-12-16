@@ -58,7 +58,7 @@ mkdirSync(smokeDir, { recursive: true })
 try {
   writeFileSync(
     entryPath,
-    `import { createPortal } from '@fictjs/runtime'
+    `import { createPortal, render } from '@fictjs/runtime'
 import { assign, reactive, spread } from '@fictjs/runtime/internal'
 
 // The public portal must materialize VNodes without a prior render or spread.
@@ -70,6 +70,11 @@ if (target.querySelector('strong')?.textContent !== 'ready') {
 portal.dispose()
 if (target.childNodes.length) throw new Error('Portal failed to release its child nodes')
 
+
+const root = document.createElement('section')
+const stop = render(() => ({ type: 'b', props: { children: 'client' } }), root)
+if (root.innerHTML !== '<b>client</b>') throw new Error('Client render failed')
+stop()
 
 const host = document.createElement('section')
 const assigned = document.createElement('section')
@@ -119,23 +124,31 @@ if (
 `,
   )
 
-  run('pnpm', [
-    '-C',
-    runtimeDir,
-    'exec',
-    'tsdown',
-    entryPath,
-    '--no-config',
-    '--format',
-    'esm',
-    '--out-dir',
-    bundleDir,
-    '--platform',
-    'browser',
-    '--logLevel',
-    'silent',
-    '--no-sourcemap',
-  ])
+  const buildEntry = () => {
+    run('pnpm', [
+      '-C',
+      runtimeDir,
+      'exec',
+      'tsdown',
+      entryPath,
+      '--no-config',
+      '--format',
+      'esm',
+      '--out-dir',
+      bundleDir,
+      '--platform',
+      'browser',
+      '--logLevel',
+      'silent',
+      '--no-sourcemap',
+    ])
+    return readFileSync(bundlePath, 'utf8')
+  }
+  const hydrationDiagnostic = '[fict/hydration] Missing DOM node while claiming'
+  const client = buildEntry()
+  if (client.includes(hydrationDiagnostic)) {
+    fail('A client-only bundle retained the template hydration matcher.')
+  }
 
   const runtimeRequire = createRequire(path.join(runtimeDir, 'package.json'))
   const { JSDOM } = runtimeRequire('jsdom')
@@ -158,6 +171,30 @@ if (
 
   try {
     await import(pathToFileURL(bundlePath).href)
+    writeFileSync(
+      entryPath,
+      `import { hydrate, render } from '@fictjs/runtime'
+
+const view = () => ({ type: 'b', props: { children: 'ok' } })
+const host = document.createElement('div')
+const stop = render(view, host)
+stop()
+host.innerHTML = '<b>ok</b>'
+const element = host.firstChild
+const text = element.firstChild
+const dispose = hydrate(view, host, { strictHydration: true })
+if (host.firstChild !== element || element.firstChild !== text) {
+  throw new Error('A bundled hydration entry replaced matching server nodes')
+}
+dispose()
+if (host.firstChild) throw new Error('Hydration failed to release its child nodes')
+`,
+    )
+    const hydrating = buildEntry()
+    if (!hydrating.includes(hydrationDiagnostic)) {
+      fail('Hydration bundle did not retain its template matcher.')
+    }
+    await import(pathToFileURL(bundlePath).href + '?hydrate')
   } finally {
     for (const [name, value] of previousGlobals) {
       if (value === undefined) {
@@ -172,4 +209,4 @@ if (
   rmSync(smokeDir, { recursive: true, force: true })
 }
 
-console.log('[runtime-bundler-smoke] Tree-shaken portal, spread and assign render VNode children.')
+console.log('[runtime-bundler-smoke] Client-only rendering and hydration both passed.')

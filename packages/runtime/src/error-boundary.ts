@@ -8,7 +8,7 @@ import {
   getPendingHydrationRepairToken,
   hydratedRangeFragment,
   isHydrationFailure,
-  withHydrationRange,
+  hydrateRange,
   withoutHydrationClaims,
 } from './hydration'
 import {
@@ -94,7 +94,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
     if (value == null || value === false) {
       if (initialHydration) {
         initialHydration = false
-        withHydrationRange(startMarker.nextSibling, marker, markerOwnerDocument, () => {})
+        hydrateRange(startMarker.nextSibling, marker, markerOwnerDocument, () => {})
       }
       return
     }
@@ -137,7 +137,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
       initialHydration = false
       const output = untrack(() =>
         hydrate
-          ? withHydrationRange(startMarker.nextSibling, marker, markerOwnerDocument, () =>
+          ? hydrateRange(startMarker.nextSibling, marker, markerOwnerDocument, () =>
               createElement(value),
             )
           : withoutHydrationClaims(() => createElement(value)),

@@ -3,8 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { batch, createEffect, onDestroy } from '../src/index'
 import { createSignal } from '../src/advanced'
 import { createKeyedList } from '../src/list-helpers'
-import { withHydration } from '../src/hydration'
-import { __fictEnterHydration, __fictExitHydration } from '../src/resume'
+import { withHydration, __fictEnterHydration, __fictExitHydration } from '../src/hydration'
 
 describe('keyed list update rollback', () => {
   it('releases earlier blocks when initial hydration fails partway through', () => {

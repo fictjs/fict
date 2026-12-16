@@ -35,6 +35,53 @@ const isDev =
     ? __DEV__
     : typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production'
 
+// Only hydration entry points install these operations. Keeping nested claims
+// indirect lets client-only bundles discard the matching and repair code.
+// Store functions only: a suspended range can resume after the outer root
+// exits, but no context or DOM node should survive through this table.
+let claims: ReturnType<typeof createClaims> | undefined
+
+function createClaims() {
+  return {
+    withHydration,
+    withHydrationRange,
+    claimTemplate,
+    claimTextNode,
+    claimScope,
+    claimMarkers,
+  }
+}
+
+/** Enter descendants only after __fictEnterHydration or a direct hydration frame. */
+export function hydrateChildren<T>(root: ParentNode & Node, fn: () => T): T {
+  return claims!.withHydration(root, fn)
+}
+
+/** Re-enter a range obtained during hydration, including a deferred boundary. */
+export function hydrateRange<T>(
+  start: Node | null,
+  end: Node | null,
+  owner: Document,
+  fn: () => T,
+): T {
+  return claims!.withHydrationRange(start, end, owner, fn)
+}
+
+let hydrationDepth = 0
+
+export function __fictEnterHydration(): void {
+  claims ??= createClaims()
+  hydrationDepth++
+}
+
+export function __fictExitHydration(): void {
+  hydrationDepth = Math.max(0, hydrationDepth - 1)
+}
+
+export function __fictIsHydrating(): boolean {
+  return hydrationDepth > 0
+}
+
 let currentHydration: HydrationContext | undefined
 let hydrationClaimSuppressionDepth = 0
 let hydrationFailures: WeakSet<object> | undefined
@@ -51,6 +98,7 @@ interface HydrationRepairPlan {
 }
 
 function runHydration<T>(context: HydrationContext, fn: () => T): T {
+  claims ??= createClaims()
   const previous = currentHydration
   currentHydration = context
   try {
@@ -112,9 +160,11 @@ export function claimPropertyContents(parent: Node): void {
 
 export function claimNodes(templateRoot: Node, fallback: () => Node): Node {
   const ctx = currentHydration
-  if (!ctx || hydrationClaimSuppressionDepth > 0) {
-    return fallback()
-  }
+  if (!ctx || hydrationClaimSuppressionDepth > 0) return fallback()
+  return claims!.claimTemplate(ctx, templateRoot, fallback)
+}
+
+function claimTemplate(ctx: HydrationContext, templateRoot: Node, fallback: () => Node): Node {
   if (ctx.pendingRepair) {
     const repair = ctx.pendingRepair
     const fallbackNode = fallback()
@@ -185,9 +235,11 @@ function attachHydrationTemplate<T extends Node>(node: T, templateRoot: Node): T
 
 export function claimText(value: string, fallback: () => Text): Text {
   const ctx = currentHydration
-  if (!ctx || hydrationClaimSuppressionDepth > 0) {
-    return fallback()
-  }
+  if (!ctx || hydrationClaimSuppressionDepth > 0) return fallback()
+  return claims!.claimTextNode(ctx, value, fallback)
+}
+
+function claimTextNode(ctx: HydrationContext, value: string, fallback: () => Text): Text {
   if (ctx.pendingRepair) {
     const repair = ctx.pendingRepair
     const fallbackNode = fallback()
@@ -255,14 +307,13 @@ export function claimText(value: string, fallback: () => Text): Text {
  */
 export function claimResumableScopeHost(expectedType: string): Element | null {
   const ctx = currentHydration
-  if (hydrationClaimSuppressionDepth > 0) {
-    return null
-  }
-  if (ctx?.pendingRepair) {
-    return null
-  }
-  const cursor = ctx?.cursor
-  if (!ctx || !cursor || cursor === ctx.boundary || cursor.nodeType !== 1) {
+  if (!ctx || hydrationClaimSuppressionDepth > 0 || ctx.pendingRepair) return null
+  return claims!.claimScope(ctx, expectedType)
+}
+
+function claimScope(ctx: HydrationContext, expectedType: string): Element | null {
+  const cursor = ctx.cursor
+  if (!cursor || cursor === ctx.boundary || cursor.nodeType !== 1) {
     return null
   }
 
@@ -358,6 +409,16 @@ function claimMarkerRange(
 ): { start: Comment; end: Comment } | null {
   const ctx = currentHydration
   if (!ctx || hydrationClaimSuppressionDepth > 0 || ctx.pendingRepair) return null
+  return claims!.claimMarkers(ctx, startPrefix, endPrefix, label, required)
+}
+
+function claimMarkers(
+  ctx: HydrationContext,
+  startPrefix: string,
+  endPrefix: string,
+  label: string,
+  required: boolean,
+): { start: Comment; end: Comment } | null {
   const start = ctx.cursor
   const isMarker = (data: string, prefix: string) =>
     data === prefix || data.startsWith(`${prefix}:`)
