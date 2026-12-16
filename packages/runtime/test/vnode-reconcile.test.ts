@@ -9,6 +9,28 @@ import type { FictNode, FictVNode } from '../src/types'
 const dynamic = (read: () => FictNode) => reactive(read) as unknown as FictNode
 
 describe('VNode reconciliation', () => {
+  it('leaves nodes adopted during teardown with their new parent', () => {
+    const destination = document.createElement('div')
+    const host = document.createElement('div')
+    const show = createSignal(true)
+    const input = document.createElement('input')
+    function Row() {
+      onCleanup(() => {
+        destination.append(input)
+      })
+      return input
+    }
+    const stop = render(() => dynamic(() => [show() && { type: Row, props: {} }, 'after']), host)
+    try {
+      expect(host.contains(input)).toBe(true)
+      batch(() => show(false))
+      expect(destination.firstChild).toBe(input)
+      expect(host.textContent).toBe('after')
+    } finally {
+      stop()
+    }
+  })
+
   it('does not remove a replaced child adopted elsewhere when its old range detaches', () => {
     const host = document.createElement('div')
     const destination = document.createElement('div')

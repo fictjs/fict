@@ -75,19 +75,34 @@ export interface VNodePlan {
   committed?: boolean
 }
 
-function currentNodes(block: Block): Node[] {
-  if (block.nodes) return block.nodes
-  if (!block.start || !block.end) return []
-  const nodes: Node[] = []
-  for (let node: Node | null = block.start; node; node = node.nextSibling) {
-    nodes.push(node)
-    if (node === block.end) return nodes
+function appendCurrentNodes(block: Block, nodes: Node[]): void {
+  if (block.nodes) {
+    for (const node of block.nodes) nodes.push(node)
+    return
   }
-  return [block.start, block.end]
+  const { start, end } = block
+  if (!start || !end) return
+  const offset = nodes.length
+  for (let node: Node | null = start; node; node = node.nextSibling) {
+    nodes.push(node)
+    if (node === end) return
+  }
+  // A damaged range cannot claim arbitrary siblings after the start.
+  nodes.length = offset
+  nodes.push(start, end)
+}
+
+function retainAttached(nodes: Node[], parent: Node): void {
+  let write = 0
+  for (const node of nodes) {
+    if (node.parentNode === parent) nodes[write++] = node
+  }
+  nodes.length = write
 }
 
 function disposeBlock(block: Block): void {
-  const nodes = currentNodes(block)
+  const nodes: Node[] = block.nodes ?? []
+  if (!block.nodes) appendCurrentNodes(block, nodes)
   try {
     if (block.root) destroyRoot(block.root)
   } finally {
@@ -296,9 +311,11 @@ export function createVNodeReconciler(
       }
       batch(() => {
         const parent = marker.parentNode
-        const previousNodes = blocks
-          .flatMap(currentNodes)
-          .filter(node => node.parentNode === parent)
+        const previousNodes: Node[] = []
+        if (parent && !hydrating) {
+          for (const block of blocks) appendCurrentNodes(block, previousNodes)
+          retainAttached(previousNodes, parent)
+        }
         const previous = blocks
         blocks = plan.blocks
         plan.committed = true
@@ -319,11 +336,13 @@ export function createVNodeReconciler(
           untrack(block.value!)
         }
         if (parent && !hydrating) {
-          reconcileArrays(
-            parent,
-            [...previousNodes.filter(node => node.parentNode === parent), marker],
-            [...blocks.flatMap(currentNodes), marker],
-          )
+          // A teardown can move a child between the snapshot and the commit.
+          retainAttached(previousNodes, parent)
+          previousNodes.push(marker)
+          const nextNodes: Node[] = []
+          for (const block of blocks) appendCurrentNodes(block, nextNodes)
+          nextNodes.push(marker)
+          reconcileArrays(parent, previousNodes, nextNodes)
         }
         for (const block of plan.created) {
           try {
