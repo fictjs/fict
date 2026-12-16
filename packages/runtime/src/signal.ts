@@ -1127,6 +1127,10 @@ function memoFailure<T>(node: ComputedNode<T>, error: unknown) {
     : { error }
 }
 
+function readComputed<T>(node: ComputedNode<T>, previous: T | undefined): T {
+  return node.getter(previous)
+}
+
 /**
  * Update a computed node
  * @param c - The computed node
@@ -1147,8 +1151,8 @@ function updateComputed<T>(c: ComputedNode<T>): boolean {
 
   try {
     const newValue = c.transitionWork
-      ? withNodeTransitions(c, () => withRootContext(c.root, () => c.getter(oldValue)))
-      : withRootContext(c.root, () => c.getter(oldValue))
+      ? withNodeTransitions(c, () => withRootContext(c.root, readComputed<T>, c, oldValue))
+      : withRootContext(c.root, readComputed<T>, c, oldValue)
     activeSub = prevSub
     c.flags &= ~Running
     if (isComputedDisposed(c)) c.depsTail = undefined
@@ -1636,7 +1640,7 @@ function computedOper<T>(this: ComputedNode<T>): T {
       this.flags = MutableRunning
       const prevSub = setActiveSub(this)
       try {
-        this.value = withRootContext(this.root, () => this.getter(undefined))
+        this.value = withRootContext(this.root, readComputed<T>, this, undefined)
         this.hasValue = true
         if (isDev) updateComputedDevtools(this, this.value)
       } catch (err) {

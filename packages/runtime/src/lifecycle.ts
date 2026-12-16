@@ -273,7 +273,7 @@ export function flushDeferredRefAssignments(root: RootContext): void {
 
 // Shared graph callbacks take a node without capturing it in a new
 // closure. User callbacks still receive their original argument list.
-export function withRootContext<T, A extends [] | [unknown]>(
+export function withRootContext<T, A extends unknown[]>(
   root: RootContext | undefined,
   fn: (...args: A) => T,
   ...args: A

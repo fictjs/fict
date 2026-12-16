@@ -34,6 +34,37 @@ const tick = () =>
   )
 
 describe('signal runtime robustness', () => {
+  it('passes the last accepted value to the computed getter in its creation root', () => {
+    const source = createSignal(2)
+    const seen: unknown[] = []
+    const owner = createRoot(() => {
+      const root = getCurrentRoot()
+      return rawComputed<number>(
+        function (previous) {
+          seen.push([previous, arguments.length, getCurrentRoot() === root])
+          return source()
+        },
+        { equals: (a, b) => Math.floor(a) === Math.floor(b) },
+      )
+    })
+    const caller = createRoot(() => {
+      const root = getCurrentRoot()
+      expect(owner.value()).toBe(2)
+      source(2.5)
+      expect(owner.value()).toBe(2)
+      source(3)
+      expect(owner.value()).toBe(3)
+      expect(getCurrentRoot()).toBe(root)
+    })
+    expect(seen).toEqual([
+      [undefined, 1, true],
+      [2, 1, true],
+      [2, 1, true],
+    ])
+    caller.dispose()
+    owner.dispose()
+  })
+
   it('reruns owned and rootless effects with their exact creation root', () => {
     const ownedSource = createSignal(0)
     const rootlessSource = createSignal(0)
