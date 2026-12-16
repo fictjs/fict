@@ -140,36 +140,48 @@ function createCommittedSSRStateError(cause: unknown): Error & { readonly cause:
   return error
 }
 
-const WELL_KNOWN_SYMBOLS = new Map<symbol, string>([
-  [Symbol.asyncIterator, 'asyncIterator'],
-  [Symbol.hasInstance, 'hasInstance'],
-  [Symbol.isConcatSpreadable, 'isConcatSpreadable'],
-  [Symbol.iterator, 'iterator'],
-  [Symbol.match, 'match'],
-  [Symbol.matchAll, 'matchAll'],
-  [Symbol.replace, 'replace'],
-  [Symbol.search, 'search'],
-  [Symbol.species, 'species'],
-  [Symbol.split, 'split'],
-  [Symbol.toPrimitive, 'toPrimitive'],
-  [Symbol.toStringTag, 'toStringTag'],
-  [Symbol.unscopables, 'unscopables'],
-])
-
-const resourceManagementSymbols = Symbol as typeof Symbol & {
-  readonly dispose?: symbol
-  readonly asyncDispose?: symbol
-}
-if (resourceManagementSymbols.dispose !== undefined) {
-  WELL_KNOWN_SYMBOLS.set(resourceManagementSymbols.dispose, 'dispose')
-}
-if (resourceManagementSymbols.asyncDispose !== undefined) {
-  WELL_KNOWN_SYMBOLS.set(resourceManagementSymbols.asyncDispose, 'asyncDispose')
+interface SymbolTable {
+  bySymbol: Map<symbol, string>
+  byName: Map<string, symbol>
 }
 
-const WELL_KNOWN_SYMBOL_BY_NAME = new Map(
-  Array.from(WELL_KNOWN_SYMBOLS, ([symbol, name]) => [name, symbol] as const),
-)
+let knownSymbols: SymbolTable | undefined
+
+// Keep the snapshot whitelist and both lookup tables out of client-only
+// render bundles. Even snapshot consumers rarely need to encode a symbol.
+function symbolTable(): SymbolTable {
+  if (knownSymbols) return knownSymbols
+  const bySymbol = new Map<symbol, string>()
+  const byName = new Map<string, symbol>()
+  const symbols = Symbol as typeof Symbol & {
+    readonly dispose?: symbol
+    readonly asyncDispose?: symbol
+  }
+  for (const name of [
+    'asyncIterator',
+    'hasInstance',
+    'isConcatSpreadable',
+    'iterator',
+    'match',
+    'matchAll',
+    'replace',
+    'search',
+    'species',
+    'split',
+    'toPrimitive',
+    'toStringTag',
+    'unscopables',
+    'dispose',
+    'asyncDispose',
+  ] as const) {
+    const symbol = symbols[name]
+    if (typeof symbol === 'symbol') {
+      bySymbol.set(symbol, name)
+      byName.set(name, symbol)
+    }
+  }
+  return (knownSymbols = { bySymbol, byName })
+}
 
 function getSSRSession(): FictSSRSession {
   return __fictGetCurrentSSRSession() ?? defaultSSRSession
@@ -1853,7 +1865,7 @@ function assertSerializedObjectKey(value: unknown, path: string, index: number):
     !isRecord(value.v) ||
     (value.v.k !== 'g' && value.v.k !== 'w') ||
     typeof value.v.n !== 'string' ||
-    (value.v.k === 'w' && !WELL_KNOWN_SYMBOL_BY_NAME.has(value.v.n))
+    (value.v.k === 'w' && !symbolTable().byName.has(value.v.n))
   ) {
     throw new Error(
       `[fict] Invalid o marker key at ${path}[${index}]: expected a serialized string or symbol.`,
@@ -1867,7 +1879,7 @@ function serializeSymbol(value: symbol, path: string): SerializedMarker {
     return { __t: 'sym', v: { k: 'g', n: globalKey } }
   }
 
-  const wellKnownName = WELL_KNOWN_SYMBOLS.get(value)
+  const wellKnownName = symbolTable().bySymbol.get(value)
   if (wellKnownName) {
     return { __t: 'sym', v: { k: 'w', n: wellKnownName } }
   }
@@ -1906,7 +1918,7 @@ function symbolChildPath(path: string, key: symbol): string {
     return `${path}.@g${JSON.stringify(globalKey)}`
   }
 
-  const wellKnownName = WELL_KNOWN_SYMBOLS.get(key)
+  const wellKnownName = symbolTable().bySymbol.get(key)
   if (wellKnownName !== undefined) {
     return `${path}.@w${JSON.stringify(wellKnownName)}`
   }
@@ -2223,7 +2235,7 @@ export function deserializeValue(
           return Symbol.for(value.v.n)
         }
         {
-          const symbol = WELL_KNOWN_SYMBOL_BY_NAME.get(value.v.n)
+          const symbol = symbolTable().byName.get(value.v.n)
           if (symbol === undefined) {
             throw new Error(`[fict] Unknown well-known symbol marker at ${path}: ${value.v.n}.`)
           }

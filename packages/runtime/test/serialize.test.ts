@@ -88,6 +88,32 @@ describe('serializeValue / deserializeValue', () => {
       expect(deserializeValue(serializedIterator)).toBe(Symbol.iterator)
     })
 
+    it('round-trips every built-in symbol name as both a snapshot key and a value', () => {
+      for (const name of [
+        'asyncIterator',
+        'hasInstance',
+        'isConcatSpreadable',
+        'iterator',
+        'match',
+        'matchAll',
+        'replace',
+        'search',
+        'species',
+        'split',
+        'toPrimitive',
+        'toStringTag',
+        'unscopables',
+      ] as const) {
+        const key = Symbol[name]
+        const marker = { __t: 'sym', v: { k: 'w', n: name } }
+        expect(deserializeValue(marker)).toBe(key)
+        expect(serializeValue(key)).toEqual(marker)
+        const snapshot = JSON.parse(JSON.stringify(serializeValue({ [key]: key })))
+        const restored = deserializeValue(snapshot) as Record<symbol, symbol>
+        expect(restored[key]).toBe(key)
+      }
+    })
+
     it('should handle explicit resource management symbols', () => {
       const symbols = Symbol as typeof Symbol & {
         readonly dispose: symbol
