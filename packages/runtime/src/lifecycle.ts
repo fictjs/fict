@@ -222,7 +222,7 @@ export function flushOnMount(root: RootContext): void {
   try {
     withRootContext(root, () => {
       for (let i = 0; i < cbs.length; i++) {
-        const cleanup = runOutsideComponentRender(() => untrack(cbs[i]!))
+        const cleanup = runOutsideComponentRender(untrack<void | Cleanup>, cbs[i]!)
         if (typeof cleanup === 'function') {
           if (root.destroying || root.destroyed) untrack(cleanup)
           else root.cleanups.push(cleanup)
@@ -427,10 +427,28 @@ export function registerEffectCleanup(fn: Cleanup): void {
   }
 }
 
+// Defer reporting until both tracking and the caller's render phase are
+// restored. Only the exceptional path needs a box, since even undefined
+// can be thrown and the first failure must survive subsequent callbacks.
+function drainCleanups(list: Cleanup[]): { error: unknown } | undefined {
+  const prevSub = setActiveSub(undefined)
+  let failure: { error: unknown } | undefined
+  try {
+    while (list.length > 0) {
+      try {
+        list.pop()?.()
+      } catch (error) {
+        failure ??= { error }
+      }
+    }
+    return failure
+  } finally {
+    setActiveSub(prevSub)
+  }
+}
+
 export function runCleanupList(list: Cleanup[], root?: RootContext): void {
   if (list.length === 0) return
-  let error: unknown
-  let didThrow = false
   const prevEffectCleanups = currentEffectCleanups
   const prevRoot = currentRoot
   // Disposal can happen inside another effect's body. New cleanup registered
@@ -438,25 +456,9 @@ export function runCleanupList(list: Cleanup[], root?: RootContext): void {
   currentEffectCleanups = undefined
   currentRoot = root
   try {
-    runOutsideComponentRender(() => {
-      const prevSub = setActiveSub(undefined)
-      try {
-        while (list.length > 0) {
-          try {
-            list.pop()?.()
-          } catch (err) {
-            if (!didThrow) {
-              error = err
-              didThrow = true
-            }
-          }
-        }
-      } finally {
-        setActiveSub(prevSub)
-      }
-    })
-    if (didThrow && !handleError(error, { source: 'cleanup' }, root)) {
-      throw error
+    const failure = runOutsideComponentRender(drainCleanups, list)
+    if (failure && !handleError(failure.error, { source: 'cleanup' }, root)) {
+      throw failure.error
     }
   } finally {
     currentRoot = prevRoot

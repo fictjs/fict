@@ -14,11 +14,14 @@ export function runComponentRender<T>(fn: () => T): T {
 }
 
 /** Keep nested lifecycle/reactive/event callbacks outside their caller's render phase. */
-export function runOutsideComponentRender<T>(fn: () => T): T {
+export function runOutsideComponentRender<T, A extends unknown[]>(
+  fn: (...args: A) => T,
+  ...args: A
+): T {
   const previousPhase = executionPhase
   executionPhase = 'callback'
   try {
-    return fn()
+    return fn(...args)
   } finally {
     executionPhase = previousPhase
   }

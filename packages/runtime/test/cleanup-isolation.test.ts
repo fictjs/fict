@@ -1,9 +1,40 @@
 import { describe, expect, it } from 'vitest'
 
-import { createEffect, createRoot, onCleanup, onDestroy, batch } from '../src/index'
+import { createEffect, createRoot, onCleanup, onDestroy, onMount, batch } from '../src/index'
 import { createSignal } from '../src/advanced'
+import { registerErrorHandler } from '../src/lifecycle'
+import { isComponentRenderActive, runComponentRender } from '../src/render-phase'
 
 describe('cleanup dependency isolation', () => {
+  it('restores the render phase before reporting the first of several teardown errors', () => {
+    const calls: unknown[] = []
+    runComponentRender(() => {
+      const owner = createRoot(() => {
+        registerErrorHandler((error, info) => {
+          calls.push(['handled', error, info?.source, isComponentRenderActive()])
+        })
+        onCleanup(() => {
+          calls.push(['cleanup', isComponentRenderActive()])
+          throw new Error('later failure')
+        })
+        onMount(function () {
+          calls.push(['mount', arguments.length, isComponentRenderActive()])
+          return function () {
+            calls.push(['unmount', arguments.length, isComponentRenderActive()])
+            throw undefined
+          }
+        })
+      })
+      owner.dispose()
+    })
+    expect(calls).toEqual([
+      ['mount', 0, false],
+      ['unmount', 0, false],
+      ['cleanup', false],
+      ['handled', undefined, 'cleanup', true],
+    ])
+  })
+
   it.each(['effect', 'root', 'destroy'] as const)(
     'does not subscribe the disposing effect to %s cleanup reads',
     kind => {
