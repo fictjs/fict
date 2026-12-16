@@ -35,7 +35,7 @@ const isDev =
     ? __DEV__
     : typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production'
 
-const hydrationStack: HydrationContext[] = []
+let currentHydration: HydrationContext | undefined
 let hydrationClaimSuppressionDepth = 0
 let hydrationFailures: WeakSet<object> | undefined
 const HYDRATED_FRAGMENT_NODES = Symbol.for('fict:hydration-fragment-nodes')
@@ -50,6 +50,19 @@ interface HydrationRepairPlan {
   offset: number
 }
 
+function runHydration<T>(context: HydrationContext, fn: () => T): T {
+  const previous = currentHydration
+  currentHydration = context
+  try {
+    const result = fn()
+    // A failed render may leave unclaimed nodes which the caller still owns.
+    removeExtraHydrationNodes(context)
+    return result
+  } finally {
+    currentHydration = previous
+  }
+}
+
 export function withHydration<T>(
   root: ParentNode & Node,
   fn: () => T,
@@ -57,7 +70,7 @@ export function withHydration<T>(
   inheritOptions = true,
 ): T {
   const owner = root.ownerDocument ?? document
-  const parent = inheritOptions ? hydrationStack[hydrationStack.length - 1] : undefined
+  const parent = inheritOptions ? currentHydration : undefined
   const context: HydrationContext = {
     cursor: root.firstChild,
     boundary: null,
@@ -66,19 +79,7 @@ export function withHydration<T>(
     onIssue: options.onHydrationIssue ?? parent?.onIssue,
     strictHydration: options.strictHydration ?? parent?.strictHydration,
   }
-  hydrationStack.push(context)
-  let completed = false
-  try {
-    const result = fn()
-    completed = true
-    return result
-  } finally {
-    try {
-      if (completed) removeExtraHydrationNodes(context)
-    } finally {
-      hydrationStack.pop()
-    }
-  }
+  return runHydration(context, fn)
 }
 
 export function withHydrationRange<T>(
@@ -88,7 +89,7 @@ export function withHydrationRange<T>(
   fn: () => T,
   options: HydrationOptions = {},
 ): T {
-  const parent = hydrationStack[hydrationStack.length - 1]
+  const parent = currentHydration
   const rangeParent =
     ((end?.parentNode ?? start?.parentNode ?? parent?.parent) as (ParentNode & Node) | null) ??
     owner.createDocumentFragment()
@@ -100,29 +101,17 @@ export function withHydrationRange<T>(
     onIssue: options.onHydrationIssue ?? parent?.onIssue,
     strictHydration: options.strictHydration ?? parent?.strictHydration,
   }
-  hydrationStack.push(context)
-  let completed = false
-  try {
-    const result = fn()
-    completed = true
-    return result
-  } finally {
-    try {
-      if (completed) removeExtraHydrationNodes(context)
-    } finally {
-      hydrationStack.pop()
-    }
-  }
+  return runHydration(context, fn)
 }
 
 /** A DOM property can own the entire child list without producing child VNodes. */
 export function claimPropertyContents(parent: Node): void {
-  const context = hydrationStack[hydrationStack.length - 1]
+  const context = currentHydration
   if (context?.parent === parent) context.cursor = context.boundary
 }
 
 export function claimNodes(templateRoot: Node, fallback: () => Node): Node {
-  const ctx = hydrationStack[hydrationStack.length - 1]
+  const ctx = currentHydration
   if (!ctx || hydrationClaimSuppressionDepth > 0) {
     return fallback()
   }
@@ -195,7 +184,7 @@ function attachHydrationTemplate<T extends Node>(node: T, templateRoot: Node): T
 }
 
 export function claimText(value: string, fallback: () => Text): Text {
-  const ctx = hydrationStack[hydrationStack.length - 1]
+  const ctx = currentHydration
   if (!ctx || hydrationClaimSuppressionDepth > 0) {
     return fallback()
   }
@@ -265,7 +254,7 @@ export function claimText(value: string, fallback: () => Text): Text {
  * the normal replacement path.
  */
 export function claimResumableScopeHost(expectedType: string): Element | null {
-  const ctx = hydrationStack[hydrationStack.length - 1]
+  const ctx = currentHydration
   if (hydrationClaimSuppressionDepth > 0) {
     return null
   }
@@ -313,7 +302,7 @@ export function claimResumableScopeHost(expectedType: string): Element | null {
  * hosts need the stable component identity contract above.
  */
 export function claimEagerComponentHost(): Element | null {
-  const ctx = hydrationStack[hydrationStack.length - 1]
+  const ctx = currentHydration
   if (!ctx || hydrationClaimSuppressionDepth > 0 || ctx.pendingRepair) return null
   const cursor = ctx.cursor
   if (!cursor || cursor === ctx.boundary || cursor.nodeType !== 1) return null
@@ -352,7 +341,7 @@ export function claimConditionalRange(): { start: Comment; end: Comment } | null
 }
 
 export function claimErrorBoundaryRange(): { start: Comment; end: Comment } | null {
-  const start = hydrationStack[hydrationStack.length - 1]?.cursor
+  const start = currentHydration?.cursor
   // Streamed error boundaries use the shared patch protocol's range markers.
   const streamed =
     start?.nodeType === 8 && (start as Comment).data.startsWith('fict:suspense-start:')
@@ -367,7 +356,7 @@ function claimMarkerRange(
   label: string,
   required: boolean,
 ): { start: Comment; end: Comment } | null {
-  const ctx = hydrationStack[hydrationStack.length - 1]
+  const ctx = currentHydration
   if (!ctx || hydrationClaimSuppressionDepth > 0 || ctx.pendingRepair) return null
   const start = ctx.cursor
   const isMarker = (data: string, prefix: string) =>
@@ -417,7 +406,7 @@ export function hydratedRangeFragment(start: Comment, end: Comment): DocumentFra
 
 /** Gather fragment claims while leaving the live server nodes in their parent. */
 export function hydrateFragment(owner: Document, render: () => void): DocumentFragment {
-  const ctx = hydrationStack[hydrationStack.length - 1]!
+  const ctx = currentHydration!
   const offset = ctx.cursor ? childOffset(ctx.parent, ctx.cursor) : ctx.parent.childNodes.length
   render()
   const nodes: Node[] = []
@@ -436,7 +425,7 @@ export function isHydrationFailure(value: unknown): boolean {
 }
 
 export function isHydratingActive(): boolean {
-  return hydrationStack.length > 0 && hydrationClaimSuppressionDepth === 0
+  return currentHydration !== undefined && hydrationClaimSuppressionDepth === 0
 }
 
 /** Build a new view without claiming DOM owned by the enclosing hydration frame. */
@@ -453,12 +442,12 @@ export function withoutHydrationClaims<T>(fn: () => T): T {
 export function getPendingHydrationRepairToken(): object | null {
   // Descendants built for an enclosing repair cannot claim or finish its token.
   if (hydrationClaimSuppressionDepth > 0) return null
-  return hydrationStack[hydrationStack.length - 1]?.pendingRepair ?? null
+  return currentHydration?.pendingRepair ?? null
 }
 
 /** @internal Build a mismatched component subtree without claiming nodes from its server host. */
 export function suppressHydrationClaimsForPendingRepair(token: object | null): () => void {
-  const ctx = hydrationStack[hydrationStack.length - 1]
+  const ctx = currentHydration
   if (!ctx || !token || ctx.pendingRepair !== token) return () => {}
 
   hydrationClaimSuppressionDepth += 1
@@ -472,7 +461,7 @@ export function suppressHydrationClaimsForPendingRepair(token: object | null): (
 
 /** @internal */
 export function finalizePendingHydrationRepair(token: object | null, fallbackNode: Node): Node {
-  const ctx = hydrationStack[hydrationStack.length - 1]
+  const ctx = currentHydration
   if (!ctx || !token || ctx.pendingRepair !== token) return fallbackNode
 
   const repair = ctx.pendingRepair
@@ -482,7 +471,7 @@ export function finalizePendingHydrationRepair(token: object | null, fallbackNod
 
 /** @internal Preserve the server range while a mismatched component is suspended. */
 export function abandonPendingHydrationRepair(token: object | null): void {
-  const ctx = hydrationStack[hydrationStack.length - 1]
+  const ctx = currentHydration
   if (!ctx || !token || ctx.pendingRepair !== token) return
 
   const repair = ctx.pendingRepair
