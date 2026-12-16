@@ -2579,6 +2579,24 @@ function invokeListener(this: OwnedEvent, event: Event): void {
 // Event Binding
 // ============================================================================
 
+// Intrinsic elements only need root ownership. Reserve the removable
+// handle and its closure for callers that request a disposer via bindEvent.
+export function setElementEvent(
+  el: Element,
+  eventName: string,
+  handler: EventListenerOrEventListenerObject | null | undefined,
+  options?: boolean | AddEventListenerOptions,
+): OwnedEvent | undefined {
+  if (!handler) return
+  return setEventListener(
+    el,
+    eventName,
+    handler,
+    options == null && DelegatedEvents.has(eventName),
+    options,
+  )
+}
+
 /**
  * Bind an event listener to an element.
  * Uses event delegation for better performance when applicable.
@@ -2601,14 +2619,7 @@ export function bindEvent(
   handler: EventListenerOrEventListenerObject | null | undefined,
   options?: boolean | AddEventListenerOptions,
 ): Cleanup {
-  if (!handler) return () => {}
-  const entry = setEventListener(
-    el,
-    eventName,
-    handler,
-    options == null && DelegatedEvents.has(eventName),
-    options,
-  )
+  const entry = setElementEvent(el, eventName, handler, options)
   if (!entry || entry.rootRef?.destroyed) return () => {}
 
   // Release this handle on replacement or owner disposal, even when the

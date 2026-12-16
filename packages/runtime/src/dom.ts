@@ -23,7 +23,7 @@ import {
   reactive,
   bindVNodeProps,
   bindTextContent,
-  bindEvent,
+  setElementEvent,
   bindRef,
   isReactive,
   parseDOMEvent,
@@ -1354,7 +1354,7 @@ function applyProps(
         capture || key.startsWith('on:')
           ? { name: key.slice(capture ? 10 : 3), options: capture }
           : parseDOMEvent(key)
-      bindEvent(
+      setElementEvent(
         el,
         name,
         value as MaybeReactive<EventListenerOrEventListenerObject | null | undefined>,

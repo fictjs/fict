@@ -2250,6 +2250,27 @@ describe('DOM Module', () => {
     })
 
     describe('Event handling', () => {
+      it('stops native, capture and delegated element listeners when their owner ends', () => {
+        const click = vi.fn()
+        const capture = vi.fn()
+        const focus = vi.fn()
+        const owner = createRoot(() =>
+          createElement({
+            type: 'button',
+            props: { onClick: click, 'oncapture:click': capture, 'on:focus': focus },
+            key: undefined,
+          }),
+        )
+        const button = owner.value as HTMLButtonElement
+        container.append(button)
+        button.click()
+        button.dispatchEvent(new Event('focus'))
+        owner.dispose()
+        button.click()
+        button.dispatchEvent(new Event('focus'))
+        for (const handler of [click, capture, focus]) expect(handler).toHaveBeenCalledTimes(1)
+      })
+
       it('attaches onClick handler via delegation', () => {
         const handler = vi.fn()
 
