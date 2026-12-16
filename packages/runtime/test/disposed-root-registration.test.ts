@@ -5,6 +5,23 @@ import { createSignal } from '../src/advanced'
 import { getCurrentRoot, withRootContext } from '../src/lifecycle'
 
 describe('registration after synchronous root disposal', () => {
+  it('creates the destroy list only if teardown registers work for that phase', () => {
+    const calls: string[] = []
+    const owner = createRoot(() => {
+      onCleanup(() => {
+        calls.push('cleanup')
+        onDestroy(() => {
+          calls.push('destroy')
+        })
+      })
+      return getCurrentRoot()!
+    })
+    expect(owner.value.destroyCallbacks).toBeUndefined()
+    owner.dispose()
+    expect(calls).toEqual(['cleanup', 'destroy'])
+    expect(owner.value.destroyCallbacks).toEqual([])
+  })
+
   it('cleans an effect whose first execution disposes its mounting root', () => {
     const mount = createSignal(false)
     const source = createSignal(0)
@@ -55,6 +72,6 @@ describe('registration after synchronous root disposal', () => {
 
     expect(calls).toEqual(['cleanup', 'destroy'])
     expect(owner.value.cleanups).toEqual([])
-    expect(owner.value.destroyCallbacks).toEqual([])
+    expect(owner.value.destroyCallbacks).toBeUndefined()
   })
 })

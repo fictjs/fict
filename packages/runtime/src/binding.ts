@@ -3821,7 +3821,7 @@ export function createPortal(
   const portalDispose = () => {
     if (disposed) return
     disposed = true
-    if (parentRoot && !isRootDisposed(parentRoot)) {
+    if (parentRoot?.destroyCallbacks && !isRootDisposed(parentRoot)) {
       const callbacks = parentRoot.destroyCallbacks
       const index = callbacks.indexOf(portalDispose)
       if (index >= 0) callbacks.splice(index, 1)
@@ -3855,7 +3855,7 @@ export function createPortal(
   // Initial refs and mounts run inside the transaction. The owner must be
   // able to cancel the remaining callbacks before the transaction returns.
   if (inactive()) portalDispose()
-  else parentRoot?.destroyCallbacks.push(portalDispose)
+  else if (parentRoot) (parentRoot.destroyCallbacks ??= []).push(portalDispose)
 
   try {
     stop = createRenderTransaction(() => {

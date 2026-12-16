@@ -31,7 +31,7 @@ export interface RootContext {
   deferRefAssignments?: boolean | undefined
   deferredRefAssignments?: LifecycleFn[] | undefined
   cleanups: Cleanup[]
-  destroyCallbacks: Cleanup[]
+  destroyCallbacks?: Cleanup[]
   errorHandlers?: ErrorHandler[]
   suspenseHandlers?: SuspenseHandler[]
   suspended?: boolean
@@ -137,7 +137,6 @@ export function createRootContext(parent?: RootContext): RootContext {
     ownerDocument: parent?.ownerDocument,
     renderNamespace: parent?.renderNamespace,
     cleanups: [],
-    destroyCallbacks: [],
     suspended: false,
     destroying: false,
     destroyed: false,
@@ -185,7 +184,7 @@ export function onDestroy(fn: LifecycleFn): void {
   if (currentRoot) {
     const cleanup = () => runLifecycle(fn)
     if (currentRoot.destroyed) runCleanupList([cleanup], currentRoot)
-    else currentRoot.destroyCallbacks.push(cleanup)
+    else (currentRoot.destroyCallbacks ??= []).push(cleanup)
     return
   }
   runLifecycle(fn)
@@ -323,14 +322,14 @@ export function destroyRoot(root: RootContext): void {
       }
 
       try {
-        runCleanupList(root.destroyCallbacks, root)
+        if (root.destroyCallbacks) runCleanupList(root.destroyCallbacks, root)
       } catch (err) {
         if (!didThrow) {
           error = err
           didThrow = true
         }
       }
-    } while (root.cleanups.length > 0 || root.destroyCallbacks.length > 0)
+    } while (root.cleanups.length > 0 || root.destroyCallbacks?.length)
   } finally {
     if (root.onMountCallbacks) {
       root.onMountCallbacks.length = 0
