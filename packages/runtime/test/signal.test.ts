@@ -20,6 +20,8 @@ import {
   __resetReactiveState,
   batch as rawBatch,
   computed as rawComputed,
+  createReactiveSystem,
+  createScopeNode,
   effect as rawEffect,
   effectScope as rawEffectScope,
   effectWithCleanup as rawEffectWithCleanup,
@@ -34,6 +36,75 @@ const tick = () =>
   )
 
 describe('signal runtime robustness', () => {
+  it('keeps subscriber order and tail intact when unlinking from either end or the middle', () => {
+    const source = createScopeNode()
+    const a = createScopeNode()
+    const b = createScopeNode()
+    const c = createScopeNode()
+    const d = createScopeNode()
+    const unwatched: unknown[] = []
+    const graph = createReactiveSystem({
+      update: () => false,
+      notify: () => {},
+      unwatched: node => unwatched.push(node),
+    })
+    const check = (...expected: (typeof a)[]) => {
+      let edge = source.subs
+      let previous = expected.at(-1)?.deps
+      for (const reader of expected) {
+        expect(edge).toBe(reader.deps)
+        expect(edge!.prevSub).toBe(previous)
+        previous = edge
+        edge = edge!.nextSub
+      }
+      expect(edge).toBeUndefined()
+    }
+
+    graph.link(source, a, 1)
+    graph.link(source, a, 1)
+    check(a)
+    for (const reader of [b, c, d]) graph.link(source, reader, 1)
+    check(a, b, c, d)
+    graph.unlink(b.deps!)
+    check(a, c, d)
+    graph.unlink(a.deps!)
+    check(c, d)
+    graph.unlink(d.deps!)
+    check(c)
+    graph.link(source, b, 2)
+    check(c, b)
+    graph.unlink(c.deps!)
+    check(b)
+    expect(unwatched).toEqual([])
+    graph.unlink(b.deps!)
+    check()
+    expect(unwatched).toEqual([source])
+  })
+
+  it('checks a memo chain across single and shared subscriptions', () => {
+    const source = rawSignal(0)
+    const parity = rawComputed(() => source() % 2)
+    const label = rawComputed(() => String(parity()))
+    const seen: string[] = []
+    const watch = (id: string) =>
+      rawEffect(() => {
+        seen.push(id + label())
+      })
+
+    const stopA = watch('a')
+    rawBatch(() => source(2))
+    const stopB = watch('b')
+    const stopC = watch('c')
+    rawBatch(() => source(3))
+    stopA()
+    stopC()
+    rawBatch(() => source(5))
+    rawBatch(() => source(6))
+    stopB()
+    rawBatch(() => source(7))
+    expect(seen).toEqual(['a0', 'b0', 'c0', 'a1', 'b1', 'c1', 'b0'])
+  })
+
   it('passes the last accepted value to the computed getter in its creation root', () => {
     const source = createSignal(2)
     const seen: unknown[] = []

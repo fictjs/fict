@@ -57,7 +57,7 @@ export interface Link {
   prevDep: Link | undefined
   /** Next dependency link in the subscriber's dependency list */
   nextDep: Link | undefined
-  /** Previous subscriber link in the dependency's subscriber list */
+  /** Previous subscriber. On the head this points to the tail, or itself for a singleton. */
   prevSub: Link | undefined
   /** Next subscriber link in the dependency's subscriber list */
   nextSub: Link | undefined
@@ -79,8 +79,6 @@ export interface StackFrame {
 export interface BaseNode extends TransitionNode {
   /** First subscriber link */
   subs: Link | undefined
-  /** Last subscriber link */
-  subsTail: Link | undefined
   /** Reactive flags (Mutable, Watching, Running, etc.) */
   flags: number
   /** Reads which must be current before an async-dependent effect commits. */
@@ -269,7 +267,6 @@ export interface SubscriberNode extends TransitionNode {
   /** Reactive flags */
   flags: number
   subs?: undefined
-  subsTail?: undefined
 }
 
 /**
@@ -488,7 +485,7 @@ export function createReactiveSystem({
             continue
           }
         } else {
-          if (link.nextSub !== undefined || link.prevSub !== undefined) {
+          if (link.prevSub !== link) {
             stack = { value: link, prev: stack }
           }
           link = dep.deps
@@ -550,23 +547,7 @@ export function createReactiveSystem({
     } while (link !== undefined)
   }
   function customUnlink(lnk: Link, sub: ReactiveNode = lnk.sub): Link | undefined {
-    const dep = lnk.dep
-    const prevDep = lnk.prevDep
-    const nextDep = lnk.nextDep
-    const nextSub = lnk.nextSub
-    const prevSub = lnk.prevSub
-
-    if (nextDep !== undefined) nextDep.prevDep = prevDep
-    else sub.depsTail = prevDep
-    if (prevDep !== undefined) prevDep.nextDep = nextDep
-    else sub.deps = nextDep
-
-    if (nextSub !== undefined) nextSub.prevSub = prevSub
-    else dep.subsTail = prevSub
-    if (prevSub !== undefined) prevSub.nextSub = nextSub
-    else if ((dep.subs = nextSub) === undefined) unwatchedFn(dep)
-
-    return nextDep
+    return detachLink(lnk, sub, unwatchedFn)
   }
   return {
     link,
@@ -596,18 +577,20 @@ function link(dep: ReactiveNode, sub: ReactiveNode, version: number): void {
     return
   }
 
-  const prevSub = dep.subsTail
+  // The first subscriber stores the tail in its otherwise unused previous
+  // link. Forward traversal still ends at undefined, including for one reader.
+  const prevSub = dep.subs?.prevSub
   if (prevSub !== undefined && prevSub.version === version && prevSub.sub === sub) return
 
   const newLink = { version, dep, sub, prevDep, nextDep, prevSub, nextSub: undefined }
   sub.depsTail = newLink
-  dep.subsTail = newLink
 
   if (nextDep !== undefined) nextDep.prevDep = newLink
   if (prevDep !== undefined) prevDep.nextDep = newLink
   else sub.deps = newLink
   if (prevSub !== undefined) prevSub.nextSub = newLink
   else dep.subs = newLink
+  dep.subs!.prevSub = newLink
 
   // Track dependency for devtools
   if (isDev) trackDependencyDevtools(dep, sub)
@@ -619,6 +602,16 @@ function link(dep: ReactiveNode, sub: ReactiveNode, version: number): void {
  * @returns The next dependency link
  */
 function unlink(lnk: Link, sub: ReactiveNode = lnk.sub): Link | undefined {
+  const next = detachLink(lnk, sub, unwatched)
+  if (isDev) untrackDependencyDevtools(lnk.dep, sub)
+  return next
+}
+
+function detachLink(
+  lnk: Link,
+  sub: ReactiveNode,
+  onUnwatched: ReactiveSystemOptions['unwatched'],
+): Link | undefined {
   const dep = lnk.dep
   const prevDep = lnk.prevDep
   const nextDep = lnk.nextDep
@@ -630,13 +623,13 @@ function unlink(lnk: Link, sub: ReactiveNode = lnk.sub): Link | undefined {
   if (prevDep !== undefined) prevDep.nextDep = nextDep
   else sub.deps = nextDep
 
-  if (nextSub !== undefined) nextSub.prevSub = prevSub
-  else dep.subsTail = prevSub
-  if (prevSub !== undefined) prevSub.nextSub = nextSub
-  else if ((dep.subs = nextSub) === undefined) unwatched(dep)
+  if (dep.subs === lnk) dep.subs = nextSub
+  else prevSub!.nextSub = nextSub
 
-  // Notify devtools that dependency edge is removed
-  if (isDev) untrackDependencyDevtools(dep, sub)
+  // Removing the tail moves the head's backward link to the new tail.
+  const successor = nextSub ?? dep.subs
+  if (successor !== undefined) successor.prevSub = prevSub
+  else onUnwatched(dep)
 
   return nextDep
 }
@@ -852,7 +845,7 @@ function checkDirty(firstLink: Link, sub: ReactiveNode): boolean {
           continue
         }
       } else {
-        if (link.nextSub !== undefined || link.prevSub !== undefined) {
+        if (link.prevSub !== link) {
           stack = { value: link, prev: stack }
         }
         link = dep.deps
@@ -1495,7 +1488,6 @@ export function signal<T>(initialValue: T, options?: SignalOptions<T>): SignalAc
     currentValue: initialValue,
     pendingValue: initialValue,
     subs: undefined,
-    subsTail: undefined,
     flags: Mutable,
   }
   if (options?.equals !== undefined) s.equals = options.equals
@@ -1582,7 +1574,6 @@ function createComputedNode<T>(
   const c: ComputedNode<T> = {
     value: undefined as unknown as T,
     subs: undefined,
-    subsTail: undefined,
     deps: undefined,
     depsTail: undefined,
     flags: 0,
@@ -1827,7 +1818,6 @@ export function effectWithCleanup(
     fn,
     disposed: false,
     subs: undefined,
-    subsTail: undefined,
     deps: undefined,
     depsTail: undefined,
     flags: 0,
@@ -1942,7 +1932,6 @@ export function createScopeNode(): EffectScopeNode {
     deps: undefined,
     depsTail: undefined,
     subs: undefined,
-    subsTail: undefined,
     flags: 0,
   }
 }
@@ -2597,7 +2586,6 @@ export function createPropertySignal<K, T>(
     currentValue: value,
     pendingValue: value,
     subs: undefined,
-    subsTail: undefined,
     flags: Mutable,
     equals,
     nextKey: undefined,
@@ -2753,7 +2741,6 @@ export function createSelector<T, U = T>(
         currentValue: selected,
         pendingValue: selected,
         subs: undefined,
-        subsTail: undefined,
         flags: Mutable,
         signal: signalOper as SignalAccessor<boolean>,
       })
