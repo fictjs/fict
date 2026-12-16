@@ -22,7 +22,13 @@ import { createSignal, effectScope, reactive } from '../src/advanced'
 import { beginFlushGuard, beforeEffectRunGuard, endFlushGuard } from '../src/cycle-guard'
 import { getCurrentRoot } from '../src/lifecycle'
 import { createRenderBinding } from '../src/effect'
-import { addEventListener, createKeyedList, createConditional, setClass } from '../src/internal'
+import {
+  addEventListener,
+  createKeyedList,
+  createConditional,
+  createStore,
+  setClass,
+} from '../src/internal'
 
 const tick = () =>
   new Promise<void>(resolve =>
@@ -88,6 +94,26 @@ describe('Memory and Lifecycle Tests', () => {
       await collectGarbage()
       expect(ref.deref()).toBeUndefined()
       expect(memo()).toBe(1)
+    },
+  )
+
+  it.skipIf(!collect).each(['value', 'descriptor'])(
+    'forgets stale store %s snapshots after their last reader detaches',
+    async mode => {
+      const { ref, store } = (() => {
+        const previous = { count: 1 }
+        const [store] = createStore({ item: previous })
+        const stop = createEffect(() => {
+          if (mode === 'value') void store.item
+          else Object.getOwnPropertyDescriptor(store, 'item')
+        })
+        stop()
+        store.item = { count: 2 }
+        return { ref: new WeakRef(previous), store }
+      })()
+      await collectGarbage()
+      expect(ref.deref()).toBeUndefined()
+      expect(store.item.count).toBe(2)
     },
   )
 

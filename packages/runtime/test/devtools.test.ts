@@ -152,6 +152,41 @@ describe('devtools hook integration', () => {
     }
   })
 
+  it('releases store keys only after the last reader and re-tracks new snapshots', async () => {
+    const [store] = createStore<Record<string, number>>({ item: 1 })
+    const seen: unknown[] = []
+    const read = () => {
+      seen.push(store.item, 'item' in store, Object.getOwnPropertyDescriptor(store, 'item')?.value)
+      Reflect.ownKeys(store)
+    }
+    const stopA = createEffect(read)
+    const stopB = createEffect(read)
+    const ids = events.filter(e => e.startsWith('signal:')).map(e => Number(e.split(':')[1]))
+    expect(ids).toHaveLength(4)
+    stopA()
+    stopA()
+    const { __FICT_DEVTOOLS_SIGNALS__: setters } = globalThis as typeof globalThis & {
+      __FICT_DEVTOOLS_SIGNALS__: Map<number, unknown>
+    }
+    for (const id of ids) expect(setters.has(id)).toBe(true)
+    stopB()
+    for (const id of ids) {
+      expect(setters.has(id)).toBe(false)
+      expect(lifecycleEvents.filter(e => e === `signal:${id}:dispose`)).toHaveLength(1)
+    }
+
+    delete store.item
+    seen.length = 0
+    const stop = createEffect(read)
+    try {
+      store.item = 3
+      await tick()
+      expect(seen).toEqual([undefined, false, undefined, 3, true, 3])
+    } finally {
+      stop()
+    }
+  })
+
   it('unregisters a selector key from DevTools when its last consumer leaves', () => {
     const owner = createRoot(() => createSelector(() => 1))
     const read = () => {

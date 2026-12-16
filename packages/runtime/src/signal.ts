@@ -166,8 +166,6 @@ export interface SignalNode<T = unknown> extends BaseNode {
   name?: string
   /** Source location */
   devToolsSource?: string
-  /** Internal observer lifetime hook, used by selectors. */
-  onUnwatched?: () => void
 }
 
 /**
@@ -645,8 +643,9 @@ function unwatched(dep: ReactiveNode): void {
     dep.depsTail = undefined
     dep.flags = MutableDirty
     purgeDeps(dep)
-  } else {
-    ;(dep as SignalNode).onUnwatched?.()
+  } else if (isKeyedSignal(dep) && dep.keyMap.get(dep.key) === dep) {
+    // A stale observer may detach after a selector has been read again.
+    dep.keyMap.delete(dep.key)
   }
 }
 /**
@@ -2401,9 +2400,9 @@ if (
     const depId = (dep as ReactiveNode & DevtoolsIdentifiable).__id
     const subId = (sub as ReactiveNode & DevtoolsIdentifiable).__id
     if (depId && subId) hook?.untrackDependency?.(subId, depId)
-    // A selector's private signal expires with its last subscription. Remove
+    // A keyed signal expires with its last subscription. Remove
     // its global setter after reporting the edge, even if DevTools disconnected.
-    if (depId && !dep.subs && 'onUnwatched' in dep) {
+    if (depId && !dep.subs && isKeyedSignal(dep)) {
       disposeSignalDevtools(dep)
     }
   }
@@ -2438,11 +2437,39 @@ if (
 // ============================================================================
 const selectorStrictEquality = (a: unknown, b: unknown): boolean => a === b
 
-// These nodes never escape the selector. Calling signalOper as a method
-// shares both the read/write implementation and the release hook across keys.
-interface SelectorObserver<U> extends SignalNode<boolean> {
-  key: U
-  signal: SignalAccessor<boolean>
+// Internal keyed dependencies share the signal operator. Never pass an
+// unbound signal method to user code.
+export interface KeyedSignal<K, T> extends SignalNode<T> {
+  key: K
+  keyMap: Map<K, KeyedSignal<K, T>>
+  signal: SignalAccessor<T>
+}
+
+function isKeyedSignal(node: ReactiveNode): node is KeyedSignal<unknown, unknown> {
+  return 'keyMap' in node
+}
+
+export function createKeyedSignal<K, T>(
+  keyMap: Map<K, KeyedSignal<K, T>>,
+  key: K,
+  value: T,
+  equals?: (a: T, b: T) => boolean,
+): KeyedSignal<K, T> {
+  const node: KeyedSignal<K, T> = {
+    key,
+    keyMap,
+    currentValue: value,
+    pendingValue: value,
+    subs: undefined,
+    subsTail: undefined,
+    flags: Mutable,
+    __id: undefined,
+    signal: signalOper as SignalAccessor<T>,
+  }
+  if (equals) node.equals = equals
+  if (isDev) registerSignalDevtools(node)
+  keyMap.set(key, node)
+  return node
 }
 
 /**
@@ -2459,14 +2486,8 @@ export function createSelector<T, U = T>(
 ): (key: U) => boolean {
   let current = untrack(source)
   let stopped = false
-  const observers = new Map<U, SelectorObserver<U>>()
+  const observers = new Map<U, KeyedSignal<U, boolean>>()
   const usesStrictEquality = equalityFn === selectorStrictEquality
-
-  function releaseObserver(this: SelectorObserver<U>) {
-    // An older consumer may detach after the selector was disposed and read
-    // again. Only remove the observer that lost its final subscription.
-    if (observers.get(this.key) === this) observers.delete(this.key)
-  }
 
   const dispose = effect(() => {
     const next = source()
@@ -2478,7 +2499,7 @@ export function createSelector<T, U = T>(
       // default selector predicate uses strict equality, so NaN never matches.
       if (next === next) observers.get(next as unknown as U)?.signal(true)
     } else {
-      const updates: [SelectorObserver<U>, boolean][] = []
+      const updates: [KeyedSignal<U, boolean>, boolean][] = []
       for (const [key, observer] of observers) {
         const wasSelected = equalityFn(key, current)
         const isSelected = equalityFn(key, next)
@@ -2503,23 +2524,8 @@ export function createSelector<T, U = T>(
     // Imperative reads need the current answer, not a retained subscription.
     if (!getSignalSubscriber()) return equalityFn(key, stopped ? current : untrack(source))
 
-    let observer = observers.get(key)
-    if (!observer) {
-      const value = equalityFn(key, current)
-      observer = {
-        key,
-        currentValue: value,
-        pendingValue: value,
-        subs: undefined,
-        subsTail: undefined,
-        flags: Mutable,
-        __id: undefined,
-        signal: signalOper as SignalAccessor<boolean>,
-        onUnwatched: releaseObserver,
-      }
-      if (isDev) registerSignalDevtools(observer)
-      observers.set(key, observer)
-    }
+    const observer =
+      observers.get(key) ?? createKeyedSignal(observers, key, equalityFn(key, current))
     return observer.signal()
   }
 }

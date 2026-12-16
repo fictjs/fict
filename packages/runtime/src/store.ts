@@ -1,4 +1,12 @@
-import { signal, batch, getSignalSubscriber, untrack, type SignalAccessor } from './signal'
+import {
+  signal,
+  batch,
+  createKeyedSignal,
+  getSignalSubscriber,
+  untrack,
+  type KeyedSignal,
+  type SignalAccessor,
+} from './signal'
 
 // The marker belongs to the proxy itself. Inheriting it would unwrap a
 // child record to its prototype and redirect writes to the wrong object.
@@ -38,15 +46,24 @@ export function createStore<T extends object>(
 
 // Map of target object -> Proxy
 const proxyCache = new WeakMap<object, unknown>()
-// Map of target object -> Map<key, Signal>
-const signalCache = new WeakMap<object, Map<string | symbol, SignalAccessor<unknown>>>()
-// Map of target object -> Map<key, presence Signal>
-const presenceSignalCache = new WeakMap<object, Map<string | symbol, SignalAccessor<boolean>>>()
+type PropertySignals<T> = Map<string | symbol, KeyedSignal<string | symbol, T>>
+const signalCache = new WeakMap<object, PropertySignals<unknown>>()
+const presenceSignalCache = new WeakMap<object, PropertySignals<boolean>>()
 // Descriptor reflection must not evaluate getters or share value equality.
-const descriptorSignalCache = new WeakMap<
-  object,
-  Map<string | symbol, SignalAccessor<PropertyDescriptor | undefined>>
->()
+const descriptorSignalCache = new WeakMap<object, PropertySignals<PropertyDescriptor | undefined>>()
+
+function signalsFor<T>(
+  cache: WeakMap<object, PropertySignals<T>>,
+  target: object,
+): PropertySignals<T> {
+  let signals = cache.get(target)
+  if (!signals) {
+    signals = new Map()
+    cache.set(target, signals)
+  }
+  return signals
+}
+
 // Map of target object -> monotonically increasing iterate version
 const iterateVersionCache = new WeakMap<object, number>()
 
@@ -441,12 +458,7 @@ function track(target: object, prop: string | symbol, initialValue?: unknown) {
   // Avoid allocating per-property signals when no reactive subscriber is active.
   if (!getSignalSubscriber()) return
 
-  let signals = signalCache.get(target)
-  if (!signals) {
-    signals = new Map()
-    signalCache.set(target, signals)
-  }
-
+  const signals = signalsFor(signalCache, target)
   let s = signals.get(prop)
   if (!s) {
     // A getter may change through another property. Its first sample is
@@ -457,10 +469,9 @@ function track(target: object, prop: string | symbol, initialValue?: unknown) {
         : getPropertyDescriptor(target, prop)?.get
           ? {}
           : initialValue
-    s = signal(initial, { equals: Object.is })
-    signals.set(prop, s)
+    s = createKeyedSignal(signals, prop, initial, Object.is)
   }
-  s() // subscribe
+  s.signal() // subscribe
 }
 
 // Prototype stores supply their own dependencies. An own key can hide
@@ -475,25 +486,23 @@ function trackPresence(target: object, prop: string | symbol, initialValue?: boo
   // Keep presence tracking as lazy as ordinary property tracking.
   if (!getSignalSubscriber()) return
 
-  let signals = presenceSignalCache.get(target)
-  if (!signals) {
-    signals = new Map()
-    presenceSignalCache.set(target, signals)
-  }
-
+  const signals = signalsFor(presenceSignalCache, target)
   let s = signals.get(prop)
   if (!s) {
-    s = signal(trackedPresence(target, prop, initialValue))
-    signals.set(prop, s)
+    s = createKeyedSignal(signals, prop, trackedPresence(target, prop, initialValue))
   }
-  s()
+  s.signal()
 }
 
 function triggerPresence(target: object, prop: string | symbol) {
-  const signal = presenceSignalCache.get(target)?.get(prop)
-  if (signal) {
-    signal(trackedPresence(target, prop))
-  }
+  presenceSignalCache.get(target)?.get(prop)?.signal(trackedPresence(target, prop))
+}
+
+function sameDescriptor(
+  a: PropertyDescriptor | undefined,
+  b: PropertyDescriptor | undefined,
+): boolean {
+  return !descriptorContentChanged(a, b)
 }
 
 function trackDescriptor(
@@ -502,22 +511,17 @@ function trackDescriptor(
   descriptor: PropertyDescriptor | undefined,
 ) {
   if (!getSignalSubscriber()) return
-  let signals = descriptorSignalCache.get(target)
-  if (!signals) {
-    signals = new Map()
-    descriptorSignalCache.set(target, signals)
-  }
+  const signals = signalsFor(descriptorSignalCache, target)
   let s = signals.get(prop)
   if (!s) {
-    s = signal(descriptor, { equals: (a, b) => !descriptorContentChanged(a, b) })
-    signals.set(prop, s)
+    s = createKeyedSignal(signals, prop, descriptor, sameDescriptor)
   }
-  s()
+  s.signal()
 }
 
 function triggerDescriptor(target: object, prop: string | symbol) {
   const s = descriptorSignalCache.get(target)?.get(prop)
-  if (s) s(Reflect.getOwnPropertyDescriptor(target, prop))
+  s?.signal(Reflect.getOwnPropertyDescriptor(target, prop))
 }
 
 function triggerRemovedValue(target: object, prop: string | symbol) {
@@ -527,7 +531,7 @@ function triggerRemovedValue(target: object, prop: string | symbol) {
   // newly visible getter as part of a write, especially with a raw receiver.
   const descriptor = getPropertyDescriptor(target, prop)
   if (descriptor && !('value' in descriptor)) invalidateProperty(target, prop)
-  else value(descriptor?.value)
+  else value.signal(descriptor?.value)
 }
 
 function triggerTruncatedProperties(target: object, nextLength: number, oldLength: number) {
@@ -548,13 +552,13 @@ function invalidateProperty(target: object, prop: string | symbol) {
   const s = signalCache.get(target)?.get(prop)
   // Property signals carry change tokens; actual reads always use Reflect.get.
   // A fresh token also covers repeated assignments with the same setter input.
-  if (s) s({})
+  s?.signal({})
 }
 
 function trigger(target: object, prop: string | symbol, nextValue?: unknown) {
   // Use the committed value from the writer. Never evaluate a getter here.
   const s = signalCache.get(target)?.get(prop)
-  if (s) s(prop === ITERATE_KEY ? bumpIterateVersion(target) : nextValue)
+  s?.signal(prop === ITERATE_KEY ? bumpIterateVersion(target) : nextValue)
 }
 
 function isPlainObject(value: object): boolean {
