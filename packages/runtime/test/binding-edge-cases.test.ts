@@ -3057,6 +3057,36 @@ describe('Binding Edge Cases', () => {
   })
 
   describe('addEventListener', () => {
+    it.each([2, 5, 16, 17, 64])(
+      'preserves independent listeners across replacement and out-of-order disposal (%i keys)',
+      count => {
+        const button = document.createElement('button')
+        const calls: number[] = []
+        const owner = createRoot(() =>
+          Array.from({ length: count }, (_, i) =>
+            bindEvent(button, 'custom-' + i, () => calls.push(i), i % 2 === 1),
+          ),
+        )
+        const dispatch = () => {
+          for (let i = 0; i < count; i++) button.dispatchEvent(new Event('custom-' + i))
+        }
+        const replacement = bindEvent(button, 'custom-0', () => calls.push(-1), false)
+        try {
+          for (let i = 0; i < count; i += 2) owner.value[i]!()
+          dispatch()
+          owner.dispose()
+          dispatch()
+          replacement()
+          dispatch()
+          const odds = Array.from({ length: Math.floor(count / 2) }, (_, i) => 2 * i + 1)
+          expect(calls).toEqual([-1, ...odds, -1])
+        } finally {
+          replacement()
+          owner.dispose()
+        }
+      },
+    )
+
     it('keeps native event names separate from encoded options and delegated properties', () => {
       const button = document.createElement('button')
       container.appendChild(button)

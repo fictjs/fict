@@ -137,7 +137,7 @@ function rollbackRootAfterFailure(root: RootContext): void {
 type EventHandlerTuple = [EventListenerOrEventListenerObject, unknown, string?]
 
 type EventHost = Element & {
-  [EVENT_LISTENER_CACHE]?: Invoker | Map<string, Invoker> | undefined
+  [EVENT_LISTENER_CACHE]?: Invoker | Invoker[] | Map<string, Invoker> | undefined
 }
 
 interface ChildrenBindingState {
@@ -2352,7 +2352,7 @@ function assignEventListener(
   options?: boolean | AddEventListenerOptions,
 ): void {
   if (!delegate && handler) {
-    const current = getStoredEventListener(node, getEventListenerStoreKey(name, options))?.[
+    const current = nativeListenerSlot(node, getEventListenerStoreKey(name, options))?.[
       EVENT_CLEANUPS
     ]
     // A declarative once listener stays consumed until its handler or owner changes.
@@ -2380,7 +2380,7 @@ function installNativeListener(
   const entry = listener[EVENT_CLEANUPS]
   const capture = typeof options === 'boolean' ? options : !!options?.capture
   entry.group = null
-  const previous = storeEventListener(node, entry.key, listener)
+  const previous = nativeListenerSlot(node, entry.key, listener)
   let adding = false
   try {
     if (previous) {
@@ -2410,31 +2410,66 @@ function installNativeListener(
   return true
 }
 
-// Keep the common single native listener directly on its element. The
-// invoker already carries the owner and handler needed for replacement.
-function storeEventListener(host: EventHost, key: string, listener: Invoker): Invoker | undefined {
-  const current = host[EVENT_LISTENER_CACHE]
-  if (!current || (typeof current === 'function' && current[EVENT_CLEANUPS].key === key)) {
-    host[EVENT_LISTENER_CACHE] = listener
-    return current
-  }
-  if (typeof current === 'function') {
-    host[EVENT_LISTENER_CACHE] = new Map([
-      [current[EVENT_CLEANUPS].key, current],
-      [key, listener],
-    ])
+// Keep one listener directly on its host. Small sets can use a bounded
+// scan instead of a Map per element. Larger sets need indexed lookup.
+const MAX_INLINE_LISTENERS = 16
+
+// Return the current registration. An omitted next value only reads it,
+// null removes it, and an invoker replaces it before host callbacks run.
+function nativeListenerSlot(
+  node: EventHost,
+  key: string,
+  next?: Invoker | null,
+  expected?: OwnedEvent,
+): Invoker | undefined {
+  const store = node[EVENT_LISTENER_CACHE]
+  if (!store) {
+    if (next) node[EVENT_LISTENER_CACHE] = next
     return
   }
-  const previous = current.get(key)
-  current.set(key, listener)
+  if (typeof store === 'function') {
+    if (store[EVENT_CLEANUPS].key !== key) {
+      if (next) node[EVENT_LISTENER_CACHE] = [store, next]
+      return
+    }
+    if (expected && store[EVENT_CLEANUPS] !== expected) return
+    if (next !== undefined) node[EVENT_LISTENER_CACHE] = next ?? undefined
+    return store
+  }
+  if (Array.isArray(store)) {
+    for (let i = store.length - 1; i >= 0; i--) {
+      const previous = store[i]!
+      if (previous[EVENT_CLEANUPS].key !== key) continue
+      if (expected && previous[EVENT_CLEANUPS] !== expected) return
+      if (next) store[i] = next
+      else if (next === null) {
+        // The DOM and root cleanup list own order, the cache only indexes.
+        const last = store.pop()!
+        if (i < store.length) store[i] = last
+        if (store.length === 1) node[EVENT_LISTENER_CACHE] = store[0]
+      }
+      return previous
+    }
+    if (next) {
+      store.push(next)
+      if (store.length > MAX_INLINE_LISTENERS) {
+        const table = new Map<string, Invoker>()
+        for (const fn of store) {
+          table.set(fn[EVENT_CLEANUPS].key, fn)
+        }
+        node[EVENT_LISTENER_CACHE] = table
+      }
+    }
+    return
+  }
+  const previous = store.get(key)
+  if (expected && previous?.[EVENT_CLEANUPS] !== expected) return
+  if (next) store.set(key, next)
+  else if (next === null) {
+    store.delete(key)
+    if (!store.size) node[EVENT_LISTENER_CACHE] = undefined
+  }
   return previous
-}
-
-function getStoredEventListener(host: EventHost, key: string): Invoker | undefined {
-  const current = host[EVENT_LISTENER_CACHE]
-  if (typeof current === 'function')
-    return current[EVENT_CLEANUPS].key === key ? current : undefined
-  return current?.get(key)
 }
 
 function getEventListenerStoreKey(
@@ -2456,15 +2491,8 @@ function removeStoredEventListener(
   key = getEventListenerStoreKey(name),
   expected?: OwnedEvent,
 ): void {
-  const listener = getStoredEventListener(node, key)
-  if (!listener) return
-  const entry = listener[EVENT_CLEANUPS]
-  if (expected && entry !== expected) return
-
-  const store = node[EVENT_LISTENER_CACHE]!
-  if (typeof store !== 'function') store.delete(key)
-  if (typeof store === 'function' || !store.size) node[EVENT_LISTENER_CACHE] = undefined
-  detachNativeListener(node, name, listener)
+  const listener = nativeListenerSlot(node, key, null, expected)
+  if (listener) detachNativeListener(node, name, listener)
 }
 
 function detachNativeListener(node: Element, name: string, listener: Invoker): void {
