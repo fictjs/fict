@@ -3601,7 +3601,7 @@ mod tests {
     #[test]
     fn discards_inline_event_returns_without_capturing_handler_identifiers() {
         let result = compile(request(
-            "const __fictArgs = () => 42; export function Events() { return <button onClick={() => __fictArgs} onInput={function () { return __fictArgs; }}>run</button>; }",
+            "const __fictArgs = () => 42; export function Events() { return <button onClick={async () => __fictArgs} onInput={function () { return __fictArgs; }}>run</button>; }",
             "event-returns.tsx",
         ));
 
@@ -3612,7 +3612,9 @@ mod tests {
             result.code
         );
         assert!(
-            result.code.contains("(() => __fictArgs)(...__fictArgs_1)"),
+            result
+                .code
+                .contains("(async () => __fictArgs)(...__fictArgs_1)"),
             "{}",
             result.code
         );
@@ -3621,6 +3623,23 @@ mod tests {
             "{}",
             result.code
         );
+    }
+
+    #[test]
+    fn discards_inline_event_arrow_results_without_forwarding_arguments() {
+        let result = compile(request(
+            "export function Events(send) { return <button onClick={event => send(event)} onFocus={() => { const inner = () => { return send(); }; if (inner()) return send(1); }}>run</button>; }",
+            "event-arrows.tsx",
+        ));
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        assert!(!result.code.contains("...__fictArgs"), "{}", result.code);
+        assert!(result.code.contains("void send(event)"), "{}", result.code);
+        assert!(
+            result.code.contains("return void send(1)"),
+            "{}",
+            result.code
+        );
+        assert!(result.code.contains("return send()"), "{}", result.code);
     }
 
     #[test]

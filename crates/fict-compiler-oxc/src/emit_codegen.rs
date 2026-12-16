@@ -7668,17 +7668,61 @@ pub(super) fn zero_parameter_expression_arrow<'a>(
         span, true, false, NONE, parameters, NONE, body, &builder,
     )
 }
+// A synchronous arrow can discard its result in place. Keep the original
+// parameter list, lexical receiver and evaluation order. A nested callback
+// still returns its value to the handler, including inside try/finally.
+struct DiscardEventResult<'a>(&'a Allocator);
+
+impl<'a> DiscardEventResult<'a> {
+    fn discard(&self, value: &mut Expression<'a>) {
+        if matches!(value, Expression::UnaryExpression(unary) if unary.operator == OxcUnaryOperator::Void)
+        {
+            return;
+        }
+        *value = Expression::new_unary_expression(
+            value.span(),
+            OxcUnaryOperator::Void,
+            value.take_in(&self.0),
+            &AstBuilder::new(self.0),
+        );
+    }
+}
+
+impl<'a> VisitMut<'a> for DiscardEventResult<'a> {
+    fn visit_return_statement(&mut self, statement: &mut ReturnStatement<'a>) {
+        if let Some(value) = &mut statement.argument {
+            self.discard(value);
+        }
+    }
+
+    fn visit_function(&mut self, _: &mut Function<'a>, _: ScopeFlags) {}
+    fn visit_arrow_function_expression(&mut self, _: &mut ArrowFunctionExpression<'a>) {}
+}
+
 fn ignore_inline_event_handler_return<'a>(
     allocator: &'a Allocator,
     handler: Expression<'a>,
     span: Span,
 ) -> Expression<'a> {
-    let handler = match handler.get_inner_expression() {
+    let mut handler = match handler.get_inner_expression() {
         Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => {
             handler.into_inner_expression()
         }
         _ => return handler,
     };
+    if let Expression::ArrowFunctionExpression(function) = &mut handler
+        && !function.r#async
+    {
+        let mut discard = DiscardEventResult(allocator);
+        if let Some(value) = function.get_expression_mut() {
+            discard.discard(value);
+        } else {
+            discard.visit_function_body(&mut function.body);
+        }
+        return handler;
+    }
+    // Async arrows must still return their promise to the wrapper. Ordinary
+    // functions can observe their receiver, arguments and local identity.
     let arrow = matches!(handler, Expression::ArrowFunctionExpression(_));
     let mut collector = IdentifierCollector::default();
     collector.visit_expression(&handler);
