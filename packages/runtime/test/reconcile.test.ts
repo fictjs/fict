@@ -13,6 +13,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
 import reconcileArrays, { reconcileNodes } from '../src/reconcile'
+import { registerSelectValueSetter } from '../src/select-value'
 
 describe('reconcileArrays', () => {
   let parent: HTMLDivElement
@@ -23,6 +24,25 @@ describe('reconcileArrays', () => {
 
   // Helper to create text nodes
   const createNodes = (texts: string[]): Text[] => texts.map(t => document.createTextNode(t))
+
+  it('reapplies a controlled select after replacing, removing or inserting an option', () => {
+    const select = document.createElement('select')
+    const [a, b, c, d] = [new Option('a'), new Option('b'), new Option('c'), new Option('d')]
+    select.append(a, b, c)
+    const sync = vi.fn(() => {
+      select.value = 'd'
+    })
+    registerSelectValueSetter(select, sync)
+
+    reconcileArrays(select, [a, b, c], [a, d, c])
+    expect(select.value).toBe('d')
+    expect(b.parentNode).toBeNull()
+    reconcileArrays(select, [a, d, c], [a, c])
+    expect(select.selectedIndex).toBe(-1)
+    reconcileArrays(select, [a, c], [a, d, c])
+    expect(select.selectedIndex).toBe(1)
+    expect(sync).toHaveBeenCalledTimes(3)
+  })
 
   it('moves only the rotated rows and keeps the other custom elements connected', () => {
     const disconnected: Element[] = []

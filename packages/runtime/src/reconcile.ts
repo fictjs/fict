@@ -15,15 +15,22 @@ export default function reconcileArrays(parent: ParentNode, previous: Node[], ne
     anchor = next[--end]!
   }
 
-  if (start === oldEnd && start < end) {
+  // After trimming, a lone replacement cannot be the removed node.
+  // Pure removals and single inserts also have no ordering to compute.
+  if (start === end || (end === start + 1 && oldEnd <= end)) {
+    for (let i = start; i < oldEnd; i++) {
+      const child = previous[i]!
+      child.parentNode?.removeChild(child)
+    }
+    if (start < end) moveChildBefore(parent, next[start]!, anchor)
+  } else if (start === oldEnd) {
     const added = next.slice(start, end)
-    const fragment =
-      added.length > 1 && !added.some(node => node.parentNode === parent)
-        ? parent.ownerDocument?.createDocumentFragment()
-        : null
+    const fragment = !added.some(node => node.parentNode === parent)
+      ? parent.ownerDocument?.createDocumentFragment()
+      : null
     for (const child of added) moveChildBefore(fragment ?? parent, child, fragment ? null : anchor)
     if (fragment) parent.insertBefore(fragment, anchor)
-  } else if (start < oldEnd) {
+  } else {
     const positions = new Map<Node, number>()
     for (let i = start; i < end; i++) positions.set(next[i]!, i)
     const tails: number[] = []
