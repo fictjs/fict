@@ -356,6 +356,19 @@ function mountKeyedBlocks<T>(
   return failure
 }
 
+function writeBlockRange<T>(
+  container: KeyedListContainer<T>,
+  order: KeyedBlock<T>[],
+  nodes: Node[],
+): void {
+  nodes.length = 0
+  nodes.push(container.startMarker)
+  for (const block of order) {
+    for (const node of block.nodes) nodes.push(node)
+  }
+  nodes.push(container.endMarker)
+}
+
 function rollbackKeyedBlocks<T>(createdBlocks: KeyedBlock<T>[], committed?: Node[]): void {
   const failure = destroyKeyedBlocks(
     createdBlocks,
@@ -914,6 +927,8 @@ function createFineGrainedKeyedList<T>(
       let mismatchSecond = -1
       let keyOccurrences: Map<ListKey, number> | undefined
       let updatedBlocks: { block: KeyedBlock<T>; item: T; index: number }[] | undefined
+      let removalFailure: DisposalFailure | undefined
+      let patching = false
 
       // Keep one key index. A position is valid for this pass only if the
       // in-progress order already contains this exact block there. This
@@ -971,15 +986,121 @@ function createFineGrainedKeyedList<T>(
             mismatchCount++
           }
         }
+        if (!inputs) {
+          rollbackKeyedBlocks(createdBlocks)
+          return
+        }
+
+        patching = true
+        const canAppend = prevCount > 0 && newCount > prevCount && mismatchFirst === prevCount
+        if (canAppend) {
+          const appendedNodes = container.nextNodes
+          for (const block of createdBlocks) {
+            for (const node of block.nodes) appendedNodes.push(node)
+          }
+          if (appendedNodes.length > 0) {
+            let inserted: Node[]
+            try {
+              inserted = insertNodesBefore(parent, appendedNodes, container.endMarker)
+            } finally {
+              appendedNodes.length = 0
+            }
+            if (!inputs) return
+            const currentNodes = container.currentNodes
+            currentNodes.pop()
+            let offset = 0
+            for (const block of createdBlocks) {
+              const nodes = block.nodes
+              const end = offset + nodes.length
+              // Adoption preserves identity. Only a clone fallback needs to
+              // replace the block's array, which may belong to the caller.
+              for (let i = offset; i < end; i++) {
+                if (nodes[i - offset] !== inserted[i] && block.nodes === nodes) {
+                  block.nodes = inserted.slice(offset, end)
+                }
+                currentNodes.push(inserted[i]!)
+              }
+              offset = end
+            }
+            currentNodes.push(container.endMarker)
+          }
+        } else {
+          // Phase 2: Remove old blocks that are no longer in the list
+          if (blocks.size > newCount) {
+            // A renderer can transfer existing DOM to a new key. Reconciliation
+            // still considers these nodes attached, including a focused input.
+            let transferred: Set<Node> | undefined
+            for (const block of createdBlocks) {
+              for (const node of block.nodes) {
+                if (node.parentNode === parent) (transferred ??= new Set()).add(node)
+              }
+            }
+            removalFailure = destroyKeyedBlocks(prevOrderedBlocks, true, container, transferred)
+            if (!inputs) {
+              if (removalFailure) throw removalFailure.error
+              return
+            }
+          }
+
+          const canReorderInPlace =
+            createdBlocks.length === 0 && nextOrderedBlocks.length === prevOrderedBlocks.length
+
+          let skipReconcile = false
+          let updateNodeBuffer = true
+
+          if (canReorderInPlace && nextOrderedBlocks.length > 0 && !keyOccurrences) {
+            if (mismatchCount === 0) {
+              skipReconcile = true
+              updateNodeBuffer = false
+            } else if (
+              mismatchCount === 2 &&
+              prevOrderedBlocks[mismatchFirst] === nextOrderedBlocks[mismatchSecond] &&
+              prevOrderedBlocks[mismatchSecond] === nextOrderedBlocks[mismatchFirst]
+            ) {
+              if (
+                reorderBySwap(
+                  parent,
+                  prevOrderedBlocks[mismatchFirst]!,
+                  prevOrderedBlocks[mismatchSecond]!,
+                )
+              ) {
+                skipReconcile = true
+              }
+            }
+          }
+
+          // Phase 3: Reconcile DOM with buffered node arrays
+          if (updateNodeBuffer) {
+            const prevNodes = container.currentNodes
+            const nextNodes = container.nextNodes
+            writeBlockRange(container, nextOrderedBlocks, nextNodes)
+            if (!skipReconcile) reconcileArrays(parent, prevNodes, nextNodes)
+            container.currentNodes = nextNodes
+            container.nextNodes = prevNodes
+            // Scratch buffers can outlive this update indefinitely. Drop detached
+            // nodes and their row roots as soon as the new order is committed.
+            prevNodes.length = 0
+          }
+        }
       } catch (error) {
         rollbackKeyedBlocks(createdBlocks, container.currentNodes)
         if (inputs) {
           // Retained keys never left the index. Only staged rows and their
           // duplicate slots need to be removed before the next attempt.
           for (const block of createdBlocks) blocks.delete(block.identityKey)
+          nextOrderedBlocks.length = 0
+          if (patching) {
+            // Removal callbacks may already have run. Only live rows can be
+            // restored, and the DOM may have moved before insertion failed.
+            container.orderedBlocks = prevOrderedBlocks.filter(
+              block => blocks.get(block.identityKey) === block,
+            )
+            container.nextNodes.length = 0
+            writeBlockRange(container, container.orderedBlocks, container.currentNodes)
+          }
           if (container.duplicateKeyIdentities.size) {
             const previousOccurrences = new Map<ListKey, number>()
-            for (const block of prevOrderedBlocks) {
+            for (const block of container.orderedBlocks) {
               previousOccurrences.set(block.key, (previousOccurrences.get(block.key) ?? 0) + 1)
             }
             pruneDuplicateKeyIdentities(container, previousOccurrences)
@@ -988,119 +1109,23 @@ function createFineGrainedKeyedList<T>(
             const { block, item, index } = previous
             updateBlockInputs(block, item, index)
           }
-          nextOrderedBlocks.length = 0
+          if (patching && getUsableParent() === parent) {
+            try {
+              reconcileArrays(
+                parent,
+                [container.startMarker, ...collectBetween(), container.endMarker],
+                container.currentNodes,
+              )
+            } catch {
+              // A host can reject recovery moves too. Retire the remaining
+              // rows so a retry cannot reuse a half-committed ordering.
+              clearRows(parent)
+            }
+          }
         }
         throw error
       }
-      if (!inputs) {
-        rollbackKeyedBlocks(createdBlocks)
-        return
-      }
-
-      const canAppend = prevCount > 0 && newCount > prevCount && mismatchFirst === prevCount
-      if (canAppend) {
-        const appendedNodes = container.nextNodes
-        for (const block of createdBlocks) {
-          for (const node of block.nodes) appendedNodes.push(node)
-        }
-        if (appendedNodes.length > 0) {
-          let inserted: Node[]
-          try {
-            inserted = insertNodesBefore(parent, appendedNodes, container.endMarker)
-          } finally {
-            appendedNodes.length = 0
-          }
-          if (!inputs) return
-          const currentNodes = container.currentNodes
-          currentNodes.pop()
-          let offset = 0
-          for (const block of createdBlocks) {
-            const nodes = block.nodes
-            const end = offset + nodes.length
-            // Adoption preserves identity. Only a clone fallback needs to
-            // replace the block's array, which may belong to the caller.
-            for (let i = offset; i < end; i++) {
-              if (nodes[i - offset] !== inserted[i] && block.nodes === nodes) {
-                block.nodes = inserted.slice(offset, end)
-              }
-              currentNodes.push(inserted[i]!)
-            }
-            offset = end
-          }
-          currentNodes.push(container.endMarker)
-        }
-
-        container.orderedBlocks = nextOrderedBlocks
-        container.nextOrderedBlocks = prevOrderedBlocks
-        prevOrderedBlocks.length = 0
-        const mountFailure = mountKeyedBlocks(createdBlocks, blocks)
-        if (mountFailure) throw mountFailure.error
-        return
-      }
-
-      // Phase 2: Remove old blocks that are no longer in the list
-      let removalFailure: DisposalFailure | undefined
-      if (blocks.size > newCount) {
-        // A renderer can transfer existing DOM to a new key. Reconciliation
-        // still considers these nodes attached, including a focused input.
-        let transferred: Set<Node> | undefined
-        for (const block of createdBlocks) {
-          for (const node of block.nodes) {
-            if (node.parentNode === parent) (transferred ??= new Set()).add(node)
-          }
-        }
-        removalFailure = destroyKeyedBlocks(prevOrderedBlocks, true, container, transferred)
-        if (!inputs) {
-          if (removalFailure) throw removalFailure.error
-          return
-        }
-      }
-
-      const canReorderInPlace =
-        createdBlocks.length === 0 && nextOrderedBlocks.length === prevOrderedBlocks.length
-
-      let skipReconcile = false
-      let updateNodeBuffer = true
-
-      if (canReorderInPlace && nextOrderedBlocks.length > 0 && !keyOccurrences) {
-        if (mismatchCount === 0) {
-          skipReconcile = true
-          updateNodeBuffer = false
-        } else if (
-          mismatchCount === 2 &&
-          prevOrderedBlocks[mismatchFirst] === nextOrderedBlocks[mismatchSecond] &&
-          prevOrderedBlocks[mismatchSecond] === nextOrderedBlocks[mismatchFirst]
-        ) {
-          if (
-            reorderBySwap(
-              parent,
-              prevOrderedBlocks[mismatchFirst]!,
-              prevOrderedBlocks[mismatchSecond]!,
-            )
-          ) {
-            skipReconcile = true
-          }
-        }
-      }
-
-      // Phase 3: Reconcile DOM with buffered node arrays
-      if (updateNodeBuffer) {
-        const prevNodes = container.currentNodes
-        const nextNodes = container.nextNodes
-        nextNodes.length = 0
-        nextNodes.push(container.startMarker)
-        for (const block of nextOrderedBlocks) {
-          for (const node of block.nodes) nextNodes.push(node)
-        }
-        nextNodes.push(container.endMarker)
-        if (!skipReconcile) reconcileArrays(parent, prevNodes, nextNodes)
-        container.currentNodes = nextNodes
-        container.nextNodes = prevNodes
-        // Scratch buffers can outlive this update indefinitely. Drop detached
-        // nodes and their row roots as soon as the new order is committed.
-        prevNodes.length = 0
-      }
-
+      // Mount failures are reported after committing every live row.
       container.orderedBlocks = nextOrderedBlocks
       container.nextOrderedBlocks = prevOrderedBlocks
       prevOrderedBlocks.length = 0

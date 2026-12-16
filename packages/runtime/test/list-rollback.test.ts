@@ -1,11 +1,148 @@
 import { describe, expect, it } from 'vitest'
 
-import { batch, createEffect, onDestroy } from '../src/index'
+import { batch, createEffect, onDestroy, onMount } from '../src/index'
 import { createSignal } from '../src/advanced'
 import { createKeyedList } from '../src/list-helpers'
 import { withHydration, __fictEnterHydration, __fictExitHydration } from '../src/hydration'
 
 describe('keyed list update rollback', () => {
+  it.each([true, false])('releases rejected DOM before retrying (startup = %s)', startup => {
+    const host = document.createElement('div')
+    const items = createSignal(startup ? [1, 2, 3] : [1])
+    const tick = createSignal(0)
+    let reads = 0
+    const mounted: number[] = []
+    const destroyed: number[] = []
+    let reject = true
+    const list = createKeyedList<number>(
+      items,
+      value => value,
+      item => {
+        const id = item()
+        createEffect(() => {
+          tick()
+          reads++
+        })
+        onMount(() => {
+          mounted.push(id)
+        })
+        onDestroy(() => {
+          destroyed.push(id)
+        })
+        // A Document is a Node, but cannot be adopted into the host.
+        if (id === 3 && reject) return [document.implementation.createHTMLDocument()]
+        return [document.createTextNode(String(id))]
+      },
+    )
+    try {
+      host.append(list.marker)
+      if (!startup) list.flush?.()
+      const first = list.startMarker.nextSibling
+      expect(() => {
+        if (startup) list.flush?.()
+        else batch(() => items([1, 2, 3]))
+      }).toThrow()
+      expect(destroyed).toEqual(startup ? [1, 2, 3] : [2, 3])
+      expect(host.textContent).toBe(startup ? '' : '1')
+      expect(mounted).toEqual(startup ? [] : [1])
+      reads = 0
+      batch(() => tick(1))
+      expect(reads).toBe(startup ? 0 : 1)
+      reject = false
+      if (startup) list.flush?.()
+      else batch(() => items([1, 2, 3]))
+      expect(host.textContent).toBe('123')
+      expect(mounted).toEqual([1, 2, 3])
+      if (!startup) expect(list.startMarker.nextSibling).toBe(first)
+      batch(() => items([]))
+      reads = 0
+      batch(() => tick(2))
+      expect(reads).toBe(0)
+    } finally {
+      list.dispose()
+    }
+  })
+
+  it.each([true, false])('recovers surviving rows after a failed move (removal = %s)', removal => {
+    const host = document.createElement('div')
+    const items = createSignal([1, 2, 3])
+    const destroyed: number[] = []
+    const list = createKeyedList<number>(items, Math.abs, item => {
+      const id = item()
+      const node = document.createElement('span')
+      createEffect(() => {
+        node.textContent = String(item())
+      })
+      onDestroy(() => {
+        destroyed.push(id)
+      })
+      return [node]
+    })
+    try {
+      host.append(list.marker)
+      list.flush?.()
+      const [one, two, three] = Array.from(host.children)
+      const insert = host.insertBefore.bind(host)
+      const error = new Error('insertion failed')
+      host.insertBefore = (node, anchor) => {
+        if (node.textContent === '4') throw error
+        return insert(node, anchor)
+      }
+      const next = removal ? [4, -3, -2] : [4, -3, -2, -1]
+      expect(() => batch(() => items(next))).toThrow(error)
+      expect(destroyed).toEqual(removal ? [1, 4] : [4])
+      expect(host.textContent).toBe(removal ? '23' : '123')
+      expect(host.lastElementChild).toBe(three)
+      host.insertBefore = insert
+      batch(() => items([1, 2, 3]))
+      expect(host.textContent).toBe('123')
+      expect(host.children[0] === one).toBe(!removal)
+      expect(host.children[1]).toBe(two)
+      expect(host.children[2]).toBe(three)
+    } finally {
+      list.dispose()
+    }
+  })
+
+  it('starts cleanly when a host rejects both an update and its recovery moves', () => {
+    const host = document.createElement('div')
+    const items = createSignal([1, 2, 3])
+    let live = 0
+    const list = createKeyedList<number>(
+      items,
+      id => id,
+      item => {
+        live++
+        onDestroy(() => {
+          live--
+        })
+        return [document.createTextNode(String(item()))]
+      },
+    )
+    try {
+      host.append(list.marker)
+      list.flush?.()
+      const insert = host.insertBefore.bind(host)
+      let calls = 0
+      Object.defineProperty(host, 'moveBefore', { value: undefined })
+      host.insertBefore = (node, anchor) => {
+        if (++calls > 1) throw new Error(`move ${calls}`)
+        return insert(node, anchor)
+      }
+      expect(() => batch(() => items([4, 3, 2, 1]))).toThrow('move 2')
+      expect(calls).toBeGreaterThan(2)
+      expect(live).toBe(0)
+      expect(host.textContent).toBe('')
+      host.insertBefore = insert
+      batch(() => items([4, 3, 2, 1]))
+      expect(live).toBe(4)
+      expect(host.textContent).toBe('4321')
+    } finally {
+      list.dispose()
+    }
+    expect(live).toBe(0)
+  })
+
   it('retains the previous DOM order and key ownership after an abandoned reorder', () => {
     const host = document.createElement('div')
     const items = createSignal([1, 2, 3, 4])
