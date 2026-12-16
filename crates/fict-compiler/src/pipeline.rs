@@ -3544,6 +3544,15 @@ mod tests {
         );
     }
 
+    #[track_caller]
+    fn assert_emitted(result: &crate::CompileResult, fragments: &[&str]) {
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        let code = &result.code;
+        for fragment in fragments {
+            assert!(code.contains(fragment), "missing {fragment:?} in {code}");
+        }
+    }
+
     #[test]
     fn emits_delegated_events_refs_and_reactive_handler_mutations() {
         let result = compile(request(
@@ -3551,28 +3560,23 @@ mod tests {
             "events.tsx",
         ));
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        assert_emitted(
+            &result,
+            &[
+                "\"click\"",
+                "\"input\"",
+                ", __fictReactive(() => handler), true)",
+                "__fict_value++",
+                "bindRef(",
+                "seen = node",
+            ],
+        );
         assert_eq!(
             result.code.matches("addEventListener(").count(),
             2,
             "{}",
             result.code
         );
-        assert!(
-            result.code.contains("\"click\"") && result.code.contains("\"input\""),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains(", __fictReactive(() => handler), true)"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("__fict_value++"), "{}", result.code);
-        assert!(result.code.contains("bindRef("), "{}", result.code);
-        assert!(result.code.contains("seen = node"), "{}", result.code);
     }
 
     #[test]
@@ -3582,18 +3586,12 @@ mod tests {
             "event-cleanup.tsx",
         ));
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(
-            result.code.contains("onDestroy(bindEvent("),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("\"scroll\", __fictReactive(() => handler)"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &[
+                "onDestroy(bindEvent(",
+                "\"scroll\", __fictReactive(() => handler)",
+            ],
         );
         assert!(!result.code.contains("delegateEvents("), "{}", result.code);
     }
@@ -3605,21 +3603,15 @@ mod tests {
             "event-returns.tsx",
         ));
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        assert_emitted(
+            &result,
+            &[
+                "(async () => __fictArgs)(...__fictArgs_1)",
+                ".apply(this, __fictArgs_1)",
+            ],
+        );
         assert!(
             result.code.matches("...__fictArgs_1").count() >= 2,
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("(async () => __fictArgs)(...__fictArgs_1)"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains(".apply(this, __fictArgs_1)"),
             "{}",
             result.code
         );
@@ -3631,15 +3623,11 @@ mod tests {
             "export function Events(send) { return <button onClick={event => send(event)} onFocus={() => { const inner = () => { return send(); }; if (inner()) return send(1); }}>run</button>; }",
             "event-arrows.tsx",
         ));
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(!result.code.contains("...__fictArgs"), "{}", result.code);
-        assert!(result.code.contains("void send(event)"), "{}", result.code);
-        assert!(
-            result.code.contains("return void send(1)"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &["void send(event)", "return void send(1)", "return send()"],
         );
-        assert!(result.code.contains("return send()"), "{}", result.code);
+        assert!(!result.code.contains("...__fictArgs"), "{}", result.code);
     }
 
     #[test]
@@ -7586,6 +7574,25 @@ mod tests {
     }
 
     #[cfg(feature = "preview")]
+    #[track_caller]
+    fn assert_preview_event_flags(result: &crate::CompileResult, prevent_default: &[bool]) {
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        assert_eq!(result.artifacts.len(), prevent_default.len());
+        // Both namespace paths reference each extracted handler.
+        assert_eq!(
+            result.code.matches("\"default\", \"pd\"").count(),
+            2 * prevent_default.iter().filter(|&&flag| flag).count()
+        );
+        for (handler, &prevent) in prevent_default.iter().enumerate() {
+            let flag = if prevent { r#", "pd""# } else { "" };
+            let qrl = format!(
+                r#"__fictQrl("fict:compiler-artifact:handler-{handler}", "default"{flag})"#
+            );
+            assert_eq!(result.code.matches(&qrl).count(), 2, "{}", result.code);
+        }
+    }
+
+    #[cfg(feature = "preview")]
     #[test]
     fn scopes_preview_prevent_default_detection_to_the_event_parameter() {
         let source = r#"
@@ -7595,6 +7602,8 @@ mod tests {
                     <button onClick$={(event) => { ((event) => event.preventDefault())({ preventDefault() {} }); }} />
                     <button onClick$={(event) => { (({ event }) => event.preventDefault())({ event: { preventDefault() {} } }); }} />
                     <button onClick$={(event) => { ({ preventDefault() {} }).preventDefault(); }} />
+                    <button onClick$={event => { (function ([{ item: event }]) { (() => event.preventDefault())(); })([]); }} />
+                    <button onClick$={event => { ((...event) => event.preventDefault())(); }} />
                 </div>;
             }
         "#;
@@ -7606,25 +7615,7 @@ mod tests {
         });
         let result = compile(input);
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert_eq!(result.artifacts.len(), 4);
-        assert_eq!(result.code.matches("\"default\", \"pd\"").count(), 2);
-        assert!(
-            result
-                .code
-                .contains("__fictQrl(\"fict:compiler-artifact:handler-0\", \"default\", \"pd\")"),
-            "{}",
-            result.code
-        );
-        for handler in 1..=3 {
-            assert!(
-                result.code.contains(&format!(
-                    "__fictQrl(\"fict:compiler-artifact:handler-{handler}\", \"default\")"
-                )),
-                "{}",
-                result.code
-            );
-        }
+        assert_preview_event_flags(&result, &[true, false, false, false, false, false]);
     }
 
     #[cfg(feature = "preview")]
@@ -7650,26 +7641,7 @@ mod tests {
         });
         let result = compile(input);
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert_eq!(result.artifacts.len(), 3);
-        // Both namespace paths reference the same two extracted handlers.
-        assert_eq!(result.code.matches("\"default\", \"pd\"").count(), 4);
-        for handler in 0..=1 {
-            assert!(
-                result.code.contains(&format!(
-                    "__fictQrl(\"fict:compiler-artifact:handler-{handler}\", \"default\", \"pd\")"
-                )),
-                "{}",
-                result.code
-            );
-        }
-        assert!(
-            result
-                .code
-                .contains("__fictQrl(\"fict:compiler-artifact:handler-2\", \"default\")"),
-            "{}",
-            result.code
-        );
+        assert_preview_event_flags(&result, &[true, true, false]);
     }
 
     #[cfg(feature = "preview")]
