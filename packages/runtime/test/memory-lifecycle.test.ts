@@ -25,6 +25,7 @@ import { createRenderBinding } from '../src/effect'
 import {
   addEventListener,
   bindEvent,
+  bindProperty,
   createKeyedList,
   createConditional,
   createStore,
@@ -217,6 +218,31 @@ describe('Memory and Lifecycle Tests', () => {
         expect(owner.value.deref()).toBeUndefined()
       } finally {
         owner.dispose()
+      }
+    },
+  )
+
+  it.skipIf(!collect)(
+    'drops object inputs after textContent coercion while the binding is live',
+    async () => {
+      const refresh = createSignal(0)
+      const el = document.createElement('div')
+      let reference: WeakRef<object> | undefined
+      const stop = bindProperty(el, 'textContent', () => {
+        const count = refresh()
+        const input = { toString: () => String(count) }
+        reference = new WeakRef(input)
+        return input
+      })
+      try {
+        expect(el.textContent).toBe('0')
+        await collectGarbage()
+        expect(reference?.deref()).toBeUndefined()
+        refresh(1)
+        await tick()
+        expect(el.textContent).toBe('1')
+      } finally {
+        stop()
       }
     },
   )

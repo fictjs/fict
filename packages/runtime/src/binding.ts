@@ -824,12 +824,14 @@ export function bindProperty(el: Element, key: string, getValue: () => unknown):
     // A fixed property needs no per-element property dictionary. Keep property
     // coercion (including booleans/objects) distinct from JSX text formatting,
     // and check the live DOM so an external mutation is repaired on the next run.
-    let previous: unknown
+    let previous: string | null | undefined | false
     return createRenderBinding(getValue, value => {
       const next = value == null ? '' : value
-      if (previous === value && el.textContent === next) return
+      if (previous !== false && previous === value && el.textContent === next) return
       el.textContent = next as string
-      previous = value
+      // Only string and nullish inputs can match the live text. Coercible
+      // objects may change between reads and can retain arbitrary graphs.
+      previous = value == null || typeof value === 'string' ? value : false
     })
   }
   return createRenderBinding(getValue, next => setProp(el, key, next))
