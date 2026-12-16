@@ -641,7 +641,7 @@ describe('Memory and Lifecycle Tests', () => {
     'releases removed keyed rows while the list stays mounted (retain a sibling: %s)',
     async keepSibling => {
       const items = createSignal([{ id: 1 }, { id: 2 }])
-      const list = createKeyedList(
+      const list = createKeyedList<{ id: number }>(
         items,
         row => row.id,
         row => {

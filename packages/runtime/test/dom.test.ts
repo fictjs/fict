@@ -1568,7 +1568,7 @@ describe('DOM Module', () => {
         container.innerHTML = '<div>one</div><p>two</p>'
         const first = container.firstChild
         const second = container.lastChild
-        let hydratedNode: Node | null = null
+        let hydratedNode!: Node
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
         const teardown = hydrateComponent(() => {
@@ -1582,9 +1582,9 @@ describe('DOM Module', () => {
         expect(container.lastChild).toBe(second)
         expect(hydratedNode).toBeInstanceOf(DocumentFragment)
         expect(toNodeArray(hydratedNode)).toEqual([first, second])
-        expect(resolvePath(hydratedNode as Node, [1], fresh)).toBe(second)
-        expect(resolvePath(hydratedNode as Node, [2], fresh)).toBeNull()
-        expect(resolvePath(hydratedNode as Node, [1, 0], fresh)).toBe(second?.firstChild)
+        expect(resolvePath(hydratedNode, [1], fresh)).toBe(second)
+        expect(resolvePath(hydratedNode, [2], fresh)).toBeNull()
+        expect(resolvePath(hydratedNode, [1, 0], fresh)).toBe(second?.firstChild)
         expect(first?.parentNode).toBe(container)
         expect(second?.parentNode).toBe(container)
 

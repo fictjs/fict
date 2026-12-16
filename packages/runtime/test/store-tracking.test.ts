@@ -33,7 +33,7 @@ describe('store property subscriptions', () => {
       const expected = [keys[1]!, ...keys.slice(3, -1), keys[2]!]
       expect([...tracker.keys(target)]).toEqual(expected)
 
-      const live = []
+      const live: (string | symbol)[] = []
       for (const key of tracker.keys(target)) {
         live.push(key)
         if (key === keys[1]) {
