@@ -1204,9 +1204,8 @@ const SelfNotified = Recursed | Pending
  * @param e - The effect node
  */
 function runEffect(e: EffectNode): void {
-  if (e.transitionWork)
-    withNodeTransitions(e, () => withRootContext(e.root, () => runEffectInRoot(e)))
-  else withRootContext(e.root, () => runEffectInRoot(e))
+  if (e.transitionWork) withNodeTransitions(e, () => withRootContext(e.root, runEffectInRoot, e))
+  else withRootContext(e.root, runEffectInRoot, e)
 }
 
 function runEffectInRoot(e: EffectNode): void {
@@ -1756,6 +1755,10 @@ export function effectWithCleanup(
   return disposer as EffectDisposer
 }
 
+function startEffectInRoot(e: EffectNode): void {
+  if (!e.prepare || e.prepare()) e.fn()
+}
+
 /** Attach and run an effect. False means the one-shot binding was released. */
 export function startEffect(
   e: EffectNode,
@@ -1779,9 +1782,7 @@ export function startEffect(
   let thrown: unknown
   try {
     if (e.runCleanup || e.prepare) {
-      withRootContext(e.root, () => {
-        if (!e.prepare || e.prepare()) e.fn()
-      })
+      withRootContext(e.root, startEffectInRoot, e)
     } else {
       withRootContext(e.root, e.fn)
     }

@@ -3,8 +3,39 @@ import { describe, expect, it } from 'vitest'
 import { batch, createRoot, onCleanup } from '../src/index'
 import { createSignal } from '../src/advanced'
 import { createEffect, createRenderBinding, createRenderTransaction } from '../src/effect'
+import { getCurrentRoot } from '../src/lifecycle'
 
 describe('managed preparation and commit calls', () => {
+  it('runs each binding under its owner and restores a foreign caller after failure', () => {
+    const source = createSignal(0)
+    const calls: unknown[] = []
+    const owner = createRoot(() => {
+      createRenderBinding(
+        () => {
+          calls.push(getCurrentRoot())
+          return source()
+        },
+        value => {
+          calls.push(getCurrentRoot())
+          if (value) throw new Error('commit failed')
+        },
+      )
+      return getCurrentRoot()
+    })
+    const caller = createRoot(() => {
+      const before = getCurrentRoot()
+      expect(() => batch(() => source(1))).toThrow('commit failed')
+      expect(getCurrentRoot()).toBe(before)
+    })
+    try {
+      expect(calls).toHaveLength(4)
+      for (const root of calls) expect(root).toBe(owner.value)
+    } finally {
+      caller.dispose()
+      owner.dispose()
+    }
+  })
+
   it('keeps ordinary callbacks argument-free and passes one prepared value to a binding', () => {
     const calls: [string, number, unknown?][] = []
     const owner = createRoot(() => {
