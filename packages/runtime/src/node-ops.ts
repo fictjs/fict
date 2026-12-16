@@ -232,7 +232,8 @@ export function resolvePath(root: Node, path: number[], freshTemplate = false): 
   let current: Node | null = root
   let expected: Node | null = (root as HydratedTemplateNode)[HYDRATED_TEMPLATE_NODE] ?? null
   if (freshTemplate && !expected && !getHydratedFragmentNodes(root)) {
-    for (const index of path) {
+    for (let i = 0; i < path.length; i++) {
+      const index = path[i]!
       const childRoot: Node = getTemplateContentRoot(current) ?? current
       if (index < 0 || !Number.isInteger(index)) return null
       current = childRoot.firstChild
@@ -362,7 +363,9 @@ function getChildAtPathIndex(current: Node, index: number): Node | null {
 }
 
 function getTemplateContentRoot(current: Node): DocumentFragment | null {
-  if (current.nodeType !== 1) return null
+  // Most nodes can skip both DOM getters. Check the tag before reading
+  // content since other elements can expose a property of the same name.
+  if (!('content' in current) || current.nodeType !== 1) return null
   const element = current as Element & { content?: DocumentFragment }
   const content = element.localName === 'template' ? element.content : undefined
   return content?.nodeType === DOCUMENT_FRAGMENT_NODE ? content : null

@@ -2538,6 +2538,19 @@ describe('DOM Module', () => {
       expect(resolvePath(node, [2, 0], true)).toBe(children[2]?.firstChild)
       expect(resolvePath(node, [3], true)).toBeNull()
       expect(resolvePath(node, [2, 1, 0], true)).toBeNull()
+      for (const index of [-1, 0.5, NaN, Infinity]) {
+        expect(resolvePath(node, [index], true)).toBeNull()
+      }
+    })
+
+    it.each([false, true])('ignores unrelated content properties on the path (fresh=%s)', fresh => {
+      const node = template('<div><span></span></div>')()
+      Object.defineProperty(node, 'content', {
+        get() {
+          throw new Error('not a template')
+        },
+      })
+      expect(resolvePath(node, [0], fresh)).toBe(node.firstChild)
     })
 
     it('resolves fresh fragments and foreign-namespace children', () => {
