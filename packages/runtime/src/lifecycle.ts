@@ -346,8 +346,14 @@ export function createRoot<T>(
     }
     flushOnMount(root)
     completed = true
+    let owner: RootContext | undefined = root
     return {
-      dispose: () => destroyRoot(root),
+      dispose: () => {
+        if (!owner) return
+        const current = owner
+        owner = undefined
+        destroyRoot(current)
+      },
       value,
     }
   } finally {

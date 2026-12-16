@@ -66,6 +66,38 @@ describe('Memory and Lifecycle Tests', () => {
     }
   }
 
+  it.skipIf(!collect)(
+    'drops inherited roots from a retained disposer even when cleanup fails',
+    async () => {
+      const retained = (() => {
+        let parent!: WeakRef<object>
+        let child!: WeakRef<object>
+        const owner = createRoot(() => {
+          parent = new WeakRef(getCurrentRoot()!)
+          return createRoot(
+            () => {
+              child = new WeakRef(getCurrentRoot()!)
+              onCleanup(() => {
+                throw new Error('cleanup failed')
+              })
+            },
+            { inherit: true },
+          )
+        })
+        try {
+          expect(owner.value.dispose).toThrow('cleanup failed')
+        } finally {
+          owner.dispose()
+        }
+        return { parent, child, stop: owner.value.dispose }
+      })()
+      await collectGarbage()
+      expect(retained.child.deref()).toBeUndefined()
+      expect(retained.parent.deref()).toBeUndefined()
+      retained.stop()
+    },
+  )
+
   it.skipIf(!collect).each(['manual', 'removal'])(
     'releases resumed scope state behind a retained hydration handle after %s disposal',
     async mode => {
