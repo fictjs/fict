@@ -2322,7 +2322,7 @@ function cleanupEventGroup(): void {
 
 function removeOwnedEvent(entry: OwnedEvent): void {
   const { node, key } = entry
-  if (key[0] === ':') {
+  if (key === entry.eventName || key[0] === ':') {
     removeStoredEventListener(node, entry.eventName, key, entry)
   } else {
     const host = node as unknown as Record<string, Invoker | undefined>
@@ -2444,7 +2444,9 @@ function getEventListenerStoreKey(
   const capture = typeof options === 'boolean' ? options : options?.capture
   const passive = typeof options === 'object' && options?.passive
   const once = typeof options === 'object' && options?.once
-  // Native keys cannot collide with a delegated event named `$$...`.
+  // Reuse the name for ordinary listeners. Reserve the leading colon for
+  // encoded names so a custom event cannot alias another event's options.
+  if (!capture && !passive && !once && name[0] !== ':') return name
   return `:${name}:${capture ? 1 : 0}:${passive ? 1 : 0}:${once ? 1 : 0}`
 }
 

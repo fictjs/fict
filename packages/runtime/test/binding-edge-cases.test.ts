@@ -3057,6 +3057,32 @@ describe('Binding Edge Cases', () => {
   })
 
   describe('addEventListener', () => {
+    it('keeps native event names separate from encoded options and delegated properties', () => {
+      const button = document.createElement('button')
+      container.appendChild(button)
+      const calls: string[] = []
+      const record = (name: string) => () => calls.push(name)
+      const owner = createRoot(() => {
+        addEventListener(button, 'click', record('capture'), false, true)
+        addEventListener(button, 'click', record('native'), false)
+        addEventListener(button, 'click', record('delegated'), true)
+        addEventListener(button, ':click:1:0:0', record('colon'), false)
+        addEventListener(button, '$$click', record('dollars'), false)
+      })
+      const dispatch = () => {
+        button.click()
+        button.dispatchEvent(new Event(':click:1:0:0'))
+        button.dispatchEvent(new Event('$$click'))
+      }
+      try {
+        dispatch()
+      } finally {
+        owner.dispose()
+      }
+      dispatch()
+      expect(calls).toEqual(['capture', 'native', 'delegated', 'colon', 'dollars'])
+    })
+
     it('keeps native names and phases independent through replacement and reuse', () => {
       const button = document.createElement('button')
       const calls: string[] = []
