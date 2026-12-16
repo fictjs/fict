@@ -364,7 +364,6 @@ let inCleanup = false
 const SIGNAL_MARKER = /* @__PURE__ */ Symbol.for('fict:signal')
 const COMPUTED_MARKER = /* @__PURE__ */ Symbol.for('fict:computed')
 const EFFECT_MARKER = /* @__PURE__ */ Symbol.for('fict:effect')
-const releasedEffectDisposer: EffectDisposer = Object.assign(() => {}, { [EFFECT_MARKER]: true })
 const EFFECT_SCOPE_MARKER = /* @__PURE__ */ Symbol.for('fict:effectScope')
 export const ReactiveFlags = {
   None: 0,
@@ -1784,8 +1783,6 @@ export function effectWithCleanup(
   root?: RootContext,
   options?: EffectOptions,
   onDispose?: () => void,
-  releaseUnobserved?: EffectCleanupScope,
-  prepare?: () => boolean,
 ): EffectDisposer {
   const e: EffectNode = {
     fn,
@@ -1797,14 +1794,11 @@ export function effectWithCleanup(
     flags: 0,
     runCleanup: cleanupRunner,
     onDispose: onDispose && (() => onDispose()),
-    prepare,
     root: root ?? getCurrentRoot(),
     __id: undefined,
   }
-  if (!startEffect(e, options, releaseUnobserved)) {
-    if (releaseUnobserved) releaseUnobserved.released = true
-    return releasedEffectDisposer
-  }
+  // Only managed render bindings opt into one-shot release at startup.
+  startEffect(e, options)
   const disposer = effectOper.bind(e) as EffectDisposer & Record<symbol, boolean>
   disposer[EFFECT_MARKER] = true
   return disposer as EffectDisposer

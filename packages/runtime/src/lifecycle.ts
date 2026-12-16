@@ -65,8 +65,6 @@ type SuspenseHandler = (token: SuspenseToken | PromiseLike<unknown>) => boolean 
 let currentRoot: RootContext | undefined
 export interface EffectCleanupScope {
   cleanups: Cleanup[] | undefined
-  /** A render effect with no dependencies or cleanup can finish immediately. */
-  released?: boolean
 }
 
 let currentEffectCleanups: EffectCleanupScope | undefined
