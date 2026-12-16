@@ -141,9 +141,24 @@ type FineGrainedRenderItem<T> = (
   key: ListKey,
 ) => Node[]
 
-interface ListEntry<T> {
-  item: T
-  index: number
+// Capture length once, as Array.prototype.map does. Finish reading the source
+// before calling user keys or rendering. Only sparse inputs need an index map.
+function collectListEntries<T>(items: T[], skipHoles: boolean) {
+  const length = items.length
+  const values: T[] = []
+  let indices: number[] | undefined
+  for (let index = 0; index < length; index++) {
+    if (skipHoles && !(index in items)) {
+      if (!indices) {
+        indices = []
+        for (let i = 0; i < index; i++) indices.push(i)
+      }
+      continue
+    }
+    indices?.push(index)
+    values.push(items[index]!)
+  }
+  return { values, indices }
 }
 
 function updateBlockInputs<T>(
@@ -160,15 +175,6 @@ function updateBlockInputs<T>(
     block.rawIndex = index
     block.index(index)
   }
-}
-
-function collectListEntries<T>(items: T[], skipHoles: boolean): ListEntry<T>[] {
-  const entries: ListEntry<T>[] = []
-  for (let index = 0; index < items.length; index++) {
-    if (skipHoles && !(index in items)) continue
-    entries.push({ item: items[index]!, index })
-  }
-  return entries
 }
 
 // The first occurrence already lives under its public key in nextBlocks.
@@ -768,8 +774,8 @@ function createFineGrainedKeyedList<T>(
         return
       }
       releaseMapped()
-      const newEntries = collectListEntries(newItems, skipHoles)
-      const newCount = newEntries.length
+      const { values, indices } = collectListEntries(newItems, skipHoles)
+      const newCount = values.length
 
       if (isHydratingActive() && initialHydrating) {
         initialHydrating = false
@@ -792,9 +798,10 @@ function createFineGrainedKeyedList<T>(
             container.endMarker,
             parent.ownerDocument ?? markerOwnerDocument,
             () => {
-              for (let entryIndex = 0; entryIndex < newEntries.length; entryIndex++) {
+              for (let entryIndex = 0; entryIndex < newCount; entryIndex++) {
                 if (disposed) break
-                const { item, index } = newEntries[entryIndex]!
+                const item = values[entryIndex]!
+                const index = indices?.[entryIndex] ?? entryIndex
                 const key = keyFn(item, index)
                 if (disposed) break
                 let identityKey: InternalListKey = key
@@ -870,14 +877,16 @@ function createFineGrainedKeyedList<T>(
       // numbers. Probe without allocating a counts map or mutating row inputs.
       if (newCount === prevCount) {
         for (; matched < prevCount; matched++) {
-          const { item, index } = newEntries[matched]!
+          const item = values[matched]!
+          const index = indices?.[matched] ?? matched
           changedKey = keyFn(item, index)
           if (disposed) return
           if (prevOrderedBlocks[matched]!.key !== changedKey) break
         }
         if (matched === prevCount) {
           for (let i = 0; i < prevCount; i++) {
-            const { item, index } = newEntries[i]!
+            const item = values[i]!
+            const index = indices?.[i] ?? i
             const block = prevOrderedBlocks[i]!
             if (block.key !== block.identityKey) warnDuplicateListKey(block.key, 'rendering')
             updateBlockInputs(block, item, index, needsIndex)
@@ -899,7 +908,8 @@ function createFineGrainedKeyedList<T>(
       try {
         for (let i = 0; i < newCount; i++) {
           if (disposed) break
-          const { item, index } = newEntries[i]!
+          const item = values[i]!
+          const index = indices?.[i] ?? i
           // Reuse the entire probe, including the first mismatching key. A
           // getter used as a key must be evaluated only once per input row.
           const key =

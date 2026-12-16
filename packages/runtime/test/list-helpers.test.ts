@@ -28,6 +28,40 @@ describe('List Helpers', () => {
     document.body.appendChild(container)
   })
 
+  it('snapshots map length once and reads sparse values before evaluating keys', () => {
+    const calls: string[] = []
+    const values = [10, 20, 30, 40]
+    delete values[1]
+    const source = new Proxy(values, {
+      get(target, property, receiver) {
+        calls.push(String(property))
+        if (property === '0') target.push(50)
+        return Reflect.get(target, property, receiver)
+      },
+    })
+    const list = createKeyedList(
+      () => source,
+      (item, index) => {
+        calls.push(`key-${index}`)
+        if (index === 0) values[2] = 300
+        return item
+      },
+      (item, index) => [document.createTextNode(`${index()}=${item()} `)],
+      true,
+      undefined,
+      undefined,
+      true,
+    )
+    try {
+      container.append(list.marker)
+      list.flush?.()
+      expect(calls).toEqual(['length', '0', '2', '3', 'key-0', 'key-2', 'key-3'])
+      expect(container.textContent).toBe('0=10 2=30 3=40 ')
+    } finally {
+      list.dispose()
+    }
+  })
+
   it('reads each key once when a duplicate prefix is followed by a reorder', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const items = createSignal([1, 1, 2, 3])
