@@ -5,6 +5,98 @@ import { createSignal } from '../src/advanced'
 import { createKeyedList } from '../src/list-helpers'
 
 describe('keyed list disposal errors', () => {
+  it.each(['source', 'key', 'row'])(
+    'stops an in-flight list effect disposed by its first %s callback',
+    phase => {
+      const container = document.createElement('div')
+      const source = createSignal(0)
+      let cleanups = 0
+      let reads = 0
+      const input = Object.defineProperty([1], 0, {
+        get() {
+          reads++
+          return 1
+        },
+      })
+      const list = createKeyedList(
+        () => {
+          source()
+          onCleanup(() => {
+            cleanups++
+          })
+          if (phase === 'source') list.dispose()
+          return input
+        },
+        item => {
+          if (phase === 'key') list.dispose()
+          return item
+        },
+        () => {
+          if (phase === 'row') list.dispose()
+          return [document.createElement('span')]
+        },
+      )
+      container.append(list.marker)
+      list.flush?.()
+      expect(cleanups).toBe(1)
+      expect(reads).toBe(phase === 'source' ? 0 : 1)
+      expect(container.childNodes).toHaveLength(0)
+      batch(() => source(1))
+      list.dispose()
+      expect(cleanups).toBe(1)
+    },
+  )
+
+  it('does not start a second list effect when the source flushes during startup', () => {
+    const container = document.createElement('div')
+    let runs = 0
+    const source = createSignal([1])
+    const list = createKeyedList(
+      () => {
+        if (++runs === 1) list.flush?.()
+        return source()
+      },
+      id => id,
+      () => [document.createElement('span')],
+    )
+    try {
+      container.append(list.marker)
+      list.flush?.()
+      expect(runs).toBe(1)
+      batch(() => source([2]))
+      expect(runs).toBe(2)
+      expect(container.children).toHaveLength(1)
+    } finally {
+      list.dispose()
+    }
+  })
+
+  it('can retry a failed startup without duplicating the source subscription', () => {
+    const container = document.createElement('div')
+    const source = createSignal([1])
+    let runs = 0
+    const list = createKeyedList(
+      () => {
+        const items = source()
+        if (++runs === 1) throw new Error('not ready')
+        return items
+      },
+      id => id,
+      item => [document.createTextNode(String(item()))],
+    )
+    try {
+      container.append(list.marker)
+      expect(list.flush).toThrow('not ready')
+      list.flush?.()
+      expect(container.textContent).toBe('1')
+      batch(() => source([2]))
+      expect(container.textContent).toBe('2')
+      expect(runs).toBe(3)
+    } finally {
+      list.dispose()
+    }
+  })
+
   it('removes all rows and stops every row effect when one destroy callback throws', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)

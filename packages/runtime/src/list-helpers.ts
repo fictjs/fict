@@ -752,7 +752,8 @@ function createFineGrainedKeyedList<T>(
       if (hostRoot) popRoot(prevRoot)
       setActiveSub(prevSub)
     }
-    mapped = state
+    if (inputs) mapped = state
+    else state.dispose()
   }
 
   const performDiff = () => {
@@ -770,6 +771,7 @@ function createFineGrainedKeyedList<T>(
       const nextOrderedBlocks = container.nextOrderedBlocks
       // Read the current branch before mutating any row or reconciliation buffer.
       const newItems = getItems()
+      if (!inputs) return
       if (mapDispatch && !inheritsArrayMap(newItems)) {
         if (!mapped) {
           const failure = clearRows(parent)
@@ -780,7 +782,9 @@ function createFineGrainedKeyedList<T>(
         return
       }
       releaseMapped()
+      if (!inputs) return
       const { values, indices } = collectListEntries(newItems, skipHoles)
+      if (!inputs) return
       const newCount = values.length
 
       if (isHydratingActive() && initialHydrating) {
@@ -1117,27 +1121,25 @@ function createFineGrainedKeyedList<T>(
       ? (container.startMarker.parentNode as (ParentNode & Node) | null)
       : getUsableParent()
     if (!parent) return false
-    const start = () => {
-      // Row roots own committed work. The transaction discovers current source
-      // dependencies while preserving cleanup registered by a source callback.
-      effectDispose = createRenderTransaction(performDiff)
-      effectStarted = true
-    }
-    if (hostRoot) {
-      const prev = pushRoot(hostRoot)
-      try {
-        start()
-      } finally {
-        popRoot(prev)
-      }
-    } else {
-      start()
+    const prev = hostRoot ? pushRoot(hostRoot) : undefined
+    // Callbacks can flush or dispose the list before the initial transaction
+    // returns its handle. Claim startup first, and allow retries on failure.
+    effectStarted = true
+    try {
+      const stop = createRenderTransaction(performDiff)
+      if (inputs) effectDispose = stop
+      else stop()
+    } catch (error) {
+      effectStarted = false
+      throw error
+    } finally {
+      if (hostRoot) popRoot(prev)
     }
     return true
   }
 
   const waitForConnection = () => {
-    if (connectObserver || typeof MutationObserver === 'undefined') return
+    if (!inputs || connectObserver || typeof MutationObserver === 'undefined') return
     const root = container.startMarker.getRootNode?.() ?? markerOwnerDocument
     const shadowRoot =
       root && root.nodeType === 11 && isShadowRoot(root as Node) ? (root as ShadowRoot) : null
