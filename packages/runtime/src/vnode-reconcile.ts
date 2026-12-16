@@ -21,7 +21,7 @@ import { removeNodes, toNodeArray } from './node-ops'
 import { __fictProp, createPropsProxy } from './props'
 import reconcileArrays from './reconcile'
 import { batch } from './scheduler'
-import { runRenderScope, setActiveSub, signal, type Signal } from './signal'
+import { runRenderScope, setActiveSub, signal, untrack, type Signal } from './signal'
 import type { FictNode, FictVNode } from './types'
 
 // Components need stable prop accessors, while intrinsic elements need the raw
@@ -141,7 +141,9 @@ export function createVNodeReconciler(
           block.start = range?.start ?? owner.createComment('fict:vnode-start')
           block.end = range?.end ?? owner.createComment('fict:vnode-end')
           try {
-            const render = () => createElement({ ...vnode, props: liveProps(value) })
+            // The mount boundary closes over this frame for the entire
+            // instance lifetime. Keep only the current VNode in that frame.
+            const render = () => createElement({ ...block.vnode!, props: liveProps(value) })
             const content = range
               ? hydrateRange(range.start.nextSibling, range.end, owner, render)
               : render()
@@ -281,6 +283,9 @@ export function createVNodeReconciler(
         for (const [block, vnode] of plan.updates) {
           block.vnode = vnode
           block.value!(vnode)
+          // Advance the lazy signal even when this component has no prop
+          // readers. Its old snapshot is needed only until cleanup ends.
+          untrack(block.value!)
         }
         if (parent && !hydrating) {
           reconcileArrays(

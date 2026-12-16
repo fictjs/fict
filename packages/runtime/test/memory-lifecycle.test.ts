@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 import {
+  batch,
   createMemo,
   createEffect,
   createRoot,
@@ -31,6 +32,7 @@ import {
   createStore,
   setClass,
 } from '../src/internal'
+import type { FictNode } from '../src/types'
 
 const tick = () =>
   new Promise<void>(resolve =>
@@ -59,6 +61,39 @@ describe('Memory and Lifecycle Tests', () => {
       collect!()
     }
   }
+
+  it.skipIf(!collect).each([false, true])(
+    'releases superseded props of a retained component (observed: %s)',
+    async observed => {
+      const version = createSignal(0)
+      let setups = 0
+      function Row(props: Record<string, unknown>) {
+        setups++
+        return observed ? (reactive(() => String(props.version)) as unknown as FictNode) : 'row'
+      }
+      const previous: WeakRef<object>[] = []
+      const stop = render(
+        () =>
+          reactive(() => {
+            const props = { version: version() }
+            if (props.version < 2) previous.push(new WeakRef(props))
+            return { type: Row, key: 1, props }
+          }) as unknown as FictNode,
+        container,
+      )
+      try {
+        batch(() => version(1))
+        batch(() => version(2))
+        expect(setups).toBe(1)
+        expect(container.textContent).toBe(observed ? '2' : 'row')
+        expect(previous).toHaveLength(2)
+        await collectGarbage()
+        for (const ref of previous) expect(ref.deref()).toBeUndefined()
+      } finally {
+        stop()
+      }
+    },
+  )
 
   it.skipIf(!collect)(
     'allows a disposed memo to outlive its owner without retaining it',
