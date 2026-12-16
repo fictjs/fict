@@ -409,3 +409,60 @@ test('template JSX locals in a collection retain their DOM methods during server
   })
   assert.deepEqual(observation.value, ['draft:name:custom', 'draft:name:custom'])
 })
+
+for (const profile of profiles) {
+  test(`inline DOM events discard returns without changing component callbacks: ${JSON.stringify(profile)}`, async () => {
+    const result = binding.transformSync({
+      filename: '/inline-event-returns.tsx',
+      moduleKind: 'commonjs',
+      options: { dev: false, strictGuarantee: true, ...profile },
+      code: `
+        import { render } from 'fict'
+        const calls = []
+        function capture(label) {
+          calls.push(label)
+          return () => calls.push('returned')
+        }
+        function Child(props) {
+          return <button id="component" onClick={() => props.onClick()()}/>
+        }
+        function App() {
+          return <main>
+            <button id="expr" onClick={event => capture(event.type)}/>
+            <button id="body" onClick={event => {
+              const nested = () => { return 'nested' }
+              try { if (event.type) return capture(nested()) }
+              finally { calls.push('finally') }
+            }}/>
+            <button id="receiver" onClick={function () { return capture(this.id) }}/>
+            <button id="object" onClick={() => ({ handleEvent() { calls.push('unexpected') } })}/>
+            <button id="async" onClick={async (...events) => capture(events[0].type)}/>
+            <Child onClick={() => capture('component')}/>
+          </main>
+        }
+        export function mount(host) { return render(() => <App/>, host) }
+        export function observe() { return [...calls] }
+      `,
+    })
+    assert.deepEqual(result.diagnostics, [])
+    const selectors = ['#expr', '#body', '#receiver', '#object', '#async', '#component']
+    const [observation] = await executeDomCommonJs(result.code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        ...selectors.map(selector => ({ kind: 'click', selector })),
+        { kind: 'record', label: 'called' },
+        { kind: 'dispose' },
+      ],
+    })
+    assert.deepEqual(observation.value, [
+      'click',
+      'nested',
+      'finally',
+      'receiver',
+      'click',
+      'component',
+      'returned',
+    ])
+  })
+}

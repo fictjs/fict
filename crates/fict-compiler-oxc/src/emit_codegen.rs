@@ -6707,6 +6707,20 @@ impl<'a> AstRewriter<'a, '_> {
                         ));
                         continue;
                     }
+                    // The VNode fallback must match template listeners. The
+                    // runtime also accepts factories, so returning a function
+                    // from an inline DOM handler would dispatch it a second time.
+                    if intrinsic
+                        && matches!(
+                            value.get_inner_expression(),
+                            Expression::ArrowFunctionExpression(_)
+                                | Expression::FunctionExpression(_)
+                        )
+                        && fict_emit::parse_event_attribute(&name).is_some()
+                    {
+                        value =
+                            ignore_inline_event_handler_return(self.allocator, value, name_span);
+                    }
                     properties.push(self.object_property(name_span, &name, value));
                 }
             }
@@ -7659,10 +7673,13 @@ fn ignore_inline_event_handler_return<'a>(
     handler: Expression<'a>,
     span: Span,
 ) -> Expression<'a> {
+    let handler = match handler.get_inner_expression() {
+        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => {
+            handler.into_inner_expression()
+        }
+        _ => return handler,
+    };
     let arrow = matches!(handler, Expression::ArrowFunctionExpression(_));
-    if !arrow && !matches!(handler, Expression::FunctionExpression(_)) {
-        return handler;
-    }
     let mut collector = IdentifierCollector::default();
     collector.visit_expression(&handler);
     let mut parameter = "__fictArgs".to_owned();
