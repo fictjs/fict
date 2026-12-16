@@ -29,6 +29,15 @@
     "test/cleanup-isolation.test.ts",
     "test/list-disposal-errors.test.ts",
     "test/list-rollback.test.ts",
+    "test/cleanup-snapshots.test.ts",
+    "test/cycle-guard-defaults.test.ts",
+    "test/cycle-protection.test.ts",
+    "test/devtools.test.ts",
+    "test/disposed-root-registration.test.ts",
+    "test/error-recovery.test.ts",
+    "test/nested-effect-cleanup.test.ts",
+    "test/scheduler.test.ts",
+    "test/signal.test.ts",
     "../compiler/src/types/**/*.d.ts"
   ],
   "exclude": ["node_modules", "dist"]

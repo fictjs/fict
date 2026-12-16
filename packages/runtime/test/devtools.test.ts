@@ -246,7 +246,11 @@ describe('devtools hook integration', () => {
 
     expect(getDevtoolsHook()).toBe(hook)
     const value = createSignal(0)
-    expect(() => createEffect(() => value())).not.toThrow()
+    expect(() =>
+      createEffect(() => {
+        value()
+      }),
+    ).not.toThrow()
     expect(calls.some(call => call.startsWith('signal:'))).toBe(true)
     expect(calls.some(call => call.startsWith('effect:'))).toBe(true)
   })
@@ -278,7 +282,9 @@ describe('devtools hook integration', () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const value = createSignal(0)
     const seen: number[] = []
-    createEffect(() => seen.push(value()))
+    createEffect(() => {
+      seen.push(value())
+    })
     Object.defineProperty(hook, 'updateSignal', {
       configurable: true,
       get: () => {
@@ -331,7 +337,9 @@ describe('devtools hook integration', () => {
     try {
       const value = createSignal(0)
       const seen: number[] = []
-      createEffect(() => seen.push(value()))
+      createEffect(() => {
+        seen.push(value())
+      })
 
       expect(() => batch(() => value(1))).not.toThrow()
       expect(seen).toEqual([0, 1])
@@ -692,7 +700,9 @@ describe('devtools hook integration', () => {
   it('tracks root register/dispose lifecycle', () => {
     const { dispose } = createRoot(() => {
       const value = createSignal(1)
-      createEffect(() => value())
+      createEffect(() => {
+        value()
+      })
       return value
     })
 

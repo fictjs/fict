@@ -50,7 +50,7 @@ describe('signal runtime robustness', () => {
     })
     const check = (...expected: (typeof a)[]) => {
       let edge = source.subs
-      let previous = expected.at(-1)?.deps
+      let previous = expected[expected.length - 1]?.deps
       for (const reader of expected) {
         expect(edge).toBe(reader.deps)
         expect(edge!.prevSub).toBe(previous)
@@ -524,12 +524,11 @@ describe('signal runtime robustness', () => {
     const seen: number[] = []
 
     const dispose = createEffect(() => {
-      const current = doubled()
+      doubled()
       onCleanup(() => {
         // Cleanup should observe the previous computed value, not the new pending one.
         seen.push(doubled())
       })
-      return current
     })
 
     count(1)

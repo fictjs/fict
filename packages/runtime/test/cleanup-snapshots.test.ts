@@ -1,3 +1,5 @@
+/// <reference lib="es2021.weakref" />
+
 import { describe, expect, it } from 'vitest'
 
 import { createSignal } from '../src/advanced'
