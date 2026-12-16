@@ -925,22 +925,21 @@ function valuesDiffer<T>(
  * @param effect - The effect to notify
  */
 function notify(effect: ReactiveNode): void {
-  effect.flags &= ~Watching
-  const effects: EffectNode[] = []
-
+  // Most notifications have no watching parent. Only nested effects need a
+  // stack so their owner can dispose stale children before they run.
+  let children: EffectNode[] | undefined
   for (;;) {
-    effects.push(effect as EffectNode)
-    const nextLink = effect.subs
-    if (nextLink === undefined) break
-    effect = nextLink.sub
-    if (effect === undefined || !(effect.flags & Watching)) break
     effect.flags &= ~Watching
+    const parent = effect.subs?.sub
+    if (!parent || !(parent.flags & Watching)) break
+    ;(children ??= []).push(effect as EffectNode)
+    effect = parent
   }
 
-  // Route effects to appropriate queue based on transition context
-  const targetPriority = isInTransition ? QueuedLow : QueuedHigh
-  for (let i = effects.length - 1; i >= 0; i--) {
-    queueEffect(effects[i]!, targetPriority)
+  const priority = isInTransition ? QueuedLow : QueuedHigh
+  queueEffect(effect as EffectNode, priority)
+  if (children) {
+    for (let i = children.length - 1; i >= 0; i--) queueEffect(children[i]!, priority)
   }
 }
 

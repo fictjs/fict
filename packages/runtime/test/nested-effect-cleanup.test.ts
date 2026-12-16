@@ -39,6 +39,34 @@ describe('nested effect cleanup', () => {
     expect(cleanups).toEqual([0, 1, 1])
   })
 
+  it('queues watching ancestors first even when the deepest child was notified first', () => {
+    const parent = createSignal(0)
+    const child = createSignal(0)
+    const calls: string[] = []
+    const stop = createEffect(() => {
+      const generation = parent()
+      calls.push('parent ' + generation)
+      createEffect(() => {
+        createEffect(() => {
+          calls.push('leaf ' + generation + '/' + child())
+          onCleanup(() => calls.push('dispose ' + generation))
+        })
+      })
+    })
+    try {
+      batch(() => {
+        child(1)
+        parent(1)
+      })
+      expect(calls).toEqual(['parent 0', 'leaf 0/0', 'dispose 0', 'parent 1', 'leaf 1/1'])
+      calls.length = 0
+      batch(() => child(2))
+      expect(calls).toEqual(['dispose 1', 'leaf 1/2'])
+    } finally {
+      stop()
+    }
+  })
+
   it('runs managed cleanups when a raw effect scope is disposed', () => {
     const calls: string[] = []
     const stop = effectScope(() => {
