@@ -18,7 +18,7 @@ import {
   createContext,
   useContext,
 } from '../src/index'
-import { createSignal, reactive } from '../src/advanced'
+import { createSignal, effectScope, reactive } from '../src/advanced'
 import { createRenderBinding } from '../src/effect'
 import { addEventListener, createKeyedList, createConditional, setClass } from '../src/internal'
 
@@ -49,6 +49,32 @@ describe('Memory and Lifecycle Tests', () => {
       collect!()
     }
   }
+
+  it.skipIf(!collect).each(['manual', 'scope', 'root'])(
+    'releases captured values when a retained effect disposer stops via %s',
+    async mode => {
+      const owner = createRoot(() => {
+        const resource = { reads: 0 }
+        let stop!: () => void
+        const scope = effectScope(() => {
+          stop = createEffect(() => {
+            resource.reads++
+          })
+        })
+        if (mode === 'scope') scope()
+        if (mode === 'manual') stop()
+        return { ref: new WeakRef(resource), stop }
+      })
+      try {
+        if (mode === 'root') owner.dispose()
+        await collectGarbage()
+        expect(owner.value.ref.deref()).toBeUndefined()
+        owner.value.stop()
+      } finally {
+        owner.dispose()
+      }
+    },
+  )
 
   it.skipIf(!collect)(
     'releases a temporary prepared value while the binding stays live',

@@ -1852,14 +1852,8 @@ function finishEffect(node: EffectNode): void {
   finish?.call(node)
 }
 
-export function disposeManagedEffect(node: EffectNode): void {
-  if (node.disposed) return
-  try {
-    finishEffect(node)
-  } finally {
-    // A cleanup error must still detach the complete reactive subtree.
-    disposeNode(node)
-  }
+export function disposeEffectNode(node: EffectNode): void {
+  disposeNode(node)
 }
 
 function effectOper(this: EffectNode): void {

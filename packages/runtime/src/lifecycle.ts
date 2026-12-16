@@ -399,16 +399,18 @@ export function withEffectCleanups<T, S extends EffectCleanupScope>(
 }
 
 /** Attach only effects created in the same reactive owner and root. */
-export function registerManagedEffectCleanup(fn: Cleanup): void {
+export function registerManagedEffectCleanup(fn: Cleanup): Cleanup[] | undefined {
   if (
     currentEffectCleanups &&
     currentEffectCleanupOwner === getActiveSub() &&
     currentEffectCleanupRoot === currentRoot
   ) {
-    ;(currentEffectCleanups.cleanups ??= []).push(fn)
-  } else {
-    registerRootCleanup(fn)
+    const list = (currentEffectCleanups.cleanups ??= [])
+    list.push(fn)
+    return list
   }
+  registerRootCleanup(fn)
+  return currentRoot?.destroyed ? undefined : currentRoot?.cleanups
 }
 
 export function registerEffectCleanup(fn: Cleanup): void {

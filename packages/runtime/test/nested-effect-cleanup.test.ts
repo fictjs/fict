@@ -78,6 +78,51 @@ describe('nested effect cleanup', () => {
     expect(calls).toEqual(['first', 'second'])
   })
 
+  it('reclaims manually stopped cleanup slots without reordering live callbacks', () => {
+    const calls: string[] = []
+    const owner = createRoot(() => {
+      createEffect(() => () => {
+        calls.push('first')
+      })
+      const root = getCurrentRoot()!
+      const initial = root.cleanups.length
+      for (let i = 0; i < 100; i++) {
+        const a = createEffect(() => {})
+        const b = createEffect(() => {})
+        a()
+        b()
+        a()
+      }
+      expect(root.cleanups).toHaveLength(initial)
+      createEffect(() => () => {
+        calls.push('last')
+      })
+    })
+    owner.dispose()
+    expect(calls).toEqual(['last', 'first'])
+  })
+
+  it('bounds cleanup storage while swapping a live subscription before stopping its predecessor', () => {
+    const calls: number[] = []
+    const owner = createRoot(() => {
+      const root = getCurrentRoot()!
+      onCleanup(() => calls.push(-1))
+      let stop = createEffect(() => {})
+      for (let i = 0; i < 1000; i++) {
+        const next = createEffect(() => () => {
+          calls.push(i)
+        })
+        stop()
+        stop = next
+        if (i === 500) onCleanup(() => calls.push(-2))
+      }
+      expect(root.cleanups.length).toBeLessThan(16)
+    })
+    expect(calls).toEqual(Array.from({ length: 999 }, (_, index) => index))
+    owner.dispose()
+    expect(calls.slice(-3)).toEqual([999, -2, -1])
+  })
+
   it('does not accumulate disposed child cleanups on a long-lived root', () => {
     const source = createSignal(0)
     let cleanups = 0
