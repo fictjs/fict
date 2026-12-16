@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { batch, createEffect, createRoot, onCleanup } from '../src/index'
+import { batch, createEffect, createMemo, createRoot, onCleanup } from '../src/index'
 import { createSignal } from '../src/advanced'
-import { effectScope } from '../src/signal'
+import { effectScope, trigger } from '../src/signal'
 import { getCurrentRoot } from '../src/lifecycle'
 
 describe('nested effect cleanup', () => {
@@ -78,6 +78,53 @@ describe('nested effect cleanup', () => {
     stop()
     stop()
     expect(calls).toEqual(['cleanup'])
+  })
+
+  it('keeps fresh memo subscribers installed after a reentrant scope disposal', () => {
+    const source = createSignal(0)
+    const memo = createMemo(() => source())
+    const seen: number[] = []
+    let stopFresh: (() => void) | undefined
+    const stop = effectScope(() => {
+      createEffect(() => () => {
+        stop()
+        stopFresh = createEffect(() => {
+          seen.push(memo())
+        })
+      })
+      memo()
+    })
+    try {
+      stop()
+      batch(() => source(1))
+      batch(() => source(2))
+      expect(seen).toEqual([0, 1, 2])
+    } finally {
+      stopFresh?.()
+    }
+  })
+
+  it.each(['scope', 'trigger'])('skips siblings stopped from a child cleanup in %s', mode => {
+    const calls: string[] = []
+    const setup = () => {
+      createEffect(() => () => {
+        calls.push('first')
+        stopSibling()
+      })
+      const stopSibling = createEffect(() => () => {
+        calls.push('second')
+      })
+      createEffect(() => () => {
+        calls.push('last')
+      })
+    }
+    if (mode === 'trigger') trigger(setup)
+    else {
+      const stop = effectScope(setup)
+      stop()
+      stop()
+    }
+    expect(calls).toEqual(['first', 'second', 'last'])
   })
 
   it('finishes disposing sibling effects when a child cleanup throws', () => {

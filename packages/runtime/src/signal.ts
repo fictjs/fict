@@ -1010,12 +1010,14 @@ function queueEffect(effect: EffectNode, priority: 1 | 2): void {
  * @param sub - The subscriber node
  */
 function purgeDeps(sub: ReactiveNode): void {
-  const depsTail = sub.depsTail
-  let dep = depsTail !== undefined ? depsTail.nextDep : sub.deps
   let error: unknown
   let didThrow = false
-  while (dep !== undefined) {
-    const next = dep.nextDep
+  for (;;) {
+    // A child cleanup can dispose its siblings or reenter this scope. Follow
+    // the live list so a stale link cannot detach a replacement subscriber.
+    const tail = sub.depsTail
+    const dep = tail !== undefined ? tail.nextDep : sub.deps
+    if (dep === undefined) break
     try {
       unlink(dep, sub)
     } catch (err) {
@@ -1026,7 +1028,6 @@ function purgeDeps(sub: ReactiveNode): void {
         didThrow = true
       }
     }
-    dep = next
   }
   if (didThrow) throw error
 }
@@ -1056,12 +1057,7 @@ function disposeNode(node: ReactiveNode): void {
     error = err
     didThrow = true
   }
-  let sub = node.subs
-  while (sub !== undefined) {
-    const next = sub.nextSub
-    unlink(sub)
-    sub = next
-  }
+  while (node.subs !== undefined) unlink(node.subs)
 
   if (isDev) {
     if ('fn' in node && typeof node.fn === 'function') {
@@ -1994,10 +1990,9 @@ export function trigger(fn: () => void): void {
     fn()
   } finally {
     activeSub = prevSub
-    let lnk = sub.deps
-    while (lnk !== undefined) {
-      const dep = lnk.dep
-      lnk = unlink(lnk, sub)
+    while (sub.deps !== undefined) {
+      const dep = sub.deps.dep
+      unlink(sub.deps, sub)
       const subs = dep.subs
       if (subs !== undefined) {
         sub.flags = 0
