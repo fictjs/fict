@@ -88,6 +88,101 @@ describe('cleanup snapshots', () => {
   })
 
   const collect = (globalThis as typeof globalThis & { gc?: () => void }).gc
+
+  it.skipIf(!collect).each(['idle', 'batch', 'pending', 'same turn', 'detached'])(
+    'releases the previous %s signal value without another read',
+    async kind => {
+      const replace = () => {
+        const value = { bytes: new Uint8Array(1024 * 1024) }
+        const source = createSignal<object | null>(value)
+        const trigger = createSignal(0)
+        const cleanups: boolean[] = []
+        const stop = createEffect(() => {
+          trigger()
+          if (kind === 'detached') {
+            source()
+          } else {
+            onCleanup(() => {
+              cleanups.push(source() !== null)
+            })
+          }
+        })
+        if (kind === 'batch') {
+          batch(() => {
+            source(null)
+            trigger(1)
+          })
+        } else {
+          if (kind === 'pending') trigger(1)
+          source(null)
+          if (kind === 'same turn') trigger(1)
+          if (kind === 'detached') stop()
+        }
+        return { source, reference: new WeakRef(value), cleanups, stop }
+      }
+      const { source, reference, cleanups, stop } = replace()
+      try {
+        for (let i = 0; i < 4; i++) {
+          await new Promise(resolve => setTimeout(resolve, 0))
+          collect!()
+        }
+        if (kind !== 'idle' && kind !== 'detached') expect(cleanups).toEqual([true])
+        expect(reference.deref() === undefined).toBe(true)
+        expect(source()).toBeNull()
+      } finally {
+        stop()
+      }
+    },
+  )
+
+  it('still compares pending writes against the committed object on demand', () => {
+    const original = { id: 1 }
+    const seen: number[][] = []
+    const source = createSignal(original, {
+      equals(a, b) {
+        seen.push([a.id, b.id])
+        return a.id === b.id
+      },
+    })
+    source({ id: 2 })
+    source({ id: 1 })
+    expect(seen).toEqual([
+      [1, 2],
+      [2, 1],
+    ])
+    expect(source()).toBe(original)
+    expect(seen).toHaveLength(3)
+  })
+
+  it('keeps subscribers that attach before idle values are released', async () => {
+    const left = createSignal({ id: 0 })
+    const right = createSignal({ id: 0 })
+    const pairs: number[][] = []
+    const cleanups: number[][] = []
+    left({ id: 1 })
+    right({ id: 1 })
+    right()
+    right({ id: 2 })
+    const stop = createEffect(() => {
+      pairs.push([left().id, right().id])
+      onCleanup(() => {
+        cleanups.push([left().id, right().id])
+      })
+    })
+    try {
+      left({ id: 2 })
+      right({ id: 3 })
+      await Promise.resolve()
+      expect(pairs).toEqual([
+        [1, 2],
+        [2, 3],
+      ])
+      expect(cleanups).toEqual([[1, 2]])
+    } finally {
+      stop()
+    }
+  })
+
   it.skipIf(!collect).each([
     { kind: 'signal', observed: false },
     { kind: 'signal', observed: true },

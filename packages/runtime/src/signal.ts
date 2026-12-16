@@ -341,6 +341,8 @@ let activeCleanupFlushId = 0
 const highPriorityQueue: EffectNode[] = []
 const lowPriorityQueue: EffectNode[] = []
 const cleanupSnapshotNodes: (SignalNode | ComputedNode)[] = []
+let unobservedSignal: SignalNode | undefined
+let otherUnobservedSignals: Set<SignalNode> | undefined
 const QueuedLow = 1
 const QueuedHigh = 2
 let isInTransition = false
@@ -646,6 +648,8 @@ function unwatched(dep: ReactiveNode): void {
   } else if (isKeyedSignal(dep) && dep.keyMap.get(dep.key) === dep) {
     // A stale observer may detach after a selector has been read again.
     dep.keyMap.delete(dep.key)
+  } else if (dep.flags & Dirty && 'currentValue' in dep) {
+    settleUnobservedSignal(dep)
   }
 }
 /**
@@ -1089,15 +1093,52 @@ function recordCleanupSnapshot<T>(node: SignalNode<T> | ComputedNode<T>, value: 
   if (node.prevFlushId === flushId) return
   node.prevValue = value
   node.prevFlushId = flushId
-  const type = typeof value
-  if (value != null && type !== 'number' && type !== 'boolean') {
-    // Keep the common numeric version signals off the release queue. Objects,
-    // functions, strings, symbols, and bigints can retain significant memory.
+  if (needsRelease(value)) {
     cleanupSnapshotNodes.push(node as SignalNode | ComputedNode)
   }
 }
 
+// Objects, functions, strings, symbols, and bigints may retain significant memory.
+function needsRelease(value: unknown): boolean {
+  return value != null && typeof value !== 'number' && typeof value !== 'boolean'
+}
+
+// No future read is guaranteed once a signal loses its last subscriber. Keep
+// custom equality lazy: comparing the committed and pending values is user code.
+function settleUnobservedSignal(node: SignalNode): void {
+  if (node.equals || !needsRelease(node.currentValue)) return
+  if (!unobservedSignal) {
+    unobservedSignal = node
+    if (!batchDepth && !isFlushing && !flushScheduled) enqueueMicrotask(releaseIdleSignals)
+  } else if (node !== unobservedSignal) {
+    ;(otherUnobservedSignals ??= new Set()).add(node)
+  }
+}
+
+function releaseIdleSignals(): void {
+  // Another write in this turn may still have scheduled a cleanup.
+  if (!batchDepth && !flushScheduled) releaseUnobservedSignals()
+}
+
+function releaseUnobservedSignals(): void {
+  if (!unobservedSignal) return
+  commitUnobservedSignal(unobservedSignal)
+  unobservedSignal = undefined
+  if (otherUnobservedSignals) {
+    otherUnobservedSignals.forEach(commitUnobservedSignal)
+    otherUnobservedSignals = undefined
+  }
+}
+
+function commitUnobservedSignal(node: SignalNode): void {
+  if (node.flags & Dirty && !node.subs && needsRelease(node.currentValue)) {
+    node.currentValue = node.pendingValue
+    node.flags = Mutable
+  }
+}
+
 function releaseCleanupSnapshots(): void {
+  releaseUnobservedSignals()
   for (const node of cleanupSnapshotNodes) {
     node.prevValue = undefined
     node.prevFlushId = undefined
@@ -1427,6 +1468,7 @@ function signalOper<T>(this: SignalNode<T>, value?: T): T | void {
     const next = value as T
     const prev = this.pendingValue
     if (valuesDiffer(this, prev as T, next)) {
+      const dirty = this.flags & Dirty
       this.pendingValue = next
       this.flags = MutableDirty
       trackTransitionWrite(this as SignalNode)
@@ -1435,7 +1477,7 @@ function signalOper<T>(this: SignalNode<T>, value?: T): T | void {
       if (subs !== undefined) {
         propagate(subs)
         if (!batchDepth) scheduleFlush()
-      }
+      } else if (!dirty) settleUnobservedSignal(this as SignalNode)
     }
     return
   }
