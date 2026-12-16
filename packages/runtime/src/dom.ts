@@ -44,16 +44,26 @@ import {
 import {
   Aliases,
   ChildProperties,
-  SVGElements,
   normalizeSVGAttributeName,
   resolveNamespacedAttribute,
 } from './constants'
 import { getSafeDevtoolsHook as getDevtoolsHook } from './devtools'
 import { isDocumentFragmentLike, isHTMLElementLike, isNodeLike } from './dom-guards'
 import { assertValidDOMAttributeName, assertValidDOMElementName } from './dom-names'
+import {
+  type ElementNamespaceContext,
+  type RenderNamespaceContext as NamespaceContext,
+  HTML_NS,
+  MATHML_NS,
+  SVG_NS,
+  resolveChildNamespace,
+  resolveNamespace,
+  resolveParentRenderNamespace,
+  svgTagName,
+} from './dom-namespace'
 import { createRenderBinding } from './effect'
-import { isHTMLVoidElement } from './html-void-elements'
 import { __fictPushContext, __fictPopContext, __fictGetCurrentComponentId } from './hooks'
+import { isHTMLVoidElement } from './html-void-elements'
 import {
   claimNodes,
   claimPropertyContents,
@@ -90,9 +100,7 @@ import {
   onMount,
   onCleanup,
   resolveParentOwnerDocument,
-  resolveParentRenderNamespace,
   type RootContext,
-  type RenderNamespaceContext,
 } from './lifecycle'
 import { toNodeArray } from './node-ops'
 import { createPropsProxy, unwrapProps } from './props'
@@ -110,20 +118,11 @@ import { computed, isAsyncRejection, registerAsyncRejection, withAsyncErrorScope
 import type { DOMElement, FictNode, FictVNode } from './types'
 import { vnodePropSource } from './vnode-reconcile'
 
-type NamespaceContext = RenderNamespaceContext
-type ElementNamespaceContext = 'html' | 'svg' | 'mathml'
-
 export interface HydrateComponentOptions {
   onHydrationIssue?: HydrationIssueHandler | undefined
   strictHydration?: boolean | undefined
 }
 
-const SVG_NS = 'http://www.w3.org/2000/svg'
-const HTML_NS = 'http://www.w3.org/1999/xhtml'
-const MATHML_NS = 'http://www.w3.org/1998/Math/MathML'
-const SVG_HTML_INTEGRATION_POINTS = new Set(['foreignobject', 'title', 'desc'])
-const MATHML_TEXT_INTEGRATION_POINTS = new Set(['mi', 'mo', 'mn', 'ms', 'mtext'])
-const MATHML_TEXT_INTEGRATION_EXCEPTIONS = new Set(['mglyph', 'malignmark'])
 const FOREIGN_CONTENT_HTML_BREAKOUT_TAGS = new Set([
   'b',
   'big',
@@ -170,58 +169,6 @@ const FOREIGN_CONTENT_HTML_BREAKOUT_TAGS = new Set([
   'ul',
   'var',
 ])
-
-// The HTML parser restores mixed-case SVG names. Build the same mapping
-// only when a render needs it, keeping each canonical spelling once.
-let svgTagNames: Record<string, string> | undefined
-function svgTagName(localName: string): string {
-  if (!svgTagNames) {
-    const names: Record<string, string> = Object.create(null)
-    for (const tag of [
-      'altGlyph',
-      'altGlyphDef',
-      'altGlyphItem',
-      'animateColor',
-      'animateMotion',
-      'animateTransform',
-      'clipPath',
-      'feBlend',
-      'feColorMatrix',
-      'feComponentTransfer',
-      'feComposite',
-      'feConvolveMatrix',
-      'feDiffuseLighting',
-      'feDisplacementMap',
-      'feDistantLight',
-      'feDropShadow',
-      'feFlood',
-      'feFuncA',
-      'feFuncB',
-      'feFuncG',
-      'feFuncR',
-      'feGaussianBlur',
-      'feImage',
-      'feMerge',
-      'feMergeNode',
-      'feMorphology',
-      'feOffset',
-      'fePointLight',
-      'feSpecularLighting',
-      'feSpotLight',
-      'feTile',
-      'feTurbulence',
-      'foreignObject',
-      'glyphRef',
-      'linearGradient',
-      'radialGradient',
-      'textPath',
-    ]) {
-      names[tag.toLowerCase()] = tag
-    }
-    svgTagNames = names
-  }
-  return svgTagNames[localName] ?? localName
-}
 
 const isDev =
   typeof __DEV__ !== 'undefined'
@@ -527,7 +474,9 @@ function elementNamespaceMatches(
   const namespace = owner?.renderNamespace ?? null
   // A root with no inherited DOM context keeps the compiler's standalone
   // intrinsic semantics. Explicit HTML/foreign contexts must be compared.
-  return namespace === null || resolveNamespace(tagName, namespace) === expectedNamespace
+  return (
+    namespace === null || resolveNamespace(tagName.toLowerCase(), namespace) === expectedNamespace
+  )
 }
 
 let preparingOwner: ReturnType<typeof getCurrentRoot> | null = null
@@ -551,50 +500,6 @@ export const __fictElementNamespaceMatches = /* @__PURE__ */ Object.assign(
     prepareChild,
   },
 )
-
-function resolveNamespace(tagName: string, namespace: NamespaceContext): ElementNamespaceContext {
-  const semanticTagName = tagName.toLowerCase()
-  if (namespace === null || namespace === 'html') {
-    if (semanticTagName === 'svg') return 'svg'
-    if (semanticTagName === 'math') return 'mathml'
-  }
-  if (namespace === 'mathmlTextIntegration') {
-    if (semanticTagName === 'svg') return 'svg'
-    if (semanticTagName === 'math') return 'mathml'
-    return MATHML_TEXT_INTEGRATION_EXCEPTIONS.has(semanticTagName) ? 'mathml' : 'html'
-  }
-  if (namespace === 'mathmlAnnotationXml') {
-    return semanticTagName === 'svg' ? 'svg' : 'mathml'
-  }
-  if (namespace === 'html') return 'html'
-  if (namespace === 'mathml') return 'mathml'
-  if (namespace === 'svg') return 'svg'
-  if (isDev && SVGElements.has(svgTagName(semanticTagName))) return 'svg'
-  return 'html'
-}
-
-function resolveChildNamespace(
-  namespace: ElementNamespaceContext,
-  element: Element,
-): NamespaceContext {
-  const semanticTagName = element.localName.toLowerCase()
-  if (namespace === 'svg' && SVG_HTML_INTEGRATION_POINTS.has(semanticTagName)) {
-    return 'html'
-  }
-  if (namespace === 'mathml') {
-    if (MATHML_TEXT_INTEGRATION_POINTS.has(semanticTagName)) {
-      return 'mathmlTextIntegration'
-    }
-    if (semanticTagName === 'annotation-xml') {
-      const encoding = element.getAttribute('encoding')?.toLowerCase()
-      if (encoding === 'text/html' || encoding === 'application/xhtml+xml') {
-        return 'html'
-      }
-      return 'mathmlAnnotationXml'
-    }
-  }
-  return namespace
-}
 
 function getDirectElementRoots(node: Node): Element[] {
   const roots = node.nodeType === 11 ? Array.from(node.childNodes) : [node]
@@ -925,10 +830,10 @@ function createElementWithContext(
 
   // HTML Element
   const tagName = typeof vnode.type === 'string' ? vnode.type : 'div'
-  const resolvedNamespace = resolveNamespace(tagName, namespace)
+  const semanticTagName = tagName.toLowerCase()
+  const resolvedNamespace = resolveNamespace(semanticTagName, namespace)
   const namespaceURI =
     resolvedNamespace === 'svg' ? SVG_NS : resolvedNamespace === 'mathml' ? MATHML_NS : null
-  const semanticTagName = tagName.toLowerCase()
   const domTagName =
     resolvedNamespace === 'svg'
       ? svgTagName(semanticTagName)

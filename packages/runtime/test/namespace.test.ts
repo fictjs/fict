@@ -588,6 +588,30 @@ describe('namespace handling in createElement', () => {
     }
   })
 
+  it.each([
+    ['text/HTML', 'Mi', HTML_NS],
+    ['application/XHTML+xml', 'mGlyph', HTML_NS],
+    ['application/xml', 'mI', MATH_NS],
+    ['application/xml', 'sVg', SVG_NS],
+  ])('matches direct and late children of annotation-xml (%s, %s)', (encoding, tag, expected) => {
+    const math = createElement({
+      type: 'math',
+      props: {
+        children: {
+          type: 'annotation-xml',
+          props: { encoding, children: { type: tag, props: {} } },
+        },
+      },
+    }) as Element
+    const target = math.firstElementChild!
+    const dispose = insert(target, () => ({ type: tag, props: {} }), createElement)
+    try {
+      expect(Array.from(target.children, child => child.namespaceURI)).toEqual([expected, expected])
+    } finally {
+      dispose()
+    }
+  })
+
   it('re-resolves marker-targeted bindings after their marker moves', async () => {
     const version = createSignal(0)
     const htmlParent = document.createElement('div')

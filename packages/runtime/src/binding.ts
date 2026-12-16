@@ -25,6 +25,7 @@ import {
 import { createElement } from './dom'
 import { isNodeLike } from './dom-guards'
 import { assertValidDOMAttributeName } from './dom-names'
+import { resolveParentRenderNamespace } from './dom-namespace'
 import { createRenderBinding, createRenderTransaction } from './effect'
 import { isPropGetter, isNonReactiveFn, isExplicitReactiveFn, reactive } from './function-markers'
 import {
@@ -58,7 +59,6 @@ import {
   registerManagedEffectCleanup,
   registerRootCleanup,
   resolveParentOwnerDocument,
-  resolveParentRenderNamespace,
   withRootContext,
   type RootContext,
 } from './lifecycle'

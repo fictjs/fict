@@ -8,6 +8,7 @@
 import { insert } from './binding'
 import { createElement, createElementInNamespace, createElementInParentNamespace } from './dom'
 import { isNodeLike } from './dom-guards'
+import { resolveParentRenderNamespace } from './dom-namespace'
 import { createRenderTransaction } from './effect'
 import { isHydratingActive, __fictIsHydrating, hydrateRange } from './hydration'
 import {
@@ -18,7 +19,6 @@ import {
   popRoot,
   pushRoot,
   resolveParentOwnerDocument,
-  resolveParentRenderNamespace,
   type RootContext,
 } from './lifecycle'
 import {

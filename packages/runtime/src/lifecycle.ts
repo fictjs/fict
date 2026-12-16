@@ -1,6 +1,7 @@
 import { isAsyncPending } from './async-state'
 import { enterRootGuard, exitRootGuard } from './cycle-guard'
 import { getSafeDevtoolsHook as getDevtoolsHook } from './devtools'
+import type { RenderNamespaceContext } from './dom-namespace'
 import { runOutsideComponentRender } from './render-phase'
 import { getActiveSub, setActiveSub, untrack, type ReactiveNode } from './signal'
 import type { Cleanup, ErrorInfo, SuspenseToken } from './types'
@@ -13,14 +14,6 @@ const isDev =
 type LifecycleFn = () => void | Cleanup
 type MountPhase = 'flushing' | 'mounted'
 const ROOT_MOUNT_PHASE = Symbol('fict:root-mount-phase')
-
-export type RenderNamespaceContext =
-  | 'html'
-  | 'svg'
-  | 'mathml'
-  | 'mathmlTextIntegration'
-  | 'mathmlAnnotationXml'
-  | null
 
 export interface RootContext {
   [ROOT_MOUNT_PHASE]?: MountPhase | undefined
@@ -47,11 +40,6 @@ export interface MountBoundary {
   shouldDefer: () => boolean
 }
 
-const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
-const MATHML_NAMESPACE = 'http://www.w3.org/1998/Math/MathML'
-const SVG_HTML_INTEGRATION_POINTS = new Set(['foreignobject', 'title', 'desc'])
-const MATHML_TEXT_INTEGRATION_POINTS = new Set(['mi', 'mo', 'mn', 'ms', 'mtext'])
-
 /** Prefer the eventual host document over an inert template contents document. */
 export function resolveParentOwnerDocument(
   parent: Node | null | undefined,
@@ -60,29 +48,6 @@ export function resolveParentOwnerDocument(
   const owner = parent?.nodeType === 9 ? (parent as Document) : parent?.ownerDocument
   if (!owner) return fallback
   return owner.defaultView == null && fallback.defaultView != null ? fallback : owner
-}
-
-/** Resolve the namespace inherited by children of an already-created DOM parent. */
-export function resolveParentRenderNamespace(
-  parent: Node | null | undefined,
-  fallback: RenderNamespaceContext = null,
-): RenderNamespaceContext {
-  if (!parent || parent.nodeType !== 1) return fallback
-  const element = parent as Element
-  const localName = element.localName.toLowerCase()
-  if (element.namespaceURI === SVG_NAMESPACE) {
-    return SVG_HTML_INTEGRATION_POINTS.has(localName) ? 'html' : 'svg'
-  }
-  if (element.namespaceURI === MATHML_NAMESPACE) {
-    if (MATHML_TEXT_INTEGRATION_POINTS.has(localName)) return 'mathmlTextIntegration'
-    if (localName === 'annotation-xml') {
-      const encoding = element.getAttribute('encoding')?.toLowerCase()
-      if (encoding === 'text/html' || encoding === 'application/xhtml+xml') return 'html'
-      return 'mathmlAnnotationXml'
-    }
-    return 'mathml'
-  }
-  return 'html'
 }
 
 export interface CreateRootOptions {
