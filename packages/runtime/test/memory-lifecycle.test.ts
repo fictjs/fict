@@ -247,6 +247,23 @@ describe('Memory and Lifecycle Tests', () => {
     },
   )
 
+  it.skipIf(!collect)('releases native listener options while the listener is live', async () => {
+    const button = document.createElement('button')
+    const handler = vi.fn()
+    const { reference, stop } = (() => {
+      const options = { capture: true }
+      return { reference: new WeakRef(options), stop: bindEvent(button, 'click', handler, options) }
+    })()
+    try {
+      await collectGarbage()
+      expect(reference.deref()).toBeUndefined()
+      button.click()
+      expect(handler).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+    }
+  })
+
   it.skipIf(!collect).each([undefined, false])(
     'does not retain a stopped listener through its disposer (options: %s)',
     async options => {

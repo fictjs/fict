@@ -156,7 +156,7 @@ interface StoredEventListener {
   listener: EventListener
   handler: EventListenerOrEventListenerObject | EventHandlerTuple
   owner: RootContext | undefined
-  options: boolean | AddEventListenerOptions | undefined
+  capture: boolean
 }
 
 interface ChildrenBindingState {
@@ -2347,6 +2347,14 @@ function setEventListener(
   options?: boolean | AddEventListenerOptions,
 ): OwnedEvent | undefined {
   const owner = getCurrentRoot()
+  // Read the Web IDL options once. The registration key and native listener
+  // must agree even for getters, and removal only needs the original phase.
+  if (!delegate && handler && options && typeof options === 'object') {
+    const { capture, once, passive, signal } = options
+    options = { capture: !!capture, once: !!once }
+    if (passive !== undefined) options.passive = !!passive
+    if (signal !== undefined) options.signal = signal
+  }
   const key = delegate ? `$$${name}` : getEventListenerStoreKey(name, options)
   let listener: Invoker | undefined
   if (delegate) {
@@ -2364,7 +2372,8 @@ function setEventListener(
     if (!handler) return
     listener = createEventInvoker(name, handler, node, owner, key)
     node.addEventListener(name, listener, options)
-    getStoredEventListenerStore(node).set(key, { listener, handler, owner, options })
+    const capture = typeof options === 'boolean' ? options : !!options?.capture
+    getStoredEventListenerStore(node).set(key, { listener, handler, owner, capture })
   }
   if (owner && listener) ownEventCleanup(owner, listener[EVENT_CLEANUPS])
   return listener?.[EVENT_CLEANUPS]
@@ -2466,9 +2475,9 @@ function getEventListenerStoreKey(
   name: string,
   options?: boolean | AddEventListenerOptions,
 ): string {
-  const capture = typeof options === 'boolean' ? options : options?.capture === true
-  const passive = typeof options === 'object' && options?.passive === true
-  const once = typeof options === 'object' && options?.once === true
+  const capture = typeof options === 'boolean' ? options : options?.capture
+  const passive = typeof options === 'object' && options?.passive
+  const once = typeof options === 'object' && options?.once
   // Native keys cannot collide with a delegated event named `$$...`.
   return `:${name}:${capture ? 1 : 0}:${passive ? 1 : 0}:${once ? 1 : 0}`
 }
@@ -2489,7 +2498,7 @@ function removeStoredEventListener(
   if (!entry) return
   if (expected && (entry.listener as Invoker)[EVENT_CLEANUPS] !== expected) return
 
-  node.removeEventListener(name, entry.listener, entry.options)
+  node.removeEventListener(name, entry.listener, entry.capture)
   if (!expected) releaseEvent(node, key, entry.listener)
   store.delete(key)
   if (store.size === 0) {

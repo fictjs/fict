@@ -289,6 +289,40 @@ describe('Binding Edge Cases', () => {
   })
 
   describe('bindEvent', () => {
+    it.each([false, true])(
+      'removes the registered capture phase after options change (%s)',
+      capture => {
+        const button = document.createElement('button')
+        const handler = vi.fn()
+        const options = { capture }
+        const stop = bindEvent(button, 'click', handler, options)
+        options.capture = !capture
+        stop()
+        button.click()
+        expect(handler).not.toHaveBeenCalled()
+      },
+    )
+
+    it('reads native options once, preserving inherited flags and the abort signal', () => {
+      const button = document.createElement('button')
+      const handler = vi.fn()
+      const controller = new AbortController()
+      const capture = vi.fn(() => true)
+      const options = Object.create({
+        get capture() {
+          return capture()
+        },
+        signal: controller.signal,
+      })
+      const stop = bindEvent(button, 'click', handler, options)
+      button.click()
+      controller.abort()
+      button.click()
+      stop()
+      expect(handler).toHaveBeenCalledOnce()
+      expect(capture).toHaveBeenCalledOnce()
+    })
+
     it('handles null handler gracefully', () => {
       const el = document.createElement('button')
       const cleanup = bindEvent(el, 'click', null)
