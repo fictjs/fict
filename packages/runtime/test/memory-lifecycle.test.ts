@@ -24,6 +24,7 @@ import { getCurrentRoot } from '../src/lifecycle'
 import { createRenderBinding } from '../src/effect'
 import {
   addEventListener,
+  bindEvent,
   createKeyedList,
   createConditional,
   createStore,
@@ -217,6 +218,27 @@ describe('Memory and Lifecycle Tests', () => {
       } finally {
         owner.dispose()
       }
+    },
+  )
+
+  it.skipIf(!collect).each([undefined, false])(
+    'does not retain a stopped listener through its disposer (options: %s)',
+    async options => {
+      const { element, callback, stop } = (() => {
+        const button = document.createElement('button')
+        const handler = () => button.focus()
+        const owner = createRoot(() => bindEvent(button, 'click', handler, options))
+        owner.dispose()
+        return {
+          element: new WeakRef(button),
+          callback: new WeakRef(handler),
+          stop: owner.value,
+        }
+      })()
+      await collectGarbage()
+      expect(element.deref()).toBeUndefined()
+      expect(callback.deref()).toBeUndefined()
+      stop()
     },
   )
 

@@ -2959,6 +2959,26 @@ describe('Binding Edge Cases', () => {
       expect((el as any).$$click).toBeUndefined()
     })
 
+    it.each([undefined, false])(
+      'ignores a stale bindEvent disposer after replacement (options: %s)',
+      options => {
+        const button = document.createElement('button')
+        container.append(button)
+        const previous = vi.fn()
+        const current = vi.fn()
+        const stopPrevious = bindEvent(button, 'click', previous, options)
+        const stopCurrent = bindEvent(button, 'click', current, options)
+        stopPrevious()
+        button.click()
+        expect(previous).not.toHaveBeenCalled()
+        expect(current).toHaveBeenCalledTimes(1)
+        stopCurrent()
+        stopCurrent()
+        button.click()
+        expect(current).toHaveBeenCalledTimes(1)
+      },
+    )
+
     it('handles [handler, data] tuple', () => {
       const el = document.createElement('button')
       const handler = vi.fn()

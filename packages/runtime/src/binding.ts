@@ -100,6 +100,7 @@ interface EventGroup {
 }
 
 interface OwnedEvent {
+  binding?: { current: OwnedEvent | undefined }
   group: EventGroup | undefined
   handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined
   rootRef: RootContext | undefined
@@ -2333,6 +2334,16 @@ export function addEventListener(
   delegate?: boolean,
   options?: boolean | AddEventListenerOptions,
 ): void {
+  setEventListener(node, name, handler, !!delegate, options)
+}
+
+function setEventListener(
+  node: Element,
+  name: string,
+  handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
+  delegate: boolean,
+  options?: boolean | AddEventListenerOptions,
+): OwnedEvent | undefined {
   const owner = getCurrentRoot()
   const key = delegate ? `$$${name}` : getEventListenerStoreKey(name, options)
   let listener: Invoker | undefined
@@ -2354,6 +2365,7 @@ export function addEventListener(
     getStoredEventListenerStore(node).set(key, { listener, handler, owner, options })
   }
   if (owner && listener) ownEventCleanup(owner, listener[EVENT_CLEANUPS])
+  return listener?.[EVENT_CLEANUPS]
 }
 
 // Adjacent listener registrations share a cleanup. Stop a group at the
@@ -2365,6 +2377,7 @@ function releaseEvent(node: Element, key: string, listener: EventListener | unde
 }
 
 function unlinkEvent(entry: OwnedEvent): void {
+  if (entry.binding) entry.binding.current = undefined
   const { prev, next, group } = entry
   if (!group) return
   entry.group = undefined
@@ -2384,18 +2397,22 @@ function createEventGroup(owner: EventOwner): EventGroup {
       if (group.last) owner.cleanups.push(group.cleanup)
       else if (owner[EVENT_CLEANUPS] === group) owner[EVENT_CLEANUPS] = undefined
       if (!entry) return
-      const { node, key } = entry
-      if (key[0] === ':') {
-        removeStoredEventListener(node, entry.eventName, key, owner)
-      } else {
-        const host = node as unknown as Record<string, Invoker | undefined>
-        if (host[key]?.[EVENT_CLEANUPS] !== entry) return
-        host[key] = undefined
-        host[key + 'Data'] = undefined
-      }
+      removeOwnedEvent(entry)
     },
   }
   return group
+}
+
+function removeOwnedEvent(entry: OwnedEvent): void {
+  const { node, key } = entry
+  if (key[0] === ':') {
+    removeStoredEventListener(node, entry.eventName, key, entry)
+  } else {
+    const host = node as unknown as Record<string, Invoker | undefined>
+    if (host[key]?.[EVENT_CLEANUPS] !== entry) return
+    host[key] = undefined
+    host[key + 'Data'] = undefined
+  }
 }
 
 function ownEventCleanup(owner: EventOwner, entry: OwnedEvent): void {
@@ -2458,7 +2475,7 @@ function removeStoredEventListener(
   node: Element,
   name: string,
   key = getEventListenerStoreKey(name),
-  expectedOwner?: RootContext,
+  expected?: OwnedEvent,
 ): void {
   const host = node as unknown as {
     [EVENT_LISTENER_CACHE]?: EventListenerStore
@@ -2468,10 +2485,10 @@ function removeStoredEventListener(
 
   const entry = store.get(key)
   if (!entry) return
-  if (expectedOwner && entry.owner !== expectedOwner) return
+  if (expected && (entry.listener as Invoker)[EVENT_CLEANUPS] !== expected) return
 
   node.removeEventListener(name, entry.listener, entry.options)
-  if (!expectedOwner) releaseEvent(node, key, entry.listener)
+  if (!expected) releaseEvent(node, key, entry.listener)
   store.delete(key)
   if (store.size === 0) {
     delete host[EVENT_LISTENER_CACHE]
@@ -2585,30 +2602,25 @@ export function bindEvent(
   options?: boolean | AddEventListenerOptions,
 ): Cleanup {
   if (!handler) return () => {}
-
-  // Optimization: Global Event Delegation
-  // If the event is delegatable and no options were provided,
-  // we attach the handler to the element property and rely on the global listener.
-  const shouldDelegate = options == null && DelegatedEvents.has(eventName)
-  if (shouldDelegate) {
-    addEventListener(el, eventName, handler, true)
-
-    // Cleanup: remove property (no effect needed for static or reactive)
-    return () => {
-      addEventListener(el, eventName, null, true)
-    }
-  }
-
-  addEventListener(
+  const entry = setEventListener(
     el,
     eventName,
-    handler as EventListenerOrEventListenerObject | null | undefined,
-    false,
+    handler,
+    options == null && DelegatedEvents.has(eventName),
     options,
   )
-  const key = getEventListenerStoreKey(eventName, options)
-  const cleanup = () => removeStoredEventListener(el, eventName, key)
-  return cleanup
+  if (!entry || entry.rootRef?.destroyed) return () => {}
+
+  // Release this handle on replacement or owner disposal, even when the
+  // caller keeps the disposer. Never remove a newer listener for this key.
+  const binding: { current: OwnedEvent | undefined } = { current: entry }
+  entry.binding = binding
+  return () => {
+    const current = binding.current
+    if (!current) return
+    unlinkEvent(current)
+    removeOwnedEvent(current)
+  }
 }
 
 // ============================================================================
