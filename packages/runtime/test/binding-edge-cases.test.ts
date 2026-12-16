@@ -3057,6 +3057,30 @@ describe('Binding Edge Cases', () => {
   })
 
   describe('addEventListener', () => {
+    it('retains capture and once modifiers for assigned event names', () => {
+      const parent = document.createElement('div')
+      const child = document.createElement('button')
+      parent.append(child)
+      const click = vi.fn()
+      const pointer = vi.fn()
+      const owner = createRoot(() =>
+        assign(parent, { onClickOnceCapture: click, onGotPointerCaptureCapturePassive: pointer }),
+      )
+      const dispatch = () => {
+        child.dispatchEvent(new Event('click'))
+        child.dispatchEvent(new Event('gotpointercapture'))
+      }
+      try {
+        dispatch()
+        dispatch()
+      } finally {
+        owner.dispose()
+      }
+      dispatch()
+      expect(click).toHaveBeenCalledOnce()
+      expect(pointer).toHaveBeenCalledTimes(2)
+    })
+
     it.each([2, 5, 16, 17, 64])(
       'preserves independent listeners across replacement and out-of-order disposal (%i keys)',
       count => {
@@ -3084,6 +3108,38 @@ describe('Binding Edge Cases', () => {
           replacement()
           owner.dispose()
         }
+      },
+    )
+
+    it.each([0, 20])(
+      'keeps all native option combinations distinct with %i other listeners',
+      count => {
+        const button = document.createElement('button')
+        const handlers = Array.from({ length: 8 }, () => vi.fn())
+        const custom = vi.fn()
+        const owner = createRoot(() => {
+          for (let i = 0; i < count; i++) bindEvent(button, 'extra-' + i, custom)
+          for (const [i, handler] of handlers.entries()) {
+            const options = { capture: !!(i & 1), passive: !!(i & 2), once: !!(i & 4) }
+            const stop = bindEvent(button, 'click', () => {}, options)
+            bindEvent(button, 'click', handler, options)
+            stop()
+            bindEvent(button, `:${i}click`, custom)
+          }
+        })
+        const dispatch = () => {
+          button.click()
+          for (const i of handlers.keys()) button.dispatchEvent(new Event(`:${i}click`))
+        }
+        try {
+          dispatch()
+          dispatch()
+        } finally {
+          owner.dispose()
+        }
+        dispatch()
+        expect(handlers.map(handler => handler.mock.calls.length)).toEqual([2, 2, 2, 2, 1, 1, 1, 1])
+        expect(custom).toHaveBeenCalledTimes(16)
       },
     )
 

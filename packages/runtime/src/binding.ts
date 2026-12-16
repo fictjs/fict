@@ -93,7 +93,6 @@ interface EventGroup {
 }
 
 interface OwnedEvent {
-  capture?: boolean
   binding?: { current: OwnedEvent | undefined }
   /** null during native installation, undefined if unowned or detached. */
   group: EventGroup | null | undefined
@@ -101,7 +100,8 @@ interface OwnedEvent {
   rootRef: RootContext | undefined
   eventName: string
   node: Element
-  key: string
+  /** Delegated property name or native option flags. */
+  key: string | number
   prev: OwnedEvent | undefined
   next: OwnedEvent | undefined
 }
@@ -136,8 +136,11 @@ function rollbackRootAfterFailure(root: RootContext): void {
 
 type EventHandlerTuple = [EventListenerOrEventListenerObject, unknown, string?]
 
+// Group large sets by the three option bits. Each bucket can reuse the
+// original event name, including user-defined names, without encoding it.
+type NativeListenerIndex = Map<OwnedEvent['key'], Map<string, Invoker>>
 type EventHost = Element & {
-  [EVENT_LISTENER_CACHE]?: Invoker | Invoker[] | Map<string, Invoker> | undefined
+  [EVENT_LISTENER_CACHE]?: Invoker | Invoker[] | NativeListenerIndex | undefined
 }
 
 interface ChildrenBindingState {
@@ -2265,9 +2268,9 @@ function setEventListener(
     if (passive !== undefined) options.passive = !!passive
     if (signal !== undefined) options.signal = signal
   }
-  const key = delegate ? delegatedKey(name) : getEventListenerStoreKey(name, options)
   let listener: Invoker | undefined
   if (delegate) {
+    const key = delegatedKey(name)
     const host = node as unknown as Record<string, Invoker | undefined>
     if (handler) {
       delegateEvent(name, resolveDelegationDocument(node, owner))
@@ -2278,12 +2281,13 @@ function setEventListener(
     host[key + 'Data'] = undefined
     releaseEvent(node, key, previous)
   } else {
+    const key = nativeEventFlags(options)
     if (!handler) {
       removeStoredEventListener(node, name, key)
       return
     }
     listener = createEventInvoker(name, handler, node, owner, key)
-    if (!installNativeListener(node, name, listener, options)) return
+    if (!installNativeListener(node, name, listener, key, options)) return
   }
   if (owner && listener) ownEventCleanup(owner, listener[EVENT_CLEANUPS])
   return listener?.[EVENT_CLEANUPS]
@@ -2322,7 +2326,7 @@ function cleanupEventGroup(): void {
 
 function removeOwnedEvent(entry: OwnedEvent): void {
   const { node, key } = entry
-  if (key === entry.eventName || key[0] === ':') {
+  if (typeof key === 'number') {
     removeStoredEventListener(node, entry.eventName, key, entry)
   } else {
     const host = node as unknown as Record<string, Invoker | undefined>
@@ -2352,9 +2356,7 @@ function assignEventListener(
   options?: boolean | AddEventListenerOptions,
 ): void {
   if (!delegate && handler) {
-    const current = nativeListenerSlot(node, getEventListenerStoreKey(name, options))?.[
-      EVENT_CLEANUPS
-    ]
+    const current = nativeListenerSlot(node, name, nativeEventFlags(options))?.[EVENT_CLEANUPS]
     // A declarative once listener stays consumed until its handler or owner changes.
     if (current?.handler === handler && current.rootRef === getCurrentRoot()) return
   }
@@ -2373,24 +2375,25 @@ function installNativeListener(
   node: Element,
   name: string,
   listener: Invoker,
+  flags: number,
   options?: boolean | AddEventListenerOptions,
 ): boolean {
   // Reserve the slot before either host method runs. A custom element
   // can replace or cancel this binding during removal or registration.
   const entry = listener[EVENT_CLEANUPS]
-  const capture = typeof options === 'boolean' ? options : !!options?.capture
+  const capture = !!(flags & NATIVE_CAPTURE)
   entry.group = null
-  const previous = nativeListenerSlot(node, entry.key, listener)
+  const previous = nativeListenerSlot(node, name, flags, listener)
   let adding = false
   try {
     if (previous) {
-      detachNativeListener(node, name, previous)
+      detachNativeListener(node, name, previous, flags)
       if (entry.group !== null) return false
     }
     adding = true
     node.addEventListener(name, listener, options)
   } catch (error) {
-    removeStoredEventListener(node, name, entry.key, entry)
+    removeStoredEventListener(node, name, flags, entry)
     // A custom element can throw after forwarding to the native method.
     if (adding) {
       try {
@@ -2406,19 +2409,45 @@ function installNativeListener(
     return false
   }
   entry.group = undefined
-  if (capture) entry.capture = true
   return true
+}
+
+const NATIVE_CAPTURE = 1
+const NATIVE_PASSIVE = 2
+const NATIVE_ONCE = 4
+
+function nativeEventFlags(options?: boolean | AddEventListenerOptions): number {
+  if (typeof options === 'boolean') return options ? NATIVE_CAPTURE : 0
+  if (!options) return 0
+  return (
+    (options.capture ? NATIVE_CAPTURE : 0) |
+    (options.passive ? NATIVE_PASSIVE : 0) |
+    (options.once ? NATIVE_ONCE : 0)
+  )
 }
 
 // Keep one listener directly on its host. Small sets can use a bounded
 // scan instead of a Map per element. Larger sets need indexed lookup.
 const MAX_INLINE_LISTENERS = 16
 
+function indexNativeListener(table: NativeListenerIndex, listener: Invoker): void {
+  const { key, eventName } = listener[EVENT_CLEANUPS]
+  let events = table.get(key)
+  if (!events) table.set(key, (events = new Map()))
+  events.set(eventName, listener)
+}
+
+function matchesListener(listener: Invoker, name: string, flags: number): boolean {
+  const entry = listener[EVENT_CLEANUPS]
+  return entry.key === flags && entry.eventName === name
+}
+
 // Return the current registration. An omitted next value only reads it,
 // null removes it, and an invoker replaces it before host callbacks run.
 function nativeListenerSlot(
   node: EventHost,
-  key: string,
+  name: string,
+  flags: number,
   next?: Invoker | null,
   expected?: OwnedEvent,
 ): Invoker | undefined {
@@ -2428,7 +2457,7 @@ function nativeListenerSlot(
     return
   }
   if (typeof store === 'function') {
-    if (store[EVENT_CLEANUPS].key !== key) {
+    if (!matchesListener(store, name, flags)) {
       if (next) node[EVENT_LISTENER_CACHE] = [store, next]
       return
     }
@@ -2439,7 +2468,7 @@ function nativeListenerSlot(
   if (Array.isArray(store)) {
     for (let i = store.length - 1; i >= 0; i--) {
       const previous = store[i]!
-      if (previous[EVENT_CLEANUPS].key !== key) continue
+      if (!matchesListener(previous, name, flags)) continue
       if (expected && previous[EVENT_CLEANUPS] !== expected) return
       if (next) store[i] = next
       else if (next === null) {
@@ -2453,49 +2482,36 @@ function nativeListenerSlot(
     if (next) {
       store.push(next)
       if (store.length > MAX_INLINE_LISTENERS) {
-        const table = new Map<string, Invoker>()
-        for (const fn of store) {
-          table.set(fn[EVENT_CLEANUPS].key, fn)
-        }
+        const table: NativeListenerIndex = new Map()
+        for (const fn of store) indexNativeListener(table, fn)
         node[EVENT_LISTENER_CACHE] = table
       }
     }
     return
   }
-  const previous = store.get(key)
+  const events = store.get(flags)
+  const previous = events?.get(name)
   if (expected && previous?.[EVENT_CLEANUPS] !== expected) return
-  if (next) store.set(key, next)
-  else if (next === null) {
-    store.delete(key)
+  if (next) indexNativeListener(store, next)
+  else if (next === null && events) {
+    events.delete(name)
+    if (!events.size) store.delete(flags)
     if (!store.size) node[EVENT_LISTENER_CACHE] = undefined
   }
   return previous
 }
 
-function getEventListenerStoreKey(
-  name: string,
-  options?: boolean | AddEventListenerOptions,
-): string {
-  const capture = typeof options === 'boolean' ? options : options?.capture
-  const passive = typeof options === 'object' && options?.passive
-  const once = typeof options === 'object' && options?.once
-  // Reuse the name for ordinary listeners. Reserve the leading colon for
-  // encoded names so a custom event cannot alias another event's options.
-  if (!capture && !passive && !once && name[0] !== ':') return name
-  return `:${name}:${capture ? 1 : 0}:${passive ? 1 : 0}:${once ? 1 : 0}`
-}
-
 function removeStoredEventListener(
   node: EventHost,
   name: string,
-  key = getEventListenerStoreKey(name),
+  flags = 0,
   expected?: OwnedEvent,
 ): void {
-  const listener = nativeListenerSlot(node, key, null, expected)
-  if (listener) detachNativeListener(node, name, listener)
+  const listener = nativeListenerSlot(node, name, flags, null, expected)
+  if (listener) detachNativeListener(node, name, listener, flags)
 }
 
-function detachNativeListener(node: Element, name: string, listener: Invoker): void {
+function detachNativeListener(node: Element, name: string, listener: Invoker, flags: number): void {
   const entry = listener[EVENT_CLEANUPS]
   // An unfinished registration removes its own listener on return, even
   // if the host has not added it yet. Ignore dispatch inside the hook.
@@ -2506,7 +2522,7 @@ function detachNativeListener(node: Element, name: string, listener: Invoker): v
     return
   }
   unlinkEvent(entry)
-  node.removeEventListener(name, listener, entry.capture)
+  node.removeEventListener(name, listener, !!(flags & NATIVE_CAPTURE))
 }
 
 function resolveEventData(value: unknown, event: Event): unknown {
@@ -2549,7 +2565,7 @@ function createEventInvoker(
   handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
   node: Element,
   rootRef: RootContext | undefined,
-  key = '',
+  key: string | number = '',
 ): Invoker {
   const entry: OwnedEvent = {
     group: undefined,
