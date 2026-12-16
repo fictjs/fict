@@ -49,10 +49,52 @@ interface AsyncFlight<T> {
   controller: AbortController
   root: RootContext
   iterator?: AsyncIterator<T>
-  next?: () => PromiseLike<IteratorResult<T>>
   iteratorDone: boolean
   iteratorReturned: boolean
   closed: boolean
+}
+
+// A transport can ignore abort and keep its reactions indefinitely. Keep
+// those reactions outside the memo closure, with one detachable destination.
+interface Subscription<U> {
+  target: U | undefined
+}
+
+function detach<U>(sub: Subscription<U>): U | undefined {
+  const target = sub.target
+  sub.target = undefined
+  return target
+}
+
+interface Reply<T> {
+  resolve(value: T): void
+  reject(error: unknown): void
+}
+
+function observe<T>(promise: Promise<T>, sub: Subscription<Reply<T>>): void {
+  void promise.then(
+    value => detach(sub)?.resolve(value),
+    error => detach(sub)?.reject(error),
+  )
+}
+
+interface Stream<T> {
+  next(): PromiseLike<IteratorResult<T>>
+  resume(result: IteratorResult<T>): boolean
+  reject(error: unknown): void
+}
+
+async function driveIterator<T>(sub: Subscription<Stream<T>>): Promise<void> {
+  try {
+    while (sub.target) {
+      const result = await untrack(sub.target.next)
+      if (!sub.target?.resume(result)) return
+    }
+  } catch (error) {
+    sub.target?.reject(error)
+  } finally {
+    detach(sub)
+  }
 }
 
 /**
@@ -69,6 +111,22 @@ export function createAsyncMemo<T>(
   let producer: typeof produce | undefined = produce
   let active: AsyncFlight<T> | undefined
   let evaluating = false
+  let subscription: Subscription<unknown> | undefined
+
+  const disconnect = () => {
+    if (subscription) detach(subscription)
+    subscription = undefined
+  }
+
+  const subscribe = <U>(generation: number, target: U): Subscription<U> => {
+    const snapshot = state.snapshot
+    if (snapshot.status === 'disposed' || generation !== snapshot.generation) {
+      return { target: undefined }
+    }
+    const next = { target }
+    subscription = next
+    return next
+  }
 
   const returnIterator = (flight: AsyncFlight<T>) => {
     if (!flight.iterator || flight.iteratorDone || flight.iteratorReturned) return
@@ -101,18 +159,16 @@ export function createAsyncMemo<T>(
 
   const waitForInput = (error: unknown, generation: number, rejection = false): boolean => {
     if (rejection || !isAsyncPending(error)) return false
-    const retry = () => {
-      const snapshot = state.snapshot
-      if (snapshot.status !== 'disposed' && snapshot.generation === generation) {
-        node.invalidate()
-      }
-    }
-    void Promise.resolve(error).then(retry, retry)
+    observe(
+      Promise.resolve(error),
+      subscribe(generation, { resolve: node.invalidate, reject: node.invalidate }),
+    )
     return true
   }
 
   const failInputs = (error: unknown, rejection = false): AsyncSnapshot<T> => {
     if (state.snapshot.status === 'disposed') return state.snapshot
+    disconnect()
     const token = state.begin()
     const flight = active
     active = undefined
@@ -139,28 +195,32 @@ export function createAsyncMemo<T>(
       withTransitionContext(state.transitionContext, () => node.publish(state.snapshot))
   }
 
-  const driveIterator = async (flight: AsyncFlight<T>) => {
-    try {
-      while (current(flight)) {
-        const result = await untrack(flight.next!)
-        if (!current(flight)) return
-        if (result === null || typeof result !== 'object')
-          throw new TypeError('[fict] Invalid async iterator result.')
-        if (result.done) {
-          flight.iteratorDone = true
-          settle(flight, () => state.complete(flight.generation))
-          return
-        }
-        settle(flight, () => state.publish(flight.generation, result.value, false))
-      }
-    } catch (error) {
-      settle(flight, () => state.reject(flight.generation, error))
-      untrack(() => returnIterator(flight))
-    }
+  const stream = (flight: AsyncFlight<T>, advance: Stream<T>['next']) => {
+    void driveIterator(
+      subscribe<Stream<T>>(flight.generation, {
+        next: advance,
+        resume(result) {
+          if (result === null || typeof result !== 'object')
+            throw new TypeError('[fict] Invalid async iterator result.')
+          if (result.done) {
+            flight.iteratorDone = true
+            settle(flight, () => state.complete(flight.generation))
+            return false
+          }
+          settle(flight, () => state.publish(flight.generation, result.value, false))
+          return true
+        },
+        reject(error) {
+          settle(flight, () => state.reject(flight.generation, error))
+          untrack(() => returnIterator(flight))
+        },
+      }),
+    )
   }
 
   const evaluate = (): AsyncSnapshot<T> => {
     if (state.snapshot.status === 'disposed') return state.snapshot
+    disconnect()
     const previous = state.snapshot
     const token = state.begin()
     const old = active
@@ -197,9 +257,10 @@ export function createAsyncMemo<T>(
         const next = flight.iterator.next
         if (typeof next !== 'function')
           throw new TypeError('[fict] Async iterator has no next method.')
-        flight.next = next.bind(flight.iterator)
-        if (current(flight)) void driveIterator(flight)
-        else untrack(() => returnIterator(flight))
+        const advance = next.bind(flight.iterator)
+        if (current(flight)) {
+          stream(flight, advance)
+        } else untrack(() => returnIterator(flight))
       } else if (typeof then === 'function') {
         // Always install both handlers, even if the producer disposed its owner.
         // Capture `then` once, with its receiver, and assimilate it in a job.
@@ -210,9 +271,12 @@ export function createAsyncMemo<T>(
             })
             .catch(reject)
         })
-        void promise.then(
-          value => settle(flight, () => state.publish(flight.generation, value)),
-          error => settle(flight, () => state.reject(flight.generation, error)),
+        observe(
+          promise,
+          subscribe<Reply<T>>(flight.generation, {
+            resolve: value => settle(flight, () => state.publish(flight.generation, value)),
+            reject: error => settle(flight, () => state.reject(flight.generation, error)),
+          }),
         )
       } else {
         state.publish(flight.generation, result as T)
@@ -234,6 +298,7 @@ export function createAsyncMemo<T>(
       // Drop captures before abort or cleanup can throw or re-enter.
       producer = undefined
       owner = undefined
+      disconnect()
       state.dispose()
       const flight = active
       active = undefined

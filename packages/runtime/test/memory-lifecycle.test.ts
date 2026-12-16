@@ -103,6 +103,44 @@ describe('Memory and Lifecycle Tests', () => {
     },
   )
 
+  it.skipIf(!collect).each(['promise', 'iterator', 'input'])(
+    'disconnects a disposed async memo from an unresolved %s',
+    async kind => {
+      let reject!: (error: unknown) => void
+      const request = new Promise<never>((_, fail) => {
+        reject = fail
+      })
+      const iterator = { next: () => request }
+      const retained = (() => {
+        let first = true
+        const memo = createAsyncMemo<Uint8Array>(() => {
+          if (first) {
+            first = false
+            return new Uint8Array(1024 * 1024)
+          }
+          if (kind === 'input') {
+            throw Object.assign(request, { [Symbol.for('fict:async-pending')]: true })
+          }
+          if (kind === 'iterator') return { [Symbol.asyncIterator]: () => iterator }
+          return request
+        })
+        const result = new WeakRef(memo())
+        memo.refresh()
+        expect(memo.state().status).toBe('refreshing')
+        memo.dispose()
+        return result
+      })()
+      try {
+        await collectGarbage()
+        expect(retained.deref() === undefined).toBe(true)
+      } finally {
+        // The external operation can still fail long after cancellation.
+        reject(new Error('late rejection'))
+        await tick()
+      }
+    },
+  )
+
   it.skipIf(!collect)(
     'releases manually disposed async results while the parent stays live',
     async () => {
