@@ -3116,6 +3116,53 @@ describe('Binding Edge Cases', () => {
       },
     )
 
+    it.each(['remove', 'cancel removal', 'before add', 'after add', 'cancel'] as const)(
+      'keeps only the latest native binding when registration reenters during %s',
+      phase => {
+        const root = createRootContext()
+        const button = document.createElement('button')
+        const calls: string[] = []
+        const outer = () => calls.push('outer')
+        const replacement = () => calls.push('new')
+        const add = button.addEventListener.bind(button)
+        const remove = button.removeEventListener.bind(button)
+        const capture = { capture: true }
+        try {
+          withRootContext(root, () => {
+            bindEvent(button, 'click', () => calls.push('old'), capture)
+            bindEvent(button, 'click', () => calls.push('bubble'), false)
+            if (phase === 'remove' || phase === 'cancel removal') {
+              vi.spyOn(button, 'removeEventListener').mockImplementationOnce(
+                (name, fn, options) => {
+                  remove(name, fn, options)
+                  if (phase === 'remove') bindEvent(button, 'click', replacement, capture)
+                  else addEventListener(button, 'click', null, false, capture)
+                  button.click()
+                },
+              )
+            } else {
+              vi.spyOn(button, 'addEventListener').mockImplementationOnce((name, fn, options) => {
+                if (phase === 'before add') bindEvent(button, 'click', replacement, capture)
+                add(name, fn, options)
+                if (phase === 'after add') bindEvent(button, 'click', replacement, capture)
+                if (phase === 'cancel') addEventListener(button, 'click', null, false, capture)
+                button.click()
+              })
+            }
+            const stop = bindEvent(button, 'click', outer, capture)
+            button.click()
+            stop()
+            button.click()
+          })
+        } finally {
+          destroyRoot(root)
+        }
+        button.click()
+        const dispatch = phase.startsWith('cancel') ? ['bubble'] : ['new', 'bubble']
+        expect(calls).toEqual([...dispatch, ...dispatch, ...dispatch])
+      },
+    )
+
     it('keeps a replacement installed during native listener removal independently disposable', () => {
       const button = document.createElement('button')
       const handler = vi.fn()

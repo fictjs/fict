@@ -95,7 +95,8 @@ interface EventGroup {
 interface OwnedEvent {
   capture?: boolean
   binding?: { current: OwnedEvent | undefined }
-  group: EventGroup | undefined
+  /** null during native installation, undefined if unowned or detached. */
+  group: EventGroup | null | undefined
   handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined
   rootRef: RootContext | undefined
   eventName: string
@@ -2277,24 +2278,12 @@ function setEventListener(
     host[key + 'Data'] = undefined
     releaseEvent(node, key, previous)
   } else {
-    removeStoredEventListener(node, name, key)
-    if (!handler) return
-    listener = createEventInvoker(name, handler, node, owner, key)
-    const capture = typeof options === 'boolean' ? options : !!options?.capture
-    try {
-      node.addEventListener(name, listener, options)
-    } catch (error) {
-      // A custom element can throw after forwarding to the native method.
-      // Remove only this attempt, even if the hook installed a replacement.
-      try {
-        node.removeEventListener(name, listener, capture)
-      } catch {
-        // Preserve the original registration failure.
-      }
-      throw error
+    if (!handler) {
+      removeStoredEventListener(node, name, key)
+      return
     }
-    if (capture) listener[EVENT_CLEANUPS].capture = true
-    storeEventListener(node, key, listener)
+    listener = createEventInvoker(name, handler, node, owner, key)
+    if (!installNativeListener(node, name, listener, options)) return
   }
   if (owner && listener) ownEventCleanup(owner, listener[EVENT_CLEANUPS])
   return listener?.[EVENT_CLEANUPS]
@@ -2380,17 +2369,65 @@ function resolveDelegationDocument(node: Element, rootRef: RootContext | undefin
   return nodeDocument ?? rootRef?.ownerDocument ?? document
 }
 
+function installNativeListener(
+  node: Element,
+  name: string,
+  listener: Invoker,
+  options?: boolean | AddEventListenerOptions,
+): boolean {
+  // Reserve the slot before either host method runs. A custom element
+  // can replace or cancel this binding during removal or registration.
+  const entry = listener[EVENT_CLEANUPS]
+  const capture = typeof options === 'boolean' ? options : !!options?.capture
+  entry.group = null
+  const previous = storeEventListener(node, entry.key, listener)
+  let adding = false
+  try {
+    if (previous) {
+      detachNativeListener(node, name, previous)
+      if (entry.group !== null) return false
+    }
+    adding = true
+    node.addEventListener(name, listener, options)
+  } catch (error) {
+    removeStoredEventListener(node, name, entry.key, entry)
+    // A custom element can throw after forwarding to the native method.
+    if (adding) {
+      try {
+        node.removeEventListener(name, listener, capture)
+      } catch {
+        // Preserve the original registration failure.
+      }
+    }
+    throw error
+  }
+  if (entry.group !== null) {
+    node.removeEventListener(name, listener, capture)
+    return false
+  }
+  entry.group = undefined
+  if (capture) entry.capture = true
+  return true
+}
+
 // Keep the common single native listener directly on its element. The
 // invoker already carries the owner and handler needed for replacement.
-function storeEventListener(host: EventHost, key: string, listener: Invoker): void {
+function storeEventListener(host: EventHost, key: string, listener: Invoker): Invoker | undefined {
   const current = host[EVENT_LISTENER_CACHE]
-  if (!current) host[EVENT_LISTENER_CACHE] = listener
-  else if (typeof current === 'function') {
+  if (!current || (typeof current === 'function' && current[EVENT_CLEANUPS].key === key)) {
+    host[EVENT_LISTENER_CACHE] = listener
+    return current
+  }
+  if (typeof current === 'function') {
     host[EVENT_LISTENER_CACHE] = new Map([
       [current[EVENT_CLEANUPS].key, current],
       [key, listener],
     ])
-  } else current.set(key, listener)
+    return
+  }
+  const previous = current.get(key)
+  current.set(key, listener)
+  return previous
 }
 
 function getStoredEventListener(host: EventHost, key: string): Invoker | undefined {
@@ -2422,12 +2459,23 @@ function removeStoredEventListener(
   const entry = listener[EVENT_CLEANUPS]
   if (expected && entry !== expected) return
 
-  // A custom element may register the next listener from removeEventListener.
-  // Retire only this registration before calling into the element.
-  if (!expected) unlinkEvent(entry)
   const store = node[EVENT_LISTENER_CACHE]!
   if (typeof store !== 'function') store.delete(key)
   if (typeof store === 'function' || !store.size) node[EVENT_LISTENER_CACHE] = undefined
+  detachNativeListener(node, name, listener)
+}
+
+function detachNativeListener(node: Element, name: string, listener: Invoker): void {
+  const entry = listener[EVENT_CLEANUPS]
+  // An unfinished registration removes its own listener on return, even
+  // if the host has not added it yet. Ignore dispatch inside the hook.
+  if (entry.group === null) {
+    entry.handler = undefined
+    entry.rootRef = undefined
+    entry.group = undefined
+    return
+  }
+  unlinkEvent(entry)
   node.removeEventListener(name, listener, entry.capture)
 }
 
