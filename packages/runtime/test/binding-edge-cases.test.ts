@@ -2789,6 +2789,47 @@ describe('Binding Edge Cases', () => {
       }
     })
 
+    it('isolates shared delegated property names by document and exact event spelling', () => {
+      const foreign = document.implementation.createHTMLDocument()
+      const a = document.createElement('button')
+      const b = foreign.createElement('button')
+      document.body.append(a)
+      foreign.body.append(b)
+      const calls: string[] = []
+      const owner = createRoot(() => {
+        for (const button of [a, b]) {
+          for (const name of ['click', 'Click', 'custom:event']) {
+            addEventListener(
+              button,
+              name,
+              () => calls.push((button === a ? 'a' : 'b') + name),
+              true,
+            )
+          }
+        }
+      })
+      try {
+        const dispatch = (button: Element, name: string) =>
+          button.dispatchEvent(new Event(name, { bubbles: true }))
+        dispatch(a, 'click')
+        dispatch(b, 'click')
+        clearDelegatedEvents(foreign)
+        dispatch(b, 'click')
+        dispatch(a, 'Click')
+        dispatch(a, 'custom:event')
+        delegateEvents(['click'], foreign)
+        dispatch(b, 'click')
+        owner.dispose()
+        dispatch(b, 'click')
+        dispatch(a, 'Click')
+        expect(calls).toEqual(['aclick', 'bclick', 'aClick', 'acustom:event', 'bclick'])
+      } finally {
+        owner.dispose()
+        clearDelegatedEvents(foreign)
+        a.remove()
+      }
+    })
+
     it('shares a drain across roots while keeping empty and reentrant listener groups isolated', () => {
       const root = createRootContext()
       const other = createRootContext()

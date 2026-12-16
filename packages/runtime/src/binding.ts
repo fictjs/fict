@@ -20,6 +20,7 @@ import {
   normalizeSVGAttributeName,
   resolveNamespacedAttribute,
 } from './constants'
+import { DelegatedEventNames } from './delegated-events'
 // Reference the hoisted renderer only at call time. An eager registration
 // would keep the entire DOM runtime alive in state-only bundles.
 import { createElement } from './dom'
@@ -2061,6 +2062,19 @@ export function delegateEvents(eventNames: string[], doc: Document = window.docu
   for (let i = 0, l = eventNames.length; i < l; i++) delegateEvent(eventNames[i]!, doc)
 }
 
+// Repeated rows can share the property name. Only cache built-in names,
+// never arbitrary event strings or entries added to the public event set.
+const delegatedKeys = /* @__PURE__ */ new Map<string, string>()
+
+function delegatedKey(name: string): string {
+  let key = delegatedKeys.get(name)
+  if (!key) {
+    key = `$$${name}`
+    if ((DelegatedEventNames as readonly string[]).includes(name)) delegatedKeys.set(name, key)
+  }
+  return key
+}
+
 function delegateEvent(name: string, doc: Document): void {
   const events = (doc[$$EVENTS] as Set<string>) || (doc[$$EVENTS] = new Set<string>())
   if (events.has(name)) return
@@ -2105,7 +2119,7 @@ function globalEventHandler(e: Event): void {
   }
 
   let node = asElement(e.target)
-  const key = `$$${e.type}` as const
+  const key = delegatedKey(e.type)
   const dataKey = `${key}Data` as `$$${string}Data`
   const oriTarget = e.target
   const oriCurrentTarget = e.currentTarget
@@ -2250,7 +2264,7 @@ function setEventListener(
     if (passive !== undefined) options.passive = !!passive
     if (signal !== undefined) options.signal = signal
   }
-  const key = delegate ? `$$${name}` : getEventListenerStoreKey(name, options)
+  const key = delegate ? delegatedKey(name) : getEventListenerStoreKey(name, options)
   let listener: Invoker | undefined
   if (delegate) {
     const host = node as unknown as Record<string, Invoker | undefined>
