@@ -1,3 +1,5 @@
+import { setActiveSub } from './signal'
+
 function getViewFromDocument(ownerDocument?: Document | null): (Window & typeof globalThis) | null {
   return (ownerDocument?.defaultView as (Window & typeof globalThis) | null | undefined) ?? null
 }
@@ -39,6 +41,21 @@ function getDomBrandGetter<T>(
   return undefined
 }
 
+// Reject ordinary JSX records before invoking a throwing Web IDL getter.
+// A positive result still needs a brand check. This probe must not create
+// a dependency on a store's property-presence signal.
+function mayBeNode(value: object): boolean {
+  const previous = setActiveSub(undefined)
+  try {
+    return 'nodeType' in value
+  } catch {
+    // A proxy may reject the probe.
+    return true
+  } finally {
+    setActiveSub(previous)
+  }
+}
+
 function matchesDomConstructor<T>(
   value: object,
   ownerDocument: Document | undefined,
@@ -61,6 +78,7 @@ function matchesDomConstructor<T>(
     if (!ctor || (i === 1 && ctor === ownerCtor)) continue
     const getter = getDomBrandGetter(ctor, brandProperty)
     if (!getter) continue
+    if (name === 'Node' && !foundBrandGetter && !mayBeNode(value)) return false
     foundBrandGetter = true
     try {
       if (acceptsBrand(getter.call(value))) return true
@@ -79,7 +97,12 @@ export function isNodeLike(value: unknown, ownerDocument?: Document): value is N
   if (!value || typeof value !== 'object') return false
   // Array rows and VNode children are lists, never branded DOM nodes.
   // A native Node getter would throw for each one.
-  if (Array.isArray(value)) return false
+  try {
+    if (Array.isArray(value)) return false
+  } catch {
+    // Array.isArray throws for a revoked proxy.
+    return false
+  }
   const matchesCtor = matchesDomConstructor<Node>(value, ownerDocument, 'Node', 'nodeType')
   if (matchesCtor !== undefined) return matchesCtor
   return (

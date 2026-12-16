@@ -68,6 +68,53 @@ describe('DOM Module', () => {
   })
 
   describe('render', () => {
+    it('rejects VNodes without accessing their document or tracking the shape probe', () => {
+      const present = createSignal(false)
+      const count = createSignal(0)
+      const owner = vi.fn(() => document)
+      const record = Object.defineProperty({ type: 'p', props: {} }, 'ownerDocument', {
+        get: owner,
+      })
+      const node = new Proxy(record, {
+        has(target, property) {
+          if (property === 'nodeType') return present()
+          return Reflect.has(target, property)
+        },
+      })
+      const runs: number[] = []
+      const stop = createEffect(() => {
+        expect(isNodeLike(node, document)).toBe(false)
+        runs.push(count())
+      })
+      try {
+        expect(owner).not.toHaveBeenCalled()
+        present(true)
+        flush()
+        expect(runs).toEqual([0])
+        count(1)
+        flush()
+        expect(runs).toEqual([0, 1])
+      } finally {
+        stop()
+      }
+    })
+
+    it('renders a VNode with a proxy that rejects nodeType probes', () => {
+      const node = new Proxy(
+        { type: 'b', props: { children: 'ok' } },
+        {
+          has(target, property) {
+            if (property === 'nodeType') throw new Error('unsupported probe')
+            return Reflect.has(target, property)
+          },
+        },
+      )
+      expect(createElement(node).textContent).toBe('ok')
+      const { proxy, revoke } = Proxy.revocable(node, {})
+      revoke()
+      expect(isNodeLike(proxy, document)).toBe(false)
+    })
+
     it('skips array brand probes and checks a VNode at most once', () => {
       const arrayOwner = vi.fn(() => document)
       const childOwner = vi.fn(() => document)
