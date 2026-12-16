@@ -29,6 +29,32 @@ describe('managed preparation and commit calls', () => {
     owner.dispose()
   })
 
+  it('never exposes the internal owner as a callback receiver, including on reruns', () => {
+    const version = createSignal(0)
+    const receivers: unknown[] = []
+    const owner = createRoot(() => {
+      createEffect(function (this: unknown) {
+        version()
+        receivers.push(this)
+      })
+      createRenderBinding(
+        function (this: unknown) {
+          receivers.push(this)
+          return version()
+        },
+        function (this: unknown) {
+          receivers.push(this)
+        },
+      )
+    })
+    try {
+      batch(() => version(1))
+      expect(receivers).toEqual(Array(6).fill(undefined))
+    } finally {
+      owner.dispose()
+    }
+  })
+
   it('preserves prepared value identity, cleanup order and disposal', () => {
     const first = () => 'first'
     const second = () => 'second'

@@ -19,6 +19,7 @@ import {
   useContext,
 } from '../src/index'
 import { createSignal, reactive } from '../src/advanced'
+import { createRenderBinding } from '../src/effect'
 import { addEventListener, createKeyedList, createConditional, setClass } from '../src/internal'
 
 const tick = () =>
@@ -48,6 +49,33 @@ describe('Memory and Lifecycle Tests', () => {
       collect!()
     }
   }
+
+  it.skipIf(!collect)(
+    'releases a temporary prepared value while the binding stays live',
+    async () => {
+      const version = createSignal(0)
+      const applied: number[] = []
+      let reference: WeakRef<{ version: number }>
+      const owner = createRoot(() => {
+        createRenderBinding(
+          () => ({ version: version() }),
+          value => {
+            reference = new WeakRef(value)
+            applied.push(value.version)
+          },
+        )
+      })
+      try {
+        await collectGarbage()
+        expect(reference!.deref()).toBeUndefined()
+        version(1)
+        await tick()
+        expect(applied).toEqual([0, 1])
+      } finally {
+        owner.dispose()
+      }
+    },
+  )
 
   it.skipIf(!collect)(
     'keeps the applied class names without retaining the input object',

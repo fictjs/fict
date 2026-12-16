@@ -9,7 +9,13 @@ import {
   type EffectCleanupScope,
   type RootContext,
 } from './lifecycle'
-import { effectWithCleanup, isAsyncRejection, type EffectOptions } from './signal'
+import {
+  startEffect,
+  disposeManagedEffect,
+  isAsyncRejection,
+  type EffectNode,
+  type EffectOptions,
+} from './signal'
 import type { Cleanup } from './types'
 
 /**
@@ -34,6 +40,58 @@ function handleEffectFailure(err: unknown, root: RootContext | undefined): void 
   throw err
 }
 
+// A binding is both a graph node and the owner of its current cleanup list.
+// Keeping the operations on shared functions avoids per-binding closures for
+// preparation, commit, cleanup, final disposal and the graph disposer.
+interface ManagedEffect<T> extends EffectNode, EffectCleanupScope {
+  body: Effect
+  read: (() => T) | undefined
+  commit: ((value: T) => void | Cleanup) | undefined
+  value: T | undefined
+}
+
+function drain(this: EffectNode & EffectCleanupScope): void {
+  const pending = this.cleanups
+  this.cleanups = undefined
+  if (pending) runCleanupList(pending, this.root)
+}
+
+function prepareRun<T>(this: ManagedEffect<T>): boolean {
+  if (!this.onDispose) return false
+  const read = this.read!
+  try {
+    this.value = read()
+    return true
+  } catch (err) {
+    handleEffectFailure(err, this.root)
+    return false
+  }
+}
+
+function commitRun<T>(node: ManagedEffect<T>): void {
+  // User callbacks are ordinary function calls. Never expose the graph node
+  // as their receiver or pass the prepared value to a plain effect.
+  const { body, commit } = node
+  try {
+    const cleanup = commit ? commit(node.value as T) : body()
+    if (typeof cleanup === 'function') (node.cleanups ??= []).push(cleanup)
+  } catch (err) {
+    handleEffectFailure(err, node.root)
+  } finally {
+    node.value = undefined
+  }
+}
+
+function run<T>(this: ManagedEffect<T>): void {
+  if (!this.onDispose) return
+  try {
+    withEffectCleanups(this, commitRun)
+  } finally {
+    // Self-disposal can be followed by a late cleanup returned by the body.
+    if (!this.onDispose) drain.call(this)
+  }
+}
+
 function createManagedEffect<T = void>(
   fn: Effect,
   options?: EffectOptions,
@@ -41,90 +99,28 @@ function createManagedEffect<T = void>(
   prepare?: () => T,
   commit?: (value: T) => void | Cleanup,
 ): () => void {
-  const cleanupScope: EffectCleanupScope = { cleanups: undefined }
-  let phase: 'active' | 'disposing' | 'disposed' = 'active'
-  const rootForError = getCurrentRoot()
-  let preparedValue: T
-
-  // Cleanup runner - called by runEffect BEFORE signal values are committed
-  const doCleanup = () => {
-    const pending = cleanupScope.cleanups
-    cleanupScope.cleanups = undefined
-    if (pending) runCleanupList(pending, rootForError)
+  const node: ManagedEffect<T> = {
+    fn: run,
+    prepare: prepare ? prepareRun : undefined,
+    runCleanup: drain,
+    onDispose: drain,
+    root: getCurrentRoot(),
+    flags: 0,
+    disposed: false,
+    deps: undefined,
+    depsTail: undefined,
+    subs: undefined,
+    subsTail: undefined,
+    __id: undefined,
+    cleanups: undefined,
+    body: fn,
+    read: prepare,
+    commit,
+    value: undefined,
   }
-
-  const prepareRun = prepare
-    ? () => {
-        if (phase !== 'active') return false
-        try {
-          preparedValue = prepare()
-          return true
-        } catch (error) {
-          handleEffectFailure(error, rootForError)
-          return false
-        }
-      }
-    : undefined
-
-  const run = () => {
-    if (phase !== 'active') return
-    // Note: cleanups are now run by signal.ts runEffect before this function is called
-    try {
-      withEffectCleanups(cleanupScope, () => {
-        try {
-          const maybeCleanup = commit ? commit(preparedValue) : fn()
-          if (typeof maybeCleanup === 'function') {
-            ;(cleanupScope.cleanups ??= []).push(maybeCleanup)
-          }
-        } catch (err) {
-          handleEffectFailure(err, rootForError)
-        }
-      })
-    } finally {
-      // A body can dispose itself and then register more cleanup before it
-      // returns. Drain that late work without retaining a second run bucket.
-      if (phase !== 'active') doCleanup()
-    }
-  }
-
-  const finishTeardown = () => {
-    if (phase !== 'active') return
-    if (!cleanupScope.cleanups) {
-      phase = 'disposed'
-      return
-    }
-    phase = 'disposing'
-    try {
-      doCleanup()
-    } finally {
-      phase = 'disposed'
-    }
-  }
-
-  const disposeEffect = effectWithCleanup(
-    run,
-    doCleanup,
-    rootForError,
-    options,
-    finishTeardown,
-    releaseUnobserved ? cleanupScope : undefined,
-    prepareRun,
-  )
-  if (cleanupScope.released) return noopCleanup
-  const teardown = () => {
-    // An enclosing reactive scope may already have detached this effect and
-    // drained its cleanup through onDispose before the root reaches this entry.
-    if (phase === 'disposed') return
-    try {
-      finishTeardown()
-    } finally {
-      // A cleanup failure must still detach the complete reactive subtree.
-      disposeEffect()
-    }
-  }
-
+  if (!startEffect(node, options, releaseUnobserved ? node : undefined, true)) return noopCleanup
+  const teardown = () => disposeManagedEffect(node)
   registerManagedEffectCleanup(teardown)
-
   return teardown
 }
 

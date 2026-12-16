@@ -1031,11 +1031,9 @@ function disposeNode(node: ReactiveNode): void {
       disposeSignalDevtools(node as SignalNode)
     }
   }
-  const onDispose = effect?.onDispose
-  if (onDispose) {
-    effect.onDispose = undefined
+  if (effect?.onDispose) {
     try {
-      onDispose()
+      finishEffect(effect)
     } catch (err) {
       if (!didThrow) {
         error = err
@@ -1772,18 +1770,35 @@ export function effectWithCleanup(
     subsTail: undefined,
     deps: undefined,
     depsTail: undefined,
-    flags: WatchingRunning,
+    flags: 0,
     runCleanup: cleanupRunner,
-    onDispose,
+    onDispose: onDispose && (() => onDispose()),
     prepare,
     root: root ?? getCurrentRoot(),
     __id: undefined,
   }
+  if (!startEffect(e, options, releaseUnobserved)) {
+    if (releaseUnobserved) releaseUnobserved.released = true
+    return releasedEffectDisposer
+  }
+  const disposer = effectOper.bind(e) as EffectDisposer & Record<symbol, boolean>
+  disposer[EFFECT_MARKER] = true
+  return disposer as EffectDisposer
+}
+
+/** Attach and run an effect. False means the one-shot binding was released. */
+export function startEffect(
+  e: EffectNode,
+  options?: EffectOptions,
+  releaseUnobserved?: EffectCleanupScope,
+  managed = false,
+): boolean {
+  e.flags = WatchingRunning
   if (options?.name !== undefined) e.name = options.name
   if (options?.devToolsSource !== undefined) e.devToolsSource = options.devToolsSource
   if (isDev) {
     registerEffectDevtools(e)
-    e.fn = wrapEffectFnWithDevtoolsTiming(e, fn)
+    e.fn = wrapEffectFnWithDevtoolsTiming(e, e.fn, managed)
   }
 
   const prevSub = activeSub
@@ -1793,7 +1808,7 @@ export function effectWithCleanup(
   let didThrow = false
   let thrown: unknown
   try {
-    if (cleanupRunner || prepare) {
+    if (e.runCleanup || e.prepare) {
       withRootContext(e.root, () => {
         if (!e.prepare || e.prepare()) e.fn()
       })
@@ -1824,12 +1839,27 @@ export function effectWithCleanup(
     // The initial body has completed. With neither subscriptions nor owned
     // children/cleanup there is no future work to retain in its owner graph.
     disposeNode(e)
-    releaseUnobserved.released = true
-    return releasedEffectDisposer
+    return false
   }
-  const disposer = effectOper.bind(e) as EffectDisposer & Record<symbol, boolean>
-  disposer[EFFECT_MARKER] = true
-  return disposer as EffectDisposer
+  return true
+}
+
+// Clear the finalizer first. A cleanup can reenter disposal or add more
+// cleanup to an effect whose body has not returned yet.
+function finishEffect(node: EffectNode): void {
+  const finish = node.onDispose
+  node.onDispose = undefined
+  finish?.call(node)
+}
+
+export function disposeManagedEffect(node: EffectNode): void {
+  if (node.disposed) return
+  try {
+    finishEffect(node)
+  } finally {
+    // A cleanup error must still detach the complete reactive subtree.
+    disposeNode(node)
+  }
 }
 
 function effectOper(this: EffectNode): void {
@@ -2233,10 +2263,11 @@ let updateComputedDevtools: <T>(node: ComputedNode<T>, value: unknown) => void =
 let disposeComputedDevtools: <T>(node: ComputedNode<T>) => void = () => {}
 let registerEffectDevtools: (node: EffectNode) => number | undefined = () => undefined
 let effectRunDevtools: (node: EffectNode, duration?: number) => void = () => {}
-let wrapEffectFnWithDevtoolsTiming: (node: EffectNode, fn: () => void) => () => void = (
-  _node,
-  fn,
-) => fn
+let wrapEffectFnWithDevtoolsTiming: (
+  node: EffectNode,
+  fn: () => void,
+  managed: boolean,
+) => () => void = (_node, fn) => fn
 let effectCleanupDevtools: (node: EffectNode) => void = () => {}
 let disposeEffectDevtools: (node: EffectNode) => void = () => {}
 let trackDependencyDevtools: (dep: ReactiveNode, sub: ReactiveNode) => void = () => {}
@@ -2364,11 +2395,12 @@ if (
     if (id) hook.effectRun(id, duration)
   }
 
-  wrapEffectFnWithDevtoolsTiming = (node, fn) => {
+  wrapEffectFnWithDevtoolsTiming = (node, fn, managed) => {
     return () => {
       const startedAt = performance.now()
       try {
-        fn()
+        if (managed) fn.call(node)
+        else fn()
       } finally {
         effectRunDevtools(node, performance.now() - startedAt)
       }
