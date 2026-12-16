@@ -16,6 +16,28 @@ const thrown = (fn: () => unknown): unknown => {
 }
 
 describe('async readiness contract', () => {
+  it('wakes early and late token waiters asynchronously even through an extracted then', async () => {
+    const state = new AsyncState<number>()
+    const token = state.begin()
+    const { then } = token
+    const log: string[] = []
+    const first = then(() => log.push('one'))
+    const second = token.then(() => log.push('two'))
+    expect(Object.isFrozen(token)).toBe(true)
+    state.reject(token.generation, 'failed')
+    const late = then(() => log.push('three'))
+    expect(log).toEqual([])
+    await Promise.all([first, second, late])
+    expect(log).toEqual(['one', 'two', 'three'])
+
+    const disposed = state.begin()
+    state.dispose()
+    const after = disposed.then(() => log.push('disposed'))
+    expect(log).toHaveLength(3)
+    await after
+    expect(log).toEqual(['one', 'two', 'three', 'disposed'])
+  })
+
   it('distinguishes current, stale, absent, undefined, and rejected values', async () => {
     const state = new AsyncState<undefined>()
     expect(state.snapshot.status).toBe('uninitialized')

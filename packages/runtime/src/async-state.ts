@@ -85,9 +85,31 @@ export function isAsyncPending(value: unknown): value is AsyncPending {
 
 interface Flight {
   generation: number
-  token: AsyncPending
-  wake: () => void
+  // No waiter yet, an active resolver, or a completed generation (null).
+  wake: (() => void) | undefined | null
   yielded: boolean
+}
+
+function wake(flight: Flight | undefined): void {
+  if (!flight) return
+  flight.wake?.()
+  flight.wake = null
+}
+
+// A synchronous producer or an imperative state() read may never suspend.
+// All early and late waiters on a token share the same asynchronous wakeup.
+function createPending(flight: Flight): AsyncPending {
+  let ready: Promise<void> | undefined
+  const then: AsyncPending['then'] = (resolve, reject) => {
+    ready ??=
+      flight.wake === null
+        ? Promise.resolve()
+        : new Promise<void>(wake => {
+            flight.wake = wake
+          })
+    return ready.then(resolve, reject)
+  }
+  return Object.freeze({ [ASYNC_PENDING]: true as const, generation: flight.generation, then })
 }
 
 interface TransitionLease {
@@ -184,20 +206,10 @@ export class AsyncState<T> {
 
   begin(retainValue = true): AsyncPending {
     if (this.current.status === 'disposed') throw new AsyncDisposedError()
-    this.flight?.wake()
+    wake(this.flight)
     const generation = this.current.generation + 1
-    let wake!: () => void
-    // Tokens are wakeups, never rejected promises. The retried read throws the
-    // original failure. Superseding or disposing also releases old waiters.
-    const promise = new Promise<void>(resolve => {
-      wake = resolve
-    })
-    const token: AsyncPending = Object.freeze({
-      [ASYNC_PENDING]: true as const,
-      generation,
-      then: promise.then.bind(promise),
-    })
-    this.flight = { generation, token, wake, yielded: false }
+    this.flight = { generation, wake: undefined, yielded: false }
+    const token = createPending(this.flight)
     this.transitions = undefined
     this.current = Object.freeze(
       retainValue && this.current.hasValue
@@ -235,7 +247,7 @@ export class AsyncState<T> {
       pending: undefined,
     })
     flight.yielded = true
-    flight.wake()
+    wake(flight)
     if (final) this.flight = undefined
     return true
   }
@@ -245,7 +257,7 @@ export class AsyncState<T> {
     if (!flight || flight.generation !== generation) return false
     this.current = Object.freeze({ ...this.current, status: 'errored', error, pending: undefined })
     this.flight = undefined
-    flight.wake()
+    wake(flight)
     return true
   }
 
@@ -255,7 +267,7 @@ export class AsyncState<T> {
     if (!flight || flight.generation !== generation) return false
     if (!flight.yielded) return this.reject(generation, new AsyncEmptyError())
     this.flight = undefined
-    flight.wake()
+    wake(flight)
     return true
   }
 
@@ -270,7 +282,7 @@ export class AsyncState<T> {
       error: undefined,
       pending: undefined,
     })
-    flight?.wake()
+    wake(flight)
     return true
   }
 
