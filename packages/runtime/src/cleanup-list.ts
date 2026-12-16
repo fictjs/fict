@@ -4,7 +4,7 @@ import type { Cleanup } from './types'
 // after half the entries are empty, preserving order and amortized linear work.
 // Only lists with holes and callbacks moved by compaction need bookkeeping.
 const vacant = () => {}
-const gaps = Symbol('fict:cleanup-gaps')
+const gaps = /* @__PURE__ */ Symbol('fict:cleanup-gaps')
 type CleanupList = Cleanup[] & {
   [gaps]?: { count: number; moved?: WeakMap<Cleanup, number> }
 }

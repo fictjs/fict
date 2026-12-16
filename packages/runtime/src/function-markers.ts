@@ -1,11 +1,11 @@
 // Copies of the runtime in the same realm share the registries. A symbol
 // marker can also arrive on an extensible getter from a different realm.
-export const PROP_GETTER = Symbol.for('fict:prop-getter')
-const NON_REACTIVE = Symbol.for('fict:non-reactive-fn')
-const REACTIVE = Symbol.for('fict:reactive-fn')
-const CALLBACKS = Symbol.for('fict:non-reactive-fn-registry')
-const GETTERS = Symbol.for('fict:reactive-fn-registry')
-const PROPS = Symbol.for('fict:prop-getter-registry')
+export const PROP_GETTER = /* @__PURE__ */ Symbol.for('fict:prop-getter')
+const NON_REACTIVE = /* @__PURE__ */ Symbol.for('fict:non-reactive-fn')
+const REACTIVE = /* @__PURE__ */ Symbol.for('fict:reactive-fn')
+const CALLBACKS = /* @__PURE__ */ Symbol.for('fict:non-reactive-fn-registry')
+const GETTERS = /* @__PURE__ */ Symbol.for('fict:reactive-fn-registry')
+const PROPS = /* @__PURE__ */ Symbol.for('fict:prop-getter-registry')
 type RegistryHost = typeof globalThis & Record<symbol, WeakSet<object> | undefined>
 
 function callbacks(): WeakSet<object> {

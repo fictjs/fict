@@ -13,7 +13,7 @@ const isDev =
 
 type LifecycleFn = () => void | Cleanup
 type MountPhase = 'flushing' | 'mounted'
-const ROOT_MOUNT_PHASE = Symbol('fict:root-mount-phase')
+const ROOT_MOUNT_PHASE = /* @__PURE__ */ Symbol('fict:root-mount-phase')
 
 export interface RootContext {
   [ROOT_MOUNT_PHASE]?: MountPhase | undefined

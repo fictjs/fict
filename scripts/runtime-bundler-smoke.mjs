@@ -86,6 +86,9 @@ if (results.join(',') !== '2,6') throw new Error('Bundled state did not update')
   if (code.includes('beforeinput') || code.includes('pointermove')) {
     fail('State-only bundle retained the delegated DOM event table.')
   }
+  if (/fict:(?:prop-getter|(?:non-)?reactive-fn)/.test(code)) {
+    fail('State-only bundle retained the DOM callback marker registries.')
+  }
   await import(pathToFileURL(outfile).href)
 }
 

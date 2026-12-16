@@ -361,11 +361,11 @@ const enqueueMicrotask =
 // Flag to indicate cleanup is running - signal reads should return currentValue without updating
 let inCleanup = false
 // This ensures type detection works correctly even after minification
-const SIGNAL_MARKER = Symbol.for('fict:signal')
-const COMPUTED_MARKER = Symbol.for('fict:computed')
-const EFFECT_MARKER = Symbol.for('fict:effect')
+const SIGNAL_MARKER = /* @__PURE__ */ Symbol.for('fict:signal')
+const COMPUTED_MARKER = /* @__PURE__ */ Symbol.for('fict:computed')
+const EFFECT_MARKER = /* @__PURE__ */ Symbol.for('fict:effect')
 const releasedEffectDisposer: EffectDisposer = Object.assign(() => {}, { [EFFECT_MARKER]: true })
-const EFFECT_SCOPE_MARKER = Symbol.for('fict:effectScope')
+const EFFECT_SCOPE_MARKER = /* @__PURE__ */ Symbol.for('fict:effectScope')
 export const ReactiveFlags = {
   None: 0,
   Mutable,
