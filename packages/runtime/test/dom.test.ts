@@ -441,6 +441,35 @@ describe('DOM Module', () => {
   })
 
   describe('hydrateComponent', () => {
+    it('leaves unrelated trailing slots alone when resolving a hydrated prefix', () => {
+      container.innerHTML = '<div><b></b><!--fict:slot:start--></div>'
+      const div = container.firstChild!
+      const contents = container.innerHTML
+      const teardown = hydrateComponent(() => {
+        const root = template('<div><b></b></div>')()
+        expect(resolvePath(root, [0], true)).toBe(div.firstChild)
+      }, container)
+      expect(container.innerHTML).toBe(contents)
+      teardown()
+    })
+
+    it('skips nested slot contents when matching later hydrated siblings', () => {
+      container.innerHTML =
+        '<section><!--fict:slot:start--><!--fict:slot:start--><i></i><!--fict:slot:end-->' +
+        '<i></i><!--fict:slot:end--><i>value<!----></i></section>'
+      const last = container.firstChild!.lastChild!
+      const teardown = hydrateComponent(() => {
+        const root = template(
+          '<section><!--fict:slot:start--><!--fict:slot:end--><i><!----></i></section>',
+        )()
+        expect(resolvePath(root, [1], true)).toBe(last)
+        expect(resolvePath(root, [1, 0], true)).toBe(last.lastChild)
+        expect(resolvePath(last, [0])).toBe(last.lastChild)
+        expect(resolvePath(root, [2])).toBeNull()
+      }, container)
+      teardown()
+    })
+
     it.each([false, true])(
       'aligns compiled marker paths past server-rendered dynamic text (fresh=%s)',
       async fresh => {
@@ -1492,6 +1521,8 @@ describe('DOM Module', () => {
         expect(hydratedNode).toBeInstanceOf(DocumentFragment)
         expect(toNodeArray(hydratedNode)).toEqual([first, second])
         expect(resolvePath(hydratedNode as Node, [1], fresh)).toBe(second)
+        expect(resolvePath(hydratedNode as Node, [2], fresh)).toBeNull()
+        expect(resolvePath(hydratedNode as Node, [1, 0], fresh)).toBe(second?.firstChild)
         expect(first?.parentNode).toBe(container)
         expect(second?.parentNode).toBe(container)
 

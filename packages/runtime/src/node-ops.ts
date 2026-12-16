@@ -245,69 +245,71 @@ export function resolvePath(root: Node, path: number[], freshTemplate = false): 
     return current
   }
   for (const index of path) {
+    if (index < 0 || !Number.isInteger(index)) return null
+    current = resolveLogicalChild(current, expected, index)
     if (!current) return null
-    current = expected
-      ? getHydratedChildAtPathIndex(current, expected, index)
-      : getChildAtPathIndex(current, index)
-    expected = expected ? getChildAtPathIndex(expected, index) : null
-    if (!current) {
-      return null
-    }
+    if (expected) expected = (current as HydratedTemplateNode)[HYDRATED_TEMPLATE_NODE]!
   }
   return current
 }
 
-function getHydratedChildAtPathIndex(current: Node, expected: Node, index: number): Node | null {
-  const actualChildren = getLogicalChildren(current)
-  const expectedChildren = getLogicalChildren(expected)
-  let actualIndex = 0
-  for (let expectedIndex = 0; expectedIndex <= index; expectedIndex += 1) {
-    const expectedChild = expectedChildren[expectedIndex]
-    if (!expectedChild) return null
-    const rangeStart = actualChildren[actualIndex]
-    while (
-      actualIndex < actualChildren.length &&
-      !isHydrationPathCompatible(expectedChild, actualChildren[actualIndex]!)
-    ) {
-      actualIndex += 1
+// A claimed fragment represents a bounded slice of a live parent. Follow
+// its saved identities, even after they move. Ordinary parents can walk
+// siblings directly without copying all of their children for every path.
+function childCursor(parent: Node) {
+  const root = getTemplateContentRoot(parent) ?? parent
+  const nodes = getHydratedFragmentNodes(root)
+  const node: Node | null = nodes ? (nodes[0] ?? null) : root.firstChild
+  return { nodes, offset: 0, node }
+}
+
+function advance(cursor: ReturnType<typeof childCursor>): void {
+  const { node, nodes } = cursor
+  if (!node) return
+  const end = isSlotStart(node) ? getSlotEnd(node) : node
+  if (nodes) {
+    if (end !== node) {
+      const offset = nodes.indexOf(end, cursor.offset + 1)
+      if (offset !== -1) cursor.offset = offset
     }
-    if (actualIndex >= actualChildren.length) return null
-    if (expectedIndex === index) {
-      const actual = attachHydratedTemplateNode(actualChildren[actualIndex]!, expectedChild)
-      if (expectedChild.nodeType === 8 && rangeStart) {
-        Object.defineProperty(actual, HYDRATED_INSERT_START, {
-          configurable: true,
-          value: rangeStart,
-        })
+    cursor.node = nodes[++cursor.offset] ?? null
+  } else {
+    cursor.node = end.nextSibling
+  }
+}
+
+function resolveLogicalChild(parent: Node, template: Node | null, index: number): Node | null {
+  const actual = childCursor(parent)
+  const expected = template && childCursor(template)
+  for (let i = 0; actual.node; i++) {
+    const rangeStart = actual.node
+    const target = expected?.node
+    if (expected && !target) return null
+    if (target) {
+      while (!isHydrationPathCompatible(target, actual.node)) {
+        advance(actual)
+        if (!actual.node) return null
       }
-      return actual
     }
-    actualIndex += 1
+    if (i === index) {
+      if (target) {
+        Object.defineProperty(actual.node, HYDRATED_TEMPLATE_NODE, {
+          configurable: true,
+          value: target,
+        })
+        if (target.nodeType === 8) {
+          Object.defineProperty(actual.node, HYDRATED_INSERT_START, {
+            configurable: true,
+            value: rangeStart,
+          })
+        }
+      }
+      return actual.node
+    }
+    advance(actual)
+    if (expected) advance(expected)
   }
   return null
-}
-
-function attachHydratedTemplateNode(actual: Node, expected: Node): Node {
-  Object.defineProperty(actual as HydratedTemplateNode, HYDRATED_TEMPLATE_NODE, {
-    configurable: true,
-    value: expected,
-  })
-  return actual
-}
-
-function getLogicalChildren(current: Node): Node[] {
-  const childRoot = getTemplateContentRoot(current) ?? current
-  const children = getHydratedFragmentNodes(childRoot) ?? Array.from(childRoot.childNodes)
-  const logical: Node[] = []
-  for (let index = 0; index < children.length; index += 1) {
-    const child = children[index]!
-    logical.push(child)
-    if (isSlotStart(child)) {
-      const endIndex = children.indexOf(getSlotEnd(child as Comment), index + 1)
-      if (endIndex !== -1) index = endIndex
-    }
-  }
-  return logical
 }
 
 function isHydrationPathCompatible(expected: Node, actual: Node): boolean {
@@ -322,44 +324,6 @@ function isHydrationPathCompatible(expected: Node, actual: Node): boolean {
     return (expected as Comment).data === (actual as Comment).data
   }
   return true
-}
-
-function getChildAtPathIndex(current: Node, index: number): Node | null {
-  const childRoot = getTemplateContentRoot(current) ?? current
-  const hydratedNodes = getHydratedFragmentNodes(childRoot)
-  if (hydratedNodes) {
-    let currentIndex = 0
-    for (let offset = 0; offset < hydratedNodes.length; offset += 1) {
-      const child = hydratedNodes[offset]!
-      if (currentIndex === index) return child
-      if (isSlotStart(child)) {
-        const end = getSlotEnd(child)
-        const endOffset = hydratedNodes.indexOf(end, offset + 1)
-        if (endOffset !== -1) {
-          offset = endOffset
-        }
-        currentIndex += 1
-        continue
-      }
-      currentIndex += 1
-    }
-    return null
-  }
-
-  let child: Node | null = childRoot.firstChild
-  let currentIndex = 0
-  while (child) {
-    if (currentIndex === index) return child
-    if (isSlotStart(child)) {
-      const end = getSlotEnd(child as Comment)
-      child = end.nextSibling
-      currentIndex++
-      continue
-    }
-    currentIndex++
-    child = child.nextSibling
-  }
-  return null
 }
 
 function getTemplateContentRoot(current: Node): DocumentFragment | null {
