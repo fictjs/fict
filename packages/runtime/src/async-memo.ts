@@ -264,12 +264,10 @@ export function createAsyncMemo<T>(
       } else if (typeof then === 'function') {
         // Always install both handlers, even if the producer disposed its owner.
         // Capture `then` once, with its receiver, and assimilate it in a job.
-        const promise = new Promise<T>((resolve, reject) => {
-          void Promise.resolve()
-            .then(() => {
-              then.call(result, resolve, reject)
-            })
-            .catch(reject)
+        const promise = Promise.resolve({
+          then(resolve: (value: T) => void, reject: (error: unknown) => void) {
+            Reflect.apply(then, result, [resolve, reject])
+          },
         })
         observe(
           promise,

@@ -330,6 +330,23 @@ describe('explicit async computed node', () => {
     expect(calls).toBe(1)
   })
 
+  it('assimilates a thenable without consulting properties on its then method', async () => {
+    const then = function (this: unknown, resolve: (value: number) => void) {
+      expect(this).toBe(thenable)
+      resolve(7)
+      throw new Error('after resolution')
+    }
+    Object.defineProperties(then, {
+      bind: { value: null },
+      call: { value: null },
+    })
+    const thenable = { then } as unknown as PromiseLike<number>
+    const memo = own(createAsyncMemo(() => thenable))
+    expect(memo.state().status).toBe('pending')
+    await drain()
+    expect(memo()).toBe(7)
+  })
+
   it('preserves producer errors, throwing then getters, and explicit retries', async () => {
     const input = signal(0)
     const failure = { error: 'failed' }
