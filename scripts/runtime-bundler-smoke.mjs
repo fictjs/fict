@@ -55,7 +55,42 @@ if (!readdirSync(path.join(runtimeDir, 'dist')).some(file => /^dom-[\w-]+\.js$/.
 rmSync(smokeDir, { recursive: true, force: true })
 mkdirSync(smokeDir, { recursive: true })
 
+async function checkStateBundle() {
+  const require = createRequire(import.meta.url)
+  const { build } = createRequire(require.resolve('@size-limit/esbuild'))('esbuild')
+  const outfile = path.join(smokeDir, 'state.mjs')
+  await build({
+    stdin: {
+      resolveDir: smokeDir,
+      contents: `import { batch, createEffect } from '@fictjs/runtime'
+import { createSignal, createAsyncMemo } from '@fictjs/runtime/advanced'
+const value = createSignal(1)
+const doubled = createAsyncMemo(() => value() * 2)
+const results = []
+const stop = createEffect(() => { results.push(doubled()) })
+batch(() => value(3))
+stop()
+doubled.dispose()
+if (results.join(',') !== '2,6') throw new Error('Bundled state did not update')
+`,
+    },
+    bundle: true,
+    minify: true,
+    format: 'esm',
+    platform: 'browser',
+    tsconfigRaw: { compilerOptions: {} },
+    define: { __DEV__: 'false', 'process.env.NODE_ENV': '"production"' },
+    outfile,
+  })
+  const code = readFileSync(outfile, 'utf8')
+  if (code.includes('beforeinput') || code.includes('pointermove')) {
+    fail('State-only bundle retained the delegated DOM event table.')
+  }
+  await import(pathToFileURL(outfile).href)
+}
+
 try {
+  await checkStateBundle()
   writeFileSync(
     entryPath,
     `import { createPortal, render } from '@fictjs/runtime'

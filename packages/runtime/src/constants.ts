@@ -80,7 +80,7 @@ const booleans = (
     ]
   : []
 
-export const BooleanAttributes = new Set<string>(booleans)
+export const BooleanAttributes = /* @__PURE__ */ new Set<string>(booleans)
 
 // ============================================================================
 // Properties Set
@@ -130,7 +130,7 @@ const properties = (
     ]
   : []
 
-export const Properties = new Set<string>(properties)
+export const Properties = /* @__PURE__ */ new Set<string>(properties)
 
 // ============================================================================
 // Child Properties
@@ -139,7 +139,7 @@ export const Properties = new Set<string>(properties)
 /**
  * Properties that represent children/content
  */
-export const ChildProperties = new Set<string>([
+export const ChildProperties = /* @__PURE__ */ new Set<string>([
   'innerHTML',
   'textContent',
   'innerText',
@@ -288,7 +288,7 @@ export const $$EVENTS = '_$FICT_DELEGATE'
  * These events bubble and are commonly used across many elements
  * Note: This must match the compiler's DelegatedEvents set
  */
-export const DelegatedEvents = new Set<string>(DelegatedEventNames)
+export const DelegatedEvents = /* @__PURE__ */ new Set<string>(DelegatedEventNames)
 
 // ============================================================================
 // SVG Support
@@ -383,7 +383,7 @@ const svgElements = (
     ]
   : []
 
-export const SVGElements = new Set<string>(svgElements)
+export const SVGElements = /* @__PURE__ */ new Set<string>(svgElements)
 
 /**
  * SVG attribute namespaces
