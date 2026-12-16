@@ -28,6 +28,59 @@ describe('List Helpers', () => {
     document.body.appendChild(container)
   })
 
+  it('reads each key once when a duplicate prefix is followed by a reorder', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const items = createSignal([1, 1, 2, 3])
+    const calls: number[] = []
+    const list = createKeyedList<number>(
+      items,
+      (item, index) => {
+        calls.push(index)
+        return item
+      },
+      () => [document.createElement('span')],
+    )
+    try {
+      container.append(list.marker)
+      list.flush?.()
+      const [a, b, c, d] = Array.from(container.children)
+      for (const order of [
+        [1, 1, 3, 2],
+        [1, 1, 3, 2],
+      ]) {
+        calls.length = 0
+        warn.mockClear()
+        batch(() => items(order))
+        expect(calls).toEqual([0, 1, 2, 3])
+        expect(warn).toHaveBeenCalledTimes(1)
+        const expected = [a, b, d, c]
+        expected.forEach((node, i) => expect(container.children[i]).toBe(node))
+      }
+    } finally {
+      list.dispose()
+      warn.mockRestore()
+    }
+  })
+
+  it('stops the equal-length scan if the key getter disposes the list', () => {
+    const items = createSignal([1, 2])
+    const calls: number[] = []
+    const list = createKeyedList<number>(
+      items,
+      item => {
+        calls.push(item)
+        if (item === 3) list.dispose()
+        return item
+      },
+      () => [document.createElement('span')],
+    )
+    container.append(list.marker)
+    list.flush?.()
+    batch(() => items([3, 4]))
+    expect(calls).toEqual([1, 2, 3])
+    expect(container.childNodes).toHaveLength(0)
+  })
+
   it('observes writes made before the first tracked item read, including same-object writes', () => {
     const row = { label: 'first' }
     const item = createVersionedSignalAccessor(row)

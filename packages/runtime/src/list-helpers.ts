@@ -163,7 +163,6 @@ function updateBlockInputs<T>(
 }
 
 interface ResolvedListKey {
-  key: ListKey
   identityKey: InternalListKey
   occurrence: number
 }
@@ -179,25 +178,18 @@ function collectListEntries<T>(items: T[], skipHoles: boolean): ListEntry<T>[] {
 
 function resolveListKey<T>(
   container: KeyedListContainer<T>,
-  keyFn: (item: T, index: number) => ListKey,
-  item: T,
-  index: number,
+  key: ListKey,
   keyOccurrences: Map<ListKey, number>,
 ): ResolvedListKey {
-  const key = keyFn(item, index)
   const occurrence = keyOccurrences.get(key) ?? 0
   keyOccurrences.set(key, occurrence + 1)
   if (occurrence === 0) {
-    return { key, identityKey: key, occurrence }
+    return { identityKey: key, occurrence }
   }
 
   // Invariant: identities is append-only with identities[i].occurrence === i + 1,
   // and its objects must stay reference-stable across renders because existing
-  // blocks are keyed by them. Slots are addressed purely by occurrence, so a
-  // partially-populated map left behind by an abandoned stable-order scan is
-  // reused or extended deterministically on the next resolve — do not clear it
-  // mid-pass. pruneDuplicateKeyIdentities trims departed keys after a completed
-  // diff; the discard-all paths clear the whole map.
+  // blocks are keyed by them. Prune departed keys after a completed diff.
   let identities = container.duplicateKeyIdentities.get(key)
   if (!identities) {
     identities = []
@@ -207,7 +199,7 @@ function resolveListKey<T>(
     identities.push({ key, occurrence: identities.length + 1 })
   }
 
-  return { key, identityKey: identities[occurrence - 1]!, occurrence }
+  return { identityKey: identities[occurrence - 1]!, occurrence }
 }
 
 /**
@@ -809,11 +801,11 @@ function createFineGrainedKeyedList<T>(
               for (let entryIndex = 0; entryIndex < newEntries.length; entryIndex++) {
                 if (disposed) break
                 const { item, index } = newEntries[entryIndex]!
-                const { key, identityKey, occurrence } = resolveListKey(
+                const key = keyFn(item, index)
+                if (disposed) break
+                const { identityKey, occurrence } = resolveListKey(
                   container,
-                  keyFn,
-                  item,
-                  index,
+                  key,
                   hydrateKeyOccurrences,
                 )
                 if (occurrence > 0) {
@@ -877,30 +869,22 @@ function createFineGrainedKeyedList<T>(
       }
 
       const prevCount = prevOrderedBlocks.length
-      if (prevCount > 0 && newCount === prevCount) {
-        let stableOrder = true
-        const stableKeyOccurrences = new Map<ListKey, number>()
-        for (let i = 0; i < prevCount; i++) {
-          const { item, index } = newEntries[i]!
-          const { key, identityKey, occurrence } = resolveListKey(
-            container,
-            keyFn,
-            item,
-            index,
-            stableKeyOccurrences,
-          )
-          if (occurrence > 0) {
-            warnDuplicateListKey(key, 'rendering')
-          }
-          if (prevOrderedBlocks[i]!.identityKey !== identityKey) {
-            stableOrder = false
-            break
-          }
+      let matched = 0
+      let changedKey!: ListKey
+      // Equal public keys in the same positions also have the same occurrence
+      // numbers. Probe without allocating a counts map or mutating row inputs.
+      if (newCount === prevCount) {
+        for (; matched < prevCount; matched++) {
+          const { item, index } = newEntries[matched]!
+          changedKey = keyFn(item, index)
+          if (disposed) return
+          if (prevOrderedBlocks[matched]!.key !== changedKey) break
         }
-        if (stableOrder) {
+        if (matched === prevCount) {
           for (let i = 0; i < prevCount; i++) {
             const { item, index } = newEntries[i]!
             const block = prevOrderedBlocks[i]!
+            if (block.key !== block.identityKey) warnDuplicateListKey(block.key, 'rendering')
             updateBlockInputs(block, item, index, needsIndex)
           }
           return
@@ -919,15 +903,19 @@ function createFineGrainedKeyedList<T>(
 
       // Phase 1: Build new blocks map (reuse or create)
       try {
-        for (const { item, index } of newEntries) {
+        for (let i = 0; i < newCount; i++) {
           if (disposed) break
-          const { key, identityKey, occurrence } = resolveListKey(
-            container,
-            keyFn,
-            item,
-            index,
-            keyOccurrences,
-          )
+          const { item, index } = newEntries[i]!
+          // Reuse the entire probe, including the first mismatching key. A
+          // getter used as a key must be evaluated only once per input row.
+          const key =
+            i < matched
+              ? prevOrderedBlocks[i]!.key
+              : i === matched && newCount === prevCount
+                ? changedKey
+                : keyFn(item, index)
+          if (disposed) break
+          const { identityKey, occurrence } = resolveListKey(container, key, keyOccurrences)
           if (occurrence > 0) {
             warnDuplicateListKey(key, 'rendering')
             hasDuplicateKey = true
