@@ -2547,6 +2547,8 @@ if (
 // ============================================================================
 // Selector
 // ============================================================================
+// Map conflates +0 and -0. Only custom predicates can distinguish them.
+const negativeZeroKey = /* @__PURE__ */ Symbol()
 const selectorStrictEquality = (a: unknown, b: unknown): boolean => a === b
 
 // Internal keyed dependencies share the signal operator. Never pass an
@@ -2672,7 +2674,8 @@ export function createSelector<T, U = T>(
   // The owned effect runs synchronously before the predicate escapes.
   let current: T
   let read: (() => T) | undefined = source
-  const observers: Map<U, KeyedSignal<U, boolean>> & KeyedSignalIndex<U, boolean> = new Map()
+  type Key = U | typeof negativeZeroKey
+  const observers: Map<Key, KeyedSignal<Key, boolean>> & KeyedSignalIndex<Key, boolean> = new Map()
   const usesStrictEquality = equalityFn === selectorStrictEquality
 
   const update = () => {
@@ -2696,9 +2699,10 @@ export function createSelector<T, U = T>(
     } else {
       // The old source may have changed in place. Compare once per key
       // against the last published answer, including uncommitted writes.
-      let updates: [KeyedSignal<U, boolean>, boolean][] | undefined
+      let updates: [KeyedSignal<Key, boolean>, boolean][] | undefined
       for (const observer of observers.values()) {
-        const isSelected = equalityFn(observer.key, next)
+        const key = observer.key
+        const isSelected = equalityFn(key === negativeZeroKey ? (-0 as U) : key, next)
         if (!read) return
         if (observer.pendingValue !== isSelected) {
           ;(updates ??= []).push([observer, isSelected])
@@ -2731,12 +2735,13 @@ export function createSelector<T, U = T>(
       runPendingSelector(selector)
       if (!read) return equalityFn(key, current)
     }
-    let observer = observers.get(key)
+    const indexKey = !usesStrictEquality && Object.is(key, -0) ? negativeZeroKey : key
+    let observer = observers.get(indexKey)
     if (!observer) {
       const selected = equalityFn(key, current)
       if (!read) return selected
-      observer = registerKeyedSignal<U, boolean>({
-        key,
+      observer = registerKeyedSignal<Key, boolean>({
+        key: indexKey,
         keyMap: observers,
         currentValue: selected,
         pendingValue: selected,

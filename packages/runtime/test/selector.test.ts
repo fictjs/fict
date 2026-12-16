@@ -419,6 +419,55 @@ describe('selector predicates', () => {
     }
   })
 
+  it('lets custom predicates distinguish signed zero keys across source changes', () => {
+    const selected = createSignal<number>(0, { equals: Object.is })
+    const seen: boolean[][] = []
+    const owner = createRoot(() => {
+      const matches = createSelector<number>(() => selected(), Object.is)
+      createEffect(() => {
+        seen.push([matches(+0), matches(-0), matches(NaN)])
+      })
+      return matches
+    })
+    try {
+      for (const value of [-0, NaN, -0, +0]) {
+        batch(() => selected(value))
+        expect(seen[seen.length - 1]).toEqual([+0, -0, NaN].map(owner.value))
+      }
+      expect(seen).toEqual([
+        [true, false, false],
+        [false, true, false],
+        [false, false, true],
+        [false, true, false],
+        [true, false, false],
+      ])
+    } finally {
+      owner.dispose()
+    }
+  })
+
+  it('retains the positive zero subscription when the negative zero consumer stops', () => {
+    const selected = createSignal<number>(-0, { equals: Object.is })
+    const positive: boolean[] = []
+    const owner = createRoot(() => {
+      const matches = createSelector<number>(() => selected(), Object.is)
+      const stop = createEffect(() => {
+        matches(-0)
+      })
+      createEffect(() => {
+        positive.push(matches(+0))
+      })
+      return stop
+    })
+    try {
+      owner.value()
+      batch(() => selected(+0))
+      expect(positive).toEqual([false, true])
+    } finally {
+      owner.dispose()
+    }
+  })
+
   it('keeps NaN keys unselected under strict equality', () => {
     const selected = createSignal(NaN)
     const nanValues: boolean[] = []
