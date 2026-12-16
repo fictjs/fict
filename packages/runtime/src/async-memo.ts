@@ -65,7 +65,8 @@ export function createAsyncMemo<T>(
   options?: AsyncMemoOptions,
 ): AsyncMemo<T> {
   const state = new AsyncState<T>()
-  const owner = getCurrentRoot()
+  let owner = getCurrentRoot()
+  let producer: typeof produce | undefined = produce
   let active: AsyncFlight<T> | undefined
   let evaluating = false
 
@@ -181,7 +182,7 @@ export function createAsyncMemo<T>(
       const context: AsyncContext<T> = previous.hasValue
         ? { signal: flight.controller.signal, hasValue: true, previous: previous.value }
         : { signal: flight.controller.signal, hasValue: false, previous: undefined }
-      const result = withRootContext(flight.root, () => produce(context))
+      const result = withRootContext(flight.root, producer!, context)
       const asynchronous =
         result !== null && (typeof result === 'object' || typeof result === 'function')
       const iteratorMethod = asynchronous
@@ -229,6 +230,10 @@ export function createAsyncMemo<T>(
   const node = createAsyncGraphNode(
     evaluate,
     publish => {
+      // Escaped readers keep latest(), but cannot start another generation.
+      // Drop captures before abort or cleanup can throw or re-enter.
+      producer = undefined
+      owner = undefined
       state.dispose()
       const flight = active
       active = undefined

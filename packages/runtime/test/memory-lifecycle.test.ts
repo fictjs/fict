@@ -20,7 +20,13 @@ import {
   createContext,
   useContext,
 } from '../src/index'
-import { createSelector, createSignal, effectScope, reactive } from '../src/advanced'
+import {
+  createAsyncMemo,
+  createSelector,
+  createSignal,
+  effectScope,
+  reactive,
+} from '../src/advanced'
 import { beginFlushGuard, beforeEffectRunGuard, endFlushGuard } from '../src/cycle-guard'
 import { getCurrentRoot } from '../src/lifecycle'
 import { createRenderBinding } from '../src/effect'
@@ -65,6 +71,37 @@ describe('Memory and Lifecycle Tests', () => {
       collect!()
     }
   }
+
+  it.skipIf(!collect).each(['idle', 'ready', 'cleanup failure'])(
+    'releases the producer and owner of a retained async memo after disposal (%s)',
+    async phase => {
+      const retained = (() => {
+        const producer = () => {
+          if (phase === 'cleanup failure') {
+            onCleanup(() => {
+              throw new Error('failed to close')
+            })
+          }
+          return 42
+        }
+        const owner = createRoot(() => ({
+          root: new WeakRef(getCurrentRoot()!),
+          memo: createAsyncMemo(producer),
+        }))
+        const { memo, root } = owner.value
+        if (phase !== 'idle') expect(memo()).toBe(42)
+        if (phase === 'cleanup failure') expect(owner.dispose).toThrow('failed to close')
+        else owner.dispose()
+        return { memo, root, producer: new WeakRef(producer) }
+      })()
+      await collectGarbage()
+      expect(retained.producer.deref() === undefined).toBe(true)
+      expect(retained.root.deref() === undefined).toBe(true)
+      expect(retained.memo.state().status).toBe('disposed')
+      if (phase !== 'idle') expect(retained.memo.latest()).toBe(42)
+      retained.memo.dispose()
+    },
+  )
 
   it.skipIf(!collect)(
     'drops inherited roots from a retained disposer even when cleanup fails',
