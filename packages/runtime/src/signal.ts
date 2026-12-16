@@ -657,12 +657,13 @@ function propagate(firstLink: Link): void {
   let link = firstLink
   let next = link.nextSub
   let stack: StackFrame | undefined
+  let promoted: Set<ReactiveNode> | undefined
 
   top: for (;;) {
     const sub = link.sub
     let flags = sub.flags
-    if (flags & Pending) {
-      promoteQueuedEffect(sub)
+    if (flags & Pending && !isInTransition && lowPriorityQueue.length) {
+      promoted = promotePending(sub, promoted)
     }
 
     if (!(flags & 60)) {
@@ -723,6 +724,25 @@ function propagate(firstLink: Link): void {
     }
     break
   }
+
+  // Urgent writes stop at already pending memos. Follow only pending
+  // subscribers, once per memo, without issuing another invalidation.
+  if (promoted) {
+    for (const memo of promoted) {
+      for (let link = memo.subs; link; link = link.nextSub) {
+        promotePending(link.sub, promoted)
+      }
+    }
+  }
+}
+
+function promotePending(
+  sub: ReactiveNode,
+  pending: Set<ReactiveNode> | undefined,
+): Set<ReactiveNode> | undefined {
+  if ((sub as EffectNode).queuedPriority === QueuedLow) notify(sub)
+  else if ((sub.flags & MutablePending) === MutablePending) (pending ??= new Set()).add(sub)
+  return pending
 }
 
 /**
@@ -964,11 +984,6 @@ function queueEffect(effect: EffectNode, priority: 1 | 2): void {
   lowPriorityQueue.push(effect)
 }
 
-function promoteQueuedEffect(node: ReactiveNode): void {
-  if (isInTransition) return
-  const effect = node as EffectNode
-  if (effect.queuedPriority === QueuedLow) notify(effect)
-}
 /**
  * Purge all dependencies from a subscriber
  * @param sub - The subscriber node

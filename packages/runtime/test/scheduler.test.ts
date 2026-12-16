@@ -139,6 +139,35 @@ describe('Multi-Priority Scheduler', () => {
       expect(order[2]).toBe('low:1')
     })
 
+    it('promotes an urgent write through already pending shared memo chains', () => {
+      const other = createSignal(0)
+      const source = createSignal(0)
+      const shared = createMemo(() => source() + 1)
+      const a = createMemo(() => shared() * 2)
+      const b = createMemo(() => shared() * 3)
+      const order: string[] = []
+      const slow = createEffect(() => {
+        order.push('low ' + other())
+      })
+      const fast = createEffect(() => {
+        order.push('derived ' + (a() + b()))
+      })
+      order.length = 0
+      try {
+        batch(() => {
+          startTransition(() => {
+            other(1)
+            source(1)
+          })
+          source(2)
+        })
+        expect(order).toEqual(['derived 15', 'low 1'])
+      } finally {
+        slow()
+        fast()
+      }
+    })
+
     it.each([false, true])(
       'preserves parent-first cleanup on an urgent child write (already queued: %s)',
       queued => {
