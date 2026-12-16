@@ -1075,6 +1075,9 @@ function createFineGrainedKeyedList<T>(
             const nextNodes = container.nextNodes
             writeBlockRange(container, nextOrderedBlocks, nextNodes)
             if (!skipReconcile) reconcileArrays(parent, prevNodes, nextNodes)
+            // A connected element can dispose the list during insertion.
+            // Never publish the local node buffers back to a disposed handle.
+            if (!inputs) return
             container.currentNodes = nextNodes
             container.nextNodes = prevNodes
             // Scratch buffers can outlive this update indefinitely. Drop detached

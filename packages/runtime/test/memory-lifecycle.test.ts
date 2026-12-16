@@ -637,6 +637,32 @@ describe('Memory and Lifecycle Tests', () => {
     },
   )
 
+  it.skipIf(!collect)('drops the row buffer when insertion itself disposes the list', async () => {
+    let row!: WeakRef<Element>
+    const list = createKeyedList(
+      () => [1],
+      id => id,
+      () => {
+        const node = document.createElement('i')
+        row = new WeakRef(node)
+        return [node]
+      },
+    )
+    const insert = container.insertBefore.bind(container)
+    container.insertBefore = (node, anchor) => {
+      const result = insert(node, anchor)
+      list.dispose()
+      return result
+    }
+    container.append(list.marker)
+    list.flush?.()
+    container.insertBefore = insert
+    expect(container.childNodes).toHaveLength(0)
+    await collectGarbage()
+    expect(row.deref()).toBeUndefined()
+    list.dispose()
+  })
+
   it.skipIf(!collect).each([false, true])(
     'releases removed keyed rows while the list stays mounted (retain a sibling: %s)',
     async keepSibling => {
