@@ -1,3 +1,5 @@
+/// <reference lib="es2022.object" />
+
 import { describe, expect, it } from 'vitest'
 
 import { batch, createEffect, createRoot } from '../src/index'
@@ -906,7 +908,7 @@ describe('createDiffingSignal reactivity', () => {
       writable: false,
     })
     const [read, write] = createDiffingSignal(first)
-    const seen: Array<{ configurable: boolean; writable: boolean }> = []
+    const seen: Array<{ configurable: boolean | undefined; writable: boolean }> = []
 
     createEffect(() => {
       const descriptor = Object.getOwnPropertyDescriptor(read(), 'x')!

@@ -38,6 +38,9 @@
     "test/nested-effect-cleanup.test.ts",
     "test/scheduler.test.ts",
     "test/signal.test.ts",
+    "test/serialize.test.ts",
+    "test/ssr-session.test.ts",
+    "test/store.test.ts",
     "../compiler/src/types/**/*.d.ts"
   ],
   "exclude": ["node_modules", "dist"]

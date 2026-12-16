@@ -435,8 +435,8 @@ describe('serializeValue / deserializeValue', () => {
 
       expect(result).toEqual([1])
       expect(Object.keys(result)).toEqual(['0'])
-      expect((result as Record<string, unknown>).extra).toBeUndefined()
-      expect((result as Record<symbol, unknown>)[key]).toBeUndefined()
+      expect(Reflect.get(result, 'extra')).toBeUndefined()
+      expect(Reflect.get(result, key)).toBeUndefined()
     })
 
     it('should reject nested arrays with enumerable non-index properties', () => {
