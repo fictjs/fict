@@ -60,12 +60,14 @@ let enabled = isDev
 let throwOnCycle = isDev
 let options = defaultOptions
 
-const anonymousEffect = {}
-// A synchronous batch often runs zero or one effect. Keep the first count
-// inline for the duration of a flush and allocate a map only for other keys.
-let firstEffect: object | undefined
-let firstEffectRuns = 0
-let effectRunCounts: WeakMap<object, number> | undefined
+// Only scheduled effects need counters. A new generation invalidates all old
+// counts without keeping effects alive or rebuilding a map on every flush.
+export interface EffectRunCounter {
+  guardGeneration?: number
+  guardRuns?: number
+}
+const anonymousEffect: EffectRunCounter = {}
+let guardGeneration = 0
 // Peak repeated executions of one effect, not the breadth of an acyclic graph.
 let effectRunsThisFlush = 0
 let windowUsage: CycleWindowEntry[] = []
@@ -105,9 +107,7 @@ function resetCycleProtectionStateForTests(): void {
 }
 
 function clearEffectRuns(): void {
-  firstEffect = undefined
-  firstEffectRuns = 0
-  effectRunCounts = undefined
+  guardGeneration++
   effectRunsThisFlush = 0
 }
 
@@ -119,16 +119,10 @@ function beginFlushGuard(): void {
   backoffWarned75 = false
 }
 
-function beforeEffectRunGuard(effect: object = anonymousEffect): boolean {
-  firstEffect ??= effect
-  let next: number
-  if (effect === firstEffect) {
-    next = ++firstEffectRuns
-  } else {
-    const counts = (effectRunCounts ??= new WeakMap())
-    next = (counts.get(effect) ?? 0) + 1
-    counts.set(effect, next)
-  }
+function beforeEffectRunGuard(effect: EffectRunCounter = anonymousEffect): boolean {
+  const next = effect.guardGeneration === guardGeneration ? effect.guardRuns! + 1 : 1
+  effect.guardGeneration = guardGeneration
+  effect.guardRuns = next
   effectRunsThisFlush = Math.max(effectRunsThisFlush, next)
   const limit = effectiveEffectRunLimit()
 

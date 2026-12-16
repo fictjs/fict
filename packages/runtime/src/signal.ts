@@ -1,5 +1,10 @@
 import { isAsyncPending } from './async-state'
-import { beginFlushGuard, beforeEffectRunGuard, endFlushGuard } from './cycle-guard'
+import {
+  beginFlushGuard,
+  beforeEffectRunGuard,
+  endFlushGuard,
+  type EffectRunCounter,
+} from './cycle-guard'
 import { getSafeDevtoolsHook as getDevtoolsHook } from './devtools'
 import { __fictGetCurrentComponentId } from './hooks'
 import {
@@ -213,7 +218,7 @@ export interface ComputedNode<T = unknown> extends BaseNode {
 /**
  * Effect node - side effect that runs when dependencies change
  */
-export interface EffectNode extends BaseNode {
+export interface EffectNode extends BaseNode, EffectRunCounter {
   /** Effect function to execute */
   fn: () => void
   /** Optional pure preparation which precedes cleanup and DOM/effect commit. */

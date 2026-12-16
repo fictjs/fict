@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 
-import { createEffect, createMemo, render, onCleanup } from '../src'
+import { batch, createEffect, createMemo, render, onCleanup } from '../src'
 import { createSignal } from '../src/advanced'
 import {
   resetCycleProtectionStateForTests,
@@ -178,6 +178,29 @@ describe('framework cycle protection', () => {
         }
         beginFlushGuard()
         endFlushGuard()
+      }
+    })
+
+    it('tracks each registration of the same frozen callback independently', () => {
+      setCycleProtectionOptions({
+        enabled: true,
+        devMode: true,
+        maxEffectRunsPerFlush: 1,
+        enableBackoffWarning: false,
+        enableWindowWarning: false,
+      })
+      let runs = 0
+      const source = createSignal(0)
+      const read = Object.freeze(() => {
+        source()
+        runs++
+      })
+      const stops = Array.from({ length: 50 }, () => createEffect(read))
+      try {
+        for (let i = 1; i <= 5; i++) batch(() => source(i))
+        expect(runs).toBe(6 * stops.length)
+      } finally {
+        for (const stop of stops) stop()
       }
     })
 
