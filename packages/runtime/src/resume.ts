@@ -346,9 +346,22 @@ function registerTeardown(this: ResumedScopeEntry, teardown: () => void): () => 
     return this.dispose
   }
 
-  let entry: ResumedScopeEntry | undefined = this
-  let release: (() => void) | undefined = teardown
-  const dispose = () => {
+  const dispose = createResumedScopeDisposer(this, teardown)
+  this.dispose = dispose
+  try {
+    observeResumedScopeRoots(this)
+  } catch (error) {
+    dispose()
+    throw error
+  }
+  return dispose
+}
+
+function createResumedScopeDisposer(
+  entry: ResumedScopeEntry | undefined,
+  release: (() => void) | undefined,
+): () => void {
+  return () => {
     if (!entry) return
     // Invalidate the handle before listeners run. A caller can keep it even
     // when a removal observer was responsible for ending the scope.
@@ -362,14 +375,6 @@ function registerTeardown(this: ResumedScopeEntry, teardown: () => void): () => 
       stop()
     }
   }
-  this.dispose = dispose
-  try {
-    observeResumedScopeRoots(this)
-  } catch (error) {
-    dispose()
-    throw error
-  }
-  return dispose
 }
 
 function observeResumedScopeRoots(entry: ResumedScopeEntry): void {

@@ -6,9 +6,7 @@ const REACTIVE = Symbol.for('fict:reactive-fn')
 const CALLBACKS = Symbol.for('fict:non-reactive-fn-registry')
 const GETTERS = Symbol.for('fict:reactive-fn-registry')
 const PROPS = Symbol.for('fict:prop-getter-registry')
-type RegistryHost = typeof globalThis & {
-  [key: symbol]: WeakSet<object> | undefined
-}
+type RegistryHost = typeof globalThis & Record<symbol, WeakSet<object> | undefined>
 
 function callbacks(): WeakSet<object> {
   const host = globalThis as RegistryHost
