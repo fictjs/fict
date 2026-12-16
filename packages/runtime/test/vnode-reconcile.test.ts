@@ -703,6 +703,7 @@ describe('VNode reconciliation', () => {
     const B = component('b')
     const site = (type: FictVNode['type'], slot: number): FictVNode => ({
       type,
+      props: null,
       __fictVNodeScope: scope,
       __fictVNodeSlot: slot,
     })
@@ -852,7 +853,9 @@ describe('VNode reconciliation', () => {
     const placements: boolean[] = []
     const Child = (): FictNode => {
       const element = document.createElement('span')
-      onMount(() => placements.push(host.contains(element)))
+      onMount(() => {
+        placements.push(host.contains(element))
+      })
       return element
     }
     const Row = (): FictNode => dynamic(() => ({ type: Child, props: {} }))

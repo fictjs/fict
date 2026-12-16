@@ -41,6 +41,14 @@
     "test/serialize.test.ts",
     "test/ssr-session.test.ts",
     "test/store.test.ts",
+    "test/deferred-mounts.test.ts",
+    "test/dom-names.test.ts",
+    "test/hydration-context.test.ts",
+    "test/namespace.test.ts",
+    "test/reconcile.test.ts",
+    "test/render-binding-call-contract.test.ts",
+    "test/select-value.test.ts",
+    "test/vnode-reconcile.test.ts",
     "../compiler/src/types/**/*.d.ts"
   ],
   "exclude": ["node_modules", "dist"]
