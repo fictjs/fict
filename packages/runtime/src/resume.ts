@@ -346,14 +346,20 @@ function registerTeardown(this: ResumedScopeEntry, teardown: () => void): () => 
     return this.dispose
   }
 
-  let disposed = false
+  let entry: ResumedScopeEntry | undefined = this
+  let release: (() => void) | undefined = teardown
   const dispose = () => {
-    if (disposed) return
-    disposed = true
+    if (!entry) return
+    // Invalidate the handle before listeners run. A caller can keep it even
+    // when a removal observer was responsible for ending the scope.
+    const current = entry
+    const stop = release!
+    entry = undefined
+    release = undefined
     try {
-      detachResumedScopeEntry(this)
+      detachResumedScopeEntry(current)
     } finally {
-      teardown()
+      stop()
     }
   }
   this.dispose = dispose

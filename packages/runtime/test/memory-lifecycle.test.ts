@@ -25,6 +25,8 @@ import { beginFlushGuard, beforeEffectRunGuard, endFlushGuard } from '../src/cyc
 import { getCurrentRoot } from '../src/lifecycle'
 import { createRenderBinding } from '../src/effect'
 import {
+  __fictEnsureScope,
+  __fictGetScopeProps,
   addEventListener,
   bindEvent,
   bindProperty,
@@ -63,6 +65,33 @@ describe('Memory and Lifecycle Tests', () => {
       collect!()
     }
   }
+
+  it.skipIf(!collect).each(['manual', 'removal'])(
+    'releases resumed scope state behind a retained hydration handle after %s disposal',
+    async mode => {
+      const id = 'resumed-' + mode
+      const retained = (() => {
+        const target = document.createElement('section')
+        container.append(target)
+        target.textContent = 'ready'
+        const owner = __fictEnsureScope(id, target, { id, slots: [], props: { value: 42 } })
+        const stop = hydrate(() => 'ready', target, { strictHydration: true })
+        const props = new WeakRef(__fictGetScopeProps(id)!)
+        if (mode === 'manual') stop()
+        target.remove()
+        return { stop, props, owner: new WeakRef(owner), host: new WeakRef(target) }
+      })()
+      try {
+        await collectGarbage()
+        expect(__fictGetScopeProps(id)).toBeUndefined()
+        expect(retained.owner.deref()).toBeUndefined()
+        expect(retained.props.deref()).toBeUndefined()
+        expect(retained.host.deref()).toBeUndefined()
+      } finally {
+        retained.stop()
+      }
+    },
+  )
 
   it.skipIf(!collect).each(['render', 'hydrate', 'component'])(
     'releases the view and owner even when the %s disposer is retained',
