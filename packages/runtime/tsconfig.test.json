@@ -23,6 +23,10 @@
     "test/public-props-portal.test.ts",
     "test/binding-edge-cases.test.ts",
     "test/runtime-abi.test.ts",
+    "test/selector.test.ts",
+    "test/store-tracking.test.ts",
+    "test/runtime-stability.stress.test.ts",
+    "test/cleanup-isolation.test.ts",
     "../compiler/src/types/**/*.d.ts"
   ],
   "exclude": ["node_modules", "dist"]

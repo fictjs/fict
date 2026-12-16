@@ -6,6 +6,7 @@
     "test/resource-ownership.test.ts",
     "test/async-macro.test.ts",
     "test/resource-transition.test.ts",
+    "test/store-lifetime.test.ts",
     "../runtime/src/dev.d.ts"
   ],
   "exclude": ["node_modules", "dist"]

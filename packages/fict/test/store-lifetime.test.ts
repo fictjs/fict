@@ -1,3 +1,5 @@
+/// <reference lib="es2021.weakref" />
+
 import { batch, createEffect, createRoot, untrack } from '@fictjs/runtime'
 import { effectScope } from '@fictjs/runtime/advanced'
 import { describe, expect, it, vi } from 'vitest'
