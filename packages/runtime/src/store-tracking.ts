@@ -1,5 +1,5 @@
 import {
-  createKeyedSignal,
+  createPropertySignal,
   getSignalSubscriber,
   type KeyedSignal,
   type KeyedSignalIndex,
@@ -7,14 +7,14 @@ import {
 } from './signal'
 
 type Key = string | symbol
-type PropertySignal<T> = KeyedSignal<Key, T> & { nextKey?: PropertySignal<T> | undefined }
+type PropertySignal<T> = KeyedSignal<Key, T>
 const MAX_LINEAR_KEYS = 12
 
 // A single observed key needs only a head pointer. Bound linear searches
 // and preserve native Map iteration when truncation can run user code.
 export class PropertySignals<T> implements KeyedSignalIndex<Key, T> {
   private head: PropertySignal<T> | undefined
-  table?: Map<Key, KeyedSignal<Key, T>>
+  table?: Map<Key, PropertySignal<T>>
 
   get(key: Key) {
     if (this.table) return this.table.get(key)
@@ -54,7 +54,7 @@ export class PropertySignals<T> implements KeyedSignalIndex<Key, T> {
 
   // Previously created signals keep using this index for final disposal.
   private promote() {
-    const table = new Map<Key, KeyedSignal<Key, T>>()
+    const table = new Map<Key, PropertySignal<T>>()
     let node = this.head
     while (node) {
       table.set(node.key, node)
@@ -100,7 +100,7 @@ export function __fictCreateStoreTracker<T>(
       let observer = signals.get(key)
       if (!observer) {
         const initial = initialize ? initialize(target, key, value) : value
-        observer = createKeyedSignal(signals, key, initial, Object.is)
+        observer = createPropertySignal(signals, key, initial)
       }
       observer.signal()
     },

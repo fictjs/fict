@@ -1,7 +1,7 @@
 import {
   signal,
   batch,
-  createKeyedSignal,
+  createPropertySignal,
   getSignalSubscriber,
   untrack,
   type SignalAccessor,
@@ -456,7 +456,7 @@ function track(target: object, prop: string | symbol, initialValue?: unknown) {
         : getPropertyDescriptor(target, prop)?.get
           ? {}
           : initialValue
-    s = createKeyedSignal(signals, prop, initial, Object.is)
+    s = createPropertySignal(signals, prop, initial)
   }
   s.signal() // subscribe
 }
@@ -476,7 +476,7 @@ function trackPresence(target: object, prop: string | symbol, initialValue?: boo
   const signals = signalsFor(presenceSignalCache, target)
   let s = signals.get(prop)
   if (!s) {
-    s = createKeyedSignal(signals, prop, trackedPresence(target, prop, initialValue))
+    s = createPropertySignal(signals, prop, trackedPresence(target, prop, initialValue))
   }
   s.signal()
 }
@@ -501,7 +501,7 @@ function trackDescriptor(
   const signals = signalsFor(descriptorSignalCache, target)
   let s = signals.get(prop)
   if (!s) {
-    s = createKeyedSignal(signals, prop, descriptor, sameDescriptor)
+    s = createPropertySignal(signals, prop, descriptor, sameDescriptor)
   }
   s.signal()
 }

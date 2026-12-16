@@ -2561,6 +2561,7 @@ export interface KeyedSignalIndex<K, T> {
 export interface KeyedSignal<K, T> extends SignalNode<T> {
   key: K
   keyMap: KeyedSignalIndex<K, T>
+  nextKey?: KeyedSignal<K, T> | undefined
   signal: SignalAccessor<T>
 }
 
@@ -2568,13 +2569,15 @@ function isKeyedSignal(node: ReactiveNode): node is KeyedSignal<unknown, unknown
   return 'keyMap' in node
 }
 
-export function createKeyedSignal<K, T>(
+// Store observers always carry equality and index links. Construct them
+// together without making every selector key pay for these two slots.
+export function createPropertySignal<K, T>(
   keyMap: KeyedSignalIndex<K, T>,
   key: K,
   value: T,
-  equals?: (a: T, b: T) => boolean,
+  equals: (a: T, b: T) => boolean = Object.is,
 ): KeyedSignal<K, T> {
-  const node: KeyedSignal<K, T> = {
+  return registerKeyedSignal({
     key,
     keyMap,
     currentValue: value,
@@ -2582,9 +2585,14 @@ export function createKeyedSignal<K, T>(
     subs: undefined,
     subsTail: undefined,
     flags: Mutable,
+    equals,
+    nextKey: undefined,
     signal: signalOper as SignalAccessor<T>,
-  }
-  if (equals) node.equals = equals
+  })
+}
+
+function registerKeyedSignal<K, T>(node: KeyedSignal<K, T>): KeyedSignal<K, T> {
+  const { keyMap, key } = node
   if (isDev) registerSignalDevtools(node)
   // A proxy trap, selector predicate or DevTools hook may have installed a
   // reader while the initial value was being sampled. Keep its live edges.
@@ -2725,7 +2733,16 @@ export function createSelector<T, U = T>(
     if (!observer) {
       const selected = equalityFn(key, current)
       if (!read) return selected
-      observer = createKeyedSignal(observers, key, selected)
+      observer = registerKeyedSignal<U, boolean>({
+        key,
+        keyMap: observers,
+        currentValue: selected,
+        pendingValue: selected,
+        subs: undefined,
+        subsTail: undefined,
+        flags: Mutable,
+        signal: signalOper as SignalAccessor<boolean>,
+      })
     }
     return observer.signal()
   }
