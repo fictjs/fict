@@ -266,10 +266,10 @@ const PropAliases: Record<string, string | { $: string; [tagName: string]: strin
  * Get the property alias for a given attribute and tag name
  */
 export function getPropAlias(prop: string, tagName: string): string | undefined {
-  if (!isDev) return undefined
+  if (!isDev || !Object.prototype.hasOwnProperty.call(PropAliases, prop)) return undefined
   const a = PropAliases[prop]
   if (typeof a === 'object') {
-    return a[tagName] ? a['$'] : undefined
+    return a[tagName] === 1 ? a['$'] : undefined
   }
   return a
 }
@@ -399,7 +399,9 @@ export function resolveNamespacedAttribute(
 ): { namespace: string; localName: string; qualifiedName: string } | undefined {
   const colonIndex = qualifiedName.indexOf(':')
   if (colonIndex <= 0) return undefined
-  const namespace = SVGNamespace[qualifiedName.slice(0, colonIndex)]
+  const prefix = qualifiedName.slice(0, colonIndex)
+  if (!Object.prototype.hasOwnProperty.call(SVGNamespace, prefix)) return undefined
+  const namespace = SVGNamespace[prefix]
   const localName = qualifiedName.slice(colonIndex + 1)
   if (!namespace || !localName) return undefined
   return { namespace, localName, qualifiedName }
@@ -437,7 +439,7 @@ const svgAliasNames = [
 ]
 
 function createSVGAliases(): Record<string, string> {
-  const aliases: Record<string, string> = {}
+  const aliases: Record<string, string> = Object.create(null)
   for (const name of svgAliasNames) {
     aliases[name] =
       name === 'xmlnsXlink'

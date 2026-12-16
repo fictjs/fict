@@ -170,7 +170,8 @@ const FOREIGN_CONTENT_HTML_BREAKOUT_TAGS = new Set([
   'ul',
   'var',
 ])
-const SVG_TAG_NAME_ADJUSTMENTS: Readonly<Record<string, string>> = {
+const SVG_TAG_NAME_ADJUSTMENTS: Readonly<Record<string, string | null>> = {
+  __proto__: null,
   altglyph: 'altGlyph',
   altglyphdef: 'altGlyphDef',
   altglyphitem: 'altGlyphItem',

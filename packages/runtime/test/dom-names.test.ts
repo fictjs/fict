@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest'
 
 import { createElement } from '../src/index'
 import {
+  SVGElements,
+  getPropAlias,
+  normalizeSVGAttributeName,
+  resolveNamespacedAttribute,
+} from '../src/constants'
+import {
   assertValidDOMAttributeName,
   assertValidDOMElementName,
   assign,
@@ -45,6 +51,26 @@ describe('DOM name handling', () => {
       )
     },
   )
+
+  it('uses canonical case for mixed-case SVG tags without inheriting object names', () => {
+    const names = [...SVGElements].filter(name => name !== name.toLowerCase())
+    expect(names).toHaveLength(37)
+    names.push('constructor', '__proto__')
+    const svg = createElement({
+      type: 'svg',
+      key: undefined,
+      props: {
+        children: names.map(name => ({ type: name.toLowerCase(), props: {}, key: undefined })),
+      },
+    }) as SVGElement
+    expect(Array.from(svg.children, child => child.localName)).toEqual(names)
+  })
+
+  it.each(['constructor', 'toString', '__proto__'])('does not inherit %s as a DOM alias', name => {
+    expect(normalizeSVGAttributeName(name)).toBe(name)
+    expect(resolveNamespacedAttribute(`${name}:title`)).toBeUndefined()
+    expect(getPropAlias(name, 'DIV')).toBeUndefined()
+  })
 
   it('accepts browser-valid HTML, custom-element, Unicode, and namespace-aware names', () => {
     const customElement = createElement({
