@@ -319,6 +319,34 @@ describe('Memory and Lifecycle Tests', () => {
     },
   )
 
+  it.skipIf(!collect)('allows a captured untracked index to outlive its row and DOM', async () => {
+    const escaped = (() => {
+      let index!: () => number
+      let item!: WeakRef<object>
+      let element!: WeakRef<Element>
+      const list = createKeyedList(
+        () => [{ id: 1 }],
+        row => row.id,
+        (row, position) => {
+          const node = document.createElement('span')
+          index = position
+          item = new WeakRef(row())
+          element = new WeakRef(node)
+          return [node]
+        },
+        false,
+      )
+      container.append(list.marker)
+      list.flush?.()
+      list.dispose()
+      return { index, item, element }
+    })()
+    await collectGarbage()
+    expect(escaped.item.deref()).toBeUndefined()
+    expect(escaped.element.deref()).toBeUndefined()
+    expect(escaped.index()).toBe(0)
+  })
+
   describe('B031-B033: Signal Dependency Links', () => {
     it('B031: dependency links established on read', async () => {
       const source = createSignal(0)

@@ -91,8 +91,8 @@ interface KeyedBlock<T = unknown> {
   root: RootContext
   /** Signal containing the current item value */
   item: Signal<T>
-  /** Signal containing the current index */
-  index: Signal<number>
+  /** Only rows with reactive indices need an accessor after construction. */
+  index: Signal<number> | undefined
   /** Last raw item value assigned to this block */
   rawItem: T
   /** Last raw index value assigned to this block */
@@ -167,17 +167,12 @@ function collectListEntries<T>(items: T[], skipHoles: boolean) {
   return { values, indices }
 }
 
-function updateBlockInputs<T>(
-  block: KeyedBlock<T>,
-  item: T,
-  index: number,
-  needsIndex: boolean,
-): void {
+function updateBlockInputs<T>(block: KeyedBlock<T>, item: T, index: number): void {
   if (block.rawItem !== item) {
     block.rawItem = item
     block.item(item)
   }
-  if (needsIndex && block.rawIndex !== index) {
+  if (block.index && block.rawIndex !== index) {
     block.rawIndex = index
     block.index(index)
   }
@@ -425,6 +420,15 @@ function createKeyedListContainer<T = unknown>(
 // Block Creation Helpers
 // ============================================================================
 
+// Keep this closure outside the render scope. A captured nonreactive index
+// must never keep the item's accessor, rendered nodes or parent alive.
+function createStaticIndex(index: number): Signal<number> {
+  return function indexSignal(next?: number) {
+    if (arguments.length) index = next as number
+    return index
+  } as Signal<number>
+}
+
 /**
  * Create a new keyed block with the given render function
  *
@@ -448,13 +452,7 @@ function createKeyedBlock<T>(
   // Use versioned signal for all item types; avoid diffing proxy overhead for objects
   const itemSig = createVersionedSignalAccessor(item)
 
-  const indexSig = needsIndex
-    ? createSignal<number>(index)
-    : (function indexSignal(next?: number) {
-        if (arguments.length === 0) return index
-        index = next as number
-        return index
-      } as Signal<number>)
+  const indexSig = needsIndex ? createSignal(index) : undefined
   const root = createRootContext(hostRoot)
   if (namespaceParent) {
     root.ownerDocument = resolveParentOwnerDocument(
@@ -481,7 +479,7 @@ function createKeyedBlock<T>(
   try {
     // Create an effectScope that will track all effects created during render
     scopeDispose = effectScope(() => {
-      const rendered = render(itemSig, indexSig, key)
+      const rendered = render(itemSig, indexSig ?? createStaticIndex(index), key)
       // If render returns real DOM nodes/arrays, preserve them to avoid
       // reparenting side-effects (tests may pre-insert them).
       if (isNodeLike(rendered, nodeOwnerDocument)) {
@@ -895,7 +893,7 @@ function createFineGrainedKeyedList<T>(
             const index = indices?.[i] ?? i
             const block = prevOrderedBlocks[i]!
             if (block.key !== block.identityKey) warnDuplicateListKey(block.key, 'rendering')
-            updateBlockInputs(block, item, index, needsIndex)
+            updateBlockInputs(block, item, index)
           }
           return
         }
@@ -935,10 +933,10 @@ function createFineGrainedKeyedList<T>(
           }
 
           if (block) {
-            if (block.rawItem !== item || (needsIndex && block.rawIndex !== index)) {
+            if (block.rawItem !== item || (block.index && block.rawIndex !== index)) {
               ;(updatedBlocks ??= []).push({ block, item: block.rawItem, index: block.rawIndex })
             }
-            updateBlockInputs(block, item, index, needsIndex)
+            updateBlockInputs(block, item, index)
           } else {
             // Create new block
             block = createKeyedBlock<T>(
@@ -980,7 +978,7 @@ function createFineGrainedKeyedList<T>(
           }
           for (const previous of updatedBlocks ?? []) {
             const { block, item, index } = previous
-            updateBlockInputs(block, item, index, needsIndex)
+            updateBlockInputs(block, item, index)
           }
           nextOrderedBlocks.length = 0
         }
