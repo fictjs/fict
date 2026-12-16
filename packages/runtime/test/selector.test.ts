@@ -284,6 +284,30 @@ describe('selector subscriptions', () => {
     }
   })
 
+  it('samples even an undefined initial selector value exactly once', () => {
+    const selected = createSignal<number | undefined>(undefined)
+    let reads = 0
+    const seen: boolean[] = []
+    const owner = createRoot(() => {
+      const matches = createSelector(() => {
+        reads++
+        return selected()
+      })
+      createEffect(() => {
+        seen.push(matches(undefined))
+      })
+    })
+    try {
+      expect(reads).toBe(1)
+      batch(() => selected(1))
+      batch(() => selected(undefined))
+      expect(reads).toBe(3)
+      expect(seen).toEqual([true, false, true])
+    } finally {
+      owner.dispose()
+    }
+  })
+
   it('keeps source initialization private to the selector effect', () => {
     const selected = createSignal(0)
     let creations = 0

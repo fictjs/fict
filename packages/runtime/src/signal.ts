@@ -2562,7 +2562,8 @@ export function createSelector<T, U = T>(
   source: () => T,
   equalityFn: (key: U, value: T) => boolean = selectorStrictEquality,
 ): (key: U) => boolean {
-  let current = untrack(source)
+  // The owned effect runs synchronously before the predicate escapes.
+  let current: T
   let read: (() => T) | undefined = source
   const observers = new Map<U, KeyedSignal<U, boolean>>()
   const usesStrictEquality = equalityFn === selectorStrictEquality
@@ -2570,6 +2571,10 @@ export function createSelector<T, U = T>(
   const update = () => {
     const next = read!()
     if (!read || current === next) return
+    if (!observers.size) {
+      current = next
+      return
+    }
 
     if (usesStrictEquality) {
       observers.get(current as unknown as U)?.signal(false)
