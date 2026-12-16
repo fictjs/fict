@@ -50,6 +50,8 @@
     "test/select-value.test.ts",
     "test/vnode-reconcile.test.ts",
     "test/memory-lifecycle.test.ts",
+    "test/binding.test.ts",
+    "test/dom.test.ts",
     "../compiler/src/types/**/*.d.ts"
   ],
   "exclude": ["node_modules", "dist"]

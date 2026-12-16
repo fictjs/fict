@@ -41,6 +41,8 @@ import {
   __fictProp,
 } from '../src/internal'
 
+import { compiledChild } from './compiled-child'
+
 const tick = () =>
   new Promise<void>(resolve =>
     typeof queueMicrotask === 'function'
@@ -452,8 +454,12 @@ describe('Reactive DOM Binding', () => {
         createChildBinding(
           container,
           () => {
-            onMount(() => events.push('mounted'))
-            onDestroy(() => events.push('destroyed'))
+            onMount(() => {
+              events.push('mounted')
+            })
+            onDestroy(() => {
+              events.push('destroyed')
+            })
             return null
           },
           createElement,
@@ -502,7 +508,7 @@ describe('Reactive DOM Binding', () => {
         props: { children: 'first' },
         key: undefined,
       })
-      const root = createRoot(() => insert(container, () => child, createElement))
+      const root = createRoot(() => insert(container, () => compiledChild(child), createElement))
 
       expect(container.textContent).toBe('first')
       child({ type: 'span', props: { children: 'second' }, key: undefined })
@@ -520,7 +526,7 @@ describe('Reactive DOM Binding', () => {
         props: { children: value() },
         key: undefined,
       }))
-      const root = createRoot(() => insert(container, () => [child], createElement))
+      const root = createRoot(() => insert(container, () => [compiledChild(child)], createElement))
 
       expect(container.textContent).toBe('first')
       value('second')
@@ -1167,13 +1173,15 @@ describe('Reactive DOM Binding', () => {
 
       const disposeRender = render(
         () =>
-          createConditional(
-            () => show(),
-            () => 'TRUE',
-            createElement,
-            () => 'FALSE',
+          compiledChild(
+            createConditional(
+              () => show(),
+              () => 'TRUE',
+              createElement,
+              () => 'FALSE',
+            ),
           ),
-        foreignContainer as unknown as HTMLElement,
+        foreignContainer,
       )
 
       await tick()
@@ -1219,12 +1227,14 @@ describe('Reactive DOM Binding', () => {
 
       const disposeRender = render(
         () =>
-          createKeyedList(
-            () => items(),
-            item => item,
-            itemSig => [foreignDoc.createTextNode(String(itemSig()))],
+          compiledChild(
+            createKeyedList(
+              () => items(),
+              item => item,
+              itemSig => [foreignDoc.createTextNode(String(itemSig()))],
+            ),
           ),
-        foreignContainer as unknown as HTMLElement,
+        foreignContainer,
       )
 
       await tick()
@@ -2062,7 +2072,7 @@ describe('Reactive DOM Binding', () => {
       const mockEvent = new Event('click')
       let receivedData: unknown
       let receivedEvent: unknown
-      const handler = (data: unknown, e: Event) => {
+      const handler = (data: unknown, e?: Event) => {
         receivedData = data
         receivedEvent = e
       }
@@ -2077,7 +2087,8 @@ describe('Reactive DOM Binding', () => {
     it('allows handler to access event methods like stopPropagation', () => {
       const mockEvent = new Event('click', { bubbles: true, cancelable: true })
       let eventReceived: Event | null = null
-      const handler = (data: unknown, e: Event) => {
+      const handler = (data: unknown, e?: Event) => {
+        if (!e) throw new Error('Missing event for tuple handler')
         eventReceived = e
         e.stopPropagation()
       }

@@ -32,6 +32,8 @@ import {
 } from '../src/dom-guards'
 import type { HydrationIssue } from '../src/internal'
 
+import { compiledChild, dynamic } from './compiled-child'
+
 const tick = () =>
   new Promise<void>(resolve =>
     typeof queueMicrotask === 'function'
@@ -257,7 +259,7 @@ describe('DOM Module', () => {
       const iframe = document.createElement('iframe')
       document.body.appendChild(iframe)
       const foreignDocument = iframe.contentDocument!
-      const foreignWindow = iframe.contentWindow!
+      const foreignWindow = foreignDocument.defaultView!
       const span = foreignDocument.createElement('span')
       const svg = foreignDocument.createElementNS('http://www.w3.org/2000/svg', 'svg')
       const fragment = foreignDocument.createDocumentFragment()
@@ -1331,7 +1333,7 @@ describe('DOM Module', () => {
     it('reports node mismatches during hydration', () => {
       container.innerHTML = '<span>server</span>'
       const issues: HydrationIssue[] = []
-      let hydratedNode: Node | null = null
+      let hydratedNode!: Node
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
       const teardown = hydrateComponent(
@@ -1354,7 +1356,7 @@ describe('DOM Module', () => {
         }),
       )
       expect(hydratedNode).toBe(container.firstChild)
-      expect(hydratedNode?.isConnected).toBe(true)
+      expect(hydratedNode.isConnected).toBe(true)
       expect((container.firstChild as HTMLElement).tagName).toBe('DIV')
       expect(container.querySelector('span')).toBeNull()
 
@@ -1401,7 +1403,7 @@ describe('DOM Module', () => {
       const iframe = document.createElement('iframe')
       document.body.appendChild(iframe)
       const foreignDocument = iframe.contentDocument!
-      const foreignWindow = iframe.contentWindow!
+      const foreignWindow = foreignDocument.defaultView!
       const foreignContainer = foreignDocument.createElement('div')
       foreignDocument.body.appendChild(foreignContainer)
       foreignContainer.innerHTML = '<i>before</i><div>match</div><span>server</span>'
@@ -1478,7 +1480,7 @@ describe('DOM Module', () => {
     it('reports missing nodes during hydration', () => {
       container.innerHTML = ''
       const issues: HydrationIssue[] = []
-      let hydratedNode: Node | null = null
+      let hydratedNode!: Node
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
       const teardown = hydrateComponent(
@@ -1500,7 +1502,7 @@ describe('DOM Module', () => {
         }),
       )
       expect(hydratedNode).toBe(container.firstChild)
-      expect(hydratedNode?.isConnected).toBe(true)
+      expect(hydratedNode.isConnected).toBe(true)
       expect((container.firstChild as HTMLElement).tagName).toBe('DIV')
 
       teardown()
@@ -1598,7 +1600,7 @@ describe('DOM Module', () => {
       fresh => {
         container.innerHTML = '<span>server</span>'
         const issues: HydrationIssue[] = []
-        let hydratedNode: Node | null = null
+        let hydratedNode!: Node
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
         const teardown = hydrateComponent(
@@ -1627,7 +1629,7 @@ describe('DOM Module', () => {
         expect(nodes.map(node => (node as Element).tagName)).toEqual(['DIV', 'P'])
         expect(nodes.map(node => node.textContent)).toEqual(['one', 'two'])
         expect(nodes.every(node => node.isConnected)).toBe(true)
-        expect(resolvePath(hydratedNode as Node, [1], fresh)).toBe(nodes[1])
+        expect(resolvePath(hydratedNode, [1], fresh)).toBe(nodes[1])
 
         teardown()
         warnSpy.mockRestore()
@@ -2869,13 +2871,13 @@ describe('reactive component roots', () => {
     let setups = 0
     const Root = () => {
       setups++
-      return reactive(() => {
+      return dynamic(() => {
         const n = value()
         onCleanup(() => cleanup.push(n))
         return String(n)
       })
     }
-    const dispose = render(() => ({ type: Root }), host)
+    const dispose = render(() => ({ type: Root, props: null }), host)
     expect(host.textContent).toBe('1')
     value(2)
     flush()
@@ -2890,8 +2892,14 @@ describe('reactive component roots', () => {
   it('keeps plain callbacks inert and terminates self-returning accessors', () => {
     const host = document.createElement('div')
     const callback = vi.fn(() => 'inert')
-    const self = reactive((): any => self)
-    const dispose = render(() => [{ type: () => callback }, { type: () => self }], host)
+    const self = dynamic(() => self)
+    const dispose = render(
+      () => [
+        { type: () => compiledChild(callback), props: null },
+        { type: () => self, props: null },
+      ],
+      host,
+    )
     expect(callback).not.toHaveBeenCalled()
     expect(host.textContent).toBe('')
     dispose()
