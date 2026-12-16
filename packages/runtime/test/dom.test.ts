@@ -68,6 +68,21 @@ describe('DOM Module', () => {
   })
 
   describe('render', () => {
+    it('skips array brand probes and checks a VNode at most once', () => {
+      const arrayOwner = vi.fn(() => document)
+      const childOwner = vi.fn(() => document)
+      const node = Object.assign(document.createElement('i'), { marker: 'not a binding' })
+      const child = Object.defineProperty({ type: 'b', props: {} }, 'ownerDocument', {
+        get: childOwner,
+      })
+      const children = Object.defineProperty([node, child], 'ownerDocument', { get: arrayOwner })
+      const fragment = createElement(children)
+      expect(fragment.firstChild).toBe(node)
+      expect(fragment.lastChild?.nodeName).toBe('B')
+      expect(arrayOwner).not.toHaveBeenCalled()
+      expect(childOwner.mock.calls.length).toBeLessThanOrEqual(1)
+    })
+
     it('renders a view into container', () => {
       const teardown = render(() => {
         const div = document.createElement('div')

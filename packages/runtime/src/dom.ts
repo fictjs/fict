@@ -496,26 +496,24 @@ function createElementWithContext(
     return createTextNodeWithHydration('', ownerDocument)
   }
 
-  if (typeof node === 'object' && node !== null && !isNodeLike(node, ownerDocument)) {
-    // Handle BindingHandle (list/conditional bindings, etc)
-    if ('marker' in node) {
-      const handle = node as { marker: unknown; dispose?: () => void; flush?: () => void }
-      // Register dispose cleanup if available
-      if (typeof handle.dispose === 'function') {
-        registerRootCleanup(handle.dispose)
-      }
-      if (typeof handle.flush === 'function') {
-        const runFlush = () => handle.flush && handle.flush()
-        if (typeof queueMicrotask === 'function') {
-          queueMicrotask(runFlush)
-        } else {
-          Promise.resolve()
-            .then(runFlush)
-            .catch(() => undefined)
-        }
-      }
-      return createElementWithContext(handle.marker as FictNode, namespace, ownerDocument)
+  // DOM nodes have already returned, including elements with a marker property.
+  if (typeof node === 'object' && 'marker' in node) {
+    const handle = node as { marker: unknown; dispose?: () => void; flush?: () => void }
+    // Register dispose cleanup if available
+    if (typeof handle.dispose === 'function') {
+      registerRootCleanup(handle.dispose)
     }
+    if (typeof handle.flush === 'function') {
+      const runFlush = () => handle.flush && handle.flush()
+      if (typeof queueMicrotask === 'function') {
+        queueMicrotask(runFlush)
+      } else {
+        Promise.resolve()
+          .then(runFlush)
+          .catch(() => undefined)
+      }
+    }
+    return createElementWithContext(handle.marker as FictNode, namespace, ownerDocument)
   }
 
   // Array - create fragment

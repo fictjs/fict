@@ -77,6 +77,9 @@ function matchesDomConstructor<T>(
 
 export function isNodeLike(value: unknown, ownerDocument?: Document): value is Node {
   if (!value || typeof value !== 'object') return false
+  // Array rows and VNode children are lists, never branded DOM nodes.
+  // A native Node getter would throw for each one.
+  if (Array.isArray(value)) return false
   const matchesCtor = matchesDomConstructor<Node>(value, ownerDocument, 'Node', 'nodeType')
   if (matchesCtor !== undefined) return matchesCtor
   return (
