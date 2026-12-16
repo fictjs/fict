@@ -2789,6 +2789,58 @@ describe('Binding Edge Cases', () => {
       }
     })
 
+    it('shares a drain across roots while keeping empty and reentrant listener groups isolated', () => {
+      const root = createRootContext()
+      const other = createRootContext()
+      const node = document.createElement('button')
+      const order: string[] = []
+      const remove = node.removeEventListener.bind(node)
+      const listen = (name: string) => addEventListener(node, name, () => {})
+      vi.spyOn(node, 'removeEventListener').mockImplementation((name, listener, options) => {
+        remove(name, listener, options)
+        order.push(name)
+        if (name === 'last') {
+          clearRoot(other)
+          listen('reentrant')
+        }
+      })
+      try {
+        withRootContext(other, () => listen('nested'))
+        withRootContext(root, () => {
+          listen('first')
+          root.cleanups.push(() => {
+            order.push('before')
+          })
+          listen('cancelled')
+          addEventListener(node, 'cancelled', null)
+          root.cleanups.push(() => {
+            order.push('after')
+          })
+          listen('last')
+        })
+        const drains = [...other.cleanups, ...root.cleanups.filter((_, index) => index % 2 === 0)]
+        clearRoot(root)
+        expect(order).toEqual([
+          'cancelled',
+          'last',
+          'nested',
+          'reentrant',
+          'after',
+          'before',
+          'first',
+        ])
+        expect(root.cleanups).toHaveLength(0)
+        expect(other.cleanups).toHaveLength(0)
+        withRootContext(root, () => listen('again'))
+        clearRoot(root)
+        expect(order[order.length - 1]).toBe('again')
+        expect(new Set(drains).size).toBe(1)
+      } finally {
+        destroyRoot(root)
+        destroyRoot(other)
+      }
+    })
+
     it('preserves cleanup order across listeners, unrelated cleanups and removal errors', () => {
       const root = createRootContext()
       const node = document.createElement('button')

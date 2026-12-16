@@ -87,8 +87,8 @@ const EVENT_ERROR_ROOTS = new WeakMap<EventTarget, RootContext>()
 const EVENT_CLEANUPS = Symbol('fict:event-cleanups')
 
 interface EventGroup {
+  previous: EventGroup | undefined
   last: OwnedEvent | undefined
-  cleanup: Cleanup
 }
 
 interface OwnedEvent {
@@ -2295,20 +2295,16 @@ function unlinkEvent(entry: OwnedEvent): void {
   else group.last = prev
 }
 
-function createEventGroup(owner: EventOwner): EventGroup {
-  const group: EventGroup = {
-    last: undefined,
-    cleanup() {
-      const entry = group.last
-      if (entry) unlinkEvent(entry)
-      // Let the normal cleanup loop handle exceptions and reentrant work.
-      if (group.last) owner.cleanups.push(group.cleanup)
-      else if (owner[EVENT_CLEANUPS] === group) owner[EVENT_CLEANUPS] = undefined
-      if (!entry) return
-      removeOwnedEvent(entry)
-    },
-  }
-  return group
+// runCleanupList restores the owning root before draining its stack. Pop a
+// single registration so failures and reentrant work keep normal LIFO order.
+function cleanupEventGroup(): void {
+  const owner = getCurrentRoot() as EventOwner
+  const group = owner[EVENT_CLEANUPS]!
+  const entry = group.last
+  if (entry) unlinkEvent(entry)
+  if (group.last) owner.cleanups.push(cleanupEventGroup)
+  else owner[EVENT_CLEANUPS] = group.previous
+  if (entry) removeOwnedEvent(entry)
 }
 
 function removeOwnedEvent(entry: OwnedEvent): void {
@@ -2325,14 +2321,14 @@ function removeOwnedEvent(entry: OwnedEvent): void {
 
 function ownEventCleanup(owner: EventOwner, entry: OwnedEvent): void {
   const current = owner[EVENT_CLEANUPS]
-  const reuse = current && owner.cleanups[owner.cleanups.length - 1] === current.cleanup
-  const group = reuse ? current : (owner[EVENT_CLEANUPS] = createEventGroup(owner))
+  const reuse = current && owner.cleanups[owner.cleanups.length - 1] === cleanupEventGroup
+  const group = reuse ? current : (owner[EVENT_CLEANUPS] = { previous: current, last: undefined })
   const prev = group.last
   entry.group = group
   entry.prev = prev
   if (prev) prev.next = entry
   group.last = entry
-  if (!reuse) registerRootCleanup(group.cleanup)
+  if (!reuse) registerRootCleanup(cleanupEventGroup)
 }
 
 function assignEventListener(
