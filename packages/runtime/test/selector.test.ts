@@ -7,6 +7,45 @@ import { startTransition } from '../src/scheduler'
 import { effect as rawEffect, effectScope } from '../src/signal'
 
 describe('selector predicates', () => {
+  it('does not retain a key if its first comparison stops the reader', () => {
+    const source = createSignal(0)
+    const enabled = createSignal(false)
+    const comparisons: number[] = []
+    let stop: () => void
+    const owner = createRoot(() =>
+      createSelector<number>(
+        () => source(),
+        (key, value) => {
+          comparisons.push(value)
+          stop()
+          return key === value
+        },
+      ),
+    )
+    const seen: boolean[] = []
+    stop = createEffect(() => {
+      if (enabled()) seen.push(owner.value(1))
+    })
+    try {
+      batch(() => enabled(true))
+      batch(() => source(1))
+      expect(seen).toEqual([false])
+      expect(comparisons).toEqual([0])
+      const fresh = createEffect(() => {
+        seen.push(owner.value(1))
+      })
+      try {
+        batch(() => source(2))
+        expect(seen).toEqual([false, true, false])
+      } finally {
+        fresh()
+      }
+    } finally {
+      stop()
+      owner.dispose()
+    }
+  })
+
   it('shares a subscription created while the first predicate is running', () => {
     const source = createSignal(1)
     let pending = true

@@ -338,6 +338,35 @@ describe('Memory and Lifecycle Tests', () => {
     },
   )
 
+  it.skipIf(!collect)('releases a key abandoned during its first selector comparison', async () => {
+    const enabled = createSignal(false)
+    let reference!: WeakRef<object>
+    let stop: () => void
+    const owner = createRoot(() =>
+      createSelector<number, object>(
+        () => 1,
+        () => {
+          stop()
+          return false
+        },
+      ),
+    )
+    stop = createEffect(() => {
+      if (!enabled()) return
+      const key = {}
+      reference = new WeakRef(key)
+      owner.value(key)
+    })
+    try {
+      batch(() => enabled(true))
+      await collectGarbage()
+      expect(reference.deref()).toBeUndefined()
+    } finally {
+      stop()
+      owner.dispose()
+    }
+  })
+
   it.skipIf(!collect)(
     'releases a disposed selector source, owner and future lookup keys',
     async () => {

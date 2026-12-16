@@ -2579,7 +2579,7 @@ export function createPropertySignal<K, T>(
   key: K,
   value: T,
   equals: (a: T, b: T) => boolean = Object.is,
-): KeyedSignal<K, T> {
+): KeyedSignal<K, T> | undefined {
   return registerKeyedSignal({
     key,
     keyMap,
@@ -2593,8 +2593,15 @@ export function createPropertySignal<K, T>(
   })
 }
 
-function registerKeyedSignal<K, T>(node: KeyedSignal<K, T>): KeyedSignal<K, T> {
+function registerKeyedSignal<K, T>(node: KeyedSignal<K, T>): KeyedSignal<K, T> | undefined {
+  const selector = isDev && node.keyMap.selector
   if (isDev) registerSignalDevtools(node)
+  // Initial sampling and DevTools hooks can synchronously stop the reader
+  // or its selector. An edge that was never attached cannot clean up this key.
+  if (!getSignalSubscriber() || (isDev && selector && !node.keyMap.selector)) {
+    if (isDev) disposeSignalDevtools(node)
+    return undefined
+  }
   // A proxy trap, selector predicate or DevTools hook may have installed a
   // reader while the initial value was being sampled. Keep its live edges.
   const existing = node.keyMap.insert(node)
@@ -2744,6 +2751,7 @@ export function createSelector<T, U = T>(
         flags: Mutable,
         signal: signalOper as SignalAccessor<boolean>,
       })
+      if (!observer) return selected
     }
     return observer.signal()
   }

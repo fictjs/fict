@@ -109,7 +109,7 @@ export function __fictCreateStoreTracker<T>(
         const initial = initialize ? initialize(target, key, value) : value
         observer = createPropertySignal(signals, key, initial)
       }
-      observer.signal()
+      observer?.signal()
     },
     get: (target, key) => cache.get(target)?.get(key),
     keys: target => cache.get(target)?.keys() ?? [],

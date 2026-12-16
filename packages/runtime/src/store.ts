@@ -458,7 +458,7 @@ function track(target: object, prop: string | symbol, initialValue?: unknown) {
           : initialValue
     s = createPropertySignal(signals, prop, initial)
   }
-  s.signal() // subscribe
+  s?.signal() // subscribe
 }
 
 // Prototype stores supply their own dependencies. An own key can hide
@@ -478,7 +478,7 @@ function trackPresence(target: object, prop: string | symbol, initialValue?: boo
   if (!s) {
     s = createPropertySignal(signals, prop, trackedPresence(target, prop, initialValue))
   }
-  s.signal()
+  s?.signal()
 }
 
 function triggerPresence(target: object, prop: string | symbol) {
@@ -503,7 +503,7 @@ function trackDescriptor(
   if (!s) {
     s = createPropertySignal(signals, prop, descriptor, sameDescriptor)
   }
-  s.signal()
+  s?.signal()
 }
 
 function triggerDescriptor(target: object, prop: string | symbol) {

@@ -187,6 +187,38 @@ describe('devtools hook integration', () => {
     }
   })
 
+  it.each(['reader', 'selector'])(
+    'releases a key when DevTools stops its %s during registration',
+    role => {
+      const enabled = createSignal(false)
+      const owner = createRoot(() => createSelector(() => 1))
+      const seen: boolean[] = []
+      const stop = createEffect(() => {
+        if (enabled()) seen.push(owner.value(1))
+      })
+      const host = globalThis as typeof globalThis & {
+        __FICT_DEVTOOLS_HOOK__: { registerSignal: (id: number) => void }
+        __FICT_DEVTOOLS_SIGNALS__: Map<number, unknown>
+      }
+      let registered: number | undefined
+      host.__FICT_DEVTOOLS_HOOK__.registerSignal = id => {
+        registered = id
+        if (role === 'selector') owner.dispose()
+        else stop()
+      }
+      try {
+        batch(() => enabled(true))
+        expect(seen).toEqual([true])
+        expect(registered).toBeDefined()
+        expect(host.__FICT_DEVTOOLS_SIGNALS__.has(registered!)).toBe(false)
+        expect(lifecycleEvents.filter(e => e === `signal:${registered}:dispose`)).toHaveLength(1)
+      } finally {
+        stop()
+        owner.dispose()
+      }
+    },
+  )
+
   it('unregisters a selector key from DevTools when its last consumer leaves', () => {
     const owner = createRoot(() => createSelector(() => 1))
     const read = () => {

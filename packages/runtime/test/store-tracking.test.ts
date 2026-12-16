@@ -1,10 +1,33 @@
 import { describe, expect, it } from 'vitest'
 
 import { batch, createEffect, createRoot } from '../src/index'
+import { createSignal } from '../src/advanced'
 import { createStore } from '../src/store'
 import { __fictCreateStoreTracker } from '../src/store-tracking'
 
 describe('store property subscriptions', () => {
+  it('drops the initial property sample if initialization stops its only reader', () => {
+    const enabled = createSignal(false)
+    const target = {}
+    let stop: () => void
+    const tracker = __fictCreateStoreTracker<number>((_object, _key, value) => {
+      stop()
+      return value
+    })
+    stop = createEffect(() => {
+      if (enabled()) tracker.track(target, 'key', 1)
+    })
+    batch(() => enabled(true))
+    expect(tracker.get(target, 'key')).toBeUndefined()
+    const next = createEffect(() => tracker.track(target, 'key', 2))
+    try {
+      expect(tracker.get(target, 'key')?.pendingValue).toBe(2)
+    } finally {
+      next()
+    }
+    expect([...tracker.keys(target)]).toEqual([])
+  })
+
   it.each(['list', 'promotion', 'map'])(
     'keeps the replacement when an old reader detaches (%s)',
     mode => {
