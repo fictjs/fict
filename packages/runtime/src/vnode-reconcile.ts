@@ -24,7 +24,14 @@ import { __fictProp, createPropsProxy } from './props'
 import reconcileArrays from './reconcile'
 import { batch } from './scheduler'
 import { syncSelectValue } from './select-value'
-import { runRenderScope, setActiveSub, signal, untrack, type Signal } from './signal'
+import {
+  createScopeNode,
+  finishRenderScope,
+  setActiveSub,
+  signal,
+  untrack,
+  type Signal,
+} from './signal'
 import type { FictNode, FictVNode } from './types'
 
 // Components need stable prop accessors, while intrinsic elements need the raw
@@ -153,10 +160,12 @@ export function createVNodeReconciler(
       parent: root.mountBoundary,
       shouldDefer: deferMount,
     }
-    const previous = setActiveSub(undefined)
+    const scope = createScopeNode()
+    const previous = setActiveSub(scope)
     try {
       withRootContext(root, () => {
-        runRenderScope(() => {
+        let complete = false
+        try {
           const range = isHydratingActive() ? claimVNodeRange() : null
           const repair = range ? null : getPendingHydrationRepairToken()
           const restore = suppressHydrationClaimsForPendingRepair(repair)
@@ -183,7 +192,10 @@ export function createVNodeReconciler(
           } finally {
             restore()
           }
-        })
+          complete = true
+        } finally {
+          finishRenderScope(scope, complete)
+        }
       })
     } catch (error) {
       disposeBlock(block)

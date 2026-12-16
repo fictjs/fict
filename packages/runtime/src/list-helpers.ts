@@ -36,7 +36,8 @@ import {
   createSignal,
   flush,
   getSignalSubscriber,
-  runRenderScope,
+  createScopeNode,
+  finishRenderScope,
   setActiveSub,
   untrack,
   type Signal,
@@ -473,14 +474,15 @@ function createKeyedBlock<T>(
   }
   const nodeOwnerDocument = root.ownerDocument ?? hostRoot?.ownerDocument ?? document
   const prevRoot = pushRoot(root)
-  let nodes: Node[] = []
+  let nodes: Node[] | undefined
 
   // First, isolate from parent effect to prevent child effects from being
   // purged when the outer effect (e.g., performDiff) re-runs
-  const prevSub = setActiveSub(undefined)
+  const scope = createScopeNode()
+  const prevSub = setActiveSub(scope)
 
   try {
-    runRenderScope(() => {
+    try {
       const rendered = render(itemSig, indexSig ?? createStaticIndex(index), key)
       // If render returns real DOM nodes/arrays, preserve them to avoid
       // reparenting side-effects (tests may pre-insert them).
@@ -499,7 +501,9 @@ function createKeyedBlock<T>(
               : createElement(rendered as unknown as FictNode)
         nodes = toNodeArray(element, nodeOwnerDocument)
       }
-    })
+    } finally {
+      finishRenderScope(scope, nodes !== undefined)
+    }
   } catch (error) {
     try {
       destroyRoot(root)
@@ -509,7 +513,7 @@ function createKeyedBlock<T>(
       }
     }
     try {
-      removeNodes(nodes)
+      if (nodes) removeNodes(nodes)
     } catch (cleanupError) {
       if (typeof console !== 'undefined' && typeof console.error === 'function') {
         console.error('[fict] Failed to remove a rejected keyed list block.', cleanupError)

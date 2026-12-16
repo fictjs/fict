@@ -1896,21 +1896,26 @@ export function effectScope(fn: () => void): EffectScopeDisposer {
   return disposer as EffectScopeDisposer
 }
 
-// Render scopes are private to their root. An empty scope owns no work,
-// and a root destroyed by the render itself must release its children now.
-export function runRenderScope(fn: () => void): void {
-  const scope = collectScope(fn)
-  if (scope.deps) registerRootCleanup(effectScopeOper.bind(scope))
-}
-
-function collectScope(fn: () => void): EffectScopeNode {
-  const scope = {
+export function createScopeNode(): EffectScopeNode {
+  return {
     deps: undefined,
     depsTail: undefined,
     subs: undefined,
     subsTail: undefined,
     flags: 0,
   }
+}
+
+// Render scopes are isolated from the parent subscriber. A failed render
+// releases its children immediately, even if it never returned any nodes.
+export function finishRenderScope(scope: EffectScopeNode, complete: boolean): void {
+  activeSub = undefined
+  if (!complete) disposeNode(scope)
+  else if (scope.deps) registerRootCleanup(effectScopeOper.bind(scope))
+}
+
+function collectScope(fn: () => void): EffectScopeNode {
+  const scope = createScopeNode()
   const prevSub = activeSub
   if (prevSub !== undefined) link(scope, prevSub, 0)
   activeSub = scope
