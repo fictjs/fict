@@ -2567,6 +2567,24 @@ describe('DOM Module', () => {
       expect(node.nodeName.toLowerCase()).toBe('mi')
     })
 
+    it.each([
+      ['<circle/>', true, 'http://www.w3.org/2000/svg'],
+      ['<mi>x</mi>', false, 'http://www.w3.org/1998/Math/MathML'],
+    ] as const)(
+      'preserves forced fragment roots and namespace in repeated clones of %s',
+      (html, svg, namespace) => {
+        const clone = template(html, false, svg, !svg, true)
+        const first = clone() as DocumentFragment
+        const second = clone() as DocumentFragment
+        expect(first.nodeType).toBe(Node.DOCUMENT_FRAGMENT_NODE)
+        expect(first.ownerDocument).toBe(document)
+        expect(first.childNodes).toHaveLength(1)
+        expect(first.firstElementChild?.namespaceURI).toBe(namespace)
+        expect(second.firstChild).not.toBe(first.firstChild)
+        expect(second.firstElementChild?.namespaceURI).toBe(namespace)
+      },
+    )
+
     it('provides cloneNode property for compatibility', () => {
       const factory = template('<div>Test</div>') as { cloneNode?: () => Node }
 

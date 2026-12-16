@@ -1020,53 +1020,21 @@ export function template(
 
   const create = (ownerDocument: Document): Node => {
     const t = ownerDocument.createElement('template')
+    const tag = isSVG ? 'svg' : isMathML ? 'math' : null
+    t.innerHTML = tag ? `<${tag}>${html}</${tag}>` : html
+    const content = tag ? t.content.firstChild! : t.content
+    if (!forceFragment && content.childNodes.length === 1) return content.firstChild!
+    if (isDev && !forceFragment) {
+      const namespace = isSVG ? ' SVG' : isMathML ? ' MathML' : ''
+      console.warn(`[fict] Multi-root${namespace} template.`)
+    }
+    if (!tag) return content
 
-    if (isSVG) {
-      // fix: Wrap HTML in <svg> to parse content in SVG namespace
-      // Then extract the actual content (firstChild of the wrapper svg)
-      t.innerHTML = `<svg>${html}</svg>`
-      const wrapper = (t as HTMLTemplateElement).content.firstChild!
-      // Dev check for multi-root SVG templates
-      if (isDev && !forceFragment && wrapper.childNodes.length !== 1) {
-        console.warn('[fict] Multi-root SVG template.')
-      }
-      if (!forceFragment && wrapper.childNodes.length === 1) {
-        return wrapper.firstChild!
-      }
-      // Preserve all root nodes by returning a fragment
-      const fragment = ownerDocument.createDocumentFragment()
-      fragment.append(...Array.from(wrapper.childNodes))
-      return fragment
-    }
-    if (isMathML) {
-      // fix: Wrap HTML in <math> to parse content in MathML namespace
-      // Then extract the actual content (firstChild of the wrapper math)
-      t.innerHTML = `<math>${html}</math>`
-      const wrapper = (t as HTMLTemplateElement).content.firstChild!
-      // Dev check for multi-root MathML templates
-      if (isDev && !forceFragment && wrapper.childNodes.length !== 1) {
-        console.warn('[fict] Multi-root MathML template.')
-      }
-      if (!forceFragment && wrapper.childNodes.length === 1) {
-        return wrapper.firstChild!
-      }
-      // Preserve all root nodes by returning a fragment
-      const fragment = ownerDocument.createDocumentFragment()
-      fragment.append(...Array.from(wrapper.childNodes))
-      return fragment
-    }
-
-    t.innerHTML = html
-    const content = (t as HTMLTemplateElement).content
-    // Dev check for multi-root templates
-    if (isDev && !forceFragment && content.childNodes.length !== 1) {
-      console.warn('[fict] Multi-root template.')
-    }
-    if (!forceFragment && content.childNodes.length === 1) {
-      return content.firstChild!
-    }
-    // Preserve all root nodes by returning a fragment
-    return content
+    // Remove the namespace wrapper without materializing or spreading a
+    // live NodeList. Preserve the order and document of all fragment roots.
+    const fragment = ownerDocument.createDocumentFragment()
+    while (content.firstChild) fragment.appendChild(content.firstChild)
+    return fragment
   }
 
   const getBase = (ownerDocument: Document): Node => {
