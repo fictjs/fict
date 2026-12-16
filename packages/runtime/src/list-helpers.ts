@@ -417,7 +417,9 @@ function createKeyedListContainer<T = unknown>(
       container.currentNodes = []
       container.nextNodes = []
       container.orderedBlocks.length = 0
-      container.nextOrderedBlocks.length = 0
+      // An in-flight first render can still be collecting rows for rollback.
+      // Release the handle's reference without truncating its local order.
+      container.nextOrderedBlocks = []
       container.duplicateKeyIdentities.clear()
     }
     if (failure) throw failure.error
@@ -828,7 +830,6 @@ function createFineGrainedKeyedList<T>(
           return
         }
 
-        const createdBlocks: KeyedBlock<T>[] = []
         try {
           hydrateRange(
             container.startMarker.nextSibling,
@@ -861,16 +862,15 @@ function createFineGrainedKeyedList<T>(
                   namespace,
                   parent,
                 )
-                createdBlocks.push(block)
+                nextOrderedBlocks.push(block)
                 if (!inputs) break
                 block.position = entryIndex
                 blocks.set(identityKey, block)
-                nextOrderedBlocks.push(block)
               }
             },
           )
         } catch (error) {
-          rollbackKeyedBlocks(createdBlocks)
+          rollbackKeyedBlocks(nextOrderedBlocks)
           blocks.clear()
           nextOrderedBlocks.length = 0
           container.duplicateKeyIdentities.clear()
@@ -884,7 +884,7 @@ function createFineGrainedKeyedList<T>(
           throw error
         }
         if (!inputs) {
-          rollbackKeyedBlocks(createdBlocks)
+          rollbackKeyedBlocks(nextOrderedBlocks)
           return
         }
 
@@ -894,7 +894,7 @@ function createFineGrainedKeyedList<T>(
         container.currentNodes = [container.startMarker, ...collectBetween(), container.endMarker]
         container.nextNodes.length = 0
 
-        const mountFailure = mountKeyedBlocks(createdBlocks, blocks)
+        const mountFailure = mountKeyedBlocks(nextOrderedBlocks, blocks)
         if (mountFailure) throw mountFailure.error
 
         return
@@ -934,7 +934,9 @@ function createFineGrainedKeyedList<T>(
       }
 
       nextOrderedBlocks.length = 0
-      const createdBlocks: KeyedBlock<T>[] = []
+      // Starting from an empty list, every staged row is new. That order
+      // doubles as the rollback and mount list, including duplicate keys.
+      const createdBlocks: KeyedBlock<T>[] = prevCount ? [] : nextOrderedBlocks
       let mismatchCount = 0
       let mismatchFirst = -1
       let mismatchSecond = -1
@@ -992,7 +994,7 @@ function createFineGrainedKeyedList<T>(
           }
 
           block.position = i
-          nextOrderedBlocks.push(block)
+          if (prevCount) nextOrderedBlocks.push(block)
           if (mismatchCount < 3 && prevOrderedBlocks[i] !== block) {
             if (mismatchCount === 0) mismatchFirst = i
             else if (mismatchCount === 1) mismatchSecond = i

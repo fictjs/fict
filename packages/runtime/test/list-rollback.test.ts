@@ -192,6 +192,46 @@ describe('keyed list update rollback', () => {
     expect(destroyed).toEqual([5, 4, 3, 2, 5, 1])
   })
 
+  it.each([false, true])(
+    'rolls back the full initial order if a later row disposes the list (hydrating = %s)',
+    hydrating => {
+      const host = document.createElement('div')
+      const pending = document.createDocumentFragment()
+      const destroyed: number[] = []
+      const mounted: number[] = []
+      if (hydrating) __fictEnterHydration()
+      const list = createKeyedList(
+        () => [1, 2, 3],
+        item => item,
+        item => {
+          const id = item()
+          const node = document.createTextNode(String(id))
+          pending.append(node)
+          onMount(() => {
+            mounted.push(id)
+          })
+          onDestroy(() => {
+            destroyed.push(id)
+          })
+          if (id === 2) list.dispose()
+          return [node]
+        },
+      )
+      try {
+        host.append(list.marker)
+        if (hydrating) withHydration(host, () => list.flush?.())
+        else list.flush?.()
+        expect(host.childNodes).toHaveLength(0)
+        expect(pending.childNodes).toHaveLength(0)
+        expect(destroyed).toEqual([1, 2])
+        expect(mounted).toEqual([])
+      } finally {
+        if (hydrating) __fictExitHydration()
+        list.dispose()
+      }
+    },
+  )
+
   it('releases earlier blocks when initial hydration fails partway through', () => {
     const host = document.createElement('div')
     document.body.append(host)
