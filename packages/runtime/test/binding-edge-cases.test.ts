@@ -2737,6 +2737,49 @@ describe('Binding Edge Cases', () => {
       }
     })
 
+    it('bounds cleanup records when a long-lived owner removes listeners on fresh nodes', () => {
+      const root = createRootContext()
+      try {
+        withRootContext(root, () => {
+          for (let index = 0; index < 100; index++) {
+            const button = document.createElement('button')
+            addEventListener(button, 'click', () => {}, true)
+            addEventListener(button, 'focus', () => {})
+            addEventListener(button, 'click', null, true)
+            addEventListener(button, 'focus', null)
+          }
+        })
+        expect(root.cleanups.length).toBeLessThanOrEqual(2)
+      } finally {
+        destroyRoot(root)
+      }
+    })
+
+    it('preserves cleanup order across listeners, unrelated cleanups and removal errors', () => {
+      const root = createRootContext()
+      const node = document.createElement('button')
+      const order: string[] = []
+      const failure = new Error('remove failed')
+      const remove = node.removeEventListener.bind(node)
+      vi.spyOn(node, 'removeEventListener').mockImplementation((name, listener, options) => {
+        remove(name, listener, options)
+        order.push(name)
+        if (name === 'fourth') throw failure
+      })
+      withRootContext(root, () => {
+        addEventListener(node, 'first', () => {})
+        addEventListener(node, 'second', () => {})
+        root.cleanups.push(() => {
+          order.push('other')
+        })
+        addEventListener(node, 'third', () => {})
+        addEventListener(node, 'fourth', () => {})
+        addEventListener(node, 'fifth', () => {})
+      })
+      expect(() => destroyRoot(root)).toThrow(failure)
+      expect(order).toEqual(['fifth', 'fourth', 'third', 'other', 'second', 'first'])
+    })
+
     it('allows an explicit registration to rearm a consumed native once listener', () => {
       const button = document.createElement('button')
       const handler = vi.fn()

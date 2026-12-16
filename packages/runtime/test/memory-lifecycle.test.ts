@@ -203,6 +203,24 @@ describe('Memory and Lifecycle Tests', () => {
   )
 
   it.skipIf(!collect).each([false, true])(
+    'collects detached elements after their listeners are removed (delegated: %s)',
+    async delegated => {
+      const owner = createRoot(() => {
+        const button = document.createElement('button')
+        addEventListener(button, 'click', () => button.focus(), delegated)
+        addEventListener(button, 'click', null, delegated)
+        return new WeakRef(button)
+      })
+      try {
+        await collectGarbage()
+        expect(owner.value.deref()).toBeUndefined()
+      } finally {
+        owner.dispose()
+      }
+    },
+  )
+
+  it.skipIf(!collect).each([false, true])(
     'releases manually removed handlers before their owner is disposed (delegated: %s)',
     async delegated => {
       const button = document.createElement('button')

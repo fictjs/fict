@@ -93,8 +93,25 @@ const CHILDREN_BINDING_CACHE = Symbol('fict:children-binding-cache')
 const SPREAD_STATE_CACHE = Symbol('fict:spread-state-cache')
 const EVENT_ERROR_ROOTS = new WeakMap<EventTarget, RootContext>()
 const EVENT_CLEANUPS = Symbol('fict:event-cleanups')
-type EventRegistry = Record<string, WeakMap<Element | EventListener, Element>>
-type EventOwner = RootContext & { [EVENT_CLEANUPS]?: EventRegistry | undefined }
+
+interface EventGroup {
+  last: OwnedEvent | undefined
+  cleanup: Cleanup
+}
+
+interface OwnedEvent {
+  group: EventGroup | undefined
+  handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined
+  rootRef: RootContext | undefined
+  eventName: string
+  node: Element
+  key: string
+  prev: OwnedEvent | undefined
+  next: OwnedEvent | undefined
+}
+type EventOwner = RootContext & { [EVENT_CLEANUPS]?: EventGroup | undefined }
+type Invoker = EventListener & { [EVENT_CLEANUPS]: OwnedEvent }
+
 const NON_REACTIVE_FN_MARKER = Symbol.for('fict:non-reactive-fn')
 const REACTIVE_FN_MARKER = Symbol.for('fict:reactive-fn')
 const NON_REACTIVE_FN_REGISTRY_KEY = Symbol.for('fict:non-reactive-fn-registry')
@@ -2316,70 +2333,81 @@ export function addEventListener(
   delegate?: boolean,
   options?: boolean | AddEventListenerOptions,
 ): void {
+  const owner = getCurrentRoot()
+  const key = delegate ? `$$${name}` : getEventListenerStoreKey(name, options)
+  let listener: Invoker | undefined
   if (delegate) {
-    const key = `$$${name}`
-    const dataKey = `${key}Data`
-    const host = node as unknown as Record<string, unknown>
-    const rootRef = getCurrentRoot()
-    if (!handler) {
-      host[key] = undefined
-      host[dataKey] = undefined
-      return
+    const host = node as unknown as Record<string, Invoker | undefined>
+    if (handler) {
+      delegateEvents([name], resolveDelegationDocument(node, owner))
+      listener = createEventInvoker(name, handler, node, owner, key)
     }
-
-    delegateEvents([name], resolveDelegationDocument(node, rootRef))
-    const wrapped = createEventInvoker(name, handler, node, rootRef)
-    host[key] = wrapped
-    host[dataKey] = undefined
-    if (rootRef) ownEventCleanup(rootRef, node, key, wrapped)
-    return
+    const previous = host[key]
+    host[key] = listener
+    host[key + 'Data'] = undefined
+    releaseEvent(node, key, previous)
+  } else {
+    removeStoredEventListener(node, name, key)
+    if (!handler) return
+    listener = createEventInvoker(name, handler, node, owner, key)
+    node.addEventListener(name, listener, options)
+    getStoredEventListenerStore(node).set(key, { listener, handler, owner, options })
   }
-
-  const rootRef = getCurrentRoot()
-  const key = getEventListenerStoreKey(name, options)
-  removeStoredEventListener(node, name, key)
-  if (!handler) return
-  const wrapped = createEventInvoker(name, handler, node, rootRef)
-  node.addEventListener(name, wrapped, options)
-  getStoredEventListenerStore(node).set(key, {
-    listener: wrapped,
-    handler,
-    owner: rootRef,
-    options,
-  })
-  if (rootRef) ownEventCleanup(rootRef, node, key, name)
+  if (owner && listener) ownEventCleanup(owner, listener[EVENT_CLEANUPS])
 }
 
-// One weak table per owner and event key. The element records that its cleanup
-// is registered. Delegated invokers point back to their element without a
-// retained closure over the handler after it has been replaced or removed.
-function ownEventCleanup(
-  owner: EventOwner,
-  node: Element,
-  key: string,
-  listener: EventListener | string,
-): void {
-  const first = !owner[EVENT_CLEANUPS]
-  const registry: EventRegistry = (owner[EVENT_CLEANUPS] ??= {})
-  const nodes = hasOwn.call(registry, key) ? registry[key]! : (registry[key] = new WeakMap())
-  const nativeName = typeof listener === 'string' ? listener : undefined
-  if (typeof listener !== 'string') nodes.set(listener, node)
-  if (nodes.has(node)) return
-  nodes.set(node, node)
-  registerRootCleanup(() => {
-    // Root cleanups are LIFO. Drop all event tables after the last listener,
-    // including when a still-live root is cleared and then reused.
-    if (first) owner[EVENT_CLEANUPS] = undefined
-    nodes.delete(node)
-    if (nativeName !== undefined) {
-      removeStoredEventListener(node, nativeName, key, owner)
-    } else {
-      const host = node as unknown as Record<string, unknown>
-      if (nodes.get(host[key] as EventListener) !== node) return
-      host[key] = undefined
-      host[key + 'Data'] = undefined
-    }
-  })
+// Adjacent listener registrations share a cleanup. Stop a group at the
+// next unrelated root cleanup to preserve LIFO order. Unlink replacements
+// immediately so even a long-lived owner can release the detached element.
+function releaseEvent(node: Element, key: string, listener: EventListener | undefined): void {
+  const entry = (listener as Invoker | undefined)?.[EVENT_CLEANUPS]
+  if (entry?.node === node && entry.key === key) unlinkEvent(entry)
+}
+
+function unlinkEvent(entry: OwnedEvent): void {
+  const { prev, next, group } = entry
+  if (!group) return
+  entry.group = undefined
+  entry.prev = entry.next = undefined
+  if (prev) prev.next = next
+  if (next) next.prev = prev
+  else group.last = prev
+}
+
+function createEventGroup(owner: EventOwner): EventGroup {
+  const group: EventGroup = {
+    last: undefined,
+    cleanup() {
+      const entry = group.last
+      if (entry) unlinkEvent(entry)
+      // Let the normal cleanup loop handle exceptions and reentrant work.
+      if (group.last) owner.cleanups.push(group.cleanup)
+      else if (owner[EVENT_CLEANUPS] === group) owner[EVENT_CLEANUPS] = undefined
+      if (!entry) return
+      const { node, key } = entry
+      if (key[0] === ':') {
+        removeStoredEventListener(node, entry.eventName, key, owner)
+      } else {
+        const host = node as unknown as Record<string, Invoker | undefined>
+        if (host[key]?.[EVENT_CLEANUPS] !== entry) return
+        host[key] = undefined
+        host[key + 'Data'] = undefined
+      }
+    },
+  }
+  return group
+}
+
+function ownEventCleanup(owner: EventOwner, entry: OwnedEvent): void {
+  const current = owner[EVENT_CLEANUPS]
+  const reuse = current && owner.cleanups[owner.cleanups.length - 1] === current.cleanup
+  const group = reuse ? current : (owner[EVENT_CLEANUPS] = createEventGroup(owner))
+  const prev = group.last
+  entry.group = group
+  entry.prev = prev
+  if (prev) prev.next = entry
+  group.last = entry
+  if (!reuse) registerRootCleanup(group.cleanup)
 }
 
 function assignEventListener(
@@ -2443,6 +2471,7 @@ function removeStoredEventListener(
   if (expectedOwner && entry.owner !== expectedOwner) return
 
   node.removeEventListener(name, entry.listener, entry.options)
+  if (!expectedOwner) releaseEvent(node, key, entry.listener)
   store.delete(key)
   if (store.size === 0) {
     delete host[EVENT_LISTENER_CACHE]
@@ -2482,34 +2511,51 @@ function invokeEventTuple(tuple: EventHandlerTuple, event: Event, node: EventTar
   )
 }
 
+// The invoker and its cleanup share one record. Bound listeners always use
+// the registration root, even when an event crosses a portal or document.
 function createEventInvoker(
   eventName: string,
   handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
   node: Element,
   rootRef: RootContext | undefined,
-): EventListener {
-  return (event: Event) =>
-    withRootContext(rootRef, () =>
-      runOutsideComponentRender(() => {
-        try {
-          // A reactive handler can select either a callback or a data tuple.
-          // Resolve it at dispatch time before deciding how to invoke it.
-          const current = resolveEventHandlerValue(handler)
-          if (Array.isArray(current)) {
-            invokeEventTuple(current as EventHandlerTuple, event, node)
-            return
-          }
-          callEventHandler(current, event, node)
-        } catch (err) {
-          if (
-            handleError(err, { source: 'event', eventName }, getEventErrorRoot(node) ?? rootRef)
-          ) {
-            return
-          }
-          throw err
+  key = '',
+): Invoker {
+  const entry: OwnedEvent = {
+    group: undefined,
+    handler,
+    rootRef,
+    eventName,
+    node,
+    key,
+    prev: undefined,
+    next: undefined,
+  }
+  const invoke = invokeListener.bind(entry) as Invoker
+  invoke[EVENT_CLEANUPS] = entry
+  return invoke
+}
+
+function invokeListener(this: OwnedEvent, event: Event): void {
+  const { eventName, node, rootRef, handler } = this
+  withRootContext(rootRef, () =>
+    runOutsideComponentRender(() => {
+      try {
+        // A reactive handler can select either a callback or a data tuple.
+        // Resolve it at dispatch time before deciding how to invoke it.
+        const current = resolveEventHandlerValue(handler)
+        if (Array.isArray(current)) {
+          invokeEventTuple(current as EventHandlerTuple, event, node)
+          return
         }
-      }),
-    )
+        callEventHandler(current, event, node)
+      } catch (err) {
+        if (handleError(err, { source: 'event', eventName }, getEventErrorRoot(node) ?? rootRef)) {
+          return
+        }
+        throw err
+      }
+    }),
+  )
 }
 
 // ============================================================================
