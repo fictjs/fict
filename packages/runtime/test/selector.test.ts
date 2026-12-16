@@ -317,6 +317,63 @@ describe('selector predicates', () => {
     }
   })
 
+  it('compares against the published result when an object is invalidated in place', () => {
+    const item = { id: 1 }
+    const source = createSignal(item, { equals: false })
+    const seen: boolean[][] = []
+    const owner = createRoot(() => {
+      const matches = createSelector<typeof item, number>(
+        () => source(),
+        (key, value) => key === value.id,
+      )
+      createEffect(() => {
+        seen.push([matches(1), matches(2)])
+      })
+    })
+    try {
+      item.id = 2
+      batch(() => source(item))
+      batch(() => source({ id: 3 }))
+      expect(seen).toEqual([
+        [true, false],
+        [false, true],
+        [false, false],
+      ])
+    } finally {
+      owner.dispose()
+    }
+  })
+
+  it('publishes custom predicate changes only after all keys compare successfully', () => {
+    const source = createSignal(1)
+    const seen: boolean[][] = []
+    const owner = createRoot(() => {
+      const matches = createSelector<number>(
+        () => source(),
+        (key, value) => {
+          if (key === 2 && value === 2) throw new Error('comparison failed')
+          return key === value
+        },
+      )
+      const first = createMemo(() => matches(1))
+      createEffect(() => {
+        seen.push([first(), matches(2)])
+      })
+      return first
+    })
+    try {
+      expect(() => batch(() => source(2))).toThrow('comparison failed')
+      expect(owner.value()).toBe(true)
+      batch(() => source(3))
+      expect(seen).toEqual([
+        [true, false],
+        [false, false],
+      ])
+    } finally {
+      owner.dispose()
+    }
+  })
+
   it('compares keys with the source instead of comparing successive sources', () => {
     const selected = createSignal(1)
     const values: boolean[] = []
@@ -470,7 +527,7 @@ describe('selector subscriptions', () => {
       for (let i = 1; i <= 1000; i++) batch(() => key(i))
       comparisons = 0
       batch(() => selected(1000))
-      expect(comparisons).toBe(2)
+      expect(comparisons).toBe(1)
       expect(owner.value.cleanups).toHaveLength(2)
     } finally {
       owner.dispose()

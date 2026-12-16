@@ -2682,7 +2682,7 @@ export function createSelector<T, U = T>(
       observers.selector = effect
     }
     const next = read!()
-    if (!read || current === next) return
+    if (!read || (usesStrictEquality && current === next)) return
     if (!observers.size) {
       current = next
       return
@@ -2694,17 +2694,19 @@ export function createSelector<T, U = T>(
       // default selector predicate uses strict equality, so NaN never matches.
       if (next === next) observers.get(next as unknown as U)?.signal(true)
     } else {
-      const updates: [KeyedSignal<U, boolean>, boolean][] = []
-      for (const [key, observer] of observers) {
-        const wasSelected = equalityFn(key, current)
-        const isSelected = equalityFn(key, next)
+      // The old source may have changed in place. Compare once per key
+      // against the last published answer, including uncommitted writes.
+      let updates: [KeyedSignal<U, boolean>, boolean][] | undefined
+      for (const observer of observers.values()) {
+        const isSelected = equalityFn(observer.key, next)
         if (!read) return
-        if (wasSelected !== isSelected) {
-          updates.push([observer, isSelected])
+        if (observer.pendingValue !== isSelected) {
+          ;(updates ??= []).push([observer, isSelected])
         }
       }
-      for (const [observer, isSelected] of updates) {
-        observer.signal(isSelected)
+      // Finish every comparison before publishing in case a predicate throws.
+      if (updates) {
+        for (const [observer, isSelected] of updates) observer.signal(isSelected)
       }
     }
 
