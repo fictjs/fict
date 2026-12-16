@@ -451,6 +451,19 @@ export function unwrap<T>(value: MaybeReactive<T>): T {
   return isReactive(value) ? (value as () => T)() : value
 }
 
+function callEventFunction(
+  fn: EventListener,
+  receiver: EventTarget | undefined,
+  event: Event,
+  hasData: boolean,
+  dataOnly: boolean,
+  data: unknown,
+): unknown {
+  if (!hasData) return fn.call(receiver, event)
+  if (dataOnly) return (fn as (data: unknown) => unknown).call(receiver, data)
+  return (fn as (data: unknown, e: Event) => unknown).call(receiver, data, event)
+}
+
 /**
  * Invoke an event handler or handler accessor in a safe way.
  * Supports handlers that return another handler and handlers that expect an
@@ -471,31 +484,18 @@ export function callEventHandler(
     ? undefined
     : ((node ?? event.currentTarget ?? undefined) as EventTarget | undefined)
   const hasData = hasDataOverride ?? (dataOnly || data !== undefined)
-  const invoke = (fn: EventListenerOrEventListenerObject | null | undefined): void => {
-    if (typeof fn === 'function') {
-      const result = !hasData
-        ? (fn as EventListener).call(context, event)
-        : dataOnly
-          ? (fn as (data: unknown) => unknown).call(context, data)
-          : (fn as (data: unknown, e: Event) => unknown).call(context, data, event)
-
-      if (typeof result === 'function' && result !== fn) {
-        if (!hasData) {
-          ;(result as EventListener).call(context, event)
-        } else if (dataOnly) {
-          ;(result as (data: unknown) => unknown).call(context, data)
-        } else {
-          ;(result as (data: unknown, e: Event) => unknown).call(context, data, event)
-        }
-      } else if (result && typeof (result as EventListenerObject).handleEvent === 'function') {
-        ;(result as EventListenerObject).handleEvent.call(result as EventListenerObject, event)
-      }
-    } else if (fn && typeof fn.handleEvent === 'function') {
-      fn.handleEvent.call(fn, event)
+  if (typeof handler === 'function') {
+    const result = callEventFunction(handler, context, event, hasData, dataOnly, data)
+    // Handler accessors can resolve to a handler. Only follow one level.
+    if (typeof result === 'function' && result !== handler) {
+      callEventFunction(result as EventListener, context, event, hasData, dataOnly, data)
+      return
     }
+    handler = result as EventListenerObject | undefined
   }
-
-  invoke(handler)
+  if (handler && typeof handler.handleEvent === 'function') {
+    handler.handleEvent.call(handler, event)
+  }
 }
 
 // ============================================================================
@@ -2564,26 +2564,25 @@ function createEventInvoker(
 }
 
 function invokeListener(this: OwnedEvent, event: Event): void {
-  const { eventName, node, rootRef, handler } = this
-  withRootContext(rootRef, () =>
-    runOutsideComponentRender(() => {
-      try {
-        // A reactive handler can select either a callback or a data tuple.
-        // Resolve it at dispatch time before deciding how to invoke it.
-        const current = resolveEventHandlerValue(handler)
-        if (Array.isArray(current)) {
-          invokeEventTuple(current as EventHandlerTuple, event, node)
-          return
-        }
-        callEventHandler(current, event, node)
-      } catch (err) {
-        if (handleError(err, { source: 'event', eventName }, getEventErrorRoot(node) ?? rootRef)) {
-          return
-        }
-        throw err
-      }
-    }),
-  )
+  withRootContext(this.rootRef, invokeInRoot, this, event)
+}
+
+function invokeInRoot(entry: OwnedEvent, event: Event): void {
+  runOutsideComponentRender(dispatchListener, entry, event)
+}
+
+function dispatchListener(entry: OwnedEvent, event: Event): void {
+  const { eventName, node, rootRef, handler } = entry
+  try {
+    // A reactive handler can select either a callback or a data tuple.
+    const current = resolveEventHandlerValue(handler)
+    if (Array.isArray(current)) invokeEventTuple(current as EventHandlerTuple, event, node)
+    else callEventHandler(current, event, node)
+  } catch (err) {
+    if (!handleError(err, { source: 'event', eventName }, getEventErrorRoot(node) ?? rootRef)) {
+      throw err
+    }
+  }
 }
 
 // ============================================================================

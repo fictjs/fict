@@ -3137,6 +3137,31 @@ describe('Binding Edge Cases', () => {
   })
 
   describe('callEventHandler', () => {
+    it.each([true, false])(
+      'forwards explicit undefined data exactly once (dataOnly=%s)',
+      dataOnly => {
+        const button = document.createElement('button')
+        const event = new Event('click')
+        const extra = vi.fn()
+        const callback = vi.fn(() => extra)
+        const factory = vi.fn(() => callback)
+        callEventHandler(factory, event, button, undefined, dataOnly, false, true)
+        for (const fn of [factory, callback]) {
+          expect(fn.mock.calls).toEqual([dataOnly ? [undefined] : [undefined, event]])
+          expect(fn.mock.contexts[0]).toBe(button)
+        }
+        expect(extra).not.toHaveBeenCalled()
+      },
+    )
+
+    it('does not invoke a self-returning event handler a second time', () => {
+      const handler = vi.fn(function self(): unknown {
+        return handler
+      })
+      callEventHandler(handler, new Event('click'))
+      expect(handler).toHaveBeenCalledOnce()
+    })
+
     it('handles EventListenerObject', () => {
       const event = new Event('click')
       const handlerObject = {
