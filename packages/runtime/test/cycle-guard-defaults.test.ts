@@ -83,6 +83,23 @@ describe('cycle guard defaults', () => {
     }
   })
 
+  it('preserves configured errors across partial option changes and resets in production', async () => {
+    const mod = await loadCycleGuardForEnv('production')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    mod.setCycleProtectionOptions({ enabled: true, devMode: true })
+    mod.setCycleProtectionOptions({ maxEffectRunsPerFlush: 0, maxRootReentrantDepth: 0 })
+    mod.beginFlushGuard()
+    expect(() => mod.beforeEffectRunGuard()).toThrow('flush-budget-exceeded')
+    expect(() => mod.enterRootGuard({})).toThrow('root-reentry')
+    mod.endFlushGuard()
+    mod.resetCycleProtectionStateForTests()
+    mod.setCycleProtectionOptions({ enabled: true, maxEffectRunsPerFlush: 0 })
+    mod.beginFlushGuard()
+    expect(mod.beforeEffectRunGuard()).toBe(false)
+    expect(warn).toHaveBeenCalledTimes(1)
+    mod.endFlushGuard()
+  })
+
   it('reports production guard trips without trusting optional DevTools methods', async () => {
     const mod = await loadCycleGuardForEnv('production')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})

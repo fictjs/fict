@@ -39,7 +39,7 @@ export const CYCLE_PROTECTION_HARD_LIMITS = Object.freeze({
   windowSize: HARD_WINDOW_SIZE,
 })
 
-const defaultOptions = {
+const defaultOptions: Required<CycleProtectionOptions> = {
   // Configurable diagnostics remain DX-first. The hard tier below is always active.
   enabled: isDev,
   maxFlushCyclesPerMicrotask: 10_000,
@@ -54,10 +54,11 @@ const defaultOptions = {
   backoffWarningRatio: 0.5,
 }
 
-let enabled = defaultOptions.enabled
-let options: Required<CycleProtectionOptions> = {
-  ...defaultOptions,
-} as Required<CycleProtectionOptions>
+// Production bundles that never configure diagnostics can omit their messages
+// and defaults. Keep the hard ceilings and observer notifications unconditional.
+let enabled = isDev
+let throwOnCycle = isDev
+let options = defaultOptions
 
 const anonymousEffect = {}
 let effectRunCounts = new WeakMap<object, number>()
@@ -81,10 +82,12 @@ function setCycleProtectionOptions(opts: CycleProtectionOptions): void {
     windowWarned = false
   }
   options = { ...options, ...opts }
+  throwOnCycle = options.devMode
 }
 
 function resetCycleProtectionStateForTests(): void {
-  options = { ...defaultOptions } as Required<CycleProtectionOptions>
+  options = defaultOptions
+  throwOnCycle = defaultOptions.devMode
   enabled = defaultOptions.enabled
   effectRunsThisFlush = 0
   effectRunCounts = new WeakMap<object, number>()
@@ -139,7 +142,7 @@ function beforeEffectRunGuard(effect: object = anonymousEffect): boolean {
 
   if (next > limit) {
     const message = `[fict] cycle protection triggered: flush-budget-exceeded`
-    if (options.devMode) {
+    if (throwOnCycle) {
       throw new Error(
         message +
           `\n  - Effect runs: ${next} for one effect, Limit: ${limit}` +
@@ -173,7 +176,7 @@ function enterRootGuard(root: object): boolean {
   const limit = effectiveRootReentrantLimit()
   if (depth > limit) {
     const message = `[fict] cycle protection triggered: root-reentry`
-    if (options.devMode) {
+    if (throwOnCycle) {
       throw new Error(
         message +
           `\n  - Re-entry depth: ${depth}, Max allowed: ${limit}` +
