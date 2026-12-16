@@ -619,7 +619,9 @@ function detachLink(
   const prevSub = lnk.prevSub
 
   if (nextDep !== undefined) nextDep.prevDep = prevDep
-  else sub.depsTail = prevDep
+  // During tracking this is the last dependency read, which can precede
+  // unvisited links from the previous run. Only its own removal moves it.
+  if (sub.depsTail === lnk) sub.depsTail = prevDep
   if (prevDep !== undefined) prevDep.nextDep = nextDep
   else sub.deps = nextDep
 

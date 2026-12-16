@@ -25,6 +25,7 @@ import {
   effect as rawEffect,
   effectScope as rawEffectScope,
   effectWithCleanup as rawEffectWithCleanup,
+  getActiveSub,
   signal as rawSignal,
 } from '../src/signal'
 
@@ -36,6 +37,47 @@ const tick = () =>
   )
 
 describe('signal runtime robustness', () => {
+  it('rewinds the tracking cursor when a one-shot child exits before the old tail', () => {
+    const source = rawSignal(0)
+    const last = rawSignal(0)
+    const cursors: boolean[] = []
+    const seen: number[] = []
+    const stop = rawEffect(() => {
+      if (source()) {
+        const owner = getActiveSub()!
+        const previous = owner.depsTail
+        createRenderEffect(() => {})
+        cursors.push(owner.depsTail === previous)
+      }
+      seen.push(last())
+    })
+    rawBatch(() => source(1))
+    rawBatch(() => last(2))
+    stop()
+    expect(cursors).toEqual([true, true])
+    expect(seen).toEqual([0, 0, 2])
+  })
+
+  it('does not retain unread dependencies when a rerun stops the previous last child', () => {
+    const source = rawSignal(0)
+    const stale = rawSignal(0)
+    let stopChild: () => void
+    const seen: number[] = []
+    const stop = rawEffect(() => {
+      const version = source()
+      seen.push(version)
+      if (version === 0) {
+        stale()
+        stopChild = rawEffect(() => {})
+      } else stopChild()
+    })
+    rawBatch(() => source(1))
+    rawBatch(() => stale(1))
+    rawBatch(() => source(2))
+    stop()
+    expect(seen).toEqual([0, 1, 2])
+  })
+
   it('keeps subscriber order and tail intact when unlinking from either end or the middle', () => {
     const source = createScopeNode()
     const a = createScopeNode()
