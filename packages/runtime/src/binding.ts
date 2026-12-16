@@ -2056,13 +2056,20 @@ declare global {
  * ```
  */
 export function delegateEvents(eventNames: string[], doc: Document = window.document): void {
-  const e = (doc[$$EVENTS] as Set<string>) || (doc[$$EVENTS] = new Set<string>())
-  for (let i = 0, l = eventNames.length; i < l; i++) {
-    const name = eventNames[i]!
-    if (!e.has(name)) {
-      e.add(name)
-      doc.addEventListener(name, globalEventHandler)
-    }
+  for (let i = 0, l = eventNames.length; i < l; i++) delegateEvent(eventNames[i]!, doc)
+}
+
+function delegateEvent(name: string, doc: Document): void {
+  const events = (doc[$$EVENTS] as Set<string>) || (doc[$$EVENTS] = new Set<string>())
+  if (events.has(name)) return
+  // Reserve the name across reentrant registrations, but allow a failed
+  // document listener to be retried by the next binding.
+  events.add(name)
+  try {
+    doc.addEventListener(name, globalEventHandler)
+  } catch (error) {
+    events.delete(name)
+    throw error
   }
 }
 
@@ -2246,7 +2253,7 @@ function setEventListener(
   if (delegate) {
     const host = node as unknown as Record<string, Invoker | undefined>
     if (handler) {
-      delegateEvents([name], resolveDelegationDocument(node, owner))
+      delegateEvent(name, resolveDelegationDocument(node, owner))
       listener = createEventInvoker(name, handler, node, owner, key)
     }
     const previous = host[key]

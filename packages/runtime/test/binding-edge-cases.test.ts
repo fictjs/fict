@@ -2940,12 +2940,26 @@ describe('Binding Edge Cases', () => {
       expect(handler).not.toHaveBeenCalled()
     })
 
-    it('does not add duplicate listeners', () => {
-      delegateEvents(['click'])
-      delegateEvents(['click'])
-      delegateEvents(['click'])
-
-      // Should not throw and should only have one listener
+    it('retries a rejected document registration and shares it with individual bindings', () => {
+      const doc = document.implementation.createHTMLDocument()
+      const button = doc.createElement('button')
+      doc.body.append(button)
+      const handler = vi.fn()
+      const failure = new Error('registration failed')
+      const register = vi.spyOn(doc, 'addEventListener').mockImplementationOnce(() => {
+        throw failure
+      })
+      try {
+        expect(() => delegateEvents(['click'], doc)).toThrow(failure)
+        addEventListener(button, 'click', handler, true)
+        delegateEvents(['click', 'click'], doc)
+        button.dispatchEvent(new Event('click', { bubbles: true }))
+        expect(handler).toHaveBeenCalledOnce()
+        expect(register.mock.calls.filter(([name]) => name === 'click')).toHaveLength(2)
+      } finally {
+        clearDelegatedEvents(doc)
+        register.mockRestore()
+      }
     })
   })
 
