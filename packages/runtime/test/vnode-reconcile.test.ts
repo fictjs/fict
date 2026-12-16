@@ -834,6 +834,54 @@ describe('VNode reconciliation', () => {
     stop()
   })
 
+  it('consumes an unkeyed site even when its first occurrence changes type', () => {
+    const host = document.createElement('div')
+    const scope = {}
+    const tags = createSignal(['input'])
+    const stop = render(
+      () =>
+        dynamic(() =>
+          tags().map(type => ({
+            type,
+            props: {},
+            __fictVNodeScope: scope,
+            __fictVNodeSlot: 1,
+          })),
+        ),
+      host,
+    )
+    const original = host.firstElementChild
+    try {
+      batch(() => tags(['b', 'input']))
+      expect(host.children).toHaveLength(2)
+      expect(host.lastElementChild).not.toBe(original)
+    } finally {
+      stop()
+    }
+  })
+
+  it('keeps the first compatible unused occurrence of each duplicate key', () => {
+    const host = document.createElement('div')
+    const tags = createSignal(['input', 'b', 'input', 'b', 'input'])
+    const stop = render(
+      () => dynamic(() => tags().map(type => ({ type, props: {}, key: 'shared' }))),
+      host,
+    )
+    const original = Array.from(host.children)
+    try {
+      for (const permutation of [
+        [1, 3, 0, 2, 4],
+        [0, 1, 2, 3, 4],
+        [0, 2, 4, 1, 3],
+      ]) {
+        batch(() => tags(permutation.map(i => original[i]!.localName)))
+        permutation.forEach((id, index) => expect(host.children[index]).toBe(original[id]))
+      }
+    } finally {
+      stop()
+    }
+  })
+
   it('keeps numeric and string keys distinct, with deterministic duplicate occurrences', () => {
     const host = document.createElement('div')
     const nodes = createSignal<FictVNode[]>([

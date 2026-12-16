@@ -64,6 +64,10 @@ interface Block {
   mounted?: boolean
 }
 
+// Common keys and sites are unique. Build a stack only on a second
+// occurrence, preserving encounter order when consuming it.
+type Matches = Block | Block[]
+
 export interface VNodePlan {
   blocks: Block[]
   created: Block[]
@@ -179,22 +183,30 @@ export function createVNodeReconciler(
   return {
     prepare(value: FictNode): VNodePlan {
       const plan: VNodePlan = { blocks: [], created: [], updates: new Map() }
-      const keyed = new Map<string | number, Block[]>()
-      const sites = new Map<object, Map<number, { blocks: Block[]; next: number }>>()
+      let keyed: Map<string | number, Matches> | undefined
+      let sites: Map<object, Map<number, Matches>> | undefined
+      let repeated: Block[][] | undefined
+      function indexBlock<K>(map: Map<K, Matches>, key: K, block: Block): void {
+        const previous = map.get(key)
+        if (Array.isArray(previous)) previous.push(block)
+        else if (previous) {
+          const matches = [previous, block]
+          ;(repeated ??= []).push(matches)
+          map.set(key, matches)
+        } else map.set(key, block)
+      }
       for (const block of blocks) {
-        if (block.vnode?.key !== undefined) {
-          const matches = keyed.get(block.vnode.key) ?? []
-          matches.push(block)
-          keyed.set(block.vnode.key, matches)
+        const key = block.vnode?.key
+        if (key !== undefined) {
+          indexBlock((keyed ??= new Map()), key, block)
         } else if (block.vnode?.__fictVNodeScope && block.vnode.__fictVNodeSlot !== undefined) {
           const { __fictVNodeScope: scope, __fictVNodeSlot: slot } = block.vnode
-          let slots = sites.get(scope)
-          if (!slots) sites.set(scope, (slots = new Map()))
-          let occurrence = slots.get(slot)
-          if (!occurrence) slots.set(slot, (occurrence = { blocks: [], next: 0 }))
-          occurrence.blocks.push(block)
+          let slots = sites?.get(scope)
+          if (!slots) (sites ??= new Map()).set(scope, (slots = new Map()))
+          indexBlock(slots, slot, block)
         }
       }
+      if (repeated) for (const matches of repeated) matches.reverse()
       const values: FictNode[] = []
       const hydrating = isHydratingActive()
       const text = (node: FictNode) => ['string', 'number', 'bigint'].includes(typeof node)
@@ -220,23 +232,38 @@ export function createVNodeReconciler(
           ) {
             const vnode = node as FictVNode
             let candidate: Block | undefined
+            let matched = false
             if (vnode.key !== undefined) {
-              candidate = keyed
-                .get(vnode.key)
-                ?.find(block => !plan.updates.has(block) && sameIdentity(block.vnode!, vnode))
+              const match = keyed?.get(vnode.key)
+              if (Array.isArray(match)) {
+                for (let i = match.length - 1; i >= 0; i--) {
+                  if (sameIdentity(match[i]!.vnode!, vnode)) {
+                    candidate = match[i]
+                    matched = true
+                    if (i === match.length - 1) match.pop()
+                    else match.splice(i, 1)
+                    break
+                  }
+                }
+              } else candidate = match
             } else if (vnode.__fictVNodeScope && vnode.__fictVNodeSlot !== undefined) {
               // A conditional sibling must not change the identity of another
               // authored JSX site. Repeated occurrences of one site remain
               // positional, including unkeyed loops and dynamic component types.
-              const occurrence = sites.get(vnode.__fictVNodeScope)?.get(vnode.__fictVNodeSlot)
-              if (occurrence) candidate = occurrence.blocks[occurrence.next++]
+              const slots = sites?.get(vnode.__fictVNodeScope)
+              const occurrence = slots?.get(vnode.__fictVNodeSlot)
+              if (Array.isArray(occurrence)) candidate = occurrence.pop()
+              else if (occurrence) {
+                candidate = occurrence
+                slots!.delete(vnode.__fictVNodeSlot)
+              }
             } else {
               candidate = blocks[index]
             }
             if (
               candidate?.vnode &&
               !plan.updates.has(candidate) &&
-              sameIdentity(candidate.vnode, vnode)
+              (matched || sameIdentity(candidate.vnode, vnode))
             ) {
               plan.blocks.push(candidate)
               plan.updates.set(candidate, vnode)
