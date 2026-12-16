@@ -4,9 +4,9 @@ import {
   createKeyedSignal,
   getSignalSubscriber,
   untrack,
-  type KeyedSignal,
   type SignalAccessor,
 } from './signal'
+import { type PropertySignals, signalsFor } from './store-tracking'
 
 // The marker belongs to the proxy itself. Inheriting it would unwrap a
 // child record to its prototype and redirect writes to the wrong object.
@@ -46,23 +46,10 @@ export function createStore<T extends object>(
 
 // Map of target object -> Proxy
 const proxyCache = new WeakMap<object, unknown>()
-type PropertySignals<T> = Map<string | symbol, KeyedSignal<string | symbol, T>>
 const signalCache = new WeakMap<object, PropertySignals<unknown>>()
 const presenceSignalCache = new WeakMap<object, PropertySignals<boolean>>()
 // Descriptor reflection must not evaluate getters or share value equality.
 const descriptorSignalCache = new WeakMap<object, PropertySignals<PropertyDescriptor | undefined>>()
-
-function signalsFor<T>(
-  cache: WeakMap<object, PropertySignals<T>>,
-  target: object,
-): PropertySignals<T> {
-  let signals = cache.get(target)
-  if (!signals) {
-    signals = new Map()
-    cache.set(target, signals)
-  }
-  return signals
-}
 
 // Map of target object -> monotonically increasing iterate version
 const iterateVersionCache = new WeakMap<object, number>()

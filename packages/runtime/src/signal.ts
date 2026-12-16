@@ -2503,9 +2503,15 @@ const selectorStrictEquality = (a: unknown, b: unknown): boolean => a === b
 
 // Internal keyed dependencies share the signal operator. Never pass an
 // unbound signal method to user code.
+export interface KeyedSignalIndex<K, T> {
+  get(key: K): KeyedSignal<K, T> | undefined
+  set(key: K, node: KeyedSignal<K, T>): void
+  delete(key: K): void
+}
+
 export interface KeyedSignal<K, T> extends SignalNode<T> {
   key: K
-  keyMap: Map<K, KeyedSignal<K, T>>
+  keyMap: KeyedSignalIndex<K, T>
   signal: SignalAccessor<T>
 }
 
@@ -2514,7 +2520,7 @@ function isKeyedSignal(node: ReactiveNode): node is KeyedSignal<unknown, unknown
 }
 
 export function createKeyedSignal<K, T>(
-  keyMap: Map<K, KeyedSignal<K, T>>,
+  keyMap: KeyedSignalIndex<K, T>,
   key: K,
   value: T,
   equals?: (a: T, b: T) => boolean,
