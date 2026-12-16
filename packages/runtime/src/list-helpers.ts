@@ -83,6 +83,8 @@ interface KeyedBlock<T = unknown> {
   key: ListKey
   /** Internal key used for nth-occurrence matching when public keys duplicate */
   identityKey: InternalListKey
+  /** Dense position in the order most recently built, independent of sparse source indices. */
+  position: number
   /** DOM nodes belonging to this block */
   nodes: Node[]
   /** Root context for lifecycle management */
@@ -107,8 +109,6 @@ interface KeyedListContainer<T = unknown> {
   endMarker: Comment
   /** Map of key to block */
   blocks: Map<InternalListKey, KeyedBlock<T>>
-  /** Scratch map reused for the next render */
-  nextBlocks: Map<InternalListKey, KeyedBlock<T>>
   /** Current nodes in DOM order (including markers) */
   currentNodes: Node[]
   /** Next-frame node buffer to avoid reallocations */
@@ -183,7 +183,7 @@ function updateBlockInputs<T>(
   }
 }
 
-// The first occurrence already lives under its public key in nextBlocks.
+// The first occurrence already lives under its public key.
 // Allocate counts and identity objects only for keys that actually repeat.
 function resolveDuplicateKey<T>(
   container: KeyedListContainer<T>,
@@ -315,11 +315,16 @@ interface DisposalFailure {
 }
 
 function destroyKeyedBlocks<T>(
-  blocks: Iterable<KeyedBlock<T>>,
+  blocks: KeyedBlock<T>[],
   remove = false,
+  container?: KeyedListContainer<T>,
 ): DisposalFailure | undefined {
   let failure: DisposalFailure | undefined
   for (const block of blocks) {
+    if (container) {
+      if (container.nextOrderedBlocks[block.position] === block) continue
+      container.blocks.delete(block.identityKey)
+    }
     try {
       destroyRoot(block.root)
     } catch (error) {
@@ -374,8 +379,8 @@ function createKeyedListContainer<T = unknown>(
   const endMarker = endOverride ?? markerOwnerDocument.createComment('fict:list:end')
 
   const dispose = () => {
-    let failure = destroyKeyedBlocks(container.blocks.values())
-    const pendingFailure = destroyKeyedBlocks(container.nextBlocks.values())
+    let failure = destroyKeyedBlocks(container.orderedBlocks)
+    const pendingFailure = destroyKeyedBlocks(container.nextOrderedBlocks)
     failure ??= pendingFailure
     try {
       if (startMarker.parentNode && startMarker.parentNode === endMarker.parentNode) {
@@ -392,7 +397,6 @@ function createKeyedListContainer<T = unknown>(
       failure ??= { error }
     } finally {
       container.blocks.clear()
-      container.nextBlocks.clear()
       container.currentNodes = []
       container.nextNodes = []
       container.orderedBlocks.length = 0
@@ -406,7 +410,6 @@ function createKeyedListContainer<T = unknown>(
     startMarker,
     endMarker,
     blocks: new Map<InternalListKey, KeyedBlock<T>>(),
-    nextBlocks: new Map<InternalListKey, KeyedBlock<T>>(),
     currentNodes: [startMarker, endMarker],
     nextNodes: [],
     orderedBlocks: [],
@@ -527,6 +530,7 @@ function createKeyedBlock<T>(
   return {
     key,
     identityKey,
+    position: -1,
     nodes,
     root,
     item: itemSig,
@@ -685,7 +689,7 @@ function createFineGrainedKeyedList<T>(
   const clearRows = (parent: ParentNode & Node): DisposalFailure | undefined => {
     let failure: DisposalFailure | undefined
     if (container.blocks.size > 0) {
-      failure = destroyKeyedBlocks(container.blocks.values())
+      failure = destroyKeyedBlocks(container.orderedBlocks)
       if (disposed) return failure
       if (parent.firstChild === container.startMarker && parent.lastChild === container.endMarker) {
         // An exclusively owned child range can use the platform's whole-
@@ -699,7 +703,6 @@ function createFineGrainedKeyedList<T>(
       }
     }
     container.blocks.clear()
-    container.nextBlocks.clear()
     container.orderedBlocks.length = 0
     container.nextOrderedBlocks.length = 0
     container.duplicateKeyIdentities.clear()
@@ -764,8 +767,7 @@ function createFineGrainedKeyedList<T>(
       : getUsableParent()
     if (!parent) return
     batch(() => {
-      const oldBlocks = container.blocks
-      const newBlocks = container.nextBlocks
+      const blocks = container.blocks
       const prevOrderedBlocks = container.orderedBlocks
       const nextOrderedBlocks = container.nextOrderedBlocks
       // Read the current branch before mutating any row or reconciliation buffer.
@@ -785,12 +787,11 @@ function createFineGrainedKeyedList<T>(
 
       if (isHydratingActive() && initialHydrating) {
         initialHydrating = false
-        newBlocks.clear()
+        blocks.clear()
         nextOrderedBlocks.length = 0
         let hydrateKeyOccurrences: Map<ListKey, number> | undefined
 
         if (newCount === 0) {
-          oldBlocks.clear()
           prevOrderedBlocks.length = 0
           container.currentNodes = [container.startMarker, container.endMarker]
           container.nextNodes.length = 0
@@ -811,7 +812,7 @@ function createFineGrainedKeyedList<T>(
                 const key = keyFn(item, index)
                 if (disposed) break
                 let identityKey: InternalListKey = key
-                if (newBlocks.has(key)) {
+                if (blocks.has(key)) {
                   warnDuplicateListKey(key, 'hydration')
                   identityKey = resolveDuplicateKey(
                     container,
@@ -831,14 +832,16 @@ function createFineGrainedKeyedList<T>(
                   parent,
                 )
                 createdBlocks.push(block)
-                newBlocks.set(identityKey, block)
+                if (disposed) break
+                block.position = entryIndex
+                blocks.set(identityKey, block)
                 nextOrderedBlocks.push(block)
               }
             },
           )
         } catch (error) {
           rollbackKeyedBlocks(createdBlocks)
-          newBlocks.clear()
+          blocks.clear()
           nextOrderedBlocks.length = 0
           container.duplicateKeyIdentities.clear()
           if (!disposed) {
@@ -855,16 +858,13 @@ function createFineGrainedKeyedList<T>(
           return
         }
 
-        container.blocks = newBlocks
-        container.nextBlocks = oldBlocks
         container.orderedBlocks = nextOrderedBlocks
         container.nextOrderedBlocks = prevOrderedBlocks
-        oldBlocks.clear()
         prevOrderedBlocks.length = 0
         container.currentNodes = [container.startMarker, ...collectBetween(), container.endMarker]
         container.nextNodes.length = 0
 
-        const mountFailure = mountKeyedBlocks(createdBlocks, newBlocks)
+        const mountFailure = mountKeyedBlocks(createdBlocks, blocks)
         if (mountFailure) throw mountFailure.error
 
         return
@@ -901,7 +901,6 @@ function createFineGrainedKeyedList<T>(
         }
       }
 
-      newBlocks.clear()
       nextOrderedBlocks.length = 0
       const createdBlocks: KeyedBlock<T>[] = []
       let mismatchCount = 0
@@ -910,7 +909,9 @@ function createFineGrainedKeyedList<T>(
       let keyOccurrences: Map<ListKey, number> | undefined
       let updatedBlocks: { block: KeyedBlock<T>; item: T; index: number }[] | undefined
 
-      // Phase 1: Build new blocks map (reuse or create)
+      // Keep one key index. A position is valid for this pass only if the
+      // in-progress order already contains this exact block there. This
+      // makes duplicate detection independent of holes and abandoned passes.
       try {
         for (let i = 0; i < newCount; i++) {
           if (disposed) break
@@ -926,18 +927,18 @@ function createFineGrainedKeyedList<T>(
                 : keyFn(item, index)
           if (disposed) break
           let identityKey: InternalListKey = key
-          if (newBlocks.has(key)) {
+          let block = blocks.get(key)
+          if (block && nextOrderedBlocks[block.position] === block) {
             warnDuplicateListKey(key, 'rendering')
             identityKey = resolveDuplicateKey(container, key, (keyOccurrences ??= new Map()))
+            block = blocks.get(identityKey)
           }
-          let block = oldBlocks.get(identityKey)
 
           if (block) {
             if (block.rawItem !== item || (needsIndex && block.rawIndex !== index)) {
               ;(updatedBlocks ??= []).push({ block, item: block.rawItem, index: block.rawIndex })
             }
             updateBlockInputs(block, item, index, needsIndex)
-            oldBlocks.delete(identityKey)
           } else {
             // Create new block
             block = createKeyedBlock<T>(
@@ -952,36 +953,36 @@ function createFineGrainedKeyedList<T>(
               parent,
             )
             createdBlocks.push(block)
+            if (disposed) break
+            blocks.set(identityKey, block)
           }
 
-          newBlocks.set(identityKey, block)
-          const nextIndex = nextOrderedBlocks.length
+          block.position = i
           nextOrderedBlocks.push(block)
-          if (mismatchCount < 3 && prevOrderedBlocks[nextIndex] !== block) {
-            if (mismatchCount === 0) mismatchFirst = nextIndex
-            else if (mismatchCount === 1) mismatchSecond = nextIndex
+          if (mismatchCount < 3 && prevOrderedBlocks[i] !== block) {
+            if (mismatchCount === 0) mismatchFirst = i
+            else if (mismatchCount === 1) mismatchSecond = i
             mismatchCount++
           }
         }
       } catch (error) {
         rollbackKeyedBlocks(createdBlocks)
         if (!disposed) {
-          // The construction pass moves retained blocks into the scratch map.
-          // Restore ownership and values before any queued effects can flush.
-          oldBlocks.clear()
-          const previousOccurrences = new Map<ListKey, number>()
-          for (let index = 0; index < prevOrderedBlocks.length; index++) {
-            const block = prevOrderedBlocks[index]!
-            oldBlocks.set(block.identityKey, block)
-            previousOccurrences.set(block.key, (previousOccurrences.get(block.key) ?? 0) + 1)
+          // Retained keys never left the index. Only staged rows and their
+          // duplicate slots need to be removed before the next attempt.
+          for (const block of createdBlocks) blocks.delete(block.identityKey)
+          if (container.duplicateKeyIdentities.size) {
+            const previousOccurrences = new Map<ListKey, number>()
+            for (const block of prevOrderedBlocks) {
+              previousOccurrences.set(block.key, (previousOccurrences.get(block.key) ?? 0) + 1)
+            }
+            pruneDuplicateKeyIdentities(container, previousOccurrences)
           }
           for (const previous of updatedBlocks ?? []) {
             const { block, item, index } = previous
             updateBlockInputs(block, item, index, needsIndex)
           }
-          newBlocks.clear()
           nextOrderedBlocks.length = 0
-          pruneDuplicateKeyIdentities(container, previousOccurrences)
         }
         throw error
       }
@@ -990,11 +991,7 @@ function createFineGrainedKeyedList<T>(
         return
       }
 
-      const canAppend =
-        prevCount > 0 &&
-        newCount > prevCount &&
-        oldBlocks.size === 0 &&
-        prevOrderedBlocks.every((block, position) => block === nextOrderedBlocks[position])
+      const canAppend = prevCount > 0 && newCount > prevCount && mismatchFirst === prevCount
       if (canAppend) {
         const appendedNodes = container.nextNodes
         for (const block of createdBlocks) {
@@ -1027,21 +1024,18 @@ function createFineGrainedKeyedList<T>(
           currentNodes.push(container.endMarker)
         }
 
-        container.blocks = newBlocks
-        container.nextBlocks = oldBlocks
         container.orderedBlocks = nextOrderedBlocks
         container.nextOrderedBlocks = prevOrderedBlocks
         prevOrderedBlocks.length = 0
-        const mountFailure = mountKeyedBlocks(createdBlocks, newBlocks)
+        const mountFailure = mountKeyedBlocks(createdBlocks, blocks)
         if (mountFailure) throw mountFailure.error
         return
       }
 
       // Phase 2: Remove old blocks that are no longer in the list
       let removalFailure: DisposalFailure | undefined
-      if (oldBlocks.size > 0) {
-        removalFailure = destroyKeyedBlocks(oldBlocks.values(), true)
-        oldBlocks.clear()
+      if (blocks.size > newCount) {
+        removalFailure = destroyKeyedBlocks(prevOrderedBlocks, true, container)
         if (disposed) {
           if (removalFailure) throw removalFailure.error
           return
@@ -1049,9 +1043,7 @@ function createFineGrainedKeyedList<T>(
       }
 
       const canReorderInPlace =
-        createdBlocks.length === 0 &&
-        oldBlocks.size === 0 &&
-        nextOrderedBlocks.length === prevOrderedBlocks.length
+        createdBlocks.length === 0 && nextOrderedBlocks.length === prevOrderedBlocks.length
 
       let skipReconcile = false
       let updateNodeBuffer = true
@@ -1095,14 +1087,11 @@ function createFineGrainedKeyedList<T>(
         prevNodes.length = 0
       }
 
-      // Swap block maps for reuse
-      container.blocks = newBlocks
-      container.nextBlocks = oldBlocks
       container.orderedBlocks = nextOrderedBlocks
       container.nextOrderedBlocks = prevOrderedBlocks
       prevOrderedBlocks.length = 0
       pruneDuplicateKeyIdentities(container, keyOccurrences)
-      const mountFailure = mountKeyedBlocks(createdBlocks, newBlocks)
+      const mountFailure = mountKeyedBlocks(createdBlocks, blocks)
       if (removalFailure) throw removalFailure.error
       if (mountFailure) throw mountFailure.error
     })
