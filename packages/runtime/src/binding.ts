@@ -26,6 +26,7 @@ import { createElement } from './dom'
 import { isNodeLike } from './dom-guards'
 import { assertValidDOMAttributeName } from './dom-names'
 import { createRenderBinding, createRenderTransaction } from './effect'
+import { isPropGetter, isNonReactiveFn, isExplicitReactiveFn, reactive } from './function-markers'
 import {
   HYDRATED_TEMPLATE_NODE,
   claimChildRange,
@@ -70,16 +71,7 @@ import {
   registerSelectValueSetter,
   syncSelectValue,
 } from './select-value'
-import {
-  computed,
-  signal,
-  untrack,
-  isSignal,
-  isComputed,
-  isEffect,
-  isEffectScope,
-  isAsyncRejection,
-} from './signal'
+import { computed, signal, untrack, isSignal, isComputed, isAsyncRejection } from './signal'
 import type { Cleanup, FictNode, FictVNode } from './types'
 import { createVNodeReconciler, type VNodePlan } from './vnode-reconcile'
 
@@ -114,11 +106,6 @@ interface OwnedEvent {
 type EventOwner = RootContext & { [EVENT_CLEANUPS]?: EventGroup | undefined }
 type Invoker = EventListener & { [EVENT_CLEANUPS]: OwnedEvent }
 
-const NON_REACTIVE_FN_MARKER = Symbol.for('fict:non-reactive-fn')
-const REACTIVE_FN_MARKER = Symbol.for('fict:reactive-fn')
-const NON_REACTIVE_FN_REGISTRY_KEY = Symbol.for('fict:non-reactive-fn-registry')
-const REACTIVE_FN_REGISTRY_KEY = Symbol.for('fict:reactive-fn-registry')
-const PROP_GETTER_REGISTRY_KEY = Symbol.for('fict:prop-getter-registry')
 const DELEGATED_DATA_ONLY_MARKER = '__fictDataOnly'
 const DELEGATED_DATA_PLAIN_MARKER = '__fictDataOnlyPlain'
 
@@ -146,12 +133,6 @@ function rollbackRootAfterFailure(root: RootContext): void {
 }
 
 type EventHandlerTuple = [EventListenerOrEventListenerObject, unknown, string?]
-
-type NonReactiveRegistryHost = typeof globalThis & {
-  [NON_REACTIVE_FN_REGISTRY_KEY]?: WeakSet<(...args: unknown[]) => unknown>
-  [REACTIVE_FN_REGISTRY_KEY]?: WeakSet<(...args: unknown[]) => unknown>
-  [PROP_GETTER_REGISTRY_KEY]?: WeakSet<(...args: unknown[]) => unknown>
-}
 
 type EventHost = Element & {
   [EVENT_LISTENER_CACHE]?: Invoker | Map<string, Invoker> | undefined
@@ -251,46 +232,6 @@ function readDangerouslySetInnerHTML(
   return { found: true, html: (value as Record<string, unknown>).__html }
 }
 
-function getNonReactiveFnRegistry(): WeakSet<(...args: unknown[]) => unknown> {
-  const host = globalThis as NonReactiveRegistryHost
-  let registry = host[NON_REACTIVE_FN_REGISTRY_KEY]
-  if (!registry) {
-    registry = new WeakSet<(...args: unknown[]) => unknown>()
-    host[NON_REACTIVE_FN_REGISTRY_KEY] = registry
-  }
-  return registry
-}
-
-function getReactiveFnRegistry(): WeakSet<(...args: unknown[]) => unknown> {
-  const host = globalThis as NonReactiveRegistryHost
-  let registry = host[REACTIVE_FN_REGISTRY_KEY]
-  if (!registry) {
-    registry = new WeakSet<(...args: unknown[]) => unknown>()
-    host[REACTIVE_FN_REGISTRY_KEY] = registry
-  }
-  return registry
-}
-
-function getPropGetterRegistry(): WeakSet<(...args: unknown[]) => unknown> {
-  const host = globalThis as NonReactiveRegistryHost
-  let registry = host[PROP_GETTER_REGISTRY_KEY]
-  if (!registry) {
-    registry = new WeakSet<(...args: unknown[]) => unknown>()
-    host[PROP_GETTER_REGISTRY_KEY] = registry
-  }
-  return registry
-}
-
-function isExplicitReactiveFn(value: unknown): boolean {
-  if (typeof value !== 'function') return false
-  if (getReactiveFnRegistry().has(value as (...args: unknown[]) => unknown)) return true
-  return (
-    (value as ((...args: unknown[]) => unknown) & { [REACTIVE_FN_MARKER]?: boolean })[
-      REACTIVE_FN_MARKER
-    ] === true
-  )
-}
-
 // ============================================================================
 // Type Definitions
 // ============================================================================
@@ -361,16 +302,7 @@ export function isReactive(value: unknown): value is () => unknown {
   // Explicit non-reactive marker always wins.
   if (isNonReactiveFn(value)) return false
 
-  // Check for runtime-created signals/computed (most reliable)
-  if (isSignal(value) || isComputed(value)) return true
-
-  // Explicit markers for prop/compiler/user-authored reactive getters.
-  if (isPropGetterFn(value) || isExplicitReactiveFn(value)) return true
-
-  // Exclude effect disposers and effect scopes.
-  if (isEffect(value) || isEffectScope(value)) return false
-
-  return false
+  return isSignal(value) || isComputed(value) || isPropGetter(value) || isExplicitReactiveFn(value)
 }
 
 /**
@@ -388,49 +320,7 @@ export function isStrictlyReactive(value: unknown): value is () => unknown {
   return isReactive(value)
 }
 
-// Import-like check for prop getter marker without circular dependency
-const PROP_GETTER_MARKER = Symbol.for('fict:prop-getter')
-function isPropGetterFn(value: unknown): boolean {
-  if (typeof value !== 'function') return false
-  if (getPropGetterRegistry().has(value as (...args: unknown[]) => unknown)) return true
-  return (value as any)[PROP_GETTER_MARKER] === true
-}
-
-function isNonReactiveFn(value: unknown): boolean {
-  if (typeof value !== 'function') return false
-  if (getNonReactiveFnRegistry().has(value as (...args: unknown[]) => unknown)) return true
-  return (
-    (value as ((...args: unknown[]) => unknown) & { [NON_REACTIVE_FN_MARKER]?: boolean })[
-      NON_REACTIVE_FN_MARKER
-    ] === true
-  )
-}
-
-/**
- * Mark a function as non-reactive so runtime bindings won't treat it as a getter.
- * Useful for callback props / function-as-child patterns that must remain callbacks.
- */
-export function nonReactive<T extends (...args: unknown[]) => unknown>(fn: T): T {
-  getNonReactiveFnRegistry().add(fn as (...args: unknown[]) => unknown)
-  return fn
-}
-
-/**
- * Mark a zero-arg function as an explicit reactive getter.
- * Useful when authoring runtime code manually and you need function values
- * to participate in reactive binding without relying on heuristics.
- */
-export function reactive<T>(fn: () => T): () => T {
-  getReactiveFnRegistry().add(fn as (...args: unknown[]) => unknown)
-  if (Object.isExtensible(fn)) {
-    try {
-      ;(fn as (() => T) & { [REACTIVE_FN_MARKER]?: boolean })[REACTIVE_FN_MARKER] = true
-    } catch {
-      // Ignore marker failures on non-standard function objects.
-    }
-  }
-  return fn
-}
+export { nonReactive, reactive } from './function-markers'
 
 /**
  * Mark a compiler-generated getter as reactive.

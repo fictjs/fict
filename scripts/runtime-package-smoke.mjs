@@ -141,6 +141,14 @@ const variants = [
 ]
 
 for (const [label, runtime, advanced, internal] of variants) {
+  const [, , otherAdvanced, otherInternal] = variants.find(([format]) => format !== label)
+  const frozen = advanced.reactive(Object.freeze(() => 1))
+  assert.equal(otherAdvanced.isReactive(frozen), true, label + ' shares frozen reactive getters')
+  otherAdvanced.nonReactive(frozen)
+  assert.equal(advanced.isReactive(frozen), false, label + ' shares callback overrides')
+  const get = internal.__fictProp(Object.freeze(() => 2))
+  assert.equal(otherAdvanced.isReactive(get), true, label + ' shares frozen prop getters')
+  assert.equal(otherInternal.createPropsProxy({ value: get }).value, 2)
   for (const tag of ['a', 'area', 'base', 'link']) {
     const node = document.createElement(tag)
     const previous = {}

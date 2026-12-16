@@ -78,6 +78,15 @@ describe('Reactive DOM Binding', () => {
   })
 
   describe('isReactive', () => {
+    it('uses symbol markers from getters outside the local registries', () => {
+      const getter = () => 1
+      expect(isReactive(getter)).toBe(false)
+      Object.defineProperty(getter, Symbol.for('fict:prop-getter'), { value: true })
+      expect(isReactive(getter)).toBe(true)
+      Object.defineProperty(getter, Symbol.for('fict:non-reactive-fn'), { value: true })
+      expect(isReactive(getter)).toBe(false)
+    })
+
     it('does not treat plain zero-argument functions as reactive', () => {
       expect(isReactive(() => 1)).toBe(false)
       expect(

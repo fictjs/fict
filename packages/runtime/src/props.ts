@@ -1,4 +1,12 @@
 import { isAsyncPending } from './async-state'
+import {
+  isPropGetter,
+  isNonReactiveFn,
+  isExplicitReactiveFn,
+  propGetters,
+  PROP_GETTER,
+  nonReactive,
+} from './function-markers'
 import { createMemo } from './memo'
 import {
   isAsyncRejection,
@@ -11,54 +19,12 @@ import {
   withAsyncErrorScope,
 } from './signal'
 
-const PROP_GETTER_MARKER = Symbol.for('fict:prop-getter')
-const NON_REACTIVE_FN_MARKER = Symbol.for('fict:non-reactive-fn')
-const REACTIVE_FN_MARKER = Symbol.for('fict:reactive-fn')
-const NON_REACTIVE_FN_REGISTRY_KEY = Symbol.for('fict:non-reactive-fn-registry')
-const REACTIVE_FN_REGISTRY_KEY = Symbol.for('fict:reactive-fn-registry')
-const PROP_GETTER_REGISTRY_KEY = Symbol.for('fict:prop-getter-registry')
 const rawToProxy = new WeakMap<object, object>()
 const proxyToRaw = new WeakMap<object, object>()
 // Snapshotting through the merge proxy traps would resolve a dynamic spread once
 // per key. Retain its source layers so the snapshot materializer resolves each
 // compiler-generated source getter only once.
 const mergedPropsSources = new WeakMap<object, readonly unknown[]>()
-
-type NonReactiveRegistryHost = typeof globalThis & {
-  [NON_REACTIVE_FN_REGISTRY_KEY]?: WeakSet<(...args: unknown[]) => unknown>
-  [REACTIVE_FN_REGISTRY_KEY]?: WeakSet<(...args: unknown[]) => unknown>
-  [PROP_GETTER_REGISTRY_KEY]?: WeakSet<(...args: unknown[]) => unknown>
-}
-
-function getNonReactiveFnRegistry(): WeakSet<(...args: unknown[]) => unknown> {
-  const host = globalThis as NonReactiveRegistryHost
-  let registry = host[NON_REACTIVE_FN_REGISTRY_KEY]
-  if (!registry) {
-    registry = new WeakSet<(...args: unknown[]) => unknown>()
-    host[NON_REACTIVE_FN_REGISTRY_KEY] = registry
-  }
-  return registry
-}
-
-function getReactiveFnRegistry(): WeakSet<(...args: unknown[]) => unknown> {
-  const host = globalThis as NonReactiveRegistryHost
-  let registry = host[REACTIVE_FN_REGISTRY_KEY]
-  if (!registry) {
-    registry = new WeakSet<(...args: unknown[]) => unknown>()
-    host[REACTIVE_FN_REGISTRY_KEY] = registry
-  }
-  return registry
-}
-
-function getPropGetterRegistry(): WeakSet<(...args: unknown[]) => unknown> {
-  const host = globalThis as NonReactiveRegistryHost
-  let registry = host[PROP_GETTER_REGISTRY_KEY]
-  if (!registry) {
-    registry = new WeakSet<(...args: unknown[]) => unknown>()
-    host[PROP_GETTER_REGISTRY_KEY] = registry
-  }
-  return registry
-}
 
 /**
  * @internal
@@ -86,50 +52,16 @@ export function __fictProp<T>(getter: () => T, initialize = false): () => T {
     }
   }
   if (typeof getter === 'function' && getter.length === 0) {
-    getPropGetterRegistry().add(getter as (...args: unknown[]) => unknown)
+    propGetters().add(getter)
     if (Object.isExtensible(getter)) {
       try {
-        ;(getter as (() => T) & { [PROP_GETTER_MARKER]?: boolean })[PROP_GETTER_MARKER] = true
+        ;(getter as typeof getter & { [PROP_GETTER]?: boolean })[PROP_GETTER] = true
       } catch {
-        // Ignore marker failures on non-standard function objects.
+        // The registry still covers getters with non-writable properties.
       }
     }
   }
   return getter
-}
-
-function isPropGetter(value: unknown): value is () => unknown {
-  if (typeof value !== 'function') return false
-  const fn = value as (() => unknown) & { [PROP_GETTER_MARKER]?: boolean }
-  return (
-    getPropGetterRegistry().has(fn as (...args: unknown[]) => unknown) ||
-    fn[PROP_GETTER_MARKER] === true
-  )
-}
-
-function isNonReactiveFn(value: unknown): boolean {
-  if (typeof value !== 'function') return false
-  if (getNonReactiveFnRegistry().has(value as (...args: unknown[]) => unknown)) return true
-  return (
-    (value as ((...args: unknown[]) => unknown) & { [NON_REACTIVE_FN_MARKER]?: boolean })[
-      NON_REACTIVE_FN_MARKER
-    ] === true
-  )
-}
-
-function markNonReactiveFn<T extends (...args: unknown[]) => unknown>(fn: T): T {
-  getNonReactiveFnRegistry().add(fn as (...args: unknown[]) => unknown)
-  return fn
-}
-
-function isExplicitReactiveFn(value: unknown): boolean {
-  if (typeof value !== 'function') return false
-  if (getReactiveFnRegistry().has(value as (...args: unknown[]) => unknown)) return true
-  return (
-    (value as ((...args: unknown[]) => unknown) & { [REACTIVE_FN_MARKER]?: boolean })[
-      REACTIVE_FN_MARKER
-    ] === true
-  )
 }
 
 function normalizePropsFunction(value: unknown): unknown {
@@ -139,7 +71,7 @@ function normalizePropsFunction(value: unknown): unknown {
     return value
   }
   if (isEffect(value) || isEffectScope(value) || isNonReactiveFn(value)) return value
-  return markNonReactiveFn(value as (...args: unknown[]) => unknown)
+  return nonReactive(value as (...args: unknown[]) => unknown)
 }
 
 function needsInvariantSafePropsTarget(props: Record<string, unknown>): boolean {
