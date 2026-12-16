@@ -9,7 +9,7 @@ The [post-review qualification](./reactivity-review-fixes-2026-09-14.md)
 covers `b8598af2`, including shared call-prop caching, initial rejection identity,
 current consumer branches/catches, no-cache ownership and executable receiver
 contracts. The [September archive](./benchmarks/runtime-review-fixed-2026-09-14.json)
-preserves those measurements. See the [0.37.0 npm comparison](./runtime-benchmark.md)
+preserves those measurements. See the [December 16 workspace comparison](./runtime-benchmark.md)
 for the current CPU, memory, size and first-paint results.
 
 | Item | Required result                                                                                                                                                       | Completion evidence                                                                                                                                                                           | Status   |

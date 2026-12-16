@@ -102,7 +102,7 @@ and [historical report](./runtime-benchmark.md#september-review-fixes-for-0350) 
 revision after correctness fixes. Two complete rounds retain all 1,450 CPU
 samples; a separate memory run retains 45 whole-page samples. All five frozen
 implementations pass the official keyed checks, and Fict passes the maintained
-model/identity checks. The [0.37.0 npm comparison](./runtime-benchmark.md) supplies the current README figures.
+model/identity checks. The [December 16 workspace comparison](./runtime-benchmark.md) supplies the current README figures.
 
 Fict's pooled score is **1.113341327503323**. The unrounded **≤1.10** result is
 **FAIL** pooled and

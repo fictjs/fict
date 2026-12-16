@@ -26,7 +26,7 @@ rounds and the pooled score **fail the unrounded ≤1.10 target**. The adopted
 allocation change reduces 1k live page memory by 3.20% in its controlled comparison;
 its repeated CPU results do not establish a stable overall speed improvement.
 These figures apply to the September workspace build. The README now uses
-the [0.37.0 npm benchmark](./runtime-benchmark.md).
+the [December 16 workspace benchmark](./runtime-benchmark.md).
 
 The [final validation report](./testing/reactivity-final-evidence-2026-09-14.json)
 records 24 successful command gates, production/native/application identities,

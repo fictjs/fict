@@ -30,8 +30,17 @@ yarn add fict
 ```
 
 You can visit [Fict](https://github.com/fictjs/fict) for more documentation.
-The [keyed benchmark report](https://github.com/fictjs/fict/blob/main/docs/runtime-benchmark.md)
-covers the 0.37.0 npm build, CPU timings, page memory, transfer size and first paint.
+
+<!-- runtime-benchmark:start -->
+
+The [keyed benchmark](https://github.com/fictjs/fict/blob/main/docs/runtime-benchmark.md)
+compares workspace build `988ff419` with a baseline matching npm 0.37.0.
+The workspace table application transferred **27.4 KiB** of HTML and
+JavaScript with Brotli compression. The report lists
+[package import sizes](https://github.com/fictjs/fict/blob/main/docs/runtime-benchmark.md#javascript-and-package-sizes)
+separately.
+
+<!-- runtime-benchmark:end -->
 
 ## Package Surfaces
 

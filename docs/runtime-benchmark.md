@@ -1,5 +1,333 @@
 # Runtime performance and correctness checks
 
+<!-- runtime-benchmark:start -->
+
+## Fict workspace · 2026-12-16
+
+On the same keyed table, the workspace build cut weighted click-to-render
+time by **7.5%** compared with a fresh run of the 0.37.0 baseline. Clearing
+1,000 rows showed the largest relative improvement. Creating 10,000 rows
+showed the largest absolute improvement. With 1,000 rows mounted, whole-page
+memory fell by **34.3%**.
+
+[Five-framework median times](../README.md#performance) ·
+[Samples, commands and hashes](./benchmarks/runtime-workspace-2026-12-16.json) ·
+[Workspace artifacts](./benchmarks/runtime-workspace-artifacts-2026-12-16.tar.gz) ·
+[Reproduction](#reproduce-the-workspace-comparison)
+
+### Build identity and controls
+
+Vue Vapor 3.6.0-rc.5 · Solid 1.9.3 · Svelte 5.42.1 · Fict workspace `988ff419` · React 19.0.0 with babel-plugin-react-compiler 19.0.0-beta-37ed2a7-20241206.
+
+- **Workspace** uses the compiler and runtime from [`988ff419`](https://github.com/fictjs/fict/tree/988ff419a110d34b413a1a79937630fda4a63128). Both Fict entries still carry the package version `0.37.0` in the harness. The Git revision and bundle hash distinguish them.
+- **Baseline** uses [`5ffc9308`](https://github.com/fictjs/fict/tree/5ffc9308848be5edf7469b872ad5df47a2107271). Its compiler output and production JavaScript match the [December 15 npm build](#fict-0370-from-npm--2026-12-15) byte for byte. The changes below use December 16 measurements for both builds.
+- Both used the same HTML, TSX, Vite 7.3.8, native production compilation with `strictGuarantee: true` and zero diagnostics. The four reference bundles, CSS and benchmark runner matched the [shared snapshot](./benchmarks/runtime-npm-artifacts-2026-12-15.tar.gz) at js-framework-benchmark [`c8212546`](https://github.com/krausest/js-framework-benchmark/tree/c821254606a2450de0d90f5c95042ab4ab862e0b). Every served JavaScript bundle matched its recorded hash.
+- The runs used an Apple M1 Max, macOS 27.2.1 arm64, Node 24.16.0, Puppeteer and headless Chrome 159.0.8154.59 at 1280 × 800. The runner applied 4× CPU slowdown for partial update, selection, swap and clear, 2× for removal and none for the other cases.
+- Both Fict builds and all four references passed the upstream keyed and CSP checks. Each passed 15 model checks through 11,000 rows, covering text, order, selection, node identity and removal.
+
+### Comparing the two Fict builds
+
+We scored each Fict build separately using the same measurements from the
+four reference frameworks. For each operation, we divided the result by
+the fastest of the five entries, then took the geometric mean of those
+ratios. The direct change column compares workspace to baseline for each
+operation before aggregation. It can differ from the change in scores
+when the fastest entry changes. Lower is better throughout.
+
+| Summary                  | Baseline score | Workspace score | Direct change |
+| :----------------------- | -------------: | --------------: | ------------: |
+| CPU · weighted medians   |       1.167103 |        1.080493 |         -7.5% |
+| CPU · equal-weight means |       1.150835 |        1.065656 |         -7.5% |
+| Page memory              |       1.809012 |        1.537190 |        -15.0% |
+| Size and first paint     |       5.328692 |        4.836874 |         -9.2% |
+
+The two rounds ran serially with no overlapping builds, tests or profiles.
+Round A visited cases 01–09, running the workspace, baseline, React Compiler,
+Solid, Svelte and Vue Vapor in turn for each case. Round B reversed both
+orders. Each invocation sampled 15 fresh pages, or 25 for selection. The run
+retained all 1,740 CPU samples. Each five-framework comparison uses 1,450,
+including the same 1,160 reference observations.
+
+| Median total (ms)               | 0.37.0 baseline | Workspace | Change | 95% resampling interval |
+| :------------------------------ | --------------: | --------: | -----: | ----------------------: |
+| Create rows (1k)                |           35.90 |     32.55 |  -9.3% |         -10.0% to -8.7% |
+| Replace all rows (1k)           |           41.80 |     38.05 |  -9.0% |          -9.8% to -8.1% |
+| Partial update (every 10th row) |           19.00 |     18.40 |  -3.2% |          -6.3% to -2.1% |
+| Select row                      |            6.00 |      5.75 |  -4.2% |          -9.7% to +2.5% |
+| Swap rows                       |           21.25 |     20.10 |  -5.4% |          -8.0% to -4.3% |
+| Remove row                      |           16.65 |     16.00 |  -3.9% |          -5.7% to -1.8% |
+| Create many rows (10k)          |          366.70 |    341.85 |  -6.8% |          -7.2% to -6.5% |
+| Append rows (1k to 1k)          |           41.50 |     39.20 |  -5.5% |          -6.6% to -5.0% |
+| Clear rows (1k)                 |           19.10 |     15.65 | -18.1% |        -18.9% to -16.0% |
+
+For the weighted CPU change, the 95% resampling interval was **-8.1% to -7.1%**.
+Both rounds showed lower medians in all nine operations. The interval for
+selection crossed zero, so the size and direction of that gain are uncertain.
+The intervals use 10,000 resamples with replacement within each operation,
+round and build, pooling the two rounds after resampling. They describe
+variation in this run on this machine, with no multiple-comparison correction.
+
+### Five-framework CPU scores
+
+The default score applies the [results UI weights](https://github.com/krausest/js-framework-benchmark/blob/c821254606a2450de0d90f5c95042ab4ab862e0b/webdriver-ts-results/src/Common.ts#L351-L380)
+to the per-case medians. Fict's target gives each arithmetic mean equal
+weight. The workspace passed the unrounded **≤1.10** target in round A
+(**1.070432**), round B (**1.061534**) and the pooled sample (**1.065656**).
+The workspace placed fourth on the default score and third on equal-weight
+means in both rounds. The tables below use the workspace for Fict.
+
+| CPU score                   | Vue Vapor |    Solid | Svelte 5 |     Fict | React Compiler |
+| :-------------------------- | --------: | -------: | -------: | -------: | -------------: |
+| A · weighted medians        |  1.012432 | 1.029476 | 1.064746 | 1.085817 |       1.443586 |
+| A · equal-weight means      |  1.009132 | 1.024738 | 1.077235 | 1.070432 |       1.685934 |
+| B · weighted medians        |  1.004145 | 1.021722 | 1.059757 | 1.076162 |       1.426400 |
+| B · equal-weight means      |  1.004731 | 1.024440 | 1.072034 | 1.061534 |       1.679949 |
+| Pooled · weighted medians   |  1.006919 | 1.024278 | 1.060420 | 1.080493 |       1.433352 |
+| Pooled · equal-weight means |  1.006611 | 1.024253 | 1.074290 | 1.065656 |       1.682401 |
+
+Pooling combines the samples for each operation before computing the
+mean or median. See the [median table](../README.md#performance) for the
+default calculation. These means show the inputs to Fict's target.
+
+| Mean total time (ms)            | Vue Vapor |  Solid | Svelte 5 |   Fict | React Compiler |
+| :------------------------------ | --------: | -----: | -------: | -----: | -------------: |
+| Create rows (1k)                |     30.16 |  29.89 |    30.53 |  32.61 |          36.11 |
+| Replace all rows (1k)           |     33.93 |  34.07 |    35.30 |  37.99 |          42.44 |
+| Partial update (every 10th row) |     16.84 |  17.13 |    17.58 |  18.23 |          23.59 |
+| Select row                      |      6.02 |   6.59 |     8.46 |   6.26 |          12.60 |
+| Swap rows                       |     20.18 |  20.11 |    20.73 |  20.06 |         135.97 |
+| Remove row                      |     16.23 |  16.22 |    16.40 |  16.02 |          18.53 |
+| Create many rows (10k)          |    324.37 | 322.71 |   330.60 | 341.67 |         492.72 |
+| Append rows (1k to 1k)          |     36.59 |  35.64 |    36.06 |  39.02 |          41.40 |
+| Clear rows (1k)                 |     14.26 |  15.60 |    15.91 |  15.87 |          25.00 |
+| **Equal-weight score (means)**  |    1.0066 | 1.0243 |   1.0743 | 1.0657 |         1.6824 |
+
+### Script and paint in the workspace
+
+Relative to the same-run baseline, weighted script time changed by **-28.8%**
+and paint time by **+0.4%**. When creating 10,000 rows, Fict's median script
+time fell from 71.75 ms to 51.20 ms and paint time went from 285.10 ms to
+280.40 ms. The script gap to Solid was still 20.80 ms. The driver measures
+separate trace intervals, so script and paint need not add up to the total.
+
+| Median time (ms)                | Fict script | Solid script | Fict paint | Solid paint |
+| :------------------------------ | ----------: | -----------: | ---------: | ----------: |
+| Create rows (1k)                |        6.10 |         3.60 |      25.60 |       25.70 |
+| Replace all rows (1k)           |       10.90 |         6.80 |      26.20 |       26.50 |
+| Partial update (every 10th row) |        2.00 |         1.50 |      14.15 |       13.70 |
+| Select row                      |        1.00 |         1.25 |       3.60 |        3.60 |
+| Swap rows                       |        1.20 |         1.70 |      17.00 |       16.50 |
+| Remove row                      |        0.70 |         0.60 |      14.25 |       14.35 |
+| Create many rows (10k)          |       51.20 |        30.40 |     280.40 |      282.30 |
+| Append rows (1k to 1k)          |        7.30 |         3.80 |      30.40 |       30.60 |
+| Clear rows (1k)                 |       12.20 |        12.00 |       1.95 |        1.70 |
+
+### Workspace page memory
+
+Each cell is the median of three measurements after forced garbage collection.
+The harness calls `performance.measureUserAgentSpecificMemory()` and divides
+bytes by 1,048,576. The workspace used less memory with 1,000 rows mounted
+than React Compiler and more than the other three references.
+
+| Page memory                          | Vue Vapor |  Solid | Svelte 5 |   Fict | React Compiler |
+| :----------------------------------- | --------: | -----: | -------: | -----: | -------------: |
+| Ready (MiB)                          |     0.768 |  0.604 |    0.678 |  0.910 |          1.175 |
+| After creating 1k rows (MiB)         |     3.094 |  2.680 |    2.857 |  3.739 |          4.593 |
+| After five create/clear cycles (MiB) |     1.067 |  0.780 |    0.984 |  1.347 |          1.960 |
+| **Memory score**                     |    1.2617 | 1.0000 |   1.1473 | 1.5372 |         2.0316 |
+
+### Workspace transfer and first paint
+
+Five runs rotated the starting framework. The harness counts HTML and
+JavaScript, excluding shared CSS and headers. The server uses Brotli for
+responses of at least 1,024 bytes. First paint includes local compression
+and browser scheduling. Both the memory score and the combined size and
+first paint score give their three median ratios equal weight.
+
+| Size and first paint           | Vue Vapor |  Solid | Svelte 5 |   Fict | React Compiler |
+| :----------------------------- | --------: | -----: | -------: | -----: | -------------: |
+| Uncompressed (KiB)             |      53.3 |   11.5 |     26.6 |   87.3 |          183.0 |
+| Brotli (KiB)                   |      18.7 |    4.5 |      9.7 |   27.4 |           50.0 |
+| First paint (ms)               |     104.8 |   59.8 |     69.2 |  146.4 |          266.4 |
+| **Size and first paint score** |    3.2318 | 1.0000 |   1.7936 | 4.8369 |         9.2352 |
+
+The two Fict builds contributed 18 of the 54 page-memory observations and
+30 of the 90 size and first paint observations. These small samples describe
+the local run.
+
+| Page measurements                    | 0.37.0 baseline | Workspace | Change |
+| :----------------------------------- | --------------: | --------: | -----: |
+| Ready (MiB)                          |           0.945 |     0.910 |  -3.7% |
+| After creating 1k rows (MiB)         |           5.687 |     3.739 | -34.3% |
+| After five create/clear cycles (MiB) |           1.390 |     1.347 |  -3.1% |
+| Uncompressed (KiB)                   |            98.5 |      87.3 | -11.4% |
+| Brotli (KiB)                         |            29.6 |      27.4 |  -7.4% |
+| First paint (ms)                     |           160.6 |     146.4 |  -8.8% |
+
+### JavaScript heap after list updates
+
+A separate Chrome diagnostic took **one** reading per stage and build.
+After each operation it waited for two frames, forced GC twice through the
+Chrome DevTools Protocol and read `Runtime.getHeapUsage().usedSize`. The
+table uses decimal MB and measures live JS heap. The whole-page numbers
+above use a different API and unit.
+
+| JS heap after GC (MB)    | 0.37.0 baseline | Workspace | Change |
+| :----------------------- | --------------: | --------: | -----: |
+| Create 1k rows           |           5.985 |     3.954 | -33.9% |
+| Replace 1k rows          |           7.031 |     4.018 | -42.9% |
+| Create 10k rows          |          38.732 |    18.341 | -52.6% |
+| Replace 10k rows with 1k |          16.033 |     4.095 | -74.5% |
+| Clear again              |           2.934 |     2.459 | -16.2% |
+
+After replacing 10,000 rows with 1,000, Chrome counted 111,109 DOM nodes
+in the baseline context and 11,109 in the workspace context. The latter
+matches the count immediately after creating 1,000 rows. This diagnostic
+helps identify retained rows. A single snapshot cannot establish the
+absence of leaks.
+
+### JavaScript and package sizes
+
+The first table isolates the application JavaScript file. The second measures
+different imports using the repository's [size-limit configuration](../.size-limit.mjs).
+The workspace passed all six limits. The store and batching check was new, so
+there is no matching baseline measurement for that import.
+
+| Application JS only (bytes) | 0.37.0 baseline | Workspace | Change |
+| :-------------------------- | --------------: | --------: | -----: |
+| Uncompressed                |         100,567 |    89,067 | -11.4% |
+| Brotli                      |          30,053 |    27,796 |  -7.5% |
+| gzip                        |          33,635 |    30,746 |  -8.6% |
+
+| Package import (Brotli bytes) | 0.37.0 baseline | Workspace | Change | Current limit |
+| :---------------------------- | --------------: | --------: | -----: | ------------: |
+| Full entry (ESM)              |          31,858 |    31,401 |  -1.4% |        32,100 |
+| Full entry (CJS)              |          48,897 |    42,058 | -14.0% |        43,000 |
+| async memo (ESM)              |           7,884 |     7,533 |  -4.5% |         8,500 |
+| sync memo (ESM)               |           3,431 |     2,909 | -15.2% |         5,000 |
+| store and batching (ESM)      |               — |     6,615 |      — |         8,000 |
+| resource (ESM)                |          27,524 |    10,231 | -62.8% |        12,000 |
+
+The workspace separates client rendering from hydration and resumable host
+setup so bundlers can discard unused code.
+
+### Trade-offs outside the browser benchmark
+
+The runtime releases `$store` property observers when the last subscriber
+leaves. In a Node test, disposing an effect that watched 40,000 keys took
+longer, but left much less heap in use. Repeatedly creating an effect,
+reading the same ten keys and disposing it immediately also took longer.
+Applications with many short-lived subscriptions should measure that pattern.
+
+| Separate Node diagnostics                  | 0.37.0 baseline | Workspace |  Change |
+| :----------------------------------------- | --------------: | --------: | ------: |
+| Observe 40k keys (ms)                      |           46.42 |     48.48 |   +4.4% |
+| Dispose the effect (ms)                    |            2.83 |      8.28 | +192.4% |
+| Heap increase while observing (MB)         |          36.902 |    26.854 |  -27.2% |
+| Heap increase after disposal (MB)          |          27.313 |     0.240 |  -99.1% |
+| 20k subscribe/dispose cycles, 10 keys (ms) |           18.09 |     23.92 |  +32.2% |
+| Full internal entry (Brotli bytes)         |          43,941 |    46,253 |   +5.3% |
+
+These times and heap deltas are medians of eight runs per build, alternating
+the build order. The heap deltas use Node's `heapUsed` after two forced
+collections, relative to the same store before the first read. The last row
+measures the entire internal entry bundled with esbuild, including helpers
+that an application can usually discard. None of these measurements enter
+the five-framework scores.
+
+<!-- runtime-benchmark:end -->
+
+### Reproduce the workspace comparison
+
+**Verify the recorded run offline** from the Fict repository root with Node
+and `tar`. The checker recomputes both five-framework groups, checks the
+unrounded target, compares the 5,220 durations to the extracted trace times,
+validates both archive digests and checks the documentation tables. It runs
+in `pnpm test:review-regressions`. Use `--write-tables` to regenerate the
+marked tables with the repository's installed Prettier.
+
+```sh
+node scripts/runtime-benchmark-report.mjs --check-readme
+```
+
+**Retime the captured production files** on macOS arm64 with Chrome at
+`/Applications/Google Chrome.app`. The December 15 archive supplies the
+reference implementations, locks, CSS and compiled harness. The December 16
+archive adds the two Fict builds, checks and collector. These commands use
+a fresh checkout and leave the archived results untouched.
+
+```sh
+set -e
+artifacts="$PWD/docs/benchmarks"
+work=$(mktemp -d)
+git clone --no-checkout https://github.com/krausest/js-framework-benchmark.git "$work/benchmark"
+cd "$work/benchmark"
+git checkout --detach c821254606a2450de0d90f5c95042ab4ab862e0b
+tar -xzf "$artifacts/runtime-npm-artifacts-2026-12-15.tar.gz"
+tar -xzf "$artifacts/runtime-workspace-artifacts-2026-12-16.tar.gz"
+npm ci --legacy-peer-deps --ignore-scripts
+(cd server && npm ci --ignore-scripts)
+(cd webdriver-ts && npm ci --ignore-scripts)
+(cd webdriver-ts-results && npm ci --ignore-scripts)
+pwd
+npm start
+```
+
+In a second terminal, start at the benchmark directory printed by `pwd`.
+The collector checks the frozen files and the JavaScript served on port 8080
+before timing. The last command validates each group against the benchmark
+results UI and writes `cohorts.json`. Read `workspace` and `baseline` there for
+the two five-framework comparisons.
+
+```sh
+set -e
+cd webdriver-ts/compare
+bash qualify.sh
+caffeinate -i node collect.mjs
+node aggregate.mjs
+node verify-traces.mjs
+../../server/node_modules/.bin/tsx --tsconfig ../../webdriver-ts-results/tsconfig.json cohorts.cts
+```
+
+The archive keeps the original build and collection scripts under
+`evidence/workspace/`. The replay scripts in `webdriver-ts/compare/` check
+the captured builds directly, without requiring the original native binaries.
+`evidence/workspace/trace-checks.json` contains each trace digest and the three
+unrounded intervals. The original Chrome traces remain local. To reproduce
+the resampling intervals with Python 3, run
+`python3 evidence/workspace/bootstrap.py` from the benchmark root.
+
+To rerun the separate Node tests, start at the restored benchmark root.
+`exact0` identifies the baseline and `final` identifies the workspace.
+The commands write fresh `recheck-*.json` files beside the captured data.
+
+```sh
+(
+  cd evidence/workspace/diagnostics || exit 1
+  export P="$PWD"
+  ROUNDS=8 COUNT=40000 node storerun.mjs recheck public all exact0 final
+  R=8 W=pub10 N=200000 T=recheck node key-run.mjs exact0 final
+)
+```
+
+**Optional source rebuild**. In the restored benchmark checkout, run
+`(cd frameworks/keyed/fict && npm ci --ignore-scripts)` to install the locked
+Vite build tool. Set `B` to the absolute benchmark root and start from a
+clean Fict checkout at the revision to verify. For `988ff419` use
+`fict-rebuilt-after`. For `5ffc9308` use `fict-rebuilt-before`. The script
+compares the source, compiler output and bundled JS against the snapshot.
+
+```sh
+set -e
+pnpm install --frozen-lockfile
+pnpm build:compiler:native-host
+pnpm --filter @fictjs/runtime build
+pnpm --filter fict build
+B="$B" node "$B/webdriver-ts/compare/rebuild.mjs" fict-rebuilt-after
+```
+
+<!-- runtime-benchmark-npm:start -->
+
 ## Fict 0.37.0 from npm · 2026-12-15
 
 This local [js-framework-benchmark](https://github.com/krausest/js-framework-benchmark/tree/c821254606a2450de0d90f5c95042ab4ab862e0b)
@@ -8,7 +336,6 @@ rounds. Its strongest result was row selection, second at 6.60 ms in the
 pooled sample. The largest relative gap to the fastest implementation was
 clearing 1,000 rows (20.50 ms for Fict and 15.60 ms for Vue Vapor).
 
-[Median times for all nine operations](../README.md#performance) ·
 [Samples, commands and build identities](./benchmarks/runtime-npm-2026-12-15.json) ·
 [Source and artifact snapshot](./benchmarks/runtime-npm-artifacts-2026-12-15.tar.gz)
 
@@ -37,7 +364,19 @@ diagnostics. The [workspace workflow](#setup-and-validation) builds a separate
 
 ### CPU results
 
-<!-- runtime-benchmark:start -->
+| Median total time (ms)          | Vue Vapor |  Solid | Svelte 5 |   Fict | React Compiler |
+| :------------------------------ | --------: | -----: | -------: | -----: | -------------: |
+| Create rows (1k)                |     30.90 |  30.70 |    31.35 |  37.10 |          37.15 |
+| Replace all rows (1k)           |     34.80 |  34.55 |    35.60 |  43.05 |          43.85 |
+| Partial update (every 10th row) |     19.30 |  18.90 |    20.15 |  21.35 |          25.90 |
+| Select row                      |      5.95 |   6.80 |     9.50 |   6.60 |          13.90 |
+| Swap rows                       |     23.00 |  22.90 |    23.55 |  23.55 |         145.25 |
+| Remove row                      |     17.45 |  17.20 |    17.40 |  17.70 |          19.75 |
+| Create many rows (10k)          |    329.70 | 328.35 |   333.85 | 371.75 |         500.50 |
+| Append rows (1k to 1k)          |     37.80 |  36.45 |    36.80 |  43.45 |          42.80 |
+| Clear rows (1k)                 |     15.60 |  16.80 |    17.70 |  20.50 |          26.10 |
+| **Weighted score (medians)**    |     1.012 |  1.014 |    1.058 |  1.165 |          1.420 |
+| **Equal-weight score (means)**  |     1.007 |  1.024 |    1.082 |  1.143 |          1.672 |
 
 Round A ran cases 01–09 in order, each with Fict, React Compiler, Solid,
 Svelte and Vue Vapor. Round B reversed both orders. Each case used 15 fresh
@@ -138,14 +477,14 @@ no active Lighthouse startup group.
 | First paint (ms)               |     108.8 |  66.5 |     74.2 | 165.3 |          269.3 |
 | **Size and first paint score** |     3.159 | 1.000 |    1.772 | 5.193 |          8.946 |
 
-<!-- runtime-benchmark:end -->
+<!-- runtime-benchmark-npm:end -->
 
 ### Reproduce the npm comparison
 
 From the Fict repository, verify the tables offline with
-`node scripts/runtime-benchmark-report.mjs --check-readme`. The script checks
-the artifact archive digest, sample counts, means, medians, scores, target
-and document tables. It also runs in `pnpm test:review-regressions`.
+`node scripts/runtime-benchmark-report.mjs --archive docs/benchmarks/runtime-npm-2026-12-15.json --check-readme`.
+The script checks the artifact archive digest, sample counts, means, medians,
+scores, target and document tables. It also runs in `pnpm test:review-regressions`.
 
 The snapshot contains the five implementations, production bundles, harness,
 locks, collection scripts and the original data under `evidence/`. The
@@ -385,7 +724,7 @@ framework version; no CPU invocation or sample was replaced.
 
 `node scripts/runtime-benchmark-report.mjs --archive
 docs/benchmarks/runtime-qualified-2026-09-14.json` recomputes this historical
-archive. The default `--check-readme` command checks the newer current archive,
+archive. The default `--check-readme` command checks both December runs,
 including every sample mean, round score, pooled score, unrounded target result,
 compressed artifact hash, README table, versions and build revision. The
 same check runs through `pnpm test:review-regressions` in precommit, CI and release

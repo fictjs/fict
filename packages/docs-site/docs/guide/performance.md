@@ -84,12 +84,21 @@ Use `untrack(() => value)` when an effect needs the current value but must not s
 
 Use browser performance tools and Fict DevTools to inspect repeated effects, large reactive fan-out, list churn, and long synchronous tasks. Optimize the measured hot path rather than component count alone.
 
-The [Fict 0.37.0 keyed table benchmark](https://github.com/fictjs/fict/blob/main/docs/runtime-benchmark.md)
-illustrates why it helps to separate script time from paint time. When creating
-10,000 rows, Fict and Solid differed by 42.95 ms in median script time and
-1.55 ms in median paint time. For a similar workload, profile JavaScript
-during row creation and measure page memory with the rows mounted. The
-report includes the source, browser settings and raw samples.
+<!-- runtime-benchmark:start -->
+
+In the [December 16 keyed table benchmark](https://github.com/fictjs/fict/blob/main/docs/runtime-benchmark.md),
+creating 10,000 rows took 366.70 ms with the 0.37.0 baseline and 341.85 ms
+with workspace build `988ff419`. Median script time fell from 71.75 ms to
+51.20 ms. Median paint time changed from 285.10 ms to 280.40 ms.
+
+For a similar workload, record the time from input to paint alongside
+JavaScript execution. A change that speeds up row creation can have a
+smaller effect on the total when the browser spends most of its time
+drawing the table. Check memory both with the full table mounted and
+after shrinking it. The report separates whole-page measurements from
+[JavaScript heap diagnostics](https://github.com/fictjs/fict/blob/main/docs/runtime-benchmark.md#javascript-heap-after-list-updates).
+
+<!-- runtime-benchmark:end -->
 
 ## Verification
 

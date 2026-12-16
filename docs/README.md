@@ -48,13 +48,22 @@ boundary lives in [SCOPE.md](../SCOPE.md); Preview policy lives in
 ## Guides
 
 - `fiction-ui.md` — Product/design philosophy around the fiction layer
-- [Framework comparison](./framework-comparison.md) — Fict, Vue Vapor, Solid, Svelte 5 and React Compiler
-- [Runtime benchmark](./runtime-benchmark.md) — Fict 0.37.0 from npm, CPU, page memory, size, first paint and reproduction
-- [Benchmark data](./benchmarks/runtime-npm-2026-12-15.json) — Both CPU rounds, memory and size samples, versions and artifact hashes
 - `migration-guide.md` — Practical migration paths from React, Vue, Svelte, and Solid
 - `strict-guarantee-cookbook.md` — Common strictGuarantee failures and rewrites
 - `third-party-libraries.md` — Package metadata ABI for third-party Fict hook libraries
 - `strict-guarantee-test-policy.md` — Policy for test suites that intentionally opt out of strict guarantee diagnostics
+
+## Performance
+
+<!-- runtime-benchmark:start -->
+
+- [Framework comparison](./framework-comparison.md) — Fict, Vue Vapor, Solid, Svelte 5 and React Compiler
+- [Runtime benchmark](./runtime-benchmark.md) — Fict workspace `988ff419`, a same-run 0.37.0 baseline and four reference frameworks
+- [Workspace data](./benchmarks/runtime-workspace-2026-12-16.json) — Both CPU rounds, page memory, transfer size, first paint and package sizes
+- [Workspace artifacts](./benchmarks/runtime-workspace-artifacts-2026-12-16.tar.gz) — Fict builds and trace checks for the [reproduction steps](./runtime-benchmark.md#reproduce-the-workspace-comparison)
+- [Published Fict 0.37.0](./runtime-benchmark.md#fict-0370-from-npm--2026-12-15) — [December 15 samples](./benchmarks/runtime-npm-2026-12-15.json) and [shared benchmark files](./benchmarks/runtime-npm-artifacts-2026-12-15.tar.gz)
+
+<!-- runtime-benchmark:end -->
 
 ## SSR And Preview
 

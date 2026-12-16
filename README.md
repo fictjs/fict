@@ -531,58 +531,55 @@ return branches) and lowers them to reactive conditionals.
 
 ## Performance
 
-### js-framework-benchmark · Fict 0.37.0 · 2026-12-15
-
 <!-- runtime-benchmark:start -->
 
-**Fict placed fourth of five keyed implementations in both CPU rounds.**
-Its pooled median for row selection ranked second. Creating, replacing and
-clearing rows took longer than in Vue Vapor, Solid and Svelte 5.
+### js-framework-benchmark · Fict workspace · 2026-12-16
 
-The table shows median click-to-render times in milliseconds on an Apple M1 Max
-with headless Chrome 159. Lower is better. Round B reversed the order of both
-operations and frameworks. Together the rounds yielded 30 samples per case
-and 50 for selection (1,450 total).
+The workspace build reduced weighted CPU time by **7.5%** and page memory
+with 1,000 rows by **34.3%** compared with a fresh baseline that matched the
+npm 0.37.0 bundle byte for byte. These results apply to commit
+[`988ff419`](https://github.com/fictjs/fict/tree/988ff419a110d34b413a1a79937630fda4a63128).
+
+Fict ranked fourth by weighted medians and third by equal-weight means
+among five keyed implementations. The benchmark's default CPU score was
+**1.080493**. The equal-weight score of **1.065656** met Fict's **≤1.10** target
+in the pooled sample. Both individual rounds also met that target.
 
 | Median total time (ms)          | Vue Vapor |  Solid | Svelte 5 |   Fict | React Compiler |
 | :------------------------------ | --------: | -----: | -------: | -----: | -------------: |
-| Create rows (1k)                |     30.90 |  30.70 |    31.35 |  37.10 |          37.15 |
-| Replace all rows (1k)           |     34.80 |  34.55 |    35.60 |  43.05 |          43.85 |
-| Partial update (every 10th row) |     19.30 |  18.90 |    20.15 |  21.35 |          25.90 |
-| Select row                      |      5.95 |   6.80 |     9.50 |   6.60 |          13.90 |
-| Swap rows                       |     23.00 |  22.90 |    23.55 |  23.55 |         145.25 |
-| Remove row                      |     17.45 |  17.20 |    17.40 |  17.70 |          19.75 |
-| Create many rows (10k)          |    329.70 | 328.35 |   333.85 | 371.75 |         500.50 |
-| Append rows (1k to 1k)          |     37.80 |  36.45 |    36.80 |  43.45 |          42.80 |
-| Clear rows (1k)                 |     15.60 |  16.80 |    17.70 |  20.50 |          26.10 |
-| **Weighted score (medians)**    |     1.012 |  1.014 |    1.058 |  1.165 |          1.420 |
-| **Equal-weight score (means)**  |     1.007 |  1.024 |    1.082 |  1.143 |          1.672 |
+| Create rows (1k)                |     30.10 |  29.85 |    30.50 |  32.55 |          36.00 |
+| Replace all rows (1k)           |     33.95 |  34.10 |    35.40 |  38.05 |          42.45 |
+| Partial update (every 10th row) |     16.70 |  17.20 |    17.65 |  18.40 |          23.30 |
+| Select row                      |      5.20 |   6.15 |     8.30 |   5.75 |          12.50 |
+| Swap rows                       |     20.20 |  20.00 |    20.65 |  20.10 |         135.70 |
+| Remove row                      |     16.15 |  16.30 |    16.40 |  16.00 |          18.50 |
+| Create many rows (10k)          |    323.65 | 322.60 |   331.05 | 341.85 |         493.10 |
+| Append rows (1k to 1k)          |     36.65 |  35.65 |    36.10 |  39.20 |          41.60 |
+| Clear rows (1k)                 |     14.15 |  15.50 |    15.80 |  15.65 |          25.00 |
+| **Weighted score (medians)**    |    1.0069 | 1.0243 |   1.0604 | 1.0805 |         1.4334 |
+| **Equal-weight score (means)**  |    1.0066 | 1.0243 |   1.0743 | 1.0657 |         1.6824 |
 
-The benchmark's default score weights the per-case medians. Fict's historical
-score gives each case mean equal weight. Both normalize each case to the
-fastest of these five implementations before taking the geometric mean.
-Fict's weighted scores were **1.165468** and **1.165811** across the two rounds.
-Pooling the samples gave a weighted score of **1.164963**.
-The pooled equal-weight score of **1.143386** missed Fict's **≤1.10** target.
+Times are median milliseconds from click to render on an Apple M1 Max
+running headless Chrome 159. Lower is better. Round B reversed the order
+of both operations and frameworks. Together the rounds yielded 30 samples
+per operation per framework, with 50 for selection. Both scores normalize
+each operation to the fastest of these five builds and take a geometric mean.
 
-Creating 10,000 rows took **74.20 ms** of script time in Fict and **31.25 ms**
-in Solid. Median paint times were **287.65 ms** and **286.10 ms**, respectively.
-With 1,000 rows, the Fict page used **5.676 MiB** after garbage collection.
-The server sent **29.6 KiB** of HTML and JavaScript with Brotli enabled.
+After garbage collection, page memory with 1,000 rows fell from 5.687 MiB to
+**3.739 MiB**. The workspace application transferred **27.4 KiB** of HTML and
+JavaScript with Brotli compression.
 
-Vue Vapor 3.6.0-rc.5 · Solid 1.9.3 · Svelte 5.42.1 · Fict 0.37.0 · React 19.0.0 with babel-plugin-react-compiler 19.0.0-beta-37ed2a7-20241206.
-The npm build uses Fict revision `cf8ce1b2` and benchmark revision `c8212546`.
+Vue Vapor 3.6.0-rc.5 · Solid 1.9.3 · Svelte 5.42.1 · Fict workspace `988ff419` · React 19.0.0 with babel-plugin-react-compiler 19.0.0-beta-37ed2a7-20241206.
+
+[Full results and method](./docs/runtime-benchmark.md) ·
+[Raw samples and builds](./docs/benchmarks/runtime-workspace-2026-12-16.json) ·
+[Reproduction](./docs/runtime-benchmark.md#reproduce-the-workspace-comparison) ·
+[Published 0.37.0 results](./docs/runtime-benchmark.md#fict-0370-from-npm--2026-12-15)
 
 <!-- runtime-benchmark:end -->
 
-[Full results and method](./docs/runtime-benchmark.md) ·
-[Raw samples and build hashes](./docs/benchmarks/runtime-npm-2026-12-15.json) ·
-[Reproduction instructions](./docs/runtime-benchmark.md#reproduce-the-npm-comparison)
-
 Run `node scripts/runtime-benchmark-report.mjs --check-readme` to verify the
-published tables from the archived samples. This local run uses different
-browser and reference versions from the September workspace measurements.
-The scores alone cannot establish a regression between releases.
+tables against the archived samples.
 
 ---
 
@@ -709,9 +706,10 @@ Not directly. Fict compiles to DOM operations, not React elements.
 <summary><strong>How big is the runtime?</strong></summary>
 
 Bundle size depends on the imported entry points and tree shaking. The
-[benchmark size measurements](./docs/runtime-benchmark.md#transfer-size-and-first-paint)
+[benchmark size measurements](./docs/runtime-benchmark.md#workspace-transfer-and-first-paint)
 include the table application, HTML and runtime code. For individual package
-imports, see the [bundle size budgets](./.size-limit.mjs).
+imports, see the [measured entry sizes](./docs/runtime-benchmark.md#javascript-and-package-sizes)
+and [bundle size budgets](./.size-limit.mjs).
 
 </details>
 

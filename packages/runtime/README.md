@@ -136,28 +136,26 @@ Recommendation:
 
 <!-- runtime-benchmark:start -->
 
-The [December 2026 keyed benchmark](../../docs/runtime-benchmark.md) used the
-published Fict 0.37.0 runtime, compiler and Vite plugin. Across 1,450 samples
-for five frameworks, Fict placed fourth in both CPU rounds. The benchmark
-weights per-case medians. Pooling the samples gave a weighted score of **1.164963**.
-Fict's historical calculation gives each case mean equal weight.
-The pooled equal-weight score of **1.143386** missed Fict's **≤1.10** target.
+In the [December 16 keyed benchmark](../../docs/runtime-benchmark.md), Fict
+workspace `988ff419` scored **1.080493** on the benchmark's weighted medians.
+The pooled equal-weight score of **1.065656** met Fict's **≤1.10** target.
+The two rounds used the same four reference frameworks for both Fict builds.
 
-With 1,000 rows, the Fict page used **5.676 MiB** after garbage collection.
-The median was **0.952 MiB** at startup and **1.387 MiB** after five cycles of
-creating and clearing 1,000 rows. These measurements cover the whole page.
+Whole-page memory after garbage collection was 0.910 MiB at startup,
+**3.739 MiB** with 1,000 live rows and 1.347 MiB after five create/clear
+cycles. These are medians of three page measurements per case.
+
+See the [CPU table](../../README.md#performance), [raw samples](../../docs/benchmarks/runtime-workspace-2026-12-16.json),
+[reproduction steps](../../docs/runtime-benchmark.md#reproduce-the-workspace-comparison)
+and [published 0.37.0 results](../../docs/runtime-benchmark.md#fict-0370-from-npm--2026-12-15).
 
 <!-- runtime-benchmark:end -->
 
 The benchmark uses a selector for a single selected ID, per-row label signals
 and stable row objects. Replacing objects under existing keys requires
-reactive item reads.
-
-See the [CPU table](../../README.md#performance), [raw samples](../../docs/benchmarks/runtime-npm-2026-12-15.json)
-and [reproduction instructions](../../docs/runtime-benchmark.md#reproduce-the-npm-comparison).
-The [workspace measurement guide](../../docs/runtime-benchmark.md#setup-and-validation)
-covers local runtime experiments. Earlier [allocation and disposal experiments](../../docs/runtime-benchmark.md#implemented-optimizations-2026-09-13)
-used different builds and remain historical comparisons.
+reactive item reads. The [measurement guide](../../docs/runtime-benchmark.md#setup-and-validation)
+covers local experiments. The [September allocation and disposal experiments](../../docs/runtime-benchmark.md#implemented-optimizations-2026-09-13)
+used different builds.
 
 ## Runtime Stability Stress
 

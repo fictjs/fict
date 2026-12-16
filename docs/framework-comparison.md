@@ -43,27 +43,30 @@ replacement.
 
 ### 2.3 Keyed table performance
 
-The [December 2026 run](./runtime-benchmark.md) used the published Fict 0.37.0
-packages and four production builds from the benchmark lockfiles. The CPU
-score weights nine per-operation medians, each relative to the fastest of
-these five entries. Memory and first paint are medians. Lower is better.
-
 <!-- runtime-benchmark:start -->
 
-| Keyed benchmark                | Vue Vapor | Solid | Svelte 5 |  Fict | React Compiler |
-| :----------------------------- | --------: | ----: | -------: | ----: | -------------: |
-| **Weighted score (medians)**   |     1.012 | 1.014 |    1.058 | 1.165 |          1.420 |
-| Page memory with 1k rows (MiB) |     3.091 | 2.671 |    2.862 | 5.676 |          4.574 |
-| Brotli (KiB)                   |      18.7 |   4.5 |      9.7 |  29.6 |           50.0 |
-| First paint (ms)               |     108.8 |  66.5 |     74.2 | 165.3 |          269.3 |
+The [December 16 benchmark](./runtime-benchmark.md) measured workspace build
+`988ff419` against the four reference builds below. Fict ranked fourth by
+weighted medians and third by equal-weight means. The default CPU score
+weights nine operations. The second score gives each operation's mean
+equal weight. Lower values are better.
+
+| Keyed benchmark                | Vue Vapor |  Solid | Svelte 5 |   Fict | React Compiler |
+| :----------------------------- | --------: | -----: | -------: | -----: | -------------: |
+| **Weighted score (medians)**   |    1.0069 | 1.0243 |   1.0604 | 1.0805 |         1.4334 |
+| **Equal-weight score (means)** |    1.0066 | 1.0243 |   1.0743 | 1.0657 |         1.6824 |
+| Page memory with 1k rows (MiB) |     3.094 |  2.680 |    2.857 |  3.739 |          4.593 |
+| Brotli (KiB)                   |      18.7 |    4.5 |      9.7 |   27.4 |           50.0 |
+| First paint (ms)               |     104.8 |   59.8 |     69.2 |  146.4 |          266.4 |
+
+Fict had the lowest median time for removing a row and the second lowest
+for selecting and swapping rows. Its page with 1,000 rows used less memory
+than React Compiler and more than Solid, Svelte 5 and Vue Vapor. The transfer
+figure covers each application's HTML and JavaScript. See the
+[CPU table](../README.md#performance), [samples](./benchmarks/runtime-workspace-2026-12-16.json)
+and [separate npm 0.37.0 results](./runtime-benchmark.md#fict-0370-from-npm--2026-12-15).
 
 <!-- runtime-benchmark:end -->
-
-Fict was second for selection and fourth on aggregate CPU time. Its page
-used the most memory with 1,000 rows. The transfer figures include each
-application's HTML, JavaScript and runtime code. Package import sizes depend
-on the entry points and tree shaking. See the [full CPU table](../README.md#performance)
-and [raw samples](./benchmarks/runtime-npm-2026-12-15.json).
 
 ---
 
