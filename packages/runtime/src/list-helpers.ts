@@ -697,28 +697,41 @@ function createFineGrainedKeyedList<T>(
 
   // Release every keyed row and its nodes while keeping both markers.
   const clearRows = (parent: ParentNode & Node): DisposalFailure | undefined => {
-    let failure: DisposalFailure | undefined
-    if (container.blocks.size > 0) {
-      failure = destroyKeyedBlocks(container.orderedBlocks)
-      if (!inputs) return failure
-      if (parent.firstChild === container.startMarker && parent.lastChild === container.endMarker) {
-        // An exclusively owned child range can use the platform's whole-
-        // container removal path while preserving both marker identities.
-        parent.replaceChildren(container.startMarker, container.endMarker)
-      } else {
-        const range = (parent.ownerDocument ?? markerOwnerDocument).createRange()
-        range.setStartAfter(container.startMarker)
-        range.setEndBefore(container.endMarker)
-        range.deleteContents()
-      }
-    }
+    if (!container.blocks.size && container.currentNodes.length === 2) return
+    const failure = destroyKeyedBlocks(container.orderedBlocks)
+    if (!inputs) return failure
+    // Disposed roots cannot be reused, even if a custom host rejects the DOM
+    // operation. Drop ownership before calling back into the host.
+    const { startMarker, endMarker } = container
     container.blocks.clear()
     container.orderedBlocks.length = 0
     container.nextOrderedBlocks.length = 0
     container.duplicateKeyIdentities.clear()
     container.currentNodes.length = 0
-    container.currentNodes.push(container.startMarker, container.endMarker)
+    container.currentNodes.push(startMarker, endMarker)
     container.nextNodes.length = 0
+    try {
+      if (parent.firstChild === startMarker && parent.lastChild === endMarker) {
+        // An exclusively owned child range can use the platform's whole-
+        // container removal path while preserving both marker identities.
+        parent.replaceChildren(startMarker, endMarker)
+      } else {
+        const range = (parent.ownerDocument ?? markerOwnerDocument).createRange()
+        range.setStartAfter(startMarker)
+        range.setEndBefore(endMarker)
+        range.deleteContents()
+      }
+    } catch (error) {
+      if (inputs && getUsableParent() === parent) {
+        try {
+          removeNodes(collectBetween())
+        } catch {
+          // Retry against the actual surviving DOM, without any old row effects.
+          if (inputs) container.currentNodes = [startMarker, ...collectBetween(), endMarker]
+        }
+      }
+      return failure ?? { error }
+    }
     return failure
   }
 

@@ -97,6 +97,57 @@ describe('keyed list disposal errors', () => {
     }
   })
 
+  it.each([false, true])(
+    'does not revive retired rows after a rejected clear (also reject individual removals: %s)',
+    rejectRemoval => {
+      const host = document.createElement('div')
+      const items = createSignal([1, 2])
+      const value = createSignal('a')
+      const failure = new Error('clear failed')
+      let live = 0
+      const list = createKeyedList<number>(
+        items,
+        id => id,
+        item => {
+          const node = document.createElement('span')
+          live++
+          onDestroy(() => {
+            live--
+          })
+          createEffect(() => {
+            node.textContent = item() + value()
+          })
+          return [node]
+        },
+      )
+      try {
+        host.append(list.marker)
+        list.flush?.()
+        const replace = host.replaceChildren
+        const remove = host.removeChild
+        host.replaceChildren = () => {
+          throw failure
+        }
+        if (rejectRemoval)
+          host.removeChild = () => {
+            throw new Error('removal failed')
+          }
+        expect(() => batch(() => items([]))).toThrow(failure)
+        expect(live).toBe(0)
+        if (!rejectRemoval) expect(host.textContent).toBe('')
+        host.replaceChildren = replace
+        host.removeChild = remove
+        batch(() => items([1, 2]))
+        batch(() => value('b'))
+        expect(live).toBe(2)
+        expect(host.textContent).toBe('1b2b')
+      } finally {
+        list.dispose()
+      }
+      expect(live).toBe(0)
+    },
+  )
+
   it('removes all rows and stops every row effect when one destroy callback throws', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)
