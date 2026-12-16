@@ -411,50 +411,43 @@ function cssSpelling(property: string): string {
   return property.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)
 }
 
-const svgAliasNames = [
-  'xmlnsXlink',
-  'strokeWidth',
-  'strokeLinecap',
-  'strokeLinejoin',
-  'strokeDasharray',
-  'strokeDashoffset',
-  'strokeOpacity',
-  'fillOpacity',
-  'fillRule',
-  'clipRule',
-  'transformOrigin',
-  'clipPath',
-  'textAnchor',
-  'dominantBaseline',
-  'fontSize',
-  'fontFamily',
-  'fontWeight',
-  'xlinkHref',
-  'stopColor',
-  'stopOpacity',
-  'markerStart',
-  'markerMid',
-  'markerEnd',
-  'vectorEffect',
-]
+let svgAliases: Record<string, string> | undefined
 
 function createSVGAliases(): Record<string, string> {
   const aliases: Record<string, string> = Object.create(null)
-  for (const name of svgAliasNames) {
-    aliases[name] =
-      name === 'xmlnsXlink'
-        ? 'xmlns:xlink'
-        : name === 'xlinkHref'
-          ? 'xlink:href'
-          : cssSpelling(name)
+  aliases.xmlnsXlink = 'xmlns:xlink'
+  aliases.xlinkHref = 'xlink:href'
+  for (const name of [
+    'strokeWidth',
+    'strokeLinecap',
+    'strokeLinejoin',
+    'strokeDasharray',
+    'strokeDashoffset',
+    'strokeOpacity',
+    'fillOpacity',
+    'fillRule',
+    'clipRule',
+    'transformOrigin',
+    'clipPath',
+    'textAnchor',
+    'dominantBaseline',
+    'fontSize',
+    'fontFamily',
+    'fontWeight',
+    'stopColor',
+    'stopOpacity',
+    'markerStart',
+    'markerMid',
+    'markerEnd',
+    'vectorEffect',
+  ]) {
+    aliases[name] = cssSpelling(name)
   }
   return aliases
 }
 
-export const SVGAttributeAliases = /* @__PURE__ */ createSVGAliases()
-
 export function normalizeSVGAttributeName(name: string): string {
-  return SVGAttributeAliases[name] ?? name
+  return (svgAliases ??= createSVGAliases())[name] ?? name
 }
 
 // ============================================================================

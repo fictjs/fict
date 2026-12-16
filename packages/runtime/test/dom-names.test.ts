@@ -66,6 +66,18 @@ describe('DOM name handling', () => {
     expect(Array.from(svg.children, child => child.localName)).toEqual(names)
   })
 
+  it.each([
+    ['xmlnsXlink', 'xmlns:xlink'],
+    ['xlinkHref', 'xlink:href'],
+    ['strokeDasharray', 'stroke-dasharray'],
+    ['textAnchor', 'text-anchor'],
+    ['viewBox', 'viewBox'],
+    ['dataTest', 'dataTest'],
+  ])('uses the SVG attribute spelling for %s', (prop, attribute) => {
+    expect(normalizeSVGAttributeName(prop)).toBe(attribute)
+    expect(normalizeSVGAttributeName(attribute)).toBe(attribute)
+  })
+
   it.each(['constructor', 'toString', '__proto__'])('does not inherit %s as a DOM alias', name => {
     expect(normalizeSVGAttributeName(name)).toBe(name)
     expect(resolveNamespacedAttribute(`${name}:title`)).toBeUndefined()
