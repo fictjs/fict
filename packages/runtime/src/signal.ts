@@ -1074,22 +1074,21 @@ function disposeComputedPermanently<T>(node: ComputedNode<T>): void {
 }
 
 function recordCleanupSnapshot<T>(node: SignalNode<T> | ComputedNode<T>, value: T): void {
-  if (!isFlushing) {
-    if (
-      node.subs === undefined ||
-      (highPriorityQueue.length === 0 && lowPriorityQueue.length === 0)
-    ) {
-      // An imperative read with no pending effects needs no previous value.
-      node.prevValue = undefined
-      node.prevFlushId = undefined
-      return
-    }
-    // Multiple eager reads before a flush must preserve the value observed
-    // before that pending update, rather than the last intermediate value.
-    if (node.prevFlushId === currentFlushId + 1) return
+  if (
+    !isFlushing &&
+    (node.subs === undefined || (highPriorityQueue.length === 0 && lowPriorityQueue.length === 0))
+  ) {
+    // An imperative read with no pending effects needs no previous value.
+    node.prevValue = undefined
+    node.prevFlushId = undefined
+    return
   }
+  // Eager reads and successive writers in the same flush share one committed
+  // snapshot. Queue its release once, even when intermediate values change.
+  const flushId = isFlushing ? currentFlushId : currentFlushId + 1
+  if (node.prevFlushId === flushId) return
   node.prevValue = value
-  node.prevFlushId = isFlushing ? currentFlushId : currentFlushId + 1
+  node.prevFlushId = flushId
   const type = typeof value
   if (value != null && type !== 'number' && type !== 'boolean') {
     // Keep the common numeric version signals off the release queue. Objects,

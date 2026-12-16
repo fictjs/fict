@@ -1,9 +1,42 @@
 import { describe, expect, it } from 'vitest'
 
 import { createSignal } from '../src/advanced'
-import { batch, createEffect, createMemo, createRoot, onCleanup } from '../src/index'
+import { batch, createEffect, createMemo, createRoot, onCleanup, untrack } from '../src/index'
 
 describe('cleanup snapshots', () => {
+  it.each(['signal', 'memo'])(
+    'keeps the committed %s snapshot across multiple writers in one flush',
+    kind => {
+      const source = createSignal(0)
+      const trigger = createSignal(0)
+      const read = kind === 'memo' ? createMemo(() => source() * 2) : source
+      const cleanups: number[] = []
+      const owner = createRoot(() => {
+        for (const offset of [1, 2]) {
+          createEffect(() => {
+            const tick = trigger()
+            if (!tick) return
+            source(2 * (tick - 1) + offset)
+            untrack(read)
+          })
+        }
+        createEffect(() => {
+          read()
+          onCleanup(() => {
+            cleanups.push(read())
+          })
+        })
+      })
+      try {
+        batch(() => trigger(1))
+        batch(() => trigger(2))
+        expect(cleanups).toEqual([0, kind === 'memo' ? 4 : 2])
+      } finally {
+        owner.dispose()
+      }
+    },
+  )
+
   it.each(['signal', 'memo'])(
     'preserves the previous %s value after an eager read before flush',
     async kind => {
