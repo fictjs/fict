@@ -594,6 +594,38 @@ describe('List Helpers', () => {
       }
     })
 
+    it('keeps repeated NaN keys distinct across rollback, reordering and removal', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const items = createSignal([NaN, 1, NaN])
+      const list = createKeyedList<number>(
+        items,
+        id => {
+          if (id === -1) throw new Error('failed key')
+          return id
+        },
+        () => [document.createElement('span')],
+      )
+      try {
+        container.append(list.marker)
+        list.flush?.()
+        const [first, one, second] = Array.from(container.children)
+        expect(() => batch(() => items([NaN, NaN, NaN, 2, 2, -1]))).toThrow('failed key')
+        expect(list.__duplicateKeyIdentitySize?.()).toBe(1)
+        batch(() => items([1, NaN, NaN, NaN]))
+        expect(container.children[0]).toBe(one)
+        expect(container.children[1]).toBe(first)
+        expect(container.children[2]).toBe(second)
+        expect(container.children).toHaveLength(4)
+        batch(() => items([NaN, 1]))
+        expect(container.children[0]).toBe(first)
+        expect(container.children[1]).toBe(one)
+        expect(list.__duplicateKeyIdentitySize?.()).toBe(0)
+      } finally {
+        list.dispose()
+        warn.mockRestore()
+      }
+    })
+
     it('prunes duplicate-key identities for keys that leave the list', async () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
       const items = createSignal([

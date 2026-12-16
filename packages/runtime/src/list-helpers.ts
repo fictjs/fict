@@ -162,11 +162,6 @@ function updateBlockInputs<T>(
   }
 }
 
-interface ResolvedListKey {
-  identityKey: InternalListKey
-  occurrence: number
-}
-
 function collectListEntries<T>(items: T[], skipHoles: boolean): ListEntry<T>[] {
   const entries: ListEntry<T>[] = []
   for (let index = 0; index < items.length; index++) {
@@ -176,16 +171,15 @@ function collectListEntries<T>(items: T[], skipHoles: boolean): ListEntry<T>[] {
   return entries
 }
 
-function resolveListKey<T>(
+// The first occurrence already lives under its public key in nextBlocks.
+// Allocate counts and identity objects only for keys that actually repeat.
+function resolveDuplicateKey<T>(
   container: KeyedListContainer<T>,
   key: ListKey,
   keyOccurrences: Map<ListKey, number>,
-): ResolvedListKey {
-  const occurrence = keyOccurrences.get(key) ?? 0
+): DuplicateListKey {
+  const occurrence = keyOccurrences.get(key) ?? 1
   keyOccurrences.set(key, occurrence + 1)
-  if (occurrence === 0) {
-    return { identityKey: key, occurrence }
-  }
 
   // Invariant: identities is append-only with identities[i].occurrence === i + 1,
   // and its objects must stay reference-stable across renders because existing
@@ -199,7 +193,7 @@ function resolveListKey<T>(
     identities.push({ key, occurrence: identities.length + 1 })
   }
 
-  return { identityKey: identities[occurrence - 1]!, occurrence }
+  return identities[occurrence - 1]!
 }
 
 /**
@@ -211,12 +205,12 @@ function resolveListKey<T>(
  */
 function pruneDuplicateKeyIdentities<T>(
   container: KeyedListContainer<T>,
-  keyOccurrences: Map<ListKey, number>,
+  keyOccurrences?: Map<ListKey, number>,
 ): void {
   const identitiesByKey = container.duplicateKeyIdentities
   if (identitiesByKey.size === 0) return
   for (const [key, identities] of identitiesByKey) {
-    const occurrences = keyOccurrences.get(key) ?? 0
+    const occurrences = keyOccurrences?.get(key) ?? 0
     if (occurrences <= 1) {
       identitiesByKey.delete(key)
     } else if (identities.length > occurrences - 1) {
@@ -781,7 +775,7 @@ function createFineGrainedKeyedList<T>(
         initialHydrating = false
         newBlocks.clear()
         nextOrderedBlocks.length = 0
-        const hydrateKeyOccurrences = new Map<ListKey, number>()
+        let hydrateKeyOccurrences: Map<ListKey, number> | undefined
 
         if (newCount === 0) {
           oldBlocks.clear()
@@ -803,13 +797,14 @@ function createFineGrainedKeyedList<T>(
                 const { item, index } = newEntries[entryIndex]!
                 const key = keyFn(item, index)
                 if (disposed) break
-                const { identityKey, occurrence } = resolveListKey(
-                  container,
-                  key,
-                  hydrateKeyOccurrences,
-                )
-                if (occurrence > 0) {
+                let identityKey: InternalListKey = key
+                if (newBlocks.has(key)) {
                   warnDuplicateListKey(key, 'hydration')
+                  identityKey = resolveDuplicateKey(
+                    container,
+                    key,
+                    (hydrateKeyOccurrences ??= new Map()),
+                  )
                 }
                 const block = createKeyedBlock<T>(
                   key,
@@ -897,8 +892,7 @@ function createFineGrainedKeyedList<T>(
       let mismatchCount = 0
       let mismatchFirst = -1
       let mismatchSecond = -1
-      let hasDuplicateKey = false
-      const keyOccurrences = new Map<ListKey, number>()
+      let keyOccurrences: Map<ListKey, number> | undefined
       let updatedBlocks: { block: KeyedBlock<T>; item: T; index: number }[] | undefined
 
       // Phase 1: Build new blocks map (reuse or create)
@@ -915,12 +909,11 @@ function createFineGrainedKeyedList<T>(
                 ? changedKey
                 : keyFn(item, index)
           if (disposed) break
-          const { identityKey, occurrence } = resolveListKey(container, key, keyOccurrences)
-          if (occurrence > 0) {
+          let identityKey: InternalListKey = key
+          if (newBlocks.has(key)) {
             warnDuplicateListKey(key, 'rendering')
-            hasDuplicateKey = true
+            identityKey = resolveDuplicateKey(container, key, (keyOccurrences ??= new Map()))
           }
-          // Micro-optimization: single Map.get instead of has+get
           let block = oldBlocks.get(identityKey)
 
           if (block) {
@@ -945,7 +938,6 @@ function createFineGrainedKeyedList<T>(
             createdBlocks.push(block)
           }
 
-          // resolveListKey supplies a distinct identity for each occurrence.
           newBlocks.set(identityKey, block)
           const nextIndex = nextOrderedBlocks.length
           nextOrderedBlocks.push(block)
@@ -1039,7 +1031,7 @@ function createFineGrainedKeyedList<T>(
       let skipReconcile = false
       let updateNodeBuffer = true
 
-      if (canReorderInPlace && nextOrderedBlocks.length > 0 && !hasDuplicateKey) {
+      if (canReorderInPlace && nextOrderedBlocks.length > 0 && !keyOccurrences) {
         if (mismatchCount === 0) {
           skipReconcile = true
           updateNodeBuffer = false
