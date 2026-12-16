@@ -195,7 +195,7 @@ export interface ComputedNode<T = unknown> extends BaseNode {
   /** DevTools ID */
   __id?: number | undefined
   /** Equality check */
-  equals?: false | ((prev: T, next: T) => boolean)
+  equals?: false | ((prev: T, next: T) => boolean) | undefined
   /** Debug name */
   name?: string
   /** Source location */
@@ -933,7 +933,7 @@ function update(node: ReactiveNode): boolean {
 }
 
 function valuesDiffer<T>(
-  node: { equals?: false | ((prev: T, next: T) => boolean) },
+  node: { equals?: false | ((prev: T, next: T) => boolean) | undefined },
   prev: T,
   next: T,
 ): boolean {
@@ -1068,6 +1068,9 @@ function disposeComputedPermanently<T>(node: ComputedNode<T>): void {
   if (node.disposed === true) return
   node.disposed = true
   node.root = undefined
+  // Escaped readers keep the frozen value or failure, never user callbacks.
+  node.getter = readDisposedComputed
+  if (node.equals) node.equals = undefined
   disposeNode(node)
 }
 
@@ -1133,6 +1136,8 @@ function memoFailure<T>(node: ComputedNode<T>, error: unknown) {
 function updateComputed<T>(c: ComputedNode<T>): boolean {
   ++cycle
   const oldValue = c.value
+  // The getter can dispose this node before the in-flight comparison.
+  const equals = c.equals
   const wasBlocked = c.thrownError !== undefined
   c.depsTail = undefined
   c.asyncReads?.clear()
@@ -1152,7 +1157,12 @@ function updateComputed<T>(c: ComputedNode<T>): boolean {
     c.thrownError = undefined
     // A suspended first read has no previous T, even when undefined is a
     // valid result. Only compare values after the first successful commit.
-    if (!c.hasValue || valuesDiffer(c, oldValue, newValue)) {
+    if (
+      !c.hasValue ||
+      (c.disposed && equals
+        ? !Reflect.apply(equals, c, [oldValue, newValue])
+        : valuesDiffer(c, oldValue, newValue))
+    ) {
       recordCleanupSnapshot(c, oldValue)
       c.value = newValue
       c.hasValue = true
@@ -1600,7 +1610,7 @@ function computedOper<T>(this: ComputedNode<T>): T {
     return this.value
   }
 
-  if (isComputedDisposed(this)) return readDisposedComputed(this)
+  if (isComputedDisposed(this)) return this.getter(undefined)
 
   try {
     const flags = this.flags
@@ -1657,7 +1667,7 @@ function computedOper<T>(this: ComputedNode<T>): T {
     if (isComputedDisposed(this)) {
       this.depsTail = undefined
       purgeDeps(this)
-      return readDisposedComputed(this)
+      return this.getter(undefined)
     }
     if (activeSub !== undefined) link(this, activeSub, cycle)
     if (this.thrownError !== undefined) throw this.thrownError.error
@@ -1685,9 +1695,9 @@ function isComputedDisposed(computed: { disposed?: boolean }): boolean {
   return computed.disposed === true
 }
 
-function readDisposedComputed<T>(computed: ComputedNode<T>): T {
-  if (computed.thrownError !== undefined) throw computed.thrownError.error
-  if (computed.hasValue === true) return computed.value
+function readDisposedComputed<T>(this: ComputedNode<T>): T {
+  if (this.thrownError !== undefined) throw this.thrownError.error
+  if (this.hasValue === true) return this.value
   const message = isDev
     ? '[fict] Cannot read a memo disposed before its first successful evaluation.'
     : 'FICT:E_DISPOSED_MEMO'

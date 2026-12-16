@@ -70,6 +70,27 @@ describe('Memory and Lifecycle Tests', () => {
     },
   )
 
+  it.skipIf(!collect).each(['getter', 'comparator'])(
+    'drops a disposed memo’s %s closure while keeping its last value',
+    async kind => {
+      const { ref, memo } = (() => {
+        const resource = { value: 1 }
+        const owner = createRoot(() =>
+          createMemo(
+            kind === 'getter' ? () => resource.value : () => 1,
+            kind === 'comparator' ? { equals: next => next === resource.value } : {},
+          ),
+        )
+        expect(owner.value()).toBe(1)
+        owner.dispose()
+        return { ref: new WeakRef(resource), memo: owner.value }
+      })()
+      await collectGarbage()
+      expect(ref.deref()).toBeUndefined()
+      expect(memo()).toBe(1)
+    },
+  )
+
   it.skipIf(!collect)('releases the first guarded effect without another flush', async () => {
     const ref = (() => {
       const effect = {}
@@ -356,6 +377,28 @@ describe('Memory and Lifecycle Tests', () => {
       expect(getterRuns).toBe(2)
 
       owner.dispose()
+    })
+
+    it('finishes an in-flight equality check when a getter disposes its own root', () => {
+      const source = createSignal(1)
+      const equals = vi.fn(() => true)
+      let dispose = () => {}
+      const owner = createRoot(() =>
+        createMemo(
+          () => {
+            const value = source()
+            if (value === 2) dispose()
+            return value
+          },
+          { equals },
+        ),
+      )
+      dispose = owner.dispose
+      expect(owner.value()).toBe(1)
+      source(2)
+      expect(owner.value()).toBe(1)
+      expect(owner.value()).toBe(1)
+      expect(equals).toHaveBeenCalledExactlyOnceWith(1, 2)
     })
 
     it('preserves a cached memo error after the owner root is disposed', () => {
