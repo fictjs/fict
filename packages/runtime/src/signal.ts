@@ -2532,6 +2532,13 @@ export function createKeyedSignal<K, T>(
   }
   if (equals) node.equals = equals
   if (isDev) registerSignalDevtools(node)
+  // A proxy trap, selector predicate or DevTools hook may have installed a
+  // reader while the initial value was being sampled. Keep its live edges.
+  const existing = keyMap.get(key)
+  if (existing) {
+    if (isDev) disposeSignalDevtools(node)
+    return existing
+  }
   keyMap.set(key, node)
   return node
 }

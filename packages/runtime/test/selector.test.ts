@@ -6,6 +6,44 @@ import { getCurrentRoot } from '../src/lifecycle'
 import { effect as rawEffect, effectScope } from '../src/signal'
 
 describe('selector predicates', () => {
+  it('shares a subscription created while the first predicate is running', () => {
+    const source = createSignal(1)
+    let pending = true
+    let disposeInner = () => {}
+    const outer: boolean[] = []
+    const inner: boolean[] = []
+    const root = createRoot(() =>
+      createSelector<number>(
+        () => source(),
+        (key, value) => {
+          if (pending) {
+            pending = false
+            disposeInner = createRoot(() =>
+              createEffect(() => {
+                inner.push(root.value(1))
+              }),
+            ).dispose
+          }
+          return key === value
+        },
+      ),
+    )
+    const stop = createEffect(() => {
+      outer.push(root.value(1))
+    })
+    try {
+      batch(() => source(2))
+      stop()
+      batch(() => source(1))
+      expect(outer).toEqual([true, false])
+      expect(inner).toEqual([true, false, true])
+    } finally {
+      stop()
+      disposeInner()
+      root.dispose()
+    }
+  })
+
   it.each(['source', 'predicate'])(
     'keeps the last result when the %s disposes its owner',
     stage => {

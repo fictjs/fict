@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { batch, createEffect } from '../src/index'
+import { batch, createEffect, createRoot } from '../src/index'
 import { createStore, isStoreProxy, unwrapStore } from '../src/internal'
 import { createDiffingSignal } from '../src/store'
 
@@ -27,6 +27,47 @@ it('never unwraps an object through an inherited store marker', () => {
 })
 
 describe('createStore iteration tracking', () => {
+  it('shares a property subscription created during the first descriptor read', () => {
+    let pending = true
+    let disposeInner = () => {}
+    const inner: number[] = []
+    const outer: number[] = []
+    const raw = new Proxy(
+      { count: 0 },
+      {
+        getOwnPropertyDescriptor(target, key) {
+          if (key === 'count' && pending) {
+            pending = false
+            disposeInner = createRoot(() =>
+              createEffect(() => {
+                inner.push(state.count)
+              }),
+            ).dispose
+          }
+          return Reflect.getOwnPropertyDescriptor(target, key)
+        },
+      },
+    )
+    const [state] = createStore(raw)
+    const stop = createEffect(() => {
+      outer.push(state.count)
+    })
+    try {
+      batch(() => {
+        state.count = 1
+      })
+      stop()
+      batch(() => {
+        state.count = 2
+      })
+      expect(outer).toEqual([0, 1])
+      expect(inner).toEqual([0, 1, 2])
+    } finally {
+      stop()
+      disposeInner()
+    }
+  })
+
   it('allocates property signals only when reads are tracked', async () => {
     const originalHook = (globalThis as { __FICT_DEVTOOLS_HOOK__?: unknown }).__FICT_DEVTOOLS_HOOK__
     const signalRegisters: number[] = []

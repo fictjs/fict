@@ -1,10 +1,51 @@
-import { batch, createEffect, untrack } from '@fictjs/runtime'
+import { batch, createEffect, createRoot, untrack } from '@fictjs/runtime'
 import { effectScope } from '@fictjs/runtime/advanced'
 import { describe, expect, it, vi } from 'vitest'
 
 import { $store } from '../src/store'
 
 describe('$store subscription lifetime', () => {
+  it('shares a property subscription created during the first descriptor read', () => {
+    let pending = true
+    let disposeInner = () => {}
+    const inner: number[] = []
+    const outer: number[] = []
+    const raw = new Proxy(
+      { count: 0 },
+      {
+        getOwnPropertyDescriptor(target, key) {
+          if (key === 'count' && pending) {
+            pending = false
+            disposeInner = createRoot(() =>
+              createEffect(() => {
+                inner.push(state.count)
+              }),
+            ).dispose
+          }
+          return Reflect.getOwnPropertyDescriptor(target, key)
+        },
+      },
+    )
+    const state = $store(raw)
+    const stop = createEffect(() => {
+      outer.push(state.count)
+    })
+    try {
+      batch(() => {
+        state.count = 1
+      })
+      stop()
+      batch(() => {
+        state.count = 2
+      })
+      expect(outer).toEqual([0, 1])
+      expect(inner).toEqual([0, 1, 2])
+    } finally {
+      stop()
+      disposeInner()
+    }
+  })
+
   it('creates dependencies only for subscribers and releases the final reader', () => {
     const registerSignal = vi.fn()
     const disposeSignal = vi.fn()
