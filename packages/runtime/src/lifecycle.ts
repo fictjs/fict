@@ -34,6 +34,11 @@ export interface RootContext {
   destroyed?: boolean
 }
 
+// Descendant roots share their mount boundary. Its predicate must not keep
+// the owning VNode, props or DOM alive after the instance is disposed.
+export const deferMount = () => true
+export const allowMount = () => false
+
 export interface MountBoundary {
   parent?: MountBoundary | undefined
   deferred?: Set<RootContext> | undefined

@@ -87,7 +87,9 @@ import {
 } from './hydration'
 import { Fragment } from './jsx'
 import {
+  allowMount,
   createRootContext,
+  deferMount,
   destroyRoot,
   flushDeferredMounts,
   flushOnMount,
@@ -207,6 +209,32 @@ function annotateComponentElements(
 
 const renderOwners = new WeakMap<HTMLElement, RootContext>()
 
+// Isolate the teardown from render/hydration locals such as the view and
+// its initial DOM. A retained handle should own nothing after disposal.
+function createRenderTeardown(
+  root: RootContext | undefined,
+  container?: HTMLElement,
+  hydrating = false,
+): () => void {
+  return () => {
+    if (!root) return
+    const owner = root
+    const host = container
+    root = undefined
+    container = undefined
+    try {
+      destroyRoot(owner)
+    } finally {
+      // Cleanup may synchronously install a replacement in this container.
+      if (host && renderOwners.get(host) === owner) {
+        renderOwners.delete(host)
+        if (hydrating) host.replaceChildren()
+        else host.innerHTML = ''
+      }
+    }
+  }
+}
+
 /**
  * Render a Fict view into a container element.
  *
@@ -222,30 +250,13 @@ const renderOwners = new WeakMap<HTMLElement, RootContext>()
  */
 export function render(view: () => FictNode, container: HTMLElement): () => void {
   const root = createRootContext()
-  let committed = false
-  const mountBoundary = {
-    shouldDefer: () => !committed,
-  }
+  const mountBoundary = { shouldDefer: deferMount }
   root.mountBoundary = mountBoundary
   root.ownerDocument = container.ownerDocument ?? document
   const prev = pushRoot(root)
   let dom: DOMElement = undefined as unknown as DOMElement
   let completed = false
-  let disposed = false
-  const teardown = () => {
-    if (disposed) return
-    disposed = true
-    try {
-      destroyRoot(root)
-    } finally {
-      // Cleanup may render a replacement into this container synchronously.
-      // Only the root which still owns it may clear its contents.
-      if (renderOwners.get(container) === root) {
-        renderOwners.delete(container)
-        container.innerHTML = ''
-      }
-    }
-  }
+  const teardown = createRenderTeardown(root, container)
   try {
     try {
       untrack(() => {
@@ -269,7 +280,7 @@ export function render(view: () => FictNode, container: HTMLElement): () => void
     }
     container.setAttribute('data-fict-fine-grained', '1')
 
-    committed = true
+    mountBoundary.shouldDefer = allowMount
     flushDeferredMounts(mountBoundary)
     flushOnMount(root)
 
@@ -325,16 +336,7 @@ function hydrateRoot(
   const prev = pushRoot(root)
   let completed = false
   let hydrationEntered = false
-  let teardown = () => {
-    try {
-      destroyRoot(root)
-    } finally {
-      if (clearOnDispose && renderOwners.get(container) === root) {
-        renderOwners.delete(container)
-        container.replaceChildren()
-      }
-    }
-  }
+  let teardown = createRenderTeardown(root, clearOnDispose ? container : undefined, true)
 
   try {
     try {

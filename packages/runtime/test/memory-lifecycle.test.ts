@@ -11,6 +11,7 @@ import {
   createMemo,
   createEffect,
   createRoot,
+  hydrate,
   render,
   createElement,
   onMount,
@@ -30,6 +31,7 @@ import {
   createKeyedList,
   createConditional,
   createStore,
+  hydrateComponent,
   setClass,
 } from '../src/internal'
 import type { FictNode } from '../src/types'
@@ -61,6 +63,39 @@ describe('Memory and Lifecycle Tests', () => {
       collect!()
     }
   }
+
+  it.skipIf(!collect).each(['render', 'hydrate', 'component'])(
+    'releases the view and owner even when the %s disposer is retained',
+    async mode => {
+      const { stop, view, host, root } = (() => {
+        const target = document.createElement('div')
+        if (mode !== 'render') target.textContent = 'ok'
+        let owner!: WeakRef<object>
+        const run = () => {
+          owner = new WeakRef(getCurrentRoot()!)
+          if (mode === 'component') return createElement('ok')
+          return 'ok'
+        }
+        const stop =
+          mode === 'render'
+            ? render(run, target)
+            : mode === 'hydrate'
+              ? hydrate(run, target)
+              : hydrateComponent(run, target)
+        return { stop, view: new WeakRef(run), host: new WeakRef(target), root: owner }
+      })()
+      try {
+        await collectGarbage()
+        expect(view.deref()).toBeUndefined()
+      } finally {
+        stop()
+      }
+      await collectGarbage()
+      expect(root.deref()).toBeUndefined()
+      expect(host.deref()).toBeUndefined()
+      stop()
+    },
+  )
 
   it.skipIf(!collect)('does not retain VNode props through a disposed mount boundary', async () => {
     let retained: ReturnType<typeof getCurrentRoot>

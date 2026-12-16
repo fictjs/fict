@@ -9,7 +9,9 @@ import {
   hydrateRange,
 } from './hydration'
 import {
+  allowMount,
   createRootContext,
+  deferMount,
   destroyRoot,
   flushOnMount,
   flushDeferredMounts,
@@ -63,11 +65,6 @@ interface Block {
   /** Non-VNode values own a fixed list. VNodes own a live marker range. */
   nodes?: Node[]
 }
-
-// Descendant roots share their mount boundary. Its predicate must not keep
-// the owning VNode, props or DOM alive after the instance is disposed.
-const deferMount = () => true
-const allowMount = () => false
 
 // Common keys and sites are unique. Build a stack only on a second
 // occurrence, preserving encounter order when consuming it.
