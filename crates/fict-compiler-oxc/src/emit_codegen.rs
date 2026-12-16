@@ -4990,8 +4990,7 @@ impl<'a> AstRewriter<'a, '_> {
                     ),
                     &builder,
                 );
-                let mut arguments = ArenaVec::new_in(&self.allocator);
-                arguments.push(Argument::from(getter));
+                let arguments = ArenaVec::from_value_in(Argument::from(getter), &self.allocator);
                 Expression::new_call_expression(span, helper, NONE, arguments, false, &builder)
             } else {
                 value
@@ -5064,13 +5063,15 @@ impl<'a> AstRewriter<'a, '_> {
         );
         let key = check.path.last().map_or("", String::as_str);
         let message = format!("Cannot destructure prop \"{key}\" because it is nullish");
-        let mut arguments = ArenaVec::new_in(&self.allocator);
-        arguments.push(Argument::from(Expression::new_string_literal(
-            span,
-            self.allocator.alloc_str(&message),
-            None,
-            &builder,
-        )));
+        let arguments = ArenaVec::from_value_in(
+            Argument::from(Expression::new_string_literal(
+                span,
+                self.allocator.alloc_str(&message),
+                None,
+                &builder,
+            )),
+            &self.allocator,
+        );
         let error = Expression::new_new_expression(
             span,
             Expression::new_identifier(span, "TypeError", &builder),
@@ -5093,7 +5094,7 @@ impl<'a> AstRewriter<'a, '_> {
         span: Span,
     ) -> Statement<'a> {
         let builder = AstBuilder::new(self.allocator);
-        let mut excluded = ArenaVec::new_in(&self.allocator);
+        let mut excluded = ArenaVec::with_capacity_in(rest.excluded.len(), &self.allocator);
         for key in &rest.excluded {
             excluded.push(ArrayExpressionElement::from(
                 Expression::new_string_literal(span, self.allocator.alloc_str(key), None, &builder),
@@ -5268,7 +5269,7 @@ impl<'a> AstRewriter<'a, '_> {
                         self.allocator.alloc_str(&source),
                         &builder,
                     );
-                    let mut path_elements = ArenaVec::new_in(&self.allocator);
+                    let mut path_elements = ArenaVec::with_capacity_in(path.len(), &self.allocator);
                     for index in path {
                         path_elements.push(ArrayExpressionElement::from(
                             Expression::new_numeric_literal(
@@ -5281,15 +5282,17 @@ impl<'a> AstRewriter<'a, '_> {
                         ));
                     }
                     let path = Expression::new_array_expression(span, path_elements, &builder);
-                    let mut arguments = ArenaVec::new_in(&self.allocator);
                     // All Resolve steps are hoisted before bindings. A fresh
                     // clone therefore still has the physical template layout;
                     // the runtime falls back to logical matching for hydration.
-                    arguments.extend([
-                        Argument::from(source),
-                        Argument::from(path),
-                        Argument::from(Expression::new_boolean_literal(span, true, &builder)),
-                    ]);
+                    let arguments = ArenaVec::from_array_in(
+                        [
+                            Argument::from(source),
+                            Argument::from(path),
+                            Argument::from(Expression::new_boolean_literal(span, true, &builder)),
+                        ],
+                        &self.allocator,
+                    );
                     let resolved = Expression::new_call_expression(
                         span, callee, NONE, arguments, false, &builder,
                     );
@@ -5512,16 +5515,18 @@ impl<'a> AstRewriter<'a, '_> {
                             false,
                             &builder,
                         );
-                        let mut arguments = ArenaVec::new_in(&self.allocator);
-                        arguments.extend([
-                            Argument::from(Expression::new_string_literal(
-                                span,
-                                self.allocator.alloc_str(&format!("on:{event}")),
-                                None,
-                                &builder,
-                            )),
-                            Argument::from(qrl),
-                        ]);
+                        let arguments = ArenaVec::from_array_in(
+                            [
+                                Argument::from(Expression::new_string_literal(
+                                    span,
+                                    self.allocator.alloc_str(&format!("on:{event}")),
+                                    None,
+                                    &builder,
+                                )),
+                                Argument::from(qrl),
+                            ],
+                            &self.allocator,
+                        );
                         statements.push(Statement::new_expression_statement(
                             span,
                             Expression::new_call_expression(
@@ -5600,8 +5605,8 @@ impl<'a> AstRewriter<'a, '_> {
                             self.allocator.alloc_str(&cleanup_helper),
                             &builder,
                         );
-                        let mut cleanup_arguments = ArenaVec::new_in(&self.allocator);
-                        cleanup_arguments.push(Argument::from(call));
+                        let cleanup_arguments =
+                            ArenaVec::from_value_in(Argument::from(call), &self.allocator);
                         call = Expression::new_call_expression(
                             span,
                             cleanup,
@@ -5641,8 +5646,10 @@ impl<'a> AstRewriter<'a, '_> {
                         self.allocator.alloc_str(&element),
                         &builder,
                     );
-                    let mut arguments = ArenaVec::new_in(&self.allocator);
-                    arguments.extend([Argument::from(element), Argument::from(reference)]);
+                    let arguments = ArenaVec::from_array_in(
+                        [Argument::from(element), Argument::from(reference)],
+                        &self.allocator,
+                    );
                     let call = Expression::new_call_expression(
                         span, callee, NONE, arguments, false, &builder,
                     );
@@ -5839,8 +5846,8 @@ impl<'a> AstRewriter<'a, '_> {
                             &parent,
                             span,
                         );
-                        let mut create_arguments = ArenaVec::new_in(&self.allocator);
-                        create_arguments.push(Argument::from(value));
+                        let create_arguments =
+                            ArenaVec::from_value_in(Argument::from(value), &self.allocator);
                         let created = Expression::new_call_expression(
                             span,
                             create,
@@ -5861,15 +5868,17 @@ impl<'a> AstRewriter<'a, '_> {
                             false,
                             &builder,
                         );
-                        let mut insert_arguments = ArenaVec::new_in(&self.allocator);
-                        insert_arguments.extend([
-                            Argument::from(created),
-                            Argument::from(Expression::new_identifier(
-                                span,
-                                self.allocator.alloc_str(&end),
-                                &builder,
-                            )),
-                        ]);
+                        let insert_arguments = ArenaVec::from_array_in(
+                            [
+                                Argument::from(created),
+                                Argument::from(Expression::new_identifier(
+                                    span,
+                                    self.allocator.alloc_str(&end),
+                                    &builder,
+                                )),
+                            ],
+                            &self.allocator,
+                        );
                         let insert = Expression::new_call_expression(
                             span,
                             insert_before,
@@ -5974,8 +5983,8 @@ impl<'a> AstRewriter<'a, '_> {
                         self.allocator.alloc_str(&cleanup_helper),
                         &builder,
                     );
-                    let mut cleanup_arguments = ArenaVec::new_in(&self.allocator);
-                    cleanup_arguments.push(Argument::from(dispose));
+                    let cleanup_arguments =
+                        ArenaVec::from_value_in(Argument::from(dispose), &self.allocator);
                     let cleanup_call = Expression::new_call_expression(
                         span,
                         cleanup,
@@ -6539,8 +6548,7 @@ impl<'a> AstRewriter<'a, '_> {
         );
         let cleanup =
             Expression::new_identifier(span, self.allocator.alloc_str(cleanup_helper), &builder);
-        let mut cleanup_arguments = ArenaVec::new_in(&self.allocator);
-        cleanup_arguments.push(Argument::from(dispose));
+        let cleanup_arguments = ArenaVec::from_value_in(Argument::from(dispose), &self.allocator);
         let cleanup_call = Expression::new_call_expression(
             span,
             cleanup,
@@ -6767,8 +6775,10 @@ impl<'a> AstRewriter<'a, '_> {
         let props = children.map_or_else(
             || Expression::new_null_literal(span, &builder),
             |children| {
-                let mut properties = ArenaVec::new_in(&self.allocator);
-                properties.push(self.object_property(span, "children", children));
+                let properties = ArenaVec::from_value_in(
+                    self.object_property(span, "children", children),
+                    &self.allocator,
+                );
                 Expression::new_object_expression(span, properties, &builder)
             },
         );
@@ -6947,7 +6957,7 @@ impl<'a> AstRewriter<'a, '_> {
                 VNodeChild::Spread(_, _) => unreachable!(),
             },
             _ => {
-                let mut elements = ArenaVec::new_in(&self.allocator);
+                let mut elements = ArenaVec::with_capacity_in(lowered.len(), &self.allocator);
                 for child in lowered {
                     match child {
                         VNodeChild::Value(value) => {
@@ -6996,8 +7006,7 @@ impl<'a> AstRewriter<'a, '_> {
         };
         let builder = AstBuilder::new(self.allocator);
         let callee = Expression::new_identifier(span, self.allocator.alloc_str(helper), &builder);
-        let mut arguments = ArenaVec::new_in(&self.allocator);
-        arguments.push(Argument::from(value));
+        let arguments = ArenaVec::from_value_in(Argument::from(value), &self.allocator);
         Expression::new_call_expression(span, callee, NONE, arguments, false, &builder)
     }
     fn lower_jsx_container_expression(
@@ -7270,21 +7279,8 @@ fn reactive_setter_assignment_target<'a>(
         false,
         &builder,
     ));
-    let parameter_pattern = BindingPattern::new_binding_identifier(span, parameter_name, &builder);
-    let parameter = FormalParameter::new(
-        span,
-        ArenaVec::new_in(&allocator),
-        parameter_pattern,
-        NONE,
-        NONE,
-        false,
-        None,
-        false,
-        false,
-        &builder,
-    );
-    let mut parameter_items = ArenaVec::new_in(&allocator);
-    parameter_items.push(parameter);
+    let parameter = identifier_parameter(allocator, parameter_name, span);
+    let parameter_items = ArenaVec::from_value_in(parameter, &allocator);
     let parameters = FormalParameters::boxed(
         span,
         FormalParameterKind::FormalParameter,
@@ -7299,12 +7295,10 @@ fn reactive_setter_assignment_target<'a>(
         false,
         &builder,
     );
-    let mut setter_arguments = ArenaVec::new_in(&allocator);
-    setter_arguments.push(Argument::from(Expression::new_identifier(
-        span,
-        parameter_name,
-        &builder,
-    )));
+    let setter_arguments = ArenaVec::from_value_in(
+        Argument::from(Expression::new_identifier(span, parameter_name, &builder)),
+        &allocator,
+    );
     let setter_call = Expression::new_call_expression(
         span,
         setter_callee,
@@ -7313,13 +7307,7 @@ fn reactive_setter_assignment_target<'a>(
         false,
         &builder,
     );
-    let mut statements = ArenaVec::new_in(&allocator);
-    statements.push(Statement::new_expression_statement(
-        span,
-        setter_call,
-        &builder,
-    ));
-    let body = FunctionBody::boxed(span, ArenaVec::new_in(&allocator), statements, &builder);
+    let body = single_expression_body(allocator, setter_call, span);
     let setter_function = Expression::new_function_expression(
         span,
         FunctionType::FunctionExpression,
@@ -7582,8 +7570,7 @@ fn variable_statement<'a>(
         false,
         &builder,
     );
-    let mut declarations = ArenaVec::new_in(&allocator);
-    declarations.push(declarator);
+    let declarations = ArenaVec::from_value_in(declarator, &allocator);
     Statement::new_variable_declaration(span, kind, declarations, false, &builder)
 }
 fn dom_literal_expression<'a>(
@@ -7634,6 +7621,36 @@ fn push_oxc_utf16_marker(output: &mut String, code_unit: u16) {
         output.push(char::from(HEX[usize::from((code_unit >> shift) & 0x0f)]));
     }
 }
+fn identifier_parameter<'a>(
+    allocator: &'a Allocator,
+    name: &'a str,
+    span: Span,
+) -> FormalParameter<'a> {
+    let builder = AstBuilder::new(allocator);
+    let pattern = BindingPattern::new_binding_identifier(span, name, &builder);
+    FormalParameter::new(
+        span,
+        ArenaVec::new_in(&allocator),
+        pattern,
+        NONE,
+        NONE,
+        false,
+        None,
+        false,
+        false,
+        &builder,
+    )
+}
+fn single_expression_body<'a>(
+    allocator: &'a Allocator,
+    expression: Expression<'a>,
+    span: Span,
+) -> oxc::allocator::Box<'a, FunctionBody<'a>> {
+    let builder = AstBuilder::new(allocator);
+    let statement = Statement::new_expression_statement(span, expression, &builder);
+    let statements = ArenaVec::from_value_in(statement, &allocator);
+    FunctionBody::boxed(span, ArenaVec::new_in(&allocator), statements, &builder)
+}
 pub(super) fn zero_parameter_expression_arrow<'a>(
     allocator: &'a Allocator,
     expression: Expression<'a>,
@@ -7647,11 +7664,7 @@ pub(super) fn zero_parameter_expression_arrow<'a>(
         NONE,
         &builder,
     );
-    let mut statements = ArenaVec::new_in(&allocator);
-    statements.push(Statement::new_expression_statement(
-        span, expression, &builder,
-    ));
-    let body = FunctionBody::boxed(span, ArenaVec::new_in(&allocator), statements, &builder);
+    let body = single_expression_body(allocator, expression, span);
     Expression::new_arrow_function_expression(
         span, true, false, NONE, parameters, NONE, body, &builder,
     )
@@ -7724,8 +7737,10 @@ fn ignore_inline_event_handler_return<'a>(
     let builder = AstBuilder::new(allocator);
     let arguments = Expression::new_identifier(span, parameter, &builder);
     let call = if arrow {
-        let mut call_arguments = ArenaVec::new_in(&allocator);
-        call_arguments.push(Argument::new_spread_element(span, arguments, &builder));
+        let call_arguments = ArenaVec::from_value_in(
+            Argument::new_spread_element(span, arguments, &builder),
+            &allocator,
+        );
         Expression::new_call_expression(span, handler, NONE, call_arguments, false, &builder)
     } else {
         let apply = Expression::new_static_member_expression(
@@ -7735,16 +7750,16 @@ fn ignore_inline_event_handler_return<'a>(
             false,
             &builder,
         );
-        let mut call_arguments = ArenaVec::new_in(&allocator);
-        call_arguments.extend([
-            Argument::from(Expression::new_this_expression(span, &builder)),
-            Argument::from(arguments),
-        ]);
+        let call_arguments = ArenaVec::from_array_in(
+            [
+                Argument::from(Expression::new_this_expression(span, &builder)),
+                Argument::from(arguments),
+            ],
+            &allocator,
+        );
         Expression::new_call_expression(span, apply, NONE, call_arguments, false, &builder)
     };
-    let mut statements = ArenaVec::new_in(&allocator);
-    statements.push(Statement::new_expression_statement(span, call, &builder));
-    let body = FunctionBody::boxed(span, ArenaVec::new_in(&allocator), statements, &builder);
+    let body = single_expression_body(allocator, call, span);
     let rest_pattern = BindingPattern::new_binding_identifier(span, parameter, &builder);
     let rest = BindingRestElement::new(span, rest_pattern, &builder);
     let rest = FormalParameterRest::boxed(span, ArenaVec::new_in(&allocator), rest, NONE, &builder);
@@ -7934,8 +7949,7 @@ fn raw_text_part_expression<'a>(
         &builder,
     );
     let callee = expression_arrow(allocator, parameter, normalized, span);
-    let mut arguments = ArenaVec::new_in(&allocator);
-    arguments.push(Argument::from(value));
+    let arguments = ArenaVec::from_value_in(Argument::from(value), &allocator);
     Expression::new_call_expression(span, callee, NONE, arguments, false, &builder)
 }
 
@@ -8443,8 +8457,7 @@ fn setter_call<'a>(
 ) -> Expression<'a> {
     let builder = AstBuilder::new(allocator);
     let callee = Expression::new_identifier(span, allocator.alloc_str(signal), &builder);
-    let mut arguments = ArenaVec::new_in(&allocator);
-    arguments.push(Argument::from(value));
+    let arguments = ArenaVec::from_value_in(Argument::from(value), &allocator);
     Expression::new_call_expression(span, callee, NONE, arguments, false, &builder)
 }
 fn value_preserving_setter<'a>(
@@ -8460,13 +8473,11 @@ fn value_preserving_setter<'a>(
         Expression::new_identifier(span, parameter, &builder)
     };
     let setter = setter_call(allocator, signal, parameter_value(), span);
-    let mut sequence = ArenaVec::new_in(&allocator);
-    sequence.extend([setter, parameter_value()]);
+    let sequence = ArenaVec::from_array_in([setter, parameter_value()], &allocator);
     let builder = AstBuilder::new(allocator);
     let body = Expression::new_sequence_expression(span, sequence, &builder);
     let arrow = expression_arrow(allocator, parameter, body, span);
-    let mut arguments = ArenaVec::new_in(&allocator);
-    arguments.push(Argument::from(value));
+    let arguments = ArenaVec::from_value_in(Argument::from(value), &allocator);
     Expression::new_call_expression(span, arrow, NONE, arguments, false, &builder)
 }
 fn logical_compound_update<'a>(
@@ -8508,8 +8519,7 @@ fn reactive_update<'a>(
     );
     let body = if prefix {
         let setter = setter_call(allocator, signal, updated, span);
-        let mut sequence = ArenaVec::new_in(&allocator);
-        sequence.extend([setter, parameter_value()]);
+        let sequence = ArenaVec::from_array_in([setter, parameter_value()], &allocator);
         Expression::new_sequence_expression(span, sequence, &builder)
     } else {
         let previous = generated_parameter_name(allocator, signal, "__fict_previous", None);
@@ -8518,18 +8528,15 @@ fn reactive_update<'a>(
             Expression::new_identifier(span, previous, &builder)
         };
         let setter = setter_call(allocator, signal, parameter_value(), span);
-        let mut sequence = ArenaVec::new_in(&allocator);
-        sequence.extend([setter, previous_value()]);
+        let sequence = ArenaVec::from_array_in([setter, previous_value()], &allocator);
         let inner_body = Expression::new_sequence_expression(span, sequence, &builder);
         let inner_arrow = expression_arrow(allocator, previous, inner_body, span);
-        let mut inner_arguments = ArenaVec::new_in(&allocator);
-        inner_arguments.push(Argument::from(updated));
+        let inner_arguments = ArenaVec::from_value_in(Argument::from(updated), &allocator);
         Expression::new_call_expression(span, inner_arrow, NONE, inner_arguments, false, &builder)
     };
     let arrow = expression_arrow(allocator, parameter, body, span);
     let current = getter_call(allocator, signal, span);
-    let mut arguments = ArenaVec::new_in(&allocator);
-    arguments.push(Argument::from(current));
+    let arguments = ArenaVec::from_value_in(Argument::from(current), &allocator);
     Expression::new_call_expression(span, arrow, NONE, arguments, false, &builder)
 }
 fn expression_arrow<'a>(
@@ -8539,21 +8546,8 @@ fn expression_arrow<'a>(
     span: Span,
 ) -> Expression<'a> {
     let builder = AstBuilder::new(allocator);
-    let pattern = BindingPattern::new_binding_identifier(span, parameter, &builder);
-    let parameter = FormalParameter::new(
-        span,
-        ArenaVec::new_in(&allocator),
-        pattern,
-        NONE,
-        NONE,
-        false,
-        None,
-        false,
-        false,
-        &builder,
-    );
-    let mut items = ArenaVec::new_in(&allocator);
-    items.push(parameter);
+    let parameter = identifier_parameter(allocator, parameter, span);
+    let items = ArenaVec::from_value_in(parameter, &allocator);
     let parameters = FormalParameters::boxed(
         span,
         FormalParameterKind::ArrowFormalParameters,
@@ -8561,11 +8555,7 @@ fn expression_arrow<'a>(
         NONE,
         &builder,
     );
-    let mut statements = ArenaVec::new_in(&allocator);
-    statements.push(Statement::new_expression_statement(
-        span, expression, &builder,
-    ));
-    let body = FunctionBody::boxed(span, ArenaVec::new_in(&allocator), statements, &builder);
+    let body = single_expression_body(allocator, expression, span);
     Expression::new_arrow_function_expression(
         span, true, false, NONE, parameters, NONE, body, &builder,
     )
@@ -8624,13 +8614,8 @@ fn replace_arrow_body_with_expression<'a>(
     expression: Expression<'a>,
 ) {
     let span = arrow.body.span;
-    let builder = AstBuilder::new(allocator);
-    let mut statements = ArenaVec::new_in(&allocator);
-    statements.push(Statement::new_expression_statement(
-        span, expression, &builder,
-    ));
     arrow.expression = true;
-    arrow.body = FunctionBody::boxed(span, ArenaVec::new_in(&allocator), statements, &builder);
+    arrow.body = single_expression_body(allocator, expression, span);
 }
 fn append_arrow_parameter<'a>(
     allocator: &'a Allocator,
@@ -8638,19 +8623,10 @@ fn append_arrow_parameter<'a>(
     name: &str,
     span: Span,
 ) {
-    let builder = AstBuilder::new(allocator);
-    let pattern = BindingPattern::new_binding_identifier(span, allocator.alloc_str(name), &builder);
-    arrow.params.items.push(FormalParameter::new(
+    arrow.params.items.push(identifier_parameter(
+        allocator,
+        allocator.alloc_str(name),
         span,
-        ArenaVec::new_in(&allocator),
-        pattern,
-        NONE,
-        NONE,
-        false,
-        None,
-        false,
-        false,
-        &builder,
     ));
 }
 fn simple_arrow_parameter_name<'a>(
