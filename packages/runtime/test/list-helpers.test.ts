@@ -500,6 +500,77 @@ describe('List Helpers', () => {
   })
 
   describe('createKeyedList', () => {
+    it('keeps the committed row attached when its replacement is rolled back', () => {
+      const items = createSignal([1])
+      const input = document.createElement('input')
+      const destroyed: number[] = []
+      const list = createKeyedList<number>(
+        items,
+        id => id,
+        item => {
+          const id = item()
+          if (id === -1) throw new Error('rejected row')
+          onDestroy(() => {
+            destroyed.push(id)
+          })
+          return [input, document.createTextNode(String(id))]
+        },
+      )
+      try {
+        container.append(list.marker)
+        list.flush?.()
+        input.focus()
+        expect(() => batch(() => items([2, -1]))).toThrow('rejected row')
+        expect(destroyed).toEqual([2])
+        expect(list.startMarker.nextSibling).toBe(input)
+        expect(document.activeElement).toBe(input)
+        expect(container.textContent).toBe('1')
+        batch(() => items([3]))
+        expect(container.textContent).toBe('3')
+        expect(destroyed).toEqual([2, 1])
+      } finally {
+        list.dispose()
+      }
+    })
+
+    it('preserves a focused DOM node transferred to a replacement key', () => {
+      const items = createSignal([1, 2])
+      const input = document.createElement('input')
+      input.value = 'abc'
+      const destroyed: number[] = []
+      const list = createKeyedList<number>(
+        items,
+        id => id,
+        item => {
+          const id = item()
+          onDestroy(() => {
+            destroyed.push(id)
+          })
+          if (id === 2) return [document.createTextNode('second')]
+          return [input, document.createTextNode(String(id))]
+        },
+      )
+      try {
+        container.append(list.marker)
+        list.flush?.()
+        input.focus()
+        input.setSelectionRange(1, 2)
+        batch(() => items([3, 2]))
+        expect(list.startMarker.nextSibling).toBe(input)
+        expect(document.activeElement).toBe(input)
+        expect([input.selectionStart, input.selectionEnd]).toEqual([1, 2])
+        expect(container.textContent).toBe('3second')
+        expect(destroyed).toEqual([1])
+        batch(() => items([2, 4]))
+        expect(container.textContent).toBe('second4')
+        expect(input.nextSibling?.textContent).toBe('4')
+        expect(document.activeElement).toBe(input)
+        expect(destroyed).toEqual([1, 3])
+      } finally {
+        list.dispose()
+      }
+    })
+
     it('keeps empty row scopes out of the root cleanup list', () => {
       const roots: RootContext[] = []
       const list = createKeyedList(

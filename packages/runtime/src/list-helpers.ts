@@ -313,6 +313,7 @@ function destroyKeyedBlocks<T>(
   blocks: KeyedBlock<T>[],
   remove = false,
   container?: KeyedListContainer<T>,
+  preserve?: ReadonlySet<Node>,
 ): DisposalFailure | undefined {
   let failure: DisposalFailure | undefined
   for (const block of blocks) {
@@ -327,7 +328,7 @@ function destroyKeyedBlocks<T>(
     }
     if (remove) {
       try {
-        removeNodes(block.nodes)
+        removeNodes(preserve ? block.nodes.filter(node => !preserve.has(node)) : block.nodes)
       } catch (error) {
         failure ??= { error }
       }
@@ -352,8 +353,13 @@ function mountKeyedBlocks<T>(
   return failure
 }
 
-function rollbackKeyedBlocks<T>(createdBlocks: KeyedBlock<T>[]): void {
-  const failure = destroyKeyedBlocks(createdBlocks, true)
+function rollbackKeyedBlocks<T>(createdBlocks: KeyedBlock<T>[], committed?: Node[]): void {
+  const failure = destroyKeyedBlocks(
+    createdBlocks,
+    true,
+    undefined,
+    committed && new Set(committed),
+  )
   if (failure) console.error('[fict] Failed to roll back a keyed list update.', failure.error)
 }
 
@@ -954,7 +960,7 @@ function createFineGrainedKeyedList<T>(
           }
         }
       } catch (error) {
-        rollbackKeyedBlocks(createdBlocks)
+        rollbackKeyedBlocks(createdBlocks, container.currentNodes)
         if (!disposed) {
           // Retained keys never left the index. Only staged rows and their
           // duplicate slots need to be removed before the next attempt.
@@ -1023,7 +1029,15 @@ function createFineGrainedKeyedList<T>(
       // Phase 2: Remove old blocks that are no longer in the list
       let removalFailure: DisposalFailure | undefined
       if (blocks.size > newCount) {
-        removalFailure = destroyKeyedBlocks(prevOrderedBlocks, true, container)
+        // A renderer can transfer existing DOM to a new key. Reconciliation
+        // still considers these nodes attached, including a focused input.
+        let transferred: Set<Node> | undefined
+        for (const block of createdBlocks) {
+          for (const node of block.nodes) {
+            if (node.parentNode === parent) (transferred ??= new Set()).add(node)
+          }
+        }
+        removalFailure = destroyKeyedBlocks(prevOrderedBlocks, true, container, transferred)
         if (disposed) {
           if (removalFailure) throw removalFailure.error
           return
