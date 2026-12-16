@@ -6,10 +6,15 @@ import { runOutsideComponentRender } from './render-phase'
 import { getActiveSub, setActiveSub, untrack, type ReactiveNode } from './signal'
 import type { Cleanup, ErrorInfo, SuspenseToken } from './types'
 
-const isDev =
+// Create the whole inspector behind the compile-time flag. Production
+// roots need neither an ID table nor a proxy for optional hook methods.
+const development = (
   typeof __DEV__ !== 'undefined'
     ? __DEV__
     : typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production'
+)
+  ? /* @__PURE__ */ createRootDiagnostics()
+  : undefined
 
 type LifecycleFn = () => void | Cleanup
 type MountPhase = 'flushing' | 'mounted'
@@ -70,33 +75,29 @@ export interface EffectCleanupScope {
 let currentEffectCleanups: EffectCleanupScope | undefined
 let currentEffectCleanupOwner: ReactiveNode | undefined
 let currentEffectCleanupRoot: RootContext | undefined
-const rootDevtoolsIds = new WeakMap<RootContext, number>()
-let nextRootDevtoolsId = 0
 
-function registerRootDevtools(root: RootContext): void {
-  if (!isDev) return
-  const hook = getDevtoolsHook()
-  if (!hook?.registerRoot) return
-  const id = ++nextRootDevtoolsId
-  rootDevtoolsIds.set(root, id)
-  hook.registerRoot(id)
-}
-
-function disposeRootDevtools(root: RootContext): void {
-  if (!isDev) return
-  const id = rootDevtoolsIds.get(root)
-  if (id === undefined) return
-  const hook = getDevtoolsHook()
-  hook?.disposeRoot?.(id)
-  rootDevtoolsIds.delete(root)
-}
-
-function setRootSuspendDevtools(root: RootContext, suspended: boolean): void {
-  if (!isDev) return
-  const id = rootDevtoolsIds.get(root)
-  if (id === undefined) return
-  const hook = getDevtoolsHook()
-  hook?.rootSuspend?.(id, suspended)
+function createRootDiagnostics() {
+  const ids = new WeakMap<RootContext, number>()
+  let nextId = 0
+  return {
+    register(root: RootContext) {
+      const hook = getDevtoolsHook()
+      if (!hook?.registerRoot) return
+      const id = ++nextId
+      ids.set(root, id)
+      hook.registerRoot(id)
+    },
+    dispose(root: RootContext) {
+      const id = ids.get(root)
+      if (id === undefined) return
+      getDevtoolsHook()?.disposeRoot?.(id)
+      ids.delete(root)
+    },
+    suspend(root: RootContext) {
+      const id = ids.get(root)
+      if (id !== undefined) getDevtoolsHook()?.rootSuspend?.(id, true)
+    },
+  }
 }
 
 export function createRootContext(parent?: RootContext): RootContext {
@@ -113,7 +114,7 @@ export function createRootContext(parent?: RootContext): RootContext {
   if (parent?.mountBoundary) root.mountBoundary = parent.mountBoundary
   // Undefined means pending; the mount phase lives with its root, without a
   // second WeakMap entry for every mounted row.
-  registerRootDevtools(root)
+  development?.register(root)
   return root
 }
 
@@ -317,7 +318,7 @@ export function destroyRoot(root: RootContext): void {
       root.suspenseHandlers.length = 0
     }
     try {
-      disposeRootDevtools(root)
+      development?.dispose(root)
     } finally {
       root.destroying = false
       root.destroyed = true
@@ -451,7 +452,7 @@ function runLifecycle(fn: LifecycleFn): void {
 
 export function registerErrorHandler(fn: ErrorHandler): void {
   if (!currentRoot) {
-    const message = isDev ? 'Needs root' : 'FICT:E_ROOT_HANDLER'
+    const message = development ? 'Needs root' : 'FICT:E_ROOT_HANDLER'
     throw new Error(message)
   }
   if (!currentRoot.errorHandlers) {
@@ -462,7 +463,7 @@ export function registerErrorHandler(fn: ErrorHandler): void {
 
 export function registerSuspenseHandler(fn: SuspenseHandler): void {
   if (!currentRoot) {
-    const message = isDev ? 'Needs root' : 'FICT:E_ROOT_SUSPENSE'
+    const message = development ? 'Needs root' : 'FICT:E_ROOT_SUSPENSE'
     throw new Error(message)
   }
   if (!currentRoot.suspenseHandlers) {
@@ -520,7 +521,7 @@ export function handleSuspend(
             originRoot.graphSuspended =
               isAsyncPending(token) && (!originRoot.suspended || originRoot.graphSuspended === true)
             originRoot.suspended = true
-            setRootSuspendDevtools(originRoot, true)
+            development?.suspend(originRoot)
           }
           return true
         }

@@ -93,6 +93,13 @@ if (results.join(',') !== '2,6') throw new Error('Bundled state did not update')
     fail('Production bundle retained development-only cycle warnings.')
   }
   if (!code.includes('flush-budget-exceeded')) fail('Production cycle protection was dropped.')
+  if (
+    code.includes('registerRoot') ||
+    code.includes('rootSuspend') ||
+    code.includes('disposeRoot')
+  ) {
+    fail('Production state bundle retained root inspection hooks.')
+  }
   await import(pathToFileURL(outfile).href)
 }
 
