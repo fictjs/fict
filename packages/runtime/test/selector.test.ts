@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createSelector, createSignal } from '../src/advanced'
 import { batch, createEffect, createMemo, createRoot } from '../src/index'
 import { getCurrentRoot } from '../src/lifecycle'
+import { startTransition } from '../src/scheduler'
 import { effect as rawEffect, effectScope } from '../src/signal'
 
 describe('selector predicates', () => {
@@ -41,6 +42,198 @@ describe('selector predicates', () => {
       stop()
       disposeInner()
       root.dispose()
+    }
+  })
+
+  it.each([false, true])(
+    'refreshes cached selection chains inside a batch (custom: %s)',
+    custom => {
+      const source = createSignal(0)
+      let missed = 0
+      const owner = createRoot(() => {
+        const matches = createSelector<number>(
+          () => source(),
+          custom ? (key, x) => key === x : undefined,
+        )
+        const first = createMemo(() => matches(1))
+        const selected = createMemo(() => first())
+        const unrelated = createMemo(() => {
+          missed++
+          return matches(9)
+        })
+        return { fresh: createMemo(() => matches(1)), selected, unrelated }
+      })
+      const { fresh, selected, unrelated } = owner.value
+      try {
+        expect(selected()).toBe(false)
+        expect(unrelated()).toBe(false)
+        batch(() => {
+          for (const key of [1, 2, 1]) {
+            source(key)
+            expect(selected()).toBe(key === 1)
+            expect(unrelated()).toBe(false)
+          }
+          expect(fresh()).toBe(true)
+        })
+        expect(missed).toBe(1)
+      } finally {
+        owner.dispose()
+      }
+    },
+  )
+
+  it('avoids a stale first render when a consumer was scheduled before the source', () => {
+    const source = createSignal(0)
+    const visible = createSignal(false)
+    const seen: boolean[][] = []
+    const owner = createRoot(() => {
+      const first = createSelector(() => source())
+      const second = createSelector(() => first(1))
+      const third = createSelector(() => second(true))
+      const selected = createMemo(() => third(true))
+      selected()
+      createEffect(() => {
+        if (visible()) seen.push([selected(), first(1), second(true), third(true)])
+      })
+    })
+    try {
+      batch(() => {
+        visible(true)
+        source(1)
+      })
+      batch(() => source(2))
+      expect(seen).toEqual([
+        [true, true, true, true],
+        [false, false, false, false],
+      ])
+    } finally {
+      owner.dispose()
+    }
+  })
+
+  it('settles selector dependencies before checking a sibling that can pull the same source', () => {
+    const selected = createSignal(0)
+    const trigger = createSignal(0)
+    const seen: number[] = []
+    const owner = createRoot(() => {
+      const matches = createSelector<number>(selected)
+      const first = createMemo(() => matches(1))
+      const second = createMemo(() => {
+        trigger()
+        return Number(matches(2))
+      })
+      const joined = createMemo(() => (first() ? 1 : second()))
+      createEffect(() => {
+        seen.push(joined())
+      })
+    })
+    try {
+      batch(() => {
+        trigger(1)
+        selected(1)
+      })
+      expect(seen).toEqual([0, 1])
+    } finally {
+      owner.dispose()
+    }
+  })
+
+  it.each(['effect', 'memo'])('allows a pending %s to replace a child before reading it', kind => {
+    const visible = createSignal(true)
+    const source = createSignal(1)
+    const seen: boolean[] = []
+    const root = createRoot(() => {
+      const branch = () => {
+        if (!visible()) return false
+        const matches = createSelector(() => {
+          const value = source()
+          if (!value) throw new Error('stale child')
+          return value
+        })
+        return matches(1)
+      }
+      const read = kind === 'memo' ? createMemo(branch) : branch
+      createEffect(() => {
+        seen.push(read())
+      })
+    })
+    try {
+      batch(() => {
+        visible(false)
+        source(0)
+      })
+      expect(seen).toEqual([true, false])
+    } finally {
+      root.dispose()
+    }
+  })
+
+  it('leaves a queued consumer able to retry after a source fails during validation', () => {
+    const source = createSignal(0)
+    const trigger = createSignal(0)
+    const seen: boolean[] = []
+    const root = createRoot(() => {
+      const matches = createSelector(() => {
+        const value = source()
+        if (value === 1) throw new Error('unavailable')
+        return value
+      })
+      const read = createMemo(() => matches(2))
+      createEffect(() => {
+        trigger()
+        seen.push(read())
+      })
+    })
+    try {
+      expect(() =>
+        batch(() => {
+          trigger(1)
+          source(1)
+        }),
+      ).toThrow('unavailable')
+      batch(() => source(2))
+      expect(seen).toEqual([false, true])
+    } finally {
+      root.dispose()
+    }
+  })
+
+  it('does not eagerly run unrelated selectors and keeps the priority of a pulled selector', () => {
+    const selected = createSignal(0)
+    const other = createSignal(0)
+    const urgent = createSignal(0)
+    const order: string[] = []
+    let samples = 0
+    const owner = createRoot(() => {
+      const first = createSelector<number>(selected)
+      createSelector(() => {
+        samples++
+        return other()
+      })
+      const read = createMemo(() => first(1))
+      read()
+      createEffect(() => {
+        if (first(1)) order.push('selection')
+      })
+      createEffect(() => {
+        if (urgent()) order.push('urgent')
+      })
+      return read
+    })
+    try {
+      batch(() => {
+        startTransition(() => {
+          selected(1)
+          other(1)
+        })
+        expect(owner.value()).toBe(true)
+        expect(samples).toBe(1)
+        urgent(1)
+      })
+      expect(samples).toBe(2)
+      expect(order).toEqual(['urgent', 'selection'])
+    } finally {
+      owner.dispose()
     }
   })
 

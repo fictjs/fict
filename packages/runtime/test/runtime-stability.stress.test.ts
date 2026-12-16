@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest'
 
 import {
+  batch,
   createMemo,
   createEffect,
   createRoot,
@@ -10,7 +11,7 @@ import {
   render,
   startTransition,
 } from '../src/index'
-import { createSignal } from '../src/advanced'
+import { createSelector, createSignal } from '../src/advanced'
 import { createConditional, createKeyedList } from '../src/internal'
 
 interface StressConfig {
@@ -88,6 +89,32 @@ describeStress('Runtime Stability Stress', () => {
     if (activeContainer) {
       activeContainer.remove()
       activeContainer = null
+    }
+  })
+
+  it('reads a deep chain of pending selectors before the batch commits', () => {
+    const source = createSignal(false)
+    const sibling = createSignal(false)
+    const root = createRoot(() => {
+      createSelector<boolean>(sibling)
+      let matches = createSelector<boolean>(source)
+      for (let i = 1; i < 10_000; i++) {
+        const previous = matches
+        matches = createSelector(() => previous(true))
+      }
+      return createMemo(() => matches(true))
+    })
+    try {
+      expect(root.value()).toBe(false)
+      batch(() => {
+        sibling(true)
+        source(true)
+        expect(root.value()).toBe(true)
+      })
+      batch(() => source(false))
+      expect(root.value()).toBe(false)
+    } finally {
+      root.dispose()
     }
   })
 

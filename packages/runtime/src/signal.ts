@@ -242,6 +242,8 @@ export interface EffectNode extends BaseNode, EffectRunCounter {
   __id?: number | undefined
   /** Queue priority for a pending scheduler entry */
   queuedPriority?: 1 | 2 | undefined
+  /** Only selector effects can be pulled synchronously by cached readers. */
+  selectorCheck?: (node: ReactiveNode) => void
   /** Whether the effect has been permanently detached */
   disposed?: boolean
 }
@@ -344,6 +346,11 @@ let isFlushing = false
 let currentFlushId = 0
 // Flush ids start at one. Zero means ordinary live, tracked reads.
 let activeCleanupFlushId = 0
+// Installed only while selector work is queued. Regular updates have no
+// dependency walk or validation set, and standalone memos can omit the walk.
+let checkSelectors: ((node: ReactiveNode) => void) | undefined
+let pendingSelectors = 0
+let checkedSelectors: WeakSet<ReactiveNode> | undefined
 // Dual-priority queue for scheduler
 const highPriorityQueue: EffectNode[] = []
 const lowPriorityQueue: EffectNode[] = []
@@ -979,6 +986,14 @@ function notify(effect: ReactiveNode): void {
 }
 
 function queueEffect(effect: EffectNode, priority: 1 | 2): void {
+  // A promotion and its old low-priority slot represent the same work.
+  if (effect.selectorCheck && effect.queuedPriority === undefined) {
+    pendingSelectors++
+    checkSelectors = effect.selectorCheck
+    // A newly reached downstream selector cannot invalidate checks
+    // made on its inputs. Revisit only when a checked source changes.
+    if (checkedSelectors?.has(effect)) checkedSelectors = undefined
+  }
   if (priority === QueuedHigh) {
     if (effect.queuedPriority === QueuedHigh) return
     effect.queuedPriority = QueuedHigh
@@ -1262,6 +1277,17 @@ function runEffectInRoot(e: EffectNode): void {
   if (!e.prepare) e.asyncSuspension?.release()
   let dirty = (flags & Dirty) !== 0
   if (!dirty && flags & Pending && e.deps) {
+    // A later memo can pull a selector that changes an earlier sibling.
+    // Settle those sources before the one-way dependency check begins.
+    if (checkSelectors) {
+      try {
+        checkSelectors(e)
+      } catch (error) {
+        if (!e.disposed) e.flags = Watching
+        throw error
+      }
+      if (e.disposed) return
+    }
     try {
       dirty = checkDirty(e.deps, e)
     } catch {
@@ -1400,8 +1426,7 @@ function drainQueue(queue: EffectNode[], priority: 1 | 2): void {
       }
       if (!checkCycleGuard(effect)) return
       index++
-      effect.queuedPriority = undefined
-      runEffect(effect)
+      runScheduledEffect(effect)
     }
     // Clear consumed entries without discarding capacity on small queues.
     while (queue.length) queue.pop()
@@ -1415,6 +1440,26 @@ function drainQueue(queue: EffectNode[], priority: 1 | 2): void {
       }
       scheduleFlush()
     }
+  }
+}
+
+function clearSelectorChecks(): void {
+  pendingSelectors = 0
+  checkSelectors = undefined
+  checkedSelectors = undefined
+}
+
+function runScheduledEffect(effect: EffectNode): void {
+  const priority = effect.queuedPriority
+  effect.queuedPriority = undefined
+  if (!effect.selectorCheck) return runEffect(effect)
+  if (--pendingSelectors === 0) clearSelectorChecks()
+  // A synchronous read must not promote the other consumers of this key.
+  const previous = setTransitionContext(priority === QueuedLow)
+  try {
+    runEffect(effect)
+  } finally {
+    setTransitionContext(previous)
   }
 }
 
@@ -1436,6 +1481,7 @@ function checkCycleGuard(effect: EffectNode): boolean {
       }
       highPriorityQueue.length = 0
       lowPriorityQueue.length = 0
+      clearSelectorChecks()
       flushScheduled = false
     }
   }
@@ -1662,6 +1708,9 @@ function computedOper<T>(this: ComputedNode<T>): T {
   if (isComputedDisposed(this)) return this.getter(undefined)
 
   try {
+    if (checkSelectors && this.deps && !(this.flags & (Dirty | Running))) {
+      checkSelectors(this as ReactiveNode)
+    }
     const flags = this.flags
 
     if (flags & (Dirty | Pending)) {
@@ -2158,6 +2207,7 @@ export function __resetReactiveState(): void {
   cycle = 0
   currentFlushId = 0
   activeCleanupFlushId = 0
+  clearSelectorChecks()
   clearDevtoolsSignalSetters()
 }
 /**
@@ -2508,6 +2558,7 @@ export interface KeyedSignalIndex<K, T> {
   get(key: K): KeyedSignal<K, T> | undefined
   set(key: K, node: KeyedSignal<K, T>): void
   delete(key: K): void
+  selector?: EffectNode | undefined
 }
 
 export interface KeyedSignal<K, T> extends SignalNode<T> {
@@ -2550,6 +2601,58 @@ export function createKeyedSignal<K, T>(
   return node
 }
 
+// Selectors only notify changed keys. A cached memo can be pulled before
+// that notification, including through another cached memo.
+function checkSelectorDependencies(node: ReactiveNode): void {
+  const seen = (checkedSelectors ??= new WeakSet())
+  if (seen.has(node)) return
+  seen.add(node)
+  let link = node.deps
+  let stack: (Link | EffectNode)[] | undefined
+  for (;;) {
+    while (link) {
+      const dep = link.dep
+      link = link.nextDep
+      const selector = isKeyedSignal(dep) ? dep.keyMap.selector : undefined
+      const child = selector ?? ('getter' in dep && dep.getter ? dep : undefined)
+      if (!child || child.flags & Running || seen.has(child)) continue
+      if (selector ? hasPendingOwner(selector) : child.flags & Dirty) continue
+      seen.add(child)
+      // Pull upstream sources before a selector that consumes them. A
+      // deep chain does not consume a JS stack frame for each key.
+      if (link) (stack ??= []).push(link)
+      if (selector) (stack ??= []).push(selector)
+      link = child.deps
+    }
+    const next = stack?.pop()
+    if (!next) return
+    if ('dep' in next) link = next
+    else if (next.queuedPriority !== undefined) {
+      // Each upstream publication can enqueue another selector. Reuse
+      // this walk while consuming its already-checked inputs.
+      checkedSelectors = seen
+      runPendingSelector(next)
+    }
+  }
+}
+
+// An owner may remove a child selector on this turn. Inspect its old
+// dependency only after the owner has had a chance to change branches.
+function hasPendingOwner(selector: EffectNode): boolean {
+  let owner = selector.subs?.sub
+  while (owner) {
+    if (owner.flags & (Pending | Dirty)) return true
+    if (owner.flags & Mutable) break
+    owner = owner.subs?.sub
+  }
+  return false
+}
+
+function runPendingSelector(effect: EffectNode): void {
+  if (effect.queuedPriority === undefined || effect.disposed) return
+  if (!isFlushing || checkCycleGuard(effect)) runScheduledEffect(effect)
+}
+
 /**
  * Create a selector signal that efficiently updates only when the selected key matches.
  * Useful for large lists where only one item is selected.
@@ -2565,10 +2668,15 @@ export function createSelector<T, U = T>(
   // The owned effect runs synchronously before the predicate escapes.
   let current: T
   let read: (() => T) | undefined = source
-  const observers = new Map<U, KeyedSignal<U, boolean>>()
+  const observers: Map<U, KeyedSignal<U, boolean>> & KeyedSignalIndex<U, boolean> = new Map()
   const usesStrictEquality = equalityFn === selectorStrictEquality
 
   const update = () => {
+    if (!observers.selector) {
+      const effect = activeSub as EffectNode
+      effect.selectorCheck = checkSelectorDependencies
+      observers.selector = effect
+    }
     const next = read!()
     if (!read || current === next) return
     if (!observers.size) {
@@ -2603,6 +2711,7 @@ export function createSelector<T, U = T>(
   // predicates keep the frozen answer without keeping the source or owner.
   const release = () => {
     read = undefined
+    observers.selector = undefined
     observers.clear()
   }
   registerManagedEffectCleanup(effectWithCleanup(update, undefined, undefined, undefined, release))
@@ -2610,6 +2719,12 @@ export function createSelector<T, U = T>(
   return (key: U) => {
     if (!read || !getSignalSubscriber()) return equalityFn(key, read ? untrack(read) : current)
 
+    const selector = observers.selector
+    if (checkSelectors && selector && !(selector.flags & Running)) {
+      if (pendingSelectors > 1 || selector.queuedPriority === undefined) checkSelectors(selector)
+      runPendingSelector(selector)
+      if (!read) return equalityFn(key, current)
+    }
     let observer = observers.get(key)
     if (!observer) {
       const selected = equalityFn(key, current)
