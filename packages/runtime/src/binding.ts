@@ -100,6 +100,7 @@ interface EventGroup {
 }
 
 interface OwnedEvent {
+  capture?: boolean
   binding?: { current: OwnedEvent | undefined }
   group: EventGroup | undefined
   handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined
@@ -152,11 +153,8 @@ type NonReactiveRegistryHost = typeof globalThis & {
   [PROP_GETTER_REGISTRY_KEY]?: WeakSet<(...args: unknown[]) => unknown>
 }
 
-interface StoredEventListener {
-  listener: EventListener
-  handler: EventListenerOrEventListenerObject | EventHandlerTuple
-  owner: RootContext | undefined
-  capture: boolean
+type EventHost = Element & {
+  [EVENT_LISTENER_CACHE]?: Invoker | Map<string, Invoker> | undefined
 }
 
 interface ChildrenBindingState {
@@ -184,8 +182,6 @@ interface SpreadState {
   layers: SpreadLayer[]
   prevProps: Record<string, unknown>
 }
-
-type EventListenerStore = Map<string, StoredEventListener>
 
 function asEventNode(value: unknown): Node | null {
   return value && typeof (value as Node).nodeType === 'number' ? (value as Node) : null
@@ -2372,8 +2368,10 @@ function setEventListener(
     if (!handler) return
     listener = createEventInvoker(name, handler, node, owner, key)
     node.addEventListener(name, listener, options)
-    const capture = typeof options === 'boolean' ? options : !!options?.capture
-    getStoredEventListenerStore(node).set(key, { listener, handler, owner, capture })
+    if (typeof options === 'boolean' ? options : options?.capture) {
+      listener[EVENT_CLEANUPS].capture = true
+    }
+    storeEventListener(node, key, listener)
   }
   if (owner && listener) ownEventCleanup(owner, listener[EVENT_CLEANUPS])
   return listener?.[EVENT_CLEANUPS]
@@ -2446,9 +2444,11 @@ function assignEventListener(
   options?: boolean | AddEventListenerOptions,
 ): void {
   if (!delegate && handler) {
-    const current = getStoredEventListenerStore(node).get(getEventListenerStoreKey(name, options))
+    const current = getStoredEventListener(node, getEventListenerStoreKey(name, options))?.[
+      EVENT_CLEANUPS
+    ]
     // A declarative once listener stays consumed until its handler or owner changes.
-    if (current?.handler === handler && current.owner === getCurrentRoot()) return
+    if (current?.handler === handler && current.rootRef === getCurrentRoot()) return
   }
   addEventListener(node, name, handler, delegate, options)
 }
@@ -2461,14 +2461,24 @@ function resolveDelegationDocument(node: Element, rootRef: RootContext | undefin
   return nodeDocument ?? rootRef?.ownerDocument ?? document
 }
 
-function getStoredEventListenerStore(node: Element): EventListenerStore {
-  const host = node as unknown as {
-    [EVENT_LISTENER_CACHE]?: EventListenerStore
-  }
-  if (!host[EVENT_LISTENER_CACHE]) {
-    host[EVENT_LISTENER_CACHE] = new Map<string, StoredEventListener>()
-  }
-  return host[EVENT_LISTENER_CACHE]!
+// Keep the common single native listener directly on its element. The
+// invoker already carries the owner and handler needed for replacement.
+function storeEventListener(host: EventHost, key: string, listener: Invoker): void {
+  const current = host[EVENT_LISTENER_CACHE]
+  if (!current) host[EVENT_LISTENER_CACHE] = listener
+  else if (typeof current === 'function') {
+    host[EVENT_LISTENER_CACHE] = new Map([
+      [current[EVENT_CLEANUPS].key, current],
+      [key, listener],
+    ])
+  } else current.set(key, listener)
+}
+
+function getStoredEventListener(host: EventHost, key: string): Invoker | undefined {
+  const current = host[EVENT_LISTENER_CACHE]
+  if (typeof current === 'function')
+    return current[EVENT_CLEANUPS].key === key ? current : undefined
+  return current?.get(key)
 }
 
 function getEventListenerStoreKey(
@@ -2483,29 +2493,23 @@ function getEventListenerStoreKey(
 }
 
 function removeStoredEventListener(
-  node: Element,
+  node: EventHost,
   name: string,
   key = getEventListenerStoreKey(name),
   expected?: OwnedEvent,
 ): void {
-  const host = node as unknown as {
-    [EVENT_LISTENER_CACHE]?: EventListenerStore
-  }
-  const store = host[EVENT_LISTENER_CACHE]
-  if (!store) return
-
-  const entry = store.get(key)
-  if (!entry) return
-  if (expected && (entry.listener as Invoker)[EVENT_CLEANUPS] !== expected) return
+  const listener = getStoredEventListener(node, key)
+  if (!listener) return
+  const entry = listener[EVENT_CLEANUPS]
+  if (expected && entry !== expected) return
 
   // A custom element may register the next listener from removeEventListener.
   // Retire only this registration before calling into the element.
-  if (!expected) releaseEvent(node, key, entry.listener)
-  store.delete(key)
-  if (store.size === 0) {
-    delete host[EVENT_LISTENER_CACHE]
-  }
-  node.removeEventListener(name, entry.listener, entry.capture)
+  if (!expected) unlinkEvent(entry)
+  const store = node[EVENT_LISTENER_CACHE]!
+  if (typeof store !== 'function') store.delete(key)
+  if (typeof store === 'function' || !store.size) node[EVENT_LISTENER_CACHE] = undefined
+  node.removeEventListener(name, listener, entry.capture)
 }
 
 function resolveEventData(value: unknown, event: Event): unknown {

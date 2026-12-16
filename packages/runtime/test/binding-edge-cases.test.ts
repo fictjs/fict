@@ -2950,6 +2950,29 @@ describe('Binding Edge Cases', () => {
   })
 
   describe('addEventListener', () => {
+    it('keeps native names and phases independent through replacement and reuse', () => {
+      const button = document.createElement('button')
+      const calls: string[] = []
+      const record = (value: string) => () => calls.push(value)
+      const stopFirst = bindEvent(button, 'click', record('first'), false)
+      const stopCapture = bindEvent(button, 'click', record('capture'), true)
+      const stopFocus = bindEvent(button, 'focus', record('focus'))
+      button.click()
+      const stopNext = bindEvent(button, 'click', record('next'), false)
+      stopFirst()
+      button.click()
+      stopCapture()
+      button.dispatchEvent(new Event('focus'))
+      stopFocus()
+      button.click()
+      stopNext()
+      button.click()
+      const stopLast = bindEvent(button, 'click', record('last'), false)
+      button.click()
+      stopLast()
+      expect(calls).toEqual(['capture', 'first', 'capture', 'next', 'focus', 'next', 'last'])
+    })
+
     it('keeps a replacement installed during native listener removal independently disposable', () => {
       const button = document.createElement('button')
       const handler = vi.fn()
