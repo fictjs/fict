@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
 import { createEffect } from '../src/effect'
-import { onDestroy, onMount } from '../src/lifecycle'
+import { destroyRoot, getCurrentRoot, onDestroy, onMount, type RootContext } from '../src/lifecycle'
 import {
   moveNodesBefore,
   removeNodes,
@@ -12,7 +12,7 @@ import {
   createVersionedSignalAccessor,
 } from '../src/list-helpers'
 import { registerSelectValueSetter } from '../src/select-value'
-import { batch, createSignal, untrack } from '../src/signal'
+import { batch, createSignal, effectWithCleanup, untrack } from '../src/signal'
 
 const tick = () =>
   new Promise<void>(resolve =>
@@ -500,6 +500,42 @@ describe('List Helpers', () => {
   })
 
   describe('createKeyedList', () => {
+    it('keeps empty row scopes out of the root cleanup list', () => {
+      const roots: RootContext[] = []
+      const list = createKeyedList(
+        () => [1, 2],
+        id => id,
+        () => {
+          roots.push(getCurrentRoot()!)
+          return [document.createElement('span')]
+        },
+      )
+      try {
+        container.append(list.marker)
+        list.flush?.()
+        expect(roots.map(root => root.cleanups.length)).toEqual([0, 0])
+      } finally {
+        list.dispose()
+      }
+    })
+
+    it('releases raw effects when the row root ends before scope registration', () => {
+      const stop = vi.fn()
+      const list = createKeyedList(
+        () => [1],
+        id => id,
+        () => {
+          effectWithCleanup(() => {}, undefined, undefined, undefined, stop)
+          destroyRoot(getCurrentRoot()!)
+          return []
+        },
+      )
+      container.append(list.marker)
+      list.flush?.()
+      list.dispose()
+      expect(stop).toHaveBeenCalledOnce()
+    })
+
     it('tracks an appended fallback clone without modifying caller-owned row arrays', () => {
       const items = createSignal([1])
       const second = document.createElement('span')

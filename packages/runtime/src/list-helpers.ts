@@ -34,9 +34,9 @@ import { batch } from './scheduler'
 import { syncSelectValue } from './select-value'
 import {
   createSignal,
-  effectScope,
   flush,
   getSignalSubscriber,
+  runRenderScope,
   setActiveSub,
   untrack,
   type Signal,
@@ -467,18 +467,14 @@ function createKeyedBlock<T>(
   }
   const nodeOwnerDocument = root.ownerDocument ?? hostRoot?.ownerDocument ?? document
   const prevRoot = pushRoot(root)
-  // maintaining proper cleanup chain. The scope will be disposed when
-  // the root is destroyed, ensuring nested effects are properly cleaned up.
   let nodes: Node[] = []
-  let scopeDispose: (() => void) | undefined
 
   // First, isolate from parent effect to prevent child effects from being
   // purged when the outer effect (e.g., performDiff) re-runs
   const prevSub = setActiveSub(undefined)
 
   try {
-    // Create an effectScope that will track all effects created during render
-    scopeDispose = effectScope(() => {
+    runRenderScope(() => {
       const rendered = render(itemSig, indexSig ?? createStaticIndex(index), key)
       // If render returns real DOM nodes/arrays, preserve them to avoid
       // reparenting side-effects (tests may pre-insert them).
@@ -498,12 +494,6 @@ function createKeyedBlock<T>(
         nodes = toNodeArray(element, nodeOwnerDocument)
       }
     })
-
-    // Register the scope cleanup with the root so effects are cleaned up
-    // when the block is destroyed
-    if (scopeDispose) {
-      root.cleanups.push(scopeDispose)
-    }
   } catch (error) {
     try {
       destroyRoot(root)

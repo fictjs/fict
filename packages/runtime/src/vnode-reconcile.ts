@@ -21,7 +21,7 @@ import { removeNodes, toNodeArray } from './node-ops'
 import { __fictProp, createPropsProxy } from './props'
 import reconcileArrays from './reconcile'
 import { batch } from './scheduler'
-import { effectScope, setActiveSub, signal, type Signal } from './signal'
+import { runRenderScope, setActiveSub, signal, type Signal } from './signal'
 import type { FictNode, FictVNode } from './types'
 
 // Components need stable prop accessors, while intrinsic elements need the raw
@@ -134,7 +134,7 @@ export function createVNodeReconciler(
     const previous = setActiveSub(undefined)
     try {
       withRootContext(root, () => {
-        const scope = effectScope(() => {
+        runRenderScope(() => {
           const range = isHydratingActive() ? claimVNodeRange() : null
           const repair = range ? null : getPendingHydrationRepairToken()
           const restore = suppressHydrationClaimsForPendingRepair(repair)
@@ -160,7 +160,6 @@ export function createVNodeReconciler(
             restore()
           }
         })
-        root.cleanups.push(scope)
       })
     } catch (error) {
       disposeBlock(block)

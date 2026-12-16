@@ -1838,32 +1838,41 @@ function effectOper(this: EffectNode): void {
  * @returns An effect scope disposer function
  */
 export function effectScope(fn: () => void): EffectScopeDisposer {
-  const e = { deps: undefined, depsTail: undefined, subs: undefined, subsTail: undefined, flags: 0 }
-
-  const prevSub = activeSub
-  if (prevSub !== undefined) link(e, prevSub, 0)
-  activeSub = e
-
-  let didThrow = false
-  let thrown: unknown
-  try {
-    fn()
-  } catch (err) {
-    didThrow = true
-    thrown = err
-  } finally {
-    activeSub = prevSub
-    if (didThrow) {
-      // Scope construction failed: detach nested effects/memos linked to this scope.
-      disposeNode(e)
-    }
-  }
-  if (didThrow) throw thrown
-
-  const disposer = effectScopeOper.bind(e) as EffectScopeDisposer & Record<symbol, boolean>
+  const scope = collectScope(fn)
+  const disposer = effectScopeOper.bind(scope) as EffectScopeDisposer & Record<symbol, boolean>
   disposer[EFFECT_SCOPE_MARKER] = true
   return disposer as EffectScopeDisposer
 }
+
+// Render scopes are private to their root. An empty scope owns no work,
+// and a root destroyed by the render itself must release its children now.
+export function runRenderScope(fn: () => void): void {
+  const scope = collectScope(fn)
+  if (scope.deps) registerRootCleanup(effectScopeOper.bind(scope))
+}
+
+function collectScope(fn: () => void): EffectScopeNode {
+  const scope = {
+    deps: undefined,
+    depsTail: undefined,
+    subs: undefined,
+    subsTail: undefined,
+    flags: 0,
+  }
+  const prevSub = activeSub
+  if (prevSub !== undefined) link(scope, prevSub, 0)
+  activeSub = scope
+  let complete = false
+  try {
+    fn()
+    complete = true
+    return scope
+  } finally {
+    activeSub = prevSub
+    if (!complete) disposeNode(scope)
+  }
+}
+
 function effectScopeOper(this: EffectScopeNode): void {
   disposeNode(this)
 }
