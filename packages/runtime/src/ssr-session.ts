@@ -16,7 +16,7 @@ export interface FictSSRSessionCarrier {
   run<T>(session: FictSSRSession, fn: () => T): T
 }
 
-const sessionStack: FictSSRSession[] = []
+let currentSession: FictSSRSession | null = null
 const carrierRegistrations: {
   carrier: FictSSRSessionCarrier
   active: boolean
@@ -80,16 +80,18 @@ export function runWithSSRSession<T>(session: FictSSRSession, fn: () => T): T {
 }
 
 function runWithSessionStack<T>(session: FictSSRSession, fn: () => T): T {
-  sessionStack.push(session)
+  // The fallback is synchronous. The caller's frame keeps the previous session.
+  const previous = currentSession
+  currentSession = session
   try {
     return fn()
   } finally {
-    sessionStack.pop()
+    currentSession = previous
   }
 }
 
 export function __fictGetCurrentSSRSession(): FictSSRSession | null {
-  return sessionCarrier?.getStore() ?? sessionStack[sessionStack.length - 1] ?? null
+  return sessionCarrier?.getStore() ?? currentSession
 }
 
 export function installSSRSessionCarrier(carrier: FictSSRSessionCarrier): () => void {

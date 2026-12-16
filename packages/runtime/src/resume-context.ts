@@ -21,7 +21,7 @@ export function setScopeHostFactory(create: typeof createResumableHost): void {
 }
 
 let resumableEnabled = false
-const defaultSSRSession = __fictCreateSSRSession()
+let defaultSSRSession: FictSSRSession | undefined
 
 export const resumedScopeHosts = new WeakMap<Element, ResumedScopeEntry>()
 const componentMetaRegistry = new WeakMap<object, ComponentMeta>()
@@ -38,16 +38,17 @@ export function __fictRegisterResumedScopeTeardown(
 }
 
 export function getSSRSession(): FictSSRSession {
-  return __fictGetCurrentSSRSession() ?? defaultSSRSession
+  return __fictGetCurrentSSRSession() ?? (defaultSSRSession ??= __fictCreateSSRSession())
 }
 
+// Client rendering checks the mode without needing scope or boundary registries.
 export function __fictIsResumable(): boolean {
-  const session = getSSRSession()
-  return session.ssrEnabled ? session.captureScopes : resumableEnabled
+  const session = __fictGetCurrentSSRSession() ?? defaultSSRSession
+  return session?.ssrEnabled ? session.captureScopes : resumableEnabled
 }
 
 export function __fictIsSSR(): boolean {
-  return getSSRSession().ssrEnabled
+  return (__fictGetCurrentSSRSession() ?? defaultSSRSession)?.ssrEnabled ?? false
 }
 
 function isComponentMetaTarget(value: unknown): value is object {

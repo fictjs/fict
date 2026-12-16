@@ -153,6 +153,9 @@ if (
   if (client.includes(hostDiagnostic)) {
     fail('A client-only bundle retained the SSR scope host implementation.')
   }
+  if (client.includes('scopeIdentifierPrefix')) {
+    fail('A client-only bundle retained the default SSR session allocator.')
+  }
 
   const runtimeRequire = createRequire(path.join(runtimeDir, 'package.json'))
   const { JSDOM } = runtimeRequire('jsdom')

@@ -4,14 +4,48 @@ import { describe, expect, it } from 'vitest'
 
 import {
   __fictCreateSSRSession,
+  __fictDisableSSR,
+  __fictEnableSSR,
   __fictGetCurrentSSRSession,
   __fictInstallSSRSessionCarrier,
+  __fictIsResumable,
+  __fictIsSSR,
   __fictIsSSRSessionActive,
   __fictRunWithSSRSession,
   type FictSSRSession,
 } from '../src/internal'
 
 describe('SSR session stack', () => {
+  it('restores explicit and default modes after nested runs throw', () => {
+    const outer = __fictCreateSSRSession()
+    const inner = __fictCreateSSRSession()
+    inner.ssrEnabled = true
+    expect(__fictIsSSR()).toBe(false)
+    expect(__fictIsResumable()).toBe(false)
+    __fictEnableSSR()
+    try {
+      __fictRunWithSSRSession(outer, () => {
+        expect(__fictIsSSR()).toBe(false)
+        expect(() =>
+          __fictRunWithSSRSession(inner, () => {
+            expect(__fictIsSSR()).toBe(true)
+            expect(__fictIsResumable()).toBe(false)
+            throw new Error('nested')
+          }),
+        ).toThrow('nested')
+        expect(__fictGetCurrentSSRSession()).toBe(outer)
+        expect(__fictIsSSR()).toBe(false)
+      })
+      expect(__fictGetCurrentSSRSession()).toBeNull()
+      expect(__fictIsSSR()).toBe(true)
+      expect(__fictIsResumable()).toBe(true)
+    } finally {
+      __fictDisableSSR()
+    }
+    expect(__fictIsSSR()).toBe(false)
+    expect(__fictIsResumable()).toBe(false)
+  })
+
   it('fails closed when the fallback stack cannot cross an await', async () => {
     const session = __fictCreateSSRSession()
     let sessionDuringSyncCall: unknown
