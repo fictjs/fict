@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
 
-import { createEffect, createRoot, onCleanup, onDestroy, onMount, batch } from '../src/index'
+import {
+  createEffect,
+  createMemo,
+  createRoot,
+  onCleanup,
+  onDestroy,
+  onMount,
+  batch,
+} from '../src/index'
 import { createSignal } from '../src/advanced'
+import { createStore } from '../src/store'
 import { registerErrorHandler } from '../src/lifecycle'
 import { isComponentRenderActive, runComponentRender } from '../src/render-phase'
 
@@ -84,6 +93,58 @@ describe('cleanup dependency isolation', () => {
     batch(() => source(1))
     expect(seen).toEqual([0, 1])
     stop()
+  })
+
+  it('starts live effects inside rerun cleanup and restores the outer snapshot on every exit', () => {
+    const source = createSignal(0)
+    const doubled = createMemo(() => source() * 2)
+    const [state] = createStore({ count: 0 })
+    const outer: number[][] = []
+    const inner: number[][] = []
+    let stop = () => {}
+    const dispose = createEffect(() => {
+      const initial = source() === 0
+      doubled()
+      if (!initial) return
+      return () => {
+        outer.push([source(), doubled()])
+        expect(() =>
+          createEffect(() => {
+            source()
+            throw new Error('startup')
+          }),
+        ).toThrow('startup')
+        outer.push([source(), doubled()])
+        stop = createEffect(() => {
+          inner.push([source(), doubled(), state.count])
+        })
+        outer.push([source(), doubled()])
+      }
+    })
+
+    try {
+      batch(() => {
+        source(1)
+        state.count = 1
+      })
+      batch(() => {
+        state.count = 2
+      })
+      batch(() => source(2))
+      expect(inner).toEqual([
+        [1, 2, 1],
+        [1, 2, 2],
+        [2, 4, 2],
+      ])
+      expect(outer).toEqual([
+        [0, 0],
+        [0, 0],
+        [0, 0],
+      ])
+    } finally {
+      stop()
+      dispose()
+    }
   })
 
   it('drains reentrant root cleanup without transferring it to the disposing effect', () => {

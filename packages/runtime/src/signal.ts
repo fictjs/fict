@@ -342,6 +342,7 @@ let activeSub: ReactiveNode | undefined
 let flushScheduled = false
 let isFlushing = false
 let currentFlushId = 0
+// Flush ids start at one. Zero means ordinary live, tracked reads.
 let activeCleanupFlushId = 0
 // Dual-priority queue for scheduler
 const highPriorityQueue: EffectNode[] = []
@@ -358,8 +359,6 @@ const enqueueMicrotask =
     : (fn: () => void) => {
         Promise.resolve().then(fn)
       }
-// Flag to indicate cleanup is running - signal reads should return currentValue without updating
-let inCleanup = false
 // This ensures type detection works correctly even after minification
 const SIGNAL_MARKER = /* @__PURE__ */ Symbol.for('fict:signal')
 const COMPUTED_MARKER = /* @__PURE__ */ Symbol.for('fict:computed')
@@ -1280,7 +1279,6 @@ function runEffectInRoot(e: EffectNode): void {
   if (e.prepare && !prepareEffect(e)) return
   if (e.runCleanup) {
     if (isDev) effectCleanupDevtools(e)
-    inCleanup = true
     activeCleanupFlushId = currentFlushId
     try {
       e.runCleanup()
@@ -1290,7 +1288,6 @@ function runEffectInRoot(e: EffectNode): void {
       throw err
     } finally {
       activeCleanupFlushId = 0
-      inCleanup = false
     }
   }
   if (e.disposed) return
@@ -1490,13 +1487,13 @@ function signalOper<T>(this: SignalNode<T>, value?: T): T | void {
 
   const flags = this.flags
   // During cleanup, don't update signal - return currentValue as-is
-  if (flags & Dirty && !inCleanup) {
+  if (flags & Dirty && !activeCleanupFlushId) {
     if (updateSignal(this as any)) {
       const subs = this.subs
       if (subs !== undefined) shallowPropagate(subs)
     }
   }
-  if (inCleanup) {
+  if (activeCleanupFlushId) {
     if (this.prevFlushId === activeCleanupFlushId) {
       return this.prevValue as T
     }
@@ -1655,7 +1652,7 @@ export function createAsyncGraphNode<T>(
 function computedOper<T>(this: ComputedNode<T>): T {
   // fix: During cleanup, return previous value for this flush without triggering updates.
   // This ensures cleanup functions observe the pre-commit state for this effect.
-  if (inCleanup) {
+  if (activeCleanupFlushId) {
     if (this.prevFlushId === activeCleanupFlushId) {
       return this.prevValue as T
     }
@@ -1826,6 +1823,10 @@ export function startEffect(
   const prevSub = activeSub
   if (prevSub !== undefined) link(e, prevSub, 0)
   activeSub = e
+  // A fresh subscriber inside teardown must read current values and link
+  // them normally, even though its caller still needs the old snapshot.
+  const previousCleanup = activeCleanupFlushId
+  activeCleanupFlushId = 0
 
   let didThrow = false
   let thrown: unknown
@@ -1840,6 +1841,7 @@ export function startEffect(
     thrown = err
   } finally {
     activeSub = prevSub
+    activeCleanupFlushId = previousCleanup
     if (e.disposed === true) {
       e.depsTail = undefined
       purgeDeps(e)
@@ -2037,7 +2039,7 @@ export function getActiveSub(): ReactiveNode | undefined {
 
 /** Internal projections may read already-stored snapshots during cleanup. */
 export function isRunningCleanup(): boolean {
-  return inCleanup
+  return activeCleanupFlushId !== 0
 }
 
 interface AsyncErrorTarget {
@@ -2153,7 +2155,6 @@ export function __resetReactiveState(): void {
   flushScheduled = false
   isFlushing = false
   isInTransition = false
-  inCleanup = false
   cycle = 0
   currentFlushId = 0
   activeCleanupFlushId = 0
