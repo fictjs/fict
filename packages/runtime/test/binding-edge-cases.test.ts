@@ -3080,6 +3080,42 @@ describe('Binding Edge Cases', () => {
       expect(calls).toEqual(['capture', 'first', 'capture', 'next', 'focus', 'next', 'last'])
     })
 
+    it.each([false, true])(
+      'rolls back a throwing native registration without disturbing a newer binding (reentrant: %s)',
+      reentrant => {
+        const root = createRootContext()
+        const button = document.createElement('button')
+        const add = button.addEventListener.bind(button)
+        const failed = vi.fn()
+        const next = vi.fn()
+        const failure = new Error('registration failed')
+        if (!reentrant) {
+          const remove = button.removeEventListener.bind(button)
+          vi.spyOn(button, 'removeEventListener').mockImplementationOnce((name, fn, options) => {
+            remove(name, fn, options)
+            throw new Error('rollback failed')
+          })
+        }
+        vi.spyOn(button, 'addEventListener').mockImplementationOnce((name, fn, options) => {
+          add(name, fn, options)
+          if (reentrant) bindEvent(button, 'click', next, true)
+          throw failure
+        })
+        try {
+          withRootContext(root, () => {
+            expect(() => bindEvent(button, 'click', failed, true)).toThrow(failure)
+            if (!reentrant) bindEvent(button, 'click', next, true)
+            button.click()
+          })
+        } finally {
+          destroyRoot(root)
+        }
+        button.click()
+        expect(failed).not.toHaveBeenCalled()
+        expect(next).toHaveBeenCalledOnce()
+      },
+    )
+
     it('keeps a replacement installed during native listener removal independently disposable', () => {
       const button = document.createElement('button')
       const handler = vi.fn()

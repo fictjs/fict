@@ -2280,10 +2280,20 @@ function setEventListener(
     removeStoredEventListener(node, name, key)
     if (!handler) return
     listener = createEventInvoker(name, handler, node, owner, key)
-    node.addEventListener(name, listener, options)
-    if (typeof options === 'boolean' ? options : options?.capture) {
-      listener[EVENT_CLEANUPS].capture = true
+    const capture = typeof options === 'boolean' ? options : !!options?.capture
+    try {
+      node.addEventListener(name, listener, options)
+    } catch (error) {
+      // A custom element can throw after forwarding to the native method.
+      // Remove only this attempt, even if the hook installed a replacement.
+      try {
+        node.removeEventListener(name, listener, capture)
+      } catch {
+        // Preserve the original registration failure.
+      }
+      throw error
     }
+    if (capture) listener[EVENT_CLEANUPS].capture = true
     storeEventListener(node, key, listener)
   }
   if (owner && listener) ownEventCleanup(owner, listener[EVENT_CLEANUPS])
