@@ -11,6 +11,7 @@ import {
   isNodeBetweenMarkers,
   createVersionedSignalAccessor,
 } from '../src/list-helpers'
+import { registerSelectValueSetter } from '../src/select-value'
 import { batch, createSignal, untrack } from '../src/signal'
 
 const tick = () =>
@@ -359,6 +360,24 @@ describe('List Helpers', () => {
       expect(container.children.length).toBe(0)
       expect(div1.parentNode).toBe(null)
       expect(div2.parentNode).toBe(null)
+    })
+
+    it('synchronizes each affected select once after all removals in first-seen order', () => {
+      const calls: string[] = []
+      const [a, b, c] = ['a', 'b', 'c'].map(name => {
+        const select = document.createElement('select')
+        select.append(new Option(), new Option())
+        registerSelectValueSetter(select, () => calls.push(name + select.length))
+        return select
+      }) as [HTMLSelectElement, HTMLSelectElement, HTMLSelectElement]
+      const detached = new Option()
+      removeNodes([detached, c[0]!, a[1]!, b[0]!, a[0]!, c[1]!, b[1]!])
+      expect(calls).toEqual(['c0', 'a0', 'b0'])
+      const single = new Option()
+      b.append(single)
+      removeNodes([single])
+      removeNodes([single])
+      expect(calls).toEqual(['c0', 'a0', 'b0', 'b0'])
     })
 
     it('insertNodesBefore inserts nodes at correct position', () => {

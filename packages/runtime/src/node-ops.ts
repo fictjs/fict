@@ -167,15 +167,20 @@ export function insertNodesBefore(
  * Remove an array of nodes from the DOM.
  */
 export function removeNodes(nodes: Node[]): void {
-  const parents = new Set<Node>()
+  // A block usually belongs to a single parent. Keep the insertion order
+  // of select synchronization without allocating a Set for every row.
+  let first: Node | undefined
+  let others: Set<Node> | undefined
   for (const node of nodes) {
     const parent = node.parentNode
     if (parent) {
       parent.removeChild(node)
-      parents.add(parent)
+      if (!first) first = parent
+      else if (parent !== first) (others ??= new Set()).add(parent)
     }
   }
-  for (const parent of parents) syncSelectValue(parent)
+  if (first) syncSelectValue(first)
+  if (others) for (const parent of others) syncSelectValue(parent)
 }
 
 const SLOT_START = 'fict:slot:start'
