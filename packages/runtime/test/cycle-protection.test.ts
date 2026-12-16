@@ -164,6 +164,23 @@ describe('framework cycle protection', () => {
       endFlushGuard()
     })
 
+    it('counts interleaved effects independently across failed and empty flushes', () => {
+      setCycleProtectionOptions({ maxEffectRunsPerFlush: 2, devMode: true })
+      const a = {}
+      const b = {}
+      for (const repeat of [a, b]) {
+        beginFlushGuard()
+        try {
+          for (const target of [a, b, b, a]) expect(beforeEffectRunGuard(target)).toBe(true)
+          expect(() => beforeEffectRunGuard(repeat)).toThrow(/flush-budget-exceeded/)
+        } finally {
+          endFlushGuard()
+        }
+        beginFlushGuard()
+        endFlushGuard()
+      }
+    })
+
     it('resets effect count after flush', () => {
       setCycleProtectionOptions({
         maxFlushCyclesPerMicrotask: 3,

@@ -19,6 +19,7 @@ import {
   useContext,
 } from '../src/index'
 import { createSignal, effectScope, reactive } from '../src/advanced'
+import { beginFlushGuard, beforeEffectRunGuard, endFlushGuard } from '../src/cycle-guard'
 import { createRenderBinding } from '../src/effect'
 import { addEventListener, createKeyedList, createConditional, setClass } from '../src/internal'
 
@@ -49,6 +50,21 @@ describe('Memory and Lifecycle Tests', () => {
       collect!()
     }
   }
+
+  it.skipIf(!collect)('releases the first guarded effect without another flush', async () => {
+    const ref = (() => {
+      const effect = {}
+      beginFlushGuard()
+      try {
+        beforeEffectRunGuard(effect)
+      } finally {
+        endFlushGuard()
+      }
+      return new WeakRef(effect)
+    })()
+    await collectGarbage()
+    expect(ref.deref()).toBeUndefined()
+  })
 
   it.skipIf(!collect).each(['manual', 'scope', 'root'])(
     'releases captured values when a retained effect disposer stops via %s',

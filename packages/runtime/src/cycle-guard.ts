@@ -61,7 +61,11 @@ let throwOnCycle = isDev
 let options = defaultOptions
 
 const anonymousEffect = {}
-let effectRunCounts = new WeakMap<object, number>()
+// A synchronous batch often runs zero or one effect. Keep the first count
+// inline for the duration of a flush and allocate a map only for other keys.
+let firstEffect: object | undefined
+let firstEffectRuns = 0
+let effectRunCounts: WeakMap<object, number> | undefined
 // Peak repeated executions of one effect, not the breadth of an acyclic graph.
 let effectRunsThisFlush = 0
 let windowUsage: CycleWindowEntry[] = []
@@ -89,8 +93,7 @@ function resetCycleProtectionStateForTests(): void {
   options = defaultOptions
   throwOnCycle = defaultOptions.devMode
   enabled = defaultOptions.enabled
-  effectRunsThisFlush = 0
-  effectRunCounts = new WeakMap<object, number>()
+  clearEffectRuns()
   windowUsage = []
   rootDepth = new WeakMap<object, number>()
   warnedRoots = new WeakSet<object>()
@@ -101,9 +104,15 @@ function resetCycleProtectionStateForTests(): void {
   backoffWarned75 = false
 }
 
-function beginFlushGuard(): void {
+function clearEffectRuns(): void {
+  firstEffect = undefined
+  firstEffectRuns = 0
+  effectRunCounts = undefined
   effectRunsThisFlush = 0
-  effectRunCounts = new WeakMap<object, number>()
+}
+
+function beginFlushGuard(): void {
+  clearEffectRuns()
   flushWarned = false
   // Reset backoff state for new flush
   backoffWarned50 = false
@@ -111,8 +120,15 @@ function beginFlushGuard(): void {
 }
 
 function beforeEffectRunGuard(effect: object = anonymousEffect): boolean {
-  const next = (effectRunCounts.get(effect) ?? 0) + 1
-  effectRunCounts.set(effect, next)
+  firstEffect ??= effect
+  let next: number
+  if (effect === firstEffect) {
+    next = ++firstEffectRuns
+  } else {
+    const counts = (effectRunCounts ??= new WeakMap())
+    next = (counts.get(effect) ?? 0) + 1
+    counts.set(effect, next)
+  }
   effectRunsThisFlush = Math.max(effectRunsThisFlush, next)
   const limit = effectiveEffectRunLimit()
 
@@ -164,11 +180,9 @@ function beforeEffectRunGuard(effect: object = anonymousEffect): boolean {
 }
 
 function endFlushGuard(): void {
-  if (enabled) {
-    recordWindowUsage(effectRunsThisFlush, effectiveEffectRunLimit())
-  }
-  effectRunsThisFlush = 0
-  effectRunCounts = new WeakMap<object, number>()
+  const peak = effectRunsThisFlush
+  clearEffectRuns()
+  if (enabled) recordWindowUsage(peak, effectiveEffectRunLimit())
 }
 
 function enterRootGuard(root: object): boolean {
