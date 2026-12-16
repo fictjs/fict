@@ -29,6 +29,31 @@ describe('List Helpers', () => {
     document.body.appendChild(container)
   })
 
+  it('accepts DOM nodes, virtual nodes and mixed children from the same row renderer', () => {
+    const rows = createSignal([1, 2, 3])
+    const list = createKeyedList<number>(
+      rows,
+      id => id,
+      item => {
+        if (item() === 1) return document.createTextNode('first')
+        if (item() === 2) return { type: 'b', props: { children: 'second' } }
+        return ['third', document.createTextNode('!')]
+      },
+    )
+    try {
+      container.append(list.marker)
+      list.flush?.()
+      expect(container.textContent).toBe('firstsecondthird!')
+      const middle = container.querySelector('b')
+      expect(middle?.textContent).toBe('second')
+      batch(() => rows([3, 2, 1]))
+      expect(container.textContent).toBe('third!secondfirst')
+      expect(container.querySelector('b')).toBe(middle)
+    } finally {
+      list.dispose()
+    }
+  })
+
   it('snapshots map length once and reads sparse values before evaluating keys', () => {
     const calls: string[] = []
     const values = [10, 20, 30, 40]

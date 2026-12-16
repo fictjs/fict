@@ -270,7 +270,7 @@ describe('keyed list update rollback', () => {
       const runs = new Map<number, number>()
       const destroyed: number[] = []
       const failure = new Error('rejected row')
-      const list = createKeyedList(
+      const list = createKeyedList<number>(
         items,
         id => {
           if (phase === 'key' && id === 4) throw failure

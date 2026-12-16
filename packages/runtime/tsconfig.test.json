@@ -27,6 +27,8 @@
     "test/store-tracking.test.ts",
     "test/runtime-stability.stress.test.ts",
     "test/cleanup-isolation.test.ts",
+    "test/list-disposal-errors.test.ts",
+    "test/list-rollback.test.ts",
     "../compiler/src/types/**/*.d.ts"
   ],
   "exclude": ["node_modules", "dist"]

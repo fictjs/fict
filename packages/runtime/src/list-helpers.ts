@@ -146,7 +146,7 @@ type FineGrainedRenderItem<T> = (
   itemSig: Signal<T>,
   indexSig: Signal<number>,
   key: ListKey,
-) => Node[]
+) => FictNode
 
 // Capture length once, as Array.prototype.map does. Finish reading the source
 // before calling user keys or rendering. Only sparse inputs need an index map.
@@ -472,7 +472,7 @@ function createKeyedBlock<T>(
   identityKey: InternalListKey,
   item: T,
   index: number,
-  render: (item: Signal<T>, index: Signal<number>, key: ListKey) => Node[],
+  render: FineGrainedRenderItem<T>,
   needsIndex = true,
   hostRoot?: RootContext,
   namespace?: ListNamespaceContext,
@@ -517,10 +517,10 @@ function createKeyedBlock<T>(
       } else {
         const element =
           namespace === 'parent' && namespaceParent
-            ? createElementInParentNamespace(rendered as unknown as FictNode, namespaceParent)
+            ? createElementInParentNamespace(rendered, namespaceParent)
             : namespace && namespace !== 'parent'
-              ? createElementInNamespace(rendered as unknown as FictNode, namespace)
-              : createElement(rendered as unknown as FictNode)
+              ? createElementInNamespace(rendered, namespace)
+              : createElement(rendered)
         nodes = toNodeArray(element, nodeOwnerDocument)
       }
     } finally {

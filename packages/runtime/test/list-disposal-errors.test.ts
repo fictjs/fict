@@ -200,7 +200,7 @@ describe('keyed list disposal errors', () => {
       const destroyed: number[] = []
       const runs = new Map<number, number>()
       const failure = new Error('row cleanup failed')
-      const list = createKeyedList(
+      const list = createKeyedList<number>(
         items,
         id => id,
         item => {
@@ -274,7 +274,7 @@ describe('keyed list disposal errors', () => {
     document.body.append(container)
     const items = createSignal([1, 2, 3])
     const destroyed: number[] = []
-    const list = createKeyedList(
+    const list = createKeyedList<number>(
       items,
       id => id,
       item => {
