@@ -169,7 +169,9 @@ function collectListEntries<T>(items: T[], skipHoles: boolean) {
 }
 
 function updateBlockInputs<T>(block: KeyedBlock<T>, item: T, index: number): void {
-  if (block.rawItem !== item) {
+  // Map treats both zeros as the same key. The retained row must still
+  // observe a sign change, and a stable NaN needs no new item version.
+  if (!Object.is(block.rawItem, item)) {
     block.rawItem = item
     block.item(item)
   }
@@ -889,14 +891,16 @@ function createFineGrainedKeyedList<T>(
           const index = indices?.[matched] ?? matched
           changedKey = keyFn(item, index)
           if (!inputs) return
-          if (prevOrderedBlocks[matched]!.key !== changedKey) break
+          if (!Object.is(prevOrderedBlocks[matched]!.key, changedKey)) break
         }
         if (matched === prevCount) {
           for (let i = 0; i < prevCount; i++) {
             const item = values[i]!
             const index = indices?.[i] ?? i
             const block = prevOrderedBlocks[i]!
-            if (block.key !== block.identityKey) warnDuplicateListKey(block.key, 'rendering')
+            if (isDev && !Object.is(block.key, block.identityKey)) {
+              warnDuplicateListKey(block.key, 'rendering')
+            }
             updateBlockInputs(block, item, index)
           }
           return
@@ -937,7 +941,7 @@ function createFineGrainedKeyedList<T>(
           }
 
           if (block) {
-            if (block.rawItem !== item || (block.index && block.rawIndex !== index)) {
+            if (!Object.is(block.rawItem, item) || (block.index && block.rawIndex !== index)) {
               ;(updatedBlocks ??= []).push({ block, item: block.rawItem, index: block.rawIndex })
             }
             updateBlockInputs(block, item, index)

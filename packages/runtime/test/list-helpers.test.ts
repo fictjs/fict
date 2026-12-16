@@ -97,6 +97,70 @@ describe('List Helpers', () => {
     }
   })
 
+  it('updates signed zero values without replacing their keyed row and restores them on rollback', () => {
+    const items = createSignal([0])
+    let read!: () => number
+    const list = createKeyedList<number>(
+      items,
+      value => {
+        if (value === 2) throw new Error('failed key')
+        return value
+      },
+      item => {
+        if (item() === 0) read = item
+        const node = document.createElement('span')
+        createEffect(() => {
+          node.textContent = String(1 / item())
+        })
+        return [node]
+      },
+    )
+    try {
+      container.append(list.marker)
+      list.flush?.()
+      const first = container.firstElementChild
+      expect(first?.textContent).toBe('Infinity')
+      batch(() => items([-0]))
+      expect(first?.textContent).toBe('-Infinity')
+      expect(() => batch(() => items([0, 2]))).toThrow('failed key')
+      expect(read()).toBe(-0)
+      batch(() => items([1, 0]))
+      expect(container.children[1]).toBe(first)
+      expect(first?.textContent).toBe('Infinity')
+    } finally {
+      list.dispose()
+    }
+  })
+
+  it('does not republish unchanged NaN values or warn about a single NaN key', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const items = createSignal([NaN])
+    let reads = 0
+    const list = createKeyedList<number>(
+      items,
+      value => value,
+      item => {
+        createEffect(() => {
+          if (Number.isNaN(item())) reads++
+        })
+        return [document.createElement('span')]
+      },
+    )
+    try {
+      container.append(list.marker)
+      list.flush?.()
+      const first = container.firstElementChild
+      batch(() => items([NaN]))
+      batch(() => items([1, NaN]))
+      expect(container.children[1]).toBe(first)
+      expect(reads).toBe(1)
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      list.dispose()
+      warn.mockRestore()
+    }
+  })
+
   it('stops the equal-length scan if the key getter disposes the list', () => {
     const items = createSignal([1, 2])
     const calls: number[] = []
