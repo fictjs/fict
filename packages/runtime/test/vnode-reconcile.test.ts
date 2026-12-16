@@ -4,11 +4,42 @@ import { createSignal, reactive } from '../src/advanced'
 import { createChildBinding, insert, spread } from '../src/binding'
 import { createElement, hydrateComponent } from '../src/dom'
 import { batch, createRoot, createEffect, onCleanup, onMount, render } from '../src/index'
+import { registerSelectValueSetter } from '../src/select-value'
 import type { FictNode, FictVNode } from '../src/types'
 
 const dynamic = (read: () => FictNode) => reactive(read) as unknown as FictNode
 
 describe('VNode reconciliation', () => {
+  it('synchronizes stable option ranges and recovers a range moved to another parent', () => {
+    const select = document.createElement('select')
+    const version = createSignal(0)
+    const option = new Option('only', '1')
+    const Row = () => option
+    const binding = createChildBinding(
+      select,
+      () => ({ type: Row, props: { version: version() } }),
+      createElement,
+    )
+    const selections: string[] = []
+    registerSelectValueSetter(select, () => {
+      select.value = '1'
+      selections.push(select.value)
+    })
+    try {
+      select.selectedIndex = -1
+      batch(() => version(1))
+      expect(selections).toEqual(['1'])
+      const detached = document.createDocumentFragment()
+      while (select.firstChild !== binding.marker) detached.append(select.firstChild!)
+      expect(select.options).toHaveLength(0)
+      batch(() => version(2))
+      expect(select.options[0]).toBe(option)
+      expect(selections).toEqual(['1', '1'])
+    } finally {
+      binding.dispose?.()
+    }
+  })
+
   it('leaves nodes adopted during teardown with their new parent', () => {
     const destination = document.createElement('div')
     const host = document.createElement('div')

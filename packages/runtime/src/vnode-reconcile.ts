@@ -21,6 +21,7 @@ import { removeNodes, toNodeArray } from './node-ops'
 import { __fictProp, createPropsProxy } from './props'
 import reconcileArrays from './reconcile'
 import { batch } from './scheduler'
+import { syncSelectValue } from './select-value'
 import { runRenderScope, setActiveSub, signal, untrack, type Signal } from './signal'
 import type { FictNode, FictVNode } from './types'
 
@@ -311,20 +312,31 @@ export function createVNodeReconciler(
       }
       batch(() => {
         const parent = marker.parentNode
-        const previousNodes: Node[] = []
-        if (parent && !hydrating) {
-          for (const block of blocks) appendCurrentNodes(block, previousNodes)
+        const previous = blocks
+        const stable =
+          previous.length === plan.blocks.length &&
+          previous.every(
+            (block, i) =>
+              block === plan.blocks[i] &&
+              block.start?.parentNode === parent &&
+              block.end?.parentNode === parent,
+          )
+        let previousNodes: Node[] | undefined
+        if (parent && !hydrating && !stable) {
+          previousNodes = []
+          for (const block of previous) appendCurrentNodes(block, previousNodes)
           retainAttached(previousNodes, parent)
         }
-        const previous = blocks
         blocks = plan.blocks
         plan.committed = true
         let failure: { error: unknown } | undefined
-        for (const block of previous) {
-          try {
-            if (!plan.updates.has(block) && block.root) destroyRoot(block.root)
-          } catch (error) {
-            failure ??= { error }
+        if (!stable) {
+          for (const block of previous) {
+            try {
+              if (!plan.updates.has(block) && block.root) destroyRoot(block.root)
+            } catch (error) {
+              failure ??= { error }
+            }
           }
         }
         if (disposed) return
@@ -335,7 +347,10 @@ export function createVNodeReconciler(
           // readers. Its old snapshot is needed only until cleanup ends.
           untrack(block.value!)
         }
-        if (parent && !hydrating) {
+        // Retained ranges already own their current contents. With no mounts
+        // or removals there is no need to walk those subtrees to diff them.
+        if (parent && !hydrating && stable) syncSelectValue(parent)
+        if (parent && previousNodes) {
           // A teardown can move a child between the snapshot and the commit.
           retainAttached(previousNodes, parent)
           previousNodes.push(marker)
