@@ -8,7 +8,11 @@ export function reportRollbackFailure(message: string, error: unknown): void {
   }
 }
 
-export function tryRollback<T>(dispose: (value: T) => void, value: T, message: string): void {
+export function tryRollback<T>(
+  dispose: (value: T) => void,
+  value: T,
+  message = '[fict] Failed to roll back a rejected DOM render.',
+): void {
   try {
     dispose(value)
   } catch (error) {

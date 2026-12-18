@@ -117,7 +117,7 @@ export function isRootDisposed(root: RootContext | undefined): boolean {
 }
 
 export function rollbackRootAfterFailure(root: RootContext): void {
-  tryRollback(destroyRoot, root, '[fict] Failed to roll back a rejected DOM render.')
+  tryRollback(destroyRoot, root)
 }
 
 type EventHandlerTuple = [EventListenerOrEventListenerObject, unknown, string?]
@@ -1382,8 +1382,8 @@ export function createChildBinding(
       if (disposed || isRootDisposed(hostRoot)) release(work)
       return work
     } catch (error) {
-      release(work)
       if (prepared === work) prepared = undefined
+      tryRollback(release, work)
       throw error
     }
   }
@@ -1444,14 +1444,14 @@ export function createChildBinding(
         if (plan.committed && plan.blocks.length && !disposed) {
           work.plan = undefined
           activeRelease = releaseEvaluation
-        } else release(work)
+        } else tryRollback(release, work)
         throw error
       }
     })
     restoreHydration()
     if (repairFragment) finalizePendingHydrationRepair(hydrationRepair, repairFragment)
   } catch (error) {
-    cleanup()
+    tryRollback(cleanup, undefined)
     throw error
   } finally {
     restoreHydration()
