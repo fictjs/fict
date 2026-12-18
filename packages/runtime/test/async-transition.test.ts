@@ -23,6 +23,55 @@ const drain = async () => {
 }
 
 describe('causal async transitions', () => {
+  it.each(['queued', 'pull', 'early pull', 'changed'])(
+    'drops causes after a cache hit but keeps work from changed memos (%s)',
+    async mode => {
+      const held = deferred<void>()
+      const unrelated = deferred<number>()
+      const input = createSignal(0)
+      const urgent = createSignal(false)
+      let runs = 0
+      const owner = createRoot(() => {
+        const request = createAsyncMemo(() => unrelated.promise)
+        const parity = createMemo(() => input() % 2)
+        const upper = createMemo(() => {
+          runs++
+          return parity() || urgent() ? request.state().status : 'idle'
+        })
+        if (mode === 'queued' || mode === 'changed')
+          createEffect(() => {
+            upper()
+          })
+        else upper()
+        return { upper, transition: useTransition() }
+      })
+      disposers.push(owner.dispose)
+      const {
+        upper,
+        transition: [pending, start],
+      } = owner.value
+      start(() => {
+        input(mode === 'changed' ? 1 : 2)
+        return held.promise
+      })
+      if (mode === 'early pull') upper()
+      await drain()
+      expect(upper()).toBe(mode === 'changed' ? 'pending' : 'idle')
+      expect(runs).toBe(mode === 'changed' ? 2 : 1)
+      urgent(true)
+      await drain()
+      expect(upper()).toBe('pending')
+      expect(pending()).toBe(true)
+      held.resolve()
+      await drain()
+      expect(pending()).toBe(mode === 'changed')
+      unrelated.resolve(9)
+      await drain()
+      expect(upper()).toBe('ready')
+      expect(pending()).toBe(false)
+    },
+  )
+
   it('does not wait for the owner of a nested effect scope', async () => {
     const input = createSignal(0)
     const values: number[] = []

@@ -889,6 +889,9 @@ function checkDirty(firstLink: Link, sub: ReactiveNode): boolean {
         dirty = false
       } else {
         sub.flags &= ~Pending
+        // No getter ran to consume its causes. Do not attach them to the
+        // next independent write while the original transition is still open.
+        if (sub.transitionWork) releaseTransitionWork(sub)
       }
 
       sub = link.sub
@@ -1720,6 +1723,7 @@ function computedOper<T>(this: ComputedNode<T>): T {
         if (updateDependency(this) && this.subs) shallowPropagate(this.subs)
       } else {
         this.flags = flags & ~Pending
+        if (this.transitionWork) releaseTransitionWork(this)
       }
     } else if (!flags) {
       this.depsTail = undefined
