@@ -1,6 +1,12 @@
 import { createEffect } from './effect'
 import { getCurrentRoot, registerRootCleanup, withRootContext } from './lifecycle'
-import { setTransitionContext, signal, scheduleFlush, untrack } from './signal'
+import {
+  enableTransitionTracking,
+  setTransitionContext,
+  signal,
+  scheduleFlush,
+  untrack,
+} from './signal'
 import {
   captureTransitionContext,
   TransitionScope,
@@ -75,6 +81,7 @@ export function startTransition(fn: () => void): void {
  * ```
  */
 export function useTransition(): [() => boolean, (fn: () => void | PromiseLike<unknown>) => void] {
+  enableTransitionTracking()
   const pending = signal(false)
   const owner = getCurrentRoot()
   const scopes = new Set<TransitionScope>()

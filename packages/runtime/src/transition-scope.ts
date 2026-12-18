@@ -7,8 +7,11 @@ let current: TransitionContext
 // without touching the currently active context or other writes.
 export function captureTransitionContext(): Set<TransitionScope> | undefined {
   if (!current) return undefined
-  const active = new Set([...current].filter(scope => scope.active))
-  return active.size ? active : undefined
+  let active: Set<TransitionScope> | undefined
+  for (const scope of current) {
+    if (scope.active) (active ??= new Set()).add(scope)
+  }
+  return active
 }
 
 export function withTransitionContext<T>(context: TransitionContext, fn: () => T): T {

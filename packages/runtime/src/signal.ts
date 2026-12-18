@@ -97,6 +97,7 @@ interface TransitionNode {
 type TransitionWrite = Set<TransitionScope>
 
 interface TransitionWork {
+  run: typeof runTransitionWork
   causes: Set<TransitionWrite>
   releases: Map<TransitionScope, () => void>
 }
@@ -751,13 +752,21 @@ function promotePending(
   return pending
 }
 
+// Low-priority scheduling alone never creates a causal scope. Install
+// the graph observer only when a consumer asks for pending state. This
+// keeps synchronous bundles independent of the traversal and its context.
+let trackTransitionWrite: typeof recordTransitionWrite | undefined
+export function enableTransitionTracking(): void {
+  trackTransitionWrite = recordTransitionWrite
+}
+
 /**
  * Follow the affected graph even when ordinary dirty propagation stops at an
  * already-queued node. A write's identity lets a later urgent/transition write
  * supersede its cause without erasing concurrent writes to different inputs.
  * Ordinary updates never allocate this bookkeeping.
  */
-function trackTransitionWrite(node: ReactiveNode, includeSelf = false): void {
+function recordTransitionWrite(node: ReactiveNode, includeSelf = false): void {
   const write = captureTransitionContext()
   if (!write && !node.transitionWrite) return
   node.transitionWrite?.clear()
@@ -774,9 +783,14 @@ function trackTransitionWrite(node: ReactiveNode, includeSelf = false): void {
     // not rerun and must never keep pending work alive on their parents.
     if (!('getter' in sub || 'fn' in sub)) continue
     visited.add(sub)
-    const work = (sub.transitionWork ??= { causes: new Set(), releases: new Map() })
-    for (const old of work.causes) {
-      if (![...old].some(scope => scope.active)) work.causes.delete(old)
+    const work = (sub.transitionWork ??= {
+      causes: new Set(),
+      releases: new Map(),
+      run: runTransitionWork,
+    })
+    causes: for (const old of work.causes) {
+      for (const scope of old) if (scope.active) continue causes
+      work.causes.delete(old)
     }
     work.causes.add(write)
     if (
@@ -806,14 +820,18 @@ function withNodeTransitions<T>(node: ReactiveNode, fn: () => T): T {
   const work = node.transitionWork
   if (!work) return fn()
   node.transitionWork = undefined
+  return work.run(fn)
+}
+
+function runTransitionWork<T>(this: TransitionWork, fn: () => T): T {
   const context = new Set<TransitionScope>()
-  for (const cause of work.causes) {
+  for (const cause of this.causes) {
     for (const scope of cause) if (scope.active) context.add(scope)
   }
   try {
     return withTransitionContext(context.size ? context : undefined, fn)
   } finally {
-    for (const release of work.releases.values()) release()
+    for (const release of this.releases.values()) release()
   }
 }
 /**
@@ -1517,7 +1535,7 @@ function signalOper<T>(this: SignalNode<T>, value?: T): T | void {
       const dirty = this.flags & Dirty
       this.pendingValue = next
       this.flags = MutableDirty
-      trackTransitionWrite(this as SignalNode)
+      trackTransitionWrite?.(this as SignalNode)
       if (isDev) updateSignalDevtools(this, next)
       const subs = this.subs
       if (subs !== undefined) {
@@ -1627,7 +1645,7 @@ export function createAsyncGraphNode<T>(
   }
   const publish = (value: T) => {
     if (node.disposed || node.value === value) return
-    trackTransitionWrite(node)
+    trackTransitionWrite?.(node)
     if (node.subs) {
       // The value is already committed. Mark direct consumers dirty so a pull
       // does not treat this as an unchanged synchronous getter evaluation.
@@ -1679,7 +1697,7 @@ export function createAsyncGraphNode<T>(
     publish,
     invalidate: () => {
       if (node.disposed) return
-      trackTransitionWrite(node, true)
+      trackTransitionWrite?.(node, true)
       node.flags |= Dirty
       node.onInvalidate?.()
       if (node.subs) {
