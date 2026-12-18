@@ -13,6 +13,7 @@ import {
   onDestroy,
   render,
 } from '../src/index'
+import { jsx } from '../src/jsx'
 import { createKeyedList } from '../src/list-helpers'
 import { registerErrorHandler } from '../src/lifecycle'
 import { dynamic } from './compiled-child'
@@ -110,10 +111,7 @@ describe('rollback under a mounted error boundary', () => {
       const onError = vi.fn()
       const fallback = vi.fn(() => 'fallback')
       const stop = render(
-        () => ({
-          type: ErrorBoundary,
-          props: { children: { type: Main, props: {} }, onError, fallback },
-        }),
+        () => jsx(ErrorBoundary, { children: { type: Main, props: {} }, onError, fallback }),
         host,
       )
       try {

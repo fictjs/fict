@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { createSignal, reactive } from '../src/advanced'
 import { batch, createRoot, ErrorBoundary, onDestroy, render, Suspense } from '../src/index'
+import { jsx } from '../src/jsx'
 import { registerErrorHandler } from '../src/lifecycle'
 
 describe('error boundary rollback', () => {
@@ -26,15 +27,13 @@ describe('error boundary rollback', () => {
     let stop: (() => void) | undefined
     try {
       stop = render(
-        () => ({
-          type: ErrorBoundary,
-          props: {
+        () =>
+          jsx(ErrorBoundary, {
             fallback,
             onError,
             resetKeys: reactive(() => [key()]),
             children: { type: Child, props: {} },
-          },
-        }),
+          }),
         host,
       )
       if (phase === 'reset') {
@@ -73,9 +72,8 @@ describe('error boundary rollback', () => {
     try {
       expect(() =>
         render(
-          () => ({
-            type: ErrorBoundary,
-            props: {
+          () =>
+            jsx(ErrorBoundary, {
               children: {
                 type: () => {
                   throw initial
@@ -89,8 +87,7 @@ describe('error boundary rollback', () => {
                 })
                 throw failure
               },
-            },
-          }),
+            }),
           host,
         ),
       ).toThrow(failure)
@@ -120,14 +117,11 @@ describe('Suspense rollback', () => {
         throw primary
       }
       const onError = vi.fn()
-      const suspense = {
-        type: Suspense,
-        props: {
-          fallback: 'loading',
-          children: { type: Child, props: {} },
-          resetKeys: reactive(() => key()),
-        },
-      }
+      const suspense = jsx(Suspense, {
+        fallback: 'loading',
+        children: { type: Child, props: {} },
+        resetKeys: reactive(() => key()),
+      })
       const logger = vi.spyOn(console, 'error').mockImplementation(() => {
         throw new Error('logger')
       })
@@ -136,10 +130,7 @@ describe('Suspense rollback', () => {
         if (mode === 'standalone') expect(() => render(() => suspense, host)).toThrow(primary)
         else {
           stop = render(
-            () => ({
-              type: ErrorBoundary,
-              props: { fallback: 'error', onError, children: suspense },
-            }),
+            () => jsx(ErrorBoundary, { fallback: 'error', onError, children: suspense }),
             host,
           )
           if (mode === 'update') {
