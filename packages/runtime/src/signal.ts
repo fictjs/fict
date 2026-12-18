@@ -1611,7 +1611,15 @@ export function computed<T>(
   options?: MemoOptions<T>,
 ): ComputedAccessor<T> {
   const c = createComputedNode(getter, options)
-  if (c.root) registerRootCleanup(() => disposeComputedPermanently(c))
+  if (c.root) {
+    // A new lazy memo has no dependencies or user cleanup. In production
+    // it can be retired immediately without pulling in the callback runner.
+    // Development disposal may invoke devtools and needs cleanup isolation.
+    const dispose = () => disposeComputedPermanently(c)
+    if (isDev) registerRootCleanup(dispose)
+    else if (c.root.destroyed) dispose()
+    else c.root.cleanups.push(dispose)
+  }
   const bound = (computedOper as (this: ComputedNode<T>) => T).bind(
     c as any,
   ) as ComputedAccessor<T> & Record<symbol, boolean>
