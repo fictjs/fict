@@ -4,6 +4,7 @@ import {
   type CreateElementFn,
   resolveReactiveNode,
   releaseChildNodes,
+  handleChildError,
   isRootDisposed,
   isPrimitiveChild,
   isReactive,
@@ -45,6 +46,7 @@ import {
   type RootContext,
 } from './lifecycle'
 import { toNodeArray, removeNodes, insertNodesBefore, takeHydratedInsertStart } from './node-ops'
+import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
 import { computed, untrack, isAsyncRejection } from './signal'
 import type { Cleanup, FictNode, FictVNode } from './types'
@@ -359,31 +361,18 @@ export function insert(
         committed = true
       } catch (err) {
         initialHydrating = false
-        if (!isAsyncRejection(err) && handleSuspend(err as any, root)) {
-          release()
-          return
-        }
-        if (handleError(err, { source: 'renderChild' }, root)) {
-          release()
-          return
-        }
+        handleChildError(err, root)
         release()
-        throw err
       } finally {
         popRoot(prev)
-        if (committed) {
-          flushOnMount(root)
-        } else {
-          release()
-        }
+        if (committed) flushOnMount(root)
+        // Handled and cancelled attempts have already released their nodes.
+        else if (!released) tryRollback(release, undefined)
       }
     })
   } catch (error) {
-    try {
-      clearCurrentNodes()
-    } finally {
-      if (ownsMarker) marker.parentNode?.removeChild(marker)
-    }
+    tryRollback(clearCurrentNodes, undefined)
+    if (ownsMarker) tryRollback(removeNodes, [marker])
     throw error
   }
 
@@ -581,31 +570,17 @@ export function insertBetween(
           ownedNodes = []
           initialHydrating = false
         }
-        if (!isAsyncRejection(err) && handleSuspend(err as any, root)) {
-          release()
-          return
-        }
-        if (handleError(err, { source: 'renderChild' }, root)) {
-          release()
-          return
-        }
+        handleChildError(err, root)
         release()
-        throw err
       } finally {
         popRoot(prev)
-        if (committed) {
-          flushOnMount(root)
-        } else {
-          release()
-        }
+        if (committed) flushOnMount(root)
+        // Handled and cancelled attempts have already released their nodes.
+        else if (!released) tryRollback(release, undefined)
       }
     })
   } catch (error) {
-    const root = currentRoot
-    const nodes = currentNodes
-    currentRoot = null
-    currentNodes = []
-    releaseChildNodes(root, nodes)
+    tryRollback(clearCurrentNodes, undefined)
     throw error
   }
 

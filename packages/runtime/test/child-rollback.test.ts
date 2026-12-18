@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { createSignal, reactive } from '../src/advanced'
 import { createChildBinding } from '../src/binding'
+import { insert, insertBetween } from '../src/compiled-children'
+import { assign } from '../src/compiled-props'
 import { createElement } from '../src/dom'
+import { registerErrorHandler } from '../src/lifecycle'
 import { batch, onDestroy, onMount, render } from '../src/index'
 
 describe('dynamic child rollback', () => {
@@ -72,4 +75,140 @@ describe('dynamic child rollback', () => {
       logger.mockRestore()
     }
   })
+})
+
+describe('compiled child rollback', () => {
+  function mount(mode: string, box: HTMLElement, content: () => string, track?: () => unknown) {
+    const child = () => {
+      track?.()
+      return { type: content, props: {} }
+    }
+    if (mode === 'insert') insert(box, child, createElement)
+    else if (mode === 'between') {
+      const start = document.createComment('start')
+      const end = document.createComment('end')
+      box.append(start, end)
+      insertBetween(start, end, child, createElement)
+    } else assign(box, { children: reactive(child) })
+  }
+  it.each(['insert', 'between', 'assigned'])(
+    'reports the original %s failure after a rollback error',
+    mode => {
+      const host = document.createElement('div')
+      const version = createSignal(0)
+      const primary = new Error('rejected child')
+      const cleanup = vi.fn(() => {
+        throw new Error('child cleanup')
+      })
+      const logger = vi.spyOn(console, 'error').mockImplementation(() => {
+        throw new Error('logger')
+      })
+      const stop = render(() => {
+        const box = document.createElement('div')
+        const child = () => {
+          if (version() === 1) {
+            onDestroy(cleanup)
+            throw primary
+          }
+          return String(version())
+        }
+        mount(mode, box, child, version)
+        return box
+      }, host)
+      try {
+        expect(host.textContent).toBe('0')
+        expect(() => batch(() => version(1))).toThrow(primary)
+        expect(cleanup).toHaveBeenCalledOnce()
+        batch(() => version(2))
+        expect(host.textContent).toBe('2')
+      } finally {
+        logger.mockRestore()
+        stop()
+      }
+      expect(cleanup).toHaveBeenCalledOnce()
+    },
+  )
+  it.each(['insert', 'between', 'assigned'])(
+    'reports the cleanup when the %s error was already handled',
+    mode => {
+      const host = document.createElement('div')
+      const primary = new Error('handled')
+      const cleanup = new Error('cleanup')
+      const logger = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        expect(() =>
+          render(() => {
+            const box = document.createElement('div')
+            registerErrorHandler(error => error === primary)
+            mount(mode, box, () => {
+              onDestroy(() => {
+                throw cleanup
+              })
+              throw primary
+            })
+            return box
+          }, host),
+        ).toThrow(cleanup)
+      } finally {
+        logger.mockRestore()
+      }
+    },
+  )
+  it.each(['insert', 'between', 'assigned'])(
+    'preserves a failing %s error handler over a cleanup error',
+    mode => {
+      const host = document.createElement('div')
+      const primary = new Error('render')
+      const secondary = new Error('cleanup')
+      const logger = vi.spyOn(console, 'error').mockImplementation(() => {})
+      let caught: unknown = 'none'
+      try {
+        render(() => {
+          const box = document.createElement('div')
+          registerErrorHandler(error => {
+            if (error === primary) throw undefined
+            return false
+          })
+          mount(mode, box, () => {
+            onDestroy(() => {
+              throw secondary
+            })
+            throw primary
+          })
+          return box
+        }, host)
+      } catch (error) {
+        caught = error
+      } finally {
+        logger.mockRestore()
+      }
+      expect(caught).toBeUndefined()
+    },
+  )
+  it.each(['insert', 'between', 'assigned'])(
+    'keeps the %s mount error when disposal also fails',
+    mode => {
+      const box = document.createElement('div')
+      const primary = new Error('mount')
+      const cleanup = vi.fn(() => {
+        throw new Error('cleanup')
+      })
+      const logger = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        expect(() =>
+          mount(mode, box, () => {
+            onMount(() => {
+              throw primary
+            })
+            onDestroy(cleanup)
+            return 'mounted'
+          }),
+        ).toThrow(primary)
+        expect(cleanup).toHaveBeenCalledOnce()
+        expect(box.textContent).toBe('')
+      } finally {
+        logger.mockRestore()
+      }
+    },
+  )
 })

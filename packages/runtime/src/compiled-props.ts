@@ -2,6 +2,8 @@
 import {
   isReactive,
   releaseChildNodes,
+  handleChildError,
+  rollbackChildNodes,
   isRootDisposed,
   configureRootForDOMParent,
   rollbackRootAfterFailure,
@@ -24,16 +26,15 @@ import {
   destroyRoot,
   flushOnMount,
   getCurrentRoot,
-  handleError,
-  handleSuspend,
   pushRoot,
   popRoot,
   registerRootCleanup,
   type RootContext,
 } from './lifecycle'
 import { toNodeArray } from './node-ops'
+import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
-import { signal, untrack, isAsyncRejection } from './signal'
+import { signal, untrack } from './signal'
 import type { Cleanup, FictNode } from './types'
 
 const CHILDREN_BINDING_CACHE = Symbol('fict:children-binding-cache')
@@ -168,6 +169,7 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
       let ownedNodes: Node[] = []
       let currentHydratedNodes: Node[] | undefined
       let committed = false
+      let rejecting = false
       try {
         const ownerDocument = root.ownerDocument ?? document
         const createValue = () => materializeChild(value, createElement, ownerDocument)
@@ -215,21 +217,23 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
         initialHydrating = false
         committed = true
       } catch (err) {
+        rejecting = true
         if (initialHydrating) {
           currentNodes = collectCurrentChildren()
           ownedNodes = []
           initialHydrating = false
         }
-        if (!isAsyncRejection(err) && handleSuspend(err as any, root)) return
-        if (!handleError(err, { source: 'renderChild' }, root)) throw err
+        handleChildError(err, root)
+        rejecting = false
       } finally {
         popRoot(prev)
         if (committed) flushOnMount(root)
+        else if (rejecting) rollbackChildNodes(root, ownedNodes)
         else releaseChildNodes(root, ownedNodes)
       }
     })
   } catch (error) {
-    clearCurrentNodes()
+    tryRollback(clearCurrentNodes, undefined)
     throw error
   }
 

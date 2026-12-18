@@ -1259,6 +1259,19 @@ export function nodesBetween(start: Node, end: Node): Node[] {
   return nodes
 }
 
+// A handled render has no outstanding failure. Its cleanup must still report
+// errors normally, including when a Suspense boundary accepted the token.
+export function handleChildError(error: unknown, root: RootContext): void {
+  if (!isAsyncRejection(error) && handleSuspend(error as Parameters<typeof handleSuspend>[0], root))
+    return
+  if (!handleError(error, { source: 'renderChild' }, root)) throw error
+}
+
+export function rollbackChildNodes(root: RootContext, nodes: Node[]): void {
+  rollbackRootAfterFailure(root)
+  tryRollback(removeNodes, nodes)
+}
+
 export function releaseChildNodes(root: RootContext | null, nodes: Node[]): void {
   try {
     if (root) destroyRoot(root)
