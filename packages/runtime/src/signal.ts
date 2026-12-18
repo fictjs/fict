@@ -1897,6 +1897,10 @@ function startEffectInRoot(e: EffectNode): void {
   if (!e.prepare || e.prepare()) e.fn()
 }
 
+function rollbackReactiveNode(node: ReactiveNode, release = disposeNode): void {
+  tryRollback(release, node, '[fict] Failed to roll back a rejected reactive scope.')
+}
+
 /** Attach and run an effect. False means the one-shot binding was released. */
 export function startEffect(
   e: EffectNode,
@@ -1936,10 +1940,11 @@ export function startEffect(
     activeCleanupFlushId = previousCleanup
     if (e.disposed === true) {
       e.depsTail = undefined
-      purgeDeps(e)
+      if (didThrow) rollbackReactiveNode(e, purgeDeps)
+      else purgeDeps(e)
     } else if (didThrow) {
       // Initial execution failed: fully detach partially collected graph links.
-      disposeNode(e)
+      rollbackReactiveNode(e)
     } else {
       e.flags &= ~Running
     }
@@ -2054,7 +2059,7 @@ export function finishRenderScope(scope: EffectScopeNode, complete: boolean): vo
     // This runs in finally while the render error is still propagating.
     const root = getCurrentRoot()
     if (root) root.rollingBack = true
-    tryRollback(disposeNode, scope, '[fict] Failed to roll back a rejected render scope.')
+    rollbackReactiveNode(scope)
     return
   }
   const root = getCurrentRoot()
@@ -2074,7 +2079,7 @@ function collectScope(fn: () => void): EffectScopeNode {
     return scope
   } finally {
     activeSub = prevSub
-    if (!complete) disposeNode(scope)
+    if (!complete) rollbackReactiveNode(scope)
   }
 }
 

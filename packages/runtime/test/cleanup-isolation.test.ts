@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   createEffect,
@@ -9,7 +9,7 @@ import {
   onMount,
   batch,
 } from '../src/index'
-import { createSignal } from '../src/advanced'
+import { createSignal, effectScope } from '../src/advanced'
 import { createStore } from '../src/store'
 import { registerErrorHandler } from '../src/lifecycle'
 import { isComponentRenderActive, runComponentRender } from '../src/render-phase'
@@ -78,6 +78,53 @@ describe('cleanup dependency isolation', () => {
       }
     },
   )
+
+  it.each(['effect', 'nested effect', 'effect scope'])(
+    'preserves the %s startup failure while releasing all subscriptions',
+    kind => {
+      const value = createSignal(0)
+      const primary = new Error('startup')
+      const secondary = new Error('cleanup')
+      const cleanup = vi.fn(() => {
+        throw secondary
+      })
+      const logger = vi.spyOn(console, 'error').mockImplementation(() => {
+        throw new Error('logger')
+      })
+      let runs = 0
+      const read = () => {
+        value()
+        runs++
+        return cleanup
+      }
+      const setup = () => {
+        if (kind === 'effect') onCleanup(read())
+        else createEffect(read)
+        throw primary
+      }
+      try {
+        const start = kind === 'effect scope' ? effectScope : createEffect
+        expect(() => start(setup)).toThrow(primary)
+        expect(cleanup).toHaveBeenCalledOnce()
+        expect(logger).toHaveBeenCalledWith(expect.any(String), secondary)
+        batch(() => value(1))
+        expect(runs).toBe(1)
+      } finally {
+        logger.mockRestore()
+      }
+    },
+  )
+
+  it('continues to report cleanup errors when stopping an active effect scope', () => {
+    const failure = new Error('cleanup')
+    const stop = effectScope(() => {
+      createEffect(() => () => {
+        throw failure
+      })
+    })
+    expect(stop).toThrow(failure)
+    expect(stop).not.toThrow()
+  })
 
   it('keeps effects created by cleanup independently reactive', () => {
     const source = createSignal(0)
