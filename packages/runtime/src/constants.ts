@@ -5,17 +5,8 @@
  * Borrowed from dom-expressions for comprehensive DOM support.
  */
 
+import { isDev } from './environment'
 import { DelegatedEventNames } from './delegated-events'
-
-// Detect dev mode at runtime:
-// 1. Check __DEV__ global (set by bundlers via define, e.g., Vite plugin sets this)
-// 2. Check process.env.NODE_ENV (Node.js)
-// Note: We cannot use import.meta.env here because import.meta is ES module syntax
-// and will cause syntax errors when the code is bundled to CJS format.
-const isDev =
-  typeof __DEV__ !== 'undefined'
-    ? __DEV__
-    : typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production'
 
 // Keep the condition inline on large development-only tables. Production
 // bundlers can fold a configured `__DEV__` before paying for their contents;

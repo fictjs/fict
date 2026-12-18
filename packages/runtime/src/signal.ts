@@ -1,3 +1,4 @@
+import { isDev } from './environment'
 import { isAsyncPending } from './async-state'
 import { unregisterCleanup, trimCleanups, disposeRegistration } from './cleanup-list'
 import {
@@ -24,11 +25,6 @@ import {
   type TransitionScope,
   type TransitionContext,
 } from './transition-scope'
-
-const isDev =
-  typeof __DEV__ !== 'undefined'
-    ? __DEV__
-    : typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production'
 
 // ============================================================================
 // Type Definitions

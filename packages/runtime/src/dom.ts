@@ -12,6 +12,7 @@
  * - List rendering: `{items.map(...)}` with efficient keyed updates
  */
 
+import { isDev } from './environment'
 import { isAsyncPending } from './async-state'
 import {
   createTextBinding,
@@ -124,11 +125,6 @@ export interface HydrateComponentOptions {
   onHydrationIssue?: HydrationIssueHandler | undefined
   strictHydration?: boolean | undefined
 }
-
-const isDev =
-  typeof __DEV__ !== 'undefined'
-    ? __DEV__
-    : typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production'
 
 let nextComponentId = 1
 

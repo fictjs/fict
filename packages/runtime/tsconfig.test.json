@@ -40,6 +40,7 @@
     "test/cycle-guard-defaults.test.ts",
     "test/cycle-protection.test.ts",
     "test/devtools.test.ts",
+    "test/environment.test.ts",
     "test/disposed-root-registration.test.ts",
     "test/error-recovery.test.ts",
     "test/nested-effect-cleanup.test.ts",

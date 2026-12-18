@@ -1,3 +1,4 @@
+import { isDev } from './environment'
 import { SVGElements } from './constants'
 
 export type RenderNamespaceContext =
@@ -16,11 +17,6 @@ export const MATHML_NS = 'http://www.w3.org/1998/Math/MathML'
 const SVG_HTML_INTEGRATION_POINTS = new Set(['foreignobject', 'title', 'desc'])
 const MATHML_TEXT_INTEGRATION_POINTS = new Set(['mi', 'mo', 'mn', 'ms', 'mtext'])
 const MATHML_TEXT_INTEGRATION_EXCEPTIONS = new Set(['mglyph', 'malignmark'])
-
-const isDev =
-  typeof __DEV__ !== 'undefined'
-    ? __DEV__
-    : typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production'
 
 // The HTML parser restores mixed-case SVG names. Build the same mapping
 // only when a render needs it, keeping each canonical spelling once.

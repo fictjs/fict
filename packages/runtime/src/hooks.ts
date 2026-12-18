@@ -1,3 +1,4 @@
+import { isDev } from './environment'
 import {
   createAsyncMemo,
   type AsyncContext,
@@ -15,11 +16,6 @@ import {
   type MemoOptions,
   type SignalOptions,
 } from './signal'
-
-const isDev =
-  typeof __DEV__ !== 'undefined'
-    ? __DEV__
-    : typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production'
 
 export interface HookContext {
   slots: unknown[]

@@ -1,3 +1,5 @@
+import { isDev } from './environment'
+
 interface HydrationContext {
   cursor: Node | null
   boundary: Node | null
@@ -29,11 +31,6 @@ export interface HydrationOptions {
   onHydrationIssue?: HydrationIssueHandler | undefined
   strictHydration?: boolean | undefined
 }
-
-const isDev =
-  typeof __DEV__ !== 'undefined'
-    ? __DEV__
-    : typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production'
 
 // Only hydration entry points install these operations. Keeping nested claims
 // indirect lets client-only bundles discard the matching and repair code.
