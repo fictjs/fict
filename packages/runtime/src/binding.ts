@@ -57,6 +57,7 @@ import {
 } from './lifecycle'
 import { toNodeArray, removeNodes, insertNodesBefore } from './node-ops'
 import { runOutsideComponentRender } from './render-phase'
+import { tryRollback } from './rollback'
 import { __fictIsSSR } from './resume-context'
 import { batch } from './scheduler'
 import {
@@ -116,13 +117,7 @@ export function isRootDisposed(root: RootContext | undefined): boolean {
 }
 
 export function rollbackRootAfterFailure(root: RootContext): void {
-  try {
-    destroyRoot(root)
-  } catch (cleanupError) {
-    if (typeof console !== 'undefined' && typeof console.error === 'function') {
-      console.error('[fict] Failed to roll back a rejected DOM render.', cleanupError)
-    }
-  }
+  tryRollback(destroyRoot, root, '[fict] Failed to roll back a rejected DOM render.')
 }
 
 type EventHandlerTuple = [EventListenerOrEventListenerObject, unknown, string?]

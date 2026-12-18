@@ -30,6 +30,7 @@ import {
 } from './node-ops'
 import reconcileArrays from './reconcile'
 import { __fictIsSSR } from './resume-context'
+import { reportRollbackFailure, tryRollback } from './rollback'
 import { batch } from './scheduler'
 import { syncSelectValue } from './select-value'
 import {
@@ -402,7 +403,8 @@ function rollbackKeyedBlocks<T>(createdBlocks: KeyedBlock<T>[], committed?: Node
     undefined,
     committed && new Set(committed),
   )
-  if (failure) console.error('[fict] Failed to roll back a keyed list update.', failure.error)
+  if (failure)
+    reportRollbackFailure('[fict] Failed to roll back a keyed list update.', failure.error)
 }
 
 /**
@@ -548,19 +550,11 @@ function createKeyedBlock<T>(
       finishRenderScope(scope, nodes !== undefined)
     }
   } catch (error) {
-    try {
-      destroyRoot(root)
-    } catch (cleanupError) {
-      if (typeof console !== 'undefined' && typeof console.error === 'function') {
-        console.error('[fict] Failed to roll back a keyed list block.', cleanupError)
-      }
-    }
+    tryRollback(destroyRoot, root, '[fict] Failed to roll back a keyed list block.')
     try {
       if (nodes) removeNodes(asNodeList(nodes))
     } catch (cleanupError) {
-      if (typeof console !== 'undefined' && typeof console.error === 'function') {
-        console.error('[fict] Failed to remove a rejected keyed list block.', cleanupError)
-      }
+      reportRollbackFailure('[fict] Failed to remove a rejected keyed list block.', cleanupError)
     }
     throw error
   } finally {

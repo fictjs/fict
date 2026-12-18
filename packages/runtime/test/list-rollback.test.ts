@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { batch, createEffect, onDestroy, onMount } from '../src/index'
 import { createSignal } from '../src/advanced'
@@ -6,6 +6,50 @@ import { createKeyedList } from '../src/list-helpers'
 import { withHydration, __fictEnterHydration, __fictExitHydration } from '../src/hydration'
 
 describe('keyed list update rollback', () => {
+  it.each([2, 3])('finishes rollback if reporting a cleanup failure for row %i throws', id => {
+    const host = document.createElement('div')
+    const items = createSignal([1])
+    const failure = new Error('rejected row')
+    const secondary = new Error('cleanup failed')
+    const live = new Set<number>()
+    let reject = true
+    const list = createKeyedList<number>(
+      items,
+      value => value,
+      read => {
+        const value = read()
+        live.add(value)
+        onDestroy(() => {
+          live.delete(value)
+          if (reject && value === id) throw secondary
+        })
+        if (reject && value === 3) throw failure
+        return document.createTextNode(String(value))
+      },
+    )
+    host.append(list.marker)
+    list.flush?.()
+    const first = list.startMarker.nextSibling
+    const report = vi.spyOn(console, 'error').mockImplementation(() => {
+      throw new Error('reporting failed')
+    })
+    try {
+      expect(() => batch(() => items([1, 2, 3]))).toThrow(failure)
+      expect(report).toHaveBeenCalledWith(expect.any(String), secondary)
+      expect([...live]).toEqual([1])
+      expect(host.textContent).toBe('1')
+      reject = false
+      batch(() => items([1, 2, 3]))
+      expect(list.startMarker.nextSibling).toBe(first)
+      expect(host.textContent).toBe('123')
+      expect([...live]).toEqual([1, 2, 3])
+    } finally {
+      report.mockRestore()
+      list.dispose()
+    }
+    expect(live.size).toBe(0)
+  })
+
   it.each([true, false])('releases rejected DOM before retrying (startup = %s)', startup => {
     const host = document.createElement('div')
     const items = createSignal(startup ? [1, 2, 3] : [1])

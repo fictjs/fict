@@ -22,6 +22,7 @@ import {
 import { removeNodes, toNodeArray } from './node-ops'
 import { __fictProp, createPropsProxy } from './props'
 import reconcileArrays from './reconcile'
+import { tryRollback } from './rollback'
 import { batch } from './scheduler'
 import { syncSelectValue } from './select-value'
 import {
@@ -303,11 +304,11 @@ export function createVNodeReconciler(
           }
         }
       } catch (error) {
-        try {
-          disposeBlocks(plan.created)
-        } catch (cleanupError) {
-          console.error('[fict] Failed to roll back a rejected VNode range.', cleanupError)
-        }
+        tryRollback(
+          disposeBlocks,
+          plan.created,
+          '[fict] Failed to roll back a rejected VNode range.',
+        )
         throw error
       }
       return plan
