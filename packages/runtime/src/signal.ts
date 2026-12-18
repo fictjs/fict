@@ -17,6 +17,7 @@ import {
   type RootContext,
 } from './lifecycle'
 import { runOutsideComponentRender } from './render-phase'
+import { tryRollback } from './rollback'
 import {
   captureTransitionContext,
   withTransitionContext,
@@ -2046,7 +2047,8 @@ function releaseRenderEffects(): void {
 export function finishRenderScope(scope: EffectScopeNode, complete: boolean): void {
   activeSub = undefined
   if (!complete) {
-    disposeNode(scope)
+    // This runs in finally while the render error is still propagating.
+    tryRollback(disposeNode, scope, '[fict] Failed to roll back a rejected render scope.')
     return
   }
   const root = getCurrentRoot()

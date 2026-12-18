@@ -6,6 +6,54 @@ import { createKeyedList } from '../src/list-helpers'
 import { withHydration, __fictEnterHydration, __fictExitHydration } from '../src/hydration'
 
 describe('keyed list update rollback', () => {
+  it('preserves a render error when a rejected row also fails effect cleanup', () => {
+    const host = document.createElement('div')
+    const items = createSignal([1])
+    const tick = createSignal(0)
+    const renderError = new Error('rejected row')
+    const cleanupError = new Error('failed effect cleanup')
+    const cleanups: string[] = []
+    let runs = 0
+    let reject = true
+    const list = createKeyedList<number>(
+      items,
+      value => value,
+      read => {
+        if (read() === 2 && reject) {
+          onDestroy(() => {
+            cleanups.push('root')
+          })
+          createEffect(() => {
+            tick()
+            runs++
+            return () => {
+              cleanups.push('effect')
+              throw cleanupError
+            }
+          })
+          throw renderError
+        }
+        return document.createTextNode(String(read()))
+      },
+    )
+    const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      host.append(list.marker)
+      list.flush?.()
+      expect(() => batch(() => items([1, 2]))).toThrow(renderError)
+      expect(report).toHaveBeenCalledWith(expect.any(String), cleanupError)
+      expect(cleanups).toEqual(['effect', 'root'])
+      batch(() => tick(1))
+      expect(runs).toBe(1)
+      reject = false
+      batch(() => items([1, 2]))
+      expect(host.textContent).toBe('12')
+    } finally {
+      report.mockRestore()
+      list.dispose()
+    }
+  })
+
   it.each([2, 3])('finishes rollback if reporting a cleanup failure for row %i throws', id => {
     const host = document.createElement('div')
     const items = createSignal([1])

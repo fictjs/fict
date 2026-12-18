@@ -199,7 +199,7 @@ export function createVNodeReconciler(
         }
       })
     } catch (error) {
-      disposeBlock(block)
+      tryRollback(disposeBlock, block, '[fict] Failed to roll back a rejected VNode.')
       throw error
     } finally {
       setActiveSub(previous)

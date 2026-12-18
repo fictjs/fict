@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { createSignal, reactive } from '../src/advanced'
 import { bindVNodeProps, createChildBinding } from '../src/binding'
@@ -845,6 +845,44 @@ describe('VNode reconciliation', () => {
     stop()
     expect(refs).toEqual([button, null])
     host.remove()
+  })
+
+  it.each(['effect', 'root'])('preserves a rejected VNode error across %s cleanup', phase => {
+    const host = document.createElement('div')
+    const rows = createSignal([1])
+    const failure = new Error('rejected VNode')
+    const secondary = new Error('cleanup failure')
+    let reject = true
+    const Row = (props: Record<string, unknown>): FictNode => {
+      const id = props.id as number
+      if (id === 2 && reject) {
+        const cleanup = () => {
+          throw secondary
+        }
+        if (phase === 'effect') createEffect(() => cleanup)
+        else onCleanup(cleanup)
+        throw failure
+      }
+      return { type: 'span', props: { children: id } }
+    }
+    const stop = render(
+      () => dynamic(() => rows().map(id => ({ type: Row, key: id, props: { id } }))),
+      host,
+    )
+    const original = host.querySelector('span')
+    const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(() => batch(() => rows([1, 2]))).toThrow(failure)
+      expect(report).toHaveBeenCalledWith(expect.any(String), secondary)
+      expect(host.textContent).toBe('1')
+      reject = false
+      batch(() => rows([1, 2]))
+      expect(host.querySelector('span')).toBe(original)
+      expect(host.textContent).toBe('12')
+    } finally {
+      report.mockRestore()
+      stop()
+    }
   })
 
   it('rolls back failed preparation while retaining committed rows', () => {
