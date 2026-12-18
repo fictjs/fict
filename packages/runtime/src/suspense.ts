@@ -1,6 +1,6 @@
 import { isAsyncPending } from './async-state'
 import { isReactive } from './binding'
-import { readBoundaryChildren } from './boundary-children'
+import { readBoundaryChildren, rollbackBoundaryAttempt } from './boundary-children'
 import { createElement } from './dom'
 import { isCommentLike } from './dom-guards'
 import { createEffect } from './effect'
@@ -257,7 +257,7 @@ export function Suspense(props: SuspenseProps): FictNode {
         return
       }
     } catch (err) {
-      destroyAttempt()
+      rollbackBoundaryAttempt(root, destroyAttempt)
       if (!handleError(err, { source: 'render' }, hostRoot)) {
         throw err
       }
