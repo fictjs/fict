@@ -772,7 +772,9 @@ export function enableTransitionTracking(): void {
  * Ordinary updates never allocate this bookkeeping.
  */
 function recordTransitionWrite(node: ReactiveNode, includeSelf = false): void {
-  const write = captureTransitionContext()
+  // New subscribers read the settled value. With no current consumer there
+  // is nothing to schedule. A superseded capture must still be invalidated.
+  const write = includeSelf || node.subs ? captureTransitionContext() : undefined
   if (!write && !node.transitionWrite) return
   node.transitionWrite?.clear()
   node.transitionWrite = write

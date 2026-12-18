@@ -3,7 +3,14 @@ import { createAsyncMemo } from '../src/async-memo'
 import { createEffect } from '../src/effect'
 import { createRoot } from '../src/lifecycle'
 import { createMemo } from '../src/memo'
-import { __resetReactiveState, createSignal, effectScope, flush } from '../src/signal'
+import {
+  __resetReactiveState,
+  createSignal,
+  effectScope,
+  flush,
+  getActiveSub,
+  type ReactiveNode,
+} from '../src/signal'
 import { useTransition } from '../src/transition'
 
 const disposers: (() => void)[] = []
@@ -23,6 +30,30 @@ const drain = async () => {
 }
 
 describe('causal async transitions', () => {
+  it('does not retain transition metadata for an input without any subscribers', async () => {
+    let source: ReactiveNode | undefined
+    const owner = createRoot(() => {
+      const input = createSignal(0)
+      const stop = createEffect(() => {
+        input()
+        source = getActiveSub()!.deps!.dep
+      })
+      const [pending, start] = useTransition()
+      return { input, stop, pending, start }
+    })
+    disposers.push(owner.dispose)
+    const { input, stop, pending, start } = owner.value
+    start(() => input(1))
+    await drain()
+    stop()
+    expect(source!.subs).toBeUndefined()
+    start(() => input(2))
+    await drain()
+    expect(pending()).toBe(false)
+    expect(input()).toBe(2)
+    expect(source!.transitionWrite).toBeUndefined()
+  })
+
   it.each(['queued', 'pull', 'early pull', 'changed'])(
     'drops causes after a cache hit but keeps work from changed memos (%s)',
     async mode => {
