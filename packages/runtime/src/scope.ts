@@ -9,6 +9,7 @@ import {
   popRoot,
   pushRoot,
   registerRootCleanup,
+  rollbackRootInitialization,
   type RootContext,
 } from './lifecycle'
 import { computed, untrack } from './signal'
@@ -63,7 +64,8 @@ export function createScope(): ReactiveScope {
     } finally {
       if (!completed || !isCurrent()) {
         if (activeRoot === root) activeRoot = undefined
-        destroyRoot(root)
+        if (completed) destroyRoot(root)
+        else rollbackRootInitialization(root)
       }
     }
   }

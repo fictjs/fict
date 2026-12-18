@@ -332,6 +332,11 @@ export function destroyRoot(root: RootContext): void {
   if (didThrow) throw error
 }
 
+export function rollbackRootInitialization(root: RootContext): void {
+  root.rollingBack = true
+  tryRollback(destroyRoot, root, '[fict] Failed to roll back root initialization.')
+}
+
 export function createRoot<T>(
   fn: () => T,
   options?: CreateRootOptions,
@@ -358,8 +363,7 @@ export function createRoot<T>(
       value,
     }
   } catch (error) {
-    root.rollingBack = true
-    tryRollback(destroyRoot, root, '[fict] Failed to roll back root initialization.')
+    rollbackRootInitialization(root)
     throw error
   }
 }
