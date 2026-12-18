@@ -797,7 +797,12 @@ export function template(
     const tag = isSVG ? 'svg' : isMathML ? 'math' : null
     t.innerHTML = tag ? `<${tag}>${html}</${tag}>` : html
     const content = tag ? t.content.firstChild! : t.content
-    if (!forceFragment && content.childNodes.length === 1) return content.firstChild!
+    // A cached child otherwise keeps the parsing fragment, template and
+    // namespace wrapper alive for the lifetime of its rendering document.
+    if (!forceFragment) {
+      const first = content.firstChild
+      if (first && !first.nextSibling) return content.removeChild(first)
+    }
     if (isDev && !forceFragment) {
       const namespace = isSVG ? ' SVG' : isMathML ? ' MathML' : ''
       console.warn(`[fict] Multi-root${namespace} template.`)

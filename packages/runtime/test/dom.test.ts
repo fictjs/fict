@@ -41,6 +41,44 @@ const tick = () =>
       : Promise.resolve().then(resolve),
   )
 
+it('caches a detached single root without retaining its parser container', () => {
+  const create = vi.spyOn(document, 'createElement')
+  try {
+    const make = template('<tr><td>value</td></tr>')
+    const row = make() as HTMLTableRowElement
+    const index = create.mock.calls.findIndex(([tag]) => tag === 'template')
+    expect(index).toBeGreaterThanOrEqual(0)
+    const parser = create.mock.results[index]!.value as HTMLTemplateElement
+    expect(parser.content.firstChild).toBeNull()
+    row.cells[0]!.textContent = 'changed'
+    const second = make() as HTMLTableRowElement
+    expect(second).not.toBe(row)
+    expect(second.cells[0]!.textContent).toBe('value')
+    expect(second.ownerDocument).toBe(row.ownerDocument)
+    expect(create.mock.calls.filter(([tag]) => tag === 'template')).toHaveLength(1)
+  } finally {
+    create.mockRestore()
+  }
+})
+
+it('preserves single-root text, comments, namespace, nested templates and forced fragments', () => {
+  const text = template('text')
+  const comment = template('<!--slot-->')
+  const svg = template('<circle cx="2"/>', false, true)
+  const math = template('<mi>x</mi>', false, false, true)
+  const forced = template('<b>one</b>', false, false, false, true)
+  const nested = template('<template><i>inner</i></template>')
+  for (let i = 0; i < 2; i++) {
+    expect((text() as Text).data).toBe('text')
+    expect((comment() as Comment).data).toBe('slot')
+    expect((svg() as Element).namespaceURI).toBe('http://www.w3.org/2000/svg')
+    expect((math() as Element).namespaceURI).toBe('http://www.w3.org/1998/Math/MathML')
+    expect(forced().nodeType).toBe(11)
+    expect(forced().childNodes).toHaveLength(1)
+    expect((nested() as HTMLTemplateElement).content.firstChild?.textContent).toBe('inner')
+  }
+})
+
 it('accepts intentional multi-root HTML, SVG and MathML templates without warnings', () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   try {
