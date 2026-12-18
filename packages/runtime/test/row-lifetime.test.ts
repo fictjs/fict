@@ -1,7 +1,7 @@
 /// <reference lib="es2021.weakref" />
 import { describe, expect, it } from 'vitest'
 
-import { batch, createEffect, createRoot, onCleanup, onMount } from '../src/index'
+import { batch, createEffect, createRoot, onCleanup, onMount, untrack } from '../src/index'
 import { createSignal, effectScope } from '../src/advanced'
 import { addEventListener, bindClass, bindProperty, createKeyedList } from '../src/internal'
 import { getCurrentRoot } from '../src/lifecycle'
@@ -31,6 +31,83 @@ function mountRow(setup: (el: HTMLElement) => void) {
 }
 
 describe('keyed row ownership', () => {
+  it('does not reorder effects outside the render graph among other cleanups', () => {
+    const calls: string[] = []
+    const list = mountRow(() => {
+      createEffect(() => () => {
+        calls.push('first')
+      })
+      untrack(() => {
+        createEffect(() => () => {
+          calls.push('untracked')
+        })
+      })
+      onCleanup(() => {
+        calls.push('root')
+      })
+      createEffect(() => () => {
+        calls.push('second')
+      })
+    })
+    list.dispose()
+    expect(calls).toEqual(['first', 'second', 'root', 'untracked'])
+  })
+
+  it('keeps the registration boundary stable as mounted work and new cleanup are added', () => {
+    const calls: string[] = []
+    let stop!: () => void
+    const list = mountRow(() => {
+      createEffect(() => () => {
+        calls.push('first')
+        onCleanup(() => {
+          calls.push('late')
+        })
+        stop()
+      })
+      onCleanup(() => {
+        calls.push('root')
+      })
+      stop = createEffect(() => () => {
+        calls.push('manual')
+      })
+      createEffect(() => () => {
+        calls.push('last')
+      })
+      onMount(() => {
+        createEffect(() => () => {
+          calls.push('mounted')
+        })
+        return () => {
+          calls.push('unmount')
+        }
+      })
+    })
+    list.dispose()
+    expect(calls).toEqual(['unmount', 'mounted', 'first', 'manual', 'last', 'late', 'root'])
+  })
+
+  it('ignores a post-render effect created during cleanup until earlier siblings are drained', () => {
+    const calls: string[] = []
+    const list = mountRow(() => {
+      createEffect(() => () => {
+        calls.push('first')
+        createEffect(() => () => {
+          calls.push('late effect')
+        })
+      })
+      createEffect(() => () => {
+        calls.push('second')
+      })
+      onCleanup(() => {
+        calls.push('root')
+      })
+    })
+    list.dispose()
+    expect(calls).toEqual(['first', 'second', 'late effect', 'root'])
+    list.dispose()
+    expect(calls).toHaveLength(4)
+  })
+
   it('finishes graph cleanup in order when a sibling is stopped and several cleanups fail', () => {
     const calls: string[] = []
     const first = new Error('first failure')

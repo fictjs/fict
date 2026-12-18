@@ -1972,43 +1972,48 @@ export function createScopeNode(): EffectScopeNode {
   }
 }
 
-// Once an isolated render succeeds, it never collects another dependency.
-// Transfer the direct managed children to their revocable registrations.
-// Raw effects, nested scopes and shared ownership keep the normal graph.
-function renderDisposer(scope: EffectScopeNode): () => void {
-  let count = 0
-  for (let link = scope.deps; link; link = link.nextDep) {
-    const child = link.dep as EffectNode
-    if (
-      !child.onDispose ||
-      typeof child.onDispose === 'function' ||
-      child.subs !== link ||
-      link.nextSub ||
-      scope.subs
-    )
-      return effectScopeOper.bind(scope)
-    count++
+// An isolated render scope never collects more dependencies. A row can
+// reuse the registrations already below its cleanup instead of keeping a
+// separate array. Require the exact same children in the exact same order.
+// Raw effects, untracked children and other owners keep the normal graph.
+function renderDisposer(scope: EffectScopeNode, root?: RootContext): () => void {
+  if (root && !root.destroying && !root.destroyed && !scope.subs) {
+    let link = scope.deps
+    for (const entry of root.cleanups) {
+      if (typeof entry === 'function') continue
+      if (
+        !link ||
+        link.dep.subs !== link ||
+        link.nextSub ||
+        (link.dep as EffectNode).onDispose !== entry
+      )
+        return effectScopeOper.bind(scope)
+      link = link.nextDep
+    }
+    if (!link) {
+      // Transfer ownership, without unwatched(). The row still owns the effects.
+      for (link = scope.deps; link; link = link.nextDep) link.dep.subs = undefined
+      scope.deps = scope.depsTail = undefined
+      return releaseRenderEffects
+    }
   }
-  const stops = new Array<EffectRegistration>(count)
-  let i = 0
-  for (let link = scope.deps; link; link = link.nextDep) {
-    const child = link.dep as EffectNode
-    stops[i++] = child.onDispose as EffectRegistration
-    // This is a transfer, not an unsubscribe. Do not call unwatched().
-    child.subs = undefined
-  }
-  scope.deps = scope.depsTail = undefined
-  return releaseRenderEffects.bind(stops)
+  return effectScopeOper.bind(scope)
 }
 
-// Dispose in graph order. Read the current node immediately before calling
-// it: a sibling cleanup can stop it or reenter the root.
-function releaseRenderEffects(this: EffectRegistration[]): void {
+// Later registrations have already been popped. Stops preserve the order
+// of surviving children. While destroying, stops revoke their node in place.
+// Exclude callbacks appended by a reentrant cleanup from this forward pass.
+function releaseRenderEffects(): void {
+  const root = getCurrentRoot()!
+  const list = root.destroying ? root.cleanups : root.cleanups.slice()
   let failure: { error: unknown } | undefined
-  for (const stop of this) {
-    if (!stop.node) continue
+  for (let i = 0, end = list.length; i < end; i++) {
+    const entry = list[i]
+    if (!entry || typeof entry === 'function') continue
+    const child = (entry as EffectRegistration).node
+    if (!child) continue
     try {
-      disposeNode(stop.node)
+      disposeNode(child)
     } catch (error) {
       failure ??= { error }
     }
@@ -2024,7 +2029,7 @@ export function finishRenderScope(scope: EffectScopeNode, complete: boolean): vo
     return
   }
   const root = getCurrentRoot()
-  if (scope.deps) registerRootCleanup(renderDisposer(scope))
+  if (scope.deps) registerRootCleanup(renderDisposer(scope, root))
   if (root && !root.destroying && !root.destroyed) trimCleanups(root)
 }
 
