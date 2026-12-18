@@ -21,6 +21,7 @@ import {
   captureTransitionContext,
   withTransitionContext,
   type TransitionScope,
+  type TransitionContext,
 } from './transition-scope'
 
 const isDev =
@@ -94,7 +95,15 @@ interface TransitionNode {
 
 // A lazy memo can skip a recomputation and keep its cause until a later read.
 // Never make that cause a strong reference back to the input and its value.
-type TransitionWrite = Set<TransitionScope>
+class TransitionWrite {
+  context: TransitionContext
+  constructor(context: TransitionContext) {
+    this.context = context
+  }
+  clear(): void {
+    this.context = undefined
+  }
+}
 
 interface TransitionWork {
   run: typeof runTransitionWork
@@ -775,12 +784,12 @@ export function enableTransitionTracking(): void {
 function recordTransitionWrite(node: ReactiveNode, includeSelf = false): void {
   // New subscribers read the settled value. With no current consumer there
   // is nothing to schedule. A superseded capture must still be invalidated.
-  const write = includeSelf || node.subs ? captureTransitionContext() : undefined
+  const context = includeSelf || node.subs ? captureTransitionContext() : undefined
   const previous = node.transitionWrite
-  if (!write && !previous) return
+  if (!context && !previous) return
   previous?.clear()
-  node.transitionWrite = write
-  if (!write) return
+  const write = (node.transitionWrite = context ? new TransitionWrite(context) : undefined)
+  if (!write || !context) return
   const stack: ReactiveNode[] = []
   const visited = new Set<ReactiveNode>()
   if (includeSelf) stack.push(node)
@@ -804,7 +813,7 @@ function recordTransitionWrite(node: ReactiveNode, includeSelf = false): void {
     if (previous) work.causes.delete(previous)
     if (work.causes.size >= work.pruneAt) {
       causes: for (const old of work.causes) {
-        for (const scope of old) if (scope.active) continue causes
+        if (old.context) for (const scope of old.context) if (scope.active) continue causes
         work.causes.delete(old)
       }
       work.pruneAt = Math.max(8, work.causes.size * 2)
@@ -814,7 +823,7 @@ function recordTransitionWrite(node: ReactiveNode, includeSelf = false): void {
       ('fn' in sub && typeof sub.fn === 'function') ||
       typeof (sub as ComputedNode).onInvalidate === 'function'
     ) {
-      for (const scope of write) {
+      for (const scope of context) {
         if (!work.releases.has(scope)) work.releases.set(scope, scope.retain())
       }
     }
@@ -843,7 +852,7 @@ function withNodeTransitions<T>(node: ReactiveNode, fn: () => T): T {
 function runTransitionWork<T>(this: TransitionWork, fn: () => T): T {
   const context = new Set<TransitionScope>()
   for (const cause of this.causes) {
-    for (const scope of cause) if (scope.active) context.add(scope)
+    if (cause.context) for (const scope of cause.context) if (scope.active) context.add(scope)
   }
   try {
     return withTransitionContext(context.size ? context : undefined, fn)

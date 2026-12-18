@@ -3,15 +3,18 @@ export type TransitionContext = ReadonlySet<TransitionScope> | undefined
 
 let current: TransitionContext
 
-// Each caller owns its snapshot. A write can invalidate its own capture
-// without touching the currently active context or other writes.
-export function captureTransitionContext(): Set<TransitionScope> | undefined {
-  if (!current) return undefined
-  let active: Set<TransitionScope> | undefined
+// Published contexts never change membership. A nested transition copies
+// before adding its scope. Cancellation inside a callback requires filtering.
+export function captureTransitionContext(): TransitionContext {
+  if (!current?.size) return undefined
   for (const scope of current) {
-    if (scope.active) (active ??= new Set()).add(scope)
+    if (!scope.active) {
+      let active: Set<TransitionScope> | undefined
+      for (const other of current) if (other.active) (active ??= new Set()).add(other)
+      return active
+    }
   }
-  return active
+  return current
 }
 
 export function withTransitionContext<T>(context: TransitionContext, fn: () => T): T {

@@ -30,6 +30,79 @@ const drain = async () => {
 }
 
 describe('causal async transitions', () => {
+  it('shares an active context across inputs without coupling their invalidation', async () => {
+    let left: ReactiveNode | undefined
+    let right: ReactiveNode | undefined
+    const request = deferred<number>()
+    const owner = createRoot(() => {
+      const x = createSignal(0)
+      const y = createSignal(0)
+      const result = createAsyncMemo(() => {
+        const sum = x() + y()
+        left = getActiveSub()!.deps!.dep
+        right = getActiveSub()!.deps!.nextDep!.dep
+        return sum ? request.promise : 0
+      })
+      result.state()
+      return { x, y, result, change: useTransition() }
+    })
+    disposers.push(owner.dispose)
+    const {
+      change: [pending, start],
+      x,
+      y,
+      result,
+    } = owner.value
+    start(() => {
+      x(1)
+      y(1)
+      expect(left!.transitionWrite).not.toBe(right!.transitionWrite)
+      const context = left!.transitionWrite!.context
+      expect(context).toBeDefined()
+      expect(right!.transitionWrite!.context).toBe(context)
+    })
+    x(2)
+    await drain()
+    expect(pending()).toBe(true)
+    request.resolve(7)
+    await drain()
+    expect(result()).toBe(7)
+    expect(pending()).toBe(false)
+  })
+
+  it('excludes scopes cancelled inside an active outer transition', async () => {
+    const x = createSignal(0)
+    const request = deferred<number>()
+    let source: ReactiveNode | undefined
+    const outer = createRoot(() => {
+      const result = createAsyncMemo(() => {
+        const trigger = x()
+        source = getActiveSub()!.deps!.dep
+        return trigger ? request.promise : 0
+      })
+      result.state()
+      return { result, change: useTransition() }
+    })
+    const inner = createRoot(useTransition)
+    disposers.push(outer.dispose, inner.dispose)
+    const [pending, start] = outer.value.change
+    start(() => {
+      inner.value[1](() => {
+        inner.dispose()
+        x(1)
+        const write = source!.transitionWrite!
+        const scopes = write instanceof Set ? write : write.context
+        expect(scopes!.size).toBe(1)
+      })
+    })
+    await drain()
+    expect(pending()).toBe(true)
+    request.resolve(12)
+    await drain()
+    expect(outer.value.result()).toBe(12)
+    expect(pending()).toBe(false)
+  })
+
   it('keeps each cause in a wide transition without rescanning every prior input', async () => {
     const n = 512
     const signals = Array.from({ length: n }, () => createSignal(0))
