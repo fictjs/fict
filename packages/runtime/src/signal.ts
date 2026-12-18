@@ -1,5 +1,5 @@
 import { isAsyncPending } from './async-state'
-import { unregisterCleanup } from './cleanup-list'
+import { unregisterCleanup, trimCleanups, disposeRegistration } from './cleanup-list'
 import {
   beginFlushGuard,
   beforeEffectRunGuard,
@@ -213,6 +213,11 @@ export interface ComputedNode<T = unknown> extends BaseNode {
   onInvalidate?: (() => void) | undefined
 }
 
+interface EffectRegistration {
+  node: EffectNode | undefined
+  [disposeRegistration](): void
+}
+
 /**
  * Effect node - side effect that runs when dependencies change
  */
@@ -228,7 +233,7 @@ export interface EffectNode extends BaseNode, EffectRunCounter {
   /** Optional cleanup runner to be called before checkDirty */
   runCleanup?: (() => void) | undefined
   /** Final cleanup when ownership links dispose this effect */
-  onDispose?: (() => void) | undefined
+  onDispose?: (() => void) | EffectRegistration | undefined
   /** Root context captured when the effect was created */
   root?: RootContext | undefined
   /** Debug name */
@@ -1932,7 +1937,8 @@ export function startEffect(
 function finishEffect(node: EffectNode): void {
   const finish = node.onDispose
   node.onDispose = undefined
-  finish?.call(node)
+  if (typeof finish === 'function') finish.call(node)
+  else finish?.[disposeRegistration]()
 }
 
 export function disposeEffectNode(node: EffectNode): void {
@@ -1966,12 +1972,60 @@ export function createScopeNode(): EffectScopeNode {
   }
 }
 
-// Render scopes are isolated from the parent subscriber. A failed render
-// releases its children immediately, even if it never returned any nodes.
+// Once an isolated render succeeds, it never collects another dependency.
+// Transfer the direct managed children to their revocable registrations.
+// Raw effects, nested scopes and shared ownership keep the normal graph.
+function renderDisposer(scope: EffectScopeNode): () => void {
+  let count = 0
+  for (let link = scope.deps; link; link = link.nextDep) {
+    const child = link.dep as EffectNode
+    if (
+      !child.onDispose ||
+      typeof child.onDispose === 'function' ||
+      child.subs !== link ||
+      link.nextSub ||
+      scope.subs
+    )
+      return effectScopeOper.bind(scope)
+    count++
+  }
+  const stops = new Array<EffectRegistration>(count)
+  let i = 0
+  for (let link = scope.deps; link; link = link.nextDep) {
+    const child = link.dep as EffectNode
+    stops[i++] = child.onDispose as EffectRegistration
+    // This is a transfer, not an unsubscribe. Do not call unwatched().
+    child.subs = undefined
+  }
+  scope.deps = scope.depsTail = undefined
+  return releaseRenderEffects.bind(stops)
+}
+
+// Dispose in graph order. Read the current node immediately before calling
+// it: a sibling cleanup can stop it or reenter the root.
+function releaseRenderEffects(this: EffectRegistration[]): void {
+  let failure: { error: unknown } | undefined
+  for (const stop of this) {
+    if (!stop.node) continue
+    try {
+      disposeNode(stop.node)
+    } catch (error) {
+      failure ??= { error }
+    }
+  }
+  if (failure) throw failure.error
+}
+
+// A failed render releases all children before the root rolls back.
 export function finishRenderScope(scope: EffectScopeNode, complete: boolean): void {
   activeSub = undefined
-  if (!complete) disposeNode(scope)
-  else if (scope.deps) registerRootCleanup(effectScopeOper.bind(scope))
+  if (!complete) {
+    disposeNode(scope)
+    return
+  }
+  const root = getCurrentRoot()
+  if (scope.deps) registerRootCleanup(renderDisposer(scope))
+  if (root && !root.destroying && !root.destroyed) trimCleanups(root)
 }
 
 function collectScope(fn: () => void): EffectScopeNode {

@@ -1,15 +1,20 @@
 import type { Cleanup } from './types'
 
+// Internal registrations are shared by the graph and its cleanup list.
+// Only a caller keeping a manual disposer retains the bound function.
+export const disposeRegistration = /* @__PURE__ */ Symbol('fict:dispose-registration')
+export type CleanupEntry = Cleanup | { [disposeRegistration](): void }
+
 // Root disposal pops from the end. For out-of-order stops, compact only
 // after half the entries are empty, preserving order and amortized linear work.
 // Only lists with holes and callbacks moved by compaction need bookkeeping.
 const vacant = () => {}
 const gaps = /* @__PURE__ */ Symbol('fict:cleanup-gaps')
-type CleanupList = Cleanup[] & {
-  [gaps]?: { count: number; moved?: WeakMap<Cleanup, number> }
+type CleanupList = CleanupEntry[] & {
+  [gaps]?: { count: number; moved?: WeakMap<CleanupEntry, number> }
 }
 
-export function unregisterCleanup(list: CleanupList, index: number, stop: Cleanup): void {
+export function unregisterCleanup(list: CleanupList, index: number, stop: CleanupEntry): void {
   const state = list[gaps]
   if (list[index] !== stop) {
     const position = state?.moved?.get(stop)
@@ -38,4 +43,11 @@ export function unregisterCleanup(list: CleanupList, index: number, stop: Cleanu
     list.length = next
     slots.count = 0
   }
+}
+
+// Small lists are common on repeated row mounts. Copy only dense lists,
+// leaving the indices and relocation metadata of sparse lists untouched.
+export function trimCleanups(owner: { cleanups: CleanupList }): void {
+  const list = owner.cleanups
+  if (list.length > 0 && list.length < 16 && !list[gaps]) owner.cleanups = list.slice()
 }

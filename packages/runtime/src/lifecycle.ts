@@ -1,4 +1,5 @@
 import { isAsyncPending } from './async-state'
+import { disposeRegistration, type CleanupEntry } from './cleanup-list'
 import { enterRootGuard, exitRootGuard } from './cycle-guard'
 import { getSafeDevtoolsHook as getDevtoolsHook } from './devtools'
 import type { RenderNamespaceContext } from './dom-namespace'
@@ -28,7 +29,7 @@ export interface RootContext {
   onMountCallbacks?: LifecycleFn[]
   deferRefAssignments?: boolean | undefined
   deferredRefAssignments?: LifecycleFn[] | undefined
-  cleanups: Cleanup[]
+  cleanups: CleanupEntry[]
   destroyCallbacks?: Cleanup[]
   errorHandlers?: ErrorHandler[]
   suspenseHandlers?: SuspenseHandler[]
@@ -69,7 +70,7 @@ type SuspenseHandler = (token: SuspenseToken | PromiseLike<unknown>) => boolean 
 
 let currentRoot: RootContext | undefined
 export interface EffectCleanupScope {
-  cleanups: Cleanup[] | undefined
+  cleanups: CleanupEntry[] | undefined
 }
 
 let currentEffectCleanups: EffectCleanupScope | undefined
@@ -253,7 +254,7 @@ export function withRootContext<T, A extends unknown[]>(
   }
 }
 
-export function registerRootCleanup(fn: Cleanup): void {
+export function registerRootCleanup(fn: CleanupEntry): void {
   if (currentRoot) {
     // A synchronous callback can destroy its owner before a newly created
     // effect registers its disposer. Never append work to a terminal root.
@@ -382,7 +383,7 @@ export function withEffectCleanups<T, S extends EffectCleanupScope>(
 }
 
 /** Attach only effects created in the same reactive owner and root. */
-export function registerManagedEffectCleanup(fn: Cleanup): Cleanup[] | undefined {
+export function registerManagedEffectCleanup(fn: CleanupEntry): EffectCleanupScope | undefined {
   if (
     currentEffectCleanups &&
     currentEffectCleanupOwner === getActiveSub() &&
@@ -390,10 +391,10 @@ export function registerManagedEffectCleanup(fn: Cleanup): Cleanup[] | undefined
   ) {
     const list = (currentEffectCleanups.cleanups ??= [])
     list.push(fn)
-    return list
+    return currentEffectCleanups
   }
   registerRootCleanup(fn)
-  return currentRoot?.destroyed ? undefined : currentRoot?.cleanups
+  return currentRoot?.destroyed ? undefined : currentRoot
 }
 
 export function registerEffectCleanup(fn: Cleanup): void {
@@ -407,13 +408,15 @@ export function registerEffectCleanup(fn: Cleanup): void {
 // Defer reporting until both tracking and the caller's render phase are
 // restored. Only the exceptional path needs a box, since even undefined
 // can be thrown and the first failure must survive subsequent callbacks.
-function drainCleanups(list: Cleanup[]): { error: unknown } | undefined {
+function drainCleanups(list: CleanupEntry[]): { error: unknown } | undefined {
   const prevSub = setActiveSub(undefined)
   let failure: { error: unknown } | undefined
   try {
     while (list.length > 0) {
       try {
-        list.pop()?.()
+        const entry = list.pop()
+        if (typeof entry === 'function') entry()
+        else entry?.[disposeRegistration]()
       } catch (error) {
         failure ??= { error }
       }
@@ -424,7 +427,7 @@ function drainCleanups(list: Cleanup[]): { error: unknown } | undefined {
   }
 }
 
-export function runCleanupList(list: Cleanup[], root?: RootContext): void {
+export function runCleanupList(list: CleanupEntry[], root?: RootContext): void {
   if (list.length === 0) return
   const prevEffectCleanups = currentEffectCleanups
   const prevRoot = currentRoot

@@ -1,5 +1,5 @@
 import { isAsyncPending } from './async-state'
-import { unregisterCleanup } from './cleanup-list'
+import { unregisterCleanup, disposeRegistration } from './cleanup-list'
 import {
   getCurrentRoot,
   handleError,
@@ -131,30 +131,45 @@ function createManagedEffect<T = void, S = never>(
   return ownEffect(node)
 }
 
-// The caller can keep a disposer long after its lifetime ends. Clear both
-// references on every exit path, including graph disposal and failed cleanup.
-function ownEffect(effect: EffectNode & EffectCleanupScope): Cleanup {
-  let node: typeof effect | undefined = effect
-  let list: Cleanup[] | undefined
-  let index: number
-  const teardown = () => {
-    if (!node) return
-    const current = node
-    // A destroying root is already draining the complete list.
-    if (list && !current.root?.destroying) unregisterCleanup(list, index, teardown)
-    list = undefined
-    current.onDispose = undefined
-    try {
-      drain.call(current)
-    } finally {
-      node = undefined
-      if (!current.disposed) disposeEffectNode(current)
-    }
+interface EffectRegistration {
+  node: (EffectNode & EffectCleanupScope) | undefined
+  owner: EffectCleanupScope | undefined
+  index: number
+  [disposeRegistration]: typeof stopEffect
+}
+
+function ownEffect(node: EffectNode & EffectCleanupScope): Cleanup {
+  const stop: EffectRegistration = {
+    node,
+    owner: undefined,
+    index: 0,
+    [disposeRegistration]: stopEffect,
   }
-  effect.onDispose = teardown
-  list = registerManagedEffectCleanup(teardown)
-  if (list) index = list.length - 1
-  return teardown
+  node.onDispose = stop
+  const owner = registerManagedEffectCleanup(stop)
+  if (owner && stop.node) {
+    stop.owner = owner
+    stop.index = owner.cleanups!.length - 1
+  }
+  // The caller may retain this handle. The graph and the cleanup list only
+  // need the same revocable record, not the bound function.
+  return stopEffect.bind(stop)
+}
+
+// Clear both links even when the caller retains the manual disposer.
+function stopEffect(this: EffectRegistration): void {
+  const current = this.node
+  if (!current) return
+  const list = this.owner?.cleanups
+  if (list && !current.root?.destroying) unregisterCleanup(list, this.index, this)
+  this.owner = undefined
+  current.onDispose = undefined
+  try {
+    drain.call(current)
+  } finally {
+    this.node = undefined
+    if (!current.disposed) disposeEffectNode(current)
+  }
 }
 
 /**

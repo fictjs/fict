@@ -50,6 +50,7 @@
     "test/select-value.test.ts",
     "test/vnode-reconcile.test.ts",
     "test/memory-lifecycle.test.ts",
+    "test/row-lifetime.test.ts",
     "test/binding.test.ts",
     "test/dom.test.ts",
     "../compiler/src/types/**/*.d.ts"
