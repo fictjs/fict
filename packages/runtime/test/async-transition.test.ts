@@ -3,7 +3,7 @@ import { createAsyncMemo } from '../src/async-memo'
 import { createEffect } from '../src/effect'
 import { createRoot } from '../src/lifecycle'
 import { createMemo } from '../src/memo'
-import { __resetReactiveState, createSignal, flush } from '../src/signal'
+import { __resetReactiveState, createSignal, effectScope, flush } from '../src/signal'
 import { useTransition } from '../src/transition'
 
 const disposers: (() => void)[] = []
@@ -23,6 +23,82 @@ const drain = async () => {
 }
 
 describe('causal async transitions', () => {
+  it('does not wait for the owner of a nested effect scope', async () => {
+    const input = createSignal(0)
+    const values: number[] = []
+    const owner = createRoot(() => {
+      createEffect(() => {
+        effectScope(() => {
+          createEffect(() => {
+            values.push(input())
+          })
+        })
+      })
+      return useTransition()
+    })
+    disposers.push(owner.dispose)
+    const [pending, start] = owner.value
+    start(() => input(1))
+    await drain()
+    expect(values).toEqual([0, 1])
+    expect(pending()).toBe(false)
+  })
+
+  it('waits for downstream async work across a scoped effect and then settles', async () => {
+    const request = deferred<number>()
+    const input = createSignal(0)
+    const bridge = createSignal(0)
+    const owner = createRoot(() => {
+      createEffect(() => {
+        effectScope(() => {
+          createEffect(() => {
+            bridge(input())
+          })
+        })
+      })
+      const output = createAsyncMemo(() => (bridge() ? request.promise : 0))
+      output.state()
+      return { transition: useTransition(), output }
+    })
+    disposers.push(owner.dispose)
+    const [pending, start] = owner.value.transition
+    start(() => input(1))
+    await drain()
+    expect(pending()).toBe(true)
+    request.resolve(7)
+    await drain()
+    expect(owner.value.output()).toBe(7)
+    expect(pending()).toBe(false)
+  })
+
+  it('does not attribute an urgent parent write to its child transition', async () => {
+    const request = deferred<number>()
+    const parent = createSignal(0)
+    const child = createSignal(0)
+    const bridge = createSignal(0)
+    const owner = createRoot(() => {
+      createEffect(() => {
+        bridge(parent())
+        createEffect(() => {
+          child()
+        })
+      })
+      const output = createAsyncMemo(() => (bridge() ? request.promise : 0))
+      output.state()
+      return { transition: useTransition(), output }
+    })
+    disposers.push(owner.dispose)
+    const [pending, start] = owner.value.transition
+    start(() => child(1))
+    parent(1)
+    await drain()
+    expect(bridge()).toBe(1)
+    expect(pending()).toBe(false)
+    request.resolve(7)
+    await drain()
+    expect(owner.value.output()).toBe(7)
+  })
+
   it('waits for a computation started by a queued input update without a returned Promise', async () => {
     const request = deferred<number>()
     const owner = createRoot(() => {

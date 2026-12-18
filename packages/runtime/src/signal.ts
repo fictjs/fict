@@ -772,6 +772,9 @@ function trackTransitionWrite(node: ReactiveNode, includeSelf = false): void {
   while (stack.length) {
     const sub = stack.pop()!
     if (visited.has(sub) || ('disposed' in sub && sub.disposed)) continue
+    // Only computations can consume transition work. Ownership scopes do
+    // not rerun and must never keep pending work alive on their parents.
+    if (!('getter' in sub || 'fn' in sub)) continue
     visited.add(sub)
     const work = (sub.transitionWork ??= { causes: new Set(), releases: new Map() })
     for (const old of work.causes) {
@@ -787,7 +790,11 @@ function trackTransitionWrite(node: ReactiveNode, includeSelf = false): void {
         if (!work.releases.has(scope)) work.releases.set(scope, scope.retain())
       }
     }
-    for (let link = sub.subs; link; link = link.nextSub) stack.push(link.sub)
+    // An effect's subscribers own its lifetime. Its output is observable
+    // only through writes made by the effect under withNodeTransitions.
+    if ('getter' in sub) {
+      for (let link = sub.subs; link; link = link.nextSub) stack.push(link.sub)
+    }
   }
 }
 
