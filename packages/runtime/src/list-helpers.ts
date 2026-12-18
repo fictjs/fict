@@ -90,8 +90,8 @@ interface KeyedBlock<T = unknown> {
   nodes: Node[]
   /** Root context for lifecycle management */
   root: RootContext
-  /** Signal containing the current item value */
-  item: Signal<T>
+  /** A user-retained reader may outlive the row and its DOM. */
+  item: ItemCell<T>
   /** Only rows with reactive indices need an accessor after construction. */
   index: Signal<number> | undefined
   /** Last raw item value assigned to this block */
@@ -178,7 +178,7 @@ function updateBlockInputs<T>(block: KeyedBlock<T>, item: T, index: number): voi
   // observe a sign change, and a stable NaN needs no new item version.
   if (!Object.is(block.rawItem, item)) {
     block.rawItem = item
-    block.item(item)
+    setItem(block.item, item)
   }
   if (block.index && block.rawIndex !== index) {
     block.rawIndex = index
@@ -287,26 +287,38 @@ export function moveNodesBefore(parent: Node, nodes: Node[], anchor: Node | null
 // Number.MAX_SAFE_INTEGER is 2^53 - 1, but we reset earlier to avoid any precision issues
 const MAX_SAFE_VERSION = 0x1fffffffffffff // 2^53 - 1
 
+// Readers can escape to handlers or start tracking long after the first
+// render. Keep the value in its own cell. Neither a row root nor its DOM
+// belongs to the reader, and the list itself need not retain the function.
+interface ItemCell<T> {
+  current: T
+  version: number
+  track: Signal<number> | undefined
+}
+
+function createItemCell<T>(current: T): ItemCell<T> {
+  return { current, version: 0, track: undefined }
+}
+
+function setItem<T>(cell: ItemCell<T>, value: T): void {
+  cell.current = value
+  cell.version = cell.version >= MAX_SAFE_VERSION ? 1 : cell.version + 1
+  cell.track?.(cell.version)
+}
+
+function accessItem<T>(this: ItemCell<T>, value?: T): T | void {
+  if (arguments.length) return setItem(this, value as T)
+  if (!this.track && getSignalSubscriber()) this.track = createSignal(this.version)
+  this.track?.()
+  return this.current
+}
+
+function itemReader<T>(cell: ItemCell<T>): Signal<T> {
+  return (accessItem<T>).bind(cell) as Signal<T>
+}
+
 export function createVersionedSignalAccessor<T>(initialValue: T): Signal<T> {
-  let current = initialValue
-  let version = 0
-  // Stable captures read the item outside tracking. Allocate a graph node only
-  // when a consumer actually subscribes; later tracked reads still see all writes.
-  let track: Signal<number> | undefined
-
-  function accessor(value?: T): T | void {
-    if (arguments.length === 0) {
-      if (!track && getSignalSubscriber()) track = createSignal(version)
-      track?.()
-      return current
-    }
-    current = value as T
-    // This is safe because we only care about version changes, not absolute values
-    version = version >= MAX_SAFE_VERSION ? 1 : version + 1
-    track?.(version)
-  }
-
-  return accessor as Signal<T>
+  return itemReader(createItemCell(initialValue))
 }
 
 // ============================================================================
@@ -479,7 +491,7 @@ function createKeyedBlock<T>(
   namespaceParent?: Node | null,
 ): KeyedBlock<T> {
   // Use versioned signal for all item types; avoid diffing proxy overhead for objects
-  const itemSig = createVersionedSignalAccessor(item)
+  const cell = createItemCell(item)
 
   const indexSig = needsIndex ? createSignal(index) : undefined
   const root = createRootContext(hostRoot)
@@ -505,7 +517,7 @@ function createKeyedBlock<T>(
 
   try {
     try {
-      const rendered = render(itemSig, indexSig ?? createStaticIndex(index), key)
+      const rendered = render(itemReader(cell), indexSig ?? createStaticIndex(index), key)
       // If render returns real DOM nodes/arrays, preserve them to avoid
       // reparenting side-effects (tests may pre-insert them).
       if (isNodeLike(rendered, nodeOwnerDocument)) {
@@ -553,7 +565,7 @@ function createKeyedBlock<T>(
     position: -1,
     nodes,
     root,
-    item: itemSig,
+    item: cell,
     index: indexSig,
     rawItem: item,
     rawIndex: index,

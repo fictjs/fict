@@ -31,6 +31,115 @@ function mountRow(setup: (el: HTMLElement) => void) {
 }
 
 describe('keyed row ownership', () => {
+  it.skipIf(!collect)(
+    'releases an uncaptured row reader while the keyed block stays live',
+    async () => {
+      const rows = createSignal([{ id: 1 }])
+      let weak!: WeakRef<() => { id: number }>
+      const holder = document.createElement('div')
+      const list = createKeyedList<{ id: number }>(
+        rows,
+        row => row.id,
+        item => {
+          weak = new WeakRef(item)
+          return document.createTextNode(String(untrack(() => item().id)))
+        },
+      )
+      try {
+        holder.append(list.marker)
+        list.flush?.()
+        expect(typeof weak.deref()).toBe('function')
+        const text = holder.firstChild?.nextSibling
+        await collectGarbage()
+        expect(weak.deref()).toBeUndefined()
+        batch(() => rows([{ id: 1 }, { id: 2 }]))
+        expect(holder.textContent).toBe('12')
+        expect(holder.firstChild?.nextSibling).toBe(text)
+      } finally {
+        list.dispose()
+      }
+    },
+  )
+
+  it('keeps a detached item reader live through late subscription, retries and removal', () => {
+    const rows = createSignal([{ id: 1, value: 'first' }])
+    const values: string[] = []
+    let captured!: { (): { id: number; value: string }; (row: { id: number; value: string }): void }
+    const holder = document.createElement('div')
+    const list = createKeyedList<{ id: number; value: string }>(
+      rows,
+      row => row.id,
+      item => {
+        const { id } = item()
+        if (id === 9) throw new Error('reject staged row')
+        if (id === 1) captured = item
+        return document.createTextNode(String(id))
+      },
+    )
+    let stop: (() => void) | undefined
+    try {
+      holder.append(list.marker)
+      list.flush?.()
+      const reader = captured
+      expect(reader.length).toBe(1)
+      batch(() => rows([{ id: 1, value: 'before' }]))
+      expect(reader().value).toBe('before')
+      stop = createEffect(() => {
+        values.push(reader().value)
+      })
+      batch(() => rows([{ id: 1, value: 'changed' }]))
+      expect(values).toEqual(['before', 'changed'])
+      expect(() =>
+        batch(() =>
+          rows([
+            { id: 1, value: 'staged' },
+            { id: 9, value: 'fail' },
+          ]),
+        ),
+      ).toThrow('reject staged row')
+      expect(reader().value).toBe('changed')
+      batch(() => rows([{ id: 1, value: 'retry' }]))
+      expect(captured).toBe(reader)
+      expect(values[values.length - 1]).toBe('retry')
+      batch(() => rows([]))
+      batch(() => rows([{ id: 1, value: 'replacement' }]))
+      expect(captured).not.toBe(reader)
+      expect(reader().value).toBe('retry')
+      batch(() => reader({ id: 1, value: 'standalone' }))
+      expect(values[values.length - 1]).toBe('standalone')
+      expect(captured().value).toBe('replacement')
+    } finally {
+      stop?.()
+      list.dispose()
+    }
+  })
+
+  it.skipIf(!collect)('does not keep the row root or DOM through a captured reader', async () => {
+    let captured!: () => number
+    let element!: WeakRef<HTMLElement>
+    let owner!: WeakRef<object>
+    const holder = document.createElement('div')
+    const list = createKeyedList(
+      () => [42],
+      n => n,
+      item => {
+        captured = item
+        const el = document.createElement('span')
+        element = new WeakRef(el)
+        owner = new WeakRef(getCurrentRoot()!)
+        return el
+      },
+    )
+    holder.append(list.marker)
+    list.flush?.()
+    expect(captured()).toBe(42)
+    list.dispose()
+    await collectGarbage()
+    expect(element.deref()).toBeUndefined()
+    expect(owner.deref()).toBeUndefined()
+    expect(captured()).toBe(42)
+  })
+
   it('does not reorder effects outside the render graph among other cleanups', () => {
     const calls: string[] = []
     const list = mountRow(() => {
