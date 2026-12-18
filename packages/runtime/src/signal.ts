@@ -20,7 +20,6 @@ import { runOutsideComponentRender } from './render-phase'
 import {
   captureTransitionContext,
   withTransitionContext,
-  type TransitionContext,
   type TransitionScope,
 } from './transition-scope'
 
@@ -93,10 +92,9 @@ interface TransitionNode {
   transitionWork?: TransitionWork | undefined
 }
 
-interface TransitionWrite {
-  owner: ReactiveNode
-  context: NonNullable<TransitionContext>
-}
+// A lazy memo can skip a recomputation and keep its cause until a later read.
+// Never make that cause a strong reference back to the input and its value.
+type TransitionWrite = Set<TransitionScope>
 
 interface TransitionWork {
   causes: Set<TransitionWrite>
@@ -760,9 +758,9 @@ function promotePending(
  * Ordinary updates never allocate this bookkeeping.
  */
 function trackTransitionWrite(node: ReactiveNode, includeSelf = false): void {
-  const context = captureTransitionContext()
-  if (!context && !node.transitionWrite) return
-  const write = context ? { owner: node, context } : undefined
+  const write = captureTransitionContext()
+  if (!write && !node.transitionWrite) return
+  node.transitionWrite?.clear()
   node.transitionWrite = write
   if (!write) return
   const stack: ReactiveNode[] = []
@@ -778,15 +776,14 @@ function trackTransitionWrite(node: ReactiveNode, includeSelf = false): void {
     visited.add(sub)
     const work = (sub.transitionWork ??= { causes: new Set(), releases: new Map() })
     for (const old of work.causes) {
-      if (old.owner.transitionWrite !== old || ![...old.context].some(scope => scope.active))
-        work.causes.delete(old)
+      if (![...old].some(scope => scope.active)) work.causes.delete(old)
     }
     work.causes.add(write)
     if (
       ('fn' in sub && typeof sub.fn === 'function') ||
       typeof (sub as ComputedNode).onInvalidate === 'function'
     ) {
-      for (const scope of write.context) {
+      for (const scope of write) {
         if (!work.releases.has(scope)) work.releases.set(scope, scope.retain())
       }
     }
@@ -811,8 +808,7 @@ function withNodeTransitions<T>(node: ReactiveNode, fn: () => T): T {
   node.transitionWork = undefined
   const context = new Set<TransitionScope>()
   for (const cause of work.causes) {
-    if (cause.owner.transitionWrite !== cause) continue
-    for (const scope of cause.context) if (scope.active) context.add(scope)
+    for (const scope of cause) if (scope.active) context.add(scope)
   }
   try {
     return withTransitionContext(context.size ? context : undefined, fn)
@@ -1046,7 +1042,10 @@ function disposeNode(node: ReactiveNode): void {
 
   node.depsTail = undefined
   releaseTransitionWork(node)
-  if (node.transitionWrite) node.transitionWrite = undefined
+  if (node.transitionWrite) {
+    node.transitionWrite.clear()
+    node.transitionWrite = undefined
+  }
   if ('asyncReads' in node) node.asyncReads?.clear()
   if ('asyncFailure' in node) node.asyncFailure = undefined
   if ('asyncSuspension' in node) node.asyncSuspension?.release()

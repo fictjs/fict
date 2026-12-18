@@ -3,7 +3,9 @@ export type TransitionContext = ReadonlySet<TransitionScope> | undefined
 
 let current: TransitionContext
 
-export function captureTransitionContext(): TransitionContext {
+// Each caller owns its snapshot. A write can invalidate its own capture
+// without touching the currently active context or other writes.
+export function captureTransitionContext(): Set<TransitionScope> | undefined {
   if (!current) return undefined
   const active = new Set([...current].filter(scope => scope.active))
   return active.size ? active : undefined

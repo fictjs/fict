@@ -21,6 +21,7 @@ import {
   onCleanup,
   createContext,
   useContext,
+  useTransition,
 } from '../src/index'
 import { createAsyncMemo, createSelector, createSignal, effectScope } from '../src/advanced'
 import { beginFlushGuard, beforeEffectRunGuard, endFlushGuard } from '../src/cycle-guard'
@@ -68,6 +69,39 @@ describe('Memory and Lifecycle Tests', () => {
       collect!()
     }
   }
+
+  it.skipIf(!collect)('releases a transition source skipped by an unchanged memo', async () => {
+    const enabled = createSignal(true)
+    let source = createSignal<object | null>(null)
+    const owner = createRoot(() => {
+      const lower = createMemo(() => {
+        if (enabled()) source()
+        return 1
+      })
+      const upper = createMemo(() => lower())
+      createEffect(() => {
+        upper()
+      })
+      return useTransition()
+    })
+    // Keep the payload out of the surviving getter's lexical environment.
+    function publish(write: typeof source): WeakRef<object> {
+      const payload = new Uint8Array(1024)
+      owner.value[1](() => write(payload))
+      return new WeakRef(payload)
+    }
+    try {
+      const weak = publish(source)
+      await tick()
+      batch(() => enabled(false))
+      source = createSignal<object | null>(null)
+      await collectGarbage()
+      expect(owner.value[0]()).toBe(false)
+      expect(weak.deref()).toBeUndefined()
+    } finally {
+      owner.dispose()
+    }
+  })
 
   it.skipIf(!collect).each(['idle', 'ready', 'cleanup failure'])(
     'releases the producer and owner of a retained async memo after disposal (%s)',
