@@ -4,6 +4,7 @@ import { enterRootGuard, exitRootGuard } from './cycle-guard'
 import { getSafeDevtoolsHook as getDevtoolsHook } from './devtools'
 import type { RenderNamespaceContext } from './dom-namespace'
 import { runOutsideComponentRender } from './render-phase'
+import { tryRollback } from './rollback'
 import { getActiveSub, setActiveSub, untrack, type ReactiveNode } from './signal'
 import type { Cleanup, ErrorInfo, SuspenseToken } from './types'
 
@@ -337,7 +338,6 @@ export function createRoot<T>(
   const root = createRootContext(parent)
   const prev = pushRoot(root)
   let value: T
-  let completed = false
   try {
     try {
       value = untrack(fn)
@@ -345,7 +345,6 @@ export function createRoot<T>(
       popRoot(prev)
     }
     flushOnMount(root)
-    completed = true
     let owner: RootContext | undefined = root
     return {
       dispose: () => {
@@ -356,10 +355,9 @@ export function createRoot<T>(
       },
       value,
     }
-  } finally {
-    if (!completed) {
-      destroyRoot(root)
-    }
+  } catch (error) {
+    tryRollback(destroyRoot, root, '[fict] Failed to roll back root initialization.')
+    throw error
   }
 }
 

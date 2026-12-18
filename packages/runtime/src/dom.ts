@@ -106,6 +106,7 @@ import {
 import { toNodeArray } from './node-ops'
 import { createPropsProxy, unwrapProps } from './props'
 import { runComponentRender } from './render-phase'
+import { tryRollback } from './rollback'
 import {
   createScopeHost,
   __fictIsResumable,
@@ -255,7 +256,6 @@ export function render(view: () => FictNode, container: HTMLElement): () => void
   root.ownerDocument = container.ownerDocument ?? document
   const prev = pushRoot(root)
   let dom: DOMElement = undefined as unknown as DOMElement
-  let completed = false
   const teardown = createRenderTeardown(root, container)
   try {
     try {
@@ -284,12 +284,10 @@ export function render(view: () => FictNode, container: HTMLElement): () => void
     flushDeferredMounts(mountBoundary)
     flushOnMount(root)
 
-    completed = true
     return teardown
-  } finally {
-    if (!completed) {
-      teardown()
-    }
+  } catch (error) {
+    tryRollback(teardown, undefined)
+    throw error
   }
 }
 
@@ -334,7 +332,6 @@ function hydrateRoot(
   const root = createRootContext()
   root.ownerDocument = container.ownerDocument ?? document
   const prev = pushRoot(root)
-  let completed = false
   let hydrationEntered = false
   let teardown = createRenderTeardown(root, clearOnDispose ? container : undefined, true)
 
@@ -370,12 +367,10 @@ function hydrateRoot(
     teardown = __fictRegisterResumedScopeTeardown(container, teardown)
     flushOnMount(root)
 
-    completed = true
     return teardown
-  } finally {
-    if (!completed) {
-      teardown()
-    }
+  } catch (error) {
+    tryRollback(teardown, undefined)
+    throw error
   }
 }
 
