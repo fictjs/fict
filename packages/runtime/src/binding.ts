@@ -27,7 +27,7 @@ import { createElement } from './dom'
 import { isNodeLike } from './dom-guards'
 import { assertValidDOMAttributeName } from './dom-names'
 import { resolveParentRenderNamespace } from './dom-namespace'
-import { createRenderBinding, createRenderTransaction } from './effect'
+import { createRenderBinding, createRenderTransaction, createTargetBinding } from './effect'
 import { isPropGetter, isNonReactiveFn, isExplicitReactiveFn, reactive } from './function-markers'
 import {
   HYDRATED_TEMPLATE_NODE,
@@ -422,7 +422,7 @@ export function createTextBinding(
 
   if (isReactive(value)) {
     // Reactive: create effect to update text when value changes
-    createRenderBinding(value as () => unknown, next => setText(text, next))
+    createTargetBinding(value as () => unknown, text, setText)
   } else {
     // Static: set once
     setText(text, value)
@@ -436,7 +436,7 @@ export function createTextBinding(
  * This is a convenience function for binding to existing DOM nodes.
  */
 export function bindText(textNode: Text, getValue: () => unknown): Cleanup {
-  return createRenderBinding(getValue, next => setText(textNode, next))
+  return createTargetBinding(getValue, textNode, setText)
 }
 
 /**
@@ -444,7 +444,7 @@ export function bindText(textNode: Text, getValue: () => unknown): Cleanup {
  * Used for raw-text/RCDATA elements where parser comment slots become text.
  */
 export function bindTextContent(el: Element, getValue: () => unknown): Cleanup {
-  return createRenderBinding(getValue, next => setTextContent(el, next))
+  return createTargetBinding(getValue, el, setTextContent)
 }
 
 /**
@@ -710,6 +710,23 @@ export function writeDOMAttribute(
   return true
 }
 
+interface TextProperty {
+  el: Element
+  previous: string | null | undefined | false
+}
+
+function writeTextProperty(state: TextProperty, value: unknown): void {
+  const { el, previous } = state
+  const next = value == null ? '' : value
+  if (previous !== false && previous === value && el.textContent === next) return
+  el.textContent = next as string
+  // Option text supplies its value when the value attribute is absent.
+  syncSelectValue(el)
+  // Only string and nullish inputs can match the live text. Coercible
+  // objects may change between reads and can retain arbitrary graphs.
+  state.previous = value == null || typeof value === 'string' ? value : false
+}
+
 /**
  * Bind a reactive value to an element's property.
  */
@@ -718,17 +735,11 @@ export function bindProperty(el: Element, key: string, getValue: () => unknown):
     // A fixed property needs no per-element property dictionary. Keep property
     // coercion (including booleans/objects) distinct from JSX text formatting,
     // and check the live DOM so an external mutation is repaired on the next run.
-    let previous: string | null | undefined | false
-    return createRenderBinding(getValue, value => {
-      const next = value == null ? '' : value
-      if (previous !== false && previous === value && el.textContent === next) return
-      el.textContent = next as string
-      // Option text supplies its value when the value attribute is absent.
-      syncSelectValue(el)
-      // Only string and nullish inputs can match the live text. Coercible
-      // objects may change between reads and can retain arbitrary graphs.
-      previous = value == null || typeof value === 'string' ? value : false
-    })
+    return createTargetBinding<unknown, TextProperty>(
+      getValue,
+      { el, previous: undefined },
+      writeTextProperty,
+    )
   }
   return createRenderBinding(getValue, next => setProp(el, key, next))
 }
@@ -992,7 +1003,7 @@ export function bindStyle(
   el: Element,
   getValue: () => string | Record<string, string | number> | null | undefined,
 ): Cleanup {
-  return createRenderBinding(getValue, next => setStyle(el, next))
+  return createTargetBinding(getValue, el, setStyle)
 }
 
 /**
@@ -1092,9 +1103,7 @@ export function createClassBinding(
   value: MaybeReactive<string | Record<string, boolean> | null | undefined>,
 ): void {
   if (isReactive(value)) {
-    createRenderBinding(value as () => string | Record<string, boolean> | null | undefined, next =>
-      setClass(el, next),
-    )
+    bindClass(el, value as () => string | Record<string, boolean> | null | undefined)
   } else {
     setClass(el, value)
   }
@@ -1124,7 +1133,7 @@ export function bindClass(
   el: Element,
   getValue: () => string | Record<string, boolean> | null | undefined,
 ): Cleanup {
-  return createRenderBinding(getValue, next => setClass(el, next))
+  return createTargetBinding(getValue, el, setClass)
 }
 
 /**

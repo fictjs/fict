@@ -44,10 +44,14 @@ function handleEffectFailure(err: unknown, root: RootContext | undefined): void 
 // A binding is both a graph node and the owner of its current cleanup list.
 // Keeping the operations on shared functions avoids per-binding closures for
 // preparation, commit, cleanup, final disposal and the graph disposer.
-interface ManagedEffect<T> extends EffectNode, EffectCleanupScope {
-  body: Effect
+type Commit<T> = (value: T) => void | Cleanup
+type Write<T, S> = (target: S, value: T) => void
+
+interface ManagedEffect<T, S = never> extends EffectNode, EffectCleanupScope {
+  // Prepared DOM bindings use the otherwise empty effect slot for their target.
+  body: Effect | S
   read: (() => T) | undefined
-  commit: ((value: T) => void | Cleanup) | undefined
+  commit: Commit<T> | Write<T, S> | undefined
   value: T | undefined
 }
 
@@ -69,12 +73,16 @@ function prepareRun<T>(this: ManagedEffect<T>): boolean {
   }
 }
 
-function commitRun<T>(node: ManagedEffect<T>): void {
+function commitRun<T, S>(node: ManagedEffect<T, S>): void {
   // User callbacks are ordinary function calls. Never expose the graph node
   // as their receiver or pass the prepared value to a plain effect.
   const { body, commit } = node
   try {
-    const cleanup = commit ? commit(node.value as T) : body()
+    if (commit && body !== noopCleanup) {
+      ;(commit as Write<T, S>)(body as S, node.value as T)
+      return
+    }
+    const cleanup = commit ? (commit as Commit<T>)(node.value as T) : (body as Effect)()
     if (typeof cleanup === 'function') (node.cleanups ??= []).push(cleanup)
   } catch (err) {
     handleEffectFailure(err, node.root)
@@ -93,14 +101,14 @@ function run<T>(this: ManagedEffect<T>): void {
   }
 }
 
-function createManagedEffect<T = void>(
-  fn: Effect,
+function createManagedEffect<T = void, S = never>(
+  fn: Effect | S,
   options?: EffectOptions,
   releaseUnobserved = false,
   prepare?: () => T,
-  commit?: (value: T) => void | Cleanup,
+  commit?: Commit<T> | Write<T, S>,
 ): () => void {
-  const node: ManagedEffect<T> = {
+  const node: ManagedEffect<T, S> = {
     fn: run,
     prepare: prepare ? prepareRun : undefined,
     runCleanup: drain,
@@ -170,7 +178,16 @@ export function createRenderBinding<T>(
 ): () => void {
   // Keep preparation and commit in the managed owner without allocating a
   // separate value cell and two forwarding closures for every DOM binding.
-  return createManagedEffect(noopCleanup, options, true, prepare, commit)
+  return createManagedEffect<T>(noopCleanup, options, true, prepare, commit)
+}
+
+/** Share a DOM writer without allocating a forwarding closure per binding. */
+export function createTargetBinding<T, S extends object>(
+  prepare: () => T,
+  target: S,
+  write: Write<T, S>,
+): Cleanup {
+  return createManagedEffect<T, S>(target, undefined, true, prepare, write)
 }
 
 /** Internal views which prepare their own roots/DOM before committing them. */
