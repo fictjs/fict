@@ -86,8 +86,8 @@ interface KeyedBlock<T = unknown> {
   identityKey: InternalListKey
   /** Dense position in the order most recently built, independent of sparse source indices. */
   position: number
-  /** DOM nodes belonging to this block */
-  nodes: Node[]
+  /** Retain direct nodes without a one-element array. */
+  nodes: Node | Node[]
   /** Root context for lifecycle management */
   root: RootContext
   /** A user-retained reader may outlive the row and its DOM. */
@@ -348,7 +348,8 @@ function destroyKeyedBlocks<T>(
     }
     if (remove) {
       try {
-        removeNodes(preserve ? block.nodes.filter(node => !preserve.has(node)) : block.nodes)
+        const nodes = asNodeList(block.nodes)
+        removeNodes(preserve ? nodes.filter(node => !preserve.has(node)) : nodes)
       } catch (error) {
         failure ??= { error }
       }
@@ -373,6 +374,16 @@ function mountKeyedBlocks<T>(
   return failure
 }
 
+function asNodeList(nodes: Node | Node[]): Node[] {
+  return Array.isArray(nodes) ? nodes : [nodes]
+}
+
+function addBlockNodes(dest: Node[], nodes: Node | Node[]): void {
+  if (Array.isArray(nodes)) {
+    for (const node of nodes) dest.push(node)
+  } else dest.push(nodes)
+}
+
 function writeBlockRange<T>(
   container: KeyedListContainer<T>,
   order: KeyedBlock<T>[],
@@ -380,9 +391,7 @@ function writeBlockRange<T>(
 ): void {
   nodes.length = 0
   nodes.push(container.startMarker)
-  for (const block of order) {
-    for (const node of block.nodes) nodes.push(node)
-  }
+  for (const block of order) addBlockNodes(nodes, block.nodes)
   nodes.push(container.endMarker)
 }
 
@@ -508,7 +517,7 @@ function createKeyedBlock<T>(
   }
   const nodeOwnerDocument = root.ownerDocument ?? hostRoot?.ownerDocument ?? document
   const prevRoot = pushRoot(root)
-  let nodes: Node[] | undefined
+  let nodes: Node | Node[] | undefined
 
   // First, isolate from parent effect to prevent child effects from being
   // purged when the outer effect (e.g., performDiff) re-runs
@@ -523,7 +532,7 @@ function createKeyedBlock<T>(
       if (isNodeLike(rendered, nodeOwnerDocument)) {
         // The DOM brand has already been checked, including foreign realms.
         // Only fragments need flattening (and hydration's claimed-node lookup).
-        nodes = rendered.nodeType === 11 ? toNodeArray(rendered, nodeOwnerDocument) : [rendered]
+        nodes = rendered.nodeType === 11 ? toNodeArray(rendered, nodeOwnerDocument) : rendered
       } else if (Array.isArray(rendered) && rendered.every(n => isNodeLike(n, nodeOwnerDocument))) {
         nodes = flattenFragments(rendered)
       } else {
@@ -547,7 +556,7 @@ function createKeyedBlock<T>(
       }
     }
     try {
-      if (nodes) removeNodes(nodes)
+      if (nodes) removeNodes(asNodeList(nodes))
     } catch (cleanupError) {
       if (typeof console !== 'undefined' && typeof console.error === 'function') {
         console.error('[fict] Failed to remove a rejected keyed list block.', cleanupError)
@@ -598,15 +607,22 @@ function reorderBySwap<T>(
   second: KeyedBlock<T>,
 ): boolean {
   if (first === second) return false
-  const firstNodes = first.nodes
-  const secondNodes = second.nodes
+  // moveNodesBefore can adopt a clone, even before a later move throws.
+  // Copy any fallback back to a direct block without retaining its array.
+  const firstNodes = asNodeList(first.nodes)
+  const secondNodes = asNodeList(second.nodes)
   if (firstNodes.length === 0 || secondNodes.length === 0) return false
   const lastFirst = firstNodes[firstNodes.length - 1]!
   const lastSecond = secondNodes[secondNodes.length - 1]!
   const afterFirst = lastFirst.nextSibling
   const afterSecond = lastSecond.nextSibling
-  moveNodesBefore(parent, firstNodes, afterSecond)
-  moveNodesBefore(parent, secondNodes, afterFirst)
+  try {
+    moveNodesBefore(parent, firstNodes, afterSecond)
+    moveNodesBefore(parent, secondNodes, afterFirst)
+  } finally {
+    if (firstNodes !== first.nodes) first.nodes = firstNodes[0]!
+    if (secondNodes !== second.nodes) second.nodes = secondNodes[0]!
+  }
   return true
 }
 
@@ -1081,7 +1097,7 @@ function createFineGrainedKeyedList<T>(
         if (canAppend) {
           const appendedNodes = container.nextNodes
           for (const block of createdBlocks) {
-            for (const node of block.nodes) appendedNodes.push(node)
+            addBlockNodes(appendedNodes, block.nodes)
           }
           if (appendedNodes.length > 0) {
             let inserted: Node[]
@@ -1096,6 +1112,11 @@ function createFineGrainedKeyedList<T>(
             let offset = 0
             for (const block of createdBlocks) {
               const nodes = block.nodes
+              if (!Array.isArray(nodes)) {
+                block.nodes = inserted[offset++]!
+                currentNodes.push(block.nodes)
+                continue
+              }
               const end = offset + nodes.length
               // Adoption preserves identity. Only a clone fallback needs to
               // replace the block's array, which may belong to the caller.
@@ -1116,7 +1137,7 @@ function createFineGrainedKeyedList<T>(
             // still considers these nodes attached, including a focused input.
             let transferred: Set<Node> | undefined
             for (const block of createdBlocks) {
-              for (const node of block.nodes) {
+              for (const node of asNodeList(block.nodes)) {
                 if (node.parentNode === parent) (transferred ??= new Set()).add(node)
               }
             }

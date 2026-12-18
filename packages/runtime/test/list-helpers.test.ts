@@ -29,6 +29,128 @@ describe('List Helpers', () => {
     document.body.appendChild(container)
   })
 
+  it('distinguishes single DOM nodes with a length property from node arrays', () => {
+    const rows = createSignal([1])
+    const form = document.createElement('form')
+    form.append(document.createElement('input'), document.createElement('input'))
+    const text = document.createTextNode('four')
+    const fragment = document.createDocumentFragment()
+    const a = document.createElement('aside')
+    const b = document.createElement('b')
+    fragment.append(a, b)
+    const c = document.createElement('span')
+    const elements = [c]
+    const list = createKeyedList<number>(
+      rows,
+      x => x,
+      item => {
+        switch (item()) {
+          case 1:
+            return form
+          case 2:
+            return text
+          case 3:
+            return fragment
+          case 4:
+            return elements
+          default:
+            return []
+        }
+      },
+    )
+    const verify = (...expected: Node[]) => {
+      const actual = Array.from(container.childNodes).slice(1, -1)
+      expect(actual.length).toBe(expected.length)
+      expected.forEach((n, i) => expect(actual[i]).toBe(n))
+    }
+    try {
+      container.append(list.marker)
+      list.flush?.()
+      verify(form)
+      batch(() => rows([1, 2, 3, 4, 5]))
+      verify(form, text, a, b, c)
+      batch(() => rows([3, 2, 1, 4, 5]))
+      verify(a, b, text, form, c)
+      batch(() => rows([3, 4, 1, 2, 5]))
+      verify(a, b, c, form, text)
+      batch(() => rows([2, 5, 4]))
+      verify(text, c)
+      expect(form.parentNode).toBeNull()
+      expect(form.length).toBe(2)
+      expect(elements).toEqual([c])
+      batch(() => rows([]))
+      verify()
+    } finally {
+      list.dispose()
+    }
+  })
+
+  it('preserves direct single nodes during key transfer and a failed staged render', () => {
+    const rows = createSignal([1, 2])
+    const a = document.createElement('input')
+    const b = document.createTextNode('retained')
+    const list = createKeyedList<number>(
+      rows,
+      x => x,
+      item => {
+        if (item() === 4) throw new Error('staged')
+        return item() === 2 ? b : a
+      },
+    )
+    try {
+      container.append(list.marker)
+      list.flush?.()
+      a.focus()
+      expect(() => batch(() => rows([3, 2, 4]))).toThrow('staged')
+      expect(a.parentNode).toBe(container)
+      expect(document.activeElement).toBe(a)
+      batch(() => rows([3, 2]))
+      expect(document.activeElement).toBe(a)
+      expect(a.nextSibling).toBe(b)
+      batch(() => rows([2]))
+      expect(a.parentNode).toBeNull()
+      expect(b.parentNode).toBe(container)
+    } finally {
+      list.dispose()
+    }
+  })
+
+  it('tracks an adopted fallback clone for a directly returned node', () => {
+    const rows = createSignal([1])
+    const other = document.implementation.createHTMLDocument('foreign')
+    const second = other.createElement('span')
+    second.textContent = '2'
+    const list = createKeyedList<number>(
+      rows,
+      x => x,
+      item => (item() === 2 ? second : document.createTextNode(String(item()))),
+    )
+    const insert = container.insertBefore.bind(container)
+    try {
+      container.append(list.marker)
+      list.flush?.()
+      container.insertBefore = ((node: Node, anchor: Node | null) => {
+        if (node === second) throw new Error('reject adopted node')
+        return insert(node, anchor)
+      }) as typeof container.insertBefore
+      batch(() => rows([1, 2]))
+      const clone = container.querySelector('span')
+      expect(clone).not.toBeNull()
+      expect(clone).not.toBe(second)
+      expect(clone?.ownerDocument).toBe(document)
+      expect(container.textContent).toBe('12')
+      batch(() => rows([2, 1]))
+      expect(list.startMarker.nextSibling).toBe(clone)
+      expect(container.textContent).toBe('21')
+      batch(() => rows([1]))
+      expect(clone?.parentNode).toBeNull()
+      expect(container.textContent).toBe('1')
+    } finally {
+      container.insertBefore = insert as typeof container.insertBefore
+      list.dispose()
+    }
+  })
+
   it('accepts DOM nodes, virtual nodes and mixed children from the same row renderer', () => {
     const rows = createSignal([1, 2, 3])
     const list = createKeyedList<number>(
