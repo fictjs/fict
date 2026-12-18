@@ -791,6 +791,59 @@ function createFineGrainedKeyedList<T>(
     else state.dispose()
   }
 
+  // Failed host mutations are recoverable, but recovery need not share
+  // the normal diff's execution frame.
+  const recoverRows = (
+    parent: ParentNode & Node,
+    createdBlocks: KeyedBlock<T>[],
+    blocks: KeyedListContainer<T>['blocks'],
+    prevOrderedBlocks: KeyedBlock<T>[],
+    nextOrderedBlocks: KeyedBlock<T>[],
+    patching: boolean,
+    updatedBlocks: { block: KeyedBlock<T>; item: T; index: number }[] | undefined,
+  ) => {
+    rollbackKeyedBlocks(createdBlocks, container.currentNodes)
+    if (inputs) {
+      // Retained keys never left the index. Only staged rows and their
+      // duplicate slots need to be removed before the next attempt.
+      for (const block of createdBlocks) blocks.delete(block.identityKey)
+      nextOrderedBlocks.length = 0
+      if (patching) {
+        // Removal callbacks may already have run. Only live rows can be
+        // restored, and the DOM may have moved before insertion failed.
+        container.orderedBlocks = prevOrderedBlocks.filter(
+          block => blocks.get(block.identityKey) === block,
+        )
+        container.nextNodes.length = 0
+        writeBlockRange(container, container.orderedBlocks, container.currentNodes)
+      }
+      if (container.duplicateKeyIdentities.size) {
+        const previousOccurrences = new Map<ListKey, number>()
+        for (const block of container.orderedBlocks) {
+          previousOccurrences.set(block.key, (previousOccurrences.get(block.key) ?? 0) + 1)
+        }
+        pruneDuplicateKeyIdentities(container, previousOccurrences)
+      }
+      for (const previous of updatedBlocks ?? []) {
+        const { block, item, index } = previous
+        updateBlockInputs(block, item, index)
+      }
+      if (patching && getUsableParent() === parent) {
+        try {
+          reconcileArrays(
+            parent,
+            [container.startMarker, ...collectBetween(), container.endMarker],
+            container.currentNodes,
+          )
+        } catch {
+          // A host can reject recovery moves too. Retire the remaining
+          // rows so a retry cannot reuse a half-committed ordering.
+          clearRows(parent)
+        }
+      }
+    }
+  }
+
   const performDiff = () => {
     if (!inputs) return
     // During SSR, render synchronously without waiting for DOM connection
@@ -1106,46 +1159,15 @@ function createFineGrainedKeyedList<T>(
           }
         }
       } catch (error) {
-        rollbackKeyedBlocks(createdBlocks, container.currentNodes)
-        if (inputs) {
-          // Retained keys never left the index. Only staged rows and their
-          // duplicate slots need to be removed before the next attempt.
-          for (const block of createdBlocks) blocks.delete(block.identityKey)
-          nextOrderedBlocks.length = 0
-          if (patching) {
-            // Removal callbacks may already have run. Only live rows can be
-            // restored, and the DOM may have moved before insertion failed.
-            container.orderedBlocks = prevOrderedBlocks.filter(
-              block => blocks.get(block.identityKey) === block,
-            )
-            container.nextNodes.length = 0
-            writeBlockRange(container, container.orderedBlocks, container.currentNodes)
-          }
-          if (container.duplicateKeyIdentities.size) {
-            const previousOccurrences = new Map<ListKey, number>()
-            for (const block of container.orderedBlocks) {
-              previousOccurrences.set(block.key, (previousOccurrences.get(block.key) ?? 0) + 1)
-            }
-            pruneDuplicateKeyIdentities(container, previousOccurrences)
-          }
-          for (const previous of updatedBlocks ?? []) {
-            const { block, item, index } = previous
-            updateBlockInputs(block, item, index)
-          }
-          if (patching && getUsableParent() === parent) {
-            try {
-              reconcileArrays(
-                parent,
-                [container.startMarker, ...collectBetween(), container.endMarker],
-                container.currentNodes,
-              )
-            } catch {
-              // A host can reject recovery moves too. Retire the remaining
-              // rows so a retry cannot reuse a half-committed ordering.
-              clearRows(parent)
-            }
-          }
-        }
+        recoverRows(
+          parent,
+          createdBlocks,
+          blocks,
+          prevOrderedBlocks,
+          nextOrderedBlocks,
+          patching,
+          updatedBlocks,
+        )
         throw error
       }
       // Mount failures are reported after committing every live row.
