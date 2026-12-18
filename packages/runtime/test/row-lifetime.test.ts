@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { batch, createEffect, createRoot, onCleanup, onMount } from '../src/index'
 import { createSignal, effectScope } from '../src/advanced'
-import { bindClass, bindProperty, createKeyedList } from '../src/internal'
+import { addEventListener, bindClass, bindProperty, createKeyedList } from '../src/internal'
 import { getCurrentRoot } from '../src/lifecycle'
 
 const collect = (globalThis as typeof globalThis & { gc?: () => void }).gc
@@ -211,4 +211,36 @@ describe('keyed row ownership', () => {
       }
     },
   )
+
+  it('unlinks first, last and singleton listeners across unrelated cleanup boundaries', () => {
+    const calls: string[] = []
+    const list = mountRow(el => {
+      const native = el.removeEventListener.bind(el)
+      el.removeEventListener = (name, fn, options) => {
+        calls.push(name)
+        native(name, fn, options)
+      }
+      const listen = (key: string) => addEventListener(el, key, () => {}, false)
+      const remove = (key: string) => addEventListener(el, key, null, false)
+      listen('a')
+      listen('b')
+      listen('c')
+      onCleanup(() => {
+        calls.push('first boundary')
+      })
+      listen('d')
+      onCleanup(() => {
+        calls.push('second boundary')
+      })
+      listen('e')
+      listen('f')
+      remove('a')
+      remove('d')
+      remove('f')
+      listen('g')
+      remove('b')
+    })
+    list.dispose()
+    expect(calls).toEqual(['a', 'd', 'f', 'b', 'g', 'e', 'second boundary', 'first boundary', 'c'])
+  })
 })

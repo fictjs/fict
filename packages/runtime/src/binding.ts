@@ -87,25 +87,25 @@ const SPREAD_STATE_CACHE = Symbol('fict:spread-state-cache')
 const EVENT_ERROR_ROOTS = new WeakMap<EventTarget, RootContext>()
 const EVENT_CLEANUPS = Symbol('fict:event-cleanups')
 
-interface EventGroup {
-  previous: EventGroup | undefined
-  last: OwnedEvent | undefined
+// The first entry marks a new cleanup group. Only cancellation of the
+// final entry of a still-registered group needs a separate placeholder.
+interface EventSlot {
+  prev: EventSlot | undefined
+  next: EventSlot | undefined
+  /** null during native installation, undefined if unowned or detached. */
+  first: boolean | 'empty' | null | undefined
 }
 
-interface OwnedEvent {
+interface OwnedEvent extends EventSlot {
   binding?: { current: OwnedEvent | undefined }
-  /** null during native installation, undefined if unowned or detached. */
-  group: EventGroup | null | undefined
   handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined
   rootRef: RootContext | undefined
   eventName: string
   node: Element
   /** Delegated property name or native option flags. */
   key: string | number
-  prev: OwnedEvent | undefined
-  next: OwnedEvent | undefined
 }
-type EventOwner = RootContext & { [EVENT_CLEANUPS]?: EventGroup | undefined }
+type EventOwner = RootContext & { [EVENT_CLEANUPS]?: EventSlot | undefined }
 type Invoker = EventListener & { [EVENT_CLEANUPS]: OwnedEvent }
 
 const DELEGATED_DATA_ONLY_MARKER = '__fictDataOnly'
@@ -2315,25 +2315,40 @@ function releaseEvent(node: Element, key: string, listener: EventListener | unde
 
 function unlinkEvent(entry: OwnedEvent): void {
   if (entry.binding) entry.binding.current = undefined
-  const { prev, next, group } = entry
-  if (!group) return
-  entry.group = undefined
-  entry.prev = entry.next = undefined
+  const { prev, next, first } = entry
+  if (first == null) return
+  const owner = entry.rootRef as EventOwner
+  entry.first = entry.prev = entry.next = undefined
+  if (first) {
+    if (next && !next.first) next.first = true
+    else {
+      // Its cleanup is still in the root stack. Keep the ordering slot but
+      // never the old event, handler, element, or registration root.
+      const empty: EventSlot = { prev, next, first: 'empty' }
+      if (prev) prev.next = empty
+      if (next) next.prev = empty
+      else owner[EVENT_CLEANUPS] = empty
+      return
+    }
+  }
   if (prev) prev.next = next
   if (next) next.prev = prev
-  else group.last = prev
+  else owner[EVENT_CLEANUPS] = prev
 }
 
-// runCleanupList restores the owning root before draining its stack. Pop a
-// single registration so failures and reentrant work keep normal LIFO order.
+// Pop one event before running host hooks so nested work sees the live tail.
 function cleanupEventGroup(): void {
   const owner = getCurrentRoot() as EventOwner
-  const group = owner[EVENT_CLEANUPS]!
-  const entry = group.last
-  if (entry) unlinkEvent(entry)
-  if (group.last) owner.cleanups.push(cleanupEventGroup)
-  else owner[EVENT_CLEANUPS] = group.previous
-  if (entry) removeOwnedEvent(entry)
+  const entry = owner[EVENT_CLEANUPS]!
+  const prev = (owner[EVENT_CLEANUPS] = entry.prev)
+  if (prev) prev.next = undefined
+  if (!entry.first) owner.cleanups.push(cleanupEventGroup)
+  if (entry.first !== 'empty') {
+    const event = entry as OwnedEvent
+    event.prev = event.first = undefined
+    if (event.binding) event.binding.current = undefined
+    removeOwnedEvent(event)
+  }
 }
 
 function removeOwnedEvent(entry: OwnedEvent): void {
@@ -2349,14 +2364,14 @@ function removeOwnedEvent(entry: OwnedEvent): void {
 }
 
 function ownEventCleanup(owner: EventOwner, entry: OwnedEvent): void {
-  const current = owner[EVENT_CLEANUPS]
-  const reuse = current && owner.cleanups[owner.cleanups.length - 1] === cleanupEventGroup
-  const group = reuse ? current : (owner[EVENT_CLEANUPS] = { previous: current, last: undefined })
-  const prev = group.last
-  entry.group = group
+  const tail = owner[EVENT_CLEANUPS]
+  const reuse = tail && owner.cleanups[owner.cleanups.length - 1] === cleanupEventGroup
+  const empty = reuse && tail.first === 'empty'
+  const prev = empty ? tail.prev : tail
+  entry.first = !reuse || !!empty
   entry.prev = prev
   if (prev) prev.next = entry
-  group.last = entry
+  owner[EVENT_CLEANUPS] = entry
   if (!reuse) registerRootCleanup(cleanupEventGroup)
 }
 
@@ -2394,13 +2409,13 @@ function installNativeListener(
   // can replace or cancel this binding during removal or registration.
   const entry = listener[EVENT_CLEANUPS]
   const capture = !!(flags & NATIVE_CAPTURE)
-  entry.group = null
+  entry.first = null
   const previous = nativeListenerSlot(node, name, flags, listener)
   let adding = false
   try {
     if (previous) {
       detachNativeListener(node, name, previous, flags)
-      if (entry.group !== null) return false
+      if (entry.first !== null) return false
     }
     adding = true
     node.addEventListener(name, listener, options)
@@ -2416,11 +2431,11 @@ function installNativeListener(
     }
     throw error
   }
-  if (entry.group !== null) {
+  if (entry.first !== null) {
     node.removeEventListener(name, listener, capture)
     return false
   }
-  entry.group = undefined
+  entry.first = undefined
   return true
 }
 
@@ -2527,10 +2542,10 @@ function detachNativeListener(node: Element, name: string, listener: Invoker, fl
   const entry = listener[EVENT_CLEANUPS]
   // An unfinished registration removes its own listener on return, even
   // if the host has not added it yet. Ignore dispatch inside the hook.
-  if (entry.group === null) {
+  if (entry.first === null) {
     entry.handler = undefined
     entry.rootRef = undefined
-    entry.group = undefined
+    entry.first = undefined
     return
   }
   unlinkEvent(entry)
@@ -2580,7 +2595,7 @@ function createEventInvoker(
   key: string | number = '',
 ): Invoker {
   const entry: OwnedEvent = {
-    group: undefined,
+    first: undefined,
     handler,
     rootRef,
     eventName,
