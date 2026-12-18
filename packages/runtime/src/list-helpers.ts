@@ -824,6 +824,7 @@ function createFineGrainedKeyedList<T>(
     patching: boolean,
     updatedBlocks: { block: KeyedBlock<T>; item: T; index: number }[] | undefined,
   ) => {
+    for (const block of createdBlocks) block.root.rollingBack = true
     rollbackKeyedBlocks(createdBlocks, container.currentNodes)
     if (inputs) {
       // Retained keys never left the index. Only staged rows and their
@@ -950,6 +951,7 @@ function createFineGrainedKeyedList<T>(
             },
           )
         } catch (error) {
+          for (const block of nextOrderedBlocks) block.root.rollingBack = true
           rollbackKeyedBlocks(nextOrderedBlocks)
           blocks.clear()
           nextOrderedBlocks.length = 0

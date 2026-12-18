@@ -37,6 +37,8 @@ export interface RootContext {
   suspended?: boolean
   graphSuspended?: boolean
   mountBoundary?: MountBoundary
+  /** Only set when abandoning a failed tree, never on a normal disposal. */
+  rollingBack?: boolean
   destroying?: boolean
   destroyed?: boolean
 }
@@ -356,6 +358,7 @@ export function createRoot<T>(
       value,
     }
   } catch (error) {
+    root.rollingBack = true
     tryRollback(destroyRoot, root, '[fict] Failed to roll back root initialization.')
     throw error
   }
@@ -493,6 +496,10 @@ export function handleError(err: unknown, info?: ErrorInfo, startRoot?: RootCont
         }
       }
     }
+    // Local handlers may handle their own cleanup. An ancestor must see
+    // the original rejection before it decides whether to render a fallback.
+    // Leave secondary errors to the rollback diagnostic for this subtree.
+    if (info?.source === 'cleanup' && root.rollingBack && !root.destroyed) break
     root = root.parent
   }
   // A boundary which fails while handling an error replaces the original

@@ -304,6 +304,7 @@ export function createVNodeReconciler(
           }
         }
       } catch (error) {
+        for (const block of plan.created) if (block.root) block.root.rollingBack = true
         tryRollback(
           disposeBlocks,
           plan.created,

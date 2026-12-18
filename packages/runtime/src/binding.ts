@@ -117,6 +117,7 @@ export function isRootDisposed(root: RootContext | undefined): boolean {
 }
 
 export function rollbackRootAfterFailure(root: RootContext): void {
+  root.rollingBack = true
   tryRollback(destroyRoot, root)
 }
 
@@ -1396,6 +1397,7 @@ export function createChildBinding(
       return work
     } catch (error) {
       if (prepared === work) prepared = undefined
+      root.rollingBack = true
       tryRollback(release, work)
       throw error
     }
@@ -1457,7 +1459,10 @@ export function createChildBinding(
         if (plan.committed && plan.blocks.length && !disposed) {
           work.plan = undefined
           activeRelease = releaseEvaluation
-        } else tryRollback(release, work)
+        } else {
+          work.root.rollingBack = true
+          tryRollback(release, work)
+        }
         throw error
       }
     })

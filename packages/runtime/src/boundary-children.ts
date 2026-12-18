@@ -2,20 +2,11 @@ import { isReactive, reactive } from './binding'
 import { Fragment } from './jsx'
 import type { RootContext } from './lifecycle'
 import { unwrapProps } from './props'
-import { reportRollbackFailure, tryRollback } from './rollback'
+import { tryRollback } from './rollback'
 import type { BaseProps, FictNode } from './types'
 
 export function rollbackBoundaryAttempt(root: RootContext, dispose: () => void): void {
-  // Do not let a secondary cleanup start another fallback before the original
-  // error reaches the boundary. Local handlers still run first. destroyRoot
-  // clears this last-resort handler along with the failed attempt.
-  if (!root.destroyed && !root.destroying) {
-    ;(root.errorHandlers ??= []).unshift((error, info) => {
-      if (info?.source !== 'cleanup') return false
-      reportRollbackFailure('[fict] Failed to clean up a rejected boundary.', error)
-      return true
-    })
-  }
+  root.rollingBack = true
   tryRollback(dispose, undefined)
 }
 

@@ -2048,6 +2048,8 @@ export function finishRenderScope(scope: EffectScopeNode, complete: boolean): vo
   activeSub = undefined
   if (!complete) {
     // This runs in finally while the render error is still propagating.
+    const root = getCurrentRoot()
+    if (root) root.rollingBack = true
     tryRollback(disposeNode, scope, '[fict] Failed to roll back a rejected render scope.')
     return
   }
