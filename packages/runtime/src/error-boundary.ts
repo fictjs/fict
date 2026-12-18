@@ -1,5 +1,5 @@
 import { isReactive, setEventErrorRoot } from './binding'
-import { readBoundaryChildren } from './boundary-children'
+import { readBoundaryChildren, rollbackBoundaryAttempt } from './boundary-children'
 import { createElement } from './dom'
 import { createEffect } from './effect'
 import {
@@ -160,7 +160,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
       }
     } catch (err) {
       popStreamBoundary()
-      destroyAttempt()
+      rollbackBoundaryAttempt(root, destroyAttempt)
       // Fall back immediately on render errors, avoid infinite recursion
       if (renderingFallback || generation !== renderGeneration) {
         throw err
