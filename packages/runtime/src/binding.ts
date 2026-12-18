@@ -2711,6 +2711,7 @@ export function createPortal(
       deferRootRefAssignments(root)
       let nodes: Node[] = []
       let committed = false
+      let rejecting = false
       try {
         const output = render()
         if (inactive()) return
@@ -2725,20 +2726,20 @@ export function createPortal(
         currentRoot = root
         committed = true
       } catch (err) {
-        if (!isAsyncRejection(err) && handleSuspend(err as any, root)) return
-        if (!handleError(err, { source: 'renderChild' }, root)) throw err
+        rejecting = true
+        handleChildError(err, root)
+        rejecting = false
       } finally {
         popRoot(prev)
         if (committed) {
           flushDeferredRefAssignments(root)
           flushOnMount(root)
-        } else {
-          releaseChildNodes(root, nodes)
-        }
+        } else if (rejecting) rollbackChildNodes(root, nodes)
+        else releaseChildNodes(root, nodes)
       }
     })
   } catch (error) {
-    portalDispose()
+    tryRollback(portalDispose, undefined)
     throw error
   }
 

@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 
 import {
   batch,
@@ -6,6 +6,7 @@ import {
   createRoot,
   mergeProps,
   onCleanup,
+  onDestroy,
   onMount,
   prop,
   type MergedProps,
@@ -233,6 +234,67 @@ describe('public portal and props contracts', () => {
       portal.dispose()
     }
     expect(target.childNodes).toHaveLength(0)
+  })
+
+  it.each(['render', 'mount'])('removes the rejected portal without masking a %s error', phase => {
+    const host = document.createElement('div')
+    const initial = document.createTextNode('untouched')
+    host.append(initial)
+    const failure = new Error(phase)
+    const cleanup = vi.fn(() => {
+      throw new Error('cleanup')
+    })
+    const logger = vi.spyOn(console, 'error').mockImplementation(() => {
+      throw new Error('logger')
+    })
+    try {
+      expect(() =>
+        createPortal(() => {
+          onDestroy(cleanup)
+          if (phase === 'render') throw failure
+          onMount(() => {
+            throw failure
+          })
+          return 'new'
+        }, host),
+      ).toThrow(failure)
+      expect(host.childNodes).toHaveLength(1)
+      expect(host.firstChild).toBe(initial)
+      expect(cleanup).toHaveBeenCalledOnce()
+      expect(logger).toHaveBeenCalledOnce()
+    } finally {
+      logger.mockRestore()
+    }
+  })
+
+  it('can retry a portal update after both preparation and cleanup failed', () => {
+    const host = document.createElement('div')
+    const value = createSignal(0)
+    const failure = new Error('portal')
+    const cleanup = new Error('cleanup')
+    const logger = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const portal = createPortal(() => {
+      if (value() === 1) {
+        onDestroy(() => {
+          throw cleanup
+        })
+        throw failure
+      }
+      return String(value())
+    }, host)
+    try {
+      const previous = host.firstChild
+      expect(() => batch(() => value(1))).toThrow(failure)
+      expect(host.firstChild).toBe(previous)
+      expect(host.textContent).toBe('0')
+      expect(logger).toHaveBeenCalledWith(expect.any(String), cleanup)
+      batch(() => value(2))
+      expect(host.textContent).toBe('2')
+    } finally {
+      logger.mockRestore()
+      portal.dispose()
+    }
+    expect(host.childNodes).toHaveLength(0)
   })
 
   it('reports a missing selector before running portal children', () => {
