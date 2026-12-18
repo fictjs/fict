@@ -37,8 +37,6 @@ import {
   flushDeferredRefAssignments,
   flushOnMount,
   getCurrentRoot,
-  handleError,
-  handleSuspend,
   pushRoot,
   popRoot,
   registerRootCleanup,
@@ -48,7 +46,7 @@ import {
 import { toNodeArray, removeNodes, insertNodesBefore, takeHydratedInsertStart } from './node-ops'
 import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
-import { computed, untrack, isAsyncRejection } from './signal'
+import { computed, untrack } from './signal'
 import type { Cleanup, FictNode, FictVNode } from './types'
 import { createVNodeReconciler } from './vnode-reconcile'
 
@@ -601,6 +599,16 @@ export function insertBetween(
 // Conditional Rendering
 // ============================================================================
 
+function rejectBranch(error: unknown, root: RootContext): void {
+  try {
+    handleChildError(error, root)
+  } catch (failure) {
+    rollbackRootAfterFailure(root)
+    throw failure
+  }
+  destroyRoot(root)
+}
+
 /**
  * Create a conditional rendering binding.
  * Efficiently renders one of two branches based on a condition.
@@ -698,17 +706,8 @@ export function createConditional(
       // the conditional effect own child dependencies.
       output = trackBranchReads ? render() : untrack(render)
     } catch (err) {
-      try {
-        if (!isAsyncRejection(err) && handleSuspend(err as any, root)) {
-          return { root: null, nodes: [], handled: true }
-        }
-        if (handleError(err, { source: 'renderChild' }, root)) {
-          return { root: null, nodes: [], handled: true }
-        }
-        throw err
-      } finally {
-        destroyRoot(root)
-      }
+      rejectBranch(err, root)
+      return { root: null, nodes: [], handled: true }
     } finally {
       popRoot(prevRender)
     }
@@ -725,17 +724,8 @@ export function createConditional(
         handled: false,
       }
     } catch (err) {
-      try {
-        if (!isAsyncRejection(err) && handleSuspend(err as any, root)) {
-          return { root: null, nodes: [], handled: true }
-        }
-        if (handleError(err, { source: 'renderChild' }, root)) {
-          return { root: null, nodes: [], handled: true }
-        }
-        throw err
-      } finally {
-        destroyRoot(root)
-      }
+      rejectBranch(err, root)
+      return { root: null, nodes: [], handled: true }
     } finally {
       popRoot(prevCreate)
     }
@@ -775,10 +765,8 @@ export function createConditional(
       }
     } catch (err) {
       if (!inserted) {
-        removeNodes(nodes)
-        if (root) {
-          destroyRoot(root)
-        }
+        tryRollback(removeNodes, nodes)
+        if (root) rollbackRootAfterFailure(root)
         currentNodes = previousNodes
         currentRoot = previousRoot
       }
@@ -843,17 +831,7 @@ export function createConditional(
         committed = true
       } catch (err) {
         currentNodes = collectBetween()
-        try {
-          if (!isAsyncRejection(err) && handleSuspend(err as any, root)) {
-            return
-          }
-          if (handleError(err, { source: 'renderChild' }, root)) {
-            return
-          }
-          throw err
-        } finally {
-          destroyRoot(root)
-        }
+        rejectBranch(err, root)
       } finally {
         popRoot(prev)
         if (committed) {
@@ -894,7 +872,7 @@ export function createConditional(
   try {
     dispose = createRenderTransaction(runConditional)
   } catch (error) {
-    clearCurrentBranch()
+    tryRollback(clearCurrentBranch, undefined)
     throw error
   } finally {
     restoreHydrationClaims()

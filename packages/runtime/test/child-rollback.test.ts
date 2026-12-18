@@ -2,9 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { createSignal, reactive } from '../src/advanced'
 import { createChildBinding } from '../src/binding'
-import { insert, insertBetween } from '../src/compiled-children'
+import { createConditional, insert, insertBetween } from '../src/compiled-children'
 import { assign } from '../src/compiled-props'
 import { createElement } from '../src/dom'
+import { withHydration, __fictEnterHydration, __fictExitHydration } from '../src/hydration'
 import { registerErrorHandler } from '../src/lifecycle'
 import { batch, onDestroy, onMount, render } from '../src/index'
 
@@ -211,4 +212,122 @@ describe('compiled child rollback', () => {
       }
     },
   )
+})
+
+describe('conditional rollback', () => {
+  it.each(['render', 'create', 'insert'])(
+    'keeps the previous branch on a rejected %s and failed cleanup',
+    phase => {
+      const host = document.createElement('div')
+      const show = createSignal(false)
+      const failure = new Error(phase)
+      const cleanup = vi.fn(() => {
+        throw new Error('cleanup')
+      })
+      const logger = vi.spyOn(console, 'error').mockImplementation(() => {
+        throw new Error('reporter')
+      })
+      let reject = true
+      const handle = createConditional(
+        show,
+        () => {
+          if (reject) {
+            onDestroy(cleanup)
+            if (phase === 'render') throw failure
+          }
+          return 'new'
+        },
+        value => {
+          if (reject && phase === 'create' && value === 'new') throw failure
+          return createElement(value)
+        },
+        () => 'old',
+      )
+      host.append(handle.marker)
+      handle.flush?.()
+      const old = host.firstChild?.nextSibling
+      const insert = host.insertBefore.bind(host)
+      const spy = vi.spyOn(host, 'insertBefore').mockImplementation((node, ref) => {
+        const inserted = insert(node, ref)
+        if (phase === 'insert' && reject) throw failure
+        return inserted
+      })
+      try {
+        expect(() => batch(() => show(true))).toThrow(failure)
+        expect(host.textContent).toBe('old')
+        expect(host.firstChild?.nextSibling).toBe(old)
+        expect(cleanup).toHaveBeenCalledOnce()
+        reject = false
+        batch(() => show(false))
+        batch(() => show(true))
+        expect(host.textContent).toBe('new')
+      } finally {
+        spy.mockRestore()
+        logger.mockRestore()
+        handle.dispose()
+      }
+      expect(cleanup).toHaveBeenCalledOnce()
+    },
+  )
+
+  it('preserves a rejected branch while claiming a server range', () => {
+    const host = document.createElement('div')
+    const start = document.createComment('start')
+    const end = document.createComment('end')
+    host.append(start, 'server', end)
+    const failure = new Error('hydrate')
+    const cleanup = vi.fn(() => {
+      throw new Error('cleanup')
+    })
+    const logger = vi.spyOn(console, 'error').mockImplementation(() => {})
+    __fictEnterHydration()
+    try {
+      expect(() =>
+        withHydration(host, () =>
+          createConditional(
+            () => true,
+            () => {
+              onDestroy(cleanup)
+              throw failure
+            },
+            createElement,
+            undefined,
+            start,
+            end,
+          ),
+        ),
+      ).toThrow(failure)
+      expect(cleanup).toHaveBeenCalledOnce()
+      expect(start.parentNode).toBe(host)
+      expect(end.parentNode).toBe(host)
+    } finally {
+      __fictExitHydration()
+      logger.mockRestore()
+    }
+  })
+  it('keeps the original mount failure during initial conditional setup', () => {
+    const failure = new Error('mount')
+    const cleanup = vi.fn(() => {
+      throw new Error('cleanup')
+    })
+    const logger = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(() =>
+        createConditional(
+          () => true,
+          () => {
+            onMount(() => {
+              throw failure
+            })
+            onDestroy(cleanup)
+            return 'content'
+          },
+          createElement,
+        ),
+      ).toThrow(failure)
+      expect(cleanup).toHaveBeenCalledOnce()
+    } finally {
+      logger.mockRestore()
+    }
+  })
 })
