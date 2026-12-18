@@ -169,7 +169,6 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
       let ownedNodes: Node[] = []
       let currentHydratedNodes: Node[] | undefined
       let committed = false
-      let rejecting = false
       try {
         const ownerDocument = root.ownerDocument ?? document
         const createValue = () => materializeChild(value, createElement, ownerDocument)
@@ -217,18 +216,16 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
         initialHydrating = false
         committed = true
       } catch (err) {
-        rejecting = true
         if (initialHydrating) {
           currentNodes = collectCurrentChildren()
           ownedNodes = []
           initialHydrating = false
         }
         handleChildError(err, root)
-        rejecting = false
       } finally {
         popRoot(prev)
         if (committed) flushOnMount(root)
-        else if (rejecting) rollbackChildNodes(root, ownedNodes)
+        else if (root.rollingBack) rollbackChildNodes(root, ownedNodes)
         else releaseChildNodes(root, ownedNodes)
       }
     })

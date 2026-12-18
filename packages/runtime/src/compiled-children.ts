@@ -360,11 +360,11 @@ export function insert(
       } catch (err) {
         initialHydrating = false
         handleChildError(err, root)
-        release()
+        if (!root.rollingBack) release()
       } finally {
         popRoot(prev)
         if (committed) flushOnMount(root)
-        // Handled and cancelled attempts have already released their nodes.
+        // Only a rejected child still needs rollback after restoring the parent.
         else if (!released) tryRollback(release, undefined)
       }
     })
@@ -569,11 +569,11 @@ export function insertBetween(
           initialHydrating = false
         }
         handleChildError(err, root)
-        release()
+        if (!root.rollingBack) release()
       } finally {
         popRoot(prev)
         if (committed) flushOnMount(root)
-        // Handled and cancelled attempts have already released their nodes.
+        // Only a rejected child still needs rollback after restoring the parent.
         else if (!released) tryRollback(release, undefined)
       }
     })
@@ -602,11 +602,10 @@ export function insertBetween(
 function rejectBranch(error: unknown, root: RootContext): void {
   try {
     handleChildError(error, root)
-  } catch (failure) {
-    rollbackRootAfterFailure(root)
-    throw failure
+  } finally {
+    if (root.rollingBack) rollbackRootAfterFailure(root)
+    else destroyRoot(root)
   }
-  destroyRoot(root)
 }
 
 /**

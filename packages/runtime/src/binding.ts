@@ -1260,12 +1260,20 @@ export function nodesBetween(start: Node, end: Node): Node[] {
   return nodes
 }
 
-// A handled render has no outstanding failure. Its cleanup must still report
-// errors normally, including when a Suspense boundary accepted the token.
 export function handleChildError(error: unknown, root: RootContext): void {
-  if (!isAsyncRejection(error) && handleSuspend(error as Parameters<typeof handleSuspend>[0], root))
-    return
-  if (!handleError(error, { source: 'renderChild' }, root)) throw error
+  let handled = false
+  try {
+    handled =
+      (!isAsyncRejection(error) &&
+        handleSuspend(error as Parameters<typeof handleSuspend>[0], root)) ||
+      handleError(error, { source: 'renderChild' }, root)
+    if (!handled) throw error
+  } finally {
+    // A boundary can replace the owning view synchronously. Its rejected
+    // children must not replace the fallback again with a cleanup failure.
+    // Handlers that keep the owner alive still receive normal cleanup errors.
+    if (!handled || root.parent?.destroyed) root.rollingBack = true
+  }
 }
 
 export function rollbackChildNodes(root: RootContext, nodes: Node[]): void {
@@ -2716,7 +2724,6 @@ export function createPortal(
       deferRootRefAssignments(root)
       let nodes: Node[] = []
       let committed = false
-      let rejecting = false
       try {
         const output = render()
         if (inactive()) return
@@ -2731,15 +2738,13 @@ export function createPortal(
         currentRoot = root
         committed = true
       } catch (err) {
-        rejecting = true
         handleChildError(err, root)
-        rejecting = false
       } finally {
         popRoot(prev)
         if (committed) {
           flushDeferredRefAssignments(root)
           flushOnMount(root)
-        } else if (rejecting) rollbackChildNodes(root, nodes)
+        } else if (root.rollingBack) rollbackChildNodes(root, nodes)
         else releaseChildNodes(root, nodes)
       }
     })

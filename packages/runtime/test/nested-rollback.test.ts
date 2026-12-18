@@ -1,10 +1,18 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { createSignal, reactive } from '../src/advanced'
-import { insert, insertBetween } from '../src/compiled-children'
+import { createConditional, insert, insertBetween } from '../src/compiled-children'
 import { assign } from '../src/compiled-props'
 import { createElement } from '../src/dom'
-import { batch, createEffect, createRoot, ErrorBoundary, onDestroy, render } from '../src/index'
+import {
+  batch,
+  createEffect,
+  createPortal,
+  createRoot,
+  ErrorBoundary,
+  onDestroy,
+  render,
+} from '../src/index'
 import { createKeyedList } from '../src/list-helpers'
 import { registerErrorHandler } from '../src/lifecycle'
 import { dynamic } from './compiled-child'
@@ -21,6 +29,11 @@ describe('rollback under a mounted error boundary', () => {
       'insert',
       'between',
       'assigned',
+      'insert component',
+      'between component',
+      'assigned component',
+      'conditional',
+      'portal',
     ])('delivers one %s failure if ' + phase + ' cleanup also fails', mode => {
       const host = document.createElement('div')
       const reject = createSignal(false)
@@ -77,9 +90,15 @@ describe('rollback under a mounted error boundary', () => {
           return { type: fail, props: {} }
         }
         const box = document.createElement('div')
-        if (mode === 'insert') insert(box, read, createElement)
-        else if (mode === 'assigned') assign(box, { children: reactive(read) })
-        else if (mode === 'between') {
+        if (mode === 'conditional') {
+          const branch = createConditional(reject, fail, createElement, () => 'ready')
+          box.append(branch.marker)
+          branch.flush?.()
+          onDestroy(branch.dispose)
+        } else if (mode === 'portal') createPortal(read, box)
+        else if (mode.startsWith('insert')) insert(box, read, createElement)
+        else if (mode.startsWith('assigned')) assign(box, { children: reactive(read) })
+        else if (mode.startsWith('between')) {
           const start = document.createComment('start')
           const end = document.createComment('end')
           box.append(start, end)
