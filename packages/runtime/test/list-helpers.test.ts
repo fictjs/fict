@@ -115,6 +115,91 @@ describe('List Helpers', () => {
     }
   })
 
+  it.each(['before', 'detached', 'after'])(
+    'rolls back a rejected move without cloning a live row (%s)',
+    phase => {
+      const rows = createSignal([1, 2, 3])
+      const suffix = createSignal('a')
+      const list = createKeyedList<number>(
+        rows,
+        id => id,
+        read => {
+          const node = document.createElement('span')
+          createEffect(() => {
+            node.textContent = read() + suffix()
+          })
+          return node
+        },
+      )
+      try {
+        container.append(list.marker)
+        list.flush?.()
+        const first = container.firstElementChild!
+        const failure = new Error('rejected move')
+        let reject = true
+        Object.defineProperty(container, 'moveBefore', {
+          configurable: true,
+          value(node: Node, anchor: Node | null) {
+            if (node === first && reject) {
+              reject = false
+              if (phase === 'detached') container.removeChild(node)
+              if (phase === 'after') container.insertBefore(node, anchor)
+              throw failure
+            }
+            container.insertBefore(node, anchor)
+          },
+        })
+        expect(() => batch(() => rows([3, 2, 1]))).toThrow(failure)
+        expect(container.children).toHaveLength(3)
+        expect(container.firstElementChild).toBe(first)
+        expect(container.textContent).toBe('1a2a3a')
+        batch(() => rows([3, 2, 1]))
+        batch(() => suffix('b'))
+        expect(container.lastElementChild).toBe(first)
+        expect(container.textContent).toBe('3b2b1b')
+      } finally {
+        list.dispose()
+      }
+      expect(container.childNodes).toHaveLength(0)
+    },
+  )
+
+  it('rolls back an append when the host throws after inserting the original row', () => {
+    const rows = createSignal([1])
+    const first = document.createElement('span')
+    const second = document.createElement('span')
+    const list = createKeyedList<number>(
+      rows,
+      id => id,
+      read => (read() === 1 ? first : second),
+    )
+    const insert = container.insertBefore.bind(container)
+    try {
+      container.append(list.marker)
+      list.flush?.()
+      const failure = new Error('rejected append')
+      let reject = true
+      container.insertBefore = ((node: Node, anchor: Node | null) => {
+        const result = insert(node, anchor)
+        if (reject && node === second) {
+          reject = false
+          throw failure
+        }
+        return result
+      }) as typeof container.insertBefore
+      expect(() => batch(() => rows([1, 2]))).toThrow(failure)
+      expect(container.children).toHaveLength(1)
+      expect(container.firstElementChild).toBe(first)
+      expect(second.parentNode).toBeNull()
+      batch(() => rows([1, 2]))
+      expect(container.children).toHaveLength(2)
+      expect(container.lastElementChild).toBe(second)
+    } finally {
+      container.insertBefore = insert as typeof container.insertBefore
+      list.dispose()
+    }
+  })
+
   it('tracks an adopted fallback clone for a directly returned node', () => {
     const rows = createSignal([1])
     const other = document.implementation.createHTMLDocument('foreign')

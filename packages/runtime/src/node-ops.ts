@@ -112,11 +112,18 @@ export function insertNodeBefore(parent: Node, nodeToInsert: Node, anchorNode: N
   if (nodeToInsert.ownerDocument !== doc && doc) {
     doc.adoptNode(nodeToInsert)
   }
-  try {
+  // A failed move must reach the caller's rollback. Cloning a retained
+  // node would lose its bindings and can leave the original in the range.
+  if (nodeToInsert.parentNode === parent) {
     moveChildBefore(parent, nodeToInsert, anchorNode)
     return nodeToInsert
+  }
+  try {
+    parent.insertBefore(nodeToInsert, anchorNode)
+    return nodeToInsert
   } catch (e: unknown) {
-    if (doc) {
+    // A host may throw after forwarding the insertion to the DOM.
+    if (doc && nodeToInsert.parentNode !== parent) {
       try {
         const clone = doc.importNode(nodeToInsert, true)
         parent.insertBefore(clone, anchorNode)
