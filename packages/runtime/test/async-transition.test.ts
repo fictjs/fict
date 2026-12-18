@@ -30,6 +30,82 @@ const drain = async () => {
 }
 
 describe('causal async transitions', () => {
+  it('keeps each cause in a wide transition without rescanning every prior input', async () => {
+    const n = 512
+    const signals = Array.from({ length: n }, () => createSignal(0))
+    const request = deferred<number>()
+    let subscriber: ReactiveNode | undefined
+    const owner = createRoot(() => {
+      const result = createAsyncMemo(() => {
+        subscriber = getActiveSub()
+        const count = signals.reduce((sum, read) => sum + read(), 0)
+        return count ? request.promise : 0
+      })
+      result.state()
+      return { result, first: useTransition(), last: useTransition() }
+    })
+    disposers.push(owner.dispose)
+    const { result, first, last } = owner.value
+    let visits = 0
+    first[1](() => {
+      signals[0]!(1)
+      const causes = subscriber!.transitionWork!.causes
+      const values = causes[Symbol.iterator].bind(causes)
+      Object.defineProperty(causes, Symbol.iterator, {
+        configurable: true,
+        value: function* () {
+          for (const item of values()) {
+            visits++
+            yield item
+          }
+        },
+      })
+      try {
+        for (let i = 1; i < n; i++) signals[i]!(1)
+      } finally {
+        Reflect.deleteProperty(causes, Symbol.iterator)
+      }
+      expect(causes.size).toBe(n)
+    })
+    last[1](() => signals[n - 1]!(2))
+    await drain()
+    expect([first[0](), last[0]()]).toEqual([true, true])
+    expect(result.state().status).toBe('refreshing')
+    request.resolve(3)
+    await drain()
+    expect(result()).toBe(3)
+    expect([first[0](), last[0]()]).toEqual([false, false])
+    expect(visits).toBeLessThan(n * 3)
+  })
+
+  it('bounds superseded causes while keeping the final urgent write independent', async () => {
+    const input = createSignal(0)
+    const request = deferred<number>()
+    let subscriber: ReactiveNode | undefined
+    const owner = createRoot(() => {
+      const result = createAsyncMemo(() => {
+        subscriber = getActiveSub()
+        return input() ? request.promise : 0
+      })
+      result.state()
+      return { result, change: useTransition() }
+    })
+    disposers.push(owner.dispose)
+    const {
+      change: [pending, start],
+    } = owner.value
+    start(() => {
+      for (let i = 1; i <= 2048; i++) input(i)
+      expect(subscriber!.transitionWork!.causes.size).toBeLessThanOrEqual(8)
+    })
+    input(2049)
+    await drain()
+    expect(pending()).toBe(false)
+    request.resolve(5)
+    await drain()
+    expect(owner.value.result()).toBe(5)
+  })
+
   it('does not retain transition metadata for an input without any subscribers', async () => {
     let source: ReactiveNode | undefined
     const owner = createRoot(() => {

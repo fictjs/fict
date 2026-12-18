@@ -99,6 +99,7 @@ type TransitionWrite = Set<TransitionScope>
 interface TransitionWork {
   run: typeof runTransitionWork
   causes: Set<TransitionWrite>
+  pruneAt: number
   releases: Map<TransitionScope, () => void>
 }
 
@@ -775,8 +776,9 @@ function recordTransitionWrite(node: ReactiveNode, includeSelf = false): void {
   // New subscribers read the settled value. With no current consumer there
   // is nothing to schedule. A superseded capture must still be invalidated.
   const write = includeSelf || node.subs ? captureTransitionContext() : undefined
-  if (!write && !node.transitionWrite) return
-  node.transitionWrite?.clear()
+  const previous = node.transitionWrite
+  if (!write && !previous) return
+  previous?.clear()
   node.transitionWrite = write
   if (!write) return
   const stack: ReactiveNode[] = []
@@ -792,12 +794,20 @@ function recordTransitionWrite(node: ReactiveNode, includeSelf = false): void {
     visited.add(sub)
     const work = (sub.transitionWork ??= {
       causes: new Set(),
+      pruneAt: 8,
       releases: new Map(),
       run: runTransitionWork,
     })
-    causes: for (const old of work.causes) {
-      for (const scope of old) if (scope.active) continue causes
-      work.causes.delete(old)
+    // Fan-in can reach thousands of writes before the first flush. Remove
+    // known replacements in constant time and compact the rest at geometric
+    // thresholds. Consumption always rechecks validity, even between sweeps.
+    if (previous) work.causes.delete(previous)
+    if (work.causes.size >= work.pruneAt) {
+      causes: for (const old of work.causes) {
+        for (const scope of old) if (scope.active) continue causes
+        work.causes.delete(old)
+      }
+      work.pruneAt = Math.max(8, work.causes.size * 2)
     }
     work.causes.add(write)
     if (
