@@ -668,6 +668,16 @@ function createElementWithContext(
     }
   }
 
+  return createNonComponentElement(vnode, namespace, ownerDocument)
+}
+
+// Keep the generic fragment and intrinsic fallback out of the common path
+// for compiled components that return DOM nodes directly.
+function createNonComponentElement(
+  vnode: FictVNode,
+  namespace: NamespaceContext,
+  ownerDocument: Document,
+): DOMElement {
   // Fragment
   if (vnode.type === Fragment) {
     const frag = ownerDocument.createDocumentFragment()
