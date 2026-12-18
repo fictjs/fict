@@ -5,7 +5,7 @@
  * They provide low-level primitives for DOM node manipulation without rebuilding.
  */
 
-import { insert } from './binding'
+import { insert } from './compiled-children'
 import { createElement, createElementInNamespace, createElementInParentNamespace } from './dom'
 import { isNodeLike } from './dom-guards'
 import { resolveParentRenderNamespace } from './dom-namespace'

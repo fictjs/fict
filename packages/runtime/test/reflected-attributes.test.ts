@@ -13,7 +13,7 @@ describe.each(['production', 'development'])('native attributes in %s', mode => 
     vi.resetModules()
     const { batch, render } = await import('../src/index')
     const { createSignal, reactive } = await import('../src/advanced')
-    const { assign, spread } = await import('../src/binding')
+    const { assign, spread } = await import('../src/compiled-props')
     return { batch, render, createSignal, reactive, assign, spread }
   }
 

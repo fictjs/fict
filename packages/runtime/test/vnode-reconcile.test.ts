@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import { createSignal, reactive } from '../src/advanced'
-import { bindVNodeProps, createChildBinding, insert, spread } from '../src/binding'
+import { bindVNodeProps, createChildBinding } from '../src/binding'
+import { spread } from '../src/compiled-props'
+import { insert } from '../src/compiled-children'
 import { createElement, hydrateComponent } from '../src/dom'
 import { batch, createRoot, createEffect, onCleanup, onMount, render } from '../src/index'
 import { registerSelectValueSetter } from '../src/select-value'

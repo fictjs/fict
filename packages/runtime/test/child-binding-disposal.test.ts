@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import { batch, createEffect, onCleanup, render } from '../src/index'
 import { createSignal, reactive } from '../src/advanced'
-import { insert, insertBetween, createChildBinding, assign } from '../src/binding'
+import { createChildBinding } from '../src/binding'
+import { assign } from '../src/compiled-props'
+import { insert, insertBetween } from '../src/compiled-children'
 import { createElement } from '../src/dom'
 import type { FictNode } from '../src/types'
 

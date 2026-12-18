@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createAsyncMemo, type AsyncMemo } from '../src/async-memo'
-import { reactive, insertBetween, createConditional, spread } from '../src/binding'
+import { reactive } from '../src/binding'
+import { spread } from '../src/compiled-props'
+import { insertBetween, createConditional } from '../src/compiled-children'
 import { createElement } from '../src/dom'
 import {
   ErrorBoundary as RuntimeErrorBoundary,

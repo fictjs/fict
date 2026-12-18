@@ -12,7 +12,7 @@
  * @packageDocumentation
  */
 
-import { assign as __fictAssign } from './binding'
+import { assign as __fictAssign } from './compiled-props'
 
 // ============================================================================
 // Core Primitives (also exported from main, but needed by compiler)
@@ -131,15 +131,13 @@ export {
   __fictReactive,
   nonReactive,
   reactive,
-  insert,
-  insertBetween,
-  createConditional,
   createPortal,
-  spread,
   classList,
   isReactive,
   unwrap,
 } from './binding'
+export { insert, insertBetween, createConditional } from './compiled-children'
+export { spread } from './compiled-props'
 
 export function assign(
   node: Element,

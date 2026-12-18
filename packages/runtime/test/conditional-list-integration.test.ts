@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 
-import { createConditional } from '../src/binding'
+import { createConditional } from '../src/compiled-children'
 import { createElement } from '../src/dom'
 import { createEffect } from '../src/effect'
 import { createKeyedList } from '../src/list-helpers'

@@ -21,8 +21,6 @@ import {
   resolveNamespacedAttribute,
 } from './constants'
 import { DelegatedEventNames } from './delegated-events'
-// Reference the hoisted renderer only at call time. An eager registration
-// would keep the entire DOM runtime alive in state-only bundles.
 import { createElement } from './dom'
 import { isNodeLike } from './dom-guards'
 import { assertValidDOMAttributeName } from './dom-names'
@@ -30,17 +28,11 @@ import { resolveParentRenderNamespace } from './dom-namespace'
 import { createRenderBinding, createRenderTransaction, createTargetBinding } from './effect'
 import { isPropGetter, isNonReactiveFn, isExplicitReactiveFn, reactive } from './function-markers'
 import {
-  HYDRATED_TEMPLATE_NODE,
   claimChildRange,
-  claimConditionalRange,
-  hydratedRangeFragment,
   hydrateFragment,
-  claimText,
   getPendingHydrationRepairToken,
   suppressHydrationClaimsForPendingRepair,
   finalizePendingHydrationRepair,
-  hydrateChildren,
-  __fictIsHydrating,
   hydrateRange,
   isHydratingActive,
 } from './hydration'
@@ -63,7 +55,7 @@ import {
   withRootContext,
   type RootContext,
 } from './lifecycle'
-import { toNodeArray, removeNodes, insertNodesBefore, takeHydratedInsertStart } from './node-ops'
+import { toNodeArray, removeNodes, insertNodesBefore } from './node-ops'
 import { runOutsideComponentRender } from './render-phase'
 import { __fictIsSSR } from './resume-context'
 import { batch } from './scheduler'
@@ -72,7 +64,7 @@ import {
   registerSelectValueSetter,
   syncSelectValue,
 } from './select-value'
-import { computed, signal, untrack, isSignal, isComputed, isAsyncRejection } from './signal'
+import { signal, untrack, isSignal, isComputed, isAsyncRejection } from './signal'
 import type { Cleanup, FictNode, FictVNode } from './types'
 import { createVNodeReconciler, type VNodePlan } from './vnode-reconcile'
 
@@ -82,7 +74,6 @@ const STYLE_CACHE = Symbol('fict:style')
 const CLASS_STATE_CACHE = Symbol('fict:class-state')
 const EVENT_LISTENER_CACHE = Symbol('fict:event-listener-cache')
 const REF_ASSIGN_CACHE = Symbol('fict:ref-assign-cache')
-const CHILDREN_BINDING_CACHE = Symbol('fict:children-binding-cache')
 const SPREAD_STATE_CACHE = Symbol('fict:spread-state-cache')
 const EVENT_ERROR_ROOTS = new WeakMap<EventTarget, RootContext>()
 const EVENT_CLEANUPS = Symbol('fict:event-cleanups')
@@ -111,7 +102,7 @@ type Invoker = EventListener & { [EVENT_CLEANUPS]: OwnedEvent }
 const DELEGATED_DATA_ONLY_MARKER = '__fictDataOnly'
 const DELEGATED_DATA_PLAIN_MARKER = '__fictDataOnlyPlain'
 
-function configureRootForDOMParent(
+export function configureRootForDOMParent(
   root: RootContext,
   parent: Node | null | undefined,
   fallbackOwner: Document,
@@ -120,11 +111,11 @@ function configureRootForDOMParent(
   root.renderNamespace = resolveParentRenderNamespace(parent, root.renderNamespace)
 }
 
-function isRootDisposed(root: RootContext | undefined): boolean {
+export function isRootDisposed(root: RootContext | undefined): boolean {
   return root?.destroying === true || root?.destroyed === true
 }
 
-function rollbackRootAfterFailure(root: RootContext): void {
+export function rollbackRootAfterFailure(root: RootContext): void {
   try {
     destroyRoot(root)
   } catch (cleanupError) {
@@ -143,19 +134,13 @@ type EventHost = Element & {
   [EVENT_LISTENER_CACHE]?: Invoker | Invoker[] | NativeListenerIndex | undefined
 }
 
-interface ChildrenBindingState {
-  cleanup: Cleanup
-  value: (next: FictNode) => void
-  owner: RootContext | undefined
-}
-
 interface AssignedRefState {
   cleanup: Cleanup
   owner: RootContext | undefined
   value: (next: unknown) => void
 }
 
-interface SpreadLayer {
+export interface SpreadLayer {
   owner: RootContext | undefined
   props: Record<string, unknown>
   excludedProps?: ReadonlySet<string> | undefined
@@ -163,10 +148,12 @@ interface SpreadLayer {
   skipChildren: boolean
 }
 
+type ChildWriter = (node: Element, value: FictNode) => void
+
 interface SpreadState {
   // Only spread() layers may assign children. Keep the writer through removal
   // of their last layer so it can still release the previous child range.
-  writeChildren?: typeof updateChildrenBinding
+  writeChildren?: ChildWriter
   retained?: string[]
   layers: SpreadLayer[]
   prevProps: Record<string, unknown>
@@ -230,7 +217,7 @@ export function isStandardEventKey(prop: string): boolean {
 
 const STYLE_PROP_CACHE = new Map<string, string>()
 const hasOwn = Object.prototype.hasOwnProperty
-const propertyIsEnumerable = Object.prototype.propertyIsEnumerable
+export const propertyIsEnumerable = Object.prototype.propertyIsEnumerable
 
 function readDangerouslySetInnerHTML(
   value: unknown,
@@ -465,7 +452,11 @@ export function setText(textNode: Text, value: unknown): void {
 const RELEASED_VALUE = Symbol('fict:released-value')
 type ReleasedTextarea = HTMLTextAreaElement & { [RELEASED_VALUE]?: string }
 
-function syncTextareaDefault(el: Element, release = false, props?: Record<string, unknown>): void {
+export function syncTextareaDefault(
+  el: Element,
+  release = false,
+  props?: Record<string, unknown>,
+): void {
   if (el.localName !== 'textarea') return
   const field = el as ReleasedTextarea
   if (
@@ -1255,7 +1246,7 @@ function materializeArrayItems(
   return Array.from(fragment.childNodes)
 }
 
-function isPrimitiveChild(value: FictNode): boolean {
+export function isPrimitiveChild(value: FictNode): boolean {
   return (
     value == null ||
     typeof value === 'string' ||
@@ -1265,7 +1256,7 @@ function isPrimitiveChild(value: FictNode): boolean {
   )
 }
 
-function nodesBetween(start: Node, end: Node): Node[] {
+export function nodesBetween(start: Node, end: Node): Node[] {
   const nodes: Node[] = []
   for (let node = start.nextSibling; node && node !== end; node = node.nextSibling) {
     nodes.push(node)
@@ -1273,7 +1264,7 @@ function nodesBetween(start: Node, end: Node): Node[] {
   return nodes
 }
 
-function releaseChildNodes(root: RootContext | null, nodes: Node[]): void {
+export function releaseChildNodes(root: RootContext | null, nodes: Node[]): void {
   try {
     if (root) destroyRoot(root)
   } finally {
@@ -1281,7 +1272,7 @@ function releaseChildNodes(root: RootContext | null, nodes: Node[]): void {
   }
 }
 
-function materializeChild(
+export function materializeChild(
   value: FictNode,
   create: CreateElementFn | undefined,
   owner: Document,
@@ -1296,7 +1287,7 @@ function materializeChild(
   return owner.createTextNode(String(value))
 }
 
-function resolveReactiveNode(node: FictNode, ancestors?: Set<() => unknown>): FictNode {
+export function resolveReactiveNode(node: FictNode, ancestors?: Set<() => unknown>): FictNode {
   return isReactive(node)
     ? ancestors?.has(node)
       ? null
@@ -1304,578 +1295,6 @@ function resolveReactiveNode(node: FictNode, ancestors?: Set<() => unknown>): Fi
     : Array.isArray(node)
       ? node.map(child => resolveReactiveNode(child, ancestors))
       : node
-}
-
-function containsKeyedVNode(node: FictNode): boolean {
-  return Array.isArray(node)
-    ? node.some(containsKeyedVNode)
-    : node != null && typeof node === 'object' && 'type' in node && node.key !== undefined
-}
-
-/**
- * Insert reactive content into a parent element.
- * This is a simpler API than createChildBinding for basic cases.
- *
- * @param parent - The parent element to insert into
- * @param getValue - Function that returns the value to render
- * @param markerOrCreateElement - Optional marker node to insert before, or createElementFn
- * @param createElementFn - Optional function to create DOM elements (when marker is provided)
- */
-export function insert(
-  parent: ParentNode & Node,
-  getValue: () => FictNode,
-  markerOrCreateElement?: Node | CreateElementFn,
-  createElementFn?: CreateElementFn,
-): Cleanup {
-  const hostRoot = getCurrentRoot()
-  const parentOwnerDocument = parent.ownerDocument ?? document
-  let marker: Node
-  let ownsMarker = false
-  let createFn: CreateElementFn | undefined = createElementFn
-
-  if (isNodeLike(markerOrCreateElement, parentOwnerDocument)) {
-    marker = markerOrCreateElement
-    createFn = createElementFn
-  } else {
-    marker = parentOwnerDocument.createComment('fict:insert')
-    parent.appendChild(marker)
-    createFn = markerOrCreateElement as CreateElementFn | undefined
-    ownsMarker = true
-  }
-  const markerOwnerDocument = marker.ownerDocument ?? parentOwnerDocument
-
-  let currentNodes: Node[] = []
-  let currentText: Text | null = null
-  let currentRoot: RootContext | null = null
-  let keyed: ReturnType<typeof createVNodeReconciler> | undefined
-  let initialHydrating = __fictIsHydrating()
-  let disposed = false
-
-  const expectedMarker = (marker as Node & { [HYDRATED_TEMPLATE_NODE]?: Node })[
-    HYDRATED_TEMPLATE_NODE
-  ]
-  const expectedPreviousSibling = expectedMarker?.previousSibling
-  const hydratedPreviousSibling = marker.previousSibling
-  if (
-    __fictIsHydrating() &&
-    !ownsMarker &&
-    expectedMarker?.nodeType === 8 &&
-    hydratedPreviousSibling?.nodeType === 3
-  ) {
-    const expectedStaticPrefix =
-      expectedPreviousSibling?.nodeType === 3 ? (expectedPreviousSibling as Text).data : ''
-    const hydratedText = hydratedPreviousSibling as Text
-    if (hydratedText.data.startsWith(expectedStaticPrefix)) {
-      if (expectedStaticPrefix.length === 0) {
-        currentText = hydratedText
-        currentNodes = [currentText]
-      } else {
-        const dynamicText = hydratedText.data.slice(expectedStaticPrefix.length)
-        // A nullish, boolean or empty value rendered no text on the server. Only
-        // split off a node when the server merged dynamic text into the prefix.
-        if (dynamicText.length > 0) {
-          hydratedText.data = expectedStaticPrefix
-          currentText = markerOwnerDocument.createTextNode(dynamicText)
-          marker.parentNode?.insertBefore(currentText, marker)
-          currentNodes = [currentText]
-        }
-      }
-    }
-  }
-
-  const readValue = (): FictNode => {
-    const value = getValue()
-    return Array.isArray(value) ? resolveReactiveNode(value) : value
-  }
-
-  const clearCurrentNodes = (keepKeys = false) => {
-    const root = currentRoot
-    const nodes = currentNodes
-    currentRoot = null
-    currentNodes = []
-    try {
-      if (!keepKeys && keyed) {
-        const previous = keyed
-        keyed = undefined
-        previous.dispose()
-      }
-    } finally {
-      releaseChildNodes(root, nodes)
-    }
-  }
-
-  // An arbitrary JavaScript collection can produce keyed VNodes even when the
-  // compiler cannot specialize its mapping operation. Keep their instances
-  // under the insertion owner across successive evaluation roots.
-  const reconcileKeys = (value: FictNode, root: RootContext, hydrating: boolean): boolean => {
-    if (!createFn || !Array.isArray(value) || !containsKeyedVNode(value)) return false
-    keyed ??= createVNodeReconciler(createFn, hostRoot, markerOwnerDocument)
-    const reconciler = keyed
-    const plan = untrack(() => reconciler.prepare(value))
-    try {
-      clearCurrentNodes(true)
-      if (disposed || isRootDisposed(root)) {
-        destroyRoot(root)
-        return true
-      }
-      currentRoot = root
-      currentText = null
-      untrack(() => reconciler.commit(plan, marker, hydrating))
-      return true
-    } finally {
-      reconciler.discard(plan)
-    }
-  }
-
-  const setTextNode = (textValue: string, shouldInsert: boolean, parentNode: ParentNode & Node) => {
-    if (!currentText) {
-      currentText = (parentNode.ownerDocument ?? markerOwnerDocument).createTextNode(textValue)
-    } else if (currentText.data !== textValue) {
-      currentText.data = textValue
-      syncSelectValue(currentText)
-    }
-
-    if (!shouldInsert) {
-      clearCurrentNodes()
-      return
-    }
-
-    if (currentNodes.length === 1 && currentNodes[0] === currentText) {
-      return
-    }
-
-    clearCurrentNodes()
-    const insertedNodes = insertNodesBefore(parentNode, [currentText], marker)
-    currentText = (insertedNodes[0] as Text | undefined) ?? currentText
-    currentNodes = insertedNodes
-  }
-
-  const hydrateInitialContent = (start: Node, root: RootContext): void => {
-    const prev = pushRoot(root)
-    let primitive = false
-    let reconciled = false
-    let committed = false
-    try {
-      const fragment = hydrateRange(start, marker, markerOwnerDocument, () =>
-        hydrateFragment(markerOwnerDocument, () => {
-          // A helper or children getter can itself create template nodes, so
-          // evaluation must run inside the same range as materialization.
-          const value = readValue()
-          primitive = isPrimitiveChild(value)
-          if (primitive) {
-            if (value != null && typeof value !== 'boolean') {
-              const text = String(value)
-              claimText(text, () => markerOwnerDocument.createTextNode(text))
-            }
-          } else if (reconcileKeys(value, root, true)) {
-            reconciled = true
-          } else if (createFn) {
-            // The DOM array path preserves live hydration nodes and gives
-            // reactive functions their own child binding without reparenting.
-            untrack(() => createFn!(isReactive(value) ? [value] : value))
-          }
-        }),
-      )
-      currentNodes = reconciled ? [] : toNodeArray(fragment, markerOwnerDocument)
-      currentText =
-        primitive && currentNodes.length === 1 && currentNodes[0]?.nodeType === 3
-          ? (currentNodes[0] as Text)
-          : null
-      currentRoot = primitive ? null : root
-      initialHydrating = false
-      if (primitive) destroyRoot(root)
-      committed = !primitive
-    } catch (error) {
-      rollbackRootAfterFailure(root)
-      throw error
-    } finally {
-      popRoot(prev)
-      if (committed) flushOnMount(root)
-    }
-  }
-
-  let dispose: Cleanup
-  try {
-    dispose = createRenderTransaction(() => {
-      if (disposed || isRootDisposed(hostRoot)) return
-      const parentNode = marker.parentNode as (ParentNode & Node) | null
-      const root = createRootContext(hostRoot)
-      configureRootForDOMParent(root, parentNode ?? parent, markerOwnerDocument)
-      const hydrationStart = takeHydratedInsertStart(marker)
-      if (isHydratingActive() && initialHydrating && hydrationStart && createFn) {
-        hydrateInitialContent(currentText ?? hydrationStart, root)
-        return
-      }
-      const evaluationRoot = pushRoot(root)
-      let value: FictNode
-      try {
-        value = readValue()
-      } catch (error) {
-        rollbackRootAfterFailure(root)
-        throw error
-      } finally {
-        popRoot(evaluationRoot)
-      }
-      if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
-        destroyRoot(root)
-        return
-      }
-      if (isPrimitiveChild(value)) {
-        destroyRoot(root)
-        if (currentRoot) clearCurrentNodes()
-        if (!parentNode) {
-          clearCurrentNodes()
-          return
-        }
-        const textValue = value == null || typeof value === 'boolean' ? '' : String(value)
-        const shouldInsert = value != null && typeof value !== 'boolean'
-        setTextNode(textValue, shouldInsert, parentNode)
-        initialHydrating = false
-        return
-      }
-
-      try {
-        if (
-          Array.isArray(value) &&
-          withRootContext(root, () => reconcileKeys(value, root, false))
-        ) {
-          initialHydrating = false
-          flushOnMount(root)
-          return
-        }
-        clearCurrentNodes()
-      } catch (error) {
-        if (currentRoot !== root) rollbackRootAfterFailure(root)
-        throw error
-      }
-      if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
-        destroyRoot(root)
-        return
-      }
-
-      const prev = pushRoot(root)
-      let nodes: Node[] = []
-      let committed = false
-      let released = false
-      const release = () => {
-        if (released) return
-        released = true
-        if (currentRoot === root) currentRoot = null
-        if (currentNodes === nodes) currentNodes = []
-        releaseChildNodes(root, nodes)
-      }
-      try {
-        const ownerDocument = root.ownerDocument ?? markerOwnerDocument
-        const hydrationScopeHost =
-          isHydratingActive() &&
-          initialHydrating &&
-          value !== null &&
-          typeof value === 'object' &&
-          !Array.isArray(value) &&
-          typeof (value as FictVNode).type === 'function' &&
-          marker.previousSibling?.nodeType === 1 &&
-          (marker.previousSibling as Element).localName.toLowerCase() === 'fict-host' &&
-          (marker.previousSibling as Element).hasAttribute('data-fict-host')
-            ? marker.previousSibling
-            : null
-        const createValue = () => materializeChild(value, createFn, ownerDocument)
-
-        let newNode: Node | Node[]
-        if (hydrationScopeHost && parentNode) {
-          newNode = hydrateRange(
-            hydrationScopeHost,
-            marker,
-            parentNode.ownerDocument ?? markerOwnerDocument,
-            () => untrack(createValue),
-          )
-        } else {
-          newNode = untrack(createValue)
-        }
-
-        nodes = toNodeArray(newNode, ownerDocument)
-        if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
-          release()
-          return
-        }
-        if (root.suspended && !root.graphSuspended) {
-          initialHydrating = false
-          release()
-          return
-        }
-        if (parentNode && !hydrationScopeHost) {
-          nodes = insertNodesBefore(parentNode, nodes, marker)
-        }
-        if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
-          release()
-          return
-        }
-        currentRoot = root
-        currentNodes = nodes
-        initialHydrating = false
-        committed = true
-      } catch (err) {
-        initialHydrating = false
-        if (!isAsyncRejection(err) && handleSuspend(err as any, root)) {
-          release()
-          return
-        }
-        if (handleError(err, { source: 'renderChild' }, root)) {
-          release()
-          return
-        }
-        release()
-        throw err
-      } finally {
-        popRoot(prev)
-        if (committed) {
-          flushOnMount(root)
-        } else {
-          release()
-        }
-      }
-    })
-  } catch (error) {
-    try {
-      clearCurrentNodes()
-    } finally {
-      if (ownsMarker) marker.parentNode?.removeChild(marker)
-    }
-    throw error
-  }
-
-  const cleanup = () => {
-    if (disposed) return
-    disposed = true
-    try {
-      dispose()
-    } finally {
-      try {
-        clearCurrentNodes()
-      } finally {
-        if (ownsMarker) {
-          marker.parentNode?.removeChild(marker)
-        }
-      }
-    }
-  }
-  registerRootCleanup(cleanup)
-  return cleanup
-}
-
-/**
- * Insert reactive content between two marker comments.
- * Supports hydration by claiming existing nodes between markers.
- */
-export function insertBetween(
-  start: Comment,
-  end: Comment,
-  getValue: () => FictNode,
-  createElementFn?: CreateElementFn,
-): Cleanup {
-  const hostRoot = getCurrentRoot()
-  const markerOwnerDocument = start.ownerDocument ?? end.ownerDocument ?? document
-  let currentNodes: Node[] = []
-  let currentText: Text | null = null
-  let currentRoot: RootContext | null = null
-  let initialHydrating = __fictIsHydrating()
-  let disposed = false
-
-  const collectBetween = () => nodesBetween(start, end)
-
-  const clearCurrentNodes = () => {
-    const root = currentRoot
-    const nodes = currentNodes
-    currentRoot = null
-    currentNodes = []
-    releaseChildNodes(root, nodes)
-  }
-
-  const setTextNode = (textValue: string, shouldInsert: boolean) => {
-    const parentNode = start.parentNode as (ParentNode & Node) | null
-    if (!currentText) {
-      currentText = (parentNode?.ownerDocument ?? markerOwnerDocument).createTextNode(textValue)
-    } else if (currentText.data !== textValue) {
-      currentText.data = textValue
-      syncSelectValue(currentText)
-    }
-
-    if (!shouldInsert) {
-      clearCurrentNodes()
-      return
-    }
-
-    if (currentNodes.length === 1 && currentNodes[0] === currentText) {
-      return
-    }
-
-    clearCurrentNodes()
-    if (parentNode) {
-      const insertedNodes = insertNodesBefore(parentNode, [currentText], end)
-      currentText = (insertedNodes[0] as Text | undefined) ?? currentText
-      currentNodes = insertedNodes
-    }
-  }
-
-  let dispose: Cleanup
-  try {
-    dispose = createRenderTransaction(() => {
-      if (disposed || isRootDisposed(hostRoot)) return
-      const parentNode = start.parentNode as (ParentNode & Node) | null
-      const root = createRootContext(hostRoot)
-      configureRootForDOMParent(root, parentNode, markerOwnerDocument)
-      const evaluationRoot = pushRoot(root)
-      let value: FictNode
-      try {
-        value = getValue()
-      } catch (error) {
-        rollbackRootAfterFailure(root)
-        if (initialHydrating) {
-          currentNodes = collectBetween()
-          initialHydrating = false
-        }
-        throw error
-      } finally {
-        popRoot(evaluationRoot)
-      }
-      if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
-        destroyRoot(root)
-        return
-      }
-      if (isPrimitiveChild(value)) {
-        destroyRoot(root)
-        if (isHydratingActive() && initialHydrating && parentNode) {
-          const existing = collectBetween()
-          if (existing.length > 0) {
-            currentNodes = existing
-            const only = existing.length === 1 ? existing[0] : null
-            currentText = only && only.nodeType === 3 ? (only as Text) : null
-          }
-        }
-        if (currentRoot) clearCurrentNodes()
-        if (!parentNode) {
-          clearCurrentNodes()
-          return
-        }
-        const textValue = value == null || typeof value === 'boolean' ? '' : String(value)
-        const shouldInsert = value != null && typeof value !== 'boolean'
-        setTextNode(textValue, shouldInsert)
-        initialHydrating = false
-        return
-      }
-
-      try {
-        clearCurrentNodes()
-      } catch (error) {
-        rollbackRootAfterFailure(root)
-        throw error
-      }
-      if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
-        destroyRoot(root)
-        return
-      }
-
-      const prev = pushRoot(root)
-      let nodes: Node[]
-      let ownedNodes: Node[] = []
-      let committed = false
-      let released = false
-      const release = () => {
-        if (released) return
-        released = true
-        if (currentRoot === root) currentRoot = null
-        if (currentNodes === ownedNodes) currentNodes = []
-        releaseChildNodes(root, ownedNodes)
-      }
-      try {
-        let newNode: Node | Node[] = undefined as unknown as Node | Node[]
-        const ownerDocument = parentNode?.ownerDocument ?? markerOwnerDocument
-        const createValue = () => materializeChild(value, createElementFn, ownerDocument)
-
-        if (isHydratingActive() && initialHydrating && parentNode) {
-          hydrateRange(
-            start.nextSibling,
-            end,
-            parentNode.ownerDocument ?? markerOwnerDocument,
-            () => {
-              newNode = untrack(createValue)
-            },
-          )
-        } else {
-          newNode = untrack(createValue)
-        }
-
-        nodes = toNodeArray(newNode, ownerDocument)
-        if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
-          release()
-          return
-        }
-        ownedNodes = nodes
-        if (root.suspended && !root.graphSuspended) {
-          if (initialHydrating) {
-            currentNodes = collectBetween()
-            ownedNodes = []
-            initialHydrating = false
-          }
-          release()
-          return
-        }
-        if (parentNode && !initialHydrating) {
-          nodes = insertNodesBefore(parentNode, nodes, end)
-        }
-        ownedNodes = initialHydrating ? collectBetween() : nodes
-        if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
-          release()
-          return
-        }
-        currentRoot = root
-        currentNodes = ownedNodes
-        initialHydrating = false
-        committed = true
-      } catch (err) {
-        if (initialHydrating) {
-          currentNodes = collectBetween()
-          ownedNodes = []
-          initialHydrating = false
-        }
-        if (!isAsyncRejection(err) && handleSuspend(err as any, root)) {
-          release()
-          return
-        }
-        if (handleError(err, { source: 'renderChild' }, root)) {
-          release()
-          return
-        }
-        release()
-        throw err
-      } finally {
-        popRoot(prev)
-        if (committed) {
-          flushOnMount(root)
-        } else {
-          release()
-        }
-      }
-    })
-  } catch (error) {
-    const root = currentRoot
-    const nodes = currentNodes
-    currentRoot = null
-    currentNodes = []
-    releaseChildNodes(root, nodes)
-    throw error
-  }
-
-  const cleanup = () => {
-    if (disposed) return
-    disposed = true
-    try {
-      dispose()
-    } finally {
-      clearCurrentNodes()
-    }
-  }
-  registerRootCleanup(cleanup)
-  return cleanup
 }
 
 /**
@@ -2795,13 +2214,6 @@ export function bindRef(el: Element, ref: unknown, registerCleanup = true): Clea
   }
 }
 
-function resolveAssignedChildrenValue(value: FictNode | undefined): FictNode {
-  if (typeof value === 'function') {
-    return isReactive(value) ? (value as () => FictNode)() : null
-  }
-  return value ?? null
-}
-
 function resolveAssignedRefValue(value: unknown): unknown {
   if (isReactive(value)) {
     return (value as () => unknown)()
@@ -2834,229 +2246,6 @@ function createAssignedRefState(
   }
 }
 
-function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindingState {
-  const hostRoot = getCurrentRoot()
-  const revision = signal(0)
-  let version = 0
-  let currentNodes: Node[] = []
-  let currentText: Text | null = null
-  let currentRoot: RootContext | null = null
-  let initialHydrating = __fictIsHydrating()
-  let disposed = false
-
-  const collectCurrentChildren = (): Node[] => Array.from(node.childNodes)
-
-  const clearCurrentNodes = () => {
-    const root = currentRoot
-    const nodes = currentNodes
-    currentRoot = null
-    currentNodes = []
-    currentText = null
-    releaseChildNodes(root, nodes)
-  }
-
-  const setTextNode = (textValue: string, shouldInsert: boolean) => {
-    if (!shouldInsert) {
-      clearCurrentNodes()
-      if (node.childNodes.length > 0) {
-        node.replaceChildren()
-        syncSelectValue(node)
-      }
-      initialHydrating = false
-      return
-    }
-
-    if (isHydratingActive() && initialHydrating) {
-      const hydratedNodes = collectCurrentChildren()
-      if (hydratedNodes.length === 1 && hydratedNodes[0]?.nodeType === 3) {
-        const hydratedText = hydratedNodes[0] as Text
-        if (hydratedText.data !== textValue) {
-          hydratedText.data = textValue
-        }
-        currentText = hydratedText
-        currentNodes = [hydratedText]
-        initialHydrating = false
-        return
-      }
-    }
-
-    const textNode = currentText ?? (node.ownerDocument ?? document).createTextNode(textValue)
-    if (textNode.data !== textValue) {
-      textNode.data = textValue
-      syncSelectValue(textNode)
-    }
-
-    if (currentNodes.length === 1 && currentNodes[0] === textNode) {
-      currentText = textNode
-      return
-    }
-
-    clearCurrentNodes()
-
-    node.replaceChildren(textNode)
-    syncSelectValue(node)
-    currentText = textNode
-    currentNodes = [textNode]
-    initialHydrating = false
-  }
-
-  let dispose: Cleanup
-  try {
-    dispose = createRenderTransaction(() => {
-      if (disposed || isRootDisposed(hostRoot)) return
-      revision()
-      if (assigned === undefined) return
-      const root = createRootContext(hostRoot)
-      configureRootForDOMParent(root, node, node.ownerDocument ?? document)
-      const evaluationRoot = pushRoot(root)
-      let value: FictNode
-      try {
-        value = resolveAssignedChildrenValue(assigned)
-      } catch (error) {
-        if (initialHydrating) {
-          currentNodes = collectCurrentChildren()
-          initialHydrating = false
-        }
-        rollbackRootAfterFailure(root)
-        throw error
-      } finally {
-        popRoot(evaluationRoot)
-      }
-      if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
-        destroyRoot(root)
-        return
-      }
-      if (isPrimitiveChild(value)) {
-        destroyRoot(root)
-        const textValue = value == null || typeof value === 'boolean' ? '' : String(value)
-        const shouldInsert = value != null && typeof value !== 'boolean'
-        setTextNode(textValue, shouldInsert)
-        // The child effect can run after assign() has released the live value.
-        syncTextareaDefault(node)
-        return
-      }
-
-      try {
-        clearCurrentNodes()
-      } catch (error) {
-        rollbackRootAfterFailure(root)
-        throw error
-      }
-      if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
-        destroyRoot(root)
-        return
-      }
-
-      const prev = pushRoot(root)
-      let nodes: Node[]
-      let ownedNodes: Node[] = []
-      let currentHydratedNodes: Node[] | undefined
-      let committed = false
-      try {
-        const ownerDocument = root.ownerDocument ?? document
-        const createValue = () => materializeChild(value, createElement, ownerDocument)
-
-        const newNode =
-          isHydratingActive() && initialHydrating
-            ? hydrateChildren(node, () => untrack(createValue))
-            : untrack(createValue)
-
-        nodes = toNodeArray(newNode, ownerDocument)
-        ownedNodes = nodes
-        if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
-          return
-        }
-        if (root.suspended && !root.graphSuspended) {
-          if (initialHydrating) {
-            currentNodes = collectCurrentChildren()
-            ownedNodes = []
-            initialHydrating = false
-          }
-          return
-        }
-
-        if (initialHydrating) {
-          const hydratedNodes = collectCurrentChildren()
-          const reuseHydratedNodes =
-            hydratedNodes.length === nodes.length &&
-            nodes.every((candidate, index) => candidate === hydratedNodes[index])
-          if (reuseHydratedNodes) {
-            currentHydratedNodes = hydratedNodes
-          } else {
-            node.replaceChildren(...nodes)
-          }
-        } else {
-          node.replaceChildren(...nodes)
-        }
-        syncTextareaDefault(node)
-        syncSelectValue(node)
-        ownedNodes = currentHydratedNodes ?? nodes
-        if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
-          return
-        }
-        currentRoot = root
-        currentNodes = ownedNodes
-        initialHydrating = false
-        committed = true
-      } catch (err) {
-        if (initialHydrating) {
-          currentNodes = collectCurrentChildren()
-          ownedNodes = []
-          initialHydrating = false
-        }
-        if (!isAsyncRejection(err) && handleSuspend(err as any, root)) return
-        if (!handleError(err, { source: 'renderChild' }, root)) throw err
-      } finally {
-        popRoot(prev)
-        if (committed) flushOnMount(root)
-        else releaseChildNodes(root, ownedNodes)
-      }
-    })
-  } catch (error) {
-    clearCurrentNodes()
-    throw error
-  }
-
-  return {
-    owner: hostRoot,
-    value(next) {
-      if (assigned === next) return
-      assigned = next
-      // Retire the old subtree before a property can replace its contents.
-      // A version also handles removing and restoring the same child in a batch.
-      revision(++version)
-      if (next === undefined) clearCurrentNodes()
-    },
-    cleanup() {
-      if (disposed) return
-      disposed = true
-      try {
-        dispose()
-      } finally {
-        clearCurrentNodes()
-      }
-    },
-  }
-}
-
-function updateChildrenBinding(node: Element, value: FictNode): void {
-  const host = node as { [CHILDREN_BINDING_CACHE]?: ChildrenBindingState }
-  const state = host[CHILDREN_BINDING_CACHE]
-  if (state && state.owner === getCurrentRoot()) return state.value(value)
-  if (state) {
-    delete host[CHILDREN_BINDING_CACHE]
-    state.cleanup()
-  }
-  if (value === undefined) return
-
-  const next = untrack(() => bindAssignedChildren(node, value))
-  host[CHILDREN_BINDING_CACHE] = next
-  registerRootCleanup(() => {
-    if (host[CHILDREN_BINDING_CACHE] === next) delete host[CHILDREN_BINDING_CACHE]
-    next.cleanup()
-  })
-}
-
 function updateAssignedRefBinding(node: Element, value: unknown): void {
   const host = node as {
     [REF_ASSIGN_CACHE]?: AssignedRefState
@@ -3084,7 +2273,7 @@ function updateAssignedRefBinding(node: Element, value: unknown): void {
   })
 }
 
-function registerSpreadLayer(
+export function registerSpreadLayer(
   node: Element,
   layer: SpreadLayer,
   retainAttributes = false,
@@ -3136,7 +2325,7 @@ function applySpreadLayers(node: Element, state: SpreadState): void {
   assignProps(node, props, namespace, state.writeChildren, state.prevProps, true, undefined, owners)
 }
 
-function updateSpreadLayer(
+export function updateSpreadLayer(
   node: Element,
   state: SpreadState,
   layer: SpreadLayer,
@@ -3184,110 +2373,11 @@ export function bindVNodeProps(
   })
 }
 
-// ============================================================================
-// Spread Props
-// ============================================================================
-
-/**
- * Apply spread props to an element with reactive updates.
- * This handles dynamic spread like `<div {...props}>`.
- *
- * @param node - The element to apply props to
- * @param props - The props object (may have reactive getters)
- * @param isSVG - Whether this is an SVG element
- * @param skipChildren - Whether to skip children handling
- * @returns The previous props for tracking changes
- *
- * @example
- * ```ts
- * // Compiler output for <div {...props} />
- * spread(el, props, false, false)
- * ```
- */
-export function spread(
-  node: Element,
-  props: Record<string, unknown> | (() => Record<string, unknown>) = {},
-  namespace: boolean | 'mathml' = false,
-  skipChildren = false,
-  exclude: readonly string[] = [],
-): Record<string, unknown> {
-  const excludedProps = exclude.length > 0 ? new Set(exclude) : undefined
-  const layer: SpreadLayer = {
-    props: {},
-    owner: getCurrentRoot(),
-    excludedProps,
-    namespace,
-    skipChildren,
-  }
-  const spreadState = registerSpreadLayer(node, layer)
-  spreadState.writeChildren = updateChildrenBinding
-  const resolveProps = (): Record<string, unknown> => {
-    const next = typeof props === 'function' ? (props as () => Record<string, unknown>)() : props
-    if (!next || typeof next !== 'object') return {}
-    return next
-  }
-  const resolveRef = (): unknown => {
-    const next = resolveProps()
-    return propertyIsEnumerable.call(next, 'ref') ? next.ref : null
-  }
-
-  // Handle ref
-  if (!excludedProps?.has('ref')) {
-    bindRef(node, (typeof props === 'function' ? reactive(resolveRef) : resolveRef()) ?? null)
-  }
-
-  // Handle all other props
-  createRenderBinding(
-    () => {
-      const props = resolveProps()
-      const snapshot = Object.create(null) as Record<string, unknown>
-      for (const key of Object.keys(props)) snapshot[key] = props[key]
-      return snapshot
-    },
-    next => updateSpreadLayer(node, spreadState, layer, next),
-  )
-
-  return spreadState.prevProps
-}
-
-/**
- * Assign props to a node, tracking previous values for efficient updates.
- * This is the core prop assignment logic used by spread.
- *
- * @param node - The element to assign props to
- * @param props - New props object
- * @param isSVG - Whether this is an SVG element
- * @param skipChildren - Whether to skip children handling
- * @param prevProps - Previous props for comparison
- * @param skipRef - Whether to skip ref handling
- */
-export function assign(
-  node: Element,
-  props: Record<string, unknown>,
-  namespace: boolean | 'mathml' = false,
-  skipChildren = false,
-  prevProps: Record<string, unknown> = {},
-  skipRef = false,
-  excludedProps?: ReadonlySet<string>,
-  owners?: Record<string, RootContext | undefined>,
-): void {
-  assignProps(
-    node,
-    props,
-    namespace,
-    skipChildren ? undefined : updateChildrenBinding,
-    prevProps,
-    skipRef,
-    excludedProps,
-    owners,
-  )
-}
-
-function assignProps(
+export function assignProps(
   node: Element,
   props: Record<string, unknown>,
   namespace: boolean | 'mathml',
-  writeChildren: typeof updateChildrenBinding | undefined,
+  writeChildren: ChildWriter | undefined,
   prevProps: Record<string, unknown>,
   skipRef: boolean,
   excludedProps?: ReadonlySet<string>,
@@ -3481,336 +2571,6 @@ function assignProp(
  */
 function toPropertyName(name: string): string {
   return name.replace(/-([a-z])/g, (_, w) => w.toUpperCase())
-}
-
-// ============================================================================
-// Conditional Rendering
-// ============================================================================
-
-/**
- * Create a conditional rendering binding.
- * Efficiently renders one of two branches based on a condition.
- *
- * This is an optimized version for `{condition ? <A /> : <B />}` patterns
- * where both branches are known statically.
- *
- * @example
- * ```ts
- * // Compiler output for {show ? <A /> : <B />}
- * createConditional(
- *   () => $show(),
- *   () => jsx(A, {}),
- *   () => jsx(B, {}),
- *   createElement
- * )
- * ```
- */
-export function createConditional(
-  condition: () => unknown,
-  renderTrue: () => FictNode,
-  createElementFn: CreateElementFn,
-  renderFalse?: () => FictNode,
-  startOverride?: Comment,
-  endOverride?: Comment,
-  options?: ConditionalBindingOptions,
-): BindingHandle {
-  const trackBranchReads = options?.trackBranchReads === true
-  const hostRoot = getCurrentRoot()
-  const useProvided = !!(startOverride && endOverride)
-  const hydratedRange = useProvided ? null : claimConditionalRange()
-  const hydrationRepair = useProvided || hydratedRange ? null : getPendingHydrationRepairToken()
-  const markerOwnerDocument =
-    startOverride?.ownerDocument ??
-    endOverride?.ownerDocument ??
-    hostRoot?.ownerDocument ??
-    document
-  const startMarker = useProvided
-    ? startOverride!
-    : (hydratedRange?.start ?? markerOwnerDocument.createComment('fict:cond:start'))
-  const endMarker = useProvided
-    ? endOverride!
-    : (hydratedRange?.end ?? markerOwnerDocument.createComment('fict:cond:end'))
-  const fragment = useProvided ? startMarker : markerOwnerDocument.createDocumentFragment()
-  if (!useProvided && !hydratedRange) {
-    ;(fragment as DocumentFragment).append(startMarker, endMarker)
-  }
-
-  let currentNodes: Node[] = []
-  let currentRoot: RootContext | null = null
-  let lastCondition: boolean | undefined = undefined
-  let pendingRender = false
-  let initialHydrating = useProvided ? __fictIsHydrating() : !!hydratedRange
-  let disposed = false
-  const clearCurrentBranch = () => {
-    const root = currentRoot
-    const nodes = currentNodes
-    currentRoot = null
-    currentNodes = []
-    releaseChildNodes(root, nodes)
-  }
-
-  const collectBetween = () => nodesBetween(startMarker, endMarker)
-
-  // Use computed to memoize condition value - this prevents the effect from
-  // re-running when condition dependencies change but the boolean result stays same.
-  // This is critical because re-running the effect would purge child effect deps
-  // (like bindText) even if we early-return, breaking fine-grained reactivity.
-  const conditionMemo = computed(() => {
-    const value = condition()
-    // AND returns its falsy operand. Reuse the evaluated value for its branch,
-    // and only collapse truthy operands to a shared branch key.
-    return options?.preserveFalsy && !value ? value : !!value
-  })
-
-  const prepareBranch = (
-    render: (() => FictNode) | undefined,
-    parent: ParentNode & Node,
-    deferRefs: boolean,
-  ): { root: RootContext | null; nodes: Node[]; handled: boolean } => {
-    if (!render) {
-      return { root: null, nodes: [], handled: false }
-    }
-
-    const root = createRootContext(hostRoot)
-    configureRootForDOMParent(root, parent, markerOwnerDocument)
-    if (deferRefs) {
-      deferRootRefAssignments(root)
-    }
-
-    const prevRender = pushRoot(root)
-    let output: FictNode | undefined
-    try {
-      // Use untrack for ordinary branches so nested signal reads do not make
-      // the conditional effect own child dependencies.
-      output = trackBranchReads ? render() : untrack(render)
-    } catch (err) {
-      try {
-        if (!isAsyncRejection(err) && handleSuspend(err as any, root)) {
-          return { root: null, nodes: [], handled: true }
-        }
-        if (handleError(err, { source: 'renderChild' }, root)) {
-          return { root: null, nodes: [], handled: true }
-        }
-        throw err
-      } finally {
-        destroyRoot(root)
-      }
-    } finally {
-      popRoot(prevRender)
-    }
-
-    const prevCreate = pushRoot(root)
-    try {
-      if (output == null || output === false) {
-        return { root, nodes: [], handled: false }
-      }
-      const el = untrack(() => createElementFn(output))
-      return {
-        root,
-        nodes: toNodeArray(el, root.ownerDocument ?? markerOwnerDocument),
-        handled: false,
-      }
-    } catch (err) {
-      try {
-        if (!isAsyncRejection(err) && handleSuspend(err as any, root)) {
-          return { root: null, nodes: [], handled: true }
-        }
-        if (handleError(err, { source: 'renderChild' }, root)) {
-          return { root: null, nodes: [], handled: true }
-        }
-        throw err
-      } finally {
-        destroyRoot(root)
-      }
-    } finally {
-      popRoot(prevCreate)
-    }
-  }
-
-  const commitBranch = (
-    cond: boolean,
-    root: RootContext | null,
-    nodes: Node[],
-    parent: ParentNode & Node,
-  ): void => {
-    const previousRoot = currentRoot
-    const previousNodes = currentNodes
-    let inserted = false
-
-    try {
-      if (nodes.length > 0) {
-        nodes = insertNodesBefore(parent, nodes, endMarker)
-      }
-      inserted = true
-
-      currentNodes = nodes
-      currentRoot = root
-      lastCondition = cond
-
-      try {
-        if (previousRoot) {
-          destroyRoot(previousRoot)
-        }
-      } finally {
-        removeNodes(previousNodes)
-      }
-
-      if (root) {
-        flushDeferredRefAssignments(root)
-        flushOnMount(root)
-      }
-    } catch (err) {
-      if (!inserted) {
-        removeNodes(nodes)
-        if (root) {
-          destroyRoot(root)
-        }
-        currentNodes = previousNodes
-        currentRoot = previousRoot
-      }
-      throw err
-    }
-  }
-
-  const runConditional = () => {
-    let cond: boolean
-    let conditionValue: unknown
-    try {
-      conditionValue = conditionMemo()
-      cond = !!conditionValue
-    } catch (error) {
-      if (initialHydrating) {
-        currentNodes = collectBetween()
-        initialHydrating = false
-      }
-      throw error
-    }
-    const parent = startMarker.parentNode as (ParentNode & Node) | null
-    if (!parent) {
-      pendingRender = true
-      return
-    }
-    pendingRender = false
-    const renderFalseBranch = options?.preserveFalsy
-      ? () => conditionValue as FictNode
-      : renderFalse
-
-    if (isHydratingActive() && initialHydrating) {
-      initialHydrating = false
-      lastCondition = cond
-
-      const render = cond ? renderTrue : renderFalseBranch
-      if (!render) {
-        currentNodes = collectBetween()
-        return
-      }
-
-      const root = createRootContext(hostRoot)
-      configureRootForDOMParent(root, parent, markerOwnerDocument)
-      const prev = pushRoot(root)
-      let committed = false
-      try {
-        // Call render() INSIDE hydrateRange so that template() and insertBetween
-        // see the correct hydration context for the conditional content
-        hydrateRange(
-          startMarker.nextSibling,
-          endMarker,
-          parent.ownerDocument ?? markerOwnerDocument,
-          () => {
-            const output = trackBranchReads ? render() : untrack(render)
-            if (output == null || output === false) {
-              return
-            }
-            untrack(() => createElementFn(output))
-          },
-        )
-        currentNodes = collectBetween()
-        currentRoot = root
-        committed = true
-      } catch (err) {
-        currentNodes = collectBetween()
-        try {
-          if (!isAsyncRejection(err) && handleSuspend(err as any, root)) {
-            return
-          }
-          if (handleError(err, { source: 'renderChild' }, root)) {
-            return
-          }
-          throw err
-        } finally {
-          destroyRoot(root)
-        }
-      } finally {
-        popRoot(prev)
-        if (committed) {
-          flushOnMount(root)
-        }
-      }
-      return
-    }
-
-    if (!trackBranchReads && !(options?.preserveFalsy && !cond)) {
-      if (lastCondition === cond && currentNodes.length > 0) {
-        return
-      }
-      if (lastCondition === cond && lastCondition === false && renderFalse === undefined) {
-        return
-      }
-    } else if (lastCondition === cond) {
-      const render = cond ? renderTrue : renderFalseBranch
-      const next = prepareBranch(render, parent, true)
-      if (next.handled) {
-        return
-      }
-
-      commitBranch(cond, next.root, next.nodes, parent)
-      return
-    }
-
-    const render = cond ? renderTrue : renderFalseBranch
-    const next = prepareBranch(render, parent, lastCondition !== undefined)
-    if (next.handled) {
-      return
-    }
-    commitBranch(cond, next.root, next.nodes, parent)
-  }
-
-  let dispose: Cleanup
-  const restoreHydrationClaims = suppressHydrationClaimsForPendingRepair(hydrationRepair)
-  try {
-    dispose = createRenderTransaction(runConditional)
-  } catch (error) {
-    clearCurrentBranch()
-    throw error
-  } finally {
-    restoreHydrationClaims()
-  }
-
-  return {
-    marker: hydratedRange
-      ? hydratedRangeFragment(startMarker, endMarker)
-      : (finalizePendingHydrationRepair(hydrationRepair, fragment) as Comment | DocumentFragment),
-    flush: () => {
-      if (disposed) return
-      if (pendingRender) {
-        runConditional()
-      }
-    },
-    dispose: () => {
-      if (disposed) return
-      disposed = true
-      try {
-        dispose()
-      } finally {
-        try {
-          clearCurrentBranch()
-        } finally {
-          startMarker.parentNode?.removeChild(startMarker)
-          endMarker.parentNode?.removeChild(endMarker)
-        }
-      }
-    },
-  }
 }
 
 // ============================================================================
