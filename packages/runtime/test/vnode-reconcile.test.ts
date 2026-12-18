@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { createSignal, reactive } from '../src/advanced'
-import { createChildBinding, insert, spread } from '../src/binding'
+import { bindVNodeProps, createChildBinding, insert, spread } from '../src/binding'
 import { createElement, hydrateComponent } from '../src/dom'
 import { batch, createRoot, createEffect, onCleanup, onMount, render } from '../src/index'
 import { registerSelectValueSetter } from '../src/select-value'
@@ -10,6 +10,38 @@ import type { FictNode, FictVNode } from '../src/types'
 import { dynamic } from './compiled-child'
 
 describe('VNode reconciliation', () => {
+  it('retains the child writer across mixed VNode and spread layer disposal', () => {
+    const host = document.createElement('div')
+    const title = createSignal('before')
+    const base = createRoot(() => bindVNodeProps(host, () => ({ title: title() }), false))
+    const value = createSignal('first')
+    const overlay = createRoot(() => spread(host, () => ({ children: value() })))
+    const attrs = createRoot(() => spread(host, { children: 'ignored', id: 'attr' }, false, true))
+    try {
+      expect(host.textContent).toBe('first')
+      batch(() => value('second'))
+      batch(() => title('after'))
+      expect(host.textContent).toBe('second')
+      expect(host.title).toBe('after')
+      overlay.dispose()
+      expect(host.textContent).toBe('')
+      expect(host.id).toBe('attr')
+      batch(() => value('released'))
+      expect(host.textContent).toBe('')
+      const last = createRoot(() => spread(host, { children: 'last' }))
+      try {
+        expect(host.textContent).toBe('last')
+      } finally {
+        last.dispose()
+      }
+      expect(host.textContent).toBe('')
+    } finally {
+      attrs.dispose()
+      overlay.dispose()
+      base.dispose()
+    }
+  })
+
   it('synchronizes stable option ranges and recovers a range moved to another parent', () => {
     const select = document.createElement('select')
     const version = createSignal(0)

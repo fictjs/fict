@@ -164,6 +164,9 @@ interface SpreadLayer {
 }
 
 interface SpreadState {
+  // Only spread() layers may assign children. Keep the writer through removal
+  // of their last layer so it can still release the previous child range.
+  writeChildren?: typeof updateChildrenBinding
   retained?: string[]
   layers: SpreadLayer[]
   prevProps: Record<string, unknown>
@@ -3106,7 +3109,7 @@ function applySpreadLayers(node: Element, state: SpreadState): void {
   for (const key of state.retained ?? []) {
     if (!(key in props)) delete state.prevProps[key]
   }
-  assign(node, props, namespace, false, state.prevProps, true, undefined, owners)
+  assignProps(node, props, namespace, state.writeChildren, state.prevProps, true, undefined, owners)
 }
 
 function updateSpreadLayer(
@@ -3193,6 +3196,7 @@ export function spread(
     skipChildren,
   }
   const spreadState = registerSpreadLayer(node, layer)
+  spreadState.writeChildren = updateChildrenBinding
   const resolveProps = (): Record<string, unknown> => {
     const next = typeof props === 'function' ? (props as () => Record<string, unknown>)() : props
     if (!next || typeof next !== 'object') return {}
@@ -3243,12 +3247,34 @@ export function assign(
   excludedProps?: ReadonlySet<string>,
   owners?: Record<string, RootContext | undefined>,
 ): void {
+  assignProps(
+    node,
+    props,
+    namespace,
+    skipChildren ? undefined : updateChildrenBinding,
+    prevProps,
+    skipRef,
+    excludedProps,
+    owners,
+  )
+}
+
+function assignProps(
+  node: Element,
+  props: Record<string, unknown>,
+  namespace: boolean | 'mathml',
+  writeChildren: typeof updateChildrenBinding | undefined,
+  prevProps: Record<string, unknown>,
+  skipRef: boolean,
+  excludedProps?: ReadonlySet<string>,
+  owners?: Record<string, RootContext | undefined>,
+): void {
   props = props || {}
   const write = (prop: string, value: unknown) => {
     if (excludedProps?.has(prop)) return
     if (prop === 'children') {
-      if (!skipChildren) {
-        updateChildrenBinding(node, (value ?? null) as FictNode)
+      if (writeChildren) {
+        writeChildren(node, (value ?? null) as FictNode)
         prevProps.children = value
       }
     } else {
@@ -3261,7 +3287,7 @@ export function assign(
     if ((prop === 'value' || prop === 'prop:value') && node.localName === 'textarea')
       released = true
     else if (prop === 'children') {
-      if (!skipChildren) updateChildrenBinding(node, undefined)
+      writeChildren?.(node, undefined)
     } else write(prop, null)
     // Clearing a removed content property again would destroy the new range.
     delete prevProps[prop]
