@@ -25,7 +25,10 @@ export function takeHydratedInsertStart(marker: Node): Node | undefined {
 }
 
 function getHydratedFragmentNodes(node: Node): Node[] | undefined {
-  if (node.nodeType !== DOCUMENT_FRAGMENT_NODE) return undefined
+  return node.nodeType === DOCUMENT_FRAGMENT_NODE ? claimedNodes(node) : undefined
+}
+
+function claimedNodes(node: Node): Node[] | undefined {
   const nodes = (node as HydratedFragment)[HYDRATED_FRAGMENT_NODES]
   return Array.isArray(nodes) ? nodes : undefined
 }
@@ -237,13 +240,20 @@ export function getSlotEnd(start: Comment): Comment {
  */
 export function resolvePath(root: Node, path: number[], freshTemplate = false): Node | null {
   const expected = (root as HydratedTemplateNode)[HYDRATED_TEMPLATE_NODE] ?? null
-  if (!freshTemplate || expected || getHydratedFragmentNodes(root)) {
+  // Fresh element clones need only sibling links. Keep fragment claims and
+  // template content off the common path without reading content getters.
+  if (
+    !freshTemplate ||
+    expected ||
+    (root.nodeType === DOCUMENT_FRAGMENT_NODE && claimedNodes(root))
+  ) {
     return resolveLogicalPath(root, expected, path)
   }
   let current: Node | null = root
   for (let i = 0; i < path.length; i++) {
     const index = path[i]!
-    const childRoot: Node = getTemplateContentRoot(current) ?? current
+    const childRoot: Node =
+      'content' in current ? (getTemplateContentRoot(current) ?? current) : current
     if (index < 0 || !Number.isInteger(index)) return null
     current = childRoot.firstChild
     for (let offset = 0; current && offset < index; offset++) {
@@ -269,7 +279,7 @@ function resolveLogicalPath(root: Node, expected: Node | null, path: number[]): 
 // its saved identities, even after they move. Ordinary parents can walk
 // siblings directly without copying all of their children for every path.
 function childCursor(parent: Node) {
-  const root = getTemplateContentRoot(parent) ?? parent
+  const root = 'content' in parent ? (getTemplateContentRoot(parent) ?? parent) : parent
   const nodes = getHydratedFragmentNodes(root)
   const node: Node | null = nodes ? (nodes[0] ?? null) : root.firstChild
   return { nodes, offset: 0, node }
@@ -341,7 +351,7 @@ function isHydrationPathCompatible(expected: Node, actual: Node): boolean {
 function getTemplateContentRoot(current: Node): DocumentFragment | null {
   // Most nodes can skip both DOM getters. Check the tag before reading
   // content since other elements can expose a property of the same name.
-  if (!('content' in current) || current.nodeType !== 1) return null
+  if (current.nodeType !== 1) return null
   const element = current as Element & { content?: DocumentFragment }
   const content = element.localName === 'template' ? element.content : undefined
   return content?.nodeType === DOCUMENT_FRAGMENT_NODE ? content : null
