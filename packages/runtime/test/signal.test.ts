@@ -123,6 +123,41 @@ describe('signal runtime robustness', () => {
     expect(unwatched).toEqual([source])
   })
 
+  it('grows and shrinks both axes of an initially isolated link', () => {
+    const a = createScopeNode()
+    const b = createScopeNode()
+    const x = createScopeNode()
+    const y = createScopeNode()
+    const graph = createReactiveSystem({
+      update: () => false,
+      notify: () => {},
+      unwatched: () => {},
+    })
+    graph.link(a, x, 1)
+    const first = x.deps!
+    graph.link(a, y, 1)
+    graph.link(b, x, 1)
+    expect(first.nextSub).toBe(y.deps)
+    expect(first.nextDep).toBe(b.subs)
+    graph.unlink(b.subs!)
+    graph.unlink(y.deps!)
+    expect(first.nextSub).toBeUndefined()
+    expect(first.nextDep).toBeUndefined()
+    expect(first.prevSub).toBe(first)
+    expect(x.depsTail).toBe(first)
+
+    // A new tracking pass visits b before the old first dependency.
+    x.depsTail = undefined
+    graph.link(b, x, 2)
+    graph.link(a, x, 2)
+    expect(first.prevDep).toBe(b.subs)
+    expect(x.depsTail).toBe(first)
+    graph.unlink(first)
+    expect(a.subs).toBeUndefined()
+    expect(x.depsTail).toBe(b.subs)
+    expect(b.subs!.nextDep).toBeUndefined()
+  })
+
   it('checks a memo chain across single and shared subscriptions', () => {
     const source = rawSignal(0)
     const parity = rawComputed(() => source() % 2)

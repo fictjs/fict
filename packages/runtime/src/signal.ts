@@ -570,6 +570,24 @@ export function createReactiveSystem({
 // ============================================================================
 // Core functions
 // ============================================================================
+// A first subscription often remains the only edge on both sides. Keep
+// the unused neighbors on the prototype until the chain actually grows.
+const FirstLink = /* @__PURE__ */ (() => {
+  class FirstLink implements Link {
+    declare prevDep: Link | undefined
+    declare nextDep: Link | undefined
+    declare nextSub: Link | undefined
+    prevSub: Link | undefined = undefined
+    constructor(
+      public version: number,
+      public dep: ReactiveNode,
+      public sub: ReactiveNode,
+    ) {}
+  }
+  Object.assign(FirstLink.prototype, { prevDep: undefined, nextDep: undefined, nextSub: undefined })
+  return FirstLink
+})()
+
 /**
  * Create a link between a dependency and a subscriber
  * @param dep - The dependency node
@@ -592,7 +610,10 @@ function link(dep: ReactiveNode, sub: ReactiveNode, version: number): void {
   const prevSub = dep.subs?.prevSub
   if (prevSub !== undefined && prevSub.version === version && prevSub.sub === sub) return
 
-  const newLink = { version, dep, sub, prevDep, nextDep, prevSub, nextSub: undefined }
+  const newLink: Link =
+    prevDep === undefined && nextDep === undefined && prevSub === undefined
+      ? new FirstLink(version, dep, sub)
+      : { version, dep, sub, prevDep, nextDep, prevSub, nextSub: undefined }
   sub.depsTail = newLink
 
   if (nextDep !== undefined) nextDep.prevDep = newLink
