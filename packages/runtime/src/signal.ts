@@ -370,6 +370,9 @@ let checkedSelectors: WeakSet<ReactiveNode> | undefined
 const highPriorityQueue: EffectNode[] = []
 // A priority scope can be entered during an ongoing flush. Publish its
 // queue on first entry so urgent work can also preempt that first batch.
+// Check for this state before inspecting priorities or walking pending
+// subscribers. Bundlers can drop the low-priority paths when no transition
+// entry point is reachable. Once allocated, the queue is never replaced.
 let transitions: { queue: EffectNode[]; active: boolean } | undefined
 const cleanupSnapshotNodes: (SignalNode | ComputedNode)[] = []
 let unobservedSignal: SignalNode | undefined
@@ -740,7 +743,7 @@ function propagateGraph(firstLink: Link): void {
   top: for (;;) {
     const sub = link.sub
     let flags = sub.flags
-    if (flags & Flags.Pending && transitions?.queue.length && !transitions.active) {
+    if (transitions && flags & Flags.Pending && transitions.queue.length && !transitions.active) {
       promoted = promotePending(sub, promoted)
     }
 
@@ -805,7 +808,7 @@ function propagateGraph(firstLink: Link): void {
 
   // Urgent writes stop at already pending memos. Follow only pending
   // subscribers, once per memo, without issuing another invalidation.
-  if (promoted) {
+  if (transitions && promoted) {
     for (const memo of promoted) {
       for (let link = memo.subs; link; link = link.nextSub) {
         promotePending(link.sub, promoted)
@@ -1092,7 +1095,7 @@ function valuesDiffer<T>(
 function notify(effect: ReactiveNode): void {
   // Most notifications have no watching parent. Only nested effects need a
   // stack so their owner can dispose stale children before they run.
-  const priority = transitions?.active ? Priority.Low : Priority.High
+  const priority = transitions && transitions.active ? Priority.Low : Priority.High
   let children: EffectNode[] | undefined
   for (;;) {
     effect.flags &= ~Flags.Watching
@@ -1102,7 +1105,9 @@ function notify(effect: ReactiveNode): void {
     if (
       !parent ||
       (!(parent.flags & Flags.Watching) &&
-        (priority !== Priority.High || (parent as EffectNode).queuedPriority !== Priority.Low))
+        (!transitions ||
+          priority !== Priority.High ||
+          (parent as EffectNode).queuedPriority !== Priority.Low))
     )
       break
     ;(children ??= []).push(effect as EffectNode)
@@ -1124,16 +1129,15 @@ function queueEffect(effect: EffectNode, priority: 1 | 2): void {
     // made on its inputs. Revisit only when a checked source changes.
     if (checkedSelectors?.has(effect)) checkedSelectors = undefined
   }
-  if (priority === Priority.High) {
+  if (transitions && priority === Priority.Low) {
+    if (effect.queuedPriority !== undefined) return
+    effect.queuedPriority = Priority.Low
+    transitions.queue.push(effect)
+  } else {
     if (effect.queuedPriority === Priority.High) return
     effect.queuedPriority = Priority.High
     highPriorityQueue.push(effect)
-    return
   }
-
-  if (effect.queuedPriority !== undefined) return
-  effect.queuedPriority = Priority.Low
-  transitions!.queue.push(effect)
 }
 
 /**
@@ -1228,7 +1232,8 @@ function disposeComputedPermanently<T>(node: ComputedNode<T>): void {
 function recordCleanupSnapshot<T>(node: SignalNode<T> | ComputedNode<T>, value: T): void {
   if (
     !isFlushing &&
-    (node.subs === undefined || (highPriorityQueue.length === 0 && !transitions?.queue.length))
+    (node.subs === undefined ||
+      (highPriorityQueue.length === 0 && (!transitions || !transitions.queue.length)))
   ) {
     // An imperative read with no pending effects needs no previous value.
     node.prevValue = undefined
@@ -1386,7 +1391,7 @@ function updateComputed<T>(c: ComputedNode<T>): boolean {
  */
 function requeueSelfNotifiedEffect(e: EffectNode): void {
   e.flags = Flags.Pending
-  queueEffect(e, transitions?.active ? Priority.Low : Priority.High)
+  queueEffect(e, transitions && transitions.active ? Priority.Low : Priority.High)
   scheduleFlush()
 }
 
@@ -1499,7 +1504,7 @@ function prepareEffect(e: EffectNode): boolean {
  * Schedule a flush in a microtask to coalesce synchronous writes
  */
 export function scheduleFlush(): void {
-  const hasWork = highPriorityQueue.length || transitions?.queue.length
+  const hasWork = highPriorityQueue.length || (transitions && transitions.queue.length)
   if (flushScheduled || !hasWork) return
   if (batchDepth > 0) return
   flushScheduled = true
@@ -1528,13 +1533,13 @@ function flushQueues(): void {
   try {
     if (batchDepth > 0) return
     flushScheduled = false
-    if (highPriorityQueue.length === 0 && !transitions?.queue.length) return
+    if (highPriorityQueue.length === 0 && (!transitions || !transitions.queue.length)) return
 
     currentFlushId++
     if (isDev) flushStartDevtools()
     try {
       drainQueue(highPriorityQueue, Priority.High)
-      if (transitions?.queue.length) drainQueue(transitions.queue, Priority.Low)
+      if (transitions && transitions.queue.length) drainQueue(transitions.queue, Priority.Low)
     } finally {
       if (isDev) flushEndDevtools()
     }
@@ -1547,7 +1552,7 @@ function drainQueue(queue: EffectNode[], priority: 1 | 2): void {
   let index = 0
   try {
     while (index < queue.length) {
-      if (priority === Priority.Low && highPriorityQueue.length > 0) return
+      if (transitions && priority === Priority.Low && highPriorityQueue.length > 0) return
       const effect = queue[index]!
       if (effect.queuedPriority !== priority) {
         index++
