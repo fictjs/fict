@@ -769,6 +769,11 @@ export function __fictRowClass<T>(
   createSnapshotBinding(read, item, el, setClass)
 }
 
+/** @internal Only a compiler-proven string projection can skip class maps. */
+export function __fictRowStringClass<T>(el: Element, read: (item: T) => string, item: T): void {
+  createSnapshotBinding(read, item, el, writeStringClass)
+}
+
 /**
  * Bind a reactive value to an element's property.
  */
@@ -1199,18 +1204,20 @@ export function setClass(
   el: Element,
   value: string | Record<string, boolean> | null | undefined,
 ): void {
-  // A string replaces every class. Only object values need a set of
-  // previously applied keys, independent of the caller's mutable input.
+  if (typeof value === 'string') return writeStringClass(el, value)
   const cache = el as Element & { [CLASS_STATE_CACHE]?: string | Record<string, boolean> }
   const prev = cache[CLASS_STATE_CACHE]
-  if (typeof value === 'string') {
-    if (prev === value && getClassString(el) === value) return
-    setClassString(el, value)
-    cache[CLASS_STATE_CACHE] = value
-  } else {
-    if (typeof prev === 'string') setClassString(el, '')
-    cache[CLASS_STATE_CACHE] = applyClass(el, value, prev)
-  }
+  if (typeof prev === 'string') setClassString(el, '')
+  cache[CLASS_STATE_CACHE] = applyClass(el, value, prev)
+}
+
+// Share the cache with ordinary bindings. A class map written after a
+// snapshot string must still clear that string before applying its keys.
+function writeStringClass(el: Element, value: string): void {
+  const cache = el as Element & { [CLASS_STATE_CACHE]?: string | Record<string, boolean> }
+  if (cache[CLASS_STATE_CACHE] === value && getClassString(el) === value) return
+  setClassString(el, value)
+  cache[CLASS_STATE_CACHE] = value
 }
 
 /**

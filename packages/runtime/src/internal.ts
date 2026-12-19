@@ -112,6 +112,7 @@ export {
   bindText,
   bindTextContent,
   __fictRowClass,
+  __fictRowStringClass,
   __fictRowText,
   __fictRowEvent,
   bindAttribute,

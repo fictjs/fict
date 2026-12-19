@@ -1,11 +1,49 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { createSignal } from '../src/advanced'
+import { setClass } from '../src/binding'
 import { createRoot, batch } from '../src/index'
-import { __fictRowEvent, __fictRowClass, __fictRowText, bindClass } from '../src/internal'
+import {
+  __fictRowEvent,
+  __fictRowClass,
+  __fictRowStringClass,
+  __fictRowText,
+  bindClass,
+} from '../src/internal'
 import { getCurrentRoot, registerErrorHandler } from '../src/lifecycle'
 
 describe('shared snapshot readers', () => {
+  it('shares string class state with class maps and repairs external changes', () => {
+    const version = createSignal(0)
+    const html = document.createElement('span')
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+    const root = createRoot(() => {
+      for (const node of [html, svg]) {
+        __fictRowStringClass(node, label => (version() < 2 ? label : ''), 'active')
+      }
+    })
+    try {
+      for (const node of [html, svg]) {
+        expect(node.getAttribute('class')).toBe('active')
+        setClass(node, { other: true })
+        expect(node.getAttribute('class')).toBe('other')
+      }
+      batch(() => version(1))
+      for (const node of [html, svg]) {
+        expect(node.getAttribute('class')).toBe('active')
+        node.removeAttribute('class')
+      }
+      batch(() => version(0))
+      for (const node of [html, svg]) expect(node.getAttribute('class')).toBe('active')
+      batch(() => version(2))
+      for (const node of [html, svg]) expect(node.getAttribute('class')).toBe('')
+    } finally {
+      root.dispose()
+    }
+    batch(() => version(0))
+    for (const node of [html, svg]) expect(node.getAttribute('class')).toBe('')
+  })
+
   it('owns subscriptions and DOM caches independently for each row', () => {
     const signals = [createSignal('one'), createSignal('two')]
     const read = (index: number) => signals[index]!()

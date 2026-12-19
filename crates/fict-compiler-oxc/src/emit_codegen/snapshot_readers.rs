@@ -117,6 +117,19 @@ struct Projection<'a> {
     read: Expression<'a>,
 }
 
+// A class map merges with prior keys, while a string replaces the class.
+// Only specialize when every possible result is a literal string. Type
+// annotations and the type of the condition cannot prove this at runtime.
+fn returns_string(expr: &Expression<'_>) -> bool {
+    match expr.get_inner_expression() {
+        Expression::StringLiteral(_) => true,
+        Expression::ConditionalExpression(test) => {
+            returns_string(&test.consequent) && returns_string(&test.alternate)
+        }
+        _ => false,
+    }
+}
+
 impl<'a> AstRewriter<'a, '_> {
     fn projection(&self, scope: &Scope, expr: &Expression<'a>) -> Option<Projection<'a>> {
         let Expression::CallExpression(call) = expr else {
@@ -144,7 +157,12 @@ impl<'a> AstRewriter<'a, '_> {
         };
         let (method, getter) = match args {
             [_, Argument::ArrowFunctionExpression(getter), _] if uses(RuntimeHelper::BindClass) => {
-                ("__fictRowClass", getter)
+                let method = if returns_string(getter.get_expression()?) {
+                    "__fictRowStringClass"
+                } else {
+                    "__fictRowClass"
+                };
+                (method, getter)
             }
             [
                 _,

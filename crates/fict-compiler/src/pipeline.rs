@@ -3914,6 +3914,29 @@ mod tests {
     }
 
     #[test]
+    fn specializes_snapshot_classes_only_when_every_result_is_a_string() {
+        let source = r#"
+            import { $state, untrack } from "fict";
+            export function List() {
+                let rows = $state([{id:1}]);
+                return <ul>{rows.map(value => {
+                    const row = untrack(() => value);
+                    return <li key={value.id} class={selected(row.id) ? "yes" : other(row.id) ? "maybe" : ""}/>;
+                })}</ul>
+            }
+        "#;
+        let result = compile(request(source, "literal-class.tsx"));
+        assert_emission_count(&result, "? __fictRowStringClass(", 1);
+        assert_emitted(&result, &[", row) : bindClass("]);
+        for candidate in ["row.extra", "null", "choose(row.id)", "row.extra as string"] {
+            let code = source.replace("\"maybe\"", candidate);
+            let other = compile(request(&code, "dynamic-class.tsx"));
+            assert_emitted(&other, &["? __fictRowClass(", ", row) : bindClass("]);
+            assert_omitted(&other, &["__fictRowStringClass"]);
+        }
+    }
+
+    #[test]
     fn shares_only_closed_snapshot_readers() {
         let source = r#"
             import { $state, untrack as peek } from "fict";
@@ -3929,7 +3952,11 @@ mod tests {
             }
         "#;
         let result = compile(request(source, "readers.tsx"));
-        for binding in ["? __fictRowText(", "? __fictRowClass(", "? __fictRowEvent("] {
+        for binding in [
+            "? __fictRowText(",
+            "? __fictRowStringClass(",
+            "? __fictRowEvent(",
+        ] {
             assert_emission_count(&result, binding, 1);
         }
         assert_emitted(
