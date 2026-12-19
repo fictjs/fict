@@ -44,7 +44,13 @@ import {
   withRootContext,
   type RootContext,
 } from './lifecycle'
-import { toNodeArray, removeNodes, insertNodesBefore, takeHydratedInsertStart } from './node-ops'
+import {
+  toNodeArray,
+  removeNodes,
+  insertNodeBefore,
+  insertNodesBefore,
+  takeHydratedInsertStart,
+} from './node-ops'
 import { __fictIsSSR, __fictIsResumable } from './resume-context'
 import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
@@ -147,8 +153,12 @@ export function __fictInsertTemplate<T extends FictNode>(
       }
       if (committed) flushOnMount(root)
     } else {
-      nodes = [owner.createTextNode(read() as string)]
-      nodes = insertNodesBefore(parent, nodes, marker)
+      // A literal produces one Text, never a range. Make it available for
+      // rollback before calling the host, then keep the actual inserted node.
+      const text = owner.createTextNode(read() as string)
+      nodes = [text]
+      nodes[0] = insertNodeBefore(parent, text, marker)
+      syncSelectValue(parent)
     }
   } catch (error) {
     if (child) child.rollingBack = true

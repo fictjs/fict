@@ -23,6 +23,7 @@ import {
   registerErrorHandler,
   withRootContext,
 } from '../src/lifecycle'
+import { registerSelectValueSetter } from '../src/select-value'
 
 vi.mock('../src/environment', () => ({ isDev: false }))
 
@@ -104,6 +105,30 @@ describe('production literal template slots', () => {
     expect(button.title).toBe('second')
     expect(button.textContent).toBe('')
     expect(log).toEqual(['<&>', 'removed'])
+    expect(getCurrentRoot()).toBeUndefined()
+  })
+
+  it('rolls back a cloned text slot if synchronizing its select fails', () => {
+    const root = createRootContext()
+    const select = document.createElement('select')
+    const option = select.appendChild(document.createElement('option'))
+    const marker = option.appendChild(document.createComment('slot'))
+    const failure = new Error('select synchronization')
+    // Reject the original node so insertion has to retry with a clone.
+    vi.spyOn(option, 'insertBefore').mockImplementationOnce(() => {
+      throw new Error('adoption rejected')
+    })
+    const sync = vi.fn().mockImplementationOnce(() => {
+      expect(option.textContent).toBe('chosen')
+      throw failure
+    })
+    registerSelectValueSetter(select, sync)
+    expect(() =>
+      withRootContext(root, () => __fictInsertTemplate(option, () => 'chosen', marker)),
+    ).toThrow(failure)
+    expect(Array.from(option.childNodes)).toEqual([marker])
+    expect(sync).toHaveBeenCalledTimes(2)
+    destroyRoot(root)
     expect(getCurrentRoot()).toBeUndefined()
   })
 
