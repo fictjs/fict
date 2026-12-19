@@ -895,6 +895,26 @@ function runTransitionWork<T>(this: TransitionWork, fn: () => T): T {
  * @returns True if the node is dirty
  */
 function checkDirty(firstLink: Link, sub: ReactiveNode): boolean {
+  if (sub.flags & Dirty) return true
+  const dep = firstLink.dep
+  // A direct write can invalidate the consumer before a memo walk.
+  // Read the next edge after refreshing: user equality may reenter.
+  if ((dep.flags & MutableDirty) === MutableDirty) {
+    if (refreshDirtyDependency(dep)) return true
+    const next = firstLink.nextDep
+    return next ? checkDirtyGraph(next, sub) : false
+  }
+  return checkDirtyGraph(firstLink, sub)
+}
+
+function refreshDirtyDependency(dep: ReactiveNode): boolean {
+  if (!updateDependency(dep)) return false
+  const subs = dep.subs
+  if (subs?.nextSub) shallowPropagate(subs)
+  return true
+}
+
+function checkDirtyGraph(firstLink: Link, sub: ReactiveNode): boolean {
   let link = firstLink
   let stack: StackFrame | undefined
   let checkDepth = 0
@@ -907,12 +927,7 @@ function checkDirty(firstLink: Link, sub: ReactiveNode): boolean {
     if (sub.flags & Dirty) {
       dirty = true
     } else if ((depFlags & MutableDirty) === MutableDirty) {
-      const changed = updateDependency(dep)
-      if (changed) {
-        const subs = dep.subs
-        if (subs !== undefined && subs.nextSub !== undefined) shallowPropagate(subs)
-        dirty = true
-      }
+      dirty = refreshDirtyDependency(dep)
     } else if ((depFlags & MutablePending) === MutablePending) {
       if (!dep.deps) {
         // No dependencies to check, skip this node
