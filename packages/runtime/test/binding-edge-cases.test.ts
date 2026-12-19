@@ -3314,6 +3314,103 @@ describe('Binding Edge Cases', () => {
       addEventListener(el, 'click', undefined)
     })
 
+    it('keeps different delegated names independent across owner replacements', () => {
+      const el = document.createElement('button')
+      container.append(el)
+      const first = vi.fn()
+      const second = vi.fn()
+      const input = vi.fn()
+      const other = createRoot(() => {
+        const stopClick = bindEvent(el, 'click', first)
+        bindEvent(el, 'input', input)
+        return stopClick
+      })
+      const current = createRoot(() => bindEvent(el, 'click', second))
+      try {
+        other.value()
+        el.click()
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+        other.dispose()
+        el.click()
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+        expect(first).not.toHaveBeenCalled()
+        expect(second).toHaveBeenCalledTimes(2)
+        expect(input).toHaveBeenCalledOnce()
+        current.value()
+        el.click()
+        expect(second).toHaveBeenCalledTimes(2)
+      } finally {
+        current.dispose()
+        other.dispose()
+      }
+    })
+
+    it('leaves a manually replaced delegated handler and its data untouched', () => {
+      const el = document.createElement('button') as HTMLButtonElement & {
+        $$click?: EventListener
+        $$clickData?: unknown
+      }
+      container.append(el)
+      const first = vi.fn()
+      const manual = vi.fn()
+      const owner = createRoot(() => bindEvent(el, 'click', first))
+      el.$$click = manual
+      el.$$clickData = 'data'
+      owner.dispose()
+      owner.value()
+      el.click()
+      expect(first).not.toHaveBeenCalled()
+      expect(manual).toHaveBeenCalledWith('data', expect.any(Event))
+    })
+
+    it('does not overwrite a new owner installed by a delegated setter', () => {
+      const el = document.createElement('button')
+      container.append(el)
+      let current: EventListener | undefined
+      let next: ReturnType<typeof createRoot> | undefined
+      let replace = true
+      const first = vi.fn()
+      const second = vi.fn()
+      Object.defineProperty(el, '$$click', {
+        configurable: true,
+        get: () => current,
+        set: (value: EventListener | undefined) => {
+          current = value
+          if (replace) {
+            replace = false
+            next = createRoot(() => bindEvent(el, 'click', second))
+          }
+        },
+      })
+      const owner = createRoot(() => bindEvent(el, 'click', first))
+      try {
+        owner.dispose()
+        owner.value()
+        el.click()
+        expect(first).not.toHaveBeenCalled()
+        expect(second).toHaveBeenCalledOnce()
+        next!.dispose()
+        el.click()
+        expect(second).toHaveBeenCalledOnce()
+      } finally {
+        owner.dispose()
+        next?.dispose()
+      }
+    })
+
+    it('supports a non-extensible host with existing delegated slots', () => {
+      const el = document.createElement('button')
+      container.append(el)
+      const handler = vi.fn()
+      Object.assign(el, { $$click: undefined, $$clickData: undefined })
+      Object.preventExtensions(el)
+      const owner = createRoot(() => bindEvent(el, 'click', handler))
+      el.click()
+      owner.dispose()
+      el.click()
+      expect(handler).toHaveBeenCalledOnce()
+    })
+
     it('stores delegated handler on element', () => {
       const el = document.createElement('button')
       const handler = vi.fn()

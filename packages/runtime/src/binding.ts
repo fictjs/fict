@@ -89,6 +89,7 @@ interface EventSlot {
 }
 
 interface OwnedEvent extends EventSlot {
+  invoke: EventListener
   binding?: { current: OwnedEvent | undefined }
   handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined
   rootRef: RootContext | undefined
@@ -99,6 +100,10 @@ interface OwnedEvent extends EventSlot {
 }
 type EventOwner = RootContext & { [EVENT_CLEANUPS]?: EventSlot | undefined }
 type Invoker = EventListener & { [EVENT_CLEANUPS]: OwnedEvent }
+type DelegatedHost = Element &
+  Record<string, EventListener | undefined> & {
+    [EVENT_CLEANUPS]?: OwnedEvent | undefined
+  }
 
 const DELEGATED_DATA_ONLY_MARKER = '__fictDataOnly'
 const DELEGATED_DATA_PLAIN_MARKER = '__fictDataOnlyPlain'
@@ -1754,39 +1759,62 @@ function setEventListener(
     if (passive !== undefined) options.passive = !!passive
     if (signal !== undefined) options.signal = signal
   }
-  let listener: Invoker | undefined
+  let entry: OwnedEvent | undefined
   if (delegate) {
     const key = delegatedKey(name)
-    const host = node as unknown as Record<string, Invoker | undefined>
     if (handler) {
       delegateEvent(name, resolveDelegationDocument(node, owner))
-      listener = createEventInvoker(name, handler, node, owner, key)
+      entry = createEventEntry(name, handler, node, owner, key)
     }
-    const previous = host[key]
-    host[key] = listener
-    host[key + 'Data'] = undefined
-    releaseEvent(node, key, previous)
+    setDelegatedListener(node as DelegatedHost, key, entry)
   } else {
     const key = nativeEventFlags(options)
     if (!handler) {
       removeStoredEventListener(node, name, key)
       return
     }
-    listener = createEventInvoker(name, handler, node, owner, key)
+    entry = createEventEntry(name, handler, node, owner, key)
+    const listener = entry.invoke as Invoker
+    listener[EVENT_CLEANUPS] = entry
     if (!installNativeListener(node, name, listener, key, options)) return
   }
-  if (owner && listener) ownEventCleanup(owner, listener[EVENT_CLEANUPS])
-  return listener?.[EVENT_CLEANUPS]
+  if (owner && entry) ownEventCleanup(owner, entry)
+  return entry
 }
 
-// Adjacent listener registrations share a cleanup. Stop a group at the
-// next unrelated root cleanup to preserve LIFO order. Unlink replacements
-// immediately so even a long-lived owner can release the detached element.
-function releaseEvent(node: Element, key: string, listener: EventListener | undefined): void {
-  const entry = (listener as Invoker | undefined)?.[EVENT_CLEANUPS]
-  if (entry?.node === node && entry.key === key) unlinkEvent(entry)
+// Most elements have just one owned listener. Store its registration next
+// to the public handler instead of extending a fresh function per element.
+// Additional names and unowned handlers keep their own registration.
+function setDelegatedListener(
+  node: DelegatedHost,
+  key: string,
+  entry: OwnedEvent | undefined,
+): void {
+  const direct = node[EVENT_CLEANUPS]
+  const listener = node[key] as Invoker | undefined
+  const previous = direct?.key === key && direct.node === node ? direct : listener?.[EVENT_CLEANUPS]
+  node[key] = entry?.invoke
+  node[key + 'Data'] = undefined
+  if (previous?.key === key && previous.node === node) {
+    if (node[EVENT_CLEANUPS] === previous) node[EVENT_CLEANUPS] = undefined
+    unlinkEvent(previous)
+  }
+  if (!entry) return
+  // A custom setter can synchronously install a replacement.
+  if (
+    entry.rootRef &&
+    !node[EVENT_CLEANUPS] &&
+    Object.getOwnPropertyDescriptor(node, key)?.value === entry.invoke &&
+    Object.isExtensible(node)
+  ) {
+    node[EVENT_CLEANUPS] = entry
+  } else {
+    ;(entry.invoke as Invoker)[EVENT_CLEANUPS] = entry
+  }
 }
 
+// Adjacent registrations share a cleanup. A different root callback starts
+// another group so disposal preserves the original LIFO order.
 function unlinkEvent(entry: OwnedEvent): void {
   if (entry.binding) entry.binding.current = undefined
   const { prev, next, first } = entry
@@ -1830,8 +1858,9 @@ function removeOwnedEvent(entry: OwnedEvent): void {
   if (typeof key === 'number') {
     removeStoredEventListener(node, entry.eventName, key, entry)
   } else {
-    const host = node as unknown as Record<string, Invoker | undefined>
-    if (host[key]?.[EVENT_CLEANUPS] !== entry) return
+    const host = node as DelegatedHost
+    if (host[EVENT_CLEANUPS] === entry) host[EVENT_CLEANUPS] = undefined
+    if (host[key] !== entry.invoke) return
     host[key] = undefined
     host[key + 'Data'] = undefined
   }
@@ -2061,14 +2090,15 @@ function invokeEventTuple(tuple: EventHandlerTuple, event: Event, node: EventTar
 
 // The invoker and its cleanup share one record. Bound listeners always use
 // the registration root, even when an event crosses a portal or document.
-function createEventInvoker(
+function createEventEntry(
   eventName: string,
   handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
   node: Element,
   rootRef: RootContext | undefined,
   key: string | number = '',
-): Invoker {
+): OwnedEvent {
   const entry: OwnedEvent = {
+    invoke: invokeListener,
     first: undefined,
     handler,
     rootRef,
@@ -2078,9 +2108,8 @@ function createEventInvoker(
     prev: undefined,
     next: undefined,
   }
-  const invoke = invokeListener.bind(entry) as Invoker
-  invoke[EVENT_CLEANUPS] = entry
-  return invoke
+  entry.invoke = invokeListener.bind(entry)
+  return entry
 }
 
 function invokeListener(this: OwnedEvent, event: Event): void {
@@ -2395,12 +2424,12 @@ export function updateSpreadLayer(
     if (previous?.source === source) {
       props[prop] = previous
     } else {
-      let invoke: EventListener | undefined = createEventInvoker(
+      let invoke: EventListener | undefined = createEventEntry(
         name,
         source as EventListener,
         node,
         layer.owner,
-      )
+      ).invoke
       props[prop] = Object.assign(
         (event: Event) => {
           const listener = invoke
