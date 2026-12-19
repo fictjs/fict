@@ -3914,6 +3914,60 @@ mod tests {
     }
 
     #[test]
+    fn shares_only_closed_snapshot_readers() {
+        let source = r#"
+            import { $state, untrack as peek } from "fict";
+            export function List() {
+                let rows = $state([{id:1,label:"a"}]);
+                return <ul>{rows.map((value, i) => {
+                    const row = peek(() => value);
+                    return <li key={value.id} class={selected(row.id) ? "yes" : ""}>
+                        <button onClick={() => choose(row.id)} textContent={row.label}/>
+                        <b textContent={show(i,row.id)}/>
+                    </li>
+                })}</ul>
+            }
+        "#;
+        let result = compile(request(source, "readers.tsx"));
+        for binding in ["? __fictRowText(", "? __fictRowClass(", "? __fictRowEvent("] {
+            assert_emission_count(&result, binding, 1);
+        }
+        assert_emitted(
+            &result,
+            &[
+                " : bindClass(",
+                " : addEventListener(",
+                " : bindProperty(",
+                "() => show(i(), row.id)",
+                "=> void choose(row.id)",
+            ],
+        );
+        for (from, to, forbidden) in [
+            ("const row", "let row", "__fictRead"),
+            ("row.label", "value.label", "__fictRead"),
+            ("() => value)", "() => value), extra = 2", "__fictRead"),
+            ("row.label", "this.read(row.label)", "__fictRowText"),
+            ("row.label", "read(() => row.label)", "__fictRowText"),
+            ("row.label", "format(row.label,i)", "__fictRowText"),
+            (
+                "() => choose(row.id)",
+                "e => choose(row.id,e)",
+                "__fictRowEvent",
+            ),
+            ("() => choose", "async () => choose", "__fictRowEvent"),
+            (
+                "() => choose(row.id)",
+                "() => { before(); choose(row.id) }",
+                "__fictRowEvent",
+            ),
+            ("onClick", "onFocus", "__fictRowEvent"),
+        ] {
+            let result = compile(request(&source.replace(from, to), "local.tsx"));
+            assert_omitted(&result, &[forbidden]);
+        }
+    }
+
+    #[test]
     fn specializes_only_closed_literal_template_insertions() {
         let source = r#"
             import { render } from 'fict';

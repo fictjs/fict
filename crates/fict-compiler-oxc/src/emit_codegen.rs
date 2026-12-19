@@ -74,6 +74,7 @@ mod reactive_graph_output;
 mod reactive_mutations;
 mod resource_read;
 mod semantic_identity;
+mod snapshot_readers;
 mod template_calls;
 mod template_steps;
 
@@ -252,6 +253,7 @@ pub fn emit_program_with_trace(
         })
         .collect();
     let mut rewriter = AstRewriter {
+        binding_helpers: &helper_names,
         namespace_helper,
         resources: resource_read::Rewrites::new(emit),
         allocator: &allocator,
@@ -2764,6 +2766,7 @@ fn render_preview_module_statements(
     Ok(source)
 }
 struct AstRewriter<'a, 'emit> {
+    binding_helpers: &'emit HelperNames<'emit>,
     namespace_helper: Option<&'emit str>,
     resources: resource_read::Rewrites<'emit>,
     jsx_getter_reads: &'emit BTreeSet<(u32, u32)>,
@@ -5363,6 +5366,9 @@ impl<'a> AstRewriter<'a, '_> {
         let snapshot = template_row
             && row_memo.is_none()
             && self.has_snapshot_item(&render_callback, item_references);
+        if snapshot {
+            self.share_snapshot_readers(&mut render_callback, statements);
+        }
         let callee = if template_row {
             self.template_method("__fictTemplateList", callee)
         } else {
