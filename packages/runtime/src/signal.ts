@@ -2114,7 +2114,9 @@ function renderDisposer(scope: EffectScopeNode, root?: RootContext): () => void 
     const entries = root.cleanups
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i]!
-      if (typeof entry === 'function') continue
+      // Ordinary callbacks and delegated row handlers still drain in
+      // reverse registration order, after this forward effect pass.
+      if (typeof entry === 'function' || !('onDispose' in entry)) continue
       if (
         !link ||
         link.dep.subs !== link ||

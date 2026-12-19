@@ -1,5 +1,5 @@
 /// <reference lib="es2021.weakref" />
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { batch, createEffect, createRoot, onCleanup, onMount, untrack } from '../src/index'
 import { createSignal, effectScope } from '../src/advanced'
@@ -38,6 +38,60 @@ function mountRow(setup: (el: HTMLElement) => void) {
 }
 
 describe('keyed row ownership', () => {
+  it.skipIf(!collect)('releases replaced row handlers after cleanup-list compaction', async () => {
+    const node = document.createElement('button')
+    let callback!: WeakRef<object>
+    let input!: WeakRef<object>
+    const old = createRoot(() => {
+      const stops = Array.from({ length: 12 }, () => createEffect(() => {}))
+      const value = {}
+      const handle = (item: object) => {
+        void item
+      }
+      callback = new WeakRef(handle)
+      input = new WeakRef(value)
+      __fictRowEvent(node, 'click', handle, value)
+      onCleanup(() => {})
+      for (const stop of stops) stop()
+    })
+    const live = vi.fn()
+    const current = createRoot(() => __fictRowEvent(node, 'click', live, 7))
+    try {
+      await collectGarbage()
+      expect(input.deref()).toBeUndefined()
+      expect(callback.deref()).toBeUndefined()
+      old.dispose()
+      const invoke = Reflect.get(node, '$$click') as EventListener
+      invoke(new Event('click'))
+      expect(live).toHaveBeenCalledWith(7)
+    } finally {
+      old.dispose()
+      current.dispose()
+    }
+  })
+
+  it('keeps the remaining render effects in order when cleanup cancels earlier row listeners', () => {
+    const calls: string[] = []
+    const nodes = Array.from({ length: 12 }, () => document.createElement('button'))
+    const handle = (index: number) => calls.push(String(index))
+    const list = mountRow(() => {
+      nodes.forEach((node, index) => __fictRowEvent(node, 'click', handle, index))
+      createEffect(() => () => {
+        calls.push('first')
+        for (const node of nodes) addEventListener(node, 'click', null, true)
+      })
+      createEffect(() => () => {
+        calls.push('second')
+      })
+      onCleanup(() => {
+        calls.push('root')
+      })
+    })
+    list.dispose()
+    expect(calls).toEqual(['first', 'second', 'root'])
+    for (const node of nodes) expect(Reflect.get(node, '$$click')).toBeUndefined()
+  })
+
   it.skipIf(!collect).each([false, true])(
     'releases a delegated input while retaining the DOM target (read = %s)',
     async read => {

@@ -196,6 +196,38 @@ describe('shared snapshot readers', () => {
 })
 
 describe('delegated snapshot events', () => {
+  it('isolates owners and event names when the same reader is shared across hosts', () => {
+    const names = ['click', 'click', 'keydown', 'click', '$custom']
+    const nodes = names.map(() => document.createElement('button'))
+    const received: unknown[] = []
+    const handle = (index: number) => {
+      received.push([index, getCurrentRoot()])
+      throw index
+    }
+    const caught: unknown[] = []
+    const roots = nodes.map((node, i) =>
+      createRoot(() => {
+        registerErrorHandler((error, info) => {
+          caught.push([error, info?.eventName])
+          return true
+        })
+        __fictRowEvent(node, names[i]!, handle, i)
+        return getCurrentRoot()
+      }),
+    )
+    try {
+      const invoke = nodes.map((node, i) => Reflect.get(node, '$$' + names[i]) as EventListener)
+      for (const fn of invoke) fn(new Event('other'))
+      roots[1]!.dispose()
+      expect(Reflect.get(nodes[0]!, '$$click')).toBe(invoke[0])
+      expect(Reflect.get(nodes[1]!, '$$click')).toBeUndefined()
+      expect(received).toEqual(roots.map((root, i) => [i, root.value]))
+      expect(caught).toEqual(names.map((name, i) => [i, name]))
+    } finally {
+      for (const root of roots) root.dispose()
+    }
+  })
+
   it('uses the registered input and owner across replacements and extracted invokers', () => {
     const button = document.createElement('button') as HTMLButtonElement & {
       $$click?: (e: Event) => void

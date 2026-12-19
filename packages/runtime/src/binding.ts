@@ -11,7 +11,12 @@
  * - The compiler transforms JSX expressions to use these primitives
  */
 
-import { EVENT_CLEANUPS, type EventSlot } from './cleanup-list'
+import {
+  disposeRegistration,
+  unregisterCleanup,
+  EVENT_CLEANUPS,
+  type EventSlot,
+} from './cleanup-list'
 import {
   $$EVENTS,
   Aliases,
@@ -85,17 +90,35 @@ const SPREAD_STATE_CACHE = Symbol('fict:spread-state-cache')
 const EVENT_ERROR_ROOTS = new WeakMap<EventTarget, RootContext>()
 const EVENT_INPUT = /* @__PURE__ */ Symbol('fict:event-input')
 
-// Snapshot callbacks are always delegated. Their property key already
-// encodes the exact event name, which is only needed on the error path.
-// Native listeners still need their name alongside the option flags.
-type OwnedEvent = EventSlot & {
+// Generic listeners share the root's group drain. A compiled snapshot
+// uses its own cleanup slot and inherits the callback's shared fields.
+interface ListenerEvent extends EventSlot {
   invoke: EventListener
-  binding?: { current: OwnedEvent | undefined }
   handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined
   rootRef: RootContext | undefined
   node: Element
-} & ({ key: string; [EVENT_INPUT]: unknown } | { key: string | number; eventName: string })
-type Invoker = EventListener & { [EVENT_CLEANUPS]: OwnedEvent }
+  binding?: { current: ListenerEvent | undefined }
+  key: string | number
+  eventName: string
+}
+
+interface SnapshotDescriptor {
+  eventName: string
+  key: string
+  data: string
+  handler: EventListener
+  invoke: EventListener
+  [disposeRegistration](): void
+}
+interface SnapshotEvent extends SnapshotDescriptor {
+  index: number
+  rootRef: RootContext | undefined
+  node: Element
+  [EVENT_INPUT]: unknown
+}
+
+type OwnedEvent = SnapshotEvent | ListenerEvent
+type Invoker<T extends OwnedEvent = ListenerEvent> = EventListener & { [EVENT_CLEANUPS]: T }
 type DelegatedHost = Element &
   Record<string, EventListener | undefined> & {
     [EVENT_CLEANUPS]?: OwnedEvent | undefined
@@ -1780,7 +1803,7 @@ function setEventListener(
   handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
   delegate: boolean,
   options?: boolean | AddEventListenerOptions,
-): OwnedEvent | undefined {
+): ListenerEvent | undefined {
   const owner = getCurrentRoot()
   // Read the Web IDL options once. The registration key and native listener
   // must agree even for getters, and removal only needs the original phase.
@@ -1790,7 +1813,7 @@ function setEventListener(
     if (passive !== undefined) options.passive = !!passive
     if (signal !== undefined) options.signal = signal
   }
-  let entry: OwnedEvent | undefined
+  let entry: ListenerEvent | undefined
   if (delegate) {
     const key = delegatedKey(name)
     if (handler) {
@@ -1848,6 +1871,20 @@ const rowListener = {
   },
 }
 
+// A snapshot handler can be its own root cleanup. Its stack position
+// permits early replacement without retaining a listener or receiver.
+function releaseSnapshot(this: SnapshotEvent): void {
+  if (this.index < 0) return
+  this.index = -1
+  removeOwnedEvent(this)
+}
+
+// The compiler hoists the callback. Its key, data property and shared
+// methods can serve every row without keeping old callbacks alive.
+// Reuse only the latest built-in name per callback. Extracted listeners
+// and earlier registrations keep their own descriptor when it changes.
+const snapshotDescriptors = /* @__PURE__ */ new WeakMap<object, SnapshotDescriptor>()
+
 /** @internal Only a parameterless, void-returning delegated arrow
  * can be lowered here. Keep its snapshot on the registration so replacing
  * a listener never changes a previously extracted invoker. */
@@ -1858,21 +1895,32 @@ export function __fictRowEvent<T>(
   item: T,
 ): void {
   const rootRef = getCurrentRoot()
-  const key = delegatedKey(eventName)
-  delegateEvent(eventName, resolveDelegationDocument(node, rootRef))
-  const entry: OwnedEvent = {
-    invoke: invokeListener,
-    first: undefined,
-    handler: handler as EventListener,
-    rootRef,
-    node,
-    key,
-    prev: undefined,
-    next: undefined,
-    [EVENT_INPUT]: item,
+  let descriptor = snapshotDescriptors.get(handler)
+  if (!descriptor || descriptor.eventName !== eventName) {
+    const key = delegatedKey(eventName)
+    descriptor = {
+      eventName,
+      key,
+      data: key + 'Data',
+      handler: handler as EventListener,
+      invoke: invokeListener,
+      [disposeRegistration]: releaseSnapshot,
+    }
+    if ((DelegatedEventNames as readonly string[]).includes(eventName)) {
+      snapshotDescriptors.set(handler, descriptor)
+    }
   }
+  delegateEvent(eventName, resolveDelegationDocument(node, rootRef))
+  const key = descriptor.key
+  // Start each row with only its owner, host, input and cleanup position.
+  // Binding the listener on the first read shadows the shared invoker.
+  const entry: SnapshotEvent = Object.create(descriptor)
+  entry.rootRef = rootRef
+  entry.node = node
+  entry[EVENT_INPUT] = item
+  entry.index = -1
   const host = node as RowTarget
-  const data = key + 'Data'
+  const data = descriptor.data
   if (
     rootRef &&
     !(EVENT_CLEANUPS in host) &&
@@ -1889,7 +1937,10 @@ export function __fictRowEvent<T>(
     entry.invoke = invokeListener.bind(entry)
     setDelegatedListener(host, key, entry)
   }
-  if (rootRef) ownEventCleanup(rootRef, entry)
+  if (rootRef) {
+    entry.index = rootRef.cleanups.length
+    registerRootCleanup(entry)
+  }
 }
 
 // Most elements have just one owned listener. Store its registration next
@@ -1901,7 +1952,7 @@ function setDelegatedListener(
   entry: OwnedEvent | undefined,
 ): void {
   const direct = node[EVENT_CLEANUPS]
-  const listener = node[key] as Invoker | undefined
+  const listener = node[key] as Invoker<OwnedEvent> | undefined
   const previous = direct?.key === key && direct.node === node ? direct : listener?.[EVENT_CLEANUPS]
   node[key] = entry?.invoke
   node[key + 'Data'] = undefined
@@ -1919,13 +1970,24 @@ function setDelegatedListener(
   ) {
     node[EVENT_CLEANUPS] = entry
   } else {
-    ;(entry.invoke as Invoker)[EVENT_CLEANUPS] = entry
+    ;(entry.invoke as Invoker<OwnedEvent>)[EVENT_CLEANUPS] = entry
   }
 }
 
-// Adjacent registrations share a cleanup. A different root callback starts
-// another group so disposal preserves the original LIFO order.
+// A snapshot owns a separate stack entry. Adjacent ordinary listeners
+// share a cleanup until the next unrelated root callback.
 function unlinkEvent(entry: OwnedEvent): void {
+  if (EVENT_INPUT in entry) {
+    const index = entry.index
+    if (index >= 0) {
+      entry.index = -1
+      // A forward effect pass can be traversing this list during destruction.
+      // Its normal drain will pop the revoked registration.
+      const root = entry.rootRef!
+      if (!root.destroying) unregisterCleanup(root.cleanups, index, entry)
+    }
+    return
+  }
   if (entry.binding) entry.binding.current = undefined
   const { prev, next, first } = entry
   if (first == null) return
@@ -1956,7 +2018,7 @@ function cleanupEventGroup(): void {
   if (prev) prev.next = undefined
   if (!entry.first) owner.cleanups.push(cleanupEventGroup)
   if (entry.first !== 'empty') {
-    const event = entry as OwnedEvent
+    const event = entry as ListenerEvent
     event.prev = event.first = undefined
     if (event.binding) event.binding.current = undefined
     removeOwnedEvent(event)
@@ -1966,7 +2028,7 @@ function cleanupEventGroup(): void {
 function removeOwnedEvent(entry: OwnedEvent): void {
   const { node, key } = entry
   if (typeof key === 'number') {
-    removeNative!(node, registeredEventName(entry), key, entry)
+    removeNative!(node, entry.eventName, key, entry)
   } else {
     const host = node as RowTarget
     if (host[EVENT_CLEANUPS] === entry) {
@@ -1986,7 +2048,7 @@ function removeOwnedEvent(entry: OwnedEvent): void {
   }
 }
 
-function ownEventCleanup(owner: RootContext, entry: OwnedEvent): void {
+function ownEventCleanup(owner: RootContext, entry: ListenerEvent): void {
   const tail = owner[EVENT_CLEANUPS]
   const reuse = tail && owner.cleanups[owner.cleanups.length - 1] === cleanupEventGroup
   const empty = reuse && tail.first === 'empty'
@@ -2085,12 +2147,12 @@ function indexNativeListener(table: NativeListenerIndex, listener: Invoker): voi
   const { key } = entry
   let events = table.get(key)
   if (!events) table.set(key, (events = new Map()))
-  events.set(registeredEventName(entry), listener)
+  events.set(entry.eventName, listener)
 }
 
 function matchesListener(listener: Invoker, name: string, flags: number): boolean {
   const entry = listener[EVENT_CLEANUPS]
-  return entry.key === flags && registeredEventName(entry) === name
+  return entry.key === flags && entry.eventName === name
 }
 
 // Return the current registration. An omitted next value only reads it,
@@ -2217,8 +2279,8 @@ function createEventEntry(
   node: Element,
   rootRef: RootContext | undefined,
   key: string | number = '',
-): OwnedEvent {
-  const entry: OwnedEvent = {
+): ListenerEvent {
+  const entry: ListenerEvent = {
     invoke: invokeListener,
     first: undefined,
     handler,
@@ -2241,10 +2303,6 @@ function invokeInRoot(entry: OwnedEvent, event: Event): void {
   runOutsideComponentRender(dispatchListener, entry, event)
 }
 
-function registeredEventName(entry: OwnedEvent): string {
-  return EVENT_INPUT in entry ? entry.key.slice(2) : entry.eventName
-}
-
 function dispatchListener(entry: OwnedEvent, event: Event): void {
   const { node, rootRef, handler } = entry
   try {
@@ -2258,7 +2316,7 @@ function dispatchListener(entry: OwnedEvent, event: Event): void {
     if (Array.isArray(current)) invokeEventTuple(current as EventHandlerTuple, event, node)
     else callEventHandler(current, event, node)
   } catch (err) {
-    const eventName = registeredEventName(entry)
+    const eventName = entry.eventName
     if (!handleError(err, { source: 'event', eventName }, getEventErrorRoot(node) ?? rootRef)) {
       throw err
     }
@@ -2276,7 +2334,7 @@ export function setElementEvent(
   eventName: string,
   handler: EventListenerOrEventListenerObject | null | undefined,
   options?: boolean | AddEventListenerOptions,
-): OwnedEvent | undefined {
+): ListenerEvent | undefined {
   if (!handler) return
   return setEventListener(
     el,
@@ -2314,7 +2372,7 @@ export function bindEvent(
 
   // Release this handle on replacement or owner disposal, even when the
   // caller keeps the disposer. Never remove a newer listener for this key.
-  const binding: { current: OwnedEvent | undefined } = { current: entry }
+  const binding: { current: ListenerEvent | undefined } = { current: entry }
   entry.binding = binding
   return () => {
     const current = binding.current
