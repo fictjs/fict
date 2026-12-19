@@ -31,40 +31,54 @@ export default function reconcileArrays(parent: ParentNode, previous: Node[], ne
     for (const child of added) moveChildBefore(fragment ?? parent, child, fragment ? null : anchor)
     if (fragment) parent.insertBefore(fragment, anchor)
   } else {
-    const positions = new Map<Node, number>()
-    for (let i = start; i < end; i++) positions.set(next[i]!, i)
-    const tails: number[] = []
-    const predecessors: (number | undefined)[] = []
-    for (let i = start; i < oldEnd; i++) {
-      const node = previous[i]!
-      const position = positions.get(node)
-      if (position === undefined) {
-        node.parentNode?.removeChild(node)
-        continue
-      }
-      // Keep the smallest destination index at each subsequence length.
-      let low = 0
-      let high = tails.length
-      // Almost-sorted lists usually extend the last subsequence directly.
-      if (high > 0 && tails[high - 1]! < position) low = high
-      while (low < high) {
-        const middle = (low + high) >>> 1
-        if (tails[middle]! < position) low = middle + 1
-        else high = middle
-      }
-      // Keep absolute DOM positions, but store links only for the changed window.
-      predecessors[position - start] = tails[low - 1]
-      tails[low] = position
-    }
-    let retained: number | undefined = tails[tails.length - 1]
-    for (let i = end - 1; i >= start; i--) {
-      const child = next[i]!
-      if (i === retained) retained = predecessors[i - start]
-      else moveChildBefore(parent, child, anchor)
-      anchor = child
-    }
+    reorderRange(parent, previous, next, start, oldEnd, end, anchor)
   }
   syncSelectValue(parent)
+}
+
+// Appending and clearing never need an index or a longest increasing
+// subsequence. Keep that work local to genuinely overlapping ranges.
+function reorderRange(
+  parent: ParentNode,
+  previous: Node[],
+  next: Node[],
+  start: number,
+  oldEnd: number,
+  end: number,
+  anchor: Node | null,
+): void {
+  const positions = new Map<Node, number>()
+  for (let i = start; i < end; i++) positions.set(next[i]!, i)
+  const tails: number[] = []
+  const predecessors: (number | undefined)[] = []
+  for (let i = start; i < oldEnd; i++) {
+    const node = previous[i]!
+    const position = positions.get(node)
+    if (position === undefined) {
+      node.parentNode?.removeChild(node)
+      continue
+    }
+    // Keep the smallest destination index at each subsequence length.
+    let low = 0
+    let high = tails.length
+    // Almost-sorted lists usually extend the last subsequence directly.
+    if (high > 0 && tails[high - 1]! < position) low = high
+    while (low < high) {
+      const middle = (low + high) >>> 1
+      if (tails[middle]! < position) low = middle + 1
+      else high = middle
+    }
+    // Keep absolute DOM positions, but store links only for the changed window.
+    predecessors[position - start] = tails[low - 1]
+    tails[low] = position
+  }
+  let retained: number | undefined = tails[tails.length - 1]
+  for (let i = end - 1; i >= start; i--) {
+    const child = next[i]!
+    if (i === retained) retained = predecessors[i - start]
+    else moveChildBefore(parent, child, anchor)
+    anchor = child
+  }
 }
 
 export { reconcileArrays as reconcileNodes }
