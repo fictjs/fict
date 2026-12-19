@@ -60,6 +60,10 @@ function stop(this: StopHandle): void {
   this.node?.[disposeRegistration]()
 }
 
+// -1 means a live effect with no cleanup-list slot. Revoke the registration
+// before user cleanup, even when the graph itself is still running the body.
+const released = -2
+
 // An owned DOM effect usually allocates neither a stop handle nor
 // cleanup storage. Shadow these defaults only for the effects that do.
 const ManagedEffect = /* @__PURE__ */ (() => {
@@ -73,11 +77,14 @@ const ManagedEffect = /* @__PURE__ */ (() => {
     declare cleanups: EffectCleanupScope['cleanups']
     value: T | undefined = undefined
     // Root-owned effects already have a root pointer. Only a nested
-    // cleanup scope needs a distinct owner. A negative index is unregistered.
+    // cleanup scope needs a distinct owner. Nonnegative indices are cleanup-list slots.
     declare owner: EffectCleanupScope | undefined
     index = -1
-    onDispose: this | undefined = this
     declare handle: StopHandle | undefined
+
+    get onDispose(): this | undefined {
+      return this.index === released ? undefined : this
+    }
 
     constructor(
       public body: Effect | S,
@@ -115,12 +122,13 @@ const ManagedEffect = /* @__PURE__ */ (() => {
     }
 
     [disposeRegistration](): void {
-      if (!this.onDispose) return
-      this.onDispose = undefined
+      const index = this.index
+      if (index === released) return
+      this.index = released
       if (this.handle) this.handle.node = undefined
-      if (this.index >= 0 && !this.root?.destroying) {
+      if (index >= 0 && !this.root?.destroying) {
         const list = (this.owner ?? this.root)?.cleanups
-        if (list) unregisterCleanup(list, this.index, this)
+        if (list) unregisterCleanup(list, index, this)
       }
       if (this.owner) this.owner = undefined
       try {

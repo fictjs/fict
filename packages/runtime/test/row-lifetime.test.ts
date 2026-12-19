@@ -342,6 +342,28 @@ describe('keyed row ownership', () => {
     expect(calls).toEqual([1, 2, 4, 6, 8, 3, 7, 0, 5, 9])
   })
 
+  it('revokes the registration before a cleanup stops itself and throws', () => {
+    const source = createSignal(0)
+    const seen: number[] = []
+    const failure = new Error('cleanup')
+    let stop!: () => void
+    const list = mountRow(() => {
+      stop = createEffect(() => {
+        seen.push(source())
+        return () => {
+          stop()
+          seen.push(-1)
+          throw failure
+        }
+      })
+    })
+    expect(stop).toThrow(failure)
+    stop()
+    batch(() => source(1))
+    list.dispose()
+    expect(seen).toEqual([0, -1])
+  })
+
   it('keeps a nested explicit root independent of the isolated row', () => {
     const source = createSignal('one')
     const seen: string[] = []
