@@ -193,12 +193,13 @@ const PROPERTY_BINDING_KEYS = new Set([
 // Only live state and defaults whose attribute names differ need property writes.
 // Ordinary HTML attributes must support removal, even when a read-only DOM
 // property has the same name (for example input.form and input.list).
-const propertyAliases = new Map(
-  ['defaultChecked', 'defaultSelected', 'defaultMuted', 'preservesPitch', 'readOnly'].map(key => [
-    key.toLowerCase(),
-    key,
-  ]),
-)
+const propertyAliases = /* @__PURE__ */ (() =>
+  new Map(
+    ['defaultChecked', 'defaultSelected', 'defaultMuted', 'preservesPitch', 'readOnly'].map(key => [
+      key.toLowerCase(),
+      key,
+    ]),
+  ))()
 
 export function domPropertyName(key: string): string | undefined {
   if (PROPERTY_BINDING_KEYS.has(key) || key === 'indeterminate' || key === 'async') return key
