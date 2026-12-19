@@ -63,10 +63,10 @@
   },
   "fileOverrides": {
     "crates/fict-compiler-oxc/src/emit_codegen.rs": {
-      "reviewedLines": 8560,
-      "maxLines": 8750,
+      "reviewedLines": 7592,
+      "maxLines": 7782,
       "owner": "OXC EmitIR code generation",
-      "rationale": "Keep the remaining dispatcher bounded while lowering and optimizer logic moves into focused submodules."
+      "rationale": "Template step validation now lives in its own module. Shared import indexing and expression builders reduce the dispatcher. Keep the existing 190-line reserve."
     },
     "crates/fict-compiler-oxc/src/hir_builder.rs": {
       "reviewedLines": 45136,
