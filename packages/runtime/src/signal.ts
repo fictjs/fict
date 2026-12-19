@@ -1529,22 +1529,24 @@ function checkCycleGuard(effect: EffectNode): boolean {
     allowed = beforeEffectRunGuard(effect)
     return allowed
   } finally {
-    // Both a rejected run and a throwing guard must stop the entire feedback
-    // loop. Keep unrelated watchers available for future writes.
-    if (!allowed) {
-      for (const queue of [highPriorityQueue, lowPriorityQueue]) {
-        for (const queued of queue) {
-          releaseTransitionWork(queued)
-          queued.queuedPriority = undefined
-          if (!queued.disposed) queued.flags = Watching
-        }
-      }
-      highPriorityQueue.length = 0
-      lowPriorityQueue.length = 0
-      clearSelectorChecks()
-      flushScheduled = false
+    if (!allowed) resetGuardedQueues()
+  }
+}
+
+// Both a rejected run and a throwing guard must stop the entire feedback
+// loop. Keep unrelated watchers available for future writes.
+function resetGuardedQueues(): void {
+  for (const queue of [highPriorityQueue, lowPriorityQueue]) {
+    for (const queued of queue) {
+      releaseTransitionWork(queued)
+      queued.queuedPriority = undefined
+      if (!queued.disposed) queued.flags = Watching
     }
   }
+  highPriorityQueue.length = 0
+  lowPriorityQueue.length = 0
+  clearSelectorChecks()
+  flushScheduled = false
 }
 
 // ============================================================================
