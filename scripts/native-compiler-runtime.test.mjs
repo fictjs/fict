@@ -156,6 +156,84 @@ test('untracked list snapshots and deferred untracked reads keep distinct lifeti
   }
 })
 
+test('shared snapshot readers keep each mount, signal and live index independent', async () => {
+  const fixture = '/fixtures/snapshot-projections.tsx'
+  const result = binding.transformSync({
+    code: `
+      import { render, $state, untrack, createSelector } from 'fict'
+      import { createSignal, type Signal } from 'fict/advanced'
+      type Row = { id: number; label: Signal<string> }
+
+      export const calls = []
+      function App() {
+        let items: Row[] = $state([
+          { id: 1, label: createSignal('first') },
+          { id: 2, label: createSignal('second') },
+        ])
+        let selected = $state(0)
+        const active = createSelector(() => selected)
+        const choose = (row: Row) => { calls.push(row.id); selected = row.id; row.label(row.label() + '!') }
+        const swap = () => { items = [{ id: 2, label: createSignal('replacement') }, items[0]] }
+        const position = (id: number, index: number) => id + ':' + index
+        return <div>
+          <button onClick={swap}>swap</button>
+          <ul>{items.map((item, index) => {
+            const row = untrack(() => item)
+            return <li key={item.id} class={active(row.id) ? "active" : ""}>
+              <a textContent={row.label()} onClick={() => choose(row)}/>
+              <span textContent={position(row.id, index)}/>
+            </li>
+          })}</ul>
+        </div>
+      }
+      export function mount(host) { return render(() => <App/>, host) }
+    `,
+    filename: fixture,
+    moduleId: fixture,
+    options: { dev: false, strictGuarantee: true },
+  })
+  assert.deepEqual(result.diagnostics, [])
+  for (const name of ['Class', 'Text', 'Event']) {
+    assert.equal(result.code.split(`? __fictRow${name}(`).length - 1, 1, result.code)
+  }
+  const { mount, calls } = await importCompiledModule(result.code, 'snapshot-projections')
+  const a = document.createElement('div')
+  const b = document.createElement('div')
+  document.body.append(a, b)
+  const stopA = mount(a)
+  const stopB = mount(b)
+  try {
+    const second = a.querySelector('li:last-child')
+    const link = second.querySelector('a')
+    link.click()
+    await flushRuntime()
+    assert.equal(second.textContent, 'second!2:1')
+    assert.equal(second.className, 'active')
+    assert.equal(b.querySelector('.active'), null)
+    a.querySelector('button').click()
+    await flushRuntime()
+    assert.equal(a.querySelector('li'), second)
+    assert.equal(second.textContent, 'second!2:0')
+    link.click()
+    await flushRuntime()
+    assert.equal(second.textContent, 'second!!2:0')
+    stopA()
+    a.append(link)
+    link.click()
+    b.querySelector('a').click()
+    await flushRuntime()
+    assert.deepEqual(calls, [2, 2, 1])
+    assert.equal(link.textContent, 'second!!')
+    assert.equal(b.querySelector('.active').textContent, 'first!1:0')
+    assert.equal(b.querySelector('li:last-child').textContent, 'second2:1')
+  } finally {
+    stopA()
+    stopB()
+    a.remove()
+    b.remove()
+  }
+})
+
 test('closed template mounts retain literal children and keyed row ownership', async () => {
   const host = document.createElement('div')
   document.body.append(host)
