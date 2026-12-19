@@ -15,9 +15,9 @@ import {
   type ConditionalBindingOptions,
   type BindingHandle,
 } from './binding'
-import { isDev } from './environment'
 import { isNodeLike } from './dom-guards'
 import { createRenderTransaction, handleEffectFailure } from './effect'
+import { isDev } from './environment'
 import {
   HYDRATED_TEMPLATE_NODE,
   claimConditionalRange,
@@ -45,10 +45,10 @@ import {
   type RootContext,
 } from './lifecycle'
 import { toNodeArray, removeNodes, insertNodesBefore, takeHydratedInsertStart } from './node-ops'
+import { __fictIsSSR, __fictIsResumable } from './resume-context'
 import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
 import { computed, untrack, isRunningCleanup } from './signal'
-import { __fictIsSSR, __fictIsResumable } from './resume-context'
 import type { Cleanup, FictNode, FictVNode } from './types'
 import { createVNodeReconciler } from './vnode-reconcile'
 
