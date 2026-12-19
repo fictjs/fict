@@ -1743,6 +1743,10 @@ export function addEventListener(
   setEventListener(node, name, handler, !!delegate, options)
 }
 
+// Only native registrations need the native listener index. Publish its
+// remover before entering the host, which may reenter cleanup synchronously.
+let removeNative: typeof removeStoredEventListener | undefined
+
 function setEventListener(
   node: Element,
   name: string,
@@ -1774,6 +1778,7 @@ function setEventListener(
       return
     }
     entry = createEventEntry(name, handler, node, owner, key)
+    removeNative ??= removeStoredEventListener
     const listener = entry.invoke as Invoker
     listener[EVENT_CLEANUPS] = entry
     if (!installNativeListener(node, name, listener, key, options)) return
@@ -1856,7 +1861,7 @@ function cleanupEventGroup(): void {
 function removeOwnedEvent(entry: OwnedEvent): void {
   const { node, key } = entry
   if (typeof key === 'number') {
-    removeStoredEventListener(node, entry.eventName, key, entry)
+    removeNative!(node, entry.eventName, key, entry)
   } else {
     const host = node as DelegatedHost
     if (host[EVENT_CLEANUPS] === entry) host[EVENT_CLEANUPS] = undefined
