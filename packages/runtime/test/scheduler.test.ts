@@ -13,6 +13,33 @@ const tick = () =>
 
 describe('Multi-Priority Scheduler', () => {
   describe('Priority Queue', () => {
+    it('accepts the first transition during a synchronous drain', () => {
+      const first = createSignal(0)
+      const urgent = createSignal(0)
+      const deferred = createSignal(0)
+      const log: string[] = []
+      const stopFirst = createEffect(() => {
+        if (first()) {
+          startTransition(() => deferred(1))
+          urgent(1)
+        }
+      })
+      const stopUrgent = createEffect(() => {
+        if (urgent()) log.push('urgent')
+      })
+      const stopDeferred = createEffect(() => {
+        if (deferred()) log.push('deferred')
+      })
+      try {
+        batch(() => first(1))
+        expect(log).toEqual(['urgent', 'deferred'])
+      } finally {
+        stopFirst()
+        stopUrgent()
+        stopDeferred()
+      }
+    })
+
     it('high priority tasks execute before low priority', async () => {
       const order: string[] = []
       const count = createSignal(0)

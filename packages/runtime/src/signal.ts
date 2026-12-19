@@ -360,13 +360,14 @@ let pendingSelectors = 0
 let checkedSelectors: WeakSet<ReactiveNode> | undefined
 // Dual-priority queue for scheduler
 const highPriorityQueue: EffectNode[] = []
-const lowPriorityQueue: EffectNode[] = []
+// A priority scope can be entered during an ongoing flush. Publish its
+// queue on first entry so urgent work can also preempt that first batch.
+let transitions: { queue: EffectNode[]; active: boolean } | undefined
 const cleanupSnapshotNodes: (SignalNode | ComputedNode)[] = []
 let unobservedSignal: SignalNode | undefined
 let otherUnobservedSignals: Set<SignalNode> | undefined
 const QueuedLow = 1
 const QueuedHigh = 2
-let isInTransition = false
 const enqueueMicrotask =
   typeof queueMicrotask === 'function'
     ? queueMicrotask
@@ -716,7 +717,7 @@ function propagateGraph(firstLink: Link): void {
   top: for (;;) {
     const sub = link.sub
     let flags = sub.flags
-    if (flags & Pending && !isInTransition && lowPriorityQueue.length) {
+    if (flags & Pending && transitions?.queue.length && !transitions.active) {
       promoted = promotePending(sub, promoted)
     }
 
@@ -1067,7 +1068,7 @@ function valuesDiffer<T>(
 function notify(effect: ReactiveNode): void {
   // Most notifications have no watching parent. Only nested effects need a
   // stack so their owner can dispose stale children before they run.
-  const priority = isInTransition ? QueuedLow : QueuedHigh
+  const priority = transitions?.active ? QueuedLow : QueuedHigh
   let children: EffectNode[] | undefined
   for (;;) {
     effect.flags &= ~Watching
@@ -1108,7 +1109,7 @@ function queueEffect(effect: EffectNode, priority: 1 | 2): void {
 
   if (effect.queuedPriority !== undefined) return
   effect.queuedPriority = QueuedLow
-  lowPriorityQueue.push(effect)
+  transitions!.queue.push(effect)
 }
 
 /**
@@ -1203,7 +1204,7 @@ function disposeComputedPermanently<T>(node: ComputedNode<T>): void {
 function recordCleanupSnapshot<T>(node: SignalNode<T> | ComputedNode<T>, value: T): void {
   if (
     !isFlushing &&
-    (node.subs === undefined || (highPriorityQueue.length === 0 && lowPriorityQueue.length === 0))
+    (node.subs === undefined || (highPriorityQueue.length === 0 && !transitions?.queue.length))
   ) {
     // An imperative read with no pending effects needs no previous value.
     node.prevValue = undefined
@@ -1361,7 +1362,7 @@ function updateComputed<T>(c: ComputedNode<T>): boolean {
  */
 function requeueSelfNotifiedEffect(e: EffectNode): void {
   e.flags = Pending
-  queueEffect(e, isInTransition ? QueuedLow : QueuedHigh)
+  queueEffect(e, transitions?.active ? QueuedLow : QueuedHigh)
   scheduleFlush()
 }
 
@@ -1476,7 +1477,7 @@ function prepareEffect(e: EffectNode): boolean {
  * Schedule a flush in a microtask to coalesce synchronous writes
  */
 export function scheduleFlush(): void {
-  const hasWork = highPriorityQueue.length > 0 || lowPriorityQueue.length > 0
+  const hasWork = highPriorityQueue.length || transitions?.queue.length
   if (flushScheduled || !hasWork) return
   if (batchDepth > 0) return
   flushScheduled = true
@@ -1505,13 +1506,13 @@ function flushQueues(): void {
   try {
     if (batchDepth > 0) return
     flushScheduled = false
-    if (highPriorityQueue.length === 0 && lowPriorityQueue.length === 0) return
+    if (highPriorityQueue.length === 0 && !transitions?.queue.length) return
 
     currentFlushId++
     if (isDev) flushStartDevtools()
     try {
       drainQueue(highPriorityQueue, QueuedHigh)
-      drainQueue(lowPriorityQueue, QueuedLow)
+      if (transitions?.queue.length) drainQueue(transitions.queue, QueuedLow)
     } finally {
       if (isDev) flushEndDevtools()
     }
@@ -1561,11 +1562,13 @@ function runScheduledEffect(effect: EffectNode): void {
   if (!effect.selectorCheck) return runEffect(effect)
   if (--pendingSelectors === 0) clearSelectorChecks()
   // A synchronous read must not promote the other consumers of this key.
-  const previous = setTransitionContext(priority === QueuedLow)
+  if (!transitions) return runEffect(effect)
+  const previous = transitions.active
+  transitions.active = priority === QueuedLow
   try {
     runEffect(effect)
   } finally {
-    setTransitionContext(previous)
+    transitions.active = previous
   }
 }
 
@@ -1582,7 +1585,8 @@ function checkCycleGuard(effect: EffectNode): boolean {
 // Both a rejected run and a throwing guard must stop the entire feedback
 // loop. Keep unrelated watchers available for future writes.
 function resetGuardedQueues(): void {
-  for (const queue of [highPriorityQueue, lowPriorityQueue]) {
+  for (const queue of [highPriorityQueue, transitions?.queue]) {
+    if (!queue) continue
     for (const queued of queue) {
       transitionTracking?.release(queued)
       queued.queuedPriority = undefined
@@ -1590,7 +1594,7 @@ function resetGuardedQueues(): void {
     }
   }
   highPriorityQueue.length = 0
-  lowPriorityQueue.length = 0
+  if (transitions) transitions.queue.length = 0
   clearSelectorChecks()
   flushScheduled = false
 }
@@ -2366,19 +2370,19 @@ export function __resetReactiveState(): void {
       effect.queuedPriority = undefined
     }
   }
-  for (const effect of lowPriorityQueue) {
+  for (const effect of transitions?.queue ?? []) {
     if (effect) {
       transitionTracking?.release(effect)
       effect.queuedPriority = undefined
     }
   }
   highPriorityQueue.length = 0
-  lowPriorityQueue.length = 0
+  if (transitions) transitions.queue.length = 0
   batchDepth = 0
   activeSub = undefined
   flushScheduled = false
   isFlushing = false
-  isInTransition = false
+  if (transitions) transitions.active = false
   cycle = 0
   currentFlushId = 0
   activeCleanupFlushId = 0
@@ -2461,8 +2465,9 @@ export function isEffectScope(fn: unknown): fn is EffectScopeDisposer {
  * @returns The previous transition context value
  */
 export function setTransitionContext(value: boolean): boolean {
-  const prev = isInTransition
-  isInTransition = value
+  const state = (transitions ??= { queue: [], active: false })
+  const prev = state.active
+  state.active = value
   return prev
 }
 /**
@@ -2470,7 +2475,7 @@ export function setTransitionContext(value: boolean): boolean {
  * @returns True if currently inside a transition
  */
 export function getTransitionContext(): boolean {
-  return isInTransition
+  return transitions?.active ?? false
 }
 // Export aliases for API compatibility
 export { signal as createSignal }
