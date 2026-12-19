@@ -109,6 +109,53 @@ async function compileAndImport(source, name, settings = {}) {
   return importCompiledModule(result.code, name)
 }
 
+test('untracked list snapshots and deferred untracked reads keep distinct lifetimes', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const compiled = await compileAndImport(
+    `
+      import { $state, render, untrack as peek } from 'fict'
+      export const seen = []
+      function App() {
+        let items = $state([{id: 1, name: "a"}, {id: 2, name: "b"}])
+        const change = () => {
+          items = [{id: 2, name: "B"}, {id: 1, name: "A"}]
+        }
+        return <main><button onClick={change}>change</button>
+          <ul>{items.map(item => {
+            const initial = peek(() => item)
+            return <li key={item.id} onClick={() => seen.push(initial.name)}>{initial.name}</li>
+          })}</ul>
+          <ol>{items.map(item => {
+            const initial = peek(() => item)
+            return <li key={item.id} onClick={() => seen.push(peek(() => item).name)}>{initial.name}/{item.name}</li>
+          })}</ol>
+        </main>
+      }
+      export function mount(host) { return render(() => <App/>, host) }
+    `,
+    'list-snapshots',
+    { options: { dev: false, strictGuarantee: true } },
+  )
+  const stop = compiled.mount(host)
+  try {
+    const snapshot = host.querySelector('ul').lastElementChild
+    const mixed = host.querySelector('ol').lastElementChild
+    host.querySelector('button').click()
+    await flushRuntime()
+    assert.equal(host.querySelector('ul').firstElementChild, snapshot)
+    assert.equal(host.querySelector('ol').firstElementChild, mixed)
+    assert.equal(snapshot.textContent, 'b')
+    assert.equal(mixed.textContent, 'b/B')
+    snapshot.click()
+    mixed.click()
+    assert.deepEqual(compiled.seen, ['b', 'B'])
+  } finally {
+    stop()
+    host.remove()
+  }
+})
+
 test('closed template mounts retain literal children and keyed row ownership', async () => {
   const host = document.createElement('div')
   document.body.append(host)

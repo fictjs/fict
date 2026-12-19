@@ -3868,6 +3868,38 @@ mod tests {
     }
 
     #[test]
+    fn forwards_only_direct_list_reads_to_the_imported_untrack() {
+        let source = r#"
+            import { $state, untrack as peek } from 'fict'
+            export function List() {
+                let rows = $state([{id: 1}])
+                return <ul>{rows.map(item => {
+                    const snapshot = peek(() => item)
+                    return <li key={item.id}>{snapshot.id}</li>
+                })}</ul>
+            }
+        "#;
+        let output = compile(request(source, "snapshot.tsx"));
+        assert_emitted(
+            &output,
+            &[
+                "const snapshot = peek(item);",
+                "const snapshot = peek(() => item);",
+            ],
+        );
+        for code in [
+            source.replace("List()", "List(peek)"),
+            source.replace("() => item", "async () => item"),
+            source.replace("() => item", "() => item.id"),
+            source.replace("() => item", "(value = side()) => item"),
+        ] {
+            let other = compile(request(&code, "preserved.tsx"));
+            assert_omitted(&other, &["peek(item)"]);
+            assert_emitted(&other, &["=> item()"]);
+        }
+    }
+
+    #[test]
     fn specializes_only_closed_literal_template_insertions() {
         let source = r#"
             import { render } from 'fict';

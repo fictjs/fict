@@ -9,6 +9,7 @@ type Location = (u32, u32);
 #[derive(Default)]
 pub(super) struct Plan {
     enabled: bool,
+    untrack: BTreeSet<BindingId>,
     pub(super) leaf_calls: BTreeSet<Location>,
     pub(super) texts: BTreeSet<Location>,
     pub(super) render_calls: BTreeSet<Location>,
@@ -163,14 +164,21 @@ pub(super) fn analyze(
             for specifier in specifiers {
                 if let ImportDeclarationSpecifier::ImportSpecifier(specifier) = specifier
                     && specifier.import_kind != ImportOrExportKind::Type
-                    && specifier.imported.name() == "render"
                     && let Some(binding) = specifier
                         .local
                         .symbol_id
                         .get()
                         .and_then(|id| ids.binding_for_symbol(id))
                 {
-                    renders.imports.insert(binding);
+                    match specifier.imported.name().as_str() {
+                        "render" => {
+                            renders.imports.insert(binding);
+                        }
+                        "untrack" => {
+                            plan.untrack.insert(binding);
+                        }
+                        _ => {}
+                    }
                 }
             }
         }
@@ -222,6 +230,52 @@ impl Plan {
 }
 
 impl<'a> AstRewriter<'a, '_> {
+    // After list lowering, `untrack(() => row)` reads as `untrack(() =>
+    // row())`. The imported helper calls its argument synchronously with
+    // no receiver or arguments. Pass the accessor directly to avoid keeping
+    // it in the closure environment shared by row handlers.
+    pub(super) fn forward_snapshot(&self, call: &mut CallExpression<'a>) {
+        if self.template_calls.untrack.is_empty()
+            || self.active_list_reads.is_empty()
+            || call.optional
+        {
+            return;
+        }
+        let Expression::Identifier(callee) = &call.callee else {
+            return;
+        };
+        if !self
+            .semantic_identities
+            .binding_for_reference(callee)
+            .is_some_and(|b| self.template_calls.untrack.contains(&b))
+        {
+            return;
+        }
+        let [Argument::ArrowFunctionExpression(getter)] = call.arguments.as_slice() else {
+            return;
+        };
+        if getter.r#async
+            || !getter.params.items.is_empty()
+            || getter.params.rest.is_some()
+            || !getter.expression
+        {
+            return;
+        }
+        if let Some(Expression::CallExpression(read)) = getter.get_expression()
+            && !read.optional
+            && read.arguments.is_empty()
+            && let Expression::Identifier(id) = &read.callee
+            && self
+                .active_list_reads
+                .contains(&(id.span.start, id.span.end))
+            && read.span == id.span
+        {
+            let builder = AstBuilder::new(self.allocator);
+            call.arguments[0] =
+                Argument::from(Expression::new_identifier(id.span, id.name, &builder));
+        }
+    }
+
     pub(super) fn template_method(
         &mut self,
         name: &'static str,

@@ -4600,6 +4600,7 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
             self.matched_reads.insert(callee_location);
         }
         walk_mut::walk_call_expression(self, call);
+        self.forward_snapshot(call);
         if self.template_calls.render_calls.contains(&location) {
             call.callee =
                 self.template_method("__fictRenderTemplate", call.callee.take_in(&self.allocator));
