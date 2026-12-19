@@ -108,29 +108,43 @@ describe('production literal template slots', () => {
     expect(getCurrentRoot()).toBeUndefined()
   })
 
-  it('rolls back a cloned text slot if synchronizing its select fails', () => {
-    const root = createRootContext()
-    const select = document.createElement('select')
-    const option = select.appendChild(document.createElement('option'))
-    const marker = option.appendChild(document.createComment('slot'))
-    const failure = new Error('select synchronization')
-    // Reject the original node so insertion has to retry with a clone.
-    vi.spyOn(option, 'insertBefore').mockImplementationOnce(() => {
-      throw new Error('adoption rejected')
-    })
-    const sync = vi.fn().mockImplementationOnce(() => {
-      expect(option.textContent).toBe('chosen')
-      throw failure
-    })
-    registerSelectValueSetter(select, sync)
-    expect(() =>
-      withRootContext(root, () => __fictInsertTemplate(option, () => 'chosen', marker)),
-    ).toThrow(failure)
-    expect(Array.from(option.childNodes)).toEqual([marker])
-    expect(sync).toHaveBeenCalledTimes(2)
-    destroyRoot(root)
-    expect(getCurrentRoot()).toBeUndefined()
-  })
+  it.each([false, true])(
+    'rolls back a cloned slot if synchronizing its select fails (component = %s)',
+    component => {
+      const root = createRootContext()
+      const select = document.createElement('select')
+      const option = select.appendChild(document.createElement('option'))
+      const marker = option.appendChild(document.createComment('slot'))
+      const failure = new Error('select synchronization')
+      // Reject the original node so insertion has to retry with a clone.
+      vi.spyOn(option, 'insertBefore').mockImplementationOnce(() => {
+        throw new Error('adoption rejected')
+      })
+      const sync = vi.fn().mockImplementationOnce(() => {
+        expect(option.textContent).toBe('chosen')
+        throw failure
+      })
+      registerSelectValueSetter(select, sync)
+      expect(() =>
+        withRootContext(root, () => {
+          if (component) {
+            __fictInsertTemplate(
+              option,
+              () => ({ type: () => document.createTextNode('chosen'), props: null }),
+              marker,
+              __fictCreateTemplate,
+            )
+          } else {
+            __fictInsertTemplate(option, () => 'chosen', marker)
+          }
+        }),
+      ).toThrow(failure)
+      expect(Array.from(option.childNodes)).toEqual([marker])
+      expect(sync).toHaveBeenCalledTimes(2)
+      destroyRoot(root)
+      expect(getCurrentRoot()).toBeUndefined()
+    },
+  )
 
   it('routes creation failures to the parent and rolls back the rejected child', () => {
     const parent = document.createElement('div')

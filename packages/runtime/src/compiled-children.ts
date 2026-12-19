@@ -115,51 +115,89 @@ export function __fictInsertTemplate<T extends FictNode>(
     return insertDynamic(parent, read, marker, create as CreateElementFn | undefined)
   }
   const owner = marker.ownerDocument ?? parent.ownerDocument ?? document
+  return create
+    ? insertTemplateComponent(parent, read, marker, owner, host, create)
+    : insertLiteralText(parent, read as () => string, marker, owner, host)
+}
+
+// A literal never owns a child root or a range. Retain only the actual
+// Text node so a cross-document clone is also removed during rollback.
+function insertLiteralText(
+  parent: ParentNode & Node,
+  read: () => string,
+  marker: Node,
+  owner: Document,
+  host: RootContext,
+): Cleanup {
+  let node: Node | undefined
+  const release = () => {
+    if (!node) return
+    const previous = node
+    node = undefined
+    removeNodes([previous])
+  }
+  try {
+    node = owner.createTextNode(read())
+    node = insertNodeBefore(parent, node, marker)
+    syncSelectValue(parent)
+  } catch (error) {
+    tryRollback(release, undefined)
+    handleEffectFailure(error, host)
+  }
+  registerRootCleanup(release)
+  return release
+}
+
+function insertTemplateComponent<T extends FictNode>(
+  parent: ParentNode & Node,
+  read: () => T,
+  marker: Node,
+  owner: Document,
+  host: RootContext,
+  create: (value: T) => Node,
+): Cleanup {
   let child: RootContext | null = null
-  let nodes: Node[] = []
+  let nodes: Node | Node[] | undefined
   const release = () => {
     const root = child
     const previous = nodes
     child = null
-    nodes = []
-    releaseChildNodes(root, previous)
+    nodes = undefined
+    releaseChildNodes(root, Array.isArray(previous) ? previous : previous ? [previous] : [])
   }
   try {
-    if (create) {
-      const root = createRootContext(host)
-      child = root
-      configureRootForDOMParent(root, parent, owner)
-      const previous = pushRoot(root)
-      let committed = false
+    const root = createRootContext(host)
+    child = root
+    configureRootForDOMParent(root, parent, owner)
+    const previous = pushRoot(root)
+    let committed = false
+    try {
+      const value = read()
       try {
-        const value = read()
-        try {
-          const node = untrack(() => create(value))
-          nodes = node.nodeType === 11 ? toNodeArray(node, owner) : [node]
-          if (
-            !isRootDisposed(host) &&
-            !isRootDisposed(root) &&
-            (!root.suspended || root.graphSuspended)
-          ) {
+        const node = untrack(() => create(value))
+        nodes = node.nodeType === 11 ? toNodeArray(node, owner) : node
+        if (
+          !isRootDisposed(host) &&
+          !isRootDisposed(root) &&
+          (!root.suspended || root.graphSuspended)
+        ) {
+          if (Array.isArray(nodes)) {
             nodes = insertNodesBefore(parent, nodes, marker)
-            committed = !isRootDisposed(host) && !isRootDisposed(root)
+          } else {
+            // Record a replacement before select synchronization can throw.
+            nodes = insertNodeBefore(parent, nodes, marker)
+            syncSelectValue(parent)
           }
-        } catch (error) {
-          handleChildError(error, root)
+          committed = !isRootDisposed(host) && !isRootDisposed(root)
         }
-        if (!committed) release()
-      } finally {
-        popRoot(previous)
+      } catch (error) {
+        handleChildError(error, root)
       }
-      if (committed) flushOnMount(root)
-    } else {
-      // A literal produces one Text, never a range. Make it available for
-      // rollback before calling the host, then keep the actual inserted node.
-      const text = owner.createTextNode(read() as string)
-      nodes = [text]
-      nodes[0] = insertNodeBefore(parent, text, marker)
-      syncSelectValue(parent)
+      if (!committed) release()
+    } finally {
+      popRoot(previous)
     }
+    if (committed) flushOnMount(root)
   } catch (error) {
     if (child) child.rollingBack = true
     tryRollback(release, undefined)
