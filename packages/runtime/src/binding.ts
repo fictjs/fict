@@ -1600,21 +1600,26 @@ export function clearDelegatedEvents(doc: Document = window.document): void {
   }
 }
 
+function asEventElement(value: unknown): Element | null {
+  const node = asEventNode(value)
+  return node && (node.nodeType === 1 ? (node as Element) : (node as ChildNode).parentElement)
+}
+
+function retargetEvent(e: Event, value: EventTarget): void {
+  Object.defineProperty(e, 'target', { configurable: true, value })
+}
+
+function restoreEventProperty(e: Event, key: string, previous?: PropertyDescriptor): void {
+  if (previous) Object.defineProperty(e, key, previous)
+  else Reflect.deleteProperty(e, key)
+}
+
 /**
  * Global event handler for delegated events.
  * Walks up the DOM tree to find and call handlers stored as $$eventName properties.
  */
 function globalEventHandler(e: Event): void {
-  const asNode = (value: unknown): Node | null =>
-    value && typeof (value as Node).nodeType === 'number' ? (value as Node) : null
-  const asElement = (value: unknown): Element | null => {
-    const n = asNode(value)
-    if (!n) return null
-    if (n.nodeType === 1) return n as Element
-    return (n as ChildNode).parentElement
-  }
-
-  let node = asElement(e.target)
+  let node = asEventElement(e.target)
   const key = delegatedKey(e.type)
   const dataKey = `${key}Data` as `$$${string}Data`
   const oriTarget = e.target
@@ -1622,13 +1627,6 @@ function globalEventHandler(e: Event): void {
   const targetDescriptor = Object.getOwnPropertyDescriptor(e, 'target')
   const currentTargetDescriptor = Object.getOwnPropertyDescriptor(e, 'currentTarget')
   let lastHandled: Element | null = null
-
-  // Retarget helper for shadow DOM and portals
-  const retarget = (value: EventTarget) =>
-    Object.defineProperty(e, 'target', {
-      configurable: true,
-      value,
-    })
 
   // Handler for each node in the bubble path
   const handleNode = (): boolean => {
@@ -1658,11 +1656,11 @@ function globalEventHandler(e: Event): void {
       typeof shadowHost !== 'string' &&
       !(shadowHost as Element)._$host &&
       (() => {
-        const targetNode = asNode(e.target)
+        const targetNode = asEventNode(e.target)
         return targetNode ? node.contains(targetNode) : false
       })()
     ) {
-      retarget(shadowHost as EventTarget)
+      retargetEvent(e, shadowHost as EventTarget)
     }
     return true
   }
@@ -1670,7 +1668,7 @@ function globalEventHandler(e: Event): void {
   // Walk up tree helper
   const walkUpTree = (): void => {
     while (handleNode() && node) {
-      node = asElement(node._$host || node.parentNode || (node as unknown as ShadowRoot).host)
+      node = asEventElement(node._$host || node.parentNode || (node as unknown as ShadowRoot).host)
     }
   }
 
@@ -1678,7 +1676,7 @@ function globalEventHandler(e: Event): void {
   Object.defineProperty(e, 'currentTarget', {
     configurable: true,
     get() {
-      return node || oriCurrentTarget || asNode(oriTarget)?.ownerDocument || document
+      return node || oriCurrentTarget || asEventNode(oriTarget)?.ownerDocument || document
     },
   })
 
@@ -1686,9 +1684,9 @@ function globalEventHandler(e: Event): void {
     // Use composedPath for shadow DOM support
     if (e.composedPath) {
       const path = e.composedPath()
-      retarget(path[0] as EventTarget)
+      retargetEvent(e, path[0] as EventTarget)
       for (let i = 0; i < path.length - 2; i++) {
-        const nextNode = asElement(path[i] as EventTarget)
+        const nextNode = asEventElement(path[i] as EventTarget)
         if (!nextNode || nextNode === lastHandled) continue
         node = nextNode
         if (!handleNode()) break
@@ -1712,16 +1710,8 @@ function globalEventHandler(e: Event): void {
     // Restore both descriptors instead of pinning retargeted values as own
     // properties. The native getters must remain authoritative if an Event is
     // dispatched again at a different target.
-    if (targetDescriptor) {
-      Object.defineProperty(e, 'target', targetDescriptor)
-    } else {
-      Reflect.deleteProperty(e, 'target')
-    }
-    if (currentTargetDescriptor) {
-      Object.defineProperty(e, 'currentTarget', currentTargetDescriptor)
-    } else {
-      Reflect.deleteProperty(e, 'currentTarget')
-    }
+    restoreEventProperty(e, 'target', targetDescriptor)
+    restoreEventProperty(e, 'currentTarget', currentTargetDescriptor)
   }
 }
 
