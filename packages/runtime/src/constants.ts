@@ -448,57 +448,60 @@ export function normalizeSVGAttributeName(name: string): string {
 /**
  * CSS properties that don't need a unit (like 'px')
  */
-const unitlessList = [
-  'animationIterationCount',
-  'borderImageOutset',
-  'borderImageSlice',
-  'borderImageWidth',
-  'boxFlex',
-  'boxFlexGroup',
-  'boxOrdinalGroup',
-  'columnCount',
-  'columns',
-  'flex',
-  'flexGrow',
-  'flexPositive',
-  'flexShrink',
-  'flexNegative',
-  'flexOrder',
-  'gridRow',
-  'gridRowEnd',
-  'gridRowSpan',
-  'gridRowStart',
-  'gridColumn',
-  'gridColumnEnd',
-  'gridColumnSpan',
-  'gridColumnStart',
-  'fontWeight',
-  'lineClamp',
-  'lineHeight',
-  'opacity',
-  'order',
-  'orphans',
-  'tabSize',
-  'widows',
-  'zIndex',
-  'zoom',
-  'fillOpacity',
-  'floodOpacity',
-  'stopOpacity',
-  'strokeDasharray',
-  'strokeDashoffset',
-  'strokeMiterlimit',
-  'strokeOpacity',
-  'strokeWidth',
-]
+let unitlessStyles: Set<string> | undefined
 
-function createUnitlessStyles(): Set<string> {
+export function getUnitlessStyles(): Set<string> {
+  if (unitlessStyles) return unitlessStyles
   const styles = new Set<string>()
-  for (const name of unitlessList) {
+  for (const name of [
+    'animationIterationCount',
+    'borderImageOutset',
+    'borderImageSlice',
+    'borderImageWidth',
+    'boxFlex',
+    'boxFlexGroup',
+    'boxOrdinalGroup',
+    'columnCount',
+    'columns',
+    'flex',
+    'flexGrow',
+    'flexPositive',
+    'flexShrink',
+    'flexNegative',
+    'flexOrder',
+    'gridRow',
+    'gridRowEnd',
+    'gridRowSpan',
+    'gridRowStart',
+    'gridColumn',
+    'gridColumnEnd',
+    'gridColumnSpan',
+    'gridColumnStart',
+    'fontWeight',
+    'lineClamp',
+    'lineHeight',
+    'opacity',
+    'order',
+    'orphans',
+    'tabSize',
+    'widows',
+    'zIndex',
+    'zoom',
+    'fillOpacity',
+    'floodOpacity',
+    'stopOpacity',
+    'strokeDasharray',
+    'strokeDashoffset',
+    'strokeMiterlimit',
+    'strokeOpacity',
+    'strokeWidth',
+  ]) {
     styles.add(name)
     styles.add(cssSpelling(name))
   }
-  return styles
+  return (unitlessStyles = styles)
 }
 
-export const UnitlessStyles = /* @__PURE__ */ createUnitlessStyles()
+// Keep the mutable internal export and DOM writers on the same instance.
+// Bundlers can omit this eager read when the set isn't imported.
+export const UnitlessStyles = /* @__PURE__ */ getUnitlessStyles()

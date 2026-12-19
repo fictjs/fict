@@ -42,6 +42,23 @@ describe('production style units', () => {
     expect(el.style.marginTop).toBe('4px')
   })
 
+  it('shares the exported unitless styles with the numeric style writer', async () => {
+    const { setStyle } = await loadBindingForEnv('production')
+    const { UnitlessStyles } = await import('../src/internal')
+    const el = document.createElement('div')
+    setStyle(el, { marginTop: 1 })
+    expect(el.style.marginTop).toBe('1px')
+
+    UnitlessStyles.add('marginTop')
+    try {
+      const write = vi.spyOn(el.style, 'setProperty')
+      setStyle(el, { marginTop: 2 })
+      expect(write).toHaveBeenCalledWith('margin-top', '2')
+    } finally {
+      UnitlessStyles.delete('marginTop')
+    }
+  })
+
   it('keeps numeric CSS custom properties unitless in production', async () => {
     const { setStyle } = await loadBindingForEnv('production')
     const el = document.createElement('div')

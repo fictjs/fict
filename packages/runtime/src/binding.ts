@@ -15,7 +15,7 @@ import {
   $$EVENTS,
   Aliases,
   DelegatedEvents,
-  UnitlessStyles,
+  getUnitlessStyles,
   ChildProperties,
   normalizeSVGAttributeName,
   resolveNamespacedAttribute,
@@ -1041,16 +1041,17 @@ function applyStyle(
       el.style.removeProperty(cssProperty)
       continue
     }
-    const unitless =
-      cssProperty.startsWith('--') ||
-      isUnitlessStyleProperty(prop) ||
-      isUnitlessStyleProperty(cssProperty)
-    el.style.setProperty(cssProperty, typeof v === 'number' && !unitless ? `${v}px` : String(v))
+    if (typeof v === 'number' && !cssProperty.startsWith('--')) {
+      const unitless = getUnitlessStyles()
+      if (!unitless.has(prop) && !unitless.has(cssProperty)) {
+        el.style.setProperty(cssProperty, `${v}px`)
+        continue
+      }
+    }
+    el.style.setProperty(cssProperty, String(v))
   }
   return styles
 }
-
-const isUnitlessStyleProperty = (prop: string): boolean => UnitlessStyles.has(prop)
 
 function normalizeStyleProperty(prop: string): string {
   const cached = STYLE_PROP_CACHE.get(prop)
