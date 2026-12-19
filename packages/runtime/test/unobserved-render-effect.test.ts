@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { batch, createRoot, onCleanup, onDestroy, onMount } from '../src/index'
-import { createRenderEffect, createSignal } from '../src/advanced'
+import { createRenderEffect, createSignal, effectScope } from '../src/advanced'
 import { getCurrentRoot } from '../src/lifecycle'
 
 describe('unobserved render effect lifetime', () => {
@@ -18,6 +18,35 @@ describe('unobserved render effect lifetime', () => {
     owner.value.stop()
     owner.dispose()
     expect(runs).toBe(1)
+  })
+
+  it('preserves live siblings when a one-shot child detaches between subscriptions', () => {
+    const source = createSignal(0)
+    const log: string[] = []
+    const owner = createRoot(() =>
+      effectScope(() => {
+        createRenderEffect(() => {
+          log.push('first:' + source())
+        })
+        createRenderEffect(() => {
+          log.push('once')
+        })
+        effectScope(() => {
+          createRenderEffect(() => {
+            log.push('nested:' + source())
+          })
+        })
+        createRenderEffect(() => {
+          log.push('last:' + source())
+        })
+      }),
+    )
+
+    batch(() => source(1))
+    owner.value()
+    batch(() => source(2))
+    owner.dispose()
+    expect(log).toEqual(['first:0', 'once', 'nested:0', 'last:0', 'first:1', 'nested:1', 'last:1'])
   })
 
   it('keeps cleanup and nested reactive children owned until disposal', () => {

@@ -588,8 +588,9 @@ function createFirstLink(version: number, dep: ReactiveNode, sub: ReactiveNode):
  * @param dep - The dependency node
  * @param sub - The subscriber node
  * @param version - The cycle version
+ * @param ownership - Attach a new effect or scope to its parent
  */
-function link(dep: ReactiveNode, sub: ReactiveNode, version: number): void {
+function link(dep: ReactiveNode, sub: ReactiveNode, version: number, ownership = false): void {
   const prevDep = sub.depsTail
   if (prevDep !== undefined && prevDep.dep === dep) return
 
@@ -605,8 +606,11 @@ function link(dep: ReactiveNode, sub: ReactiveNode, version: number): void {
   const prevSub = dep.subs?.prevSub
   if (prevSub !== undefined && prevSub.version === version && prevSub.sub === sub) return
 
+  // A parent commonly acquires more children during the same render.
+  // Reserve the sibling links up front so the first child keeps the same
+  // layout as later children when a one-shot binding is removed.
   const newLink: Link =
-    prevDep === undefined && nextDep === undefined && prevSub === undefined
+    !ownership && prevDep === undefined && nextDep === undefined && prevSub === undefined
       ? createFirstLink(version, dep, sub)
       : { version, dep, sub, prevDep, nextDep, prevSub, nextSub: undefined }
   sub.depsTail = newLink
@@ -1960,7 +1964,7 @@ export function startEffect(
   }
 
   const prevSub = activeSub
-  if (prevSub !== undefined) link(e, prevSub, 0)
+  if (prevSub !== undefined) link(e, prevSub, 0, true)
   activeSub = e
   // A fresh subscriber inside teardown must read current values and link
   // them normally, even though its caller still needs the old snapshot.
@@ -2116,7 +2120,7 @@ export function finishRenderScope(scope: EffectScopeNode, complete: boolean): vo
 function collectScope(fn: () => void): EffectScopeNode {
   const scope = createScopeNode()
   const prevSub = activeSub
-  if (prevSub !== undefined) link(scope, prevSub, 0)
+  if (prevSub !== undefined) link(scope, prevSub, 0, true)
   activeSub = scope
   let complete = false
   try {
