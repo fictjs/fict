@@ -276,6 +276,29 @@ impl<'a> AstRewriter<'a, '_> {
         }
     }
 
+    // Only the synchronous initializer can consume a snapshot. A getter
+    // retained by a handler must see later values even inside untrack.
+    pub(super) fn has_snapshot_item(&self, render: &Expression<'_>, reads: &[SourceSpan]) -> bool {
+        let [read] = reads else {
+            return false;
+        };
+        let Expression::ArrowFunctionExpression(callback) = render else {
+            return false;
+        };
+        let Some(Statement::VariableDeclaration(decl)) = callback.body.statements.first() else {
+            return false;
+        };
+        let Some(Expression::CallExpression(call)) =
+            decl.declarations.first().and_then(|d| d.init.as_ref())
+        else {
+            return false;
+        };
+        matches!((&call.callee,call.arguments.as_slice()),
+            (Expression::Identifier(callee), [Argument::Identifier(id)])
+            if read.start()==id.span.start && read.end()==id.span.end
+                && self.semantic_identities.binding_for_reference(callee).is_some_and(|b|self.template_calls.untrack.contains(&b)))
+    }
+
     pub(super) fn template_method(
         &mut self,
         name: &'static str,

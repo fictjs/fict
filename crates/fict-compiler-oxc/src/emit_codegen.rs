@@ -5352,6 +5352,9 @@ impl<'a> AstRewriter<'a, '_> {
         let builder = AstBuilder::new(self.allocator);
         let get_items = zero_parameter_expression_arrow(self.allocator, items, span);
         let callee = self.local_ref(span, helper);
+        let snapshot = template_row
+            && row_memo.is_none()
+            && self.has_snapshot_item(&render_callback, item_references);
         let callee = if template_row {
             self.template_method("__fictTemplateList", callee)
         } else {
@@ -5372,6 +5375,15 @@ impl<'a> AstRewriter<'a, '_> {
             arguments.push(Argument::from(Expression::new_string_literal(
                 span, namespace, None, &builder,
             )));
+        }
+        if snapshot {
+            // The v1 helper uses the ninth argument for map dispatch.
+            // Keep it disabled and put the optional hint after it.
+            for flag in [false, true] {
+                arguments.push(Argument::from(Expression::new_boolean_literal(
+                    span, flag, &builder,
+                )));
+            }
         }
         if map_dispatch {
             if namespace.is_none() {

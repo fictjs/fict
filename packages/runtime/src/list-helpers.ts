@@ -88,7 +88,7 @@ interface KeyedBlock<T = unknown> {
   /** Root context for lifecycle management */
   root: RootContext
   /** A user-retained reader may outlive the row and its DOM. */
-  item: ItemCell<T>
+  item: ItemCell<T> | undefined
   /** Only rows with reactive indices need an accessor after construction. */
   index: Signal<number> | undefined
   /** Last raw item value assigned to this block */
@@ -175,7 +175,7 @@ function updateBlockInputs<T>(block: KeyedBlock<T>, item: T, index: number): voi
   // observe a sign change, and a stable NaN needs no new item version.
   if (!Object.is(block.rawItem, item)) {
     block.rawItem = item
-    setItem(block.item, item)
+    if (block.item) setItem(block.item, item)
   }
   if (block.index && block.rawIndex !== index) {
     block.rawIndex = index
@@ -468,13 +468,13 @@ function createKeyedListContainer<T = unknown>(
 // Block Creation Helpers
 // ============================================================================
 
-// Keep this closure outside the render scope. A captured nonreactive index
-// must never keep the item's accessor, rendered nodes or parent alive.
-function createStaticIndex(index: number): Signal<number> {
-  return function indexSignal(next?: number) {
-    if (arguments.length) index = next as number
-    return index
-  } as Signal<number>
+// Create each snapshot outside the render scope. A retained reader must
+// never keep the other accessor, rendered nodes or parent alive.
+function staticReader<T>(value: T): Signal<T> {
+  return function read(next?: T) {
+    if (arguments.length) value = next as T
+    return value
+  } as Signal<T>
 }
 
 /**
@@ -497,9 +497,11 @@ function createKeyedBlock<T>(
   namespace?: ListNamespaceContext,
   namespaceParent?: Node | null,
   fallback?: typeof listFallback,
+  snapshot = false,
 ): KeyedBlock<T> {
-  // Use versioned signal for all item types; avoid diffing proxy overhead for objects
-  const cell = createItemCell(item)
+  // The compiler can prove that a row reads its item exactly once, in
+  // an untracked initializer. Only live readers need a versioned cell.
+  const cell = snapshot ? undefined : createItemCell(item)
 
   const indexSig = needsIndex ? createSignal(index) : undefined
   const root = createRootContext(hostRoot)
@@ -525,7 +527,11 @@ function createKeyedBlock<T>(
 
   try {
     try {
-      const rendered = render(itemReader(cell), indexSig ?? createStaticIndex(index), key)
+      const rendered = render(
+        cell ? itemReader(cell) : staticReader(item),
+        indexSig ?? staticReader(index),
+        key,
+      )
       // If render returns real DOM nodes/arrays, preserve them to avoid
       // reparenting side-effects (tests may pre-insert them).
       if (!fallback || isNodeLike(rendered, nodeOwnerDocument)) {
@@ -643,6 +649,9 @@ export function __fictTemplateList<T>(
   end: Comment,
   skipHoles: boolean,
   namespace: Exclude<ListNamespaceContext, 'parent' | null | undefined>,
+  // The same call falls back to createKeyedList, whose ninth parameter is mapDispatch.
+  _mapDispatch: false = false,
+  snapshot = false,
 ): KeyedListBinding {
   return createFineGrainedKeyedList(
     { getItems, keyFn, renderItem, hostRoot: getCurrentRoot() },
@@ -652,6 +661,8 @@ export function __fictTemplateList<T>(
     skipHoles,
     namespace,
     false,
+    undefined,
+    snapshot,
   )
 }
 
@@ -718,6 +729,7 @@ function createFineGrainedKeyedList<T>(
   namespace?: ListNamespaceContext,
   mapDispatch = false,
   fallback?: typeof listFallback,
+  snapshot = false,
 ): KeyedListBinding {
   const owner = inputs?.hostRoot?.ownerDocument ?? document
   const container = createKeyedListContainer<T>(startOverride, endOverride, owner)
@@ -965,6 +977,7 @@ function createFineGrainedKeyedList<T>(
           namespace,
           parent,
           fallback,
+          snapshot,
         )
         nextOrderedBlocks.push(block)
         if (!inputs) break
@@ -1110,6 +1123,7 @@ function createFineGrainedKeyedList<T>(
             namespace,
             parent,
             fallback,
+            snapshot,
           )
           createdBlocks.push(block)
           if (!inputs) break

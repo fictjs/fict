@@ -3887,6 +3887,19 @@ mod tests {
                 "const snapshot = peek(() => item);",
             ],
         );
+        let flag = r#""html", false, true)"#;
+        assert_emitted(&output, &[flag]);
+        for code in [
+            source.replace("{snapshot.id}", "{snapshot.id + item.id}"),
+            source.replace(
+                "{snapshot.id}",
+                "{snapshot.id}<b onClick={() => use(peek(() => item))}/>",
+            ),
+        ] {
+            let live = compile(request(&code, "mixed-reads.tsx"));
+            assert_emitted(&live, &["__fictTemplateList", "peek(item)"]);
+            assert_omitted(&live, &[flag]);
+        }
         for code in [
             source.replace("List()", "List(peek)"),
             source.replace("() => item", "async () => item"),
@@ -3894,7 +3907,7 @@ mod tests {
             source.replace("() => item", "(value = side()) => item"),
         ] {
             let other = compile(request(&code, "preserved.tsx"));
-            assert_omitted(&other, &["peek(item)"]);
+            assert_omitted(&other, &["peek(item)", flag]);
             assert_emitted(&other, &["=> item()"]);
         }
     }

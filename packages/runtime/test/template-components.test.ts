@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { createSignal } from '../src/advanced'
-import { batch, onDestroy, onMount } from '../src/index'
+import { batch, onDestroy, onMount, untrack } from '../src/index'
 import { __fictEnterHydration, __fictExitHydration, withHydration } from '../src/hydration'
 import {
   __fictCreateTemplate,
@@ -93,6 +93,58 @@ describe('compiled component template ownership', () => {
 })
 
 describe('compiled template lists', () => {
+  it('retains only the initial item for snapshots while tracking the live index', () => {
+    const host = document.createElement('section')
+    const start = document.createComment('start')
+    const end = document.createComment('end')
+    host.append(start, end)
+    const rows = createSignal([
+      { id: 1, label: 'A' },
+      { id: 2, label: 'B' },
+    ])
+    const created: number[] = []
+    const list = __fictTemplateList(
+      rows,
+      row => row.id,
+      (read, index) => {
+        const item = untrack(read)
+        created.push(item.id)
+        const node = document.createElement('span')
+        bindProperty(node, 'textContent', () => item.label + index(), true)
+        return node
+      },
+      true,
+      start,
+      end,
+      true,
+      'html',
+      false,
+      true,
+    )
+    try {
+      list.flush?.()
+      const a = host.firstElementChild
+      expect(host.textContent).toBe('A0B1')
+      batch(() =>
+        rows([
+          { id: 2, label: 'C' },
+          { id: 1, label: 'D' },
+          { id: 3, label: 'E' },
+        ]),
+      )
+      expect(host.children[1]).toBe(a)
+      expect(host.textContent).toBe('B0A1E2')
+      batch(() => rows([]))
+      batch(() => rows([{ id: 1, label: 'F' }]))
+      expect(host.textContent).toBe('F0')
+      expect(host.firstElementChild).not.toBe(a)
+      expect(created).toEqual([1, 2, 3, 1])
+    } finally {
+      list.dispose()
+    }
+    expect(host.childNodes).toHaveLength(0)
+  })
+
   it.each([true, false])(
     'keeps row ownership and identity across moves (hydrate = %s)',
     hydrate => {
