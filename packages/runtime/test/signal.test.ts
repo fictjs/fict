@@ -37,6 +37,39 @@ const tick = () =>
   )
 
 describe('signal runtime robustness', () => {
+  it('switches live subscribers from direct signals to a newly created memo chain', () => {
+    const first = createSignal(1)
+    const second = createSignal(10)
+    const last = createSignal(100)
+    const seen: number[] = []
+    let read = () => second()
+    const owner = createRoot(() => {
+      createEffect(() => {
+        seen.push(first() + read() + last())
+      })
+    })
+    batch(() => last(200))
+    batch(() => {
+      first(2)
+      first(1)
+      second(20)
+    })
+    const derived = createRoot(() => {
+      const half = createMemo(() => Math.floor(second() / 2))
+      read = createMemo(() => half() * 10)
+    })
+    batch(() => first(2))
+    batch(() => second(21))
+    batch(() => second(22))
+    batch(() => {
+      second(23)
+      last(300)
+    })
+    owner.dispose()
+    derived.dispose()
+    expect(seen).toEqual([111, 211, 221, 302, 312, 412])
+  })
+
   it('rewinds the tracking cursor when a one-shot child exits before the old tail', () => {
     const source = rawSignal(0)
     const last = rawSignal(0)

@@ -665,17 +665,22 @@ function detachLink(
 
   return nextDep
 }
+// Only computed nodes subscribe to other dependencies while also acting
+// as a mutable source. Keep traversal of nested dependencies out of
+// signal-only bundles. Publish both before the first observer can run.
+let memoGraph: { update: typeof updateComputed; check: typeof checkDirtyGraph } | undefined
+
 /**
  * Handle when a dependency becomes unwatched
  * @param dep - The dependency node
  */
 function unwatched(dep: ReactiveNode): void {
-  if ('getter' in dep && dep.getter !== undefined && dep.disposed === true) {
+  if (memoGraph && 'getter' in dep && dep.getter !== undefined && dep.disposed === true) {
     return
   }
   if (!(dep.flags & Mutable)) {
     disposeNode(dep)
-  } else if ('getter' in dep && dep.getter !== undefined) {
+  } else if (memoGraph && 'getter' in dep && dep.getter !== undefined) {
     if (dep.retainDependencies) return
     releaseTransitionWork(dep)
     dep.depsTail = undefined
@@ -743,7 +748,7 @@ function propagateGraph(firstLink: Link): void {
 
     if (flags & Watching) notify(sub)
 
-    if (flags & Mutable) {
+    if (memoGraph && flags & Mutable) {
       ;(sub as ComputedNode).onInvalidate?.()
       const subSubs = sub.subs
       if (subSubs !== undefined) {
@@ -894,16 +899,20 @@ function runTransitionWork<T>(this: TransitionWork, fn: () => T): T {
  * @returns True if the node is dirty
  */
 function checkDirty(firstLink: Link, sub: ReactiveNode): boolean {
-  if (sub.flags & Dirty) return true
-  const dep = firstLink.dep
-  // A direct write can invalidate the consumer before a memo walk.
-  // Read the next edge after refreshing: user equality may reenter.
-  if ((dep.flags & MutableDirty) === MutableDirty) {
-    if (refreshDirtyDependency(dep)) return true
-    const next = firstLink.nextDep
-    return next ? checkDirtyGraph(next, sub) : false
-  }
-  return checkDirtyGraph(firstLink, sub)
+  let link: Link | undefined = firstLink
+  do {
+    if (sub.flags & Dirty) return true
+    const dep = link.dep
+    const flags = dep.flags
+    if ((flags & MutableDirty) === MutableDirty) {
+      if (refreshDirtyDependency(dep)) return true
+    } else if (memoGraph && (flags & MutablePending) === MutablePending) {
+      return memoGraph.check(link, sub)
+    }
+    // User equality may reenter. Read the next edge only after refreshing.
+    link = link.nextDep
+  } while (link)
+  return false
 }
 
 function refreshDirtyDependency(dep: ReactiveNode): boolean {
@@ -1027,8 +1036,8 @@ function shallowPropagate(firstLink: Link): void {
  * @returns True if the value changed
  */
 function update(node: ReactiveNode): boolean {
-  return 'getter' in node && node.getter !== undefined
-    ? updateComputed(node as ComputedNode)
+  return memoGraph && 'getter' in node && node.getter !== undefined
+    ? memoGraph.update(node as ComputedNode)
     : updateSignal(node as SignalNode)
 }
 
@@ -1678,6 +1687,7 @@ function createComputedNode<T>(
   getter: (oldValue?: T) => T,
   options?: MemoOptions<T>,
 ): ComputedNode<T> {
+  memoGraph ??= { update: updateComputed, check: checkDirtyGraph }
   const c: ComputedNode<T> = {
     value: undefined as unknown as T,
     subs: undefined,
