@@ -863,6 +863,337 @@ function createFineGrainedKeyedList<T>(
     }
   }
 
+  // Reuse the two node buffers. A connected element can dispose the
+  // list during insertion. Never publish local buffers after that point.
+  const commitOrder = (parent: ParentNode & Node, order: KeyedBlock<T>[], move = true): boolean => {
+    const prevNodes = container.currentNodes
+    const nextNodes = container.nextNodes
+    writeBlockRange(container, order, nextNodes)
+    if (move) reconcileArrays(parent, prevNodes, nextNodes)
+    if (!inputs) return false
+    container.currentNodes = nextNodes
+    container.nextNodes = prevNodes
+    prevNodes.length = 0
+    return true
+  }
+
+  // A fresh range has no old keys to probe or move. Stage new rows
+  // with the same single-pass builder used for claiming server markup.
+  const populateRows = (
+    parent: ParentNode & Node,
+    values: T[],
+    indices: number[] | undefined,
+    hydrate: boolean,
+  ) => {
+    if (!inputs) return
+    const { keyFn, renderItem, hostRoot } = inputs
+    const { blocks, orderedBlocks: prevOrderedBlocks, nextOrderedBlocks } = container
+    const newCount = values.length
+    if (hydrate) {
+      initialHydrating = false
+      blocks.clear()
+    }
+    nextOrderedBlocks.length = 0
+    if (!newCount) {
+      prevOrderedBlocks.length = 0
+      container.currentNodes = [container.startMarker, container.endMarker]
+      container.nextNodes.length = 0
+      return
+    }
+    let occurrences: Map<ListKey, number> | undefined
+    let patching = false
+    const stage = () => {
+      for (let entryIndex = 0; entryIndex < newCount; entryIndex++) {
+        if (!inputs) break
+        const item = values[entryIndex]!
+        const index = indices?.[entryIndex] ?? entryIndex
+        const key = keyFn(item, index)
+        if (!inputs) break
+        let identityKey: InternalListKey = key
+        if (blocks.has(key)) {
+          warnDuplicateListKey(key, hydrate ? 'hydration' : 'rendering')
+          identityKey = resolveDuplicateKey(container, key, (occurrences ??= new Map()))
+        }
+        const block = createKeyedBlock<T>(
+          key,
+          identityKey,
+          item,
+          index,
+          renderItem,
+          needsIndex,
+          hostRoot,
+          namespace,
+          parent,
+        )
+        nextOrderedBlocks.push(block)
+        if (!inputs) break
+        block.position = entryIndex
+        blocks.set(identityKey, block)
+      }
+    }
+    try {
+      if (hydrate) {
+        hydrateRange(
+          container.startMarker.nextSibling,
+          container.endMarker,
+          parent.ownerDocument ?? markerOwnerDocument,
+          stage,
+        )
+      } else {
+        stage()
+        if (inputs) {
+          patching = true
+          if (!commitOrder(parent, nextOrderedBlocks)) return
+        }
+      }
+    } catch (error) {
+      if (hydrate) {
+        for (const block of nextOrderedBlocks) block.root.rollingBack = true
+        rollbackKeyedBlocks(nextOrderedBlocks)
+        blocks.clear()
+        nextOrderedBlocks.length = 0
+        container.duplicateKeyIdentities.clear()
+        if (inputs) {
+          container.currentNodes = [container.startMarker, ...collectBetween(), container.endMarker]
+        }
+      } else {
+        recoverRows(
+          parent,
+          nextOrderedBlocks,
+          blocks,
+          prevOrderedBlocks,
+          nextOrderedBlocks,
+          patching,
+          undefined,
+        )
+      }
+      throw error
+    }
+    if (!inputs) {
+      rollbackKeyedBlocks(nextOrderedBlocks)
+      return
+    }
+    container.orderedBlocks = nextOrderedBlocks
+    container.nextOrderedBlocks = prevOrderedBlocks
+    prevOrderedBlocks.length = 0
+    if (hydrate) {
+      container.currentNodes = [container.startMarker, ...collectBetween(), container.endMarker]
+      container.nextNodes.length = 0
+    } else pruneDuplicateKeyIdentities(container, occurrences)
+    const failure = mountKeyedBlocks(nextOrderedBlocks, blocks)
+    if (failure) throw failure.error
+  }
+
+  const patchRows = (parent: ParentNode & Node, values: T[], indices: number[] | undefined) => {
+    if (!inputs) return
+    const { keyFn, renderItem, hostRoot } = inputs
+    const { blocks, orderedBlocks: prevOrderedBlocks, nextOrderedBlocks } = container
+    const newCount = values.length
+    const prevCount = prevOrderedBlocks.length
+    let matched = 0
+    let changedKey!: ListKey
+    // Equal public keys in the same positions also have the same occurrence
+    // numbers. Probe without allocating a counts map or mutating row inputs.
+    if (newCount === prevCount) {
+      for (; matched < prevCount; matched++) {
+        const item = values[matched]!
+        const index = indices?.[matched] ?? matched
+        changedKey = keyFn(item, index)
+        if (!inputs) return
+        if (!Object.is(prevOrderedBlocks[matched]!.key, changedKey)) break
+      }
+      if (matched === prevCount) {
+        for (let i = 0; i < prevCount; i++) {
+          const item = values[i]!
+          const index = indices?.[i] ?? i
+          const block = prevOrderedBlocks[i]!
+          if (isDev && !Object.is(block.key, block.identityKey)) {
+            warnDuplicateListKey(block.key, 'rendering')
+          }
+          updateBlockInputs(block, item, index)
+        }
+        return
+      }
+    }
+
+    nextOrderedBlocks.length = 0
+    const createdBlocks: KeyedBlock<T>[] = []
+    let mismatchCount = 0
+    let mismatchFirst = -1
+    let mismatchSecond = -1
+    let keyOccurrences: Map<ListKey, number> | undefined
+    let updatedBlocks: { block: KeyedBlock<T>; item: T; index: number }[] | undefined
+    let removalFailure: DisposalFailure | undefined
+    let patching = false
+
+    // Keep one key index. A position is valid for this pass only if the
+    // in-progress order already contains this exact block there. This
+    // makes duplicate detection independent of holes and abandoned passes.
+    try {
+      for (let i = 0; i < newCount; i++) {
+        if (!inputs) break
+        const item = values[i]!
+        const index = indices?.[i] ?? i
+        // Reuse the entire probe, including the first mismatching key. A
+        // getter used as a key must be evaluated only once per input row.
+        const key =
+          i < matched
+            ? prevOrderedBlocks[i]!.key
+            : i === matched && newCount === prevCount
+              ? changedKey
+              : keyFn(item, index)
+        if (!inputs) break
+        let identityKey: InternalListKey = key
+        let block = blocks.get(key)
+        if (block && nextOrderedBlocks[block.position] === block) {
+          warnDuplicateListKey(key, 'rendering')
+          identityKey = resolveDuplicateKey(container, key, (keyOccurrences ??= new Map()))
+          block = blocks.get(identityKey)
+        }
+
+        if (block) {
+          if (!Object.is(block.rawItem, item) || (block.index && block.rawIndex !== index)) {
+            ;(updatedBlocks ??= []).push({ block, item: block.rawItem, index: block.rawIndex })
+          }
+          updateBlockInputs(block, item, index)
+        } else {
+          // Create new block
+          block = createKeyedBlock<T>(
+            key,
+            identityKey,
+            item,
+            index,
+            renderItem,
+            needsIndex,
+            hostRoot,
+            namespace,
+            parent,
+          )
+          createdBlocks.push(block)
+          if (!inputs) break
+          blocks.set(identityKey, block)
+        }
+
+        block.position = i
+        nextOrderedBlocks.push(block)
+        if (mismatchCount < 3 && prevOrderedBlocks[i] !== block) {
+          if (mismatchCount === 0) mismatchFirst = i
+          else if (mismatchCount === 1) mismatchSecond = i
+          mismatchCount++
+        }
+      }
+      if (!inputs) {
+        rollbackKeyedBlocks(createdBlocks)
+        return
+      }
+
+      patching = true
+      const canAppend = prevCount > 0 && newCount > prevCount && mismatchFirst === prevCount
+      if (canAppend) {
+        const appendedNodes = container.nextNodes
+        for (const block of createdBlocks) {
+          addBlockNodes(appendedNodes, block.nodes)
+        }
+        if (appendedNodes.length > 0) {
+          let inserted: Node[]
+          try {
+            inserted = insertNodesBefore(parent, appendedNodes, container.endMarker)
+          } finally {
+            appendedNodes.length = 0
+          }
+          if (!inputs) return
+          const currentNodes = container.currentNodes
+          currentNodes.pop()
+          let offset = 0
+          for (const block of createdBlocks) {
+            const nodes = block.nodes
+            if (!Array.isArray(nodes)) {
+              block.nodes = inserted[offset++]!
+              currentNodes.push(block.nodes)
+              continue
+            }
+            const end = offset + nodes.length
+            // Adoption preserves identity. Only a clone fallback needs to
+            // replace the block's array, which may belong to the caller.
+            for (let i = offset; i < end; i++) {
+              if (nodes[i - offset] !== inserted[i] && block.nodes === nodes) {
+                block.nodes = inserted.slice(offset, end)
+              }
+              currentNodes.push(inserted[i]!)
+            }
+            offset = end
+          }
+          currentNodes.push(container.endMarker)
+        }
+      } else {
+        // Phase 2: Remove old blocks that are no longer in the list
+        if (blocks.size > newCount) {
+          // A renderer can transfer existing DOM to a new key. Reconciliation
+          // still considers these nodes attached, including a focused input.
+          let transferred: Set<Node> | undefined
+          for (const block of createdBlocks) {
+            for (const node of asNodeList(block.nodes)) {
+              if (node.parentNode === parent) (transferred ??= new Set()).add(node)
+            }
+          }
+          removalFailure = destroyKeyedBlocks(prevOrderedBlocks, true, container, transferred)
+          if (!inputs) {
+            if (removalFailure) throw removalFailure.error
+            return
+          }
+        }
+
+        const canReorderInPlace =
+          createdBlocks.length === 0 && nextOrderedBlocks.length === prevOrderedBlocks.length
+
+        let skipReconcile = false
+        let updateNodeBuffer = true
+
+        if (canReorderInPlace && nextOrderedBlocks.length > 0 && !keyOccurrences) {
+          if (mismatchCount === 0) {
+            skipReconcile = true
+            updateNodeBuffer = false
+          } else if (
+            mismatchCount === 2 &&
+            prevOrderedBlocks[mismatchFirst] === nextOrderedBlocks[mismatchSecond] &&
+            prevOrderedBlocks[mismatchSecond] === nextOrderedBlocks[mismatchFirst]
+          ) {
+            if (
+              reorderBySwap(
+                parent,
+                prevOrderedBlocks[mismatchFirst]!,
+                prevOrderedBlocks[mismatchSecond]!,
+              )
+            ) {
+              skipReconcile = true
+            }
+          }
+        }
+
+        if (updateNodeBuffer && !commitOrder(parent, nextOrderedBlocks, !skipReconcile)) return
+      }
+    } catch (error) {
+      recoverRows(
+        parent,
+        createdBlocks,
+        blocks,
+        prevOrderedBlocks,
+        nextOrderedBlocks,
+        patching,
+        updatedBlocks,
+      )
+      throw error
+    }
+    // Mount failures are reported after committing every live row.
+    container.orderedBlocks = nextOrderedBlocks
+    container.nextOrderedBlocks = prevOrderedBlocks
+    prevOrderedBlocks.length = 0
+    pruneDuplicateKeyIdentities(container, keyOccurrences)
+    const mountFailure = mountKeyedBlocks(createdBlocks, blocks)
+    if (removalFailure) throw removalFailure.error
+    if (mountFailure) throw mountFailure.error
+  }
+
   const performDiff = () => {
     if (!inputs) return
     // During SSR, render synchronously without waiting for DOM connection
@@ -871,11 +1202,9 @@ function createFineGrainedKeyedList<T>(
       ? (container.startMarker.parentNode as (ParentNode & Node) | null)
       : getUsableParent()
     if (!parent) return
-    const { getItems, keyFn, renderItem, hostRoot } = inputs
+    const { getItems } = inputs
     batch(() => {
-      const blocks = container.blocks
       const prevOrderedBlocks = container.orderedBlocks
-      const nextOrderedBlocks = container.nextOrderedBlocks
       // Read the current branch before mutating any row or reconciliation buffer.
       const newItems = getItems()
       if (!inputs) return
@@ -894,315 +1223,21 @@ function createFineGrainedKeyedList<T>(
       if (!inputs) return
       const newCount = values.length
 
-      if (isHydratingActive() && initialHydrating) {
-        initialHydrating = false
-        blocks.clear()
-        nextOrderedBlocks.length = 0
-        let hydrateKeyOccurrences: Map<ListKey, number> | undefined
-
-        if (newCount === 0) {
-          prevOrderedBlocks.length = 0
-          container.currentNodes = [container.startMarker, container.endMarker]
-          container.nextNodes.length = 0
-          return
-        }
-
-        try {
-          hydrateRange(
-            container.startMarker.nextSibling,
-            container.endMarker,
-            parent.ownerDocument ?? markerOwnerDocument,
-            () => {
-              for (let entryIndex = 0; entryIndex < newCount; entryIndex++) {
-                if (!inputs) break
-                const item = values[entryIndex]!
-                const index = indices?.[entryIndex] ?? entryIndex
-                const key = keyFn(item, index)
-                if (!inputs) break
-                let identityKey: InternalListKey = key
-                if (blocks.has(key)) {
-                  warnDuplicateListKey(key, 'hydration')
-                  identityKey = resolveDuplicateKey(
-                    container,
-                    key,
-                    (hydrateKeyOccurrences ??= new Map()),
-                  )
-                }
-                const block = createKeyedBlock<T>(
-                  key,
-                  identityKey,
-                  item,
-                  index,
-                  renderItem,
-                  needsIndex,
-                  hostRoot,
-                  namespace,
-                  parent,
-                )
-                nextOrderedBlocks.push(block)
-                if (!inputs) break
-                block.position = entryIndex
-                blocks.set(identityKey, block)
-              }
-            },
-          )
-        } catch (error) {
-          for (const block of nextOrderedBlocks) block.root.rollingBack = true
-          rollbackKeyedBlocks(nextOrderedBlocks)
-          blocks.clear()
-          nextOrderedBlocks.length = 0
-          container.duplicateKeyIdentities.clear()
-          if (inputs) {
-            container.currentNodes = [
-              container.startMarker,
-              ...collectBetween(),
-              container.endMarker,
-            ]
-          }
-          throw error
-        }
-        if (!inputs) {
-          rollbackKeyedBlocks(nextOrderedBlocks)
-          return
-        }
-
-        container.orderedBlocks = nextOrderedBlocks
-        container.nextOrderedBlocks = prevOrderedBlocks
-        prevOrderedBlocks.length = 0
-        container.currentNodes = [container.startMarker, ...collectBetween(), container.endMarker]
-        container.nextNodes.length = 0
-
-        const mountFailure = mountKeyedBlocks(nextOrderedBlocks, blocks)
-        if (mountFailure) throw mountFailure.error
-
+      const hydrate = isHydratingActive() && initialHydrating
+      if (
+        hydrate ||
+        (newCount > 0 && prevOrderedBlocks.length === 0 && container.blocks.size === 0)
+      ) {
+        populateRows(parent, values, indices, hydrate)
         return
       }
-
       if (newCount === 0) {
         const failure = clearRows(parent)
         if (failure) throw failure.error
         return
       }
 
-      const prevCount = prevOrderedBlocks.length
-      let matched = 0
-      let changedKey!: ListKey
-      // Equal public keys in the same positions also have the same occurrence
-      // numbers. Probe without allocating a counts map or mutating row inputs.
-      if (newCount === prevCount) {
-        for (; matched < prevCount; matched++) {
-          const item = values[matched]!
-          const index = indices?.[matched] ?? matched
-          changedKey = keyFn(item, index)
-          if (!inputs) return
-          if (!Object.is(prevOrderedBlocks[matched]!.key, changedKey)) break
-        }
-        if (matched === prevCount) {
-          for (let i = 0; i < prevCount; i++) {
-            const item = values[i]!
-            const index = indices?.[i] ?? i
-            const block = prevOrderedBlocks[i]!
-            if (isDev && !Object.is(block.key, block.identityKey)) {
-              warnDuplicateListKey(block.key, 'rendering')
-            }
-            updateBlockInputs(block, item, index)
-          }
-          return
-        }
-      }
-
-      nextOrderedBlocks.length = 0
-      // Starting from an empty list, every staged row is new. That order
-      // doubles as the rollback and mount list, including duplicate keys.
-      const createdBlocks: KeyedBlock<T>[] = prevCount ? [] : nextOrderedBlocks
-      let mismatchCount = 0
-      let mismatchFirst = -1
-      let mismatchSecond = -1
-      let keyOccurrences: Map<ListKey, number> | undefined
-      let updatedBlocks: { block: KeyedBlock<T>; item: T; index: number }[] | undefined
-      let removalFailure: DisposalFailure | undefined
-      let patching = false
-
-      // Keep one key index. A position is valid for this pass only if the
-      // in-progress order already contains this exact block there. This
-      // makes duplicate detection independent of holes and abandoned passes.
-      try {
-        for (let i = 0; i < newCount; i++) {
-          if (!inputs) break
-          const item = values[i]!
-          const index = indices?.[i] ?? i
-          // Reuse the entire probe, including the first mismatching key. A
-          // getter used as a key must be evaluated only once per input row.
-          const key =
-            i < matched
-              ? prevOrderedBlocks[i]!.key
-              : i === matched && newCount === prevCount
-                ? changedKey
-                : keyFn(item, index)
-          if (!inputs) break
-          let identityKey: InternalListKey = key
-          let block = blocks.get(key)
-          if (block && nextOrderedBlocks[block.position] === block) {
-            warnDuplicateListKey(key, 'rendering')
-            identityKey = resolveDuplicateKey(container, key, (keyOccurrences ??= new Map()))
-            block = blocks.get(identityKey)
-          }
-
-          if (block) {
-            if (!Object.is(block.rawItem, item) || (block.index && block.rawIndex !== index)) {
-              ;(updatedBlocks ??= []).push({ block, item: block.rawItem, index: block.rawIndex })
-            }
-            updateBlockInputs(block, item, index)
-          } else {
-            // Create new block
-            block = createKeyedBlock<T>(
-              key,
-              identityKey,
-              item,
-              index,
-              renderItem,
-              needsIndex,
-              hostRoot,
-              namespace,
-              parent,
-            )
-            createdBlocks.push(block)
-            if (!inputs) break
-            blocks.set(identityKey, block)
-          }
-
-          block.position = i
-          if (prevCount) nextOrderedBlocks.push(block)
-          if (mismatchCount < 3 && prevOrderedBlocks[i] !== block) {
-            if (mismatchCount === 0) mismatchFirst = i
-            else if (mismatchCount === 1) mismatchSecond = i
-            mismatchCount++
-          }
-        }
-        if (!inputs) {
-          rollbackKeyedBlocks(createdBlocks)
-          return
-        }
-
-        patching = true
-        const canAppend = prevCount > 0 && newCount > prevCount && mismatchFirst === prevCount
-        if (canAppend) {
-          const appendedNodes = container.nextNodes
-          for (const block of createdBlocks) {
-            addBlockNodes(appendedNodes, block.nodes)
-          }
-          if (appendedNodes.length > 0) {
-            let inserted: Node[]
-            try {
-              inserted = insertNodesBefore(parent, appendedNodes, container.endMarker)
-            } finally {
-              appendedNodes.length = 0
-            }
-            if (!inputs) return
-            const currentNodes = container.currentNodes
-            currentNodes.pop()
-            let offset = 0
-            for (const block of createdBlocks) {
-              const nodes = block.nodes
-              if (!Array.isArray(nodes)) {
-                block.nodes = inserted[offset++]!
-                currentNodes.push(block.nodes)
-                continue
-              }
-              const end = offset + nodes.length
-              // Adoption preserves identity. Only a clone fallback needs to
-              // replace the block's array, which may belong to the caller.
-              for (let i = offset; i < end; i++) {
-                if (nodes[i - offset] !== inserted[i] && block.nodes === nodes) {
-                  block.nodes = inserted.slice(offset, end)
-                }
-                currentNodes.push(inserted[i]!)
-              }
-              offset = end
-            }
-            currentNodes.push(container.endMarker)
-          }
-        } else {
-          // Phase 2: Remove old blocks that are no longer in the list
-          if (blocks.size > newCount) {
-            // A renderer can transfer existing DOM to a new key. Reconciliation
-            // still considers these nodes attached, including a focused input.
-            let transferred: Set<Node> | undefined
-            for (const block of createdBlocks) {
-              for (const node of asNodeList(block.nodes)) {
-                if (node.parentNode === parent) (transferred ??= new Set()).add(node)
-              }
-            }
-            removalFailure = destroyKeyedBlocks(prevOrderedBlocks, true, container, transferred)
-            if (!inputs) {
-              if (removalFailure) throw removalFailure.error
-              return
-            }
-          }
-
-          const canReorderInPlace =
-            createdBlocks.length === 0 && nextOrderedBlocks.length === prevOrderedBlocks.length
-
-          let skipReconcile = false
-          let updateNodeBuffer = true
-
-          if (canReorderInPlace && nextOrderedBlocks.length > 0 && !keyOccurrences) {
-            if (mismatchCount === 0) {
-              skipReconcile = true
-              updateNodeBuffer = false
-            } else if (
-              mismatchCount === 2 &&
-              prevOrderedBlocks[mismatchFirst] === nextOrderedBlocks[mismatchSecond] &&
-              prevOrderedBlocks[mismatchSecond] === nextOrderedBlocks[mismatchFirst]
-            ) {
-              if (
-                reorderBySwap(
-                  parent,
-                  prevOrderedBlocks[mismatchFirst]!,
-                  prevOrderedBlocks[mismatchSecond]!,
-                )
-              ) {
-                skipReconcile = true
-              }
-            }
-          }
-
-          // Phase 3: Reconcile DOM with buffered node arrays
-          if (updateNodeBuffer) {
-            const prevNodes = container.currentNodes
-            const nextNodes = container.nextNodes
-            writeBlockRange(container, nextOrderedBlocks, nextNodes)
-            if (!skipReconcile) reconcileArrays(parent, prevNodes, nextNodes)
-            // A connected element can dispose the list during insertion.
-            // Never publish the local node buffers back to a disposed handle.
-            if (!inputs) return
-            container.currentNodes = nextNodes
-            container.nextNodes = prevNodes
-            // Scratch buffers can outlive this update indefinitely. Drop detached
-            // nodes and their row roots as soon as the new order is committed.
-            prevNodes.length = 0
-          }
-        }
-      } catch (error) {
-        recoverRows(
-          parent,
-          createdBlocks,
-          blocks,
-          prevOrderedBlocks,
-          nextOrderedBlocks,
-          patching,
-          updatedBlocks,
-        )
-        throw error
-      }
-      // Mount failures are reported after committing every live row.
-      container.orderedBlocks = nextOrderedBlocks
-      container.nextOrderedBlocks = prevOrderedBlocks
-      prevOrderedBlocks.length = 0
-      pruneDuplicateKeyIdentities(container, keyOccurrences)
-      const mountFailure = mountKeyedBlocks(createdBlocks, blocks)
-      if (removalFailure) throw removalFailure.error
-      if (mountFailure) throw mountFailure.error
+      patchRows(parent, values, indices)
     })
   }
 

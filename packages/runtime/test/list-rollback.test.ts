@@ -155,6 +155,75 @@ describe('keyed list update rollback', () => {
     }
   })
 
+  it('rebuilds an empty range after rejecting sparse duplicate rows during insertion', () => {
+    const host = document.createElement('div')
+    const items = createSignal<number[]>([])
+    const keys: number[] = []
+    const destroyed: number[] = []
+    const mounted: number[] = []
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const list = createKeyedList<number>(
+      items,
+      (value, index) => {
+        keys.push(index)
+        return Math.abs(value)
+      },
+      (read, position) => {
+        const index = position()
+        onMount(() => {
+          mounted.push(index)
+        })
+        onDestroy(() => {
+          destroyed.push(index)
+        })
+        const node = document.createElement('span')
+        createEffect(() => {
+          node.textContent = read() + '@' + position()
+        })
+        return node
+      },
+      true,
+      undefined,
+      undefined,
+      true,
+    )
+    const insert = host.insertBefore.bind(host)
+    const failure = new Error('inserted but rejected')
+    const sparse = new Array<number>(5)
+    sparse[1] = 7
+    sparse[4] = -7
+    try {
+      host.append(list.marker)
+      list.flush?.()
+      host.insertBefore = (node, anchor) => {
+        insert(node, anchor)
+        throw failure
+      }
+      expect(() => batch(() => items(sparse))).toThrow(failure)
+      expect(keys).toEqual([1, 4])
+      expect(destroyed).toEqual([1, 4])
+      expect(mounted).toEqual([])
+      expect(host.childNodes).toHaveLength(2)
+      expect(list.__duplicateKeyIdentitySize?.()).toBe(0)
+      host.insertBefore = insert
+      batch(() => items(sparse.slice()))
+      expect(keys).toEqual([1, 4, 1, 4])
+      expect(mounted).toEqual([1, 4])
+      expect(host.textContent).toBe('7@1-7@4')
+      const first = host.firstElementChild
+      batch(() => items([-7, 7]))
+      expect(host.firstElementChild).toBe(first)
+      expect(host.textContent).toBe('-7@07@1')
+      batch(() => items([]))
+      expect(destroyed).toEqual([1, 4, 1, 4])
+      expect(list.__duplicateKeyIdentitySize?.()).toBe(0)
+    } finally {
+      host.insertBefore = insert
+      list.dispose()
+      warn.mockRestore()
+    }
+  })
+
   it.each([true, false])('recovers surviving rows after a failed move (removal = %s)', removal => {
     const host = document.createElement('div')
     const items = createSignal([1, 2, 3])
