@@ -47,9 +47,19 @@ describe('shared snapshot readers', () => {
         },
         true,
       )
-      __fictRowText(button, value => String(value), undefined)
+      __fictRowText(
+        button,
+        function (this: unknown, value) {
+          seen.push([this, arguments.length, value])
+          return String(value)
+        },
+        undefined,
+      )
     })
-    expect(seen).toEqual([[undefined, 0]])
+    expect(seen).toEqual([
+      [undefined, 0],
+      [undefined, 1, undefined],
+    ])
     expect(button.textContent).toBe('undefined')
     root.dispose()
   })

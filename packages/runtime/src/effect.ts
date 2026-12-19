@@ -77,16 +77,18 @@ const ManagedEffect = /* @__PURE__ */ (() => {
     onDispose: this | undefined = this
     prepare: EffectNode['prepare']
     declare handle: StopHandle | undefined
-    declare input: unknown
 
     constructor(
       public body: Effect | S,
       public read: ((input?: unknown) => T) | undefined,
       public commit: Commit<T> | Write<T, S> | undefined,
-      input: unknown,
     ) {
-      if (input !== undefined) this.input = input
       this.prepare = read ? prepareRun : undefined
+    }
+
+    readValue(): T {
+      const read = this.read!
+      return read()
     }
 
     runCleanup(): void {
@@ -128,7 +130,6 @@ const ManagedEffect = /* @__PURE__ */ (() => {
     cleanups: undefined,
     handle: undefined,
     owner: undefined,
-    input: undefined,
   })
 
   return ManagedEffect
@@ -137,11 +138,8 @@ type ManagedEffect<T, S = never> = InstanceType<typeof ManagedEffect<T, S>>
 
 function prepareRun<T>(this: ManagedEffect<T>): boolean {
   if (!this.onDispose) return false
-  const read = this.read!
   try {
-    // Keep the zero-argument contract of ordinary readers. A compiled
-    // snapshot parameter receives undefined even when the input was omitted.
-    this.value = this.input === undefined ? read() : read(this.input)
+    this.value = this.readValue()
     return true
   } catch (err) {
     handleEffectFailure(err, this.root)
@@ -174,9 +172,21 @@ function createManagedEffect<T = void, S = never>(
   prepare?: () => T,
   commit?: Commit<T> | Write<T, S>,
   ownerOnly = false,
-  input?: unknown,
 ): () => void {
-  const node = new ManagedEffect<T, S>(fn, prepare, commit, input)
+  return mountManagedEffect(
+    new ManagedEffect<T, S>(fn, prepare, commit),
+    options,
+    releaseUnobserved,
+    ownerOnly,
+  )
+}
+
+function mountManagedEffect<T, S>(
+  node: ManagedEffect<T, S>,
+  options: EffectOptions | undefined,
+  releaseUnobserved: boolean,
+  ownerOnly: boolean,
+): () => void {
   if (!startEffect(node, options, releaseUnobserved ? node : undefined, true) || node.disposed) {
     return noopCleanup
   }
@@ -229,6 +239,25 @@ export function createTargetBinding<T, S extends object>(
   return createManagedEffect<T, S>(target, undefined, true, prepare, write, ownerOnly)
 }
 
+// Keep the extra input on a distinct layout. Ordinary effects allocated
+// before a list should neither reserve this slot nor force every row to
+// grow a property backing store for it.
+class SnapshotEffect<T, S> extends ManagedEffect<T, S> {
+  constructor(
+    target: S,
+    read: (input?: unknown) => T,
+    write: Write<T, S>,
+    readonly input: unknown,
+  ) {
+    super(target, read, write)
+  }
+
+  override readValue(): T {
+    const read = this.read!
+    return read(this.input)
+  }
+}
+
 /** A compiler-proven one-parameter reader shared by independent row owners. */
 export function createSnapshotBinding<I, T, S extends object>(
   read: (item: I) => T,
@@ -236,15 +265,8 @@ export function createSnapshotBinding<I, T, S extends object>(
   target: S,
   write: Write<T, S>,
 ): void {
-  createManagedEffect<T, S>(
-    target,
-    undefined,
-    true,
-    read as (item?: unknown) => T,
-    write,
-    true,
-    input,
-  )
+  const node = new SnapshotEffect<T, S>(target, read as (input?: unknown) => T, write, input)
+  mountManagedEffect(node, undefined, true, true)
 }
 
 /** Internal views which prepare their own roots/DOM before committing them. */
