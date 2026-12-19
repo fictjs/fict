@@ -531,6 +531,11 @@ return branches) and lowers them to reactive conditionals.
 
 ## Performance
 
+In the [December 19 workspace qualification](./docs/runtime-memory-2026-12-19.md),
+Fict ranked third for page memory in all ten repeat groups. Its pooled
+memory score was **3.26% lower than Vue Vapor's**. All seven CPU rounds
+met the equal-weight target of **≤1.10**.
+
 <!-- runtime-benchmark:start -->
 
 ### js-framework-benchmark · Fict workspace · 2026-12-16

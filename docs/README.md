@@ -55,6 +55,8 @@ boundary lives in [SCOPE.md](../SCOPE.md); Preview policy lives in
 
 ## Performance
 
+- [December 19 workspace qualification](./runtime-memory-2026-12-19.md) — Page memory, CPU, cleanup stress and offline verification for `64450291`
+
 <!-- runtime-benchmark:start -->
 
 - [Framework comparison](./framework-comparison.md) — Fict, Vue Vapor, Solid, Svelte 5 and React Compiler

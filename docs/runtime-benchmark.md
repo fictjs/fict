@@ -1,5 +1,9 @@
 # Runtime performance and correctness checks
 
+The [December 19 workspace qualification](./runtime-memory-2026-12-19.md)
+compares `64450291` with the preceding workspace build and the same four
+reference frameworks. It includes ten memory repeats and five additional CPU rounds.
+
 <!-- runtime-benchmark:start -->
 
 ## Fict workspace · 2026-12-16
