@@ -333,7 +333,8 @@ function destroyKeyedBlocks<T>(
   preserve?: ReadonlySet<Node>,
 ): DisposalFailure | undefined {
   let failure: DisposalFailure | undefined
-  for (const block of blocks) {
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i]!
     if (container) {
       if (container.nextOrderedBlocks[block.position] === block) continue
       container.blocks.delete(block.identityKey)
@@ -360,7 +361,8 @@ function mountKeyedBlocks<T>(
   liveBlocks: Map<InternalListKey, KeyedBlock<T>>,
 ): DisposalFailure | undefined {
   let failure: DisposalFailure | undefined
-  for (const block of createdBlocks) {
+  for (let i = 0; i < createdBlocks.length; i++) {
+    const block = createdBlocks[i]!
     if (liveBlocks.get(block.identityKey) !== block) continue
     try {
       flushOnMount(block.root)
@@ -377,7 +379,7 @@ function asNodeList(nodes: Node | Node[]): Node[] {
 
 function addBlockNodes(dest: Node[], nodes: Node | Node[]): void {
   if (Array.isArray(nodes)) {
-    for (const node of nodes) dest.push(node)
+    for (let i = 0; i < nodes.length; i++) dest.push(nodes[i]!)
   } else dest.push(nodes)
 }
 
@@ -388,7 +390,7 @@ function writeBlockRange<T>(
 ): void {
   nodes.length = 0
   nodes.push(container.startMarker)
-  for (const block of order) addBlockNodes(nodes, block.nodes)
+  for (let i = 0; i < order.length; i++) addBlockNodes(nodes, order[i]!.nodes)
   nodes.push(container.endMarker)
 }
 
