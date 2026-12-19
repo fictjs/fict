@@ -341,10 +341,10 @@ export function destroyRoot(root: RootContext): void {
       root.deferredRefAssignments = undefined
     }
     if (root.deferRefAssignments) root.deferRefAssignments = false
-    if (root.errorHandlers) {
+    if (dispatchError && root.errorHandlers) {
       root.errorHandlers.length = 0
     }
-    if (root.suspenseHandlers) {
+    if (dispatchSuspense && root.suspenseHandlers) {
       root.suspenseHandlers.length = 0
     }
     try {
@@ -484,11 +484,17 @@ function runLifecycle(fn: LifecycleFn): void {
   }
 }
 
+// Lists live on roots. Only keep the two shared dispatch functions
+// reachable when the application installs the corresponding boundary.
+let dispatchError: typeof notifyErrorHandlers | undefined
+let dispatchSuspense: typeof notifySuspenseHandlers | undefined
+
 export function registerErrorHandler(fn: ErrorHandler): void {
   if (!currentRoot) {
     const message = development ? 'Needs root' : 'FICT:E_ROOT_HANDLER'
     throw new Error(message)
   }
+  dispatchError ??= notifyErrorHandlers
   if (!currentRoot.errorHandlers) {
     currentRoot.errorHandlers = []
   }
@@ -500,6 +506,7 @@ export function registerSuspenseHandler(fn: SuspenseHandler): void {
     const message = development ? 'Needs root' : 'FICT:E_ROOT_SUSPENSE'
     throw new Error(message)
   }
+  dispatchSuspense ??= notifySuspenseHandlers
   if (!currentRoot.suspenseHandlers) {
     currentRoot.suspenseHandlers = []
   }
@@ -507,6 +514,10 @@ export function registerSuspenseHandler(fn: SuspenseHandler): void {
 }
 
 export function handleError(err: unknown, info?: ErrorInfo, startRoot?: RootContext): boolean {
+  return dispatchError?.(err, info, startRoot) ?? false
+}
+
+function notifyErrorHandlers(err: unknown, info?: ErrorInfo, startRoot?: RootContext): boolean {
   let root: RootContext | undefined = startRoot ?? currentRoot
   let error = err
   let handlerFailed = false
@@ -542,6 +553,13 @@ export function handleError(err: unknown, info?: ErrorInfo, startRoot?: RootCont
 }
 
 export function handleSuspend(
+  token: SuspenseToken | PromiseLike<unknown>,
+  startRoot?: RootContext,
+): boolean {
+  return dispatchSuspense?.(token, startRoot) ?? false
+}
+
+function notifySuspenseHandlers(
   token: SuspenseToken | PromiseLike<unknown>,
   startRoot?: RootContext,
 ): boolean {

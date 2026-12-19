@@ -366,6 +366,39 @@ describe('ErrorBoundary recursion guard', () => {
   })
 })
 
+describe('boundary registration', () => {
+  it('finds late handlers on an existing ancestor without leaking them to another root', () => {
+    const owner = createRootContext()
+    const child = createRootContext(owner)
+    const unrelated = createRootContext()
+    const failure = new Error('child')
+    const { token } = createSuspenseToken()
+    expect(handleError(failure, undefined, child)).toBe(false)
+    expect(handleSuspend(token, child)).toBe(false)
+    const error = vi.fn()
+    const suspend = vi.fn()
+    const previous = pushRoot(owner)
+    try {
+      registerErrorHandler(error)
+      expect(handleError(failure, undefined, child)).toBe(true)
+      expect(handleSuspend(token, child)).toBe(false)
+      registerSuspenseHandler(suspend)
+      expect(handleSuspend(token, child)).toBe(true)
+      expect(child.suspended).toBe(true)
+      expect(owner.suspended).toBe(false)
+      expect(handleError(failure, undefined, unrelated)).toBe(false)
+      expect(handleSuspend(token, unrelated)).toBe(false)
+    } finally {
+      popRoot(previous)
+      destroyRoot(owner)
+    }
+    expect(handleError(failure, undefined, child)).toBe(false)
+    expect(handleSuspend(token, child)).toBe(false)
+    expect(error).toHaveBeenCalledTimes(1)
+    expect(suspend).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('handleError return value', () => {
   it('returns false when no error handler handles the error', () => {
     const root = createRootContext()
