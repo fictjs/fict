@@ -35,6 +35,46 @@ describe('shared snapshot readers', () => {
     expect(getCurrentRoot()).toBeUndefined()
   })
 
+  it('moves the first dependency across other sources and other subscribers', () => {
+    const first = createSignal('left')
+    const second = createSignal('right')
+    const order = createSignal(0)
+    let reverse = false
+    let include = true
+    const own = (read: () => string) =>
+      createRoot(() => {
+        const el = document.createElement('span')
+        __fictRowText(el, read, null)
+        return el
+      })
+    const seen: string[] = []
+    const a = own(() => {
+      // The first source starts with a single subscriber. Rotate it behind
+      // the other sources, drop it altogether, and subscribe again later.
+      const value = reverse
+        ? second() + order() + (include ? first() : '')
+        : first() + order() + second()
+      seen.push(value)
+      return value
+    })
+    const b = own(() => first())
+    const c = own(() => first())
+    reverse = true
+    batch(() => order(1))
+    b.dispose()
+    include = false
+    batch(() => order(2))
+    batch(() => first('new'))
+    expect(c.value.textContent).toBe('new')
+    include = true
+    batch(() => order(3))
+    c.dispose()
+    batch(() => first('last'))
+    a.dispose()
+    batch(() => second('gone'))
+    expect(seen).toEqual(['left0right', 'right1left', 'right2', 'right3new', 'right3last'])
+  })
+
   it('keeps the original receiver and arity of ordinary readers', () => {
     const button = document.createElement('button')
     const seen: unknown[][] = []

@@ -9,6 +9,7 @@ import {
 } from './cycle-guard'
 import { getSafeDevtoolsHook as getDevtoolsHook } from './devtools'
 import { __fictGetCurrentComponentId } from './hooks'
+import { firstNeighbors, initialLink } from './initial-link'
 import {
   getCurrentRoot,
   registerManagedEffectCleanup,
@@ -228,6 +229,8 @@ interface EffectRegistration extends EffectNode {
  * Effect node - side effect that runs when dependencies change
  */
 export interface EffectNode extends BaseNode, EffectRunCounter {
+  /** Storage offered by a new binding for its first subscription. */
+  readonly [initialLink]?: Link | undefined
   /** Effect function to execute */
   fn: () => void
   /** Optional pure preparation which precedes cleanup and DOM/effect commit. */
@@ -571,11 +574,13 @@ export function createReactiveSystem({
 // ============================================================================
 // Core functions
 // ============================================================================
-// A first subscription often remains the only edge on both sides. Keep
-// the unused neighbors on the prototype until the chain actually grows.
-const firstNeighbors = { prevDep: undefined, nextDep: undefined, nextSub: undefined } as const
-
 function createFirstLink(version: number, dep: ReactiveNode, sub: ReactiveNode): Link {
+  const slot = (sub as EffectNode)[initialLink]
+  if (slot) {
+    slot.version = version
+    slot.dep = dep
+    return slot
+  }
   const link: Link = Object.create(firstNeighbors)
   link.version = version
   link.dep = dep
@@ -633,8 +638,9 @@ function link(dep: ReactiveNode, sub: ReactiveNode, version: number, ownership =
  * @returns The next dependency link
  */
 function unlink(lnk: Link, sub: ReactiveNode = lnk.sub): Link | undefined {
+  const dep = lnk.dep
   const next = detachLink(lnk, sub, unwatched)
-  if (isDev) untrackDependencyDevtools(lnk.dep, sub)
+  if (isDev) untrackDependencyDevtools(dep, sub)
   return next
 }
 
@@ -662,7 +668,17 @@ function detachLink(
   // Removing the tail moves the head's backward link to the new tail.
   const successor = nextSub ?? dep.subs
   if (successor !== undefined) successor.prevSub = prevSub
-  else onUnwatched(dep)
+  // A binding can outlive its first dependency. Sever both axes before
+  // a cleanup can reenter. Its version stays consumed so the detached edge
+  // can never become a different subscription mid-traversal.
+  if (lnk === (sub as EffectNode & Link)) {
+    lnk.dep = sub
+    if (prevDep) lnk.prevDep = undefined
+    if (nextDep) lnk.nextDep = undefined
+    if (nextSub) lnk.nextSub = undefined
+    lnk.prevSub = undefined
+  }
+  if (!successor) onUnwatched(dep)
 
   return nextDep
 }

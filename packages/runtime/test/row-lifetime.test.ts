@@ -3,7 +3,13 @@ import { describe, expect, it } from 'vitest'
 
 import { batch, createEffect, createRoot, onCleanup, onMount, untrack } from '../src/index'
 import { createSignal, effectScope } from '../src/advanced'
-import { addEventListener, bindClass, bindProperty, createKeyedList } from '../src/internal'
+import {
+  __fictRowText,
+  addEventListener,
+  bindClass,
+  bindProperty,
+  createKeyedList,
+} from '../src/internal'
 import { getCurrentRoot } from '../src/lifecycle'
 
 const collect = (globalThis as typeof globalThis & { gc?: () => void }).gc
@@ -31,6 +37,25 @@ function mountRow(setup: (el: HTMLElement) => void) {
 }
 
 describe('keyed row ownership', () => {
+  it.skipIf(!collect)('releases a discarded first source while its row stays mounted', async () => {
+    const revision = createSignal(0)
+    let source = createSignal({ label: 'before' })
+    const old = new WeakRef(source())
+    const list = mountRow(el => {
+      __fictRowText(el, () => source().label + revision(), null)
+    })
+    try {
+      source = createSignal({ label: 'after' })
+      batch(() => revision(1))
+      await collectGarbage()
+      expect(old.deref()).toBeUndefined()
+      batch(() => source({ label: 'updated' }))
+      expect(list.startMarker.nextSibling?.textContent).toBe('updated1')
+    } finally {
+      list.dispose()
+    }
+  })
+
   it.skipIf(!collect)(
     'releases an uncaptured row reader while the keyed block stays live',
     async () => {
