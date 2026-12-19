@@ -3540,12 +3540,7 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
         {
             self.append_creation_options(call, debug_name, devtools_source);
             if let Some(context) = context {
-                let builder = AstBuilder::new(self.allocator);
-                let context = Expression::new_identifier(
-                    call.span,
-                    self.allocator.alloc_str(context),
-                    &builder,
-                );
+                let context = self.local_ref(call.span, context);
                 call.arguments.insert(0, Argument::from(context));
             }
             self.matched_creations.insert(location);
@@ -3583,6 +3578,23 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
     }
 }
 impl<'a> AstRewriter<'a, '_> {
+    fn local_ref(&self, span: Span, name: &str) -> Expression<'a> {
+        Expression::new_identifier(
+            span,
+            self.allocator.alloc_str(name),
+            &AstBuilder::new(self.allocator),
+        )
+    }
+
+    fn string_literal(&self, span: Span, value: &str) -> Expression<'a> {
+        Expression::new_string_literal(
+            span,
+            self.allocator.alloc_str(value),
+            None,
+            &AstBuilder::new(self.allocator),
+        )
+    }
+
     fn rewrite_derived_class_declaration(&self, statement: Statement<'a>) -> Statement<'a> {
         match statement {
             Statement::ClassDeclaration(class) if self.class_has_derived_creation(&class) => {
@@ -3803,11 +3815,7 @@ impl<'a> AstRewriter<'a, '_> {
         let mut insertion_index = 0;
         if let (Some(default), Some(default_expression)) = (&plan.default, parameter_default) {
             let default_span = Span::new(default.value.start(), default.value.end());
-            let input = Expression::new_identifier(
-                default_span,
-                self.allocator.alloc_str(&default.input),
-                &builder,
-            );
+            let input = self.local_ref(default_span, &default.input);
             let source_initializer = Expression::new_conditional_expression(
                 default_span,
                 self.identifier_is_undefined(&default.input, default_span),
@@ -3838,11 +3846,7 @@ impl<'a> AstRewriter<'a, '_> {
                 &builder,
             ),
             NONE,
-            Some(Expression::new_identifier(
-                span,
-                self.allocator.alloc_str(&plan.source),
-                &builder,
-            )),
+            Some(self.local_ref(span, &plan.source)),
             false,
             &builder,
         );
@@ -3910,13 +3914,7 @@ impl<'a> AstRewriter<'a, '_> {
             let value = match binding.mode {
                 EmitPropMode::Mutable => {
                     if let Some((default_local, default_expression)) = mutable_default {
-                        let snapshot = || {
-                            Expression::new_identifier(
-                                span,
-                                self.allocator.alloc_str(default_local),
-                                &builder,
-                            )
-                        };
+                        let snapshot = || self.local_ref(span, default_local);
                         Expression::new_conditional_expression(
                             span,
                             Expression::new_binary_expression(
@@ -4012,8 +4010,7 @@ impl<'a> AstRewriter<'a, '_> {
     }
     fn prop_member(&self, source: &str, path: &[String], span: Span) -> Expression<'a> {
         let builder = AstBuilder::new(self.allocator);
-        let mut value =
-            Expression::new_identifier(span, self.allocator.alloc_str(source), &builder);
+        let mut value = self.local_ref(span, source);
         for property in path {
             value = if is_identifier_name(property) {
                 Expression::new_static_member_expression(
@@ -4024,12 +4021,7 @@ impl<'a> AstRewriter<'a, '_> {
                     &builder,
                 )
             } else {
-                let property = Expression::new_string_literal(
-                    span,
-                    self.allocator.alloc_str(property),
-                    None,
-                    &builder,
-                );
+                let property = self.string_literal(span, property);
                 Expression::new_computed_member_expression(span, value, property, false, &builder)
             };
         }
@@ -4037,8 +4029,7 @@ impl<'a> AstRewriter<'a, '_> {
     }
     fn nested_prop_check_statement(&self, check: &PropCheckRewrite, span: Span) -> Statement<'a> {
         let builder = AstBuilder::new(self.allocator);
-        let local =
-            Expression::new_identifier(span, self.allocator.alloc_str(&check.local), &builder);
+        let local = self.local_ref(span, &check.local);
         let test = Expression::new_binary_expression(
             span,
             local,
@@ -4049,12 +4040,7 @@ impl<'a> AstRewriter<'a, '_> {
         let key = check.path.last().map_or("", String::as_str);
         let message = format!("Cannot destructure prop \"{key}\" because it is nullish");
         let arguments = ArenaVec::from_value_in(
-            Argument::from(Expression::new_string_literal(
-                span,
-                self.allocator.alloc_str(&message),
-                None,
-                &builder,
-            )),
+            Argument::from(self.string_literal(span, &message)),
             &self.allocator,
         );
         let error = Expression::new_new_expression(
@@ -4081,22 +4067,16 @@ impl<'a> AstRewriter<'a, '_> {
         let builder = AstBuilder::new(self.allocator);
         let mut excluded = ArenaVec::with_capacity_in(rest.excluded.len(), &self.allocator);
         for key in &rest.excluded {
-            excluded.push(ArrayExpressionElement::from(
-                Expression::new_string_literal(span, self.allocator.alloc_str(key), None, &builder),
-            ));
+            excluded.push(ArrayExpressionElement::from(self.string_literal(span, key)));
         }
         let mut arguments = ArenaVec::new_in(&self.allocator);
-        arguments.push(Argument::from(Expression::new_identifier(
-            span,
-            self.allocator.alloc_str(source),
-            &builder,
-        )));
+        arguments.push(Argument::from(self.local_ref(span, source)));
         arguments.push(Argument::from(Expression::new_array_expression(
             span, excluded, &builder,
         )));
         let initializer = Expression::new_call_expression(
             span,
-            Expression::new_identifier(span, self.allocator.alloc_str(&rest.helper), &builder),
+            self.local_ref(span, &rest.helper),
             NONE,
             arguments,
             false,
@@ -4160,12 +4140,7 @@ impl<'a> AstRewriter<'a, '_> {
         let builder = AstBuilder::new(self.allocator);
         let mut arguments = ArenaVec::new_in(&self.allocator);
         arguments.extend([
-            Argument::from(Expression::new_string_literal(
-                span,
-                self.allocator.alloc_str(&plan.module_specifier),
-                None,
-                &builder,
-            )),
+            Argument::from(self.string_literal(span, &plan.module_specifier)),
             Argument::from(Expression::new_string_literal(
                 span, "default", None, &builder,
             )),
@@ -4177,7 +4152,7 @@ impl<'a> AstRewriter<'a, '_> {
         }
         Some(Expression::new_call_expression(
             span,
-            Expression::new_identifier(span, self.allocator.alloc_str(qrl_local), &builder),
+            self.local_ref(span, qrl_local),
             NONE,
             arguments,
             false,
@@ -4191,8 +4166,7 @@ impl<'a> AstRewriter<'a, '_> {
         span: Span,
     ) -> Expression<'a> {
         let builder = AstBuilder::new(self.allocator);
-        let factory =
-            Expression::new_identifier(span, self.allocator.alloc_str(&clone.factory), &builder);
+        let factory = self.local_ref(span, &clone.factory);
         let clone_call = Expression::new_call_expression(
             span,
             factory,
@@ -4244,16 +4218,8 @@ impl<'a> AstRewriter<'a, '_> {
                     path,
                     helper,
                 } => {
-                    let callee = Expression::new_identifier(
-                        span,
-                        self.allocator.alloc_str(&helper),
-                        &builder,
-                    );
-                    let source = Expression::new_identifier(
-                        span,
-                        self.allocator.alloc_str(&source),
-                        &builder,
-                    );
+                    let callee = self.local_ref(span, &helper);
+                    let source = self.local_ref(span, &source);
                     let mut path_elements = ArenaVec::with_capacity_in(path.len(), &self.allocator);
                     for index in path {
                         path_elements.push(ArrayExpressionElement::from(
@@ -4334,16 +4300,8 @@ impl<'a> AstRewriter<'a, '_> {
                         value = self.materialize_awaited_getter_value(value, &mut statements);
                         value = zero_parameter_expression_arrow(self.allocator, value, span);
                     }
-                    let callee = Expression::new_identifier(
-                        span,
-                        self.allocator.alloc_str(&helper),
-                        &builder,
-                    );
-                    let element = Expression::new_identifier(
-                        span,
-                        self.allocator.alloc_str(&element),
-                        &builder,
-                    );
+                    let callee = self.local_ref(span, &helper);
+                    let element = self.local_ref(span, &element);
                     let mut arguments = ArenaVec::new_in(&self.allocator);
                     arguments.push(Argument::from(element));
                     match kind {
@@ -4351,12 +4309,7 @@ impl<'a> AstRewriter<'a, '_> {
                         | DomBindingKind::BooleanAttribute(name)
                         | DomBindingKind::Property(name)
                         | DomBindingKind::CustomElement(name) => {
-                            arguments.push(Argument::from(Expression::new_string_literal(
-                                span,
-                                self.allocator.alloc_str(&name),
-                                None,
-                                &builder,
-                            )));
+                            arguments.push(Argument::from(self.string_literal(span, &name)));
                         }
                         DomBindingKind::Text
                         | DomBindingKind::TextContent
@@ -4410,16 +4363,8 @@ impl<'a> AstRewriter<'a, '_> {
                     self.visit_expression(&mut value);
                     let value = self.materialize_awaited_getter_value(value, &mut statements);
                     let getter = zero_parameter_expression_arrow(self.allocator, value, span);
-                    let callee = Expression::new_identifier(
-                        span,
-                        self.allocator.alloc_str(&helper),
-                        &builder,
-                    );
-                    let target = Expression::new_identifier(
-                        span,
-                        self.allocator.alloc_str(&target),
-                        &builder,
-                    );
+                    let callee = self.local_ref(span, &helper);
+                    let target = self.local_ref(span, &target);
                     let namespace = match namespace {
                         DomNamespace::Svg => Expression::new_boolean_literal(span, true, &builder),
                         DomNamespace::MathMl
@@ -4446,12 +4391,7 @@ impl<'a> AstRewriter<'a, '_> {
                         let mut exclusions = ArenaVec::new_in(&self.allocator);
                         for name in excluded {
                             exclusions.push(ArrayExpressionElement::from(
-                                Expression::new_string_literal(
-                                    span,
-                                    self.allocator.alloc_str(&name),
-                                    None,
-                                    &builder,
-                                ),
+                                self.string_literal(span, &name),
                             ));
                         }
                         arguments.push(Argument::from(Expression::new_array_expression(
@@ -4496,11 +4436,7 @@ impl<'a> AstRewriter<'a, '_> {
                         else {
                             continue;
                         };
-                        let target = Expression::new_identifier(
-                            span,
-                            self.allocator.alloc_str(&element),
-                            &builder,
-                        );
+                        let target = self.local_ref(span, &element);
                         let callee = Expression::new_static_member_expression(
                             span,
                             target,
@@ -4536,25 +4472,12 @@ impl<'a> AstRewriter<'a, '_> {
                             Span::new(handler_origin.start(), handler_origin.end()),
                         );
                     }
-                    let callee = Expression::new_identifier(
-                        span,
-                        self.allocator.alloc_str(&helper),
-                        &builder,
-                    );
-                    let element = Expression::new_identifier(
-                        span,
-                        self.allocator.alloc_str(&element),
-                        &builder,
-                    );
+                    let callee = self.local_ref(span, &helper);
+                    let element = self.local_ref(span, &element);
                     let mut arguments = ArenaVec::new_in(&self.allocator);
                     arguments.extend([
                         Argument::from(element),
-                        Argument::from(Expression::new_string_literal(
-                            span,
-                            self.allocator.alloc_str(&event),
-                            None,
-                            &builder,
-                        )),
+                        Argument::from(self.string_literal(span, &event)),
                         Argument::from(handler),
                     ]);
                     if !options.is_empty() {
@@ -4593,11 +4516,7 @@ impl<'a> AstRewriter<'a, '_> {
                         span, callee, NONE, arguments, false, &builder,
                     );
                     if let Some(cleanup_helper) = cleanup_helper {
-                        let cleanup = Expression::new_identifier(
-                            span,
-                            self.allocator.alloc_str(&cleanup_helper),
-                            &builder,
-                        );
+                        let cleanup = self.local_ref(span, &cleanup_helper);
                         let cleanup_arguments =
                             ArenaVec::from_value_in(Argument::from(call), &self.allocator);
                         call = Expression::new_call_expression(
@@ -4629,16 +4548,8 @@ impl<'a> AstRewriter<'a, '_> {
                         continue;
                     };
                     self.visit_expression(&mut reference);
-                    let callee = Expression::new_identifier(
-                        span,
-                        self.allocator.alloc_str(&helper),
-                        &builder,
-                    );
-                    let element = Expression::new_identifier(
-                        span,
-                        self.allocator.alloc_str(&element),
-                        &builder,
-                    );
+                    let callee = self.local_ref(span, &helper);
+                    let element = self.local_ref(span, &element);
                     let arguments = ArenaVec::from_array_in(
                         [Argument::from(element), Argument::from(reference)],
                         &self.allocator,
@@ -4700,11 +4611,7 @@ impl<'a> AstRewriter<'a, '_> {
                     self.active_fragment_local = previous_fragment;
                     let value = self.materialize_awaited_getter_value(value, &mut statements);
                     let getter = zero_parameter_expression_arrow(self.allocator, value, span);
-                    let callee = Expression::new_identifier(
-                        span,
-                        self.allocator.alloc_str(&helper),
-                        &builder,
-                    );
+                    let callee = self.local_ref(span, &helper);
                     let literal = self.template_calls.texts.contains(&location);
                     let leaf = self.template_calls.leaf_calls.contains(&location);
                     let callee = if literal || leaf {
@@ -4719,19 +4626,11 @@ impl<'a> AstRewriter<'a, '_> {
                         &parent,
                         span,
                     );
-                    let parent = Expression::new_identifier(
-                        span,
-                        self.allocator.alloc_str(&parent),
-                        &builder,
-                    );
+                    let parent = self.local_ref(span, &parent);
                     let mut arguments = ArenaVec::new_in(&self.allocator);
                     arguments.extend([Argument::from(parent), Argument::from(getter)]);
                     if let Some(before) = before {
-                        arguments.push(Argument::from(Expression::new_identifier(
-                            span,
-                            self.allocator.alloc_str(&before),
-                            &builder,
-                        )));
+                        arguments.push(Argument::from(self.local_ref(span, &before)));
                     }
                     if !literal {
                         let create = if leaf {
@@ -4864,11 +4763,7 @@ impl<'a> AstRewriter<'a, '_> {
                             false,
                             &builder,
                         );
-                        let parent = Expression::new_identifier(
-                            span,
-                            self.allocator.alloc_str(&parent),
-                            &builder,
-                        );
+                        let parent = self.local_ref(span, &parent);
                         let insert_before = Expression::new_static_member_expression(
                             span,
                             parent,
@@ -4879,11 +4774,7 @@ impl<'a> AstRewriter<'a, '_> {
                         let insert_arguments = ArenaVec::from_array_in(
                             [
                                 Argument::from(created),
-                                Argument::from(Expression::new_identifier(
-                                    span,
-                                    self.allocator.alloc_str(&end),
-                                    &builder,
-                                )),
+                                Argument::from(self.local_ref(span, &end)),
                             ],
                             &self.allocator,
                         );
@@ -4928,27 +4819,15 @@ impl<'a> AstRewriter<'a, '_> {
                         &parent,
                         span,
                     );
-                    let callee = Expression::new_identifier(
-                        span,
-                        self.allocator.alloc_str(&helper),
-                        &builder,
-                    );
+                    let callee = self.local_ref(span, &helper);
                     let mut arguments = ArenaVec::new_in(&self.allocator);
                     arguments.extend([
                         Argument::from(condition),
                         Argument::from(consequent),
                         Argument::from(create),
                         Argument::from(alternate),
-                        Argument::from(Expression::new_identifier(
-                            span,
-                            self.allocator.alloc_str(&start),
-                            &builder,
-                        )),
-                        Argument::from(Expression::new_identifier(
-                            span,
-                            self.allocator.alloc_str(&end),
-                            &builder,
-                        )),
+                        Argument::from(self.local_ref(span, &start)),
+                        Argument::from(self.local_ref(span, &end)),
                     ]);
                     if track_branch_reads || kind == ConditionalKind::LogicalAnd {
                         let mut properties = ArenaVec::new_in(&self.allocator);
@@ -4974,11 +4853,7 @@ impl<'a> AstRewriter<'a, '_> {
                         span, callee, NONE, arguments, false, &builder,
                     );
                     statements.push(const_statement(self.allocator, &target, call, span));
-                    let target_expression = Expression::new_identifier(
-                        span,
-                        self.allocator.alloc_str(&target),
-                        &builder,
-                    );
+                    let target_expression = self.local_ref(span, &target);
                     let dispose = Expression::new_static_member_expression(
                         span,
                         target_expression,
@@ -4986,11 +4861,7 @@ impl<'a> AstRewriter<'a, '_> {
                         false,
                         &builder,
                     );
-                    let cleanup = Expression::new_identifier(
-                        span,
-                        self.allocator.alloc_str(&cleanup_helper),
-                        &builder,
-                    );
+                    let cleanup = self.local_ref(span, &cleanup_helper);
                     let cleanup_arguments =
                         ArenaVec::from_value_in(Argument::from(dispose), &self.allocator);
                     let cleanup_call = Expression::new_call_expression(
@@ -5066,8 +4937,7 @@ impl<'a> AstRewriter<'a, '_> {
                 }
             }
         }
-        let root =
-            Expression::new_identifier(span, self.allocator.alloc_str(&clone.root), &builder);
+        let root = self.local_ref(span, &clone.root);
         statements.push(Statement::new_return_statement(span, Some(root), &builder));
         block_iife(self.allocator, statements, span, self.await_allowed)
     }
@@ -5079,9 +4949,7 @@ impl<'a> AstRewriter<'a, '_> {
     ) -> Option<Expression<'a>> {
         let mixed = segments.len() > 1;
         let builder = AstBuilder::new(self.allocator);
-        let mut result = mixed.then(|| {
-            Expression::new_string_literal(span, self.allocator.alloc_str(""), None, &builder)
-        });
+        let mut result = mixed.then(|| self.string_literal(span, ""));
         for segment in segments {
             let dynamic = matches!(&segment, FineTextSegment::Source { .. });
             let mut part = match segment {
@@ -5393,9 +5261,7 @@ impl<'a> AstRewriter<'a, '_> {
                     return;
                 }
             };
-            let builder = AstBuilder::new(self.allocator);
-            let index_expression =
-                Expression::new_identifier(span, self.allocator.alloc_str(&index_name), &builder);
+            let index_expression = self.local_ref(span, &index_name);
             replace_arrow_body_with_expression(self.allocator, &mut key_callback, index_expression);
         }
         let key_callback = Expression::ArrowFunctionExpression(key_callback);
@@ -5485,7 +5351,7 @@ impl<'a> AstRewriter<'a, '_> {
         }
         let builder = AstBuilder::new(self.allocator);
         let get_items = zero_parameter_expression_arrow(self.allocator, items, span);
-        let callee = Expression::new_identifier(span, self.allocator.alloc_str(helper), &builder);
+        let callee = self.local_ref(span, helper);
         let callee = if template_row {
             self.template_method("__fictTemplateList", callee)
         } else {
@@ -5497,16 +5363,8 @@ impl<'a> AstRewriter<'a, '_> {
             Argument::from(key_callback),
             Argument::from(render_callback),
             Argument::from(Expression::new_boolean_literal(span, needs_index, &builder)),
-            Argument::from(Expression::new_identifier(
-                span,
-                self.allocator.alloc_str(start),
-                &builder,
-            )),
-            Argument::from(Expression::new_identifier(
-                span,
-                self.allocator.alloc_str(end),
-                &builder,
-            )),
+            Argument::from(self.local_ref(span, start)),
+            Argument::from(self.local_ref(span, end)),
             Argument::from(Expression::new_boolean_literal(span, true, &builder)),
         ]);
         let namespace = keyed_list_namespace(namespace);
@@ -5525,8 +5383,7 @@ impl<'a> AstRewriter<'a, '_> {
         }
         let call = Expression::new_call_expression(span, callee, NONE, arguments, false, &builder);
         statements.push(const_statement(self.allocator, target, call, span));
-        let target_expression =
-            Expression::new_identifier(span, self.allocator.alloc_str(target), &builder);
+        let target_expression = self.local_ref(span, target);
         let flush = Expression::new_static_member_expression(
             span,
             target_expression,
@@ -5555,8 +5412,7 @@ impl<'a> AstRewriter<'a, '_> {
             flush_chain,
             &builder,
         ));
-        let target_expression =
-            Expression::new_identifier(span, self.allocator.alloc_str(target), &builder);
+        let target_expression = self.local_ref(span, target);
         let dispose = Expression::new_static_member_expression(
             span,
             target_expression,
@@ -5564,8 +5420,7 @@ impl<'a> AstRewriter<'a, '_> {
             false,
             &builder,
         );
-        let cleanup =
-            Expression::new_identifier(span, self.allocator.alloc_str(cleanup_helper), &builder);
+        let cleanup = self.local_ref(span, cleanup_helper);
         let cleanup_arguments = ArenaVec::from_value_in(Argument::from(dispose), &self.allocator);
         let cleanup_call = Expression::new_call_expression(
             span,
@@ -5778,7 +5633,7 @@ impl<'a> AstRewriter<'a, '_> {
         let span = fragment.span;
         let builder = AstBuilder::new(self.allocator);
         let element_type = if let Some(local) = &self.active_fragment_local {
-            Expression::new_identifier(span, self.allocator.alloc_str(local), &builder)
+            self.local_ref(span, local)
         } else {
             let mut diagnostic = emit_error(
                 "FICT-OXC-EMIT-FRAGMENT",
@@ -5819,12 +5674,7 @@ impl<'a> AstRewriter<'a, '_> {
             }
             JSXElementName::NamespacedName(name) => {
                 let value = format!("{}:{}", name.namespace.name, name.name.name);
-                Expression::new_string_literal(
-                    name.span,
-                    self.allocator.alloc_str(&value),
-                    None,
-                    &builder,
-                )
+                self.string_literal(name.span, &value)
             }
             JSXElementName::MemberExpression(member) => {
                 self.lower_jsx_member_expression(member.unbox())
@@ -6023,7 +5873,7 @@ impl<'a> AstRewriter<'a, '_> {
             return value;
         };
         let builder = AstBuilder::new(self.allocator);
-        let callee = Expression::new_identifier(span, self.allocator.alloc_str(helper), &builder);
+        let callee = self.local_ref(span, helper);
         let arguments = ArenaVec::from_value_in(Argument::from(value), &self.allocator);
         Expression::new_call_expression(span, callee, NONE, arguments, false, &builder)
     }
@@ -6089,16 +5939,7 @@ impl<'a> AstRewriter<'a, '_> {
         let span = call.span;
         let builder = AstBuilder::new(self.allocator);
         let property = |key: &str, value: &str| {
-            self.object_property(
-                span,
-                key,
-                Expression::new_string_literal(
-                    span,
-                    self.allocator.alloc_str(value),
-                    None,
-                    &builder,
-                ),
-            )
+            self.object_property(span, key, self.string_literal(span, value))
         };
         if let Some(Argument::ObjectExpression(options)) = call.arguments.get_mut(1) {
             let existing: BTreeSet<_> = options
