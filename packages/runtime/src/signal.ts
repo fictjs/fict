@@ -693,6 +693,17 @@ function unwatched(dep: ReactiveNode): void {
  * @param firstLink - The first link to propagate from
  */
 function propagate(firstLink: Link): void {
+  // One idle watcher needs no graph walk or transition promotion.
+  const sub = firstLink.sub
+  if (!firstLink.nextSub && sub.flags === Watching) {
+    sub.flags = Watching | Pending
+    notify(sub)
+    return
+  }
+  propagateGraph(firstLink)
+}
+
+function propagateGraph(firstLink: Link): void {
   let link = firstLink
   let next = link.nextSub
   let stack: StackFrame | undefined
