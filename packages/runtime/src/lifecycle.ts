@@ -164,10 +164,15 @@ export function popRoot(prev: RootContext | undefined): void {
   currentRoot = prev
 }
 
+// Keep mount phases and deferred order even in bundles that never queue a
+// callback. A later registration on an already mounted root must run at once.
+let runMount: typeof runMountCallbacks | undefined
+
 export function onMount(fn: LifecycleFn): void {
   const root = currentRoot
   if (root) {
     if (root.destroying || root.destroyed) return
+    runMount ??= runMountCallbacks
     ;(root.onMountCallbacks ||= []).push(fn)
     if (root[ROOT_MOUNT_PHASE] === 'mounted') flushOnMount(root)
     return
@@ -191,7 +196,7 @@ export function onCleanup(fn: Cleanup): void {
 
 export function flushOnMount(root: RootContext): void {
   if (root.destroying || root.destroyed) {
-    if (root.onMountCallbacks) root.onMountCallbacks.length = 0
+    if (runMount && root.onMountCallbacks) root.onMountCallbacks.length = 0
     return
   }
   let boundary = root.mountBoundary
@@ -202,13 +207,12 @@ export function flushOnMount(root: RootContext): void {
     }
     boundary = boundary.parent
   }
-  if (root[ROOT_MOUNT_PHASE] === 'flushing') return
-  const cbs = root.onMountCallbacks
-  if (!cbs || cbs.length === 0) {
-    root[ROOT_MOUNT_PHASE] = 'mounted'
-    return
+  if (runMount) {
+    if (root[ROOT_MOUNT_PHASE] === 'flushing') return
+    const cbs = root.onMountCallbacks
+    if (cbs?.length) return runMount(root, cbs)
   }
-  runMountCallbacks(root, cbs)
+  root[ROOT_MOUNT_PHASE] = 'mounted'
 }
 
 function runMountCallbacks(root: RootContext, cbs: LifecycleFn[]): void {
@@ -301,7 +305,7 @@ export function clearRoot(root: RootContext): void {
     for (let boundary = root.mountBoundary; boundary; boundary = boundary.parent) {
       boundary.deferred?.delete(root)
     }
-    if (root.onMountCallbacks) {
+    if (runMount && root.onMountCallbacks) {
       root.onMountCallbacks.length = 0
     }
   }
@@ -333,7 +337,7 @@ export function destroyRoot(root: RootContext): void {
       }
     } while (root.cleanups.length > 0 || root.destroyCallbacks?.length)
   } finally {
-    if (root.onMountCallbacks) {
+    if (runMount && root.onMountCallbacks) {
       root.onMountCallbacks.length = 0
     }
     if (root.deferredRefAssignments) {
