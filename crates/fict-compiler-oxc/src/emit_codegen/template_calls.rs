@@ -2,12 +2,15 @@
 //! A template may also be called from foreign content or escape through a
 //! VNode. Only remove its namespace fallback if every use is accounted for.
 use super::*;
+mod static_leaf;
 
 type Location = (u32, u32);
 
 #[derive(Default)]
 pub(super) struct Plan {
     enabled: bool,
+    pub(super) leaf_calls: BTreeSet<Location>,
+    pub(super) texts: BTreeSet<Location>,
     pub(super) render_calls: BTreeSet<Location>,
     pub(super) html_roots: BTreeSet<Location>,
     pub(super) runtime: Option<String>,
@@ -133,6 +136,7 @@ pub(super) fn analyze(
     program: &Program<'_>,
     ids: &SemanticIdentities,
     emit: &EmitProgram,
+    components: &BTreeMap<Location, ComponentRewrite>,
     clones: &BTreeMap<Location, CloneRewrite>,
 ) -> Plan {
     let mut plan = Plan::default();
@@ -189,6 +193,7 @@ pub(super) fn analyze(
             plan.html_roots.insert(root);
         }
     }
+    static_leaf::extend(&mut plan, &uses, program, ids, components, clones);
     plan
 }
 

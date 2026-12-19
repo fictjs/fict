@@ -3868,6 +3868,79 @@ mod tests {
     }
 
     #[test]
+    fn specializes_only_closed_literal_template_insertions() {
+        let source = r#"
+            import { render } from 'fict';
+            function Label(props) {
+                return <button id={props.id} onClick={props.run}>{props.text}</button>
+            }
+            function App() {
+                const go = () => call();
+                return <main><Label id="a" text="first" run={go}/><Label id="b" text="second" run={go}/></main>
+            }
+            export function start(host) { return render(() => <App/>, host) }
+        "#;
+        let result = compile(request(source, "leaf.tsx"));
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        assert_eq!(
+            result.code.matches("__fictInsertTemplate : insert").count(),
+            3,
+            "{}",
+            result.code
+        );
+        assert_eq!(
+            result
+                .code
+                .matches("__fictCreateTemplate : createElement")
+                .count(),
+            2,
+            "{}",
+            result.code
+        );
+        assert!(
+            !result.code.contains("__fictElementNamespaceMatches("),
+            "{}",
+            result.code
+        );
+        let mut dev = request(source, "leaf.tsx");
+        dev.options.dev = true;
+        assert!(!compile(dev).code.contains("__fictInsertTemplate"));
+        for code in [
+            source.replace("function Label", "export function Label"),
+            format!("{source} export {{ Label }};"),
+            format!("{source} const saved = Label;"),
+            format!("{source} Label = other;"),
+            format!("{source} export function Svg(){{return <svg><Label/></svg>}}"),
+            source.replace("text=\"first\"", "text={read()}"),
+            source.replace("text=\"first\"", "{...more}"),
+            source.replace("text=\"first\"", "text={true}"),
+            source.replace("run={go}", "run={outside}"),
+            source.replace("const go", "let go"),
+            source.replace("onClick", "ref"),
+            source.replace("props.text", "props.text + read()"),
+            source.replace("props.text", "props?.text"),
+            source
+                .replace("<button", "<x-button")
+                .replace("</button", "</x-button"),
+            source.replace("return <button", "hook();return <button"),
+            source.replace("function App", "export function App"),
+        ] {
+            let result = compile(request(&code, "other-child.tsx"));
+            assert!(!result.has_errors(), "{:?} {code}", result.diagnostics);
+            assert!(
+                !result.code.contains("__fictInsertTemplate"),
+                "{code}: {}",
+                result.code
+            );
+            assert!(
+                !result.code.contains("__fictCreateTemplate"),
+                "{code}: {}",
+                result.code
+            );
+        }
+    }
+
+    #[test]
     fn inserts_nested_components_into_fine_grained_dom_templates() {
         let result = compile(request(
             "const Card = (_props) => null; export function App(props) { return <main><Card value={props.first} /><section>{(<Card value={props.second} />)}</section></main>; }",

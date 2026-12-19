@@ -109,6 +109,95 @@ async function compileAndImport(source, name, settings = {}) {
   return importCompiledModule(result.code, name)
 }
 
+test('closed template mounts retain literal children and keyed row ownership', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const compiled = await compileAndImport(
+    `
+      import { $state, render, onCleanup } from 'fict'
+      export const log = []
+      function Action(props) {
+        return <button title={props.label} onClick={props.run}>{props.label}</button>
+      }
+      function List() {
+        let rows = $state([{ id: 1, label: "one" }, { id: 2, label: "two" }])
+        const swap = () => {
+          log.push("swap")
+          rows = [{ id: 2, label: "second" }, rows[0]]
+        }
+        onCleanup(() => log.push("stop"))
+        return <main><Action label="swap" run={swap}/><ul>{rows.map(row =>
+          <li key={row.id}>{row.label}</li>
+        )}</ul></main>
+      }
+      export function start(host) { return render(() => <List/>, host) }
+    `,
+    'closed-template',
+    { options: { dev: false, strictGuarantee: true } },
+  )
+  try {
+    for (let mount = 0; mount < 2; mount++) {
+      const stop = compiled.start(host)
+      const button = host.querySelector('button')
+      const [first, second] = host.querySelectorAll('li')
+      assert.equal(button.title, 'swap')
+      assert.equal(button.textContent, 'swap')
+      assert.equal(second.textContent, 'two')
+      button.click()
+      await flushRuntime()
+      assert.equal(host.querySelector('button'), button)
+      assert.equal(host.querySelector('li:first-child'), second)
+      assert.equal(host.querySelector('li:last-child'), first)
+      assert.equal(second.textContent, 'second')
+      stop()
+      stop()
+      button.click()
+      assert.equal(host.childNodes.length, 0)
+      assert.deepEqual(
+        compiled.log,
+        Array(mount + 1)
+          .fill(['swap', 'stop'])
+          .flat(),
+      )
+    }
+  } finally {
+    host.remove()
+  }
+})
+
+test('a dynamic second call keeps a literal sibling on the tracked component path', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const compiled = await compileAndImport(
+    `
+      import { $state, render } from 'fict'
+      function Label(props) { return <span>{props.text}</span> }
+      function App() {
+        let name = $state("first")
+        return <main><Label text="static"/><Label text={name} />
+          <button onClick={() => { name = "updated" }}>change</button>
+        </main>
+      }
+      export function start(host) { return render(() => <App/>, host) }
+    `,
+    'mixed-template',
+    { options: { dev: false, strictGuarantee: true } },
+  )
+  const stop = compiled.start(host)
+  try {
+    const [literal, dynamic] = host.querySelectorAll('span')
+    assert.equal(dynamic.textContent, 'first')
+    host.querySelector('button').click()
+    await flushRuntime()
+    assert.equal(host.querySelector('span'), literal)
+    assert.equal(literal.textContent, 'static')
+    assert.equal(dynamic.textContent, 'updated')
+  } finally {
+    stop()
+    host.remove()
+  }
+})
+
 test('the documented explicit primitive snapshot compiles under strict guarantees', () => {
   const cookbook = readFileSync(path.join(root, 'docs/strict-guarantee-cookbook.md'), 'utf8')
   const example = cookbook.match(

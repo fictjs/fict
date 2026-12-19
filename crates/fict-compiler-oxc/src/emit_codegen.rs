@@ -270,7 +270,7 @@ pub fn emit_program_with_trace(
             && effective_module_kind == OxcModuleKind::Module
             && authored_module
         {
-            template_calls::analyze(&program, &identities, emit, &templates.clones)
+            template_calls::analyze(&program, &identities, emit, &components, &templates.clones)
         } else {
             template_calls::Plan::default()
         },
@@ -5742,6 +5742,13 @@ impl<'a> AstRewriter<'a, '_> {
                         self.allocator.alloc_str(&helper),
                         &builder,
                     );
+                    let literal = self.template_calls.texts.contains(&location);
+                    let leaf = self.template_calls.leaf_calls.contains(&location);
+                    let callee = if literal || leaf {
+                        self.template_method("__fictInsertTemplate", callee)
+                    } else {
+                        callee
+                    };
                     let create = insertion_create_callback(
                         self.allocator,
                         &create_helper,
@@ -5763,7 +5770,15 @@ impl<'a> AstRewriter<'a, '_> {
                             &builder,
                         )));
                     }
-                    arguments.push(Argument::from(create));
+                    if !literal {
+                        let create = if leaf {
+                            self.template_method("__fictCreateTemplate", create)
+                        } else {
+                            create
+                        };
+                        arguments.push(Argument::from(create));
+                    }
+
                     let call = Expression::new_call_expression(
                         span, callee, NONE, arguments, false, &builder,
                     );
