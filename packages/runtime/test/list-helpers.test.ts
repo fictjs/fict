@@ -742,6 +742,47 @@ describe('List Helpers', () => {
       expect(container.textContent).toBe('12anchor')
     })
 
+    it('removes a fallback clone if the host throws after forwarding and keeps the original error', () => {
+      const host = document.createElement('div')
+      const anchor = host.appendChild(document.createComment('end'))
+      const original: Node = document.createElement('b')
+      const failure = new Error('rejected original')
+      const insert = host.insertBefore.bind(host)
+      host.insertBefore = (node, before) => {
+        if (node === original) throw failure
+        insert(node, before)
+        throw new Error('rejected clone')
+      }
+      expect(() => insertNodesBefore(host, [original], anchor)).toThrow(failure)
+      expect([...host.childNodes]).toEqual([anchor])
+    })
+
+    it.each([false, true])(
+      'rolls back unreturned clones without removing retained options (batch = %s)',
+      batch => {
+        const select = document.createElement('select')
+        const retained = select.appendChild(document.createElement('option'))
+        const original: Node = document.createElement('option')
+        const failure = new Error('selection rejected')
+        const insert = select.insertBefore.bind(select)
+        select.insertBefore = (node, before) => {
+          if (node === original) throw new Error('retry')
+          return insert(node, before)
+        }
+        registerSelectValueSetter(
+          select,
+          vi.fn().mockImplementationOnce(() => {
+            expect(select.options).toHaveLength(2)
+            throw failure
+          }),
+        )
+        expect(() =>
+          insertNodesBefore(select, batch ? [retained, original] : [original], null),
+        ).toThrow(failure)
+        expect([...select.childNodes]).toEqual([retained])
+      },
+    )
+
     it('insertNodesBefore returns cloned fallback nodes that can be removed', () => {
       const anchor = document.createElement('div')
       anchor.textContent = 'anchor'

@@ -6,6 +6,7 @@
 import { isDocumentFragmentLike, isNodeLike } from './dom-guards'
 import { moveChildBefore } from './dom-move'
 import { HYDRATED_TEMPLATE_NODE } from './hydration'
+import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
 
 const HYDRATED_FRAGMENT_NODES = Symbol.for('fict:hydration-fragment-nodes')
@@ -127,12 +128,14 @@ export function insertNodeBefore(parent: Node, nodeToInsert: Node, anchorNode: N
   } catch (e: unknown) {
     // A host may throw after forwarding the insertion to the DOM.
     if (doc && nodeToInsert.parentNode !== parent) {
+      let clone: Node | undefined
       try {
-        const clone = doc.importNode(nodeToInsert, true)
+        clone = doc.importNode(nodeToInsert, true)
         parent.insertBefore(clone, anchorNode)
         return clone
       } catch {
-        // Clone fallback failed
+        // The caller still owns only the original node.
+        if (clone) tryRollback(removeNodes, [clone])
       }
     }
     throw e
@@ -151,32 +154,46 @@ export function insertNodesBefore(
   if (nodes.length === 0) return []
 
   const doc = parent.ownerDocument
-  // Single node optimization - direct insertion
-  if (nodes.length === 1) {
-    const node = nodes[0]!
-    if (node === undefined || node === null) return []
-    if (node.nodeType === DOCUMENT_FRAGMENT_NODE) {
-      return insertNodesBefore(parent, getFragmentChildNodes(node), anchor)
+  // Only replacements are unknown to the caller until this function
+  // returns. A later failure must not detach already-owned children.
+  let clones: Node[] | undefined
+  try {
+    // Single node optimization - direct insertion
+    if (nodes.length === 1) {
+      const node = nodes[0]!
+      if (node === undefined || node === null) return []
+      if (node.nodeType === DOCUMENT_FRAGMENT_NODE) {
+        return insertNodesBefore(parent, getFragmentChildNodes(node), anchor)
+      }
+      const inserted = insertNodeBefore(parent, node, anchor)
+      const result = [inserted]
+      if (inserted !== node) clones = result
+      syncSelectValue(parent)
+      return result
     }
-    const inserted = insertNodeBefore(parent, node, anchor)
+
+    const children = flattenFragments(nodes)
+    // Stage fresh nodes together. Retained children must move inside their
+    // current parent so a focused subtree never passes through a fragment.
+    const fragment =
+      doc && !children.some(node => node?.parentNode === parent)
+        ? doc.createDocumentFragment()
+        : null
+    const insertedNodes: Node[] = []
+    for (const child of children) {
+      if (!child) continue
+      const inserted = insertNodeBefore(fragment ?? parent, child, fragment ? null : anchor)
+      insertedNodes.push(inserted)
+      if (inserted !== child) (clones ??= []).push(inserted)
+    }
+    if (fragment) parent.insertBefore(fragment, anchor)
+
     syncSelectValue(parent)
-    return [inserted]
+    return insertedNodes
+  } catch (error) {
+    if (clones) tryRollback(removeNodes, clones)
+    throw error
   }
-
-  const children = flattenFragments(nodes)
-  // Stage fresh nodes together. Retained children must move inside their
-  // current parent so a focused subtree never passes through a fragment.
-  const fragment =
-    doc && !children.some(node => node?.parentNode === parent) ? doc.createDocumentFragment() : null
-  const insertedNodes: Node[] = []
-  for (const child of children) {
-    if (child)
-      insertedNodes.push(insertNodeBefore(fragment ?? parent, child, fragment ? null : anchor))
-  }
-  if (fragment) parent.insertBefore(fragment, anchor)
-
-  syncSelectValue(parent)
-  return insertedNodes
 }
 
 /**
