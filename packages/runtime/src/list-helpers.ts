@@ -76,7 +76,7 @@ const isShadowRoot = (node: Node): node is ShadowRoot =>
 /**
  * A keyed block represents a single item in a list with its associated DOM nodes and state
  */
-interface KeyedBlock<T = unknown> {
+interface RowBlock {
   /** Unique key for this block */
   key: ListKey
   /** Internal key used for nth-occurrence matching when public keys duplicate */
@@ -87,6 +87,9 @@ interface KeyedBlock<T = unknown> {
   nodes: Node | Node[]
   /** Root context for lifecycle management */
   root: RootContext
+}
+
+interface UpdatingRow<T> extends RowBlock {
   /** A user-retained reader may outlive the row and its DOM. */
   item: ItemCell<T> | undefined
   /** Only rows with reactive indices need an accessor after construction. */
@@ -95,6 +98,14 @@ interface KeyedBlock<T = unknown> {
   rawItem: T
   /** Last raw index value assigned to this block */
   rawIndex: number
+}
+
+// Snapshots without a reactive index have no mutable inputs or
+// rollback values. Do not retain subsequent same-key replacements.
+type KeyedBlock<T = unknown> = RowBlock | UpdatingRow<T>
+
+function hasInputs<T>(block: KeyedBlock<T>): block is UpdatingRow<T> {
+  return Object.prototype.hasOwnProperty.call(block, 'rawItem')
 }
 
 /**
@@ -170,7 +181,7 @@ function collectListEntries<T>(items: T[], skipHoles: boolean, previousCount: nu
   return { values, indices }
 }
 
-function updateBlockInputs<T>(block: KeyedBlock<T>, item: T, index: number): void {
+function updateBlockInputs<T>(block: UpdatingRow<T>, item: T, index: number): void {
   // Map treats both zeros as the same key. The retained row must still
   // observe a sign change, and a stable NaN needs no new item version.
   if (!Object.is(block.rawItem, item)) {
@@ -563,6 +574,7 @@ function createKeyedBlock<T>(
     popRoot(prevRoot)
   }
 
+  if (snapshot && !needsIndex) return { key, identityKey, position: -1, nodes, root }
   return {
     key,
     identityKey,
@@ -872,7 +884,7 @@ function createFineGrainedKeyedList<T>(
     prevOrderedBlocks: KeyedBlock<T>[],
     nextOrderedBlocks: KeyedBlock<T>[],
     patching: boolean,
-    updatedBlocks: { block: KeyedBlock<T>; item: T; index: number }[] | undefined,
+    updatedBlocks: { block: UpdatingRow<T>; item: T; index: number }[] | undefined,
   ) => {
     for (const block of createdBlocks) block.root.rollingBack = true
     rollbackKeyedBlocks(createdBlocks, container.currentNodes)
@@ -1059,6 +1071,7 @@ function createFineGrainedKeyedList<T>(
         if (!Object.is(prevOrderedBlocks[matched]!.key, changedKey)) break
       }
       if (matched === prevCount) {
+        if (!isDev && snapshot && !needsIndex) return
         for (let i = 0; i < prevCount; i++) {
           const item = values[i]!
           const index = indices?.[i] ?? i
@@ -1066,7 +1079,7 @@ function createFineGrainedKeyedList<T>(
           if (isDev && !Object.is(block.key, block.identityKey)) {
             warnDuplicateListKey(block.key, 'rendering')
           }
-          updateBlockInputs(block, item, index)
+          if (hasInputs(block)) updateBlockInputs(block, item, index)
         }
         return
       }
@@ -1078,7 +1091,7 @@ function createFineGrainedKeyedList<T>(
     let mismatchFirst = -1
     let mismatchSecond = -1
     let keyOccurrences: Map<ListKey, number> | undefined
-    let updatedBlocks: { block: KeyedBlock<T>; item: T; index: number }[] | undefined
+    let updatedBlocks: { block: UpdatingRow<T>; item: T; index: number }[] | undefined
     let removalFailure: DisposalFailure | undefined
     let patching = false
 
@@ -1108,10 +1121,13 @@ function createFineGrainedKeyedList<T>(
         }
 
         if (block) {
-          if (!Object.is(block.rawItem, item) || (block.index && block.rawIndex !== index)) {
+          if (
+            hasInputs(block) &&
+            (!Object.is(block.rawItem, item) || (block.index && block.rawIndex !== index))
+          ) {
             ;(updatedBlocks ??= []).push({ block, item: block.rawItem, index: block.rawIndex })
+            updateBlockInputs(block, item, index)
           }
-          updateBlockInputs(block, item, index)
         } else {
           // Create new block
           block = createKeyedBlock<T>(
