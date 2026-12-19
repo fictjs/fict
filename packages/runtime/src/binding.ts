@@ -83,6 +83,7 @@ const REF_ASSIGN_CACHE = Symbol('fict:ref-assign-cache')
 const SPREAD_STATE_CACHE = Symbol('fict:spread-state-cache')
 const EVENT_ERROR_ROOTS = new WeakMap<EventTarget, RootContext>()
 const EVENT_CLEANUPS = Symbol('fict:event-cleanups')
+const EVENT_INPUT = /* @__PURE__ */ Symbol('fict:event-input')
 
 // The first entry marks a new cleanup group. Only cancellation of the
 // final entry of a still-registered group needs a separate placeholder.
@@ -95,6 +96,7 @@ interface EventSlot {
 
 interface OwnedEvent extends EventSlot {
   invoke: EventListener
+  [EVENT_INPUT]?: unknown
   binding?: { current: OwnedEvent | undefined }
   handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined
   rootRef: RootContext | undefined
@@ -1831,6 +1833,35 @@ function setEventListener(
   return entry
 }
 
+/** @internal Only a parameterless, void-returning delegated arrow
+ * can be lowered here. Keep its snapshot on the registration so replacing
+ * a listener never changes a previously extracted invoker. */
+export function __fictRowEvent<T>(
+  node: Element,
+  eventName: string,
+  handler: (item: T) => void,
+  item: T,
+): void {
+  const rootRef = getCurrentRoot()
+  const key = delegatedKey(eventName)
+  delegateEvent(eventName, resolveDelegationDocument(node, rootRef))
+  const entry: OwnedEvent = {
+    invoke: invokeListener,
+    first: undefined,
+    handler: handler as EventListener,
+    rootRef,
+    eventName,
+    node,
+    key,
+    prev: undefined,
+    next: undefined,
+    [EVENT_INPUT]: item,
+  }
+  entry.invoke = invokeListener.bind(entry)
+  setDelegatedListener(node as DelegatedHost, key, entry)
+  if (rootRef) ownEventCleanup(rootRef, entry)
+}
+
 // Most elements have just one owned listener. Store its registration next
 // to the public handler instead of extending a fresh function per element.
 // Additional names and unowned handlers keep their own registration.
@@ -2172,6 +2203,11 @@ function invokeInRoot(entry: OwnedEvent, event: Event): void {
 function dispatchListener(entry: OwnedEvent, event: Event): void {
   const { eventName, node, rootRef, handler } = entry
   try {
+    if (EVENT_INPUT in entry) {
+      const execute = handler as (input: unknown) => void
+      execute(entry[EVENT_INPUT])
+      return
+    }
     // A reactive handler can select either a callback or a data tuple.
     const current = resolveEventHandlerValue(handler)
     if (Array.isArray(current)) invokeEventTuple(current as EventHandlerTuple, event, node)

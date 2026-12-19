@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { createSignal } from '../src/advanced'
 import { createRoot, batch } from '../src/index'
-import { __fictRowClass, __fictRowText, bindClass } from '../src/internal'
+import { __fictRowEvent, __fictRowClass, __fictRowText, bindClass } from '../src/internal'
 import { getCurrentRoot, registerErrorHandler } from '../src/lifecycle'
 
 describe('shared snapshot readers', () => {
@@ -74,5 +74,70 @@ describe('shared snapshot readers', () => {
     batch(() => fail(false))
     expect(el.textContent).toBe('restored')
     root.dispose()
+  })
+})
+
+describe('delegated snapshot events', () => {
+  it('uses the registered input and owner across replacements and extracted invokers', () => {
+    const button = document.createElement('button') as HTMLButtonElement & {
+      $$click?: (e: Event) => void
+    }
+    const seen: unknown[][] = []
+    function callback(this: unknown, value: unknown) {
+      seen.push([value, this, getCurrentRoot()])
+    }
+    const register = (value: unknown) =>
+      createRoot(() => {
+        __fictRowEvent(button, 'click', callback, value)
+        return getCurrentRoot()
+      })
+    document.body.append(button)
+    const a = register(0)
+    const saved = button.$$click!
+    const b = register(undefined)
+    try {
+      a.dispose()
+      button.click()
+      saved(new Event('click'))
+      expect(seen).toEqual([
+        [undefined, undefined, b.value],
+        [0, undefined, a.value],
+      ])
+      expect(getCurrentRoot()).toBeUndefined()
+      b.dispose()
+      expect(button.$$click).toBeUndefined()
+      button.click()
+      expect(seen).toHaveLength(2)
+    } finally {
+      a.dispose()
+      b.dispose()
+      button.remove()
+    }
+  })
+
+  it('routes thrown callbacks through the registration boundary with the original name', () => {
+    const button = document.createElement('button')
+    const caught = vi.fn()
+    const token = { message: 'broken' }
+    const root = createRoot(() => {
+      registerErrorHandler(caught)
+      __fictRowEvent(
+        button,
+        'change',
+        item => {
+          throw item
+        },
+        token,
+      )
+    })
+    document.body.append(button)
+    try {
+      button.dispatchEvent(new Event('change', { bubbles: true }))
+      expect(caught).toHaveBeenCalledWith(token, { source: 'event', eventName: 'change' })
+      expect(getCurrentRoot()).toBeUndefined()
+    } finally {
+      root.dispose()
+      button.remove()
+    }
   })
 })
