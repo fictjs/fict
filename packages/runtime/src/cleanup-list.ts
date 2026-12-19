@@ -5,6 +5,17 @@ import type { Cleanup } from './types'
 export const disposeRegistration = /* @__PURE__ */ Symbol('fict:dispose-registration')
 export type CleanupEntry = Cleanup | { [disposeRegistration](): void }
 
+export const EVENT_CLEANUPS = /* @__PURE__ */ Symbol('fict:event-cleanups')
+
+// The first entry marks a new cleanup group. Only cancellation of the
+// final entry of a still-registered group needs a separate placeholder.
+export interface EventSlot {
+  prev: EventSlot | undefined
+  next: EventSlot | undefined
+  /** null during native installation, undefined if unowned or detached. */
+  first: boolean | 'empty' | null | undefined
+}
+
 // Root disposal pops from the end. For out-of-order stops, compact only
 // after half the entries are empty, preserving order and amortized linear work.
 // Only lists with holes and callbacks moved by compaction need bookkeeping.

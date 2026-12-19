@@ -1,5 +1,10 @@
 import { isAsyncPending } from './async-state'
-import { disposeRegistration, type CleanupEntry } from './cleanup-list'
+import {
+  disposeRegistration,
+  EVENT_CLEANUPS,
+  type CleanupEntry,
+  type EventSlot,
+} from './cleanup-list'
 import { enterRootGuard, exitRootGuard } from './cycle-guard'
 import { getSafeDevtoolsHook as getDevtoolsHook } from './devtools'
 import type { RenderNamespaceContext } from './dom-namespace'
@@ -23,6 +28,7 @@ type MountPhase = 'flushing' | 'mounted'
 const ROOT_MOUNT_PHASE = /* @__PURE__ */ Symbol('fict:root-mount-phase')
 
 export interface RootContext {
+  [EVENT_CLEANUPS]?: EventSlot | undefined
   [ROOT_MOUNT_PHASE]?: MountPhase | undefined
   parent?: RootContext | undefined
   ownerDocument?: Document | undefined
@@ -105,19 +111,35 @@ function createRootDiagnostics() {
 }
 
 export function createRootContext(parent?: RootContext): RootContext {
-  const root: RootContext = {
-    parent,
-    ownerDocument: parent?.ownerDocument,
-    renderNamespace: parent?.renderNamespace,
-    cleanups: [],
-    suspended: false,
-    destroying: false,
-    destroyed: false,
-    [ROOT_MOUNT_PHASE]: undefined as MountPhase | undefined,
-  }
-  if (parent?.mountBoundary) root.mountBoundary = parent.mountBoundary
-  // Undefined means pending; the mount phase lives with its root, without a
-  // second WeakMap entry for every mounted row.
+  const ownerDocument = parent?.ownerDocument
+  const renderNamespace = parent?.renderNamespace
+  // Keep the two shapes explicit. Descendants of a mount boundary often
+  // register listeners immediately. Adding their boundary and event tail
+  // later can allocate a separate property array on every row. Standalone
+  // roots need neither slot.
+  const root: RootContext = parent?.mountBoundary
+    ? {
+        parent,
+        ownerDocument,
+        renderNamespace,
+        cleanups: [],
+        suspended: false,
+        destroying: false,
+        destroyed: false,
+        [ROOT_MOUNT_PHASE]: undefined,
+        mountBoundary: parent.mountBoundary,
+        [EVENT_CLEANUPS]: undefined,
+      }
+    : {
+        parent,
+        ownerDocument,
+        renderNamespace,
+        cleanups: [],
+        suspended: false,
+        destroying: false,
+        destroyed: false,
+        [ROOT_MOUNT_PHASE]: undefined,
+      }
   development?.register(root)
   return root
 }

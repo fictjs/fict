@@ -11,6 +11,7 @@
  * - The compiler transforms JSX expressions to use these primitives
  */
 
+import { EVENT_CLEANUPS, type EventSlot } from './cleanup-list'
 import {
   $$EVENTS,
   Aliases,
@@ -82,17 +83,7 @@ const EVENT_LISTENER_CACHE = Symbol('fict:event-listener-cache')
 const REF_ASSIGN_CACHE = Symbol('fict:ref-assign-cache')
 const SPREAD_STATE_CACHE = Symbol('fict:spread-state-cache')
 const EVENT_ERROR_ROOTS = new WeakMap<EventTarget, RootContext>()
-const EVENT_CLEANUPS = Symbol('fict:event-cleanups')
 const EVENT_INPUT = /* @__PURE__ */ Symbol('fict:event-input')
-
-// The first entry marks a new cleanup group. Only cancellation of the
-// final entry of a still-registered group needs a separate placeholder.
-interface EventSlot {
-  prev: EventSlot | undefined
-  next: EventSlot | undefined
-  /** null during native installation, undefined if unowned or detached. */
-  first: boolean | 'empty' | null | undefined
-}
 
 interface OwnedEvent extends EventSlot {
   invoke: EventListener
@@ -105,7 +96,6 @@ interface OwnedEvent extends EventSlot {
   /** Delegated property name or native option flags. */
   key: string | number
 }
-type EventOwner = RootContext & { [EVENT_CLEANUPS]?: EventSlot | undefined }
 type Invoker = EventListener & { [EVENT_CLEANUPS]: OwnedEvent }
 type DelegatedHost = Element &
   Record<string, EventListener | undefined> & {
@@ -1899,7 +1889,7 @@ function unlinkEvent(entry: OwnedEvent): void {
   if (entry.binding) entry.binding.current = undefined
   const { prev, next, first } = entry
   if (first == null) return
-  const owner = entry.rootRef as EventOwner
+  const owner = entry.rootRef!
   entry.first = entry.prev = entry.next = undefined
   if (first) {
     if (next && !next.first) next.first = true
@@ -1920,7 +1910,7 @@ function unlinkEvent(entry: OwnedEvent): void {
 
 // Pop one event before running host hooks so nested work sees the live tail.
 function cleanupEventGroup(): void {
-  const owner = getCurrentRoot() as EventOwner
+  const owner = getCurrentRoot()!
   const entry = owner[EVENT_CLEANUPS]!
   const prev = (owner[EVENT_CLEANUPS] = entry.prev)
   if (prev) prev.next = undefined
@@ -1946,7 +1936,7 @@ function removeOwnedEvent(entry: OwnedEvent): void {
   }
 }
 
-function ownEventCleanup(owner: EventOwner, entry: OwnedEvent): void {
+function ownEventCleanup(owner: RootContext, entry: OwnedEvent): void {
   const tail = owner[EVENT_CLEANUPS]
   const reuse = tail && owner.cleanups[owner.cleanups.length - 1] === cleanupEventGroup
   const empty = reuse && tail.first === 'empty'

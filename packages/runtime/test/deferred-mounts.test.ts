@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { addEventListener } from '../src/binding'
 import {
   clearRoot,
   createRootContext,
@@ -37,6 +38,44 @@ describe('deferred mount ownership', () => {
       expect(seen).toEqual(Array.from({ length: 100 }, (_, i) => i))
     } finally {
       destroyRoot(root)
+    }
+  })
+
+  it('shares an inherited mount boundary without sharing child listener cleanups', () => {
+    let waiting = true
+    const boundary: MountBoundary = { shouldDefer: () => waiting }
+    const parent = createRootContext()
+    parent.mountBoundary = boundary
+    const seen: string[] = []
+    const children = ['first', 'second'].map(name => {
+      const child = createRootContext(parent)
+      const button = document.createElement('button')
+      document.body.append(button)
+      withRootContext(child, () => {
+        onMount(() => {
+          seen.push('mount ' + name)
+        })
+        addEventListener(button, 'click', () => seen.push('click ' + name), true)
+      })
+      flushOnMount(child)
+      return { child, button }
+    })
+    try {
+      expect(boundary.deferred?.size).toBe(2)
+      destroyRoot(children[0]!.child)
+      waiting = false
+      flushDeferredMounts(boundary)
+      for (const { button } of children) button.click()
+      destroyRoot(children[1]!.child)
+      for (const { button } of children) button.click()
+      expect(seen).toEqual(['mount second', 'click second'])
+      expect(parent.cleanups).toHaveLength(0)
+    } finally {
+      for (const { child, button } of children) {
+        destroyRoot(child)
+        button.remove()
+      }
+      destroyRoot(parent)
     }
   })
 
