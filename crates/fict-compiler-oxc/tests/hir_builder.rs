@@ -9460,6 +9460,26 @@ fn builtin_escape_exemptions_reject_overridden_methods() {
     );
 }
 
+#[track_caller]
+fn assert_rejected_array_callback(name: &str, source: &str) {
+    let output = build_hir(
+        source,
+        options(OxcSourceLanguage::JavaScript),
+        &HirBuildOptions::default(),
+    );
+    assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
+    assert!(
+        output.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code.as_str() == "FICT-R005"
+                && diagnostic.primary_span.is_some_and(|span| {
+                    &source[span.start() as usize..span.end() as usize] == "() => count"
+                })
+        }),
+        "{name}: expected FICT-R005 on callback, got {:?}",
+        output.diagnostics
+    );
+}
+
 #[test]
 fn prototype_indirection_invalidates_builtin_escape_exemptions() {
     for (name, mutation) in [
@@ -9496,22 +9516,7 @@ fn prototype_indirection_invalidates_builtin_escape_exemptions() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -9559,22 +9564,7 @@ fn prototype_lookup_mutations_invalidate_builtin_escape_exemptions() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -9600,22 +9590,7 @@ fn shared_prototype_mutations_invalidate_other_builtin_receivers() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -9752,22 +9727,7 @@ fn unknown_calls_invalidate_exposed_builtin_receivers() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -9826,22 +9786,7 @@ fn unknown_calls_invalidate_exposed_shared_prototypes() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -9873,22 +9818,7 @@ fn external_constructors_and_tags_invalidate_exposed_builtin_receivers() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -9996,22 +9926,7 @@ fn external_calls_invalidate_receivers_returned_by_factories() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -10215,22 +10130,7 @@ fn invoked_deferred_factory_replacements_invalidate_receivers() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -10316,22 +10216,7 @@ fn local_calls_propagate_parameter_method_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -11920,22 +11805,7 @@ fn consumed_direct_generator_results_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -12061,22 +11931,7 @@ fn observed_direct_generator_results_in_containers_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -12192,22 +12047,7 @@ fn consumed_immediate_iterator_containers_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -12438,22 +12278,7 @@ fn advanced_or_overridden_generator_callbacks_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -12524,22 +12349,7 @@ fn consumed_inline_generator_values_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -12680,22 +12490,7 @@ fn advanced_or_exposed_object_generator_methods_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -17041,22 +16836,7 @@ fn advanced_or_overridden_destructured_generators_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -21027,22 +20807,7 @@ fn immediate_consuming_callable_assignments_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -21165,22 +20930,7 @@ fn composite_consuming_or_unknown_callables_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -21368,22 +21118,7 @@ fn consuming_or_overridden_immediate_bound_callables_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -21592,22 +21327,7 @@ fn consuming_reflect_construct_arguments_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -21705,22 +21425,7 @@ fn invoked_generator_result_members_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -22641,22 +22346,7 @@ fn observed_generator_iterators_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -23193,22 +22883,7 @@ fn alias_slot_nested_mutations_still_invalidate_receivers() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -23289,22 +22964,7 @@ fn inline_structured_invocations_propagate_nested_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -23427,22 +23087,7 @@ fn computed_and_spread_object_arguments_propagate_nested_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -23570,22 +23215,7 @@ fn spread_array_arguments_propagate_nested_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -23713,22 +23343,7 @@ fn local_wrapper_exposures_invalidate_nested_values() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -23845,22 +23460,7 @@ fn local_calls_propagate_destructured_parameter_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -23955,22 +23555,7 @@ fn local_calls_propagate_formal_rest_element_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -24070,22 +23655,7 @@ fn local_calls_propagate_nested_rest_value_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -24220,22 +23790,7 @@ fn immediately_invoked_functions_propagate_parameter_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -24499,22 +24054,7 @@ fn local_constructors_propagate_parameter_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -24738,22 +24278,7 @@ fn local_template_tags_propagate_substitution_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -24957,22 +24482,7 @@ fn local_function_call_indirections_propagate_parameter_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -25170,22 +24680,7 @@ fn local_function_apply_indirections_propagate_parameter_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -25364,22 +24859,7 @@ fn local_reflect_apply_invocations_propagate_parameter_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -25572,22 +25052,7 @@ fn local_reflect_construct_invocations_propagate_parameter_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -26731,22 +26196,7 @@ fn bound_local_invocations_propagate_parameter_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -27632,22 +27082,7 @@ fn bound_callable_exposures_invalidate_returned_values() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -27771,22 +27206,7 @@ fn local_spread_invocations_propagate_parameter_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -27961,22 +27381,7 @@ fn nested_local_spread_invocations_propagate_element_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -28102,22 +27507,7 @@ fn stored_ambiguous_structured_arguments_propagate_nested_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -28231,22 +27621,7 @@ fn ambiguous_callable_initializers_preserve_all_parameter_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -28372,22 +27747,7 @@ fn stored_spread_initializers_propagate_nested_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -28538,22 +27898,7 @@ fn stored_callable_spread_initializers_propagate_parameter_invalidations() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 
@@ -28692,22 +28037,7 @@ fn stored_callable_spread_initializers_propagate_returned_exposures() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
-        assert!(
-            output.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R005"
-                    && diagnostic.primary_span.is_some_and(|span| {
-                        &source[span.start() as usize..span.end() as usize] == "() => count"
-                    })
-            }),
-            "{name}: expected FICT-R005 on callback, got {:?}",
-            output.diagnostics
-        );
+        assert_rejected_array_callback(name, &source);
     }
 }
 

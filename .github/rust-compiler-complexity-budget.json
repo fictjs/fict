@@ -81,10 +81,10 @@
       "rationale": "Share return traversal for callable definitions and generator bodies. Reduce the execution-state ceiling by 210 lines while retaining its prior reserve."
     },
     "crates/fict-compiler-oxc/tests/hir_builder.rs": {
-      "reviewedLines": 36334,
-      "maxLines": 36500,
+      "reviewedLines": 35685,
+      "maxLines": 35851,
       "owner": "OXC HIR compatibility tests",
-      "rationale": "Preserve the frozen semantic corpus while test scenarios are split by independently reviewable language domain."
+      "rationale": "Share the exact diagnostic and callback-span check across 46 cases. Keep the existing 166-line reserve."
     },
     "crates/fict-compiler-preview/src/lib.rs": {
       "reviewedLines": 2333,
