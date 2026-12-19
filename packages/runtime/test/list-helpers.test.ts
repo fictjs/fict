@@ -1210,6 +1210,38 @@ describe('List Helpers', () => {
       }
     })
 
+    it('rebuilds duplicate identities after both a unique patch and a full clear', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const items = createSignal([1])
+      const list = createKeyedList<number>(
+        items,
+        id => id,
+        () => document.createElement('span'),
+      )
+      try {
+        container.append(list.marker)
+        list.flush?.()
+        for (const next of [[1], []]) {
+          expect(list.__duplicateKeyIdentitySize?.()).toBe(0)
+          batch(() => items([1, 1]))
+          const second = container.children[1]
+          expect(second).toBeDefined()
+          expect(list.__duplicateKeyIdentitySize?.()).toBe(1)
+          batch(() => items([2, 1, 1]))
+          expect(container.children[2]).toBe(second)
+          batch(() => items(next))
+          expect(list.__duplicateKeyIdentitySize?.()).toBe(0)
+        }
+        warn.mockImplementationOnce(() => list.dispose())
+        batch(() => items([1, 1]))
+        expect(list.__duplicateKeyIdentitySize?.()).toBe(0)
+        expect(container.children).toHaveLength(0)
+      } finally {
+        list.dispose()
+        warn.mockRestore()
+      }
+    })
+
     it('prunes duplicate-key identities for keys that leave the list', async () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
       const items = createSignal([

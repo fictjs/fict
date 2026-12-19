@@ -126,8 +126,8 @@ interface KeyedListContainer<T = unknown> {
   orderedBlocks: KeyedBlock<T>[]
   /** Next-frame ordered block buffer to avoid reallocations */
   nextOrderedBlocks: KeyedBlock<T>[]
-  /** Stable identities for duplicate key occurrences beyond the first */
-  duplicateKeyIdentities: Map<ListKey, DuplicateListKey[]>
+  /** Allocated only while duplicate keys need identities beyond the first. */
+  duplicateKeyIdentities: Map<ListKey, DuplicateListKey[]> | undefined
   /** Cleanup function */
   dispose: () => void
 }
@@ -207,10 +207,11 @@ function resolveDuplicateKey<T>(
   // Invariant: identities is append-only with identities[i].occurrence === i + 1,
   // and its objects must stay reference-stable across renders because existing
   // blocks are keyed by them. Prune departed keys after a completed diff.
-  let identities = container.duplicateKeyIdentities.get(key)
+  const duplicates = (container.duplicateKeyIdentities ??= new Map())
+  let identities = duplicates.get(key)
   if (!identities) {
     identities = []
-    container.duplicateKeyIdentities.set(key, identities)
+    duplicates.set(key, identities)
   }
   while (identities.length < occurrence) {
     identities.push({ key, occurrence: identities.length + 1 })
@@ -231,15 +232,20 @@ function pruneDuplicateKeyIdentities<T>(
   keyOccurrences?: Map<ListKey, number>,
 ): void {
   const identitiesByKey = container.duplicateKeyIdentities
-  if (identitiesByKey.size === 0) return
+  if (!identitiesByKey) return
+  if (!keyOccurrences) {
+    container.duplicateKeyIdentities = undefined
+    return
+  }
   for (const [key, identities] of identitiesByKey) {
-    const occurrences = keyOccurrences?.get(key) ?? 0
+    const occurrences = keyOccurrences.get(key) ?? 0
     if (occurrences <= 1) {
       identitiesByKey.delete(key)
     } else if (identities.length > occurrences - 1) {
       identities.length = occurrences - 1
     }
   }
+  if (!identitiesByKey.size) container.duplicateKeyIdentities = undefined
 }
 
 function warnDuplicateListKey(key: ListKey, phase: 'hydration' | 'rendering'): void {
@@ -457,7 +463,7 @@ function createKeyedListContainer<T = unknown>(
       // An in-flight first render can still be collecting rows for rollback.
       // Release the handle's reference without truncating its local order.
       container.nextOrderedBlocks = []
-      container.duplicateKeyIdentities.clear()
+      container.duplicateKeyIdentities = undefined
     }
     if (failure) throw failure.error
   }
@@ -470,7 +476,7 @@ function createKeyedListContainer<T = unknown>(
     nextNodes: [],
     orderedBlocks: [],
     nextOrderedBlocks: [],
-    duplicateKeyIdentities: new Map<ListKey, DuplicateListKey[]>(),
+    duplicateKeyIdentities: undefined,
     dispose,
   }
 
@@ -793,7 +799,7 @@ function createFineGrainedKeyedList<T>(
     container.blocks.clear()
     container.orderedBlocks.length = 0
     container.nextOrderedBlocks.length = 0
-    container.duplicateKeyIdentities.clear()
+    container.duplicateKeyIdentities = undefined
     container.currentNodes.length = 0
     container.currentNodes.push(startMarker, endMarker)
     container.nextNodes.length = 0
@@ -902,7 +908,7 @@ function createFineGrainedKeyedList<T>(
         container.nextNodes.length = 0
         writeBlockRange(container, container.orderedBlocks, container.currentNodes)
       }
-      if (container.duplicateKeyIdentities.size) {
+      if (container.duplicateKeyIdentities) {
         const previousOccurrences = new Map<ListKey, number>()
         for (const block of container.orderedBlocks) {
           previousOccurrences.set(block.key, (previousOccurrences.get(block.key) ?? 0) + 1)
@@ -945,6 +951,8 @@ function createFineGrainedKeyedList<T>(
 
   // A fresh range has no old keys to probe or move. Stage new rows
   // with the same single-pass builder used for claiming server markup.
+  // Both start with no duplicate identities, so only a later patch can
+  // leave unused occurrences to prune.
   const populateRows = (
     parent: ParentNode & Node,
     values: T[],
@@ -958,6 +966,7 @@ function createFineGrainedKeyedList<T>(
     if (hydrate) {
       initialHydrating = false
       blocks.clear()
+      container.duplicateKeyIdentities = undefined
     }
     nextOrderedBlocks.length = 0
     if (!newCount) {
@@ -978,6 +987,7 @@ function createFineGrainedKeyedList<T>(
         let identityKey: InternalListKey = key
         if (blocks.has(key)) {
           warnDuplicateListKey(key, hydrate ? 'hydration' : 'rendering')
+          if (isDev && !inputs) break // A warning hook can dispose the list.
           identityKey = resolveDuplicateKey(container, key, (occurrences ??= new Map()))
         }
         const block = createKeyedBlock<T>(
@@ -1020,7 +1030,7 @@ function createFineGrainedKeyedList<T>(
         rollbackKeyedBlocks(nextOrderedBlocks)
         blocks.clear()
         nextOrderedBlocks.length = 0
-        container.duplicateKeyIdentities.clear()
+        container.duplicateKeyIdentities = undefined
         if (inputs) {
           container.currentNodes = [container.startMarker, ...collectBetween(), container.endMarker]
         }
@@ -1047,7 +1057,7 @@ function createFineGrainedKeyedList<T>(
     if (hydrate) {
       container.currentNodes = [container.startMarker, ...collectBetween(), container.endMarker]
       container.nextNodes.length = 0
-    } else pruneDuplicateKeyIdentities(container, occurrences)
+    }
     const failure = mountKeyedBlocks(nextOrderedBlocks, blocks)
     if (failure) throw failure.error
   }
@@ -1116,6 +1126,7 @@ function createFineGrainedKeyedList<T>(
         let block = blocks.get(key)
         if (block && nextOrderedBlocks[block.position] === block) {
           warnDuplicateListKey(key, 'rendering')
+          if (isDev && !inputs) break // A warning hook can dispose the list.
           identityKey = resolveDuplicateKey(container, key, (keyOccurrences ??= new Map()))
           block = blocks.get(identityKey)
         }
@@ -1430,6 +1441,6 @@ function createFineGrainedKeyedList<T>(
       }
       if (failure) throw failure.error
     },
-    __duplicateKeyIdentitySize: () => container.duplicateKeyIdentities.size,
+    __duplicateKeyIdentitySize: () => container.duplicateKeyIdentities?.size ?? 0,
   }
 }
