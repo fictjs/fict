@@ -5389,6 +5389,14 @@ impl<'a> AstRewriter<'a, '_> {
                         }
                     }
                     arguments.push(Argument::from(value));
+                    // Template bindings are expression statements. The owning
+                    // root/graph still disposes them, but a manual stop handle
+                    // would never be observed. Static writers do not take this flag.
+                    if reactive {
+                        arguments.push(Argument::from(Expression::new_boolean_literal(
+                            span, true, &builder,
+                        )));
+                    }
                     let call = Expression::new_call_expression(
                         span, callee, NONE, arguments, false, &builder,
                     );

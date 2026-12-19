@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
 import runtimeAbi from '../runtime-abi.json'
+import { createSignal } from '../src/advanced'
+import { batch, createEffect } from '../src/index'
 import * as internal from '../src/internal'
 import * as list from '../src/internal/list'
 import { createRootContext, destroyRoot, withRootContext } from '../src/lifecycle'
@@ -32,6 +34,40 @@ describe('runtime compiler ABI', () => {
         expect(typeof value, `${helper.key} (${helper.export})`).toBe('function')
       }
     }
+  })
+
+  it('owns compiled bindings while keeping explicit stops independently disposable', () => {
+    const root = createRootContext()
+    const value = createSignal('first')
+    const el = document.createElement('span')
+    const manual = withRootContext(root, () => {
+      internal.bindClass(el, value, true)
+      internal.bindProperty(el, 'textContent', value, true)
+      return internal.bindAttribute(el, 'title', value)
+    })
+    expect(root.cleanups).toHaveLength(3)
+    manual()
+    expect(root.cleanups).toHaveLength(2)
+    batch(() => value('second'))
+    expect([el.title, el.className, el.textContent]).toEqual(['first', 'second', 'second'])
+    destroyRoot(root)
+    batch(() => value('third'))
+    expect([el.title, el.className, el.textContent]).toEqual(['first', 'second', 'second'])
+  })
+
+  it('links an owner-only binding to the current effect without a root', () => {
+    const selected = createSignal(false)
+    const value = createSignal('a')
+    const left = document.createTextNode('')
+    const right = document.createTextNode('')
+    const stop = createEffect(() => {
+      internal.bindText(selected() ? right : left, value, true)
+    })
+    batch(() => selected(true))
+    batch(() => value('b'))
+    stop()
+    batch(() => value('c'))
+    expect([left.data, right.data]).toEqual(['a', 'b'])
   })
 
   it('keeps async helper slot identity and root-owned cancellation', () => {

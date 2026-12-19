@@ -405,7 +405,7 @@ export function createTextBinding(
 
   if (isReactive(value)) {
     // Reactive: create effect to update text when value changes
-    createTargetBinding(value as () => unknown, text, setText)
+    createTargetBinding(value as () => unknown, text, setText, true)
   } else {
     // Static: set once
     setText(text, value)
@@ -418,16 +418,16 @@ export function createTextBinding(
  * Bind a reactive value to an existing text node.
  * This is a convenience function for binding to existing DOM nodes.
  */
-export function bindText(textNode: Text, getValue: () => unknown): Cleanup {
-  return createTargetBinding(getValue, textNode, setText)
+export function bindText(textNode: Text, getValue: () => unknown, ownerOnly = false): Cleanup {
+  return createTargetBinding(getValue, textNode, setText, ownerOnly)
 }
 
 /**
  * Bind a reactive value to an element's textContent.
  * Used for raw-text/RCDATA elements where parser comment slots become text.
  */
-export function bindTextContent(el: Element, getValue: () => unknown): Cleanup {
-  return createTargetBinding(getValue, el, setTextContent)
+export function bindTextContent(el: Element, getValue: () => unknown, ownerOnly = false): Cleanup {
+  return createTargetBinding(getValue, el, setTextContent, ownerOnly)
 }
 
 /**
@@ -628,15 +628,30 @@ export function createAttributeBinding(
 /**
  * Bind a reactive value to an element's attribute.
  */
-export function bindAttribute(el: Element, key: string, getValue: () => unknown): Cleanup {
-  return createRenderBinding(getValue, next => setAttr(el, key, next))
+export function bindAttribute(
+  el: Element,
+  key: string,
+  getValue: () => unknown,
+  ownerOnly = false,
+): Cleanup {
+  return createRenderBinding(getValue, next => setAttr(el, key, next), undefined, ownerOnly)
 }
 
 /**
  * Bind a reactive value to an explicitly boolean attribute.
  */
-export function bindBooleanAttribute(el: Element, key: string, getValue: () => unknown): Cleanup {
-  return createRenderBinding(getValue, next => setBooleanAttribute(el, key, next))
+export function bindBooleanAttribute(
+  el: Element,
+  key: string,
+  getValue: () => unknown,
+  ownerOnly = false,
+): Cleanup {
+  return createRenderBinding(
+    getValue,
+    next => setBooleanAttribute(el, key, next),
+    undefined,
+    ownerOnly,
+  )
 }
 
 export function syncFormAttribute(el: Element, key: string): void {
@@ -717,7 +732,12 @@ function writeTextProperty(state: TextProperty, value: unknown): void {
 /**
  * Bind a reactive value to an element's property.
  */
-export function bindProperty(el: Element, key: string, getValue: () => unknown): Cleanup {
+export function bindProperty(
+  el: Element,
+  key: string,
+  getValue: () => unknown,
+  ownerOnly = false,
+): Cleanup {
   if (key === 'textContent') {
     // A fixed property needs no per-element property dictionary. Keep property
     // coercion (including booleans/objects) distinct from JSX text formatting,
@@ -726,9 +746,10 @@ export function bindProperty(el: Element, key: string, getValue: () => unknown):
       getValue,
       { el, previous: undefined },
       writeTextProperty,
+      ownerOnly,
     )
   }
-  return createRenderBinding(getValue, next => setProp(el, key, next))
+  return createRenderBinding(getValue, next => setProp(el, key, next), undefined, ownerOnly)
 }
 
 const linkPrototypes = {
@@ -783,8 +804,18 @@ export function setCustomElementProp(el: Element, key: string, value: unknown): 
   }
 }
 
-export function bindCustomElementProp(el: Element, key: string, getValue: () => unknown): Cleanup {
-  return createRenderBinding(getValue, next => setCustomElementProp(el, key, next))
+export function bindCustomElementProp(
+  el: Element,
+  key: string,
+  getValue: () => unknown,
+  ownerOnly = false,
+): Cleanup {
+  return createRenderBinding(
+    getValue,
+    next => setCustomElementProp(el, key, next),
+    undefined,
+    ownerOnly,
+  )
 }
 
 function isHTMLSelect(el: Element): el is HTMLSelectElement {
@@ -989,8 +1020,9 @@ export function createStyleBinding(
 export function bindStyle(
   el: Element,
   getValue: () => string | Record<string, string | number> | null | undefined,
+  ownerOnly = false,
 ): Cleanup {
-  return createTargetBinding(getValue, el, setStyle)
+  return createTargetBinding(getValue, el, setStyle, ownerOnly)
 }
 
 /**
@@ -1120,8 +1152,9 @@ export function createClassListBinding(
 export function bindClass(
   el: Element,
   getValue: () => string | Record<string, boolean> | null | undefined,
+  ownerOnly = false,
 ): Cleanup {
-  return createTargetBinding(getValue, el, setClass)
+  return createTargetBinding(getValue, el, setClass, ownerOnly)
 }
 
 /**

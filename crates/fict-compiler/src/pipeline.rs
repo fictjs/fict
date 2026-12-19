@@ -3035,7 +3035,10 @@ mod tests {
         assert!(result.code.contains("bindClass("), "{}", result.code);
         assert!(result.code.contains("bindStyle("), "{}", result.code);
         assert!(result.code.contains("bindAttribute("), "{}", result.code);
-        assert!(result.code.contains("() => props.title"), "{}", result.code);
+        for name in ["value", "checked", "className", "style", "title"] {
+            let owned = format!("() => props.{name}, true)");
+            assert!(result.code.contains(&owned), "{}", result.code);
+        }
         assert!(!result.code.contains("return <"), "{}", result.code);
     }
 

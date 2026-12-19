@@ -148,6 +148,7 @@ function createManagedEffect<T = void, S = never>(
   releaseUnobserved = false,
   prepare?: () => T,
   commit?: Commit<T> | Write<T, S>,
+  ownerOnly = false,
 ): () => void {
   const node = new ManagedEffect<T, S>(fn, prepare, commit)
   if (!startEffect(node, options, releaseUnobserved ? node : undefined, true) || node.disposed) {
@@ -160,6 +161,9 @@ function createManagedEffect<T = void, S = never>(
     node.owner = owner
     node.index = owner.cleanups!.length - 1
   }
+  // Generated template statements discard the result. Their graph and
+  // lifecycle owners still perform exactly the same cleanup.
+  if (owner && ownerOnly === true) return noopCleanup
   node.handle = { node }
   return stop.bind(node.handle)
 }
@@ -182,10 +186,11 @@ export function createRenderBinding<T>(
   prepare: () => T,
   commit: (value: T) => void | Cleanup,
   options?: EffectOptions,
+  ownerOnly = false,
 ): () => void {
   // Keep preparation and commit in the managed owner without allocating a
   // separate value cell and two forwarding closures for every DOM binding.
-  return createManagedEffect<T>(noopCleanup, options, true, prepare, commit)
+  return createManagedEffect<T>(noopCleanup, options, true, prepare, commit, ownerOnly)
 }
 
 /** Share a DOM writer without allocating a forwarding closure per binding. */
@@ -193,8 +198,9 @@ export function createTargetBinding<T, S extends object>(
   prepare: () => T,
   target: S,
   write: Write<T, S>,
+  ownerOnly = false,
 ): Cleanup {
-  return createManagedEffect<T, S>(target, undefined, true, prepare, write)
+  return createManagedEffect<T, S>(target, undefined, true, prepare, write, ownerOnly)
 }
 
 /** Internal views which prepare their own roots/DOM before committing them. */
