@@ -1807,6 +1807,40 @@ function setEventListener(
   return entry
 }
 
+// A fresh delegated slot can share a descriptor until dispatch or
+// extraction actually needs a bound function. Remember its key even after
+// disposal so a later write can restore an ordinary data property.
+const ROW_LISTENER = /* @__PURE__ */ Symbol('fict:row-listener')
+type RowTarget = DelegatedHost & {
+  [ROW_LISTENER]?: string | { value: EventListener | undefined } | undefined
+}
+
+function readRowListener(this: RowTarget) {
+  const slot = this[ROW_LISTENER]
+  if (typeof slot !== 'string') return slot?.value
+  const entry = this[EVENT_CLEANUPS]
+  if (!entry || entry.key !== slot) return
+  if (entry.invoke === invokeListener) entry.invoke = invokeListener.bind(entry)
+  return entry.invoke
+}
+
+const rowListener = {
+  configurable: true,
+  enumerable: true,
+  get: readRowListener,
+  set(this: RowTarget, value: EventListener | undefined) {
+    const slot = this[ROW_LISTENER]
+    if (typeof slot === 'string' && Object.getOwnPropertyDescriptor(this, slot)?.configurable) {
+      Object.defineProperty(this, slot, { value, writable: true })
+      this[ROW_LISTENER] = undefined
+    } else {
+      // A sealed target still supports assignments. Only non-configurable
+      // properties can use side storage without outliving a deleted handler.
+      this[ROW_LISTENER] = { value }
+    }
+  },
+}
+
 /** @internal Only a parameterless, void-returning delegated arrow
  * can be lowered here. Keep its snapshot on the registration so replacing
  * a listener never changes a previously extracted invoker. */
@@ -1830,8 +1864,24 @@ export function __fictRowEvent<T>(
     next: undefined,
     [EVENT_INPUT]: item,
   }
-  entry.invoke = invokeListener.bind(entry)
-  setDelegatedListener(node as DelegatedHost, key, entry)
+  const host = node as RowTarget
+  const data = key + 'Data'
+  if (
+    rootRef &&
+    !(EVENT_CLEANUPS in host) &&
+    !(ROW_LISTENER in host) &&
+    !(key in host) &&
+    !(data in host) &&
+    Object.isExtensible(host)
+  ) {
+    Object.defineProperty(host, key, rowListener)
+    host[data] = undefined
+    host[EVENT_CLEANUPS] = entry
+    host[ROW_LISTENER] = key
+  } else {
+    entry.invoke = invokeListener.bind(entry)
+    setDelegatedListener(host, key, entry)
+  }
   if (rootRef) ownEventCleanup(rootRef, entry)
 }
 
@@ -1911,8 +1961,18 @@ function removeOwnedEvent(entry: OwnedEvent): void {
   if (typeof key === 'number') {
     removeNative!(node, registeredEventName(entry), key, entry)
   } else {
-    const host = node as DelegatedHost
-    if (host[EVENT_CLEANUPS] === entry) host[EVENT_CLEANUPS] = undefined
+    const host = node as RowTarget
+    if (host[EVENT_CLEANUPS] === entry) {
+      host[EVENT_CLEANUPS] = undefined
+      if (host[ROW_LISTENER] === key) {
+        // A host can delete or redefine the listener behind the setter.
+        if (Object.getOwnPropertyDescriptor(host, key)?.get === readRowListener) {
+          host[key + 'Data'] = undefined
+          return
+        }
+        host[ROW_LISTENER] = undefined
+      }
+    }
     if (host[key] !== entry.invoke) return
     host[key] = undefined
     host[key + 'Data'] = undefined

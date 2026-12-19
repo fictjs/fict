@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { batch, createEffect, createRoot, onCleanup, onMount, untrack } from '../src/index'
 import { createSignal, effectScope } from '../src/advanced'
 import {
+  __fictRowEvent,
   __fictRowText,
   addEventListener,
   bindClass,
@@ -37,6 +38,26 @@ function mountRow(setup: (el: HTMLElement) => void) {
 }
 
 describe('keyed row ownership', () => {
+  it.skipIf(!collect).each([false, true])(
+    'releases a delegated input while retaining the DOM target (read = %s)',
+    async read => {
+      const node = document.createElement('button') as HTMLButtonElement & {
+        $$click?: EventListener
+      }
+      let reference!: WeakRef<object>
+      const owner = createRoot(() => {
+        const input = { item: 1 }
+        reference = new WeakRef(input)
+        __fictRowEvent(node, 'click', () => {}, input)
+      })
+      if (read) node.$$click!(new Event('click'))
+      owner.dispose()
+      await collectGarbage()
+      expect(reference.deref()).toBeUndefined()
+      expect(node.$$click).toBeUndefined()
+    },
+  )
+
   it.skipIf(!collect)('does not retain a coerced text value in a live writer', async () => {
     const version = createSignal(0)
     let initial!: WeakRef<object>

@@ -195,6 +195,93 @@ describe('delegated snapshot events', () => {
     }
   })
 
+  it.each(['set', 'redefine', 'seal'] as const)(
+    'respects a manual %s before the first delegated read',
+    mode => {
+      const el = document.createElement('button') as HTMLButtonElement & {
+        $$click?: EventListener
+        $$clickData?: unknown
+      }
+      const first = vi.fn()
+      const manual = vi.fn()
+      const root = createRoot(() => {
+        __fictRowEvent(el, 'click', first, 1)
+      })
+      if (mode === 'seal') Object.seal(el)
+      if (mode === 'redefine') Object.defineProperty(el, '$$click', { value: manual })
+      else el.$$click = manual
+      el.$$clickData = 'manual'
+      root.dispose()
+      expect(el.$$click).toBe(manual)
+      expect(el.$$clickData).toBe('manual')
+      expect(first).not.toHaveBeenCalled()
+    },
+  )
+
+  it('keeps repeated reads stable and releases only the matching owner on a shared host', () => {
+    const el = document.createElement('button') as HTMLButtonElement & {
+      $$click?: EventListener
+      $$input?: EventListener
+    }
+    const first = vi.fn()
+    const second = vi.fn()
+    const one = createRoot(() => __fictRowEvent(el, 'click', first, 'a'))
+    const two = createRoot(() => __fictRowEvent(el, 'input', second, 'b'))
+    try {
+      const saved = el.$$click!
+      expect(el.$$click).toBe(saved)
+      one.dispose()
+      expect(el.$$click).toBeUndefined()
+      el.$$input!(new Event('input'))
+      expect(second).toHaveBeenCalledWith('b')
+      saved(new Event('click'))
+      expect(first).toHaveBeenCalledWith('a')
+    } finally {
+      one.dispose()
+      two.dispose()
+    }
+    expect(el.$$input).toBeUndefined()
+  })
+
+  it('retains the existing setter and listener on a non-extensible host', () => {
+    const el = document.createElement('button') as HTMLButtonElement & { $$click?: EventListener }
+    let stored: EventListener | undefined
+    const setter = vi.fn((value: EventListener | undefined) => {
+      stored = value
+    })
+    Object.defineProperty(el, '$$click', { get: () => stored, set: setter })
+    Object.assign(el, { $$clickData: undefined })
+    Object.preventExtensions(el)
+    const handler = vi.fn()
+    const root = createRoot(() => __fictRowEvent(el, 'click', handler, 1))
+    try {
+      el.$$click!(new Event('click'))
+      expect(handler).toHaveBeenCalledWith(1)
+      expect(setter).toHaveBeenCalledTimes(1)
+    } finally {
+      root.dispose()
+    }
+    expect(setter).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('does not retire an extracted handler manually restored after two replacements', () => {
+    const el = document.createElement('button') as HTMLButtonElement & { $$click?: EventListener }
+    const handler = vi.fn()
+    const first = createRoot(() => __fictRowEvent(el, 'click', handler, 1))
+    const second = createRoot(() => __fictRowEvent(el, 'click', handler, 2))
+    const other = createRoot(() => __fictRowEvent(el, 'keydown', handler, 3))
+    const saved = el.$$click!
+    const third = createRoot(() => __fictRowEvent(el, 'click', handler, 4))
+    el.$$click = saved
+    first.dispose()
+    second.dispose()
+    other.dispose()
+    third.dispose()
+    expect(el.$$click).toBe(saved)
+    el.$$click!(new Event('click'))
+    expect(handler).toHaveBeenCalledWith(2)
+  })
+
   it('reports the registration name when an extracted listener receives a different event', () => {
     const node = document.createElement('div')
     const caught = vi.fn()
