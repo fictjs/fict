@@ -3556,6 +3556,28 @@ mod tests {
         }
     }
 
+    #[track_caller]
+    fn assert_omitted(result: &crate::CompileResult, fragments: &[&str]) {
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        let code = &result.code;
+        for fragment in fragments {
+            assert!(
+                !code.contains(fragment),
+                "unexpected {fragment:?} in {code}"
+            );
+        }
+    }
+
+    #[track_caller]
+    fn assert_emission_count(result: &crate::CompileResult, fragment: &str, count: usize) {
+        let code = &result.code;
+        assert_eq!(
+            code.matches(fragment).count(),
+            count,
+            "count of {fragment:?} in {code}"
+        );
+    }
+
     #[test]
     fn emits_delegated_events_refs_and_reactive_handler_mutations() {
         let result = compile(request(
@@ -3574,12 +3596,7 @@ mod tests {
                 "seen = node",
             ],
         );
-        assert_eq!(
-            result.code.matches("addEventListener(").count(),
-            2,
-            "{}",
-            result.code
-        );
+        assert_emission_count(&result, "addEventListener(", 2);
     }
 
     #[test]
@@ -3596,7 +3613,7 @@ mod tests {
                 "\"scroll\", __fictReactive(() => handler)",
             ],
         );
-        assert!(!result.code.contains("delegateEvents("), "{}", result.code);
+        assert_omitted(&result, &["delegateEvents("]);
     }
 
     #[test]
@@ -3630,7 +3647,7 @@ mod tests {
             &result,
             &["void send(event)", "return void send(1)", "return send()"],
         );
-        assert!(!result.code.contains("...__fictArgs"), "{}", result.code);
+        assert_omitted(&result, &["...__fictArgs"]);
     }
 
     #[test]
@@ -3640,21 +3657,17 @@ mod tests {
             "flat-component.tsx",
         ));
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(!result.code.contains("<Card"), "{}", result.code);
-        assert!(result.code.contains("type: Card"), "{}", result.code);
-        assert!(result.code.contains("type: UI.Card"), "{}", result.code);
-        assert!(
-            result.code.contains("title: __fictProp(() => props.title)"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("fixed: \"x\""), "{}", result.code);
-        assert!(result.code.contains("disabled: true"), "{}", result.code);
-        assert!(
-            result.code.contains("props: mergeProps("),
-            "{}",
-            result.code
+        assert_omitted(&result, &["<Card"]);
+        assert_emitted(
+            &result,
+            &[
+                "type: Card",
+                "type: UI.Card",
+                "title: __fictProp(() => props.title)",
+                "fixed: \"x\"",
+                "disabled: true",
+                "props: mergeProps(",
+            ],
         );
         let title = result.code.find("title:").expect("named prop segment");
         let first_spread = result
@@ -3680,17 +3693,11 @@ mod tests {
             "{}",
             result.code
         );
-        assert!(
-            result.code.contains("children: prop(() => [\"hello "),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &["children: prop(() => [\"hello ", " = props.id, null)"],
         );
-        assert!(
-            result.code.contains(" = props.id, null)"),
-            "{}",
-            result.code
-        );
-        assert!(!result.code.contains("key: __fictProp"), "{}", result.code);
+        assert_omitted(&result, &["key: __fictProp"]);
     }
 
     #[test]
@@ -3700,12 +3707,7 @@ mod tests {
             "static-component-spread.tsx",
         ));
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(
-            result.code.contains("props: mergeProps({ ...props })"),
-            "{}",
-            result.code
-        );
+        assert_emitted(&result, &["props: mergeProps({ ...props })"]);
     }
 
     #[test]
@@ -3726,7 +3728,7 @@ mod tests {
         ] {
             assert!(result.code.contains(snippet), "{}", result.code);
         }
-        assert!(!result.code.contains("() => handler"), "{}", result.code);
+        assert_omitted(&result, &["() => handler"]);
     }
 
     #[test]
@@ -3736,27 +3738,16 @@ mod tests {
             "recursive-component.tsx",
         ));
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(!result.code.contains("<Shell"), "{}", result.code);
-        assert_eq!(
-            result.code.matches("type: Item").count(),
-            3,
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("type: \"section\""), "{}", result.code);
-        assert!(
-            result.code.contains("import { Fragment }"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("type: Fragment"), "{}", result.code);
-        assert!(
-            result
-                .code
-                .contains("value: __fictProp(() => props.footer)"),
-            "{}",
-            result.code
+        assert_omitted(&result, &["<Shell"]);
+        assert_emission_count(&result, "type: Item", 3);
+        assert_emitted(
+            &result,
+            &[
+                "type: \"section\"",
+                "import { Fragment }",
+                "type: Fragment",
+                "value: __fictProp(() => props.footer)",
+            ],
         );
     }
 
@@ -3772,11 +3763,7 @@ mod tests {
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert!(result.code.contains("import * as __fictTemplates_ from") &&
             result.code.contains("__fictTemplates_.__fictTemplateVersion === 1 ? __fictTemplates_.__fictRenderTemplate : mount"),"{}",result.code);
-        assert!(
-            !result.code.contains("__fictElementNamespaceMatches("),
-            "{}",
-            result.code
-        );
+        assert_omitted(&result, &["__fictElementNamespaceMatches("]);
 
         let mut dev = request(source, "template-root.tsx");
         dev.options.dev = true;
@@ -3824,12 +3811,7 @@ mod tests {
             }
         "#;
         let result = compile(request(source, "html-rows.tsx"));
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(
-            result.code.contains("__fictTemplateList : createKeyedList"),
-            "{}",
-            result.code
-        );
+        assert_emitted(&result, &["__fictTemplateList : createKeyedList"]);
         assert!(
             !result
                 .code
@@ -3859,11 +3841,7 @@ mod tests {
         ] {
             let result = compile(request(&code, "other-rows.tsx"));
             assert!(!result.has_errors(), "{:?}", result.diagnostics);
-            assert!(
-                !result.code.contains("__fictTemplateList"),
-                "{}",
-                result.code
-            );
+            assert_omitted(&result, &["__fictTemplateList"]);
         }
     }
 
@@ -3882,26 +3860,9 @@ mod tests {
         "#;
         let result = compile(request(source, "leaf.tsx"));
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert_eq!(
-            result.code.matches("__fictInsertTemplate : insert").count(),
-            3,
-            "{}",
-            result.code
-        );
-        assert_eq!(
-            result
-                .code
-                .matches("__fictCreateTemplate : createElement")
-                .count(),
-            2,
-            "{}",
-            result.code
-        );
-        assert!(
-            !result.code.contains("__fictElementNamespaceMatches("),
-            "{}",
-            result.code
-        );
+        assert_emission_count(&result, "__fictInsertTemplate : insert", 3);
+        assert_emission_count(&result, "__fictCreateTemplate : createElement", 2);
+        assert_omitted(&result, &["__fictElementNamespaceMatches("]);
         let mut dev = request(source, "leaf.tsx");
         dev.options.dev = true;
         assert!(!compile(dev).code.contains("__fictInsertTemplate"));
@@ -3947,21 +3908,12 @@ mod tests {
             "dom-component-children.tsx",
         ));
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(
-            result
-                .code
-                .contains("template(\"<main><!----><section><!----></section></main>\")"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &["template(\"<main><!----><section><!----></section></main>\")"],
         );
-        assert_eq!(result.code.matches("insert(").count(), 2, "{}", result.code);
-        assert_eq!(
-            result.code.matches("type: Card").count(),
-            4,
-            "{}",
-            result.code
-        );
+        assert_emission_count(&result, "insert(", 2);
+        assert_emission_count(&result, "type: Card", 4);
         assert!(
             result.code.contains("value: __fictProp(() => props.first)")
                 && result
@@ -3981,19 +3933,12 @@ mod tests {
         input.options.strict_guarantee = false;
         let result = compile(input);
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(
-            result.code.contains("return createKeyedList(() => items"),
-            "{}",
-            result.code
+        assert_emitted(&result, &["return createKeyedList(() => items"]);
+        assert_omitted(&result, &["return list("]);
+        assert_emitted(
+            &result,
+            &["template(\"<span><!----></span>\")", "() => item.name"],
         );
-        assert!(!result.code.contains("return list("), "{}", result.code);
-        assert!(
-            result.code.contains("template(\"<span><!----></span>\")"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("() => item.name"), "{}", result.code);
     }
 
     #[test]
@@ -4003,18 +3948,9 @@ mod tests {
             "map-fallback.tsx",
         ));
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(!result.code.contains("<li"), "{}", result.code);
-        assert!(!result.code.contains("<b"), "{}", result.code);
-        assert_eq!(
-            result.code.matches("items.map(").count(),
-            4,
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("item.name"), "{}", result.code);
-        assert!(result.code.contains("item.id"), "{}", result.code);
-        assert!(result.code.contains("type: Fragment"), "{}", result.code);
+        assert_omitted(&result, &["<li", "<b"]);
+        assert_emission_count(&result, "items.map(", 4);
+        assert_emitted(&result, &["item.name", "item.id", "type: Fragment"]);
     }
 
     #[test]
@@ -4024,23 +3960,21 @@ mod tests {
             "keyed-map.tsx",
         ));
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(
-            result
-                .code
-                .contains("__fictTemplateList : createKeyedList)("),
-            "{}",
-            result.code
+        assert_emitted(&result, &["__fictTemplateList : createKeyedList)("]);
+        assert_omitted(&result, &["items.map("]);
+        assert_emitted(
+            &result,
+            &[
+                "() => items()",
+                "=> item.id",
+                "() => index()",
+                "() => item().name",
+                ".flush?.()",
+                "onDestroy(",
+                ".dispose",
+            ],
         );
-        assert!(!result.code.contains("items.map("), "{}", result.code);
-        assert!(result.code.contains("() => items()"), "{}", result.code);
-        assert!(result.code.contains("=> item.id"), "{}", result.code);
-        assert!(result.code.contains("() => index()"), "{}", result.code);
-        assert!(result.code.contains("() => item().name"), "{}", result.code);
-        assert!(result.code.contains(".flush?.()"), "{}", result.code);
-        assert!(result.code.contains("onDestroy("), "{}", result.code);
-        assert!(result.code.contains(".dispose"), "{}", result.code);
-        assert!(!result.code.contains("\"key\""), "{}", result.code);
+        assert_omitted(&result, &["\"key\""]);
     }
 
     #[test]
@@ -4061,23 +3995,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["FICT-R002"]
         );
-        assert!(
-            result
-                .code
-                .contains("__fictTemplateList : createKeyedList)("),
-            "{}",
-            result.code
+        assert_emitted(&result, &["__fictTemplateList : createKeyedList)("]);
+        assert_emission_count(&result, "makeKey(item)", 2);
+        assert_omitted(&result, &["makeKey(item())"]);
+        assert_emitted(
+            &result,
+            &["() => item().name", "const item = {", "return item.name"],
         );
-        assert_eq!(
-            result.code.matches("makeKey(item)").count(),
-            2,
-            "{}",
-            result.code
-        );
-        assert!(!result.code.contains("makeKey(item())"), "{}", result.code);
-        assert!(result.code.contains("() => item().name"), "{}", result.code);
-        assert!(result.code.contains("const item = {"), "{}", result.code);
-        assert!(result.code.contains("return item.name"), "{}", result.code);
     }
 
     #[test]
@@ -4093,15 +4017,8 @@ mod tests {
         input.options.strict_guarantee = false;
         let result = compile(input);
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(
-            result
-                .code
-                .contains("__fictTemplateList : createKeyedList)("),
-            "{}",
-            result.code
-        );
-        assert!(!result.code.contains("rows.map("), "{}", result.code);
+        assert_emitted(&result, &["__fictTemplateList : createKeyedList)("]);
+        assert_omitted(&result, &["rows.map("]);
     }
 
     #[test]
@@ -4115,13 +4032,7 @@ mod tests {
         input.options.strict_guarantee = false;
         let result = compile(input);
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(!result.code.contains("createKeyedList("), "{}", result.code);
-        assert!(
-            !result.code.contains("__fictTemplateList"),
-            "{}",
-            result.code
-        );
+        assert_omitted(&result, &["createKeyedList(", "__fictTemplateList"]);
     }
 
     #[test]
@@ -4142,19 +4053,19 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["FICT-R002"]
         );
-        assert!(result.code.contains("createKeyedList("), "{}", result.code);
-        assert!(!result.code.contains("rows.map("), "{}", result.code);
-        assert_eq!(
-            result.code.matches("makeKey(row)").count(),
-            2,
-            "{}",
-            result.code
+        assert_emitted(&result, &["createKeyedList("]);
+        assert_omitted(&result, &["rows.map("]);
+        assert_emission_count(&result, "makeKey(row)", 2);
+        assert_omitted(&result, &["makeKey(row())"]);
+        assert_emitted(
+            &result,
+            &[
+                "type: Row",
+                "() => row()",
+                "key: __fict_key_",
+                "label: __fict_key",
+            ],
         );
-        assert!(!result.code.contains("makeKey(row())"), "{}", result.code);
-        assert!(result.code.contains("type: Row"), "{}", result.code);
-        assert!(result.code.contains("() => row()"), "{}", result.code);
-        assert!(result.code.contains("key: __fict_key_"), "{}", result.code);
-        assert!(result.code.contains("label: __fict_key"), "{}", result.code);
     }
 
     #[test]
@@ -4175,23 +4086,9 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["FICT-R002"]
         );
-        assert_eq!(
-            result
-                .code
-                .matches("__fictTemplateList : createKeyedList)(")
-                .count(),
-            1,
-            "{}",
-            result.code
-        );
-        assert_eq!(
-            result.code.matches("rows().map(").count(),
-            3,
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("observe(row)"), "{}", result.code);
-        assert!(result.code.contains("() => row().name"), "{}", result.code);
+        assert_emission_count(&result, "__fictTemplateList : createKeyedList)(", 1);
+        assert_emission_count(&result, "rows().map(", 3);
+        assert_emitted(&result, &["observe(row)", "() => row().name"]);
     }
 
     #[test]
@@ -4212,35 +4109,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["FICT-R002"]
         );
-        assert_eq!(
-            result
-                .code
-                .matches("__fictTemplateList : createKeyedList)(")
-                .count(),
-            1,
-            "{}",
-            result.code
-        );
-        assert_eq!(
-            result.code.matches("makeKey(row)").count(),
-            2,
-            "{}",
-            result.code
-        );
-        assert!(!result.code.contains("makeKey(row())"), "{}", result.code);
-        assert!(
-            result.code.contains("const key = __fict_key"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("() => row().name"), "{}", result.code);
-        assert_eq!(
-            result.code.matches("rows().map(").count(),
-            3,
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("let key = row.id"), "{}", result.code);
+        assert_emission_count(&result, "__fictTemplateList : createKeyedList)(", 1);
+        assert_emission_count(&result, "makeKey(row)", 2);
+        assert_omitted(&result, &["makeKey(row())"]);
+        assert_emitted(&result, &["const key = __fict_key", "() => row().name"]);
+        assert_emission_count(&result, "rows().map(", 3);
+        assert_emitted(&result, &["let key = row.id"]);
     }
 
     #[test]
@@ -4251,25 +4125,12 @@ mod tests {
         ));
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert_eq!(
-            result.code.matches("createKeyedList(").count(),
-            1,
-            "{}",
-            result.code
+        assert_emission_count(&result, "createKeyedList(", 1);
+        assert_emission_count(&result, "__fictTemplateList : createKeyedList)(", 1);
+        assert_emitted(
+            &result,
+            &["store.rows.map(", "() => store.rows", "\"html\"", "\"svg\""],
         );
-        assert_eq!(
-            result
-                .code
-                .matches("__fictTemplateList : createKeyedList)(")
-                .count(),
-            1,
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("store.rows.map("), "{}", result.code);
-        assert!(result.code.contains("() => store.rows"), "{}", result.code);
-        assert!(result.code.contains("\"html\""), "{}", result.code);
-        assert!(result.code.contains("\"svg\""), "{}", result.code);
     }
 
     #[test]
@@ -4280,28 +4141,12 @@ mod tests {
         ));
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert_eq!(
-            result
-                .code
-                .matches("__fictTemplateList : createKeyedList)(")
-                .count(),
-            1,
-            "{}",
-            result.code
+        assert_emission_count(&result, "__fictTemplateList : createKeyedList)(", 1);
+        assert_emitted(
+            &result,
+            &["__fictTemplateList : createKeyedList)(() => rows"],
         );
-        assert!(
-            result
-                .code
-                .contains("__fictTemplateList : createKeyedList)(() => rows"),
-            "{}",
-            result.code
-        );
-        assert_eq!(
-            result.code.matches("rows.map(").count(),
-            3,
-            "{}",
-            result.code
-        );
+        assert_emission_count(&result, "rows.map(", 3);
     }
 
     #[test]
@@ -4322,25 +4167,18 @@ mod tests {
                 .count(),
             1
         );
-        assert_eq!(
-            result
-                .code
-                .matches("__fictTemplateList : createKeyedList)(")
-                .count(),
-            2,
-            "{}",
-            result.code
+        assert_emission_count(&result, "__fictTemplateList : createKeyedList)(", 2);
+        assert_emitted(
+            &result,
+            &[
+                "=> __fict_key",
+                "(row, index) => index",
+                "() => row().name",
+                "() => index()",
+                "rows.map((row)",
+                "rows().map((row)",
+            ],
         );
-        assert!(result.code.contains("=> __fict_key"), "{}", result.code);
-        assert!(
-            result.code.contains("(row, index) => index"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("() => row().name"), "{}", result.code);
-        assert!(result.code.contains("() => index()"), "{}", result.code);
-        assert!(result.code.contains("rows.map((row)"), "{}", result.code);
-        assert!(result.code.contains("rows().map((row)"), "{}", result.code);
     }
 
     #[test]
@@ -4351,52 +4189,18 @@ mod tests {
         ));
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert_eq!(
-            result.code.matches("createKeyedList(").count(),
-            1,
-            "{}",
-            result.code
-        );
-        assert_eq!(
-            result
-                .code
-                .matches("__fictTemplateList : createKeyedList)(")
-                .count(),
-            3,
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("() => rows().filter((row) => row.visible)"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("].slice(1), (value, index) => index"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("() => store.rows.toReversed()"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("() => rows.map((row) => ({"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("rows.filter(Boolean).map("),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("rows().flat().map("),
-            "{}",
-            result.code
+        assert_emission_count(&result, "createKeyedList(", 1);
+        assert_emission_count(&result, "__fictTemplateList : createKeyedList)(", 3);
+        assert_emitted(
+            &result,
+            &[
+                "() => rows().filter((row) => row.visible)",
+                "].slice(1), (value, index) => index",
+                "() => store.rows.toReversed()",
+                "() => rows.map((row) => ({",
+                "rows.filter(Boolean).map(",
+                "rows().flat().map(",
+            ],
         );
     }
 
@@ -4408,30 +4212,15 @@ mod tests {
         ));
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert_eq!(
-            result
-                .code
-                .matches("__fictTemplateList : createKeyedList)(")
-                .count(),
-            2,
-            "{}",
-            result.code
+        assert_emission_count(&result, "__fictTemplateList : createKeyedList)(", 2);
+        assert_emitted(
+            &result,
+            &[
+                "__fictTemplateList : createKeyedList)(() => rows() ?? []",
+                "__fictTemplateList : createKeyedList)(() => store.rows ?? []",
+                "rows().map?.(",
+            ],
         );
-        assert!(
-            result
-                .code
-                .contains("__fictTemplateList : createKeyedList)(() => rows() ?? []"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("__fictTemplateList : createKeyedList)(() => store.rows ?? []"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("rows().map?.("), "{}", result.code);
     }
 
     #[test]
@@ -4442,30 +4231,19 @@ mod tests {
         ));
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert_eq!(
-            result
-                .code
-                .matches("__fictTemplateList : createKeyedList)(")
-                .count(),
-            3,
-            "{}",
-            result.code
+        assert_emission_count(&result, "__fictTemplateList : createKeyedList)(", 3);
+        assert_emitted(
+            &result,
+            &[
+                "() => row().name",
+                "() => index()",
+                "const key = __fict_key",
+                "function(row)",
+                "function render(row)",
+                "this.label",
+                "arguments.length",
+            ],
         );
-        assert!(result.code.contains("() => row().name"), "{}", result.code);
-        assert!(result.code.contains("() => index()"), "{}", result.code);
-        assert!(
-            result.code.contains("const key = __fict_key"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("function(row)"), "{}", result.code);
-        assert!(
-            result.code.contains("function render(row)"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("this.label"), "{}", result.code);
-        assert!(result.code.contains("arguments.length"), "{}", result.code);
     }
 
     #[test]
@@ -4477,41 +4255,20 @@ mod tests {
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         // One fixed HTML renderer per level, without duplicating the nested fallback.
-        assert!(!result.code.contains("createKeyedList("), "{}", result.code);
-        assert_eq!(
-            result
-                .code
-                .matches("__fictTemplateList : createKeyedList)(")
-                .count(),
-            3,
-            "{}",
-            result.code
+        assert_omitted(&result, &["createKeyedList("]);
+        assert_emission_count(&result, "__fictTemplateList : createKeyedList)(", 3);
+        assert_emitted(
+            &result,
+            &[
+                "__fictTemplateList : createKeyedList)(() => groups()",
+                "__fictTemplateList : createKeyedList)(() => group().items",
+                "__fictTemplateList : createKeyedList)(() => item().tags",
+                "() => group().id",
+                "() => item().id",
+                "() => index()",
+                "() => tag().name",
+            ],
         );
-        assert!(
-            result
-                .code
-                .contains("__fictTemplateList : createKeyedList)(() => groups()"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("__fictTemplateList : createKeyedList)(() => group().items"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("__fictTemplateList : createKeyedList)(() => item().tags"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("() => group().id"), "{}", result.code);
-        assert!(result.code.contains("() => item().id"), "{}", result.code);
-        assert!(result.code.contains("() => index()"), "{}", result.code);
-        assert!(result.code.contains("() => tag().name"), "{}", result.code);
     }
 
     #[test]
@@ -4522,33 +4279,11 @@ mod tests {
         ));
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert_eq!(
-            result.code.matches("createKeyedList(").count(),
-            1,
-            "{}",
-            result.code
-        );
-        assert_eq!(
-            result
-                .code
-                .matches("__fictTemplateList : createKeyedList)(")
-                .count(),
-            1,
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("createKeyedList(() => group().items"),
-            "{}",
-            result.code
-        );
+        assert_emission_count(&result, "createKeyedList(", 1);
+        assert_emission_count(&result, "__fictTemplateList : createKeyedList)(", 1);
+        assert_emitted(&result, &["createKeyedList(() => group().items"]);
         // Discarding the replacement keeps the outer array closed. The row field still dispatches.
-        assert_eq!(
-            result.code.matches(", \"html\", true)").count(),
-            1,
-            "{}",
-            result.code
-        );
+        assert_emission_count(&result, ", \"html\", true)", 1);
     }
 
     #[test]
@@ -4560,72 +4295,27 @@ mod tests {
         input.options.strict_guarantee = false;
         let result = compile(input);
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(
-            result
-                .code
-                .contains("function Child(__fictPropsParam = void 0)"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &[
+                "function Child(__fictPropsParam = void 0)",
+                "const __fictProps = __fictPropsParam === void 0 ? { value: \"fallback\" } : __fictPropsParam",
+                "const renamed = prop(() => __fictProps.value)",
+                "const label = prop(() => ((__fict_prop_value = String(renamed())",
+                "() => renamed()",
+                "() => label()",
+                "=> __fict_prop_value)(__fictProps.label)",
+            ],
         );
-        assert!(
-            result.code.contains(
-                "const __fictProps = __fictPropsParam === void 0 ? { value: \"fallback\" } : __fictPropsParam"
-            ),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("const renamed = prop(() => __fictProps.value)"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("const label = prop(() => ((__fict_prop_value = String(renamed())"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("() => renamed()"), "{}", result.code);
-        assert!(result.code.contains("() => label()"), "{}", result.code);
-        assert!(
-            result
-                .code
-                .contains("=> __fict_prop_value)(__fictProps.label)"),
-            "{}",
-            result.code
-        );
-        assert!(
-            !result.code.contains("__fictPropDefault"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("const Arrow = (__fictProps"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("const value = prop(() => __fictProps.value)"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("() => value().toString()"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("const __fictPropObject = __fictProps.user"),
-            "{}",
-            result.code
+        assert_omitted(&result, &["__fictPropDefault"]);
+        assert_emitted(
+            &result,
+            &[
+                "const Arrow = (__fictProps",
+                "const value = prop(() => __fictProps.value)",
+                "() => value().toString()",
+                "const __fictPropObject = __fictProps.user",
+            ],
         );
         assert!(
             result
@@ -4634,58 +4324,19 @@ mod tests {
             "{}",
             result.code
         );
-        assert!(
-            result
-                .code
-                .contains("const name = prop(() => __fictProps.user.name)"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("const __fictPropObject_1 = __fictProps.user.profile"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains(
-                "((__fict_prop_value_ = 18) => __fict_prop_value_)(__fictProps.user.profile.age)"
-            ),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("const rest = __fictPropsRest(__fictProps, [\"id\"]);"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("() => rest.title"), "{}", result.code);
-        assert!(
-            result.code.contains("function Callable(__fictProps)"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("const onClick = prop(() => __fictProps.onClick);"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("const value = prop(() => __fictProps.value);"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("invoke().call(null)"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &[
+                "const name = prop(() => __fictProps.user.name)",
+                "const __fictPropObject_1 = __fictProps.user.profile",
+                "((__fict_prop_value_ = 18) => __fict_prop_value_)(__fictProps.user.profile.age)",
+                "const rest = __fictPropsRest(__fictProps, [\"id\"]);",
+                "() => rest.title",
+                "function Callable(__fictProps)",
+                "const onClick = prop(() => __fictProps.onClick);",
+                "const value = prop(() => __fictProps.value);",
+                "invoke().call(null)",
+            ],
         );
     }
 
@@ -4697,19 +4348,12 @@ mod tests {
         ));
 
         assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
-        assert!(
-            result
-                .code
-                .contains("const functionDerived = __fictUseMemo(__fictCtx, () => count() * 2);"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("const arrowDerived = __fictUseMemo(__fictCtx, () => count() * 3);"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &[
+                "const functionDerived = __fictUseMemo(__fictCtx, () => count() * 2);",
+                "const arrowDerived = __fictUseMemo(__fictCtx, () => count() * 3);",
+            ],
         );
         assert!(!result.code.contains("const functionDerived = count() * 2;"));
         assert!(!result.code.contains("const arrowDerived = count() * 3;"));
@@ -4732,68 +4376,25 @@ mod tests {
             4
         );
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(
-            result
-                .code
-                .contains("const reactive = prop(() => __fictProps.reactive);"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &[
+                "const reactive = prop(() => __fictProps.reactive);",
+                "var local = __fictProps.local;",
+                "const __fictPropDefault = __fictProps.count;",
+                "var count = __fictPropDefault === void 0 ? 1 : __fictPropDefault;",
+                "local = \"changed\";",
+                "count++;",
+                "var name = __fictProps.user.name;",
+                "var alias = __fictProps.alias;",
+                "name = name.toUpperCase();",
+                "({alias} = { alias: \"reassigned\" });",
+                "() => reactive()",
+                "() => local",
+                "() => count",
+            ],
         );
-        assert!(
-            result.code.contains("var local = __fictProps.local;"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("const __fictPropDefault = __fictProps.count;"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("var count = __fictPropDefault === void 0 ? 1 : __fictPropDefault;"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("local = \"changed\";"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("count++;"), "{}", result.code);
-        assert!(
-            result.code.contains("var name = __fictProps.user.name;"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("var alias = __fictProps.alias;"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("name = name.toUpperCase();"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("({alias} = { alias: \"reassigned\" });"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("() => reactive()"), "{}", result.code);
-        assert!(result.code.contains("() => local"), "{}", result.code);
-        assert!(result.code.contains("() => count"), "{}", result.code);
-        assert!(!result.code.contains("local()"), "{}", result.code);
-        assert!(!result.code.contains("count()"), "{}", result.code);
-        assert!(!result.code.contains("name()"), "{}", result.code);
-        assert!(!result.code.contains("alias()"), "{}", result.code);
+        assert_omitted(&result, &["local()", "count()", "name()", "alias()"]);
     }
 
     #[test]
@@ -4818,19 +4419,17 @@ mod tests {
             "function-valued-state.tsx",
         ));
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(result.code.contains("direct()(2)"), "{}", result.code);
-        assert!(result.code.contains("optional()?.()"), "{}", result.code);
-        assert!(
-            result.code.contains("__fictValue)(assigned())"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &[
+                "direct()(2)",
+                "optional()?.()",
+                "__fictValue)(assigned())",
+                "numeric()",
+            ],
         );
-        assert!(result.code.contains("numeric()"), "{}", result.code);
-        assert!(!result.code.contains("numeric()()"), "{}", result.code);
-        assert!(result.code.contains("() => b()() + 1"), "{}", result.code);
-        assert!(result.code.contains("() => c()() + 1"), "{}", result.code);
-        assert!(result.code.contains("d()()"), "{}", result.code);
+        assert_omitted(&result, &["numeric()()"]);
+        assert_emitted(&result, &["() => b()() + 1", "() => c()() + 1", "d()()"]);
     }
 
     #[test]
@@ -4842,40 +4441,18 @@ mod tests {
         input.options.strict_guarantee = false;
         let result = compile(input);
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(
-            result
-                .code
-                .contains("template(\"<span data-id=\\\"fallback\\\"><!----></span>\")"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &[
+                "template(\"<span data-id=\\\"fallback\\\"><!----></span>\")",
+                "((__fict_prop_value = (calls.push(label()),",
+                "insert(__fict_jsx",
+                "() => label()",
+                "const fallback = prop(() => ((__fict_prop_value = (calls.push(label()),",
+            ],
         );
-        assert!(
-            result
-                .code
-                .contains("((__fict_prop_value = (calls.push(label()),"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("insert(__fict_jsx"), "{}", result.code);
-        assert!(result.code.contains("() => label()"), "{}", result.code);
-        assert!(
-            result.code.contains(
-                "const fallback = prop(() => ((__fict_prop_value = (calls.push(label()),"
-            ),
-            "{}",
-            result.code
-        );
-        assert!(
-            !result.code.contains("__fictPropDefault"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("\"data-id\": \"custom\""),
-            "{}",
-            result.code
-        );
+        assert_omitted(&result, &["__fictPropDefault"]);
+        assert_emitted(&result, &["\"data-id\": \"custom\""]);
     }
 
     #[test]
@@ -4885,34 +4462,14 @@ mod tests {
             "literal-component-props.tsx",
         ));
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(
-            result
-                .code
-                .contains("const value = prop(() => __fictProps[\"foo-bar\"]);"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("const first = prop(() => __fictProps[\"0\"]);"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("=> __fict_prop_value)(__fictProps.nested[\"aria-label\"])"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains(
-                "const rest = __fictPropsRest(__fictProps, [\n\t\t\"foo-bar\",\n\t\t\"0\",\n\t\t\"nested\"\n\t]);"
-            ),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &[
+                "const value = prop(() => __fictProps[\"foo-bar\"]);",
+                "const first = prop(() => __fictProps[\"0\"]);",
+                "=> __fict_prop_value)(__fictProps.nested[\"aria-label\"])",
+                "const rest = __fictPropsRest(__fictProps, [\n\t\t\"foo-bar\",\n\t\t\"0\",\n\t\t\"nested\"\n\t]);",
+            ],
         );
     }
 
