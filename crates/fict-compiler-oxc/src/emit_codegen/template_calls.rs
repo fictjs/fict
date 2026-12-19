@@ -299,6 +299,20 @@ impl<'a> AstRewriter<'a, '_> {
                 && self.semantic_identities.binding_for_reference(callee).is_some_and(|b|self.template_calls.untrack.contains(&b)))
     }
 
+    // Legacy insert needs its materializer even for primitive text: the
+    // callback also selects strict hydration of the server range.
+    pub(super) fn text_insertion_fallback(&self, create: Expression<'a>) -> Expression<'a> {
+        let span = create.span();
+        let method = &self.template_calls.methods["__fictInsertTemplate"];
+        Expression::new_conditional_expression(
+            span,
+            self.local_ref(span, &method.available),
+            self.void_zero(span),
+            create,
+            &AstBuilder::new(self.allocator),
+        )
+    }
+
     pub(super) fn template_method(
         &mut self,
         name: &'static str,

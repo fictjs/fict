@@ -3928,6 +3928,11 @@ mod tests {
         let result = compile(request(source, "leaf.tsx"));
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert_emission_count(&result, "__fictInsertTemplate : insert", 3);
+        assert_emission_count(
+            &result,
+            "__fictInsertTemplateAvailable ? void 0 : createElement",
+            1,
+        );
         assert_emission_count(&result, "__fictCreateTemplate : createElement", 2);
         assert_omitted(&result, &["__fictElementNamespaceMatches("]);
         let mut dev = request(source, "leaf.tsx");

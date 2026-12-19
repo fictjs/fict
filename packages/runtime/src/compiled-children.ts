@@ -344,7 +344,10 @@ function insertDynamic(
       const root = createRootContext(hostRoot)
       configureRootForDOMParent(root, parentNode ?? parent, markerOwnerDocument)
       const hydrationStart = takeHydratedInsertStart(marker)
-      if (isHydratingActive() && initialHydrating && hydrationStart && createFn) {
+      // A template-only text slot never materializes a VNode. Still claim
+      // its range, including strict mismatch diagnostics and repair. Ordinary
+      // insert calls without a materializer keep the legacy behavior.
+      if (isHydratingActive() && initialHydrating && hydrationStart && (createFn || !materialize)) {
         hydrateInitialContent(currentText ?? hydrationStart, root)
         return
       }

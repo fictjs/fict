@@ -132,6 +132,38 @@ describe('production literal template slots', () => {
     },
   )
 
+  it.each([
+    ['', 'node_missing'],
+    ['other', 'text_mismatch'],
+    ['<i>unexpected</i>', 'node_type_mismatch'],
+  ])('claims and repairs the literal text range for %j', (server, code) => {
+    const make = template('<b><!----></b>')
+    const view = () => {
+      const el = make() as Element
+      __fictInsertTemplate(el, () => 'client', resolvePath(el, [0], true)!)
+      return el
+    }
+    for (const strictHydration of [true, false]) {
+      const host = document.createElement('div')
+      host.innerHTML = '<b>' + server + '<!----></b>'
+      const issues: string[] = []
+      const hydrate = () =>
+        hydrateComponent(view, host, {
+          strictHydration,
+          onHydrationIssue: issue => issues.push(issue.code),
+        })
+      if (strictHydration) {
+        expect(hydrate).toThrow(/hydration/i)
+      } else {
+        const stop = hydrate()
+        expect(host.innerHTML).toBe('<b>client<!----></b>')
+        stop()
+      }
+      expect(issues).toEqual([code])
+      expect(getCurrentRoot()).toBeUndefined()
+    }
+  })
+
   it('retains server ranges and strictly claims literal text and child templates', () => {
     const host = document.createElement('div')
     const outer = template('<div><!----></div>')

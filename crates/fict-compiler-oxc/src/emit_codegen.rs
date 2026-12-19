@@ -4632,15 +4632,14 @@ impl<'a> AstRewriter<'a, '_> {
                     if let Some(before) = before {
                         arguments.push(Argument::from(self.local_ref(span, &before)));
                     }
-                    if !literal {
-                        let create = if leaf {
-                            self.template_method("__fictCreateTemplate", create)
-                        } else {
-                            create
-                        };
-                        arguments.push(Argument::from(create));
-                    }
-
+                    let create = if leaf {
+                        self.template_method("__fictCreateTemplate", create)
+                    } else if literal {
+                        self.text_insertion_fallback(create)
+                    } else {
+                        create
+                    };
+                    arguments.push(Argument::from(create));
                     let call = Expression::new_call_expression(
                         span, callee, NONE, arguments, false, &builder,
                     );
