@@ -2033,7 +2033,9 @@ export function createScopeNode(): EffectScopeNode {
 function renderDisposer(scope: EffectScopeNode, root?: RootContext): () => void {
   if (root && !root.destroying && !root.destroyed && !scope.subs) {
     let link = scope.deps
-    for (const entry of root.cleanups) {
+    const entries = root.cleanups
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!
       if (typeof entry === 'function') continue
       if (
         !link ||
