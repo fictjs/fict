@@ -16,6 +16,7 @@ import {
   isAsyncRejection,
   type EffectNode,
   type EffectOptions,
+  type Link,
 } from './signal'
 import type { Cleanup } from './types'
 
@@ -47,18 +48,68 @@ function handleEffectFailure(err: unknown, root: RootContext | undefined): void 
 type Commit<T> = (value: T) => void | Cleanup
 type Write<T, S> = (target: S, value: T) => void
 
-interface ManagedEffect<T, S = never> extends EffectNode, EffectCleanupScope {
-  // Prepared DOM bindings use the otherwise empty effect slot for their target.
-  body: Effect | S
-  read: (() => T) | undefined
-  commit: Commit<T> | Write<T, S> | undefined
-  value: T | undefined
+// The graph and cleanup list share the node. A retained stop handle keeps
+// only this revocable pointer, even if one of the cleanups throws.
+interface StopHandle {
+  node: { [disposeRegistration](): void } | undefined
 }
 
-function drain(this: EffectNode & EffectCleanupScope): void {
-  const pending = this.cleanups
-  this.cleanups = undefined
-  if (pending) runCleanupList(pending, this.root)
+function stop(this: StopHandle): void {
+  this.node?.[disposeRegistration]()
+}
+
+class ManagedEffect<T, S = never> implements EffectNode, EffectCleanupScope {
+  root = getCurrentRoot()
+  flags = 0
+  disposed = false
+  deps: Link | undefined = undefined
+  depsTail: Link | undefined = undefined
+  subs: Link | undefined = undefined
+  cleanups: EffectCleanupScope['cleanups'] = undefined
+  value: T | undefined = undefined
+  owner: EffectCleanupScope | undefined = undefined
+  index = 0
+  onDispose: this | undefined = this
+  prepare: EffectNode['prepare']
+  handle: StopHandle | undefined = undefined
+
+  constructor(
+    public body: Effect | S,
+    public read: (() => T) | undefined,
+    public commit: Commit<T> | Write<T, S> | undefined,
+  ) {
+    this.prepare = read ? prepareRun : undefined
+  }
+
+  runCleanup(): void {
+    const pending = this.cleanups
+    this.cleanups = undefined
+    if (pending) runCleanupList(pending, this.root)
+  }
+
+  fn(): void {
+    if (!this.onDispose) return
+    try {
+      withEffectCleanups(this, commitRun)
+    } finally {
+      // Self-disposal can be followed by a late cleanup returned by the body.
+      if (!this.onDispose) this.runCleanup()
+    }
+  }
+
+  [disposeRegistration](): void {
+    if (!this.onDispose) return
+    this.onDispose = undefined
+    if (this.handle) this.handle.node = undefined
+    const list = this.owner?.cleanups
+    if (list && !this.root?.destroying) unregisterCleanup(list, this.index, this)
+    this.owner = undefined
+    try {
+      this.runCleanup()
+    } finally {
+      if (!this.disposed) disposeEffectNode(this)
+    }
+  }
 }
 
 function prepareRun<T>(this: ManagedEffect<T>): boolean {
@@ -91,16 +142,6 @@ function commitRun<T, S>(node: ManagedEffect<T, S>): void {
   }
 }
 
-function run<T>(this: ManagedEffect<T>): void {
-  if (!this.onDispose) return
-  try {
-    withEffectCleanups(this, commitRun)
-  } finally {
-    // Self-disposal can be followed by a late cleanup returned by the body.
-    if (!this.onDispose) drain.call(this)
-  }
-}
-
 function createManagedEffect<T = void, S = never>(
   fn: Effect | S,
   options?: EffectOptions,
@@ -108,68 +149,19 @@ function createManagedEffect<T = void, S = never>(
   prepare?: () => T,
   commit?: Commit<T> | Write<T, S>,
 ): () => void {
-  const node: ManagedEffect<T, S> = {
-    fn: run,
-    prepare: prepare ? prepareRun : undefined,
-    runCleanup: drain,
-    onDispose: drain,
-    root: getCurrentRoot(),
-    flags: 0,
-    disposed: false,
-    deps: undefined,
-    depsTail: undefined,
-    subs: undefined,
-    cleanups: undefined,
-    body: fn,
-    read: prepare,
-    commit,
-    value: undefined,
-  }
+  const node = new ManagedEffect<T, S>(fn, prepare, commit)
   if (!startEffect(node, options, releaseUnobserved ? node : undefined, true) || node.disposed) {
     return noopCleanup
   }
-  return ownEffect(node)
-}
-
-interface EffectRegistration {
-  node: (EffectNode & EffectCleanupScope) | undefined
-  owner: EffectCleanupScope | undefined
-  index: number
-  [disposeRegistration]: typeof stopEffect
-}
-
-function ownEffect(node: EffectNode & EffectCleanupScope): Cleanup {
-  const stop: EffectRegistration = {
-    node,
-    owner: undefined,
-    index: 0,
-    [disposeRegistration]: stopEffect,
+  const owner = registerManagedEffectCleanup(node)
+  // A terminal root can run the cleanup synchronously during registration.
+  if (node.disposed) return noopCleanup
+  if (owner) {
+    node.owner = owner
+    node.index = owner.cleanups!.length - 1
   }
-  node.onDispose = stop
-  const owner = registerManagedEffectCleanup(stop)
-  if (owner && stop.node) {
-    stop.owner = owner
-    stop.index = owner.cleanups!.length - 1
-  }
-  // The caller may retain this handle. The graph and the cleanup list only
-  // need the same revocable record, not the bound function.
-  return stopEffect.bind(stop)
-}
-
-// Clear both links even when the caller retains the manual disposer.
-function stopEffect(this: EffectRegistration): void {
-  const current = this.node
-  if (!current) return
-  const list = this.owner?.cleanups
-  if (list && !current.root?.destroying) unregisterCleanup(list, this.index, this)
-  this.owner = undefined
-  current.onDispose = undefined
-  try {
-    drain.call(current)
-  } finally {
-    this.node = undefined
-    if (!current.disposed) disposeEffectNode(current)
-  }
+  node.handle = { node }
+  return stop.bind(node.handle)
 }
 
 /**

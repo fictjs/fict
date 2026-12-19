@@ -27,6 +27,7 @@ import { createAsyncMemo, createSelector, createSignal, effectScope } from '../s
 import { beginFlushGuard, beforeEffectRunGuard, endFlushGuard } from '../src/cycle-guard'
 import { getCurrentRoot } from '../src/lifecycle'
 import { createRenderBinding } from '../src/effect'
+import { getActiveSub } from '../src/signal'
 import {
   __fictEnsureScope,
   __fictGetScopeProps,
@@ -510,6 +511,52 @@ describe('Memory and Lifecycle Tests', () => {
       } finally {
         owner.dispose()
       }
+    },
+  )
+
+  it.skipIf(!collect).each(['manual', 'root', 'scope'])(
+    'detaches the graph from a retained stop when %s cleanup throws',
+    async mode => {
+      const source = createSignal(1)
+      const failure = new Error('disposal')
+      function mount() {
+        const element = document.createElement('div')
+        let stop!: () => void
+        let graph!: WeakRef<object>
+        const root = new WeakRef(getCurrentRoot()!)
+        const scope = effectScope(() => {
+          stop = createRenderBinding(
+            () => {
+              graph = new WeakRef(getActiveSub()!)
+              return source()
+            },
+            value => {
+              element.textContent = String(value)
+              return () => {
+                stop()
+                throw failure
+              }
+            },
+          )
+        })
+        return { graph, root, element: new WeakRef(element), stop, scope }
+      }
+      function release() {
+        const owner = createRoot(mount)
+        const { graph, root, element, stop, scope } = owner.value
+        const dispose = mode === 'root' ? owner.dispose : mode === 'scope' ? scope : stop
+        expect(dispose).toThrow(failure)
+        scope()
+        owner.dispose()
+        return { graph, root, element, stop }
+      }
+      const kept = release()
+      batch(() => source(2))
+      await collectGarbage()
+      expect(kept.graph.deref()).toBeUndefined()
+      expect(kept.root.deref()).toBeUndefined()
+      expect(kept.element.deref()).toBeUndefined()
+      kept.stop()
     },
   )
 

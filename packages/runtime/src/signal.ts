@@ -220,8 +220,7 @@ export interface ComputedNode<T = unknown> extends BaseNode {
   onInvalidate?: (() => void) | undefined
 }
 
-interface EffectRegistration {
-  node: EffectNode | undefined
+interface EffectRegistration extends EffectNode {
   [disposeRegistration](): void
 }
 
@@ -1963,13 +1962,14 @@ export function startEffect(
   return true
 }
 
-// Clear the finalizer first. A cleanup can reenter disposal or add more
-// cleanup to an effect whose body has not returned yet.
+// A cleanup can reenter disposal. Managed registrations revoke themselves
+// on both the graph path and the manual stop path.
 function finishEffect(node: EffectNode): void {
   const finish = node.onDispose
-  node.onDispose = undefined
-  if (typeof finish === 'function') finish.call(node)
-  else finish?.[disposeRegistration]()
+  if (typeof finish === 'function') {
+    node.onDispose = undefined
+    finish.call(node)
+  } else finish?.[disposeRegistration]()
 }
 
 export function disposeEffectNode(node: EffectNode): void {
@@ -2041,8 +2041,8 @@ function releaseRenderEffects(): void {
   for (let i = 0, end = list.length; i < end; i++) {
     const entry = list[i]
     if (!entry || typeof entry === 'function') continue
-    const child = (entry as EffectRegistration).node
-    if (!child) continue
+    const child = entry as EffectRegistration
+    if (!child.onDispose) continue
     try {
       disposeNode(child)
     } catch (error) {
