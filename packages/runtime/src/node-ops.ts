@@ -236,21 +236,26 @@ export function getSlotEnd(start: Comment): Comment {
  * must retain logical slot matching even when that compiler hint is present.
  */
 export function resolvePath(root: Node, path: number[], freshTemplate = false): Node | null {
-  let current: Node | null = root
-  let expected: Node | null = (root as HydratedTemplateNode)[HYDRATED_TEMPLATE_NODE] ?? null
-  if (freshTemplate && !expected && !getHydratedFragmentNodes(root)) {
-    for (let i = 0; i < path.length; i++) {
-      const index = path[i]!
-      const childRoot: Node = getTemplateContentRoot(current) ?? current
-      if (index < 0 || !Number.isInteger(index)) return null
-      current = childRoot.firstChild
-      for (let offset = 0; current && offset < index; offset++) {
-        current = current.nextSibling
-      }
-      if (!current) return null
-    }
-    return current
+  const expected = (root as HydratedTemplateNode)[HYDRATED_TEMPLATE_NODE] ?? null
+  if (!freshTemplate || expected || getHydratedFragmentNodes(root)) {
+    return resolveLogicalPath(root, expected, path)
   }
+  let current: Node | null = root
+  for (let i = 0; i < path.length; i++) {
+    const index = path[i]!
+    const childRoot: Node = getTemplateContentRoot(current) ?? current
+    if (index < 0 || !Number.isInteger(index)) return null
+    current = childRoot.firstChild
+    for (let offset = 0; current && offset < index; offset++) {
+      current = current.nextSibling
+    }
+    if (!current) return null
+  }
+  return current
+}
+
+function resolveLogicalPath(root: Node, expected: Node | null, path: number[]): Node | null {
+  let current: Node | null = root
   for (const index of path) {
     if (index < 0 || !Number.isInteger(index)) return null
     current = resolveLogicalChild(current, expected, index)
