@@ -77,12 +77,15 @@ const ManagedEffect = /* @__PURE__ */ (() => {
     onDispose: this | undefined = this
     prepare: EffectNode['prepare']
     declare handle: StopHandle | undefined
+    declare input: unknown
 
     constructor(
       public body: Effect | S,
-      public read: (() => T) | undefined,
+      public read: ((input?: unknown) => T) | undefined,
       public commit: Commit<T> | Write<T, S> | undefined,
+      input: unknown,
     ) {
+      if (input !== undefined) this.input = input
       this.prepare = read ? prepareRun : undefined
     }
 
@@ -125,6 +128,7 @@ const ManagedEffect = /* @__PURE__ */ (() => {
     cleanups: undefined,
     handle: undefined,
     owner: undefined,
+    input: undefined,
   })
 
   return ManagedEffect
@@ -135,7 +139,9 @@ function prepareRun<T>(this: ManagedEffect<T>): boolean {
   if (!this.onDispose) return false
   const read = this.read!
   try {
-    this.value = read()
+    // Keep the zero-argument contract of ordinary readers. A compiled
+    // snapshot parameter receives undefined even when the input was omitted.
+    this.value = this.input === undefined ? read() : read(this.input)
     return true
   } catch (err) {
     handleEffectFailure(err, this.root)
@@ -168,8 +174,9 @@ function createManagedEffect<T = void, S = never>(
   prepare?: () => T,
   commit?: Commit<T> | Write<T, S>,
   ownerOnly = false,
+  input?: unknown,
 ): () => void {
-  const node = new ManagedEffect<T, S>(fn, prepare, commit)
+  const node = new ManagedEffect<T, S>(fn, prepare, commit, input)
   if (!startEffect(node, options, releaseUnobserved ? node : undefined, true) || node.disposed) {
     return noopCleanup
   }
@@ -220,6 +227,24 @@ export function createTargetBinding<T, S extends object>(
   ownerOnly = false,
 ): Cleanup {
   return createManagedEffect<T, S>(target, undefined, true, prepare, write, ownerOnly)
+}
+
+/** A compiler-proven one-parameter reader shared by independent row owners. */
+export function createSnapshotBinding<I, T, S extends object>(
+  read: (item: I) => T,
+  input: I,
+  target: S,
+  write: Write<T, S>,
+): void {
+  createManagedEffect<T, S>(
+    target,
+    undefined,
+    true,
+    read as (item?: unknown) => T,
+    write,
+    true,
+    input,
+  )
 }
 
 /** Internal views which prepare their own roots/DOM before committing them. */

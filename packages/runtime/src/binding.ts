@@ -25,7 +25,12 @@ import { createElement } from './dom'
 import { isNodeLike } from './dom-guards'
 import { assertValidDOMAttributeName, assertSimpleAttribute } from './dom-names'
 import { resolveParentRenderNamespace } from './dom-namespace'
-import { createRenderBinding, createRenderTransaction, createTargetBinding } from './effect'
+import {
+  createRenderBinding,
+  createRenderTransaction,
+  createTargetBinding,
+  createSnapshotBinding,
+} from './effect'
 import { isPropGetter, isNonReactiveFn, isExplicitReactiveFn, reactive } from './function-markers'
 import {
   claimChildRange,
@@ -762,6 +767,25 @@ function writeTextProperty(state: TextProperty, value: unknown): void {
   // Only string and nullish inputs can match the live text. Coercible
   // objects may change between reads and can retain arbitrary graphs.
   state.previous = value == null || typeof value === 'string' ? value : false
+}
+
+/** @internal The compiler hoists just the reader. Each call still gets
+ * its own graph node, DOM target, previous value and cleanup scope. */
+export function __fictRowText<T>(el: Element, read: (item: T) => unknown, item: T): void {
+  createSnapshotBinding<T, unknown, TextProperty>(
+    read,
+    item,
+    { el, previous: undefined },
+    writeTextProperty,
+  )
+}
+
+export function __fictRowClass<T>(
+  el: Element,
+  read: (item: T) => Parameters<typeof setClass>[1],
+  item: T,
+): void {
+  createSnapshotBinding(read, item, el, setClass)
 }
 
 /**
