@@ -93,6 +93,8 @@ pub fn emit_program(
     emit_program_with_trace(source, filename, options, emit, false)
 }
 
+type HelperNames<'a> = BTreeMap<RuntimeHelper, &'a str>;
+
 /// Emit the same program with an optional observational source/plan/output trace.
 #[must_use]
 pub fn emit_program_with_trace(
@@ -106,7 +108,12 @@ pub fn emit_program_with_trace(
     if !diagnostics.is_empty() {
         return failed_output(diagnostics);
     }
-    let (context_sources, context_diagnostics) = render_context_sources(emit);
+    let helper_names: BTreeMap<_, _> = emit
+        .imports
+        .iter()
+        .map(|intent| (intent.helper, intent.local.as_str()))
+        .collect();
+    let (context_sources, context_diagnostics) = render_context_sources(emit, &helper_names);
     diagnostics.extend(context_diagnostics);
     if !diagnostics.is_empty() {
         return failed_output(diagnostics);
@@ -164,14 +171,15 @@ pub fn emit_program_with_trace(
         .collect();
     strip_compiler_macro_imports(&mut program);
     strip_consumed_fict_directives(&mut program);
-    let (creations, rewrite_diagnostics) = creation_rewrites(emit, source, filename);
-    let (statement_effects, statement_effect_diagnostics) = statement_effect_rewrites(emit);
-    let props_rewrites = props_rewrites(emit);
+    let (creations, rewrite_diagnostics) = creation_rewrites(emit, &helper_names, source, filename);
+    let (statement_effects, statement_effect_diagnostics) =
+        statement_effect_rewrites(emit, &helper_names);
+    let props_rewrites = props_rewrites(emit, &helper_names);
     let (reads, read_diagnostics) = read_rewrites(emit);
     let (mutations, mutation_diagnostics) = mutation_rewrites(emit);
-    let (vnodes, vnode_diagnostics) = vnode_rewrites(emit);
-    let (components, component_diagnostics) = component_rewrites(emit);
-    let templates = template_rewrites(emit);
+    let (vnodes, vnode_diagnostics) = vnode_rewrites(emit, &helper_names);
+    let (components, component_diagnostics) = component_rewrites(emit, &helper_names);
+    let templates = template_rewrites(emit, &helper_names);
     let preview_handlers: BTreeMap<_, _> = emit
         .preview_plan
         .iter()
@@ -1070,12 +1078,7 @@ struct PropsRewrites {
     reads: BTreeSet<(u32, u32)>,
     diagnostics: Vec<Diagnostic>,
 }
-fn props_rewrites(emit: &EmitProgram) -> PropsRewrites {
-    let helper_names: BTreeMap<_, _> = emit
-        .imports
-        .iter()
-        .map(|intent| (intent.helper, intent.local.as_str()))
-        .collect();
+fn props_rewrites(emit: &EmitProgram, helper_names: &HelperNames<'_>) -> PropsRewrites {
     let mut rewrites = BTreeMap::new();
     let mut reads = BTreeSet::new();
     let mut diagnostics = Vec::new();
@@ -1304,14 +1307,10 @@ fn props_rewrites(emit: &EmitProgram) -> PropsRewrites {
 }
 fn creation_rewrites(
     emit: &EmitProgram,
+    helper_names: &HelperNames<'_>,
     source: &str,
     filename: &str,
 ) -> (CreationRewrites, Vec<Diagnostic>) {
-    let helper_names: BTreeMap<_, _> = emit
-        .imports
-        .iter()
-        .map(|intent| (intent.helper, intent.local.as_str()))
-        .collect();
     let mut rewrites = CreationRewrites::default();
     let mut diagnostics = Vec::new();
     for function in &emit.functions {
@@ -1459,15 +1458,11 @@ fn creation_rewrites(
 }
 fn statement_effect_rewrites(
     emit: &EmitProgram,
+    helper_names: &HelperNames<'_>,
 ) -> (
     BTreeMap<(u32, u32), StatementEffectRewrite>,
     Vec<Diagnostic>,
 ) {
-    let helper_names: BTreeMap<_, _> = emit
-        .imports
-        .iter()
-        .map(|intent| (intent.helper, intent.local.as_str()))
-        .collect();
     let mut rewrites = BTreeMap::new();
     let mut diagnostics = Vec::new();
     for function in &emit.functions {
@@ -1753,12 +1748,10 @@ struct VNodeRewrite {
     reactive_local: String,
     fragment_local: Option<String>,
 }
-fn vnode_rewrites(emit: &EmitProgram) -> (BTreeMap<(u32, u32), VNodeRewrite>, Vec<Diagnostic>) {
-    let helper_names: BTreeMap<_, _> = emit
-        .imports
-        .iter()
-        .map(|intent| (intent.helper, intent.local.as_str()))
-        .collect();
+fn vnode_rewrites(
+    emit: &EmitProgram,
+    helper_names: &HelperNames<'_>,
+) -> (BTreeMap<(u32, u32), VNodeRewrite>, Vec<Diagnostic>) {
     let mut rewrites = BTreeMap::new();
     let mut diagnostics = Vec::new();
     for operation in emit
@@ -1847,12 +1840,8 @@ struct ComponentRewrite {
 }
 fn component_rewrites(
     emit: &EmitProgram,
+    helper_names: &HelperNames<'_>,
 ) -> (BTreeMap<(u32, u32), ComponentRewrite>, Vec<Diagnostic>) {
-    let helper_names: BTreeMap<_, _> = emit
-        .imports
-        .iter()
-        .map(|intent| (intent.helper, intent.local.as_str()))
-        .collect();
     let mut rewrites = BTreeMap::new();
     let mut diagnostics = Vec::new();
     for operation in emit
@@ -1884,140 +1873,39 @@ fn component_rewrites(
             ));
             continue;
         };
-        let prop_helper = match prop_helper {
-            Some(helper) => {
-                let Some(local) = helper_names.get(helper) else {
-                    diagnostics.push(
-                        emit_error(
-                            "FICT-OXC-EMIT-IMPORT",
-                            "component prop helper has no runtime import intent",
-                            GuaranteeClass::Internal,
-                        )
-                        .with_primary_span(span),
-                    );
-                    continue;
-                };
-                Some((*local).to_owned())
+        let mut resolve = |helper, role: &str| {
+            let local = resolve_optional_helper(helper_names, helper);
+            if local.is_none() {
+                diagnostics.push(
+                    emit_error(
+                        "FICT-OXC-EMIT-IMPORT",
+                        format!("component {role} helper has no runtime import intent"),
+                        GuaranteeClass::Internal,
+                    )
+                    .with_primary_span(span),
+                );
             }
-            None => None,
+            local
         };
-        let children_helper = match children_helper {
-            Some(helper) => {
-                let Some(local) = helper_names.get(helper) else {
-                    diagnostics.push(
-                        emit_error(
-                            "FICT-OXC-EMIT-IMPORT",
-                            "component children helper has no runtime import intent",
-                            GuaranteeClass::Internal,
-                        )
-                        .with_primary_span(span),
-                    );
-                    continue;
-                };
-                Some((*local).to_owned())
-            }
-            None => None,
-        };
-        let merge_helper = match merge_helper {
-            Some(helper) => {
-                let Some(local) = helper_names.get(helper) else {
-                    diagnostics.push(
-                        emit_error(
-                            "FICT-OXC-EMIT-IMPORT",
-                            "component merge helper has no runtime import intent",
-                            GuaranteeClass::Internal,
-                        )
-                        .with_primary_span(span),
-                    );
-                    continue;
-                };
-                Some((*local).to_owned())
-            }
-            None => None,
-        };
-        let non_reactive_helper = match non_reactive_helper {
-            Some(helper) => {
-                let Some(local) = helper_names.get(helper) else {
-                    diagnostics.push(
-                        emit_error(
-                            "FICT-OXC-EMIT-IMPORT",
-                            "component non-reactive helper has no runtime import intent",
-                            GuaranteeClass::Internal,
-                        )
-                        .with_primary_span(span),
-                    );
-                    continue;
-                };
-                Some((*local).to_owned())
-            }
-            None => None,
-        };
-        let reactive_function_helper = match reactive_function_helper {
-            Some(helper) => {
-                let Some(local) = helper_names.get(helper) else {
-                    diagnostics.push(
-                        emit_error(
-                            "FICT-OXC-EMIT-IMPORT",
-                            "component reactive-function helper has no runtime import intent",
-                            GuaranteeClass::Internal,
-                        )
-                        .with_primary_span(span),
-                    );
-                    continue;
-                };
-                Some((*local).to_owned())
-            }
-            None => None,
-        };
-        let vnode_reactive_helper = match vnode_reactive_helper {
-            Some(helper) => {
-                let Some(local) = helper_names.get(helper) else {
-                    diagnostics.push(
-                        emit_error(
-                            "FICT-OXC-EMIT-IMPORT",
-                            "component nested-VNode helper has no runtime import intent",
-                            GuaranteeClass::Internal,
-                        )
-                        .with_primary_span(span),
-                    );
-                    continue;
-                };
-                Some((*local).to_owned())
-            }
-            None => None,
-        };
-        let fragment_local = match fragment_helper {
-            Some(helper) => {
-                let Some(local) = helper_names.get(helper) else {
-                    diagnostics.push(
-                        emit_error(
-                            "FICT-OXC-EMIT-IMPORT",
-                            "component fragment helper has no runtime import intent",
-                            GuaranteeClass::Internal,
-                        )
-                        .with_primary_span(span),
-                    );
-                    continue;
-                };
-                Some((*local).to_owned())
-            }
-            None => None,
+        // Reject the first missing import in evaluation order.
+        let component = (|| {
+            Some(ComponentRewrite {
+                props: props.clone(),
+                children: children.clone(),
+                prop_helper: resolve(*prop_helper, "prop")?,
+                children_helper: resolve(*children_helper, "children")?,
+                merge_helper: resolve(*merge_helper, "merge")?,
+                non_reactive_helper: resolve(*non_reactive_helper, "non-reactive")?,
+                reactive_function_helper: resolve(*reactive_function_helper, "reactive-function")?,
+                vnode_reactive_helper: resolve(*vnode_reactive_helper, "nested-VNode")?,
+                fragment_local: resolve(*fragment_helper, "fragment")?,
+            })
+        })();
+        let Some(component) = component else {
+            continue;
         };
         if rewrites
-            .insert(
-                (span.start(), span.end()),
-                ComponentRewrite {
-                    props: props.clone(),
-                    children: children.clone(),
-                    prop_helper,
-                    children_helper,
-                    merge_helper,
-                    non_reactive_helper,
-                    reactive_function_helper,
-                    vnode_reactive_helper,
-                    fragment_local,
-                },
-            )
+            .insert((span.start(), span.end()), component)
             .is_some()
         {
             diagnostics.push(
@@ -2158,12 +2046,7 @@ struct TemplateRewrites {
     >,
     diagnostics: Vec<Diagnostic>,
 }
-fn template_rewrites(emit: &EmitProgram) -> TemplateRewrites {
-    let helper_names: BTreeMap<_, _> = emit
-        .imports
-        .iter()
-        .map(|intent| (intent.helper, intent.local.as_str()))
-        .collect();
+fn template_rewrites(emit: &EmitProgram, helper_names: &HelperNames<'_>) -> TemplateRewrites {
     let mut declarations: BTreeMap<TemplateId, (String, DomNamespace)> = BTreeMap::new();
     let mut locals = BTreeSet::new();
     let mut sources = Vec::new();
@@ -2280,9 +2163,9 @@ fn template_rewrites(emit: &EmitProgram) -> TemplateRewrites {
                         continue;
                     };
                     let helpers = [
-                        resolve_optional_helper(&helper_names, *namespace_helper),
-                        resolve_optional_helper(&helper_names, *reactive_helper),
-                        resolve_optional_helper(&helper_names, *fragment_helper),
+                        resolve_optional_helper(helper_names, *namespace_helper),
+                        resolve_optional_helper(helper_names, *reactive_helper),
+                        resolve_optional_helper(helper_names, *fragment_helper),
                     ];
                     if helpers.iter().any(Option::is_none) {
                         diagnostics.push(
@@ -2489,7 +2372,7 @@ fn template_rewrites(emit: &EmitProgram) -> TemplateRewrites {
                         operation,
                         current.and_then(|location| clones.get_mut(&location)),
                         &temporary_names,
-                        &helper_names,
+                        helper_names,
                         &component_origins,
                     ) {
                         diagnostics.push(*diagnostic);
@@ -2695,12 +2578,10 @@ struct ContextSource {
     location: (u32, u32),
     source: String,
 }
-fn render_context_sources(emit: &EmitProgram) -> (Vec<ContextSource>, Vec<Diagnostic>) {
-    let helper_names: BTreeMap<_, _> = emit
-        .imports
-        .iter()
-        .map(|intent| (intent.helper, intent.local.as_str()))
-        .collect();
+fn render_context_sources(
+    emit: &EmitProgram,
+    helper_names: &HelperNames<'_>,
+) -> (Vec<ContextSource>, Vec<Diagnostic>) {
     let mut sources = Vec::new();
     let mut diagnostics = Vec::new();
     let mut locations = BTreeSet::new();
