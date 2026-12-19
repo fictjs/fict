@@ -28,7 +28,7 @@ export type Effect = () => void | Cleanup
 
 const noopCleanup = () => {}
 
-function handleEffectFailure(err: unknown, root: RootContext | undefined): void {
+export function handleEffectFailure(err: unknown, root: RootContext | undefined): void {
   if (isAsyncRejection(err)) {
     if (handleError(err, { source: 'effect' }, root)) return
     throw err

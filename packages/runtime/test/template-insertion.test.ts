@@ -1,0 +1,175 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import { createSignal } from '../src/advanced'
+import { batch, onDestroy, onMount } from '../src/index'
+import {
+  __fictCreateTemplate,
+  __fictDisableSSR,
+  __fictEnableSSR,
+  __fictInsertTemplate,
+  __fictRenderTemplate,
+  addEventListener as addListener,
+  bindProperty,
+  hydrateComponent,
+  resolvePath,
+  template,
+} from '../src/internal'
+import {
+  createRootContext,
+  destroyRoot,
+  getCurrentRoot,
+  registerErrorHandler,
+  withRootContext,
+} from '../src/lifecycle'
+
+vi.mock('../src/environment', () => ({ isDev: false }))
+
+describe('production literal template slots', () => {
+  it('mounts and disposes nested literal text, bindings and events in the child owner', () => {
+    const doc = document.implementation.createHTMLDocument()
+    const host = doc.createElement('section')
+    const title = createSignal('first')
+    const clicked = vi.fn()
+    const log: string[] = []
+    const make = template('<div><!----></div>')
+    const leaf = template('<button><!----></button>')
+    const child = (props: Record<string, unknown>) => {
+      const button = leaf() as HTMLButtonElement
+      __fictInsertTemplate(button, () => props.text as string, button.firstChild!)
+      bindProperty(button, 'title', title, true)
+      addListener(button, 'click', clicked, false)
+      onDestroy(() => {
+        log.push('removed')
+      })
+      onMount(() => {
+        log.push(host.textContent!)
+      })
+      return button
+    }
+    const type = () => {
+      const el = make() as Element
+      __fictInsertTemplate(
+        el,
+        () => ({ type: child, props: { text: '<&>' } }),
+        el.firstChild!,
+        __fictCreateTemplate,
+      )
+      return el
+    }
+    const stop = __fictRenderTemplate(() => ({ type, props: null }), host)
+    const button = host.querySelector('button')!
+    expect(log).toEqual(['<&>'])
+    expect(button.ownerDocument).toBe(doc)
+    batch(() => title('second'))
+    expect(button.title).toBe('second')
+    button.click()
+    expect(clicked).toHaveBeenCalledTimes(1)
+    stop()
+    button.click()
+    expect(clicked).toHaveBeenCalledTimes(1)
+    batch(() => title('late'))
+    expect(button.title).toBe('second')
+    expect(button.textContent).toBe('')
+    expect(log).toEqual(['<&>', 'removed'])
+    expect(getCurrentRoot()).toBeUndefined()
+  })
+
+  it('routes creation failures to the parent and rolls back the rejected child', () => {
+    const parent = document.createElement('div')
+    const root = createRootContext()
+    const marker = parent.appendChild(document.createComment('slot'))
+    const failure = new Error('create')
+    const cleanup = vi.fn()
+    const boundary = vi.fn()
+    const child = () => {
+      onDestroy(cleanup)
+      throw failure
+    }
+    withRootContext(root, () => {
+      registerErrorHandler(boundary)
+      __fictInsertTemplate(
+        parent,
+        () => ({ type: child, props: null }),
+        marker,
+        __fictCreateTemplate,
+      )
+      expect(getCurrentRoot()).toBe(root)
+    })
+    expect(boundary).toHaveBeenCalledWith(failure, { source: 'renderChild' })
+    expect(cleanup).toHaveBeenCalledTimes(1)
+    expect(parent.childNodes).toHaveLength(1)
+    destroyRoot(root)
+    expect(cleanup).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([false, true])(
+    'removes every node after a host throws following insertion (text = %s)',
+    text => {
+      const parent = document.createElement('div')
+      const root = createRootContext()
+      const marker = parent.appendChild(document.createComment('slot'))
+      const failure = new Error('insert')
+      const insert = parent.insertBefore.bind(parent)
+      parent.insertBefore = (node, anchor) => {
+        insert(node, anchor)
+        throw failure
+      }
+      expect(() =>
+        withRootContext(root, () => {
+          if (text) __fictInsertTemplate(parent, () => '', marker)
+          else
+            __fictInsertTemplate(
+              parent,
+              () => ({ type: template('<b></b><i></i>', false, false, false, true), props: null }),
+              marker,
+              __fictCreateTemplate,
+            )
+        }),
+      ).toThrow(failure)
+      expect(Array.from(parent.childNodes)).toEqual([marker])
+      expect(getCurrentRoot()).toBeUndefined()
+      destroyRoot(root)
+    },
+  )
+
+  it('retains server ranges and strictly claims literal text and child templates', () => {
+    const host = document.createElement('div')
+    const outer = template('<div><!----></div>')
+    const inner = template('<b><!----></b>')
+    const child = () => {
+      const el = inner() as Element
+      __fictInsertTemplate(el, () => 'server', resolvePath(el, [0], true)!)
+      return el
+    }
+    const type = () => {
+      const el = outer() as Element
+      __fictInsertTemplate(
+        el,
+        () => ({ type: child, props: null }),
+        resolvePath(el, [0], true)!,
+        __fictCreateTemplate,
+      )
+      return el
+    }
+    __fictEnableSSR(false)
+    let cleanup: () => void
+    try {
+      cleanup = __fictRenderTemplate(() => ({ type, props: null }), host)
+    } finally {
+      __fictDisableSSR()
+    }
+    const markup = host.innerHTML
+    cleanup()
+    host.innerHTML = markup
+    const before = host.querySelector('b')
+    const text = before?.firstChild
+    expect(text?.textContent).toBe('server')
+    const stop = hydrateComponent(() => __fictCreateTemplate({ type, props: null }), host, {
+      strictHydration: true,
+    })
+    expect(host.querySelector('b')).toBe(before)
+    expect(before?.firstChild).toBe(text)
+    expect(host.textContent).toBe('server')
+    stop()
+  })
+})

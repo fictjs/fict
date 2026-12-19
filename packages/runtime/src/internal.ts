@@ -136,7 +136,7 @@ export {
   isReactive,
   unwrap,
 } from './binding'
-export { insert, insertBetween, createConditional } from './compiled-children'
+export { insert, insertBetween, createConditional, __fictInsertTemplate } from './compiled-children'
 export { spread } from './compiled-props'
 
 export function assign(
@@ -248,3 +248,7 @@ export { default as reconcileArrays } from './reconcile'
 // ============================================================================
 
 export type { MaybeReactive, BindingHandle, CreateElementFn, AttributeSetter } from './binding'
+
+// Optional compiler capability. Generated ESM always includes the frozen
+// v1 helpers as its fallback when this flag is absent.
+export const __fictTemplateVersion = 1

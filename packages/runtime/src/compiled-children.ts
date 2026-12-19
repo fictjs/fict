@@ -15,8 +15,9 @@ import {
   type ConditionalBindingOptions,
   type BindingHandle,
 } from './binding'
+import { isDev } from './environment'
 import { isNodeLike } from './dom-guards'
-import { createRenderTransaction } from './effect'
+import { createRenderTransaction, handleEffectFailure } from './effect'
 import {
   HYDRATED_TEMPLATE_NODE,
   claimConditionalRange,
@@ -46,7 +47,8 @@ import {
 import { toNodeArray, removeNodes, insertNodesBefore, takeHydratedInsertStart } from './node-ops'
 import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
-import { computed, untrack } from './signal'
+import { computed, untrack, isRunningCleanup } from './signal'
+import { __fictIsSSR, __fictIsResumable } from './resume-context'
 import type { Cleanup, FictNode, FictVNode } from './types'
 import { createVNodeReconciler } from './vnode-reconcile'
 
@@ -71,6 +73,102 @@ export function insert(
   markerOrCreateElement?: Node | CreateElementFn,
   createElementFn?: CreateElementFn,
 ): Cleanup {
+  return insertDynamic(
+    parent,
+    getValue,
+    markerOrCreateElement,
+    createElementFn,
+    createVNodeReconciler,
+    materializeChild,
+  )
+}
+
+/** @internal A local template invocation with inert arguments, or a
+ * projection of one of its literal strings. Neither expression can subscribe.
+ * Server boundaries and hydration ranges still use the normal insertion code.
+ */
+export function __fictInsertTemplate<T extends FictNode>(
+  parent: ParentNode & Node,
+  read: () => T,
+  marker: Node,
+  create?: (value: T) => Node,
+): Cleanup {
+  const host = getCurrentRoot()
+  if (
+    !host ||
+    isDev ||
+    __fictIsSSR() ||
+    __fictIsResumable() ||
+    __fictIsHydrating() ||
+    isHydratingActive() ||
+    !marker ||
+    marker.parentNode !== parent ||
+    isRootDisposed(host) ||
+    isRunningCleanup()
+  ) {
+    return insertDynamic(parent, read, marker, create as CreateElementFn | undefined)
+  }
+  const owner = marker.ownerDocument ?? parent.ownerDocument ?? document
+  let child: RootContext | null = null
+  let nodes: Node[] = []
+  const release = () => {
+    const root = child
+    const previous = nodes
+    child = null
+    nodes = []
+    releaseChildNodes(root, previous)
+  }
+  try {
+    if (create) {
+      const root = createRootContext(host)
+      child = root
+      configureRootForDOMParent(root, parent, owner)
+      const previous = pushRoot(root)
+      let committed = false
+      try {
+        const value = read()
+        try {
+          const node = untrack(() => create(value))
+          nodes = node.nodeType === 11 ? toNodeArray(node, owner) : [node]
+          if (
+            !isRootDisposed(host) &&
+            !isRootDisposed(root) &&
+            (!root.suspended || root.graphSuspended)
+          ) {
+            nodes = insertNodesBefore(parent, nodes, marker)
+            committed = !isRootDisposed(host) && !isRootDisposed(root)
+          }
+        } catch (error) {
+          handleChildError(error, root)
+        }
+        if (!committed) release()
+      } finally {
+        popRoot(previous)
+      }
+      if (committed) flushOnMount(root)
+    } else {
+      nodes = [owner.createTextNode(read() as string)]
+      nodes = insertNodesBefore(parent, nodes, marker)
+    }
+  } catch (error) {
+    if (child) child.rollingBack = true
+    tryRollback(release, undefined)
+    handleEffectFailure(error, host)
+  }
+  registerRootCleanup(release)
+  return release
+}
+
+function insertDynamic(
+  parent: ParentNode & Node,
+  getValue: () => FictNode,
+  markerOrCreateElement?: Node | CreateElementFn,
+  createElementFn?: CreateElementFn,
+  reconcile?: typeof createVNodeReconciler,
+  materialize?: typeof materializeChild,
+): Cleanup {
+  // Supplying the collection operations only at the general entry keeps
+  // array reconciliation out of modules that only insert templates.
   const hostRoot = getCurrentRoot()
   const parentOwnerDocument = parent.ownerDocument ?? document
   let marker: Node
@@ -152,8 +250,8 @@ export function insert(
   // compiler cannot specialize its mapping operation. Keep their instances
   // under the insertion owner across successive evaluation roots.
   const reconcileKeys = (value: FictNode, root: RootContext, hydrating: boolean): boolean => {
-    if (!createFn || !Array.isArray(value) || !containsKeyedVNode(value)) return false
-    keyed ??= createVNodeReconciler(createFn, hostRoot, markerOwnerDocument)
+    if (!reconcile || !createFn || !Array.isArray(value) || !containsKeyedVNode(value)) return false
+    keyed ??= reconcile(createFn, hostRoot, markerOwnerDocument)
     const reconciler = keyed
     const plan = untrack(() => reconciler.prepare(value))
     try {
@@ -322,7 +420,8 @@ export function insert(
           (marker.previousSibling as Element).hasAttribute('data-fict-host')
             ? marker.previousSibling
             : null
-        const createValue = () => materializeChild(value, createFn, ownerDocument)
+        const createValue = () =>
+          materialize ? materialize(value, createFn, ownerDocument) : createFn!(value)
 
         let newNode: Node | Node[]
         if (hydrationScopeHost && parentNode) {
