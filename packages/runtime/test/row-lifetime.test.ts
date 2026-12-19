@@ -37,6 +37,32 @@ function mountRow(setup: (el: HTMLElement) => void) {
 }
 
 describe('keyed row ownership', () => {
+  it.skipIf(!collect)('does not retain a coerced text value in a live writer', async () => {
+    const version = createSignal(0)
+    let initial!: WeakRef<object>
+    const list = mountRow(el => {
+      __fictRowText(
+        el,
+        () => {
+          const current = version()
+          const value = { toString: () => String(current) }
+          if (!current) initial = new WeakRef(value)
+          return value
+        },
+        null,
+      )
+    })
+    try {
+      expect(list.startMarker.nextSibling?.textContent).toBe('0')
+      await collectGarbage()
+      expect(initial.deref()).toBeUndefined()
+      batch(() => version(1))
+      expect(list.startMarker.nextSibling?.textContent).toBe('1')
+    } finally {
+      list.dispose()
+    }
+  })
+
   it.skipIf(!collect)('releases a discarded first source while its row stays mounted', async () => {
     const revision = createSignal(0)
     let source = createSignal({ label: 'before' })

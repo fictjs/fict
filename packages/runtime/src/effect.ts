@@ -48,7 +48,12 @@ export function handleEffectFailure(err: unknown, root: RootContext | undefined)
 // Keeping the operations on shared functions avoids per-binding closures for
 // preparation, commit, cleanup, final disposal and the graph disposer.
 type Commit<T> = (value: T) => void | Cleanup
-type Write<T, S> = (target: S, value: T) => void
+// Only internal DOM writers receive this state. A user commit still receives
+// just its value. Keeping it on the effect gives each writer a private cache.
+interface WriteState {
+  previous: unknown
+}
+type Write<T, S> = (target: S, value: T, state: WriteState) => void
 
 // The graph and cleanup list share the node. A retained stop handle keeps
 // only this revocable pointer, even if one of the cleanups throws.
@@ -81,6 +86,7 @@ const ManagedEffect = /* @__PURE__ */ (() => {
     declare owner: EffectCleanupScope | undefined
     index = -1
     declare handle: StopHandle | undefined
+    declare previous: unknown
 
     get onDispose(): this | undefined {
       return this.index === released ? undefined : this
@@ -142,6 +148,7 @@ const ManagedEffect = /* @__PURE__ */ (() => {
   Object.assign(ManagedEffect.prototype, {
     cleanups: undefined,
     handle: undefined,
+    previous: undefined,
     owner: undefined,
   })
 
@@ -166,7 +173,7 @@ function commitRun<T, S>(node: ManagedEffect<T, S>): void {
   const { body, commit } = node
   try {
     if (commit && body !== noopCleanup) {
-      ;(commit as Write<T, S>)(body as S, node.value as T)
+      ;(commit as Write<T, S>)(body as S, node.value as T, node)
       return
     }
     const cleanup = commit ? (commit as Commit<T>)(node.value as T) : (body as Effect)()
@@ -265,6 +272,9 @@ const SnapshotEffect = /* @__PURE__ */ (() => {
     declare prevDep: Link | undefined
     declare nextDep: Link | undefined
     declare nextSub: Link | undefined
+    // Reserve the cache slot on this layout. Repeated text bindings should
+    // not allocate an extra property store on their first write.
+    override previous: unknown = undefined
 
     get sub(): this {
       return this

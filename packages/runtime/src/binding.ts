@@ -744,13 +744,8 @@ export function writeDOMAttribute(
   return true
 }
 
-interface TextProperty {
-  el: Element
-  previous: string | null | undefined | false
-}
-
-function writeTextProperty(state: TextProperty, value: unknown): void {
-  const { el, previous } = state
+function writeTextProperty(el: Element, value: unknown, state: { previous: unknown }): void {
+  const { previous } = state
   const next = value == null ? '' : value
   if (previous !== false && previous === value && el.textContent === next) return
   el.textContent = next as string
@@ -764,12 +759,7 @@ function writeTextProperty(state: TextProperty, value: unknown): void {
 /** @internal The compiler hoists just the reader. Each call still gets
  * its own graph node, DOM target, previous value and cleanup scope. */
 export function __fictRowText<T>(el: Element, read: (item: T) => unknown, item: T): void {
-  createSnapshotBinding<T, unknown, TextProperty>(
-    read,
-    item,
-    { el, previous: undefined },
-    writeTextProperty,
-  )
+  createSnapshotBinding(read, item, el, writeTextProperty)
 }
 
 export function __fictRowClass<T>(
@@ -793,12 +783,7 @@ export function bindProperty(
     // A fixed property needs no per-element property dictionary. Keep property
     // coercion (including booleans/objects) distinct from JSX text formatting,
     // and check the live DOM so an external mutation is repaired on the next run.
-    return createTargetBinding<unknown, TextProperty>(
-      getValue,
-      { el, previous: undefined },
-      writeTextProperty,
-      ownerOnly,
-    )
+    return createTargetBinding(getValue, el, writeTextProperty, ownerOnly)
   }
   return createRenderBinding(getValue, next => setProp(el, key, next), undefined, ownerOnly)
 }

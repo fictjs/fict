@@ -104,6 +104,36 @@ describe('shared snapshot readers', () => {
     root.dispose()
   })
 
+  it('keeps the last successful text write across failed reads and repairs external edits', () => {
+    const el = document.createElement('span')
+    const phase = createSignal(0)
+    const failure = new Error('read')
+    const raised = vi.fn()
+    const root = createRoot(() => {
+      registerErrorHandler(raised)
+      __fictRowText(
+        el,
+        text => {
+          if (phase() === 1) throw failure
+          return text
+        },
+        'unchanged',
+      )
+    })
+    try {
+      const original = el.firstChild
+      batch(() => phase(1))
+      expect(raised).toHaveBeenCalledWith(failure, { source: 'effect' })
+      batch(() => phase(2))
+      expect(el.firstChild).toBe(original)
+      el.textContent = 'outside'
+      batch(() => phase(3))
+      expect(el.textContent).toBe('unchanged')
+    } finally {
+      root.dispose()
+    }
+  })
+
   it('reports a failed read to the right root and retries on invalidation', () => {
     const fail = createSignal(true)
     const raised = vi.fn()
