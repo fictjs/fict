@@ -120,6 +120,12 @@ export function createPropsProxy<T extends Record<string, unknown>>(props: T): T
     ? createInvariantSafePropsTarget(props)
     : props
 
+  return proxyProps(props, target)
+}
+
+// Only the compiler passes a fresh, unshared object literal without
+// invariant-constrained getters. Preserve the same proxy traps and identity.
+export function proxyProps<T extends Record<string, unknown>>(props: T, target = props): T {
   const proxy = new Proxy(target, {
     get(target, prop, receiver) {
       const value = Reflect.get(target, prop, receiver)

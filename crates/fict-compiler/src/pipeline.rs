@@ -3809,6 +3809,7 @@ mod tests {
             );
         }
         for code in [
+            "import {render} from 'fict'; function Card(){return <span/>} render(()=> <Card key={1}/>,host);",
             "import {render} from 'other'; function Card(){return <span/>} render(()=> <Card/>,host);",
             "import {render} from 'fict'; function Card(){return <span/>} function start(render){render(()=> <Card/>,host)}",
             "import {render} from 'fict'; function Card(){return <span/>} function start(Card){render(()=> <Card/>,host)}",
@@ -3963,6 +3964,7 @@ mod tests {
             format!("{source} const saved = Label;"),
             format!("{source} Label = other;"),
             format!("{source} export function Svg(){{return <svg><Label/></svg>}}"),
+            source.replace("<Label id=", "<Label key={1} id="),
             source.replace("text=\"first\"", "text={read()}"),
             source.replace("text=\"first\"", "{...more}"),
             source.replace("text=\"first\"", "text={true}"),

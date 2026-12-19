@@ -15,8 +15,31 @@ import {
   template,
 } from '../src/internal'
 import { getCurrentRoot } from '../src/lifecycle'
+import { createPropsProxy, unwrapProps } from '../src/props'
+import { isNonReactiveFn } from '../src/function-markers'
 
 describe('compiled component template ownership', () => {
+  it('preserves the prop proxy identity and normalizes projected callbacks on demand', () => {
+    const click = () => 'called'
+    const input = { id: 'save', click }
+    const type = (props: Record<string, unknown>) => {
+      // Matchers can inspect proxy properties when rendering object values.
+      const before = isNonReactiveFn(click)
+      const handler = props.click
+      const after = isNonReactiveFn(click)
+      expect(before).toBe(false)
+      expect(handler).toBe(click)
+      expect(after).toBe(true)
+      expect(props).not.toBe(input)
+      expect(unwrapProps(props)).toBe(input)
+      expect(createPropsProxy(input)).toBe(props)
+      expect(createPropsProxy(props)).toBe(props)
+      expect(props.id).toBe('save')
+      return document.createElement('button')
+    }
+    expect(__fictCreateTemplate({ type, props: input }).nodeName).toBe('BUTTON')
+  })
+
   it('keeps the hook context, mount order and disposal of a template root', () => {
     const host = document.createElement('div')
     const make = template('<span></span>')

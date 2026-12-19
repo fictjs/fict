@@ -105,7 +105,7 @@ import {
   type RootContext,
 } from './lifecycle'
 import { toNodeArray } from './node-ops'
-import { createPropsProxy, unwrapProps } from './props'
+import { createPropsProxy, proxyProps, unwrapProps } from './props'
 import { runComponentRender } from './render-phase'
 import { tryRollback } from './rollback'
 import {
@@ -559,7 +559,9 @@ function createElementWithContext(
   return createNonComponentElement(vnode, namespace, ownerDocument)
 }
 
-type TemplateVNode = FictVNode & { type: (props: Record<string, unknown>) => Node }
+// Only closed roots with no attributes and leaves with compiler-built
+// literal props take this route. Keys and spreads use createElement.
+type TemplateVNode = FictVNode & { type: (props: Record<string, unknown>) => Node; key?: undefined }
 
 /** @internal Only for a compiler-verified component invocation. Hydration,
  * SSR markers, hook context and error handling stay on the component path. */
@@ -600,11 +602,12 @@ function createComponent(
   }
   const restoreHydrationClaims = suppressHydrationClaimsForPendingRepair(hydrationRepairToken)
 
-  const rawProps = unwrapProps(vnode.props ?? {}) as Record<string, unknown>
-  const baseProps =
-    vnode.key === undefined ? rawProps : createKeyedComponentProps(rawProps, vnode.key)
-
-  const props = createPropsProxy(baseProps)
+  const rawProps = materialize ? unwrapProps(vnode.props ?? {}) : (vnode.props ?? {})
+  const props = materialize
+    ? createPropsProxy(
+        vnode.key === undefined ? rawProps : createKeyedComponentProps(rawProps, vnode.key),
+      )
+    : proxyProps(rawProps)
   const componentType = (componentMeta?.id ?? component.name) || 'Anonymous'
   // Create a fresh hook context for this component instance.
   // This preserves slot state across re-renders driven by __fictRender.
