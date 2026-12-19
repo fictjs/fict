@@ -186,6 +186,10 @@ export function flushOnMount(root: RootContext): void {
     root[ROOT_MOUNT_PHASE] = 'mounted'
     return
   }
+  runMountCallbacks(root, cbs)
+}
+
+function runMountCallbacks(root: RootContext, cbs: LifecycleFn[]): void {
   root[ROOT_MOUNT_PHASE] = 'flushing'
   try {
     withRootContext(root, () => {
