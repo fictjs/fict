@@ -70,8 +70,10 @@ const ManagedEffect = /* @__PURE__ */ (() => {
     subs: Link | undefined = undefined
     declare cleanups: EffectCleanupScope['cleanups']
     value: T | undefined = undefined
-    owner: EffectCleanupScope | undefined = undefined
-    index = 0
+    // Root-owned effects already have a root pointer. Only a nested
+    // cleanup scope needs a distinct owner. A negative index is unregistered.
+    declare owner: EffectCleanupScope | undefined
+    index = -1
     onDispose: this | undefined = this
     prepare: EffectNode['prepare']
     declare handle: StopHandle | undefined
@@ -106,9 +108,11 @@ const ManagedEffect = /* @__PURE__ */ (() => {
       if (!this.onDispose) return
       this.onDispose = undefined
       if (this.handle) this.handle.node = undefined
-      const list = this.owner?.cleanups
-      if (list && !this.root?.destroying) unregisterCleanup(list, this.index, this)
-      this.owner = undefined
+      if (this.index >= 0 && !this.root?.destroying) {
+        const list = (this.owner ?? this.root)?.cleanups
+        if (list) unregisterCleanup(list, this.index, this)
+      }
+      if (this.owner) this.owner = undefined
       try {
         this.runCleanup()
       } finally {
@@ -117,7 +121,11 @@ const ManagedEffect = /* @__PURE__ */ (() => {
     }
   }
 
-  Object.assign(ManagedEffect.prototype, { cleanups: undefined, handle: undefined })
+  Object.assign(ManagedEffect.prototype, {
+    cleanups: undefined,
+    handle: undefined,
+    owner: undefined,
+  })
 
   return ManagedEffect
 })()
@@ -169,7 +177,7 @@ function createManagedEffect<T = void, S = never>(
   // A terminal root can run the cleanup synchronously during registration.
   if (node.disposed) return noopCleanup
   if (owner) {
-    node.owner = owner
+    if (owner !== node.root) node.owner = owner
     node.index = owner.cleanups!.length - 1
   }
   // Generated template statements discard the result. Their graph and
