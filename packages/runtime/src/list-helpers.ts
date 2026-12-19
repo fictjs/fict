@@ -496,104 +496,6 @@ function staticReader<T>(value: T): Signal<T> {
   } as Signal<T>
 }
 
-/**
- * Create a new keyed block with the given render function
- *
- * @param key - Unique key for this block
- * @param item - Initial item value
- * @param index - Initial index
- * @param render - Function that creates the DOM nodes and sets up bindings
- * @returns New KeyedBlock
- */
-function createKeyedBlock<T>(
-  key: ListKey,
-  identityKey: InternalListKey,
-  item: T,
-  index: number,
-  render: FineGrainedRenderItem<T>,
-  needsIndex = true,
-  hostRoot?: RootContext,
-  namespace?: ListNamespaceContext,
-  namespaceParent?: Node | null,
-  fallback?: typeof listFallback,
-  snapshot = false,
-): KeyedBlock<T> {
-  // The compiler can prove that a row reads its item exactly once, in
-  // an untracked initializer. Only live readers need a versioned cell.
-  const cell = snapshot ? undefined : createItemCell(item)
-
-  const indexSig = needsIndex ? createSignal(index) : undefined
-  const root = createRootContext(hostRoot)
-  if (namespaceParent) {
-    root.ownerDocument = resolveParentOwnerDocument(
-      namespaceParent,
-      root.ownerDocument ?? namespaceParent.ownerDocument ?? document,
-    )
-  }
-  if (namespace === 'parent') {
-    root.renderNamespace = resolveParentRenderNamespace(namespaceParent, root.renderNamespace)
-  } else if (namespace) {
-    root.renderNamespace = namespace
-  }
-  const nodeOwnerDocument = root.ownerDocument ?? hostRoot?.ownerDocument ?? document
-  const prevRoot = pushRoot(root)
-  let nodes: Node | Node[] | undefined
-
-  // First, isolate from parent effect to prevent child effects from being
-  // purged when the outer effect (e.g., performDiff) re-runs
-  const scope = createScopeNode()
-  const prevSub = setActiveSub(scope)
-
-  try {
-    try {
-      const rendered = render(
-        cell ? itemReader(cell) : staticReader(item),
-        indexSig ?? staticReader(index),
-        key,
-      )
-      // If render returns real DOM nodes/arrays, preserve them to avoid
-      // reparenting side-effects (tests may pre-insert them).
-      if (!fallback || isNodeLike(rendered, nodeOwnerDocument)) {
-        // The DOM brand has already been checked, including foreign realms.
-        // Only fragments need flattening (and hydration's claimed-node lookup).
-        const dom = rendered as Node
-        nodes = dom.nodeType === 11 ? toNodeArray(dom, nodeOwnerDocument) : dom
-      } else if (Array.isArray(rendered) && rendered.every(n => isNodeLike(n, nodeOwnerDocument))) {
-        nodes = flattenFragments(rendered)
-      } else {
-        const element = fallback.materialize(rendered, namespace, namespaceParent)
-        nodes = toNodeArray(element, nodeOwnerDocument)
-      }
-    } finally {
-      finishRenderScope(scope, nodes !== undefined)
-    }
-  } catch (error) {
-    tryRollback(destroyRoot, root, '[fict] Failed to roll back a keyed list block.')
-    try {
-      if (nodes) removeNodes(asNodeList(nodes))
-    } catch (cleanupError) {
-      reportRollbackFailure('[fict] Failed to remove a rejected keyed list block.', cleanupError)
-    }
-    throw error
-  } finally {
-    setActiveSub(prevSub)
-    popRoot(prevRoot)
-  }
-
-  if (snapshot && !needsIndex) return { key, identityKey, position: -1, nodes, root }
-  return {
-    key,
-    identityKey,
-    position: -1,
-    nodes,
-    root,
-    item: cell,
-    index: indexSig,
-    rawItem: item,
-    rawIndex: index,
-  }
-}
-
 // ============================================================================
 // Utilities
 // ============================================================================
@@ -671,7 +573,7 @@ export function __fictTemplateList<T>(
   namespace: Exclude<ListNamespaceContext, 'parent' | null | undefined>,
   // The same call falls back to createKeyedList, whose ninth parameter is mapDispatch.
   _mapDispatch: false = false,
-  snapshot = false,
+  snapshot?: boolean,
 ): KeyedListBinding {
   return createFineGrainedKeyedList(
     { getItems, keyFn, renderItem, hostRoot: getCurrentRoot() },
@@ -747,10 +649,13 @@ function createFineGrainedKeyedList<T>(
   endOverride?: Comment,
   skipHoles = false,
   namespace?: ListNamespaceContext,
-  mapDispatch = false,
+  mapDispatch?: boolean,
   fallback?: typeof listFallback,
-  snapshot = false,
+  snapshot?: boolean,
 ): KeyedListBinding {
+  // The compiler fixes this policy for the lifetime of a list. Keep both
+  // the forward update and its rollback out of snapshot-only bundles.
+  const updateInputs = snapshot && !needsIndex ? undefined : updateBlockInputs
   const owner = inputs?.hostRoot?.ownerDocument ?? document
   const container = createKeyedListContainer<T>(startOverride, endOverride, owner)
   const markerOwnerDocument = container.startMarker.ownerDocument ?? owner
@@ -766,6 +671,96 @@ function createFineGrainedKeyedList<T>(
   let effectStarted = false
   let startScheduled = false
   let initialHydrating = __fictIsHydrating()
+
+  // Close over the fixed list mode. Pass the renderer and owner explicitly
+  // so releasing the input record also releases those references.
+  function createKeyedBlock(
+    key: ListKey,
+    identityKey: InternalListKey,
+    item: T,
+    index: number,
+    render: FineGrainedRenderItem<T>,
+    hostRoot?: RootContext,
+    namespaceParent?: Node | null,
+  ): KeyedBlock<T> {
+    // The compiler can prove that a row reads its item exactly once, in
+    // an untracked initializer. Only live readers need a versioned cell.
+    const cell = snapshot ? undefined : createItemCell(item)
+
+    const indexSig = needsIndex ? createSignal(index) : undefined
+    const root = createRootContext(hostRoot)
+    if (namespaceParent) {
+      root.ownerDocument = resolveParentOwnerDocument(
+        namespaceParent,
+        root.ownerDocument ?? namespaceParent.ownerDocument ?? document,
+      )
+    }
+    if (namespace === 'parent') {
+      root.renderNamespace = resolveParentRenderNamespace(namespaceParent, root.renderNamespace)
+    } else if (namespace) {
+      root.renderNamespace = namespace
+    }
+    const nodeOwnerDocument = root.ownerDocument ?? hostRoot?.ownerDocument ?? document
+    const prevRoot = pushRoot(root)
+    let nodes: Node | Node[] | undefined
+
+    // First, isolate from parent effect to prevent child effects from being
+    // purged when the outer effect (e.g., performDiff) re-runs
+    const scope = createScopeNode()
+    const prevSub = setActiveSub(scope)
+
+    try {
+      try {
+        const rendered = render(
+          cell ? itemReader(cell) : staticReader(item),
+          indexSig ?? staticReader(index),
+          key,
+        )
+        // If render returns real DOM nodes/arrays, preserve them to avoid
+        // reparenting side-effects (tests may pre-insert them).
+        if (!fallback || isNodeLike(rendered, nodeOwnerDocument)) {
+          // The DOM brand has already been checked, including foreign realms.
+          // Only fragments need flattening (and hydration's claimed-node lookup).
+          const dom = rendered as Node
+          nodes = dom.nodeType === 11 ? toNodeArray(dom, nodeOwnerDocument) : dom
+        } else if (
+          Array.isArray(rendered) &&
+          rendered.every(n => isNodeLike(n, nodeOwnerDocument))
+        ) {
+          nodes = flattenFragments(rendered)
+        } else {
+          const element = fallback.materialize(rendered, namespace, namespaceParent)
+          nodes = toNodeArray(element, nodeOwnerDocument)
+        }
+      } finally {
+        finishRenderScope(scope, nodes !== undefined)
+      }
+    } catch (error) {
+      tryRollback(destroyRoot, root, '[fict] Failed to roll back a keyed list block.')
+      try {
+        if (nodes) removeNodes(asNodeList(nodes))
+      } catch (cleanupError) {
+        reportRollbackFailure('[fict] Failed to remove a rejected keyed list block.', cleanupError)
+      }
+      throw error
+    } finally {
+      setActiveSub(prevSub)
+      popRoot(prevRoot)
+    }
+
+    if (snapshot && !needsIndex) return { key, identityKey, position: -1, nodes, root }
+    return {
+      key,
+      identityKey,
+      position: -1,
+      nodes,
+      root,
+      item: cell,
+      index: indexSig,
+      rawItem: item,
+      rawIndex: index,
+    }
+  }
 
   const collectBetween = (): Node[] => {
     const nodes: Node[] = []
@@ -915,9 +910,11 @@ function createFineGrainedKeyedList<T>(
         }
         pruneDuplicateKeyIdentities(container, previousOccurrences)
       }
-      for (const previous of updatedBlocks ?? []) {
-        const { block, item, index } = previous
-        updateBlockInputs(block, item, index)
+      if (updateInputs && updatedBlocks) {
+        for (const previous of updatedBlocks) {
+          const { block, item, index } = previous
+          updateInputs(block, item, index)
+        }
       }
       if (patching && getUsableParent() === parent) {
         try {
@@ -990,19 +987,7 @@ function createFineGrainedKeyedList<T>(
           if (isDev && !inputs) break // A warning hook can dispose the list.
           identityKey = resolveDuplicateKey(container, key, (occurrences ??= new Map()))
         }
-        const block = createKeyedBlock<T>(
-          key,
-          identityKey,
-          item,
-          index,
-          renderItem,
-          needsIndex,
-          hostRoot,
-          namespace,
-          parent,
-          fallback,
-          snapshot,
-        )
+        const block = createKeyedBlock(key, identityKey, item, index, renderItem, hostRoot, parent)
         nextOrderedBlocks.push(block)
         if (!inputs) break
         block.position = entryIndex
@@ -1081,7 +1066,7 @@ function createFineGrainedKeyedList<T>(
         if (!Object.is(prevOrderedBlocks[matched]!.key, changedKey)) break
       }
       if (matched === prevCount) {
-        if (!isDev && snapshot && !needsIndex) return
+        if (!isDev && !updateInputs) return
         for (let i = 0; i < prevCount; i++) {
           const item = values[i]!
           const index = indices?.[i] ?? i
@@ -1089,7 +1074,7 @@ function createFineGrainedKeyedList<T>(
           if (isDev && !Object.is(block.key, block.identityKey)) {
             warnDuplicateListKey(block.key, 'rendering')
           }
-          if (hasInputs(block)) updateBlockInputs(block, item, index)
+          if (updateInputs && hasInputs(block)) updateInputs(block, item, index)
         }
         return
       }
@@ -1133,27 +1118,16 @@ function createFineGrainedKeyedList<T>(
 
         if (block) {
           if (
+            updateInputs &&
             hasInputs(block) &&
             (!Object.is(block.rawItem, item) || (block.index && block.rawIndex !== index))
           ) {
             ;(updatedBlocks ??= []).push({ block, item: block.rawItem, index: block.rawIndex })
-            updateBlockInputs(block, item, index)
+            updateInputs(block, item, index)
           }
         } else {
           // Create new block
-          block = createKeyedBlock<T>(
-            key,
-            identityKey,
-            item,
-            index,
-            renderItem,
-            needsIndex,
-            hostRoot,
-            namespace,
-            parent,
-            fallback,
-            snapshot,
-          )
+          block = createKeyedBlock(key, identityKey, item, index, renderItem, hostRoot, parent)
           createdBlocks.push(block)
           if (!inputs) break
           blocks.set(identityKey, block)

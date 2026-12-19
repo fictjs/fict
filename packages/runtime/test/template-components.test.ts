@@ -117,6 +117,54 @@ describe('compiled component template ownership', () => {
 
 describe('compiled template lists', () => {
   it.each([false, true])(
+    'restores live indices after a rejected template row (snapshot = %s)',
+    snapshot => {
+      const parent = document.createElement('section')
+      const start = document.createComment('start')
+      const end = document.createComment('end')
+      parent.append(start, end)
+      const rows = createSignal([
+        { id: 1, label: 'A' },
+        { id: 2, label: 'B' },
+      ])
+      const list = __fictTemplateList(
+        rows,
+        row => row.id,
+        (item, index, key) => {
+          if (key === 3) throw new Error('rejected')
+          const value = untrack(item)
+          const el = document.createElement('b')
+          bindProperty(el, 'textContent', () => (snapshot ? value : item()).label + index(), true)
+          return el
+        },
+        true,
+        start,
+        end,
+        true,
+        'html',
+        false,
+        snapshot,
+      )
+      try {
+        list.flush?.()
+        const a = parent.firstElementChild
+        const replacement = [
+          { id: 2, label: 'X' },
+          { id: 1, label: 'Y' },
+        ]
+        expect(() => batch(() => rows([...replacement, { id: 3, label: 'Z' }]))).toThrow('rejected')
+        expect(parent.firstElementChild).toBe(a)
+        expect(parent.textContent).toBe('A0B1')
+        batch(() => rows(replacement))
+        expect(parent.lastElementChild).toBe(a)
+        expect(parent.textContent).toBe(snapshot ? 'B0A1' : 'X0Y1')
+      } finally {
+        list.dispose()
+      }
+    },
+  )
+
+  it.each([false, true])(
     'retains the original snapshot across replacement and moves (live index = %s)',
     live => {
       const host = document.createElement('section')
