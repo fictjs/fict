@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { createSignal } from '../src/advanced'
 import { batch, onDestroy, onMount } from '../src/index'
-import { __fictEnterHydration, __fictExitHydration } from '../src/hydration'
+import { __fictEnterHydration, __fictExitHydration, withHydration } from '../src/hydration'
 import {
   __fictCreateTemplate,
   __fictDisableSSR,
   __fictEnableSSR,
   __fictRenderTemplate,
+  __fictTemplateList,
   __fictUseContext,
   __fictUseSignal,
   bindProperty,
@@ -88,4 +90,79 @@ describe('compiled component template ownership', () => {
     stop()
     expect(host.childNodes).toHaveLength(0)
   })
+})
+
+describe('compiled template lists', () => {
+  it.each([true, false])(
+    'keeps row ownership and identity across moves (hydrate = %s)',
+    hydrate => {
+      const doc = document.implementation.createHTMLDocument()
+      const host = doc.createElement('section')
+      host.innerHTML = hydrate ? '<!--start--><b>A</b><b>B</b><!--end-->' : '<!--start--><!--end-->'
+      const server = host.firstElementChild
+      const start = host.firstChild as Comment
+      const end = host.lastChild as Comment
+      const rows = createSignal([
+        { id: 1, value: 'A' },
+        { id: 2, value: 'B' },
+      ])
+      const detached: number[] = []
+      const make = template('<b></b>')
+      if (hydrate) __fictEnterHydration()
+      const list = __fictTemplateList(
+        rows,
+        row => row.id,
+        (read, _, key) => {
+          const node = make() as Element
+          bindProperty(node, 'textContent', () => read().value, true)
+          onDestroy(() => {
+            detached.push(Number(key))
+          })
+          return node
+        },
+        false,
+        start,
+        end,
+        true,
+        'html',
+      )
+      try {
+        if (hydrate) {
+          doc.body.appendChild(host)
+          withHydration(
+            doc.body,
+            () => {
+              expect(template('<section><!----><!----></section>')()).toBe(host)
+              list.flush?.()
+            },
+            { strictHydration: true },
+          )
+        } else list.flush?.()
+      } finally {
+        if (hydrate) __fictExitHydration()
+      }
+      try {
+        const a = host.firstElementChild!
+        expect(host.textContent).toBe('AB')
+        expect(a.ownerDocument).toBe(doc)
+        if (hydrate) expect(a).toBe(server)
+        batch(() =>
+          rows([
+            { id: 2, value: 'C' },
+            { id: 1, value: 'D' },
+          ]),
+        )
+        expect(host.lastElementChild).toBe(a)
+        expect(host.textContent).toBe('CD')
+        batch(() => rows([{ id: 1, value: 'E' }]))
+        expect(detached).toEqual([2])
+        expect(host.firstElementChild).toBe(a)
+        expect(a.textContent).toBe('E')
+      } finally {
+        list.dispose()
+      }
+      expect(detached).toEqual([2, 1])
+      expect(host.childNodes).toHaveLength(0)
+    },
+  )
 })

@@ -496,6 +496,7 @@ function createKeyedBlock<T>(
   hostRoot?: RootContext,
   namespace?: ListNamespaceContext,
   namespaceParent?: Node | null,
+  fallback?: typeof listFallback,
 ): KeyedBlock<T> {
   // Use versioned signal for all item types; avoid diffing proxy overhead for objects
   const cell = createItemCell(item)
@@ -527,19 +528,15 @@ function createKeyedBlock<T>(
       const rendered = render(itemReader(cell), indexSig ?? createStaticIndex(index), key)
       // If render returns real DOM nodes/arrays, preserve them to avoid
       // reparenting side-effects (tests may pre-insert them).
-      if (isNodeLike(rendered, nodeOwnerDocument)) {
+      if (!fallback || isNodeLike(rendered, nodeOwnerDocument)) {
         // The DOM brand has already been checked, including foreign realms.
         // Only fragments need flattening (and hydration's claimed-node lookup).
-        nodes = rendered.nodeType === 11 ? toNodeArray(rendered, nodeOwnerDocument) : rendered
+        const dom = rendered as Node
+        nodes = dom.nodeType === 11 ? toNodeArray(dom, nodeOwnerDocument) : dom
       } else if (Array.isArray(rendered) && rendered.every(n => isNodeLike(n, nodeOwnerDocument))) {
         nodes = flattenFragments(rendered)
       } else {
-        const element =
-          namespace === 'parent' && namespaceParent
-            ? createElementInParentNamespace(rendered, namespaceParent)
-            : namespace && namespace !== 'parent'
-              ? createElementInNamespace(rendered, namespace)
-              : createElement(rendered)
+        const element = fallback.materialize(rendered, namespace, namespaceParent)
         nodes = toNodeArray(element, nodeOwnerDocument)
       }
     } finally {
@@ -616,10 +613,47 @@ function reorderBySwap<T>(
   return true
 }
 
-/** Indices of the retained blocks that are already in their relative order. */
 // ============================================================================
 // High-Level List Binding (for compiler-generated code)
 // ============================================================================
+
+function materializeRow(
+  rendered: FictNode,
+  namespace?: ListNamespaceContext,
+  namespaceParent?: Node | null,
+) {
+  return namespace === 'parent' && namespaceParent
+    ? createElementInParentNamespace(rendered, namespaceParent)
+    : namespace && namespace !== 'parent'
+      ? createElementInNamespace(rendered, namespace)
+      : createElement(rendered)
+}
+
+// Only arbitrary row results and receivers with their own map need
+// the VNode renderer. Keep these imports out of a template-only bundle.
+const listFallback = { materialize: materializeRow, insert, createElement }
+
+/** @internal A statically dispatched array with a fixed DOM template row. */
+export function __fictTemplateList<T>(
+  getItems: () => T[],
+  keyFn: (item: T, index: number) => string | number,
+  renderItem: (...args: Parameters<FineGrainedRenderItem<T>>) => Node,
+  needsIndex: boolean,
+  start: Comment,
+  end: Comment,
+  skipHoles: boolean,
+  namespace: Exclude<ListNamespaceContext, 'parent' | null | undefined>,
+): KeyedListBinding {
+  return createFineGrainedKeyedList(
+    { getItems, keyFn, renderItem, hostRoot: getCurrentRoot() },
+    needsIndex,
+    start,
+    end,
+    skipHoles,
+    namespace,
+    false,
+  )
+}
 
 /**
  * Create a keyed list binding with automatic diffing and DOM updates.
@@ -654,6 +688,7 @@ export function createKeyedList<T>(
     !!skipHoles,
     namespace,
     !!mapDispatch,
+    listFallback,
   )
 }
 
@@ -682,6 +717,7 @@ function createFineGrainedKeyedList<T>(
   skipHoles = false,
   namespace?: ListNamespaceContext,
   mapDispatch = false,
+  fallback?: typeof listFallback,
 ): KeyedListBinding {
   const owner = inputs?.hostRoot?.ownerDocument ?? document
   const container = createKeyedListContainer<T>(startOverride, endOverride, owner)
@@ -771,7 +807,11 @@ function createFineGrainedKeyedList<T>(
     current?.dispose()
   }
 
-  const renderMapped = (parent: ParentNode & Node, receiver: unknown) => {
+  const renderMapped = (
+    parent: ParentNode & Node,
+    receiver: unknown,
+    renderer: typeof listFallback,
+  ) => {
     if (mapped) {
       mapped.receiver = receiver
       mapped.version(++mappedVersion)
@@ -792,14 +832,14 @@ function createFineGrainedKeyedList<T>(
     const prevSub = setActiveSub(undefined)
     const prevRoot = hostRoot ? pushRoot(hostRoot) : undefined
     try {
-      state.dispose = insert(
+      state.dispose = renderer.insert(
         parent,
         () => {
           state.version()
           return (state.receiver as { map(fn: typeof row): FictNode }).map(row)
         },
         container.endMarker,
-        createElement,
+        renderer.createElement,
       )
     } finally {
       if (hostRoot) popRoot(prevRoot)
@@ -924,6 +964,7 @@ function createFineGrainedKeyedList<T>(
           hostRoot,
           namespace,
           parent,
+          fallback,
         )
         nextOrderedBlocks.push(block)
         if (!inputs) break
@@ -1068,6 +1109,7 @@ function createFineGrainedKeyedList<T>(
             hostRoot,
             namespace,
             parent,
+            fallback,
           )
           createdBlocks.push(block)
           if (!inputs) break
@@ -1208,13 +1250,13 @@ function createFineGrainedKeyedList<T>(
       // Read the current branch before mutating any row or reconciliation buffer.
       const newItems = getItems()
       if (!inputs) return
-      if (mapDispatch && !inheritsArrayMap(newItems)) {
+      if (mapDispatch && fallback && !inheritsArrayMap(newItems)) {
         if (!mapped) {
           const failure = clearRows(parent)
           if (failure) throw failure.error
           if (!inputs) return
         }
-        renderMapped(parent, newItems)
+        renderMapped(parent, newItems, fallback)
         return
       }
       releaseMapped()
