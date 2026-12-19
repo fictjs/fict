@@ -246,6 +246,23 @@ function createRenderTeardown(
  * ```
  */
 export function render(view: () => FictNode, container: HTMLElement): () => void {
+  return renderView(view, container, createElement)
+}
+
+/** @internal The compiler proved that this local component returns a DOM
+ * template. Pass only that conversion to the shared render transaction. */
+export function __fictRenderTemplate(
+  view: () => TemplateVNode,
+  container: HTMLElement,
+): () => void {
+  return renderView(view, container, __fictCreateTemplate)
+}
+
+function renderView<T extends FictNode>(
+  view: () => T,
+  container: HTMLElement,
+  materialize: (value: T) => Node,
+): () => void {
   const root = createRootContext()
   const mountBoundary = { shouldDefer: deferMount }
   root.mountBoundary = mountBoundary
@@ -260,10 +277,10 @@ export function render(view: () => FictNode, container: HTMLElement): () => void
         // Keep component lifecycle ownership inside this independent root.
         if (__fictIsHydrating()) {
           hydrateChildren(container, () => {
-            dom = createElement(output)
+            dom = materialize(output)
           })
         } else {
-          dom = createElement(output)
+          dom = materialize(output)
         }
       })
     } finally {
@@ -531,135 +548,160 @@ function createElementWithContext(
 
   // Function component
   if (typeof vnode.type === 'function') {
-    const component = vnode.type
-    const componentMeta = __fictGetComponentMeta(component)
-    let hydrationRepairToken: object | null = null
-    if (isHydratingActive() && !componentHostClaimed) {
-      const eagerRange = claimEagerComponentRange()
-      if (eagerRange) {
-        hydrateRange(eagerRange.start.nextSibling, eagerRange.end, ownerDocument, () =>
-          createElementWithContext(node, namespace, ownerDocument, true),
-        )
-        return hydratedRangeFragment(eagerRange.start, eagerRange.end) as DOMElement
-      }
-      if (componentMeta?.id) {
-        const scopeHost = claimResumableScopeHost(componentMeta.id)
-        if (scopeHost) return scopeHost as DOMElement
-      }
-      const eagerHost = claimEagerComponentHost()
-      if (eagerHost) {
-        hydrateChildren(eagerHost, () =>
-          createElementWithContext(node, namespace, ownerDocument, true),
-        )
-        return eagerHost as DOMElement
-      }
-      hydrationRepairToken = getPendingHydrationRepairToken()
+    return createComponent(
+      vnode,
+      namespace,
+      ownerDocument,
+      createElementWithContext,
+      componentHostClaimed,
+    )
+  }
+  return createNonComponentElement(vnode, namespace, ownerDocument)
+}
+
+type TemplateVNode = FictVNode & { type: (props: Record<string, unknown>) => Node }
+
+/** @internal Only for a compiler-verified component invocation. Hydration,
+ * SSR markers, hook context and error handling stay on the component path. */
+export function __fictCreateTemplate(node: TemplateVNode): DOMElement {
+  return createComponent(node, getCurrentRoot()?.renderNamespace ?? null, resolveOwnerDocument())
+}
+
+function createComponent(
+  vnode: FictVNode,
+  namespace: NamespaceContext,
+  ownerDocument: Document,
+  materialize?: typeof createElementWithContext,
+  componentHostClaimed = false,
+): DOMElement {
+  const component = vnode.type as (props: Record<string, unknown>) => FictNode
+  const componentMeta = __fictGetComponentMeta(component)
+  let hydrationRepairToken: object | null = null
+  if (isHydratingActive() && !componentHostClaimed) {
+    const claimComponent = () =>
+      materialize
+        ? materialize(vnode, namespace, ownerDocument, true)
+        : createComponent(vnode, namespace, ownerDocument, undefined, true)
+    const eagerRange = claimEagerComponentRange()
+    if (eagerRange) {
+      hydrateRange(eagerRange.start.nextSibling, eagerRange.end, ownerDocument, claimComponent)
+      return hydratedRangeFragment(eagerRange.start, eagerRange.end) as DOMElement
     }
-    const restoreHydrationClaims = suppressHydrationClaimsForPendingRepair(hydrationRepairToken)
-
-    const rawProps = unwrapProps(vnode.props ?? {}) as Record<string, unknown>
-    const baseProps =
-      vnode.key === undefined ? rawProps : createKeyedComponentProps(rawProps, vnode.key)
-
-    const props = createPropsProxy(baseProps)
-    const componentType = (componentMeta?.id ?? component.name) || 'Anonymous'
-    // Create a fresh hook context for this component instance.
-    // This preserves slot state across re-renders driven by __fictRender.
-    const hook = isDev ? getDevtoolsHook() : undefined
-    const componentName = component.name || 'Anonymous'
-    const parentId = hook ? __fictGetCurrentComponentId() : undefined
-    const componentId = hook ? nextComponentId++ : undefined
-
-    // Register component
-    if (hook?.registerComponent && componentId !== undefined) {
-      hook.registerComponent(componentId, componentName, parentId)
+    if (componentMeta?.id) {
+      const scopeHost = claimResumableScopeHost(componentMeta.id)
+      if (scopeHost) return scopeHost as DOMElement
     }
-
-    const ctx = __fictPushContext()
-    const asyncErrorScope = ctx as { asyncFailure?: { error: unknown } | undefined }
-    let setupCompleted = false
-    if (componentId !== undefined) {
-      ctx.componentId = componentId
-      if (parentId !== undefined) {
-        ctx.parentId = parentId
-      }
+    const eagerHost = claimEagerComponentHost()
+    if (eagerHost) {
+      hydrateChildren(eagerHost, claimComponent)
+      return eagerHost as DOMElement
     }
+    hydrationRepairToken = getPendingHydrationRepairToken()
+  }
+  const restoreHydrationClaims = suppressHydrationClaimsForPendingRepair(hydrationRepairToken)
 
-    try {
-      const renderRoot = getCurrentRoot()
-      const previousRenderNamespace = renderRoot?.renderNamespace
-      if (renderRoot) renderRoot.renderNamespace = namespace
-      let rendered: FictNode
-      try {
-        rendered = withAsyncErrorScope(asyncErrorScope, () =>
-          runComponentRender(() => component(props)),
-        )
-        setupCompleted = true
-      } finally {
-        if (renderRoot) renderRoot.renderNamespace = previousRenderNamespace
-      }
-      let mountElements: HTMLElement[] | undefined
+  const rawProps = unwrapProps(vnode.props ?? {}) as Record<string, unknown>
+  const baseProps =
+    vnode.key === undefined ? rawProps : createKeyedComponentProps(rawProps, vnode.key)
 
-      if (hook && componentId !== undefined) {
-        hook.componentRender?.(componentId)
-      }
+  const props = createPropsProxy(baseProps)
+  const componentType = (componentMeta?.id ?? component.name) || 'Anonymous'
+  // Create a fresh hook context for this component instance.
+  // This preserves slot state across re-renders driven by __fictRender.
+  const hook = isDev ? getDevtoolsHook() : undefined
+  const componentName = component.name || 'Anonymous'
+  const parentId = hook ? __fictGetCurrentComponentId() : undefined
+  const componentId = hook ? nextComponentId++ : undefined
 
-      // Register lifecycle hooks
-      if (hook && componentId !== undefined) {
-        onMount(() => {
-          hook.componentMount?.(componentId, mountElements)
-        })
-        onCleanup(() => hook.componentUnmount?.(componentId))
-      }
-      // Check the mode before rendering any children. Nested renders can
-      // enter a different SSR session.
-      const makeHost =
-        createScopeHost && __fictIsResumable() && !__fictIsHydrating() ? createScopeHost : undefined
-      const content = createElementWithContext(rendered, namespace, ownerDocument)
-      const componentRoot = makeHost
-        ? makeHost(content, namespace, ownerDocument, ctx, componentType, rawProps, componentMeta)
-        : content
-      if (hook && componentId !== undefined) {
-        mountElements = collectComponentMountElements(componentRoot)
-        annotateComponentElements(mountElements, componentId, componentName)
-      }
-      if (makeHost) return componentRoot
-      if (__fictIsSSR()) {
-        const range = ownerDocument.createDocumentFragment()
-        range.append(
-          ownerDocument.createComment('fict:component-start'),
-          componentRoot,
-          ownerDocument.createComment('fict:component-end'),
-        )
-        return range as DOMElement
-      }
-      restoreHydrationClaims()
-      return finalizePendingHydrationRepair(hydrationRepairToken, componentRoot) as DOMElement
-    } catch (err) {
-      restoreHydrationClaims()
-      abandonPendingHydrationRepair(hydrationRepairToken)
-      if (isAsyncRejection(err, asyncErrorScope)) {
-        registerAsyncRejection(err)
-        throw err
-      }
-      if (!setupCompleted && isAsyncPending(err)) {
-        const failure = new Error(
-          '[fict] A pending async value needs a reactive render consumer. Read it in a binding or createAsyncEffect; synchronous component setup cannot resume after a thrown read.',
-        )
-        Object.defineProperty(failure, 'cause', { value: err, configurable: true })
-        throw failure
-      }
-      if (handleSuspend(err as any)) {
-        return ownerDocument.createComment('fict:suspend')
-      }
-      throw err
-    } finally {
-      restoreHydrationClaims()
-      __fictPopContext()
+  // Register component
+  if (hook?.registerComponent && componentId !== undefined) {
+    hook.registerComponent(componentId, componentName, parentId)
+  }
+
+  const ctx = __fictPushContext()
+  const asyncErrorScope = ctx as { asyncFailure?: { error: unknown } | undefined }
+  let setupCompleted = false
+  if (componentId !== undefined) {
+    ctx.componentId = componentId
+    if (parentId !== undefined) {
+      ctx.parentId = parentId
     }
   }
 
-  return createNonComponentElement(vnode, namespace, ownerDocument)
+  try {
+    const renderRoot = getCurrentRoot()
+    const previousRenderNamespace = renderRoot?.renderNamespace
+    if (renderRoot) renderRoot.renderNamespace = namespace
+    let rendered: FictNode
+    try {
+      rendered = withAsyncErrorScope(asyncErrorScope, () =>
+        runComponentRender(() => component(props)),
+      )
+      setupCompleted = true
+    } finally {
+      if (renderRoot) renderRoot.renderNamespace = previousRenderNamespace
+    }
+    let mountElements: HTMLElement[] | undefined
+
+    if (hook && componentId !== undefined) {
+      hook.componentRender?.(componentId)
+    }
+
+    // Register lifecycle hooks
+    if (hook && componentId !== undefined) {
+      onMount(() => {
+        hook.componentMount?.(componentId, mountElements)
+      })
+      onCleanup(() => hook.componentUnmount?.(componentId))
+    }
+    // Check the mode before rendering any children. Nested renders can
+    // enter a different SSR session.
+    const makeHost =
+      createScopeHost && __fictIsResumable() && !__fictIsHydrating() ? createScopeHost : undefined
+    const content = materialize
+      ? materialize(rendered, namespace, ownerDocument)
+      : (rendered as DOMElement)
+    const componentRoot = makeHost
+      ? makeHost(content, namespace, ownerDocument, ctx, componentType, rawProps, componentMeta)
+      : content
+    if (hook && componentId !== undefined) {
+      mountElements = collectComponentMountElements(componentRoot)
+      annotateComponentElements(mountElements, componentId, componentName)
+    }
+    if (makeHost) return componentRoot
+    if (__fictIsSSR()) {
+      const range = ownerDocument.createDocumentFragment()
+      range.append(
+        ownerDocument.createComment('fict:component-start'),
+        componentRoot,
+        ownerDocument.createComment('fict:component-end'),
+      )
+      return range as DOMElement
+    }
+    restoreHydrationClaims()
+    return finalizePendingHydrationRepair(hydrationRepairToken, componentRoot) as DOMElement
+  } catch (err) {
+    restoreHydrationClaims()
+    abandonPendingHydrationRepair(hydrationRepairToken)
+    if (isAsyncRejection(err, asyncErrorScope)) {
+      registerAsyncRejection(err)
+      throw err
+    }
+    if (!setupCompleted && isAsyncPending(err)) {
+      const failure = new Error(
+        '[fict] A pending async value needs a reactive render consumer. Read it in a binding or createAsyncEffect; synchronous component setup cannot resume after a thrown read.',
+      )
+      Object.defineProperty(failure, 'cause', { value: err, configurable: true })
+      throw failure
+    }
+    if (handleSuspend(err as any)) {
+      return ownerDocument.createComment('fict:suspend')
+    }
+    throw err
+  } finally {
+    restoreHydrationClaims()
+    __fictPopContext()
+  }
 }
 
 // Keep the generic fragment and intrinsic fallback out of the common path
