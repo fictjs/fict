@@ -58,59 +58,70 @@ function stop(this: StopHandle): void {
   this.node?.[disposeRegistration]()
 }
 
-class ManagedEffect<T, S = never> implements EffectNode, EffectCleanupScope {
-  root = getCurrentRoot()
-  flags = 0
-  disposed = false
-  deps: Link | undefined = undefined
-  depsTail: Link | undefined = undefined
-  subs: Link | undefined = undefined
-  cleanups: EffectCleanupScope['cleanups'] = undefined
-  value: T | undefined = undefined
-  owner: EffectCleanupScope | undefined = undefined
-  index = 0
-  onDispose: this | undefined = this
-  prepare: EffectNode['prepare']
-  handle: StopHandle | undefined = undefined
+// An owned DOM effect usually allocates neither a stop handle nor
+// cleanup storage. Shadow these defaults only for the effects that do.
+const ManagedEffect = /* @__PURE__ */ (() => {
+  class ManagedEffect<T, S = never> implements EffectNode, EffectCleanupScope {
+    root = getCurrentRoot()
+    flags = 0
+    disposed = false
+    deps: Link | undefined = undefined
+    depsTail: Link | undefined = undefined
+    subs: Link | undefined = undefined
+    declare cleanups: EffectCleanupScope['cleanups']
+    value: T | undefined = undefined
+    owner: EffectCleanupScope | undefined = undefined
+    index = 0
+    onDispose: this | undefined = this
+    prepare: EffectNode['prepare']
+    declare handle: StopHandle | undefined
 
-  constructor(
-    public body: Effect | S,
-    public read: (() => T) | undefined,
-    public commit: Commit<T> | Write<T, S> | undefined,
-  ) {
-    this.prepare = read ? prepareRun : undefined
-  }
+    constructor(
+      public body: Effect | S,
+      public read: (() => T) | undefined,
+      public commit: Commit<T> | Write<T, S> | undefined,
+    ) {
+      this.prepare = read ? prepareRun : undefined
+    }
 
-  runCleanup(): void {
-    const pending = this.cleanups
-    this.cleanups = undefined
-    if (pending) runCleanupList(pending, this.root)
-  }
+    runCleanup(): void {
+      const pending = this.cleanups
+      if (pending) {
+        this.cleanups = undefined
+        runCleanupList(pending, this.root)
+      }
+    }
 
-  fn(): void {
-    if (!this.onDispose) return
-    try {
-      withEffectCleanups(this, commitRun)
-    } finally {
-      // Self-disposal can be followed by a late cleanup returned by the body.
-      if (!this.onDispose) this.runCleanup()
+    fn(): void {
+      if (!this.onDispose) return
+      try {
+        withEffectCleanups(this, commitRun)
+      } finally {
+        // Self-disposal can be followed by a late cleanup returned by the body.
+        if (!this.onDispose) this.runCleanup()
+      }
+    }
+
+    [disposeRegistration](): void {
+      if (!this.onDispose) return
+      this.onDispose = undefined
+      if (this.handle) this.handle.node = undefined
+      const list = this.owner?.cleanups
+      if (list && !this.root?.destroying) unregisterCleanup(list, this.index, this)
+      this.owner = undefined
+      try {
+        this.runCleanup()
+      } finally {
+        if (!this.disposed) disposeEffectNode(this)
+      }
     }
   }
 
-  [disposeRegistration](): void {
-    if (!this.onDispose) return
-    this.onDispose = undefined
-    if (this.handle) this.handle.node = undefined
-    const list = this.owner?.cleanups
-    if (list && !this.root?.destroying) unregisterCleanup(list, this.index, this)
-    this.owner = undefined
-    try {
-      this.runCleanup()
-    } finally {
-      if (!this.disposed) disposeEffectNode(this)
-    }
-  }
-}
+  Object.assign(ManagedEffect.prototype, { cleanups: undefined, handle: undefined })
+
+  return ManagedEffect
+})()
+type ManagedEffect<T, S = never> = InstanceType<typeof ManagedEffect<T, S>>
 
 function prepareRun<T>(this: ManagedEffect<T>): boolean {
   if (!this.onDispose) return false
