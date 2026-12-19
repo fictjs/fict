@@ -336,17 +336,22 @@ export interface ReactiveSystem {
 // ============================================================================
 // Flags
 // ============================================================================
-const Mutable = 1
-const Watching = 2
-const Running = 4
-const Recursed = 8
-const Dirty = 16
-const Pending = 32
-// Pre-computed combinations
-const MutableDirty = 17
-const MutablePending = 33
-const MutableRunning = 5
-const WatchingRunning = 6
+// Keep these local so the runtime build can inline the bit masks. The
+// public flag table below still exposes ordinary numbers.
+enum Flags {
+  Mutable = 1,
+  Watching = 2,
+  Running = 4,
+  Recursed = 8,
+  Dirty = 16,
+  Pending = 32,
+  MutableDirty = Mutable | Dirty,
+  MutablePending = Mutable | Pending,
+  MutableRunning = Mutable | Running,
+  WatchingRunning = Watching | Running,
+  SelfNotified = Recursed | Pending,
+}
+
 // Global state
 let cycle = 0
 let batchDepth = 0
@@ -369,8 +374,10 @@ let transitions: { queue: EffectNode[]; active: boolean } | undefined
 const cleanupSnapshotNodes: (SignalNode | ComputedNode)[] = []
 let unobservedSignal: SignalNode | undefined
 let otherUnobservedSignals: Set<SignalNode> | undefined
-const QueuedLow = 1
-const QueuedHigh = 2
+enum Priority {
+  Low = 1,
+  High = 2,
+}
 const enqueueMicrotask =
   typeof queueMicrotask === 'function'
     ? queueMicrotask
@@ -384,12 +391,12 @@ const EFFECT_MARKER = /* @__PURE__ */ Symbol.for('fict:effect')
 const EFFECT_SCOPE_MARKER = /* @__PURE__ */ Symbol.for('fict:effectScope')
 export const ReactiveFlags = {
   None: 0,
-  Mutable,
-  Watching,
-  RecursedCheck: Running,
-  Recursed,
-  Dirty,
-  Pending,
+  Mutable: Flags.Mutable as number,
+  Watching: Flags.Watching as number,
+  RecursedCheck: Flags.Running as number,
+  Recursed: Flags.Recursed as number,
+  Dirty: Flags.Dirty as number,
+  Pending: Flags.Pending as number,
 }
 // ============================================================================
 // createReactiveSystem - Support for custom systems
@@ -414,11 +421,11 @@ export function createReactiveSystem({
       let flags = sub.flags
 
       if (!(flags & 60)) {
-        sub.flags = flags | Pending
+        sub.flags = flags | Flags.Pending
       } else if (!(flags & 12)) {
         flags = 0
-      } else if (!(flags & Running)) {
-        sub.flags = (flags & ~Recursed) | Pending
+      } else if (!(flags & Flags.Running)) {
+        sub.flags = (flags & ~Flags.Recursed) | Flags.Pending
       } else if (!(flags & 48)) {
         let vlink = sub.depsTail
         let valid = false
@@ -431,7 +438,7 @@ export function createReactiveSystem({
         }
         if (valid) {
           sub.flags = flags | 40
-          flags &= Mutable
+          flags &= Flags.Mutable
         } else {
           flags = 0
         }
@@ -439,9 +446,9 @@ export function createReactiveSystem({
         flags = 0
       }
 
-      if (flags & Watching) notifyFn(sub)
+      if (flags & Flags.Watching) notifyFn(sub)
 
-      if (flags & Mutable) {
+      if (flags & Flags.Mutable) {
         const subSubs = sub.subs
         if (subSubs !== undefined) {
           const nextSub = subSubs.nextSub
@@ -481,9 +488,9 @@ export function createReactiveSystem({
       const dep = link.dep
       const depFlags = dep.flags
 
-      if (sub.flags & Dirty) {
+      if (sub.flags & Flags.Dirty) {
         dirty = true
-      } else if ((depFlags & MutableDirty) === MutableDirty) {
+      } else if ((depFlags & Flags.MutableDirty) === Flags.MutableDirty) {
         if (update(dep)) {
           const subs = dep.subs
           if (subs !== undefined && subs.nextSub !== undefined) {
@@ -491,7 +498,7 @@ export function createReactiveSystem({
           }
           dirty = true
         }
-      } else if ((depFlags & MutablePending) === MutablePending) {
+      } else if ((depFlags & Flags.MutablePending) === Flags.MutablePending) {
         if (!dep.deps) {
           const nextDep = link.nextDep
           if (nextDep !== undefined) {
@@ -534,7 +541,7 @@ export function createReactiveSystem({
           }
           dirty = false
         } else {
-          sub.flags &= ~Pending
+          sub.flags &= ~Flags.Pending
         }
 
         sub = link.sub
@@ -553,9 +560,9 @@ export function createReactiveSystem({
     do {
       const sub = link.sub
       const flags = sub.flags
-      if ((flags & 48) === Pending) {
-        sub.flags = flags | Dirty
-        if ((flags & 6) === Watching) notifyFn(sub)
+      if ((flags & 48) === Flags.Pending) {
+        sub.flags = flags | Flags.Dirty
+        if ((flags & 6) === Flags.Watching) notifyFn(sub)
       }
       link = link.nextSub
     } while (link !== undefined)
@@ -695,18 +702,18 @@ function unwatched(dep: ReactiveNode): void {
   if (memoGraph && 'getter' in dep && dep.getter !== undefined && dep.disposed === true) {
     return
   }
-  if (!(dep.flags & Mutable)) {
+  if (!(dep.flags & Flags.Mutable)) {
     disposeNode(dep)
   } else if (memoGraph && 'getter' in dep && dep.getter !== undefined) {
     if (dep.retainDependencies) return
     transitionTracking?.release(dep)
     dep.depsTail = undefined
-    dep.flags = MutableDirty
+    dep.flags = Flags.MutableDirty
     purgeDeps(dep)
   } else {
     // A late unsubscribe can only release the same observer.
     if (isKeyedSignal(dep) && dep.keyMap.remove(dep)) return
-    if (dep.flags & Dirty && 'currentValue' in dep) settleUnobservedSignal(dep)
+    if (dep.flags & Flags.Dirty && 'currentValue' in dep) settleUnobservedSignal(dep)
   }
 }
 /**
@@ -716,8 +723,8 @@ function unwatched(dep: ReactiveNode): void {
 function propagate(firstLink: Link): void {
   // One idle watcher needs no graph walk or transition promotion.
   const sub = firstLink.sub
-  if (!firstLink.nextSub && sub.flags === Watching) {
-    sub.flags = Watching | Pending
+  if (!firstLink.nextSub && sub.flags === Flags.Watching) {
+    sub.flags = Flags.Watching | Flags.Pending
     notify(sub)
     return
   }
@@ -733,16 +740,16 @@ function propagateGraph(firstLink: Link): void {
   top: for (;;) {
     const sub = link.sub
     let flags = sub.flags
-    if (flags & Pending && transitions?.queue.length && !transitions.active) {
+    if (flags & Flags.Pending && transitions?.queue.length && !transitions.active) {
       promoted = promotePending(sub, promoted)
     }
 
     if (!(flags & 60)) {
-      sub.flags = flags | Pending
+      sub.flags = flags | Flags.Pending
     } else if (!(flags & 12)) {
       flags = 0
-    } else if (!(flags & Running)) {
-      sub.flags = (flags & ~Recursed) | Pending
+    } else if (!(flags & Flags.Running)) {
+      sub.flags = (flags & ~Flags.Recursed) | Flags.Pending
     } else if (!(flags & 48)) {
       let vlink = sub.depsTail
       let valid = false
@@ -755,7 +762,7 @@ function propagateGraph(firstLink: Link): void {
       }
       if (valid) {
         sub.flags = flags | 40
-        flags &= Mutable
+        flags &= Flags.Mutable
       } else {
         flags = 0
       }
@@ -763,9 +770,9 @@ function propagateGraph(firstLink: Link): void {
       flags = 0
     }
 
-    if (flags & Watching) notify(sub)
+    if (flags & Flags.Watching) notify(sub)
 
-    if (memoGraph && flags & Mutable) {
+    if (memoGraph && flags & Flags.Mutable) {
       ;(sub as ComputedNode).onInvalidate?.()
       const subSubs = sub.subs
       if (subSubs !== undefined) {
@@ -811,8 +818,9 @@ function promotePending(
   sub: ReactiveNode,
   pending: Set<ReactiveNode> | undefined,
 ): Set<ReactiveNode> | undefined {
-  if ((sub as EffectNode).queuedPriority === QueuedLow) notify(sub)
-  else if ((sub.flags & MutablePending) === MutablePending) (pending ??= new Set()).add(sub)
+  if ((sub as EffectNode).queuedPriority === Priority.Low) notify(sub)
+  else if ((sub.flags & Flags.MutablePending) === Flags.MutablePending)
+    (pending ??= new Set()).add(sub)
   return pending
 }
 
@@ -928,12 +936,12 @@ function runTransitionWork<T>(this: TransitionWork, fn: () => T): T {
 function checkDirty(firstLink: Link, sub: ReactiveNode): boolean {
   let link: Link | undefined = firstLink
   do {
-    if (sub.flags & Dirty) return true
+    if (sub.flags & Flags.Dirty) return true
     const dep = link.dep
     const flags = dep.flags
-    if ((flags & MutableDirty) === MutableDirty) {
+    if ((flags & Flags.MutableDirty) === Flags.MutableDirty) {
       if (refreshDirtyDependency(dep)) return true
-    } else if (memoGraph && (flags & MutablePending) === MutablePending) {
+    } else if (memoGraph && (flags & Flags.MutablePending) === Flags.MutablePending) {
       return memoGraph.check(link, sub)
     }
     // User equality may reenter. Read the next edge only after refreshing.
@@ -959,11 +967,11 @@ function checkDirtyGraph(firstLink: Link, sub: ReactiveNode): boolean {
     const dep = link.dep
     const depFlags = dep.flags
 
-    if (sub.flags & Dirty) {
+    if (sub.flags & Flags.Dirty) {
       dirty = true
-    } else if ((depFlags & MutableDirty) === MutableDirty) {
+    } else if ((depFlags & Flags.MutableDirty) === Flags.MutableDirty) {
       dirty = refreshDirtyDependency(dep)
-    } else if ((depFlags & MutablePending) === MutablePending) {
+    } else if ((depFlags & Flags.MutablePending) === Flags.MutablePending) {
       if (!dep.deps) {
         // No dependencies to check, skip this node
         const nextDep = link.nextDep
@@ -1010,7 +1018,7 @@ function checkDirtyGraph(firstLink: Link, sub: ReactiveNode): boolean {
         }
         dirty = false
       } else {
-        sub.flags &= ~Pending
+        sub.flags &= ~Flags.Pending
         // No getter ran to consume its causes. Do not attach them to the
         // next independent write while the original transition is still open.
         transitionTracking?.release(sub)
@@ -1048,11 +1056,11 @@ function shallowPropagate(firstLink: Link): void {
   do {
     const sub = link.sub
     const flags = sub.flags
-    if ((flags & 48) === Pending) {
+    if ((flags & 48) === Flags.Pending) {
       // Confirming a change on read must not turn transition work into
       // urgent work. Writes already handle promotion in propagate().
-      sub.flags = flags | Dirty
-      if ((flags & 6) === Watching) notify(sub)
+      sub.flags = flags | Flags.Dirty
+      if ((flags & 6) === Flags.Watching) notify(sub)
     }
     link = link.nextSub
   } while (link !== undefined)
@@ -1084,17 +1092,17 @@ function valuesDiffer<T>(
 function notify(effect: ReactiveNode): void {
   // Most notifications have no watching parent. Only nested effects need a
   // stack so their owner can dispose stale children before they run.
-  const priority = transitions?.active ? QueuedLow : QueuedHigh
+  const priority = transitions?.active ? Priority.Low : Priority.High
   let children: EffectNode[] | undefined
   for (;;) {
-    effect.flags &= ~Watching
+    effect.flags &= ~Flags.Watching
     const parent = effect.subs?.sub
     // An already queued owner no longer has Watching set. An urgent child
     // must still promote that owner before it can run against stale state.
     if (
       !parent ||
-      (!(parent.flags & Watching) &&
-        (priority !== QueuedHigh || (parent as EffectNode).queuedPriority !== QueuedLow))
+      (!(parent.flags & Flags.Watching) &&
+        (priority !== Priority.High || (parent as EffectNode).queuedPriority !== Priority.Low))
     )
       break
     ;(children ??= []).push(effect as EffectNode)
@@ -1116,15 +1124,15 @@ function queueEffect(effect: EffectNode, priority: 1 | 2): void {
     // made on its inputs. Revisit only when a checked source changes.
     if (checkedSelectors?.has(effect)) checkedSelectors = undefined
   }
-  if (priority === QueuedHigh) {
-    if (effect.queuedPriority === QueuedHigh) return
-    effect.queuedPriority = QueuedHigh
+  if (priority === Priority.High) {
+    if (effect.queuedPriority === Priority.High) return
+    effect.queuedPriority = Priority.High
     highPriorityQueue.push(effect)
     return
   }
 
   if (effect.queuedPriority !== undefined) return
-  effect.queuedPriority = QueuedLow
+  effect.queuedPriority = Priority.Low
   transitions!.queue.push(effect)
 }
 
@@ -1271,9 +1279,9 @@ function releaseUnobservedSignals(): void {
 }
 
 function commitUnobservedSignal(node: SignalNode): void {
-  if (node.flags & Dirty && !node.subs && needsRelease(node.currentValue)) {
+  if (node.flags & Flags.Dirty && !node.subs && needsRelease(node.currentValue)) {
     node.currentValue = node.pendingValue
-    node.flags = Mutable
+    node.flags = Flags.Mutable
   }
 }
 
@@ -1291,7 +1299,7 @@ function releaseCleanupSnapshots(): void {
  * @returns True if the value changed
  */
 function updateSignal(s: SignalNode): boolean {
-  s.flags = Mutable
+  s.flags = Flags.Mutable
   const current = s.currentValue
   const pending = s.pendingValue
   if (valuesDiffer(s, current, pending)) {
@@ -1325,7 +1333,7 @@ function updateComputed<T>(c: ComputedNode<T>): boolean {
   c.depsTail = undefined
   c.asyncReads?.clear()
   if (c.asyncFailure) c.asyncFailure = undefined
-  c.flags = MutableRunning
+  c.flags = Flags.MutableRunning
   const prevSub = activeSub
   activeSub = c
 
@@ -1335,7 +1343,7 @@ function updateComputed<T>(c: ComputedNode<T>): boolean {
         ? transitionTracking.run(c, () => withRootContext(c.root, readComputed<T>, c, oldValue))
         : withRootContext(c.root, readComputed<T>, c, oldValue)
     activeSub = prevSub
-    c.flags &= ~Running
+    c.flags &= ~Flags.Running
     if (isComputedDisposed(c)) c.depsTail = undefined
     purgeDeps(c)
     c.thrownError = undefined
@@ -1358,7 +1366,7 @@ function updateComputed<T>(c: ComputedNode<T>): boolean {
     return wasBlocked
   } catch (e) {
     activeSub = prevSub
-    c.flags &= ~Running
+    c.flags &= ~Flags.Running
     if (isComputedDisposed(c)) c.depsTail = undefined
     // Keep dependency graph consistent even when getter throws.
     // Without this, stale old deps can remain subscribed.
@@ -1377,12 +1385,10 @@ function updateComputed<T>(c: ComputedNode<T>): boolean {
  * self-write loops.
  */
 function requeueSelfNotifiedEffect(e: EffectNode): void {
-  e.flags = Pending
-  queueEffect(e, transitions?.active ? QueuedLow : QueuedHigh)
+  e.flags = Flags.Pending
+  queueEffect(e, transitions?.active ? Priority.Low : Priority.High)
   scheduleFlush()
 }
-
-const SelfNotified = Recursed | Pending
 
 /**
  * Run an effect
@@ -1398,15 +1404,15 @@ function runEffectInRoot(e: EffectNode): void {
   const flags = e.flags
   if (e.disposed) return
   if (!e.prepare) e.asyncSuspension?.release()
-  let dirty = (flags & Dirty) !== 0
-  if (!dirty && flags & Pending && e.deps) {
+  let dirty = (flags & Flags.Dirty) !== 0
+  if (!dirty && flags & Flags.Pending && e.deps) {
     // A later memo can pull a selector that changes an earlier sibling.
     // Settle those sources before the one-way dependency check begins.
     if (checkSelectors) {
       try {
         checkSelectors(e)
       } catch (error) {
-        if (!e.disposed) e.flags = Watching
+        if (!e.disposed) e.flags = Flags.Watching
         throw error
       }
       if (e.disposed) return
@@ -1420,7 +1426,7 @@ function runEffectInRoot(e: EffectNode): void {
     if (e.disposed) return
   }
   if (!dirty) {
-    e.flags = Watching
+    e.flags = Flags.Watching
     return
   }
 
@@ -1433,7 +1439,7 @@ function runEffectInRoot(e: EffectNode): void {
       e.runCleanup()
     } catch (err) {
       // Keep the subscription live so a later write can retry the effect.
-      if (!e.disposed) e.flags = Watching
+      if (!e.disposed) e.flags = Flags.Watching
       throw err
     } finally {
       activeCleanupFlushId = 0
@@ -1446,7 +1452,7 @@ function runEffectInRoot(e: EffectNode): void {
     e.asyncReads?.clear()
     if (e.asyncFailure) e.asyncFailure = undefined
   }
-  e.flags = WatchingRunning
+  e.flags = Flags.WatchingRunning
   const prevSub = activeSub
   activeSub = e
   try {
@@ -1458,13 +1464,13 @@ function runEffectInRoot(e: EffectNode): void {
       purgeDeps(e)
       return
     }
-    e.flags = Watching
+    e.flags = Flags.Watching
     purgeDeps(e)
-    if ((ranFlags & SelfNotified) === SelfNotified) requeueSelfNotifiedEffect(e)
+    if ((ranFlags & Flags.SelfNotified) === Flags.SelfNotified) requeueSelfNotifiedEffect(e)
   } catch (err) {
     activeSub = prevSub
     if (e.disposed) e.depsTail = undefined
-    else e.flags = Watching
+    else e.flags = Flags.Watching
     purgeDeps(e)
     throw err
   }
@@ -1475,7 +1481,7 @@ function prepareEffect(e: EffectNode): boolean {
   e.depsTail = undefined
   e.asyncReads?.clear()
   if (e.asyncFailure) e.asyncFailure = undefined
-  e.flags = WatchingRunning
+  e.flags = Flags.WatchingRunning
   const previous = activeSub
   activeSub = e
   try {
@@ -1485,7 +1491,7 @@ function prepareEffect(e: EffectNode): boolean {
   } finally {
     activeSub = previous
     if (e.disposed) e.depsTail = undefined
-    else e.flags = Watching
+    else e.flags = Flags.Watching
     purgeDeps(e)
   }
 }
@@ -1527,8 +1533,8 @@ function flushQueues(): void {
     currentFlushId++
     if (isDev) flushStartDevtools()
     try {
-      drainQueue(highPriorityQueue, QueuedHigh)
-      if (transitions?.queue.length) drainQueue(transitions.queue, QueuedLow)
+      drainQueue(highPriorityQueue, Priority.High)
+      if (transitions?.queue.length) drainQueue(transitions.queue, Priority.Low)
     } finally {
       if (isDev) flushEndDevtools()
     }
@@ -1541,7 +1547,7 @@ function drainQueue(queue: EffectNode[], priority: 1 | 2): void {
   let index = 0
   try {
     while (index < queue.length) {
-      if (priority === QueuedLow && highPriorityQueue.length > 0) return
+      if (priority === Priority.Low && highPriorityQueue.length > 0) return
       const effect = queue[index]!
       if (effect.queuedPriority !== priority) {
         index++
@@ -1580,7 +1586,7 @@ function runScheduledEffect(effect: EffectNode): void {
   // A synchronous read must not promote the other consumers of this key.
   if (!transitions) return runEffect(effect)
   const previous = transitions.active
-  transitions.active = priority === QueuedLow
+  transitions.active = priority === Priority.Low
   try {
     runEffect(effect)
   } finally {
@@ -1606,7 +1612,7 @@ function resetGuardedQueues(): void {
     for (const queued of queue) {
       transitionTracking?.release(queued)
       queued.queuedPriority = undefined
-      if (!queued.disposed) queued.flags = Watching
+      if (!queued.disposed) queued.flags = Flags.Watching
     }
   }
   highPriorityQueue.length = 0
@@ -1628,7 +1634,7 @@ export function signal<T>(initialValue: T, options?: SignalOptions<T>): SignalAc
     currentValue: initialValue,
     pendingValue: initialValue,
     subs: undefined,
-    flags: Mutable,
+    flags: Flags.Mutable,
   }
   if (options?.equals !== undefined) s.equals = options.equals
   if (options?.name !== undefined) s.name = options.name
@@ -1643,9 +1649,9 @@ function signalOper<T>(this: SignalNode<T>, value?: T): T | void {
     const next = value as T
     const prev = this.pendingValue
     if (valuesDiffer(this, prev as T, next)) {
-      const dirty = this.flags & Dirty
+      const dirty = this.flags & Flags.Dirty
       this.pendingValue = next
-      this.flags = MutableDirty
+      this.flags = Flags.MutableDirty
       transitionTracking?.record(this as SignalNode)
       if (isDev) updateSignalDevtools(this, next)
       const subs = this.subs
@@ -1659,7 +1665,7 @@ function signalOper<T>(this: SignalNode<T>, value?: T): T | void {
 
   const flags = this.flags
   // During cleanup, don't update signal - return currentValue as-is
-  if (flags & Dirty && !activeCleanupFlushId) {
+  if (flags & Flags.Dirty && !activeCleanupFlushId) {
     if (updateSignal(this as any)) {
       const subs = this.subs
       if (subs !== undefined) shallowPropagate(subs)
@@ -1680,7 +1686,7 @@ function signalOper<T>(this: SignalNode<T>, value?: T): T | void {
 /** Scopes own nested effects but only an enclosing computation can subscribe. */
 export function getSignalSubscriber(): ReactiveNode | undefined {
   let sub = activeSub
-  while (sub !== undefined && !(sub.flags & (Mutable | Watching))) {
+  while (sub !== undefined && !(sub.flags & (Flags.Mutable | Flags.Watching))) {
     sub = sub.subs?.sub
   }
   return sub
@@ -1756,7 +1762,7 @@ export function createAsyncGraphNode<T>(
       const value = withRootContext(node.root, () =>
         onError(error, node.thrownError?.rejection === true),
       )
-      node.flags = Mutable
+      node.flags = Flags.Mutable
       node.thrownError = undefined
       publish(value)
       if (activeSub) link(node, activeSub, cycle)
@@ -1793,7 +1799,7 @@ export function createAsyncGraphNode<T>(
         const value = withRootContext(node.root, () =>
           onError(error, node.thrownError?.rejection === true),
         )
-        node.flags = Mutable
+        node.flags = Flags.Mutable
         node.thrownError = undefined
         publish(value)
       }
@@ -1818,7 +1824,7 @@ export function createAsyncGraphNode<T>(
     invalidate: () => {
       if (node.disposed) return
       transitionTracking?.record(node, true)
-      node.flags |= Dirty
+      node.flags |= Flags.Dirty
       node.onInvalidate?.()
       if (node.subs) {
         propagate(node.subs)
@@ -1841,15 +1847,15 @@ function computedOper<T>(this: ComputedNode<T>): T {
   if (isComputedDisposed(this)) return this.getter(undefined)
 
   try {
-    if (checkSelectors && this.deps && !(this.flags & (Dirty | Running))) {
+    if (checkSelectors && this.deps && !(this.flags & (Flags.Dirty | Flags.Running))) {
       checkSelectors(this as ReactiveNode)
     }
     const flags = this.flags
 
-    if (flags & (Dirty | Pending)) {
+    if (flags & (Flags.Dirty | Flags.Pending)) {
       let dirty: boolean
       try {
-        dirty = !!(flags & Dirty) || (!!this.deps && checkDirty(this.deps, this))
+        dirty = !!(flags & Flags.Dirty) || (!!this.deps && checkDirty(this.deps, this))
       } catch {
         // Re-enter the getter so its conditional reads and local catch execute.
         // A failed upstream memo rethrows its cached error at the actual read.
@@ -1860,14 +1866,14 @@ function computedOper<T>(this: ComputedNode<T>): T {
         // check their dependencies. Notify them before rethrowing it below.
         if (updateDependency(this) && this.subs) shallowPropagate(this.subs)
       } else {
-        this.flags = flags & ~Pending
+        this.flags = flags & ~Flags.Pending
         transitionTracking?.release(this)
       }
     } else if (!flags) {
       this.depsTail = undefined
       this.asyncReads?.clear()
       if (this.asyncFailure) this.asyncFailure = undefined
-      this.flags = MutableRunning
+      this.flags = Flags.MutableRunning
       const prevSub = setActiveSub(this)
       try {
         this.value = withRootContext(this.root, readComputed<T>, this, undefined)
@@ -1878,7 +1884,7 @@ function computedOper<T>(this: ComputedNode<T>): T {
         // Retain the reads that can invalidate it, just as on later failures.
         // Unobserved synchronous reads must still be able to retry directly.
         if (this.asyncReads?.size || (prevSub && this.deps)) {
-          this.flags = Mutable
+          this.flags = Flags.Mutable
           this.thrownError = memoFailure(this, err)
           if (isComputedDisposed(this)) this.depsTail = undefined
         } else {
@@ -1890,8 +1896,8 @@ function computedOper<T>(this: ComputedNode<T>): T {
         throw err
       } finally {
         setActiveSub(prevSub)
-        if (this.flags & Running) {
-          this.flags &= ~Running
+        if (this.flags & Flags.Running) {
+          this.flags &= ~Flags.Running
         }
       }
     }
@@ -1997,7 +2003,7 @@ export function startEffect(
   releaseUnobserved?: EffectCleanupScope,
   managed = false,
 ): boolean {
-  e.flags = WatchingRunning
+  e.flags = Flags.WatchingRunning
   if (options?.name !== undefined) e.name = options.name
   if (options?.devToolsSource !== undefined) e.devToolsSource = options.devToolsSource
   if (isDev) {
@@ -2035,11 +2041,11 @@ export function startEffect(
       // Initial execution failed: fully detach partially collected graph links.
       rollbackReactiveNode(e)
     } else {
-      e.flags &= ~Running
+      e.flags &= ~Flags.Running
     }
   }
   if (didThrow) throw thrown
-  if ((e.flags & SelfNotified) === SelfNotified) {
+  if ((e.flags & Flags.SelfNotified) === Flags.SelfNotified) {
     requeueSelfNotifiedEffect(e)
   }
 
@@ -2186,7 +2192,7 @@ function effectScopeOper(this: EffectScopeNode): void {
  * @param fn - The function to run
  */
 export function trigger(fn: () => void): void {
-  const sub: SubscriberNode = { deps: undefined, depsTail: undefined, flags: Watching }
+  const sub: SubscriberNode = { deps: undefined, depsTail: undefined, flags: Flags.Watching }
   const prevSub = activeSub
   activeSub = sub as ReactiveNode
 
@@ -2802,7 +2808,7 @@ export function createPropertySignal<K, T>(
     currentValue: value,
     pendingValue: value,
     subs: undefined,
-    flags: Mutable,
+    flags: Flags.Mutable,
     equals,
     nextKey: undefined,
     signal: signalOper as SignalAccessor<T>,
@@ -2839,8 +2845,8 @@ function checkSelectorDependencies(node: ReactiveNode): void {
       link = link.nextDep
       const selector = isKeyedSignal(dep) ? dep.keyMap.selector : undefined
       const child = selector ?? ('getter' in dep && dep.getter ? dep : undefined)
-      if (!child || child.flags & Running || seen.has(child)) continue
-      if (selector ? hasPendingOwner(selector) : child.flags & Dirty) continue
+      if (!child || child.flags & Flags.Running || seen.has(child)) continue
+      if (selector ? hasPendingOwner(selector) : child.flags & Flags.Dirty) continue
       seen.add(child)
       // Pull upstream sources before a selector that consumes them. A
       // deep chain does not consume a JS stack frame for each key.
@@ -2865,8 +2871,8 @@ function checkSelectorDependencies(node: ReactiveNode): void {
 function hasPendingOwner(selector: EffectNode): boolean {
   let owner = selector.subs?.sub
   while (owner) {
-    if (owner.flags & (Pending | Dirty)) return true
-    if (owner.flags & Mutable) break
+    if (owner.flags & (Flags.Pending | Flags.Dirty)) return true
+    if (owner.flags & Flags.Mutable) break
     owner = owner.subs?.sub
   }
   return false
@@ -2948,7 +2954,7 @@ export function createSelector<T, U = T>(
     if (!read || !getSignalSubscriber()) return equalityFn(key, read ? untrack(read) : current)
 
     const selector = observers.selector
-    if (checkSelectors && selector && !(selector.flags & Running)) {
+    if (checkSelectors && selector && !(selector.flags & Flags.Running)) {
       if (pendingSelectors > 1 || selector.queuedPriority === undefined) checkSelectors(selector)
       runPendingSelector(selector)
       if (!read) return equalityFn(key, current)
@@ -2964,7 +2970,7 @@ export function createSelector<T, U = T>(
         currentValue: selected,
         pendingValue: selected,
         subs: undefined,
-        flags: Mutable,
+        flags: Flags.Mutable,
         signal: signalOper as SignalAccessor<boolean>,
       })
       if (!observer) return selected
