@@ -1989,40 +1989,28 @@ function unlinkEvent(entry: OwnedEvent): void {
     return
   }
   if (entry.binding) entry.binding.current = undefined
-  const { prev, next, first } = entry
-  if (first == null) return
-  const owner = entry.rootRef!
-  entry.first = entry.prev = entry.next = undefined
-  if (first) {
-    if (next && !next.first) next.first = true
-    else {
-      // Its cleanup is still in the root stack. Keep the ordering slot but
-      // never the old event, handler, element, or registration root.
-      const empty: EventSlot = { prev, next, first: 'empty' }
-      if (prev) prev.next = empty
-      if (next) next.prev = empty
-      else owner[EVENT_CLEANUPS] = empty
-      return
-    }
-  }
+  const { prev, next, rootRef } = entry
+  entry.prev = entry.next = undefined
   if (prev) prev.next = next
   if (next) next.prev = prev
-  else owner[EVENT_CLEANUPS] = prev
+  else if (rootRef?.[EVENT_CLEANUPS] === entry) rootRef[EVENT_CLEANUPS] = prev
 }
 
-// Pop one event before running host hooks so nested work sees the live tail.
+// Pop one event before running host hooks. A separator remains in the list
+// even if either group becomes empty, preserving unrelated cleanup order.
 function cleanupEventGroup(): void {
   const owner = getCurrentRoot()!
-  const entry = owner[EVENT_CLEANUPS]!
-  const prev = (owner[EVENT_CLEANUPS] = entry.prev)
-  if (prev) prev.next = undefined
-  if (!entry.first) owner.cleanups.push(cleanupEventGroup)
-  if (entry.first !== 'empty') {
-    const event = entry as ListenerEvent
-    event.prev = event.first = undefined
-    if (event.binding) event.binding.current = undefined
-    removeOwnedEvent(event)
+  const tail = owner[EVENT_CLEANUPS]
+  if (!tail) return
+  if (!Object.prototype.hasOwnProperty.call(tail, 'invoke')) {
+    owner[EVENT_CLEANUPS] = tail.prev
+    if (tail.prev) tail.prev.next = undefined
+    return
   }
+  const event = tail as ListenerEvent
+  unlinkEvent(event)
+  if (owner[EVENT_CLEANUPS]) owner.cleanups.push(cleanupEventGroup)
+  removeOwnedEvent(event)
 }
 
 function removeOwnedEvent(entry: OwnedEvent): void {
@@ -2049,13 +2037,14 @@ function removeOwnedEvent(entry: OwnedEvent): void {
 }
 
 function ownEventCleanup(owner: RootContext, entry: ListenerEvent): void {
-  const tail = owner[EVENT_CLEANUPS]
-  const reuse = tail && owner.cleanups[owner.cleanups.length - 1] === cleanupEventGroup
-  const empty = reuse && tail.first === 'empty'
-  const prev = empty ? tail.prev : tail
-  entry.first = !reuse || !!empty
+  let prev = owner[EVENT_CLEANUPS]
+  const reuse = owner.cleanups[owner.cleanups.length - 1] === cleanupEventGroup
+  if (prev && !reuse) {
+    const boundary: EventSlot = { prev, next: entry }
+    prev.next = boundary
+    prev = boundary
+  } else if (prev) prev.next = entry
   entry.prev = prev
-  if (prev) prev.next = entry
   owner[EVENT_CLEANUPS] = entry
   if (!reuse) registerRootCleanup(cleanupEventGroup)
 }
@@ -2094,13 +2083,13 @@ function installNativeListener(
   // can replace or cancel this binding during removal or registration.
   const entry = listener[EVENT_CLEANUPS]
   const capture = !!(flags & NATIVE_CAPTURE)
-  entry.first = null
+  entry.next = null
   const previous = nativeListenerSlot(node, name, flags, listener)
   let adding = false
   try {
     if (previous) {
       detachNativeListener(node, name, previous, flags)
-      if (entry.first !== null) return false
+      if (entry.next !== null) return false
     }
     adding = true
     node.addEventListener(name, listener, options)
@@ -2116,11 +2105,11 @@ function installNativeListener(
     }
     throw error
   }
-  if (entry.first !== null) {
+  if (entry.next !== null) {
     node.removeEventListener(name, listener, capture)
     return false
   }
-  entry.first = undefined
+  entry.next = undefined
   return true
 }
 
@@ -2228,10 +2217,10 @@ function detachNativeListener(node: Element, name: string, listener: Invoker, fl
   const entry = listener[EVENT_CLEANUPS]
   // An unfinished registration removes its own listener on return, even
   // if the host has not added it yet. Ignore dispatch inside the hook.
-  if (entry.first === null) {
+  if (entry.next === null) {
     entry.handler = undefined
     entry.rootRef = undefined
-    entry.first = undefined
+    entry.next = undefined
     return
   }
   unlinkEvent(entry)
@@ -2282,7 +2271,6 @@ function createEventEntry(
 ): ListenerEvent {
   const entry: ListenerEvent = {
     invoke: invokeListener,
-    first: undefined,
     handler,
     rootRef,
     eventName,

@@ -2882,6 +2882,44 @@ describe('Binding Edge Cases', () => {
       }
     })
 
+    it('keeps adjacent group boundaries when older and newer listeners are cancelled', () => {
+      const root = createRootContext()
+      const node = document.createElement('button')
+      const removed: string[] = []
+      const remove = node.removeEventListener.bind(node)
+      vi.spyOn(node, 'removeEventListener').mockImplementation((name, listener, options) => {
+        remove(name, listener, options)
+        removed.push(name)
+        if (name === 'last') {
+          addEventListener(node, 'middle', null)
+          addEventListener(node, 'first', null)
+          addEventListener(node, 'new', () => {})
+        }
+      })
+      try {
+        withRootContext(root, () => {
+          addEventListener(node, 'keep', () => {})
+          addEventListener(node, 'first', () => {})
+          root.cleanups.push(() => {
+            removed.push('before')
+          })
+          addEventListener(node, 'middle', () => {})
+          root.cleanups.push(() => {
+            removed.push('after')
+          })
+          addEventListener(node, 'last', () => {})
+        })
+        clearRoot(root)
+        expect(removed).toEqual(['last', 'middle', 'first', 'new', 'after', 'before', 'keep'])
+        withRootContext(root, () => addEventListener(node, 'final', () => {}))
+        clearRoot(root)
+        expect(removed[removed.length - 1]).toBe('final')
+        expect(root.cleanups).toHaveLength(0)
+      } finally {
+        destroyRoot(root)
+      }
+    })
+
     it('preserves cleanup order across listeners, unrelated cleanups and removal errors', () => {
       const root = createRootContext()
       const node = document.createElement('button')

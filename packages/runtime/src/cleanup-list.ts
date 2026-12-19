@@ -7,13 +7,12 @@ export type CleanupEntry = Cleanup | { [disposeRegistration](): void }
 
 export const EVENT_CLEANUPS = /* @__PURE__ */ Symbol('fict:event-cleanups')
 
-// The first entry marks a new cleanup group. Only cancellation of the
-// final entry of a still-registered group needs a separate placeholder.
+// A list of adjacent listeners shares one root cleanup. A separator is
+// needed only between live groups, not on every registration.
 export interface EventSlot {
   prev: EventSlot | undefined
-  next: EventSlot | undefined
-  /** null during native installation, undefined if unowned or detached. */
-  first: boolean | 'empty' | null | undefined
+  /** null reserves a native listener until installation completes. */
+  next: EventSlot | null | undefined
 }
 
 // Root disposal pops from the end. For out-of-order stops, compact only
