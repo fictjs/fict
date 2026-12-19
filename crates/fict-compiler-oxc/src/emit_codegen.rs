@@ -733,12 +733,9 @@ pub fn emit_program_with_trace(
     }
     let (mut import_source, runtime_helpers) =
         render_runtime_imports(emit, &removed_derived, &program);
-    if let Some(local) = &rewriter.template_calls.runtime {
-        let module = RuntimeHelper::Template
-            .spec()
-            .module_request(emit.runtime_family);
-        import_source.push_str(&format!("import * as {local} from {module:?};\n"));
-    }
+    rewriter
+        .template_calls
+        .append_imports(&mut import_source, emit);
     if !import_source.is_empty() {
         let parsed_imports = Parser::new(&allocator, &import_source, SourceType::mjs()).parse();
         if !parsed_imports.diagnostics.is_empty() {

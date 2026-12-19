@@ -13,7 +13,8 @@ pub(super) struct Plan {
     pub(super) texts: BTreeSet<Location>,
     pub(super) render_calls: BTreeSet<Location>,
     pub(super) html_roots: BTreeSet<Location>,
-    pub(super) runtime: Option<String>,
+    runtime: Option<String>,
+    methods: BTreeMap<&'static str, Method>,
 }
 
 fn template_root(
@@ -197,41 +198,64 @@ pub(super) fn analyze(
     plan
 }
 
+struct Method {
+    local: String,
+    available: String,
+}
+
+impl Plan {
+    // Static namespace member reads of optional exports are a link error in
+    // strict bundlers. Destructure only the requested helpers and probe each
+    // one with `in`, so a v1 runtime can still take the original call.
+    pub(super) fn append_imports(&self, source: &mut String, emit: &EmitProgram) {
+        let Some(runtime) = self.runtime.as_ref() else {
+            return;
+        };
+        let module = RuntimeHelper::Template
+            .spec()
+            .module_request(emit.runtime_family);
+        source.push_str(&format!("import * as {runtime} from {module:?};\n"));
+        for (name, Method { local, available }) in &self.methods {
+            source.push_str(&format!("const {{ {name}: {local} }} = {runtime};\nconst {available} = {name:?} in {runtime};\n"));
+        }
+    }
+}
+
 impl<'a> AstRewriter<'a, '_> {
-    // The namespace lookup is optional. A v1 runtime without a template
-    // capability must still link and run the original helper call.
     pub(super) fn template_method(
         &mut self,
         name: &'static str,
         fallback: Expression<'a>,
     ) -> Expression<'a> {
-        let local = self.template_calls.runtime.get_or_insert_with(|| {
-            let mut name = "__fictTemplates".to_owned();
-            while self.semantic_identities.has_reserved_name(&name)
-                || !self.generated_names.insert(name.clone())
+        let mut reserve = |mut local: String| {
+            while self.semantic_identities.has_reserved_name(&local)
+                || !self.generated_names.insert(local.clone())
             {
-                name.push('_')
+                local.push('_')
             }
-            name
-        });
+            local
+        };
+        self.template_calls
+            .runtime
+            .get_or_insert_with(|| reserve("__fictTemplates".to_owned()));
+        let method = self
+            .template_calls
+            .methods
+            .entry(name)
+            .or_insert_with(|| Method {
+                local: reserve(name.to_owned()),
+                available: reserve(format!("{name}Available")),
+            });
         let builder = AstBuilder::new(self.allocator);
         let span = fallback.span();
-        let property = |key: &'static str| {
-            Expression::new_static_member_expression(
-                span,
-                Expression::new_identifier(span, self.allocator.alloc_str(local), &builder),
-                IdentifierName::new(span, key, &builder),
-                false,
-                &builder,
-            )
-        };
-        let available = Expression::new_binary_expression(
+        let reference =
+            |name: &str| Expression::new_identifier(span, self.allocator.alloc_str(name), &builder);
+        Expression::new_conditional_expression(
             span,
-            property("__fictTemplateVersion"),
-            OxcBinaryOperator::StrictEquality,
-            Expression::new_numeric_literal(span, 1., None, NumberBase::Decimal, &builder),
+            reference(&method.available),
+            reference(&method.local),
+            fallback,
             &builder,
-        );
-        Expression::new_conditional_expression(span, available, property(name), fallback, &builder)
+        )
     }
 }

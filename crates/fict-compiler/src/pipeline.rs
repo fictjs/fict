@@ -3761,8 +3761,30 @@ mod tests {
         "#;
         let result = compile(request(source, "template-root.tsx"));
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(result.code.contains("import * as __fictTemplates_ from") &&
-            result.code.contains("__fictTemplates_.__fictTemplateVersion === 1 ? __fictTemplates_.__fictRenderTemplate : mount"),"{}",result.code);
+        assert_emitted(
+            &result,
+            &[
+                "import * as __fictTemplates_ from",
+                "const { __fictRenderTemplate } = __fictTemplates_;",
+                r#"const __fictRenderTemplateAvailable = "__fictRenderTemplate" in __fictTemplates_;"#,
+                "__fictRenderTemplateAvailable ? __fictRenderTemplate : mount",
+            ],
+        );
+        // Optional direct property reads cause a missing-export error in
+        // strict bundlers even when the feature check is false at runtime.
+        assert_omitted(&result, &["__fictTemplates_.__fict"]);
+        let conflicts = source.replace(
+            "const __fictTemplates",
+            "const __fictRenderTemplate = 2, __fictRenderTemplateAvailable = 1, __fictTemplates",
+        );
+        let renamed = compile(request(&conflicts, "shadow.tsx"));
+        assert_emitted(
+            &renamed,
+            &[
+                "__fictRenderTemplate: __fictRenderTemplate_",
+                "__fictRenderTemplateAvailable_ ? __fictRenderTemplate_ : mount",
+            ],
+        );
         assert_omitted(&result, &["__fictElementNamespaceMatches("]);
 
         let mut dev = request(source, "template-root.tsx");

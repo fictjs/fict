@@ -248,7 +248,3 @@ export { default as reconcileArrays } from './reconcile'
 // ============================================================================
 
 export type { MaybeReactive, BindingHandle, CreateElementFn, AttributeSetter } from './binding'
-
-// Optional compiler capability. Generated ESM always includes the frozen
-// v1 helpers as its fallback when this flag is absent.
-export const __fictTemplateVersion = 1
