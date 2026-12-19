@@ -1183,9 +1183,9 @@ function disposeNode(node: ReactiveNode): void {
     node.transitionWrite.clear()
     node.transitionWrite = undefined
   }
-  if ('asyncReads' in node) node.asyncReads?.clear()
+  if (asyncReadsUsed && 'asyncReads' in node) node.asyncReads?.clear()
   if ('asyncFailure' in node) node.asyncFailure = undefined
-  if ('asyncSuspension' in node) node.asyncSuspension?.release()
+  if (suspensionUsed && 'asyncSuspension' in node) node.asyncSuspension?.release()
   node.flags = 0
   let error: unknown
   let didThrow = false
@@ -1336,7 +1336,7 @@ function updateComputed<T>(c: ComputedNode<T>): boolean {
   const equals = c.equals
   const wasBlocked = c.thrownError !== undefined
   c.depsTail = undefined
-  c.asyncReads?.clear()
+  if (asyncReadsUsed) c.asyncReads?.clear()
   if (c.asyncFailure) c.asyncFailure = undefined
   c.flags = Flags.MutableRunning
   const prevSub = activeSub
@@ -1408,7 +1408,7 @@ function runEffect(e: EffectNode): void {
 function runEffectInRoot(e: EffectNode): void {
   const flags = e.flags
   if (e.disposed) return
-  if (!e.prepare) e.asyncSuspension?.release()
+  if (suspensionUsed && !e.prepare) e.asyncSuspension?.release()
   let dirty = (flags & Flags.Dirty) !== 0
   if (!dirty && flags & Flags.Pending && e.deps) {
     // A later memo can pull a selector that changes an earlier sibling.
@@ -1454,7 +1454,7 @@ function runEffectInRoot(e: EffectNode): void {
   if (!e.prepare) {
     ++cycle
     e.depsTail = undefined
-    e.asyncReads?.clear()
+    if (asyncReadsUsed) e.asyncReads?.clear()
     if (e.asyncFailure) e.asyncFailure = undefined
   }
   e.flags = Flags.WatchingRunning
@@ -1484,14 +1484,14 @@ function runEffectInRoot(e: EffectNode): void {
 function prepareEffect(e: EffectNode): boolean {
   ++cycle
   e.depsTail = undefined
-  e.asyncReads?.clear()
+  if (asyncReadsUsed) e.asyncReads?.clear()
   if (e.asyncFailure) e.asyncFailure = undefined
   e.flags = Flags.WatchingRunning
   const previous = activeSub
   activeSub = e
   try {
     const ready = e.prepare!()
-    if (ready) e.asyncSuspension?.release()
+    if (suspensionUsed && ready) e.asyncSuspension?.release()
     return ready && !e.disposed
   } finally {
     activeSub = previous
@@ -1876,7 +1876,7 @@ function computedOper<T>(this: ComputedNode<T>): T {
       }
     } else if (!flags) {
       this.depsTail = undefined
-      this.asyncReads?.clear()
+      if (asyncReadsUsed) this.asyncReads?.clear()
       if (this.asyncFailure) this.asyncFailure = undefined
       this.flags = Flags.MutableRunning
       const prevSub = setActiveSub(this)
@@ -2297,6 +2297,12 @@ export function isRunningCleanup(): boolean {
   return activeCleanupFlushId !== 0
 }
 
+// Set these before publishing the first read or wait. Keep the flags set
+// across scheduler resets because a live graph can outlast its queue.
+// Synchronous consumers can omit both cleanup paths at bundle time.
+let asyncReadsUsed = false
+let suspensionUsed = false
+
 interface AsyncErrorTarget {
   asyncFailure?: { error: unknown } | undefined
 }
@@ -2331,6 +2337,7 @@ export function isAsyncRejection(
 export function registerAsyncRead(read: () => unknown): void {
   const sub = activeSub
   if (sub && (('getter' in sub && sub.getter !== undefined) || 'fn' in sub)) {
+    asyncReadsUsed = true
     ;(sub.asyncReads ??= new Set()).add(read)
   }
 }
@@ -2363,6 +2370,7 @@ export function registerAsyncSuspension(
       notify?.()
     },
   }
+  suspensionUsed = true
   consumer.asyncSuspension = wait
   return wait.release
 }
