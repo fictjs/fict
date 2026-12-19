@@ -75,15 +75,18 @@ const ManagedEffect = /* @__PURE__ */ (() => {
     declare owner: EffectCleanupScope | undefined
     index = -1
     onDispose: this | undefined = this
-    prepare: EffectNode['prepare']
     declare handle: StopHandle | undefined
 
     constructor(
       public body: Effect | S,
-      public read: ((input?: unknown) => T) | undefined,
+      public readonly read: ((input?: unknown) => T) | undefined,
       public commit: Commit<T> | Write<T, S> | undefined,
-    ) {
-      this.prepare = read ? prepareRun : undefined
+    ) {}
+
+    // The reader never changes. Its presence already tells us whether
+    // to prepare a value, so no effect needs a second function slot.
+    get prepare(): EffectNode['prepare'] {
+      return this.read && prepareRun
     }
 
     readValue(): T {
