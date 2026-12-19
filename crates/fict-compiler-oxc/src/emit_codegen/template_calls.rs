@@ -7,6 +7,7 @@ type Location = (u32, u32);
 
 #[derive(Default)]
 pub(super) struct Plan {
+    enabled: bool,
     pub(super) render_calls: BTreeSet<Location>,
     pub(super) html_roots: BTreeSet<Location>,
     pub(super) runtime: Option<String>,
@@ -49,6 +50,35 @@ fn html_template(
     let clone = clones.get(&location)?;
     (clone.namespace == DomNamespace::Html && clone.before_insertion != Some(true))
         .then_some(location)
+}
+
+impl Plan {
+    // The keyed helper supplies the fixed namespace before calling an
+    // isolated renderer. A custom map can invoke the callback elsewhere.
+    pub(super) fn template_row(
+        &mut self,
+        callback: &ArrowFunctionExpression<'_>,
+        value: &Expression<'_>,
+        clones: &BTreeMap<Location, CloneRewrite>,
+    ) -> bool {
+        if self.enabled
+            && !callback.r#async
+            && (callback.expression
+                || matches!(
+                    callback.body.statements.as_slice(),
+                    [Statement::ReturnStatement(_)]
+                        | [
+                            Statement::VariableDeclaration(_),
+                            Statement::ReturnStatement(_)
+                        ]
+                ))
+            && let Some(location) = html_template(value, clones)
+        {
+            self.html_roots.insert(location);
+            return true;
+        }
+        false
+    }
 }
 
 struct Renders<'s> {
@@ -109,6 +139,7 @@ pub(super) fn analyze(
     if clones.is_empty() || ids.has_reserved_name("eval") {
         return plan;
     }
+    plan.enabled = true;
     let source = match emit.runtime_family {
         fict_emit::RuntimeFamily::Fict => "fict",
         fict_emit::RuntimeFamily::Runtime => "@fictjs/runtime",

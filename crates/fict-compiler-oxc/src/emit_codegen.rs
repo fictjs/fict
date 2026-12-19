@@ -6342,6 +6342,11 @@ impl<'a> AstRewriter<'a, '_> {
             );
             return;
         };
+        let template_row = !map_dispatch
+            && namespace == DomNamespace::Html
+            && self
+                .template_calls
+                .template_row(&render_callback, render_body, self.clones);
         let suppressed_list_root =
             projected_callee_root.filter(|root| self.active_list_reads.remove(root));
         if let Some(root) = suppressed_list_root {
@@ -6503,6 +6508,11 @@ impl<'a> AstRewriter<'a, '_> {
         let builder = AstBuilder::new(self.allocator);
         let get_items = zero_parameter_expression_arrow(self.allocator, items, span);
         let callee = Expression::new_identifier(span, self.allocator.alloc_str(helper), &builder);
+        let callee = if template_row {
+            self.template_method("__fictTemplateList", callee)
+        } else {
+            callee
+        };
         let mut arguments = ArenaVec::new_in(&self.allocator);
         arguments.extend([
             Argument::from(get_items),

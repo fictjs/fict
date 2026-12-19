@@ -3815,6 +3815,59 @@ mod tests {
     }
 
     #[test]
+    fn specializes_only_fixed_html_keyed_renderers() {
+        let source = r#"
+            import { $state } from 'fict';
+            export function List(props) {
+                let rows = $state([{ id: 1 }]);
+                return <ul>{rows.map(item => <li key={item.id}>{item.id}</li>)}</ul>
+            }
+        "#;
+        let result = compile(request(source, "html-rows.tsx"));
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        assert!(
+            result.code.contains("__fictTemplateList : createKeyedList"),
+            "{}",
+            result.code
+        );
+        assert!(
+            !result
+                .code
+                .contains(r#"__fictElementNamespaceMatches("li""#),
+            "{}",
+            result.code
+        );
+        // The outer component can still be called in foreign content.
+        assert!(
+            result
+                .code
+                .contains(r#"__fictElementNamespaceMatches("ul""#),
+            "{}",
+            result.code
+        );
+        let mut dev = request(source, "html-rows.tsx");
+        dev.options.dev = true;
+        assert!(!compile(dev).code.contains("__fictTemplateList"));
+        for code in [
+            source.replace("$state([{ id: 1 }])", "props.rows"),
+            source
+                .replace("ul>", "svg>")
+                .replace("li ", "text ")
+                .replace("/li>", "/text>"),
+            source.replace("li ", "Row ").replace("/li>", "/Row>"),
+            source.replace("let rows", "eval(''); let rows"),
+        ] {
+            let result = compile(request(&code, "other-rows.tsx"));
+            assert!(!result.has_errors(), "{:?}", result.diagnostics);
+            assert!(
+                !result.code.contains("__fictTemplateList"),
+                "{}",
+                result.code
+            );
+        }
+    }
+
+    #[test]
     fn inserts_nested_components_into_fine_grained_dom_templates() {
         let result = compile(request(
             "const Card = (_props) => null; export function App(props) { return <main><Card value={props.first} /><section>{(<Card value={props.second} />)}</section></main>; }",
@@ -3899,7 +3952,13 @@ mod tests {
         ));
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(result.code.contains("createKeyedList("), "{}", result.code);
+        assert!(
+            result
+                .code
+                .contains("__fictTemplateList : createKeyedList)("),
+            "{}",
+            result.code
+        );
         assert!(!result.code.contains("items.map("), "{}", result.code);
         assert!(result.code.contains("() => items()"), "{}", result.code);
         assert!(result.code.contains("=> item.id"), "{}", result.code);
@@ -3929,7 +3988,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["FICT-R002"]
         );
-        assert!(result.code.contains("createKeyedList("), "{}", result.code);
+        assert!(
+            result
+                .code
+                .contains("__fictTemplateList : createKeyedList)("),
+            "{}",
+            result.code
+        );
         assert_eq!(
             result.code.matches("makeKey(item)").count(),
             2,
@@ -3956,7 +4021,13 @@ mod tests {
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(result.code.contains("createKeyedList("), "{}", result.code);
+        assert!(
+            result
+                .code
+                .contains("__fictTemplateList : createKeyedList)("),
+            "{}",
+            result.code
+        );
         assert!(!result.code.contains("rows.map("), "{}", result.code);
     }
 
@@ -3973,6 +4044,11 @@ mod tests {
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert!(!result.code.contains("createKeyedList("), "{}", result.code);
+        assert!(
+            !result.code.contains("__fictTemplateList"),
+            "{}",
+            result.code
+        );
     }
 
     #[test]
@@ -4027,7 +4103,10 @@ mod tests {
             ["FICT-R002"]
         );
         assert_eq!(
-            result.code.matches("createKeyedList(").count(),
+            result
+                .code
+                .matches("__fictTemplateList : createKeyedList)(")
+                .count(),
             1,
             "{}",
             result.code
@@ -4061,7 +4140,10 @@ mod tests {
             ["FICT-R002"]
         );
         assert_eq!(
-            result.code.matches("createKeyedList(").count(),
+            result
+                .code
+                .matches("__fictTemplateList : createKeyedList)(")
+                .count(),
             1,
             "{}",
             result.code
@@ -4098,7 +4180,16 @@ mod tests {
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert_eq!(
             result.code.matches("createKeyedList(").count(),
-            2,
+            1,
+            "{}",
+            result.code
+        );
+        assert_eq!(
+            result
+                .code
+                .matches("__fictTemplateList : createKeyedList)(")
+                .count(),
+            1,
             "{}",
             result.code
         );
@@ -4117,13 +4208,18 @@ mod tests {
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert_eq!(
-            result.code.matches("createKeyedList(").count(),
+            result
+                .code
+                .matches("__fictTemplateList : createKeyedList)(")
+                .count(),
             1,
             "{}",
             result.code
         );
         assert!(
-            result.code.contains("createKeyedList(() => rows"),
+            result
+                .code
+                .contains("__fictTemplateList : createKeyedList)(() => rows"),
             "{}",
             result.code
         );
@@ -4154,7 +4250,10 @@ mod tests {
             1
         );
         assert_eq!(
-            result.code.matches("createKeyedList(").count(),
+            result
+                .code
+                .matches("__fictTemplateList : createKeyedList)(")
+                .count(),
             2,
             "{}",
             result.code
@@ -4181,7 +4280,16 @@ mod tests {
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert_eq!(
             result.code.matches("createKeyedList(").count(),
-            4,
+            1,
+            "{}",
+            result.code
+        );
+        assert_eq!(
+            result
+                .code
+                .matches("__fictTemplateList : createKeyedList)(")
+                .count(),
+            3,
             "{}",
             result.code
         );
@@ -4228,20 +4336,25 @@ mod tests {
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert_eq!(
-            result.code.matches("createKeyedList(").count(),
+            result
+                .code
+                .matches("__fictTemplateList : createKeyedList)(")
+                .count(),
             2,
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("createKeyedList(() => rows() ?? []"),
             "{}",
             result.code
         );
         assert!(
             result
                 .code
-                .contains("createKeyedList(() => store.rows ?? []"),
+                .contains("__fictTemplateList : createKeyedList)(() => rows() ?? []"),
+            "{}",
+            result.code
+        );
+        assert!(
+            result
+                .code
+                .contains("__fictTemplateList : createKeyedList)(() => store.rows ?? []"),
             "{}",
             result.code
         );
@@ -4257,7 +4370,10 @@ mod tests {
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert_eq!(
-            result.code.matches("createKeyedList(").count(),
+            result
+                .code
+                .matches("__fictTemplateList : createKeyedList)(")
+                .count(),
             3,
             "{}",
             result.code
@@ -4287,24 +4403,35 @@ mod tests {
         ));
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        // One fixed HTML renderer per level, without duplicating the nested fallback.
+        assert!(!result.code.contains("createKeyedList("), "{}", result.code);
         assert_eq!(
-            result.code.matches("createKeyedList(").count(),
-            4,
+            result
+                .code
+                .matches("__fictTemplateList : createKeyedList)(")
+                .count(),
+            3,
             "{}",
             result.code
         );
         assert!(
-            result.code.contains("createKeyedList(() => groups()"),
+            result
+                .code
+                .contains("__fictTemplateList : createKeyedList)(() => groups()"),
             "{}",
             result.code
         );
         assert!(
-            result.code.contains("createKeyedList(() => group().items"),
+            result
+                .code
+                .contains("__fictTemplateList : createKeyedList)(() => group().items"),
             "{}",
             result.code
         );
         assert!(
-            result.code.contains("createKeyedList(() => item().tags"),
+            result
+                .code
+                .contains("__fictTemplateList : createKeyedList)(() => item().tags"),
             "{}",
             result.code
         );
@@ -4324,7 +4451,16 @@ mod tests {
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert_eq!(
             result.code.matches("createKeyedList(").count(),
-            2,
+            1,
+            "{}",
+            result.code
+        );
+        assert_eq!(
+            result
+                .code
+                .matches("__fictTemplateList : createKeyedList)(")
+                .count(),
+            1,
             "{}",
             result.code
         );
