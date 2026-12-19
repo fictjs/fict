@@ -92,7 +92,16 @@ impl Leaf {
             match attr.value.as_ref()? {
                 JSXAttributeValue::StringLiteral(_) if !event => (),
                 JSXAttributeValue::ExpressionContainer(c) => {
-                    self.field(c.expression.as_expression()?, parameter, event)?
+                    let expr = c.expression.as_expression()?;
+                    self.field(expr, parameter, event)?;
+                    if !event
+                        && key
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                    {
+                        self.projections
+                            .insert((expr.span().start, expr.span().end));
+                    }
                 }
                 _ => return None,
             }
@@ -288,7 +297,7 @@ pub(super) fn extend(
             let leaf = &calls.leaves[&binding];
             plan.html_roots.insert(leaf.root);
             plan.leaf_calls.extend(locations);
-            plan.texts.extend(&leaf.projections);
+            plan.strings.extend(&leaf.projections);
         }
     }
 }

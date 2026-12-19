@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createSignal } from '../src/advanced'
 import { batch, onDestroy, onMount } from '../src/index'
 import {
+  __fictBindStringAttribute,
   __fictCreateTemplate,
   __fictDisableSSR,
   __fictEnableSSR,
@@ -12,6 +13,7 @@ import {
   bindProperty,
   hydrateComponent,
   resolvePath,
+  setAttr,
   template,
 } from '../src/internal'
 import {
@@ -25,6 +27,37 @@ import {
 vi.mock('../src/environment', () => ({ isDev: false }))
 
 describe('production literal template slots', () => {
+  it('shares the attribute cache and repairs external changes for projected string props', () => {
+    const button = document.createElement('button')
+    const root = createRootContext()
+    const version = createSignal(0)
+    const write = vi.spyOn(button, 'setAttribute')
+    withRootContext(root, () => {
+      __fictBindStringAttribute(
+        button,
+        'data-name',
+        () => {
+          version()
+          return 'a<&>'
+        },
+        true,
+      )
+    })
+    setAttr(button, 'data-name', 'a<&>')
+    expect(write).toHaveBeenCalledTimes(1)
+    button.removeAttribute('data-name')
+    batch(() => version(1))
+    expect(button.getAttribute('data-name')).toBe('a<&>')
+    expect(write).toHaveBeenCalledTimes(2)
+    destroyRoot(root)
+    button.removeAttribute('data-name')
+    batch(() => version(2))
+    expect(button.hasAttribute('data-name')).toBe(false)
+    expect(() => __fictBindStringAttribute(button, 'bad name', () => '')).toThrow(
+      /Invalid attribute/,
+    )
+  })
+
   it('mounts and disposes nested literal text, bindings and events in the child owner', () => {
     const doc = document.implementation.createHTMLDocument()
     const host = doc.createElement('section')

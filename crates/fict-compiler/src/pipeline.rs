@@ -3933,6 +3933,25 @@ mod tests {
             "__fictInsertTemplateAvailable ? void 0 : createElement",
             1,
         );
+        assert_emission_count(&result, "__fictBindStringAttribute : bindAttribute", 1);
+        let unicode = compile(request(
+            &source.replace("id={props.id}", "data-é={props.id}"),
+            "unicode.tsx",
+        ));
+        assert!(unicode.has_errors());
+        assert!(
+            unicode
+                .diagnostics
+                .iter()
+                .any(|d| d.code.as_str() == "FICT-EMIT-ATTRIBUTE")
+        );
+        assert!(!unicode.code.contains("__fictBindStringAttribute"));
+        let complex_name = compile(request(
+            &source.replace("id={props.id}", "data-x$={props.id}"),
+            "other.tsx",
+        ));
+        assert_omitted(&complex_name, &["__fictBindStringAttribute"]);
+        assert_emission_count(&complex_name, "bindAttribute(", 1);
         assert_emission_count(&result, "__fictCreateTemplate : createElement", 2);
         assert_omitted(&result, &["__fictElementNamespaceMatches("]);
         let mut dev = request(source, "leaf.tsx");
@@ -3965,6 +3984,7 @@ mod tests {
                 "{code}: {}",
                 result.code
             );
+            assert_omitted(&result, &["__fictBindStringAttribute"]);
             assert!(
                 !result.code.contains("__fictCreateTemplate"),
                 "{code}: {}",

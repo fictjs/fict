@@ -11,7 +11,7 @@ pub(super) struct Plan {
     enabled: bool,
     untrack: BTreeSet<BindingId>,
     pub(super) leaf_calls: BTreeSet<Location>,
-    pub(super) texts: BTreeSet<Location>,
+    pub(super) strings: BTreeSet<Location>,
     pub(super) render_calls: BTreeSet<Location>,
     pub(super) html_roots: BTreeSet<Location>,
     runtime: Option<String>,

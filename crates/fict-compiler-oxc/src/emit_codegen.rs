@@ -4301,6 +4301,15 @@ impl<'a> AstRewriter<'a, '_> {
                         value = zero_parameter_expression_arrow(self.allocator, value, span);
                     }
                     let callee = self.local_ref(span, &helper);
+                    let callee = if reactive
+                        && matches!(kind, DomBindingKind::Attribute(_))
+                        && value_origin.is_some_and(|v| {
+                            self.template_calls.strings.contains(&(v.start(), v.end()))
+                        }) {
+                        self.template_method("__fictBindStringAttribute", callee)
+                    } else {
+                        callee
+                    };
                     let element = self.local_ref(span, &element);
                     let mut arguments = ArenaVec::new_in(&self.allocator);
                     arguments.push(Argument::from(element));
@@ -4612,7 +4621,7 @@ impl<'a> AstRewriter<'a, '_> {
                     let value = self.materialize_awaited_getter_value(value, &mut statements);
                     let getter = zero_parameter_expression_arrow(self.allocator, value, span);
                     let callee = self.local_ref(span, &helper);
-                    let literal = self.template_calls.texts.contains(&location);
+                    let literal = self.template_calls.strings.contains(&location);
                     let leaf = self.template_calls.leaf_calls.contains(&location);
                     let callee = if literal || leaf {
                         self.template_method("__fictInsertTemplate", callee)

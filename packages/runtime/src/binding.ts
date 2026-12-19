@@ -23,7 +23,7 @@ import {
 import { DelegatedEventNames } from './delegated-events'
 import { createElement } from './dom'
 import { isNodeLike } from './dom-guards'
-import { assertValidDOMAttributeName } from './dom-names'
+import { assertValidDOMAttributeName, assertSimpleAttribute } from './dom-names'
 import { resolveParentRenderNamespace } from './dom-namespace'
 import { createRenderBinding, createRenderTransaction, createTargetBinding } from './effect'
 import { isPropGetter, isNonReactiveFn, isExplicitReactiveFn, reactive } from './function-markers'
@@ -674,15 +674,44 @@ export function setBooleanAttribute(el: Element, key: string, value: unknown): v
   else el.removeAttribute(key)
 }
 
+function attributeCache(el: Element): Record<string, unknown> {
+  const cacheTarget = el as unknown as Record<PropertyKey, unknown>
+  return (
+    (cacheTarget[ATTR_CACHE] as Record<string, unknown> | undefined) ??
+    (cacheTarget[ATTR_CACHE] = Object.create(null))
+  )
+}
+
+/** @internal A closed HTML leaf reads a string literal from its props.
+ * Keep tracking, the attribute cache and failure boundary intact. The compiler
+ * excludes namespaced attributes and custom elements. */
+export function __fictBindStringAttribute(
+  el: Element,
+  key: string,
+  read: () => string,
+  ownerOnly = false,
+): Cleanup {
+  return createRenderBinding(
+    read,
+    value => {
+      assertSimpleAttribute(key)
+      const cache = attributeCache(el)
+      const write = cache[key] !== value || el.getAttribute(key) !== value
+      if (write) el.setAttribute(key, value)
+      cache[key] = value
+      if (write) syncFormAttribute(el, key)
+    },
+    undefined,
+    ownerOnly,
+  )
+}
+
 /**
  * Patch attribute value with per-node, per-attribute cache.
  */
 export function setAttr(el: Element, key: string, value: unknown): void {
   const namespaced = resolveNamespacedAttribute(key)
-  const cacheTarget = el as unknown as Record<PropertyKey, unknown>
-  const attrCache =
-    (cacheTarget[ATTR_CACHE] as Record<string, unknown> | undefined) ??
-    (cacheTarget[ATTR_CACHE] = Object.create(null))
+  const attrCache = attributeCache(el)
   const next = attributeValue(key, value, !!namespaced)
   const written = writeDOMAttribute(el, key, next, attrCache[key] === value, namespaced)
   attrCache[key] = value

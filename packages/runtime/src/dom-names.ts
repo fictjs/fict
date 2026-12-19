@@ -13,10 +13,18 @@ let xmlName: RegExp | undefined
 const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace'
 const XMLNS_NAMESPACE = 'http://www.w3.org/2000/xmlns/'
 
+const simpleAttribute = /^[A-Za-z_][-A-Za-z_0-9]*$/
+
+/** @internal The compiler narrows template strings to plain HTML names. */
+export function assertSimpleAttribute(name: string): void {
+  if (typeof name !== 'string' || !simpleAttribute.test(name))
+    throwDOMNameError('attribute', name, 'InvalidCharacterError')
+}
+
 function isValidDOMName(name: string): boolean {
   // Names made entirely of common ASCII NameChars never need the
   // Unicode ranges. Defer compiling that larger expression until needed.
-  if (typeof name === 'string' && /^[A-Za-z_:][-A-Za-z_:.0-9]*$/.test(name)) return true
+  if (typeof name === 'string' && simpleAttribute.test(name)) return true
   xmlName ??= RegExp(
     // eslint-disable-next-line no-misleading-character-class -- XML NameChar includes combining marks by definition.
     `^[${XML_NAME_START}][-.${XML_NAME_START}\\d\\u00b7\\u0300-\\u036f\\u203f-\\u2040]*$`,

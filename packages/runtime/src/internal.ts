@@ -112,6 +112,7 @@ export {
   bindText,
   bindTextContent,
   bindAttribute,
+  __fictBindStringAttribute,
   bindBooleanAttribute,
   bindStyle,
   bindClass,
