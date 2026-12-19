@@ -682,7 +682,7 @@ function unwatched(dep: ReactiveNode): void {
     disposeNode(dep)
   } else if (memoGraph && 'getter' in dep && dep.getter !== undefined) {
     if (dep.retainDependencies) return
-    releaseTransitionWork(dep)
+    transitionTracking?.release(dep)
     dep.depsTail = undefined
     dep.flags = MutableDirty
     purgeDeps(dep)
@@ -802,9 +802,19 @@ function promotePending(
 // Low-priority scheduling alone never creates a causal scope. Install
 // the graph observer only when a consumer asks for pending state. This
 // keeps synchronous bundles independent of the traversal and its context.
-let trackTransitionWrite: typeof recordTransitionWrite | undefined
+let transitionTracking:
+  | {
+      record: typeof recordTransitionWrite
+      release: typeof releaseTransitionWork
+      run: typeof withNodeTransitions
+    }
+  | undefined
 export function enableTransitionTracking(): void {
-  trackTransitionWrite = recordTransitionWrite
+  transitionTracking ??= {
+    record: recordTransitionWrite,
+    release: releaseTransitionWork,
+    run: withNodeTransitions,
+  }
 }
 
 /**
@@ -986,7 +996,7 @@ function checkDirtyGraph(firstLink: Link, sub: ReactiveNode): boolean {
         sub.flags &= ~Pending
         // No getter ran to consume its causes. Do not attach them to the
         // next independent write while the original transition is still open.
-        if (sub.transitionWork) releaseTransitionWork(sub)
+        transitionTracking?.release(sub)
       }
 
       sub = link.sub
@@ -1139,8 +1149,8 @@ function disposeNode(node: ReactiveNode): void {
   }
 
   node.depsTail = undefined
-  releaseTransitionWork(node)
-  if (node.transitionWrite) {
+  transitionTracking?.release(node)
+  if (transitionTracking && node.transitionWrite) {
     node.transitionWrite.clear()
     node.transitionWrite = undefined
   }
@@ -1303,9 +1313,10 @@ function updateComputed<T>(c: ComputedNode<T>): boolean {
   activeSub = c
 
   try {
-    const newValue = c.transitionWork
-      ? withNodeTransitions(c, () => withRootContext(c.root, readComputed<T>, c, oldValue))
-      : withRootContext(c.root, readComputed<T>, c, oldValue)
+    const newValue =
+      transitionTracking && c.transitionWork
+        ? transitionTracking.run(c, () => withRootContext(c.root, readComputed<T>, c, oldValue))
+        : withRootContext(c.root, readComputed<T>, c, oldValue)
     activeSub = prevSub
     c.flags &= ~Running
     if (isComputedDisposed(c)) c.depsTail = undefined
@@ -1361,7 +1372,8 @@ const SelfNotified = Recursed | Pending
  * @param e - The effect node
  */
 function runEffect(e: EffectNode): void {
-  if (e.transitionWork) withNodeTransitions(e, () => withRootContext(e.root, runEffectInRoot, e))
+  if (transitionTracking && e.transitionWork)
+    transitionTracking.run(e, () => withRootContext(e.root, runEffectInRoot, e))
   else withRootContext(e.root, runEffectInRoot, e)
 }
 
@@ -1572,7 +1584,7 @@ function checkCycleGuard(effect: EffectNode): boolean {
 function resetGuardedQueues(): void {
   for (const queue of [highPriorityQueue, lowPriorityQueue]) {
     for (const queued of queue) {
-      releaseTransitionWork(queued)
+      transitionTracking?.release(queued)
       queued.queuedPriority = undefined
       if (!queued.disposed) queued.flags = Watching
     }
@@ -1614,7 +1626,7 @@ function signalOper<T>(this: SignalNode<T>, value?: T): T | void {
       const dirty = this.flags & Dirty
       this.pendingValue = next
       this.flags = MutableDirty
-      trackTransitionWrite?.(this as SignalNode)
+      transitionTracking?.record(this as SignalNode)
       if (isDev) updateSignalDevtools(this, next)
       const subs = this.subs
       if (subs !== undefined) {
@@ -1733,7 +1745,7 @@ export function createAsyncGraphNode<T>(
   }
   const publish = (value: T) => {
     if (node.disposed || node.value === value) return
-    trackTransitionWrite?.(node)
+    transitionTracking?.record(node)
     if (node.subs) {
       // The value is already committed. Mark direct consumers dirty so a pull
       // does not treat this as an unchanged synchronous getter evaluation.
@@ -1785,7 +1797,7 @@ export function createAsyncGraphNode<T>(
     publish,
     invalidate: () => {
       if (node.disposed) return
-      trackTransitionWrite?.(node, true)
+      transitionTracking?.record(node, true)
       node.flags |= Dirty
       node.onInvalidate?.()
       if (node.subs) {
@@ -1829,7 +1841,7 @@ function computedOper<T>(this: ComputedNode<T>): T {
         if (updateDependency(this) && this.subs) shallowPropagate(this.subs)
       } else {
         this.flags = flags & ~Pending
-        if (this.transitionWork) releaseTransitionWork(this)
+        transitionTracking?.release(this)
       }
     } else if (!flags) {
       this.depsTail = undefined
@@ -2350,13 +2362,13 @@ export function __resetReactiveState(): void {
   releaseCleanupSnapshots()
   for (const effect of highPriorityQueue) {
     if (effect) {
-      releaseTransitionWork(effect)
+      transitionTracking?.release(effect)
       effect.queuedPriority = undefined
     }
   }
   for (const effect of lowPriorityQueue) {
     if (effect) {
-      releaseTransitionWork(effect)
+      transitionTracking?.release(effect)
       effect.queuedPriority = undefined
     }
   }
