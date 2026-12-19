@@ -3761,6 +3761,60 @@ mod tests {
     }
 
     #[test]
+    fn specializes_only_closed_local_html_render_targets() {
+        let source = r#"
+            import {render as mount} from 'fict';
+            const __fictTemplates = 7;
+            function Card() { const n = __fictTemplates; return <article title={n}/> }
+            export function start(host) { return mount(() => <Card/>,host) }
+        "#;
+        let result = compile(request(source, "template-root.tsx"));
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        assert!(result.code.contains("import * as __fictTemplates_ from") &&
+            result.code.contains("__fictTemplates_.__fictTemplateVersion === 1 ? __fictTemplates_.__fictRenderTemplate : mount"),"{}",result.code);
+        assert!(
+            !result.code.contains("__fictElementNamespaceMatches("),
+            "{}",
+            result.code
+        );
+
+        let mut dev = request(source, "template-root.tsx");
+        dev.options.dev = true;
+        assert!(!compile(dev).code.contains("__fictRenderTemplate"));
+        for body in [
+            "export function Card(){ return <div/> }",
+            "function Card(){ return <div/> } export { Card };",
+            "function Card(){ return <div/> } Card = () => null;",
+            "function Card(){ return <div/> } const other = Card;",
+            "function Card(){ if (hidden) return null; return <div/> }",
+            "function Card(){ return <svg/> }",
+            "function Card(){ return <div/> } export function Other(){return <svg><Card/></svg>}",
+            "function Card(){ return <div/> } function setIt(){ eval('Card = null') }",
+        ] {
+            let code = format!("import {{render}} from 'fict'; {body} render(()=> <Card/>, host);");
+            let check = compile(request(&code, "dynamic-root.tsx"));
+            assert!(
+                !check.code.contains("__fictRenderTemplate"),
+                "{body}: {}",
+                check.code
+            );
+        }
+        for code in [
+            "import {render} from 'other'; function Card(){return <span/>} render(()=> <Card/>,host);",
+            "import {render} from 'fict'; function Card(){return <span/>} function start(render){render(()=> <Card/>,host)}",
+            "import {render} from 'fict'; function Card(){return <span/>} function start(Card){render(()=> <Card/>,host)}",
+        ] {
+            let check = compile(request(code, "shadowed.tsx"));
+            assert!(!check.has_errors(), "{:?}", check.diagnostics);
+            assert!(
+                !check.code.contains("__fictRenderTemplate"),
+                "{}",
+                check.code
+            );
+        }
+    }
+
+    #[test]
     fn inserts_nested_components_into_fine_grained_dom_templates() {
         let result = compile(request(
             "const Card = (_props) => null; export function App(props) { return <main><Card value={props.first} /><section>{(<Card value={props.second} />)}</section></main>; }",

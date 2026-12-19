@@ -198,7 +198,12 @@ impl<'a> AstRewriter<'a, '_> {
         jsx: Expression<'a>,
         span: Span,
     ) -> Expression<'a> {
-        let Some(namespace_helper) = clone.namespace_helper.clone() else {
+        let Some(namespace_helper) = clone.namespace_helper.clone().filter(|_| {
+            !self
+                .template_calls
+                .html_roots
+                .contains(&(span.start, span.end))
+        }) else {
             let previous = self.active_vnode_reactive_local.clone();
             self.active_vnode_reactive_local
                 .clone_from(&clone.reactive_helper);

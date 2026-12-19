@@ -112,6 +112,14 @@ impl SemanticIdentities {
             .is_some_and(|id| self.writes.contains(&id))
     }
 
+    pub(super) fn reference_counts(&self) -> BTreeMap<BindingId, usize> {
+        let mut counts = BTreeMap::new();
+        for binding in self.references.values() {
+            *counts.entry(*binding).or_default() += 1;
+        }
+        counts
+    }
+
     pub(super) fn has_reserved_name(&self, name: &str) -> bool {
         self.reserved_names.contains(name)
     }

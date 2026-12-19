@@ -74,6 +74,7 @@ mod reactive_graph_output;
 mod reactive_mutations;
 mod resource_read;
 mod semantic_identity;
+mod template_calls;
 
 use named_evaluation::preserve_assignment_name;
 use operation_support::{operation_origin, unsupported_operations};
@@ -264,6 +265,15 @@ pub fn emit_program_with_trace(
         conditional_returns: &templates.conditional_returns,
         control_flow_regions: &templates.control_flow_regions,
         control_flow_outputs: &templates.control_flow_outputs,
+        template_calls: if !emit.dev
+            && emit.preview_plan.is_none()
+            && effective_module_kind == OxcModuleKind::Module
+            && authored_module
+        {
+            template_calls::analyze(&program, &identities, emit, &templates.clones)
+        } else {
+            template_calls::Plan::default()
+        },
         clones: &templates.clones,
         preview_handlers: &preview_handlers,
         preview_qrl_local,
@@ -721,7 +731,14 @@ pub fn emit_program_with_trace(
         };
         program.body.extend(statements);
     }
-    let (import_source, runtime_helpers) = render_runtime_imports(emit, &removed_derived, &program);
+    let (mut import_source, runtime_helpers) =
+        render_runtime_imports(emit, &removed_derived, &program);
+    if let Some(local) = &rewriter.template_calls.runtime {
+        let module = RuntimeHelper::Template
+            .spec()
+            .module_request(emit.runtime_family);
+        import_source.push_str(&format!("import * as {local} from {module:?};\n"));
+    }
     if !import_source.is_empty() {
         let parsed_imports = Parser::new(&allocator, &import_source, SourceType::mjs()).parse();
         if !parsed_imports.diagnostics.is_empty() {
@@ -3814,6 +3831,7 @@ struct AstRewriter<'a, 'emit> {
             control_flow_region::ControlFlowRegionOutputRewrite,
         ),
     >,
+    template_calls: template_calls::Plan,
     clones: &'emit BTreeMap<(u32, u32), CloneRewrite>,
     preview_handlers: &'emit BTreeMap<(u32, u32), EmitPreviewHandler>,
     preview_qrl_local: Option<&'emit str>,
@@ -4585,6 +4603,10 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
             self.matched_reads.insert(callee_location);
         }
         walk_mut::walk_call_expression(self, call);
+        if self.template_calls.render_calls.contains(&location) {
+            call.callee =
+                self.template_method("__fictRenderTemplate", call.callee.take_in(&self.allocator));
+        }
         if mode == Some(ReactiveCallMode::Dynamic) && call.arguments.is_empty() {
             self.resolve_zero_argument_value_call(call);
         }
