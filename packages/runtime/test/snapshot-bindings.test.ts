@@ -195,6 +195,33 @@ describe('delegated snapshot events', () => {
     }
   })
 
+  it('reports the registration name when an extracted listener receives a different event', () => {
+    const node = document.createElement('div')
+    const caught = vi.fn()
+    const name = '$row:Δ'
+    const failure = new Error('extracted')
+    let invoke!: EventListener
+    const root = createRoot(() => {
+      registerErrorHandler(caught)
+      __fictRowEvent(
+        node,
+        name,
+        () => {
+          throw failure
+        },
+        undefined,
+      )
+      invoke = Reflect.get(node, '$$' + name)
+      __fictRowEvent(node, name, () => {}, null)
+    })
+    try {
+      invoke(new Event('other'))
+      expect(caught).toHaveBeenCalledWith(failure, { source: 'event', eventName: name })
+    } finally {
+      root.dispose()
+    }
+  })
+
   it('routes thrown callbacks through the registration boundary with the original name', () => {
     const button = document.createElement('button')
     const caught = vi.fn()

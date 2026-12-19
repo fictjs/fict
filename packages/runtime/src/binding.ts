@@ -85,17 +85,16 @@ const SPREAD_STATE_CACHE = Symbol('fict:spread-state-cache')
 const EVENT_ERROR_ROOTS = new WeakMap<EventTarget, RootContext>()
 const EVENT_INPUT = /* @__PURE__ */ Symbol('fict:event-input')
 
-interface OwnedEvent extends EventSlot {
+// Snapshot callbacks are always delegated. Their property key already
+// encodes the exact event name, which is only needed on the error path.
+// Native listeners still need their name alongside the option flags.
+type OwnedEvent = EventSlot & {
   invoke: EventListener
-  [EVENT_INPUT]?: unknown
   binding?: { current: OwnedEvent | undefined }
   handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined
   rootRef: RootContext | undefined
-  eventName: string
   node: Element
-  /** Delegated property name or native option flags. */
-  key: string | number
-}
+} & ({ key: string; [EVENT_INPUT]: unknown } | { key: string | number; eventName: string })
 type Invoker = EventListener & { [EVENT_CLEANUPS]: OwnedEvent }
 type DelegatedHost = Element &
   Record<string, EventListener | undefined> & {
@@ -1825,7 +1824,6 @@ export function __fictRowEvent<T>(
     first: undefined,
     handler: handler as EventListener,
     rootRef,
-    eventName,
     node,
     key,
     prev: undefined,
@@ -1911,7 +1909,7 @@ function cleanupEventGroup(): void {
 function removeOwnedEvent(entry: OwnedEvent): void {
   const { node, key } = entry
   if (typeof key === 'number') {
-    removeNative!(node, entry.eventName, key, entry)
+    removeNative!(node, registeredEventName(entry), key, entry)
   } else {
     const host = node as DelegatedHost
     if (host[EVENT_CLEANUPS] === entry) host[EVENT_CLEANUPS] = undefined
@@ -2016,15 +2014,16 @@ function nativeEventFlags(options?: boolean | AddEventListenerOptions): number {
 const MAX_INLINE_LISTENERS = 16
 
 function indexNativeListener(table: NativeListenerIndex, listener: Invoker): void {
-  const { key, eventName } = listener[EVENT_CLEANUPS]
+  const entry = listener[EVENT_CLEANUPS]
+  const { key } = entry
   let events = table.get(key)
   if (!events) table.set(key, (events = new Map()))
-  events.set(eventName, listener)
+  events.set(registeredEventName(entry), listener)
 }
 
 function matchesListener(listener: Invoker, name: string, flags: number): boolean {
   const entry = listener[EVENT_CLEANUPS]
-  return entry.key === flags && entry.eventName === name
+  return entry.key === flags && registeredEventName(entry) === name
 }
 
 // Return the current registration. An omitted next value only reads it,
@@ -2175,8 +2174,12 @@ function invokeInRoot(entry: OwnedEvent, event: Event): void {
   runOutsideComponentRender(dispatchListener, entry, event)
 }
 
+function registeredEventName(entry: OwnedEvent): string {
+  return EVENT_INPUT in entry ? entry.key.slice(2) : entry.eventName
+}
+
 function dispatchListener(entry: OwnedEvent, event: Event): void {
-  const { eventName, node, rootRef, handler } = entry
+  const { node, rootRef, handler } = entry
   try {
     if (EVENT_INPUT in entry) {
       const execute = handler as (input: unknown) => void
@@ -2188,6 +2191,7 @@ function dispatchListener(entry: OwnedEvent, event: Event): void {
     if (Array.isArray(current)) invokeEventTuple(current as EventHandlerTuple, event, node)
     else callEventHandler(current, event, node)
   } catch (err) {
+    const eventName = registeredEventName(entry)
     if (!handleError(err, { source: 'event', eventName }, getEventErrorRoot(node) ?? rootRef)) {
       throw err
     }
