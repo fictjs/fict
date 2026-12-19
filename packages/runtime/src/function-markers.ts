@@ -8,34 +8,10 @@ const GETTERS = /* @__PURE__ */ Symbol.for('fict:reactive-fn-registry')
 const PROPS = /* @__PURE__ */ Symbol.for('fict:prop-getter-registry')
 type RegistryHost = typeof globalThis & Record<symbol, WeakSet<object> | undefined>
 
-function callbacks(): WeakSet<object> {
-  const host = globalThis as RegistryHost
-  let registry = host[CALLBACKS]
-  if (!registry) {
-    registry = new WeakSet()
-    host[CALLBACKS] = registry
-  }
-  return registry
-}
-
+// Only writers create the registry. Always read the current realm's value
+// so a second runtime can install it after an earlier negative lookup.
 export function propGetters(): WeakSet<object> {
-  const host = globalThis as RegistryHost
-  let registry = host[PROPS]
-  if (!registry) {
-    registry = new WeakSet()
-    host[PROPS] = registry
-  }
-  return registry
-}
-
-function getters(): WeakSet<object> {
-  const host = globalThis as RegistryHost
-  let registry = host[GETTERS]
-  if (!registry) {
-    registry = new WeakSet()
-    host[GETTERS] = registry
-  }
-  return registry
+  return ((globalThis as RegistryHost)[PROPS] ??= new WeakSet())
 }
 
 // Keep the symbol accesses specific to each marker. These checks run for
@@ -43,7 +19,7 @@ function getters(): WeakSet<object> {
 export function isPropGetter(value: unknown): value is () => unknown {
   return (
     typeof value === 'function' &&
-    (propGetters().has(value) ||
+    ((globalThis as RegistryHost)[PROPS]?.has(value) ||
       (value as unknown as Record<symbol, unknown>)[PROP_GETTER] === true)
   )
 }
@@ -51,26 +27,28 @@ export function isPropGetter(value: unknown): value is () => unknown {
 export function isNonReactiveFn(value: unknown): boolean {
   return (
     typeof value === 'function' &&
-    (callbacks().has(value) || (value as unknown as Record<symbol, unknown>)[NON_REACTIVE] === true)
+    ((globalThis as RegistryHost)[CALLBACKS]?.has(value) ||
+      (value as unknown as Record<symbol, unknown>)[NON_REACTIVE] === true)
   )
 }
 
 export function isExplicitReactiveFn(value: unknown): boolean {
   return (
     typeof value === 'function' &&
-    (getters().has(value) || (value as unknown as Record<symbol, unknown>)[REACTIVE] === true)
+    ((globalThis as RegistryHost)[GETTERS]?.has(value) ||
+      (value as unknown as Record<symbol, unknown>)[REACTIVE] === true)
   )
 }
 
 /** Keep callback and function-as-child props callable without adding an own property. */
 export function nonReactive<T extends (...args: unknown[]) => unknown>(fn: T): T {
-  callbacks().add(fn)
+  ;((globalThis as RegistryHost)[CALLBACKS] ??= new WeakSet()).add(fn)
   return fn
 }
 
 /** Mark a zero-argument function as a reactive getter for manual bindings. */
 export function reactive<T>(fn: () => T): () => T {
-  getters().add(fn)
+  ;((globalThis as RegistryHost)[GETTERS] ??= new WeakSet()).add(fn)
   if (Object.isExtensible(fn)) {
     try {
       ;(fn as typeof fn & { [REACTIVE]?: boolean })[REACTIVE] = true
