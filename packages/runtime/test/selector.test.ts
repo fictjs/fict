@@ -7,6 +7,71 @@ import { startTransition } from '../src/scheduler'
 import { effect as rawEffect, effectScope } from '../src/signal'
 
 describe('selector predicates', () => {
+  it('keeps unselected keys independent across writes, owners and re-subscriptions', () => {
+    const left = createSignal(0)
+    const right = createSignal(2)
+    const a = createRoot(() => createSelector(() => left()))
+    const b = createRoot(() => createSelector(() => right()))
+    const results: boolean[][] = []
+    const watch = () =>
+      createEffect(() => {
+        results.push([a.value(1), a.value(2), b.value(1), b.value(2)])
+      })
+    let stop = watch()
+    try {
+      batch(() => {
+        left(1)
+        right(1)
+      })
+      batch(() => {
+        left(0)
+        right(2)
+      })
+      stop()
+      batch(() => left(2))
+      stop = watch()
+      batch(() => right(0))
+      expect(results).toEqual([
+        [false, false, false, true],
+        [true, false, true, false],
+        [false, false, false, true],
+        [false, true, false, true],
+        [false, true, false, false],
+      ])
+    } finally {
+      stop()
+      a.dispose()
+      b.dispose()
+    }
+  })
+
+  it('allows several initially selected keys to change and return to their defaults', () => {
+    const source = createSignal(3)
+    const owner = createRoot(() =>
+      createSelector<number>(
+        () => source(),
+        (key, mask) => !!(key & mask),
+      ),
+    )
+    const results: boolean[][] = []
+    const stop = createEffect(() => {
+      results.push([owner.value(1), owner.value(2), owner.value(4)])
+    })
+    try {
+      for (const mask of [0, 6, 0, 3]) batch(() => source(mask))
+      expect(results).toEqual([
+        [true, true, false],
+        [false, false, false],
+        [false, true, true],
+        [false, false, false],
+        [true, true, false],
+      ])
+    } finally {
+      stop()
+      owner.dispose()
+    }
+  })
+
   it('does not retain a key if its first comparison stops the reader', () => {
     const source = createSignal(0)
     const enabled = createSignal(false)

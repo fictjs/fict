@@ -2771,6 +2771,34 @@ if (
 const negativeZeroKey = /* @__PURE__ */ Symbol()
 const selectorStrictEquality = (a: unknown, b: unknown): boolean => a === b
 
+// Most keys are unselected. Their initial answer, idle flags and signal
+// operator never change until an update. Share these immutable defaults
+// across selectors, keeping both the key and its subscriptions private.
+const SelectorSignal = /* @__PURE__ */ (() => {
+  class SelectorSignal<K> implements KeyedSignal<K, boolean> {
+    declare currentValue: boolean
+    declare pendingValue: boolean
+    declare flags: Flags
+    declare signal: SignalAccessor<boolean>
+    subs: Link | undefined = undefined
+    constructor(
+      readonly key: K,
+      readonly keyMap: KeyedSignalIndex<K, boolean>,
+      selected: boolean,
+    ) {
+      if (selected !== false) this.currentValue = this.pendingValue = selected
+    }
+  }
+
+  Object.assign(SelectorSignal.prototype, {
+    currentValue: false,
+    pendingValue: false,
+    flags: Flags.Mutable,
+    signal: signalOper as SignalAccessor<boolean>,
+  })
+  return SelectorSignal
+})()
+
 // Internal keyed dependencies share the signal operator. Never pass an
 // unbound signal method to user code.
 export interface KeyedSignalIndex<K, T> {
@@ -2979,15 +3007,7 @@ export function createSelector<T, U = T>(
     if (!observer) {
       const selected = equalityFn(key, current)
       if (!read) return selected
-      observer = registerKeyedSignal<Key, boolean>({
-        key: indexKey,
-        keyMap: observers,
-        currentValue: selected,
-        pendingValue: selected,
-        subs: undefined,
-        flags: Flags.Mutable,
-        signal: signalOper as SignalAccessor<boolean>,
-      })
+      observer = registerKeyedSignal(new SelectorSignal(indexKey, observers, selected))
       if (!observer) return selected
     }
     return observer.signal()
