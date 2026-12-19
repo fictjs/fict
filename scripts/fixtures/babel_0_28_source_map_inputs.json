@@ -125,7 +125,7 @@
             "offset": 39
           },
           "rust": {
-            "needle": "bindAttribute(__fict_jsx33, \"title\", () => doubled())",
+            "needle": "bindAttribute(__fict_jsx33, \"title\", () => doubled(), true)",
             "offset": 43
           },
           "reason": "Babel mapped the title expression to the later keyed-list close; Rust maps it to the title expression."
@@ -194,7 +194,7 @@
             "offset": 39
           },
           "rust": {
-            "needle": "bindAttribute(__fict_jsx16, \"title\", () => café())",
+            "needle": "bindAttribute(__fict_jsx16, \"title\", () => café(), true)",
             "offset": 43
           },
           "reason": "Babel mapped the title value to the event attribute close; Rust maps it to the authored title expression."
