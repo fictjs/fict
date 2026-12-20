@@ -12,12 +12,29 @@ import {
   type MergedProps,
 } from '../src/index'
 import { createScope, createSignal } from '../src/advanced'
-import { createPropsProxy, mergeProps as mergeSpread } from '../src/internal'
+import { __fictProp, createPropsProxy, mergeProps as mergeSpread } from '../src/internal'
 import { materializePropsForSnapshot } from '../src/props-copy'
 
 const tick = () => new Promise<void>(resolve => queueMicrotask(resolve))
 
 describe('public portal and props contracts', () => {
+  it('keeps receivers and prop descriptors local during nested proxy reads', () => {
+    const left = createPropsProxy({ label: 'left', count: __fictProp(() => 1) })
+    const right = createPropsProxy({
+      label: 'right',
+      count: __fictProp(() => 2),
+      get text() {
+        return [this.label, left.label, this.count]
+      },
+    })
+    const child = Object.create(right)
+    Object.defineProperty(child, 'label', { value: 'child' })
+    expect(child.text).toEqual(['child', 'left', 2])
+    expect(right.text).toEqual(['right', 'left', 2])
+    expect(Object.getOwnPropertyDescriptor(left, 'count')?.value).toBe(1)
+    expect(Object.getOwnPropertyDescriptor(right, 'count')?.value).toBe(2)
+  })
+
   for (const selector of [false, true]) {
     it(`renders, updates and disposes through the public portal signature (selector=${selector})`, async () => {
       const target = document.createElement('div')

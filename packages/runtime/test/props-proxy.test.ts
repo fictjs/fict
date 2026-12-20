@@ -161,23 +161,6 @@ describe('Props proxy', () => {
     expect(rawProps.key).toBe('raw-key')
   })
 
-  it('keeps receivers and prop descriptors local during nested proxy reads', () => {
-    const left = createPropsProxy({ label: 'left', count: __fictProp(() => 1) })
-    const right = createPropsProxy({
-      label: 'right',
-      count: __fictProp(() => 2),
-      get text() {
-        return [this.label, left.label, this.count]
-      },
-    })
-    const child = Object.create(right)
-    Object.defineProperty(child, 'label', { value: 'child' })
-    expect(child.text).toEqual(['child', 'left', 2])
-    expect(right.text).toEqual(['right', 'left', 2])
-    expect(Object.getOwnPropertyDescriptor(left, 'count')?.value).toBe(1)
-    expect(Object.getOwnPropertyDescriptor(right, 'count')?.value).toBe(2)
-  })
-
   it('marks plain zero-arg callback props as non-reactive', () => {
     const callback = () => 42
     const proxied = createPropsProxy({ callback })
