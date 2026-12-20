@@ -56,22 +56,18 @@ export interface FictDevtoolsHook {
   componentRender?: (id: number) => void
 }
 
-const requiredHookMethods = /* @__PURE__ */ new Set<PropertyKey>([
-  'registerSignal',
-  'updateSignal',
-  'registerComputed',
-  'updateComputed',
-  'registerEffect',
-  'effectRun',
-])
-const safeHookCache = new WeakMap<FictDevtoolsHook, FictDevtoolsHook>()
-const reportedHookFailures = new WeakMap<FictDevtoolsHook, Set<PropertyKey>>()
+// A production cycle report needs none of the observer proxy caches.
+// Track diagnostics only after a hook is installed or fails.
+let requiredMethods: Set<PropertyKey> | undefined
+let safeHookCache: WeakMap<FictDevtoolsHook, FictDevtoolsHook> | undefined
+let reportedHookFailures: WeakMap<FictDevtoolsHook, Set<PropertyKey>> | undefined
 
 function reportHookFailure(hook: FictDevtoolsHook, property: PropertyKey, error: unknown): void {
-  let reported = reportedHookFailures.get(hook)
+  const failures = (reportedHookFailures ??= new WeakMap())
+  let reported = failures.get(hook)
   if (!reported) {
     reported = new Set()
-    reportedHookFailures.set(hook, reported)
+    failures.set(hook, reported)
   }
   if (reported.has(property)) return
   reported.add(property)
@@ -112,6 +108,14 @@ function invokeHook(hook: FictDevtoolsHook, property: PropertyKey, args: unknown
 }
 
 function createSafeHook(hook: FictDevtoolsHook): FictDevtoolsHook {
+  const requiredHookMethods = (requiredMethods ??= new Set<PropertyKey>([
+    'registerSignal',
+    'updateSignal',
+    'registerComputed',
+    'updateComputed',
+    'registerEffect',
+    'effectRun',
+  ]))
   const methodCache = new Map<PropertyKey, (...args: unknown[]) => void>()
   const getSafeMethod = (property: PropertyKey): ((...args: unknown[]) => void) => {
     const cached = methodCache.get(property)
@@ -187,6 +191,7 @@ export function getSafeDevtoolsHook(): FictDevtoolsHook | undefined {
   const hook = getCompatibleHook()
   if (!hook) return undefined
 
+  safeHookCache ??= new WeakMap()
   const cached = safeHookCache.get(hook)
   if (cached) return cached
   const safeHook = createSafeHook(hook)
