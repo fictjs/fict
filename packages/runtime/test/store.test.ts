@@ -8,6 +8,30 @@ import { createDiffingSignal } from '../src/store'
 
 const tick = () => Promise.resolve()
 
+it.each([
+  ['record', {}],
+  ['array', []],
+  ['map', new Map()],
+  ['set', new Set()],
+] as const)('keeps the first %s proxy created during a reentrant type check', (_, target) => {
+  let nested: object | undefined
+  let entered = false
+  const raw: object = new Proxy(target, {
+    getPrototypeOf(value) {
+      if (!entered) {
+        entered = true
+        nested = createStore(raw)[0]
+      }
+      return Reflect.getPrototypeOf(value)
+    },
+  })
+  const [state] = createStore(raw)
+  expect(nested === state).toBe(true)
+  expect(createStore(raw)[0] === state).toBe(true)
+  expect(isStoreProxy(nested)).toBe(true)
+  expect(unwrapStore(state) === raw).toBe(true)
+})
+
 it('never unwraps an object through an inherited store marker', () => {
   const record = { count: 1 }
   const collection = new Map()

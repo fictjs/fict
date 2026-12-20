@@ -305,13 +305,19 @@ function wrap<T>(value: T): T {
   const proxyOwner = Reflect.get(value, PROXY)
   if (proxyOwner === value) return value
 
-  if (proxyCache.has(value)) return proxyCache.get(value) as T
+  const cached = proxyCache.get(value)
+  if (cached) return cached as T
 
   const builtinKind = isCollection(value)
     ? 'collection'
     : hasInternalSlots(value)
       ? 'raw'
       : getBuiltinKind(value)
+  // Prototype checks can run a user proxy's getPrototypeOf trap and
+  // recursively wrap this same value. Keep the proxy already handed out.
+  const createdDuringCheck = proxyCache.get(value)
+  if (createdDuringCheck) return createdDuringCheck as T
+
   if (builtinKind === 'collection') {
     const collectionProxy = wrapCollection(value)
     proxyCache.set(value, collectionProxy)
