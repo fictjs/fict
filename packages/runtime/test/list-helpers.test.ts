@@ -594,6 +594,33 @@ describe('List Helpers', () => {
     }
   })
 
+  it('observes a split marker range in a shadow root only once', async () => {
+    const host = document.createElement('div')
+    const shadow = host.attachShadow({ mode: 'open' })
+    const start = shadow.appendChild(document.createComment('start'))
+    const end = document.createComment('end')
+    const observe = vi.spyOn(MutationObserver.prototype, 'observe')
+    const list = createKeyedList(
+      () => [1],
+      x => x,
+      () => document.createTextNode('row'),
+      false,
+      start,
+      end,
+    )
+    try {
+      list.flush?.()
+      expect(observe.mock.calls.filter(([target]) => target === shadow)).toHaveLength(1)
+      expect(shadow.textContent).toBe('')
+      shadow.append(end)
+      await tick()
+      expect(shadow.textContent).toBe('row')
+    } finally {
+      observe.mockRestore()
+      list.dispose()
+    }
+  })
+
   it('renders keyed list inside ShadowRoot when available', async () => {
     if (!('attachShadow' in container)) return
     const host = document.createElement('div')

@@ -67,9 +67,6 @@ interface DuplicateListKey {
 // Re-export shared DOM helpers for compiler-generated code
 export { insertNodesBefore, removeNodes, toNodeArray }
 
-const isShadowRoot = (node: Node): node is ShadowRoot =>
-  typeof ShadowRoot !== 'undefined' && node instanceof ShadowRoot
-
 // ============================================================================
 // Types
 // ============================================================================
@@ -1347,8 +1344,6 @@ function createFineGrainedKeyedList<T>(
   const waitForConnection = () => {
     if (!inputs || connectObserver || typeof MutationObserver === 'undefined') return
     const root = container.startMarker.getRootNode?.() ?? markerOwnerDocument
-    const shadowRoot =
-      root && root.nodeType === 11 && isShadowRoot(root as Node) ? (root as ShadowRoot) : null
     connectObserver = new MutationObserver(() => {
       if (!inputs) return
       if (getUsableParent()) {
@@ -1358,13 +1353,10 @@ function createFineGrainedKeyedList<T>(
         }
       }
     })
-    connectObserver.observe(markerOwnerDocument, { childList: true, subtree: true })
-    if (root && root.nodeType === 11) {
-      connectObserver.observe(root as Node, { childList: true, subtree: true })
-    }
-    if (shadowRoot) {
-      connectObserver.observe(shadowRoot, { childList: true, subtree: true })
-    }
+    const options = { childList: true, subtree: true }
+    connectObserver.observe(markerOwnerDocument, options)
+    // A ShadowRoot is already a DocumentFragment, including across realms.
+    if (root?.nodeType === 11) connectObserver.observe(root, options)
   }
 
   const scheduleStart = () => {
