@@ -43,6 +43,15 @@ export function cleanupPosition(list: CleanupList, index: number, stop: CleanupE
   return moved !== undefined && list[moved] === stop ? moved : -1
 }
 
+// Repeated pop() calls can retain the peak backing array. Truncate at
+// regular intervals so removing a suffix stays cheap and a surviving
+// listener does not pin storage for thousands of cancelled siblings.
+function dropTail(list: CleanupList): void {
+  const end = list.length - 1
+  if (end % 128 === 0) list.length = end
+  else list.pop()
+}
+
 export function unregisterCleanup(
   owner: CleanupOwner | undefined,
   index: number,
@@ -53,14 +62,14 @@ export function unregisterCleanup(
   index = cleanupPosition(list, index, stop)
   if (index < 0) return
   if (!list[gaps] && index === list.length - 1) {
-    list.pop()
+    dropTail(list)
     return
   }
   const slots = (list[gaps] ??= { count: 0 })
   list[index] = vacant
   slots.count++
   while (list[list.length - 1] === vacant) {
-    list.pop()
+    dropTail(list)
     slots.count--
   }
   compact(owner, list, slots)
