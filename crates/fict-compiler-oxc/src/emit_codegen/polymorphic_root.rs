@@ -161,6 +161,15 @@ impl<'a> AstRewriter<'a, '_> {
         properties: &mut ArenaVec<'a, ObjectPropertyKind<'a>>,
         span: Span,
     ) {
+        // Only collection reconciliation compares these identities. A closed
+        // render view or literal leaf goes straight to a single component,
+        // including on runtimes using the render/insert fallback.
+        let location = (span.start, span.end);
+        if self.template_calls.render_views.contains(&location)
+            || self.template_calls.leaf_calls.contains(&location)
+        {
+            return;
+        }
         let local = self
             .vnode_scope_local
             .get_or_insert_with(|| {

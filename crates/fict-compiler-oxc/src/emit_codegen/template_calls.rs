@@ -14,6 +14,7 @@ pub(super) struct Plan {
     pub(super) strings: BTreeSet<Location>,
     pub(super) events: BTreeSet<Location>,
     pub(super) render_calls: BTreeSet<Location>,
+    pub(super) render_views: BTreeSet<Location>,
     pub(super) html_roots: BTreeSet<Location>,
     runtime: Option<String>,
     methods: BTreeMap<&'static str, Method>,
@@ -90,10 +91,10 @@ impl Plan {
 struct Renders<'s> {
     ids: &'s SemanticIdentities,
     imports: BTreeSet<BindingId>,
-    calls: BTreeMap<BindingId, Vec<Location>>,
+    calls: BTreeMap<BindingId, Vec<(Location, Location)>>,
 }
 impl Renders<'_> {
-    fn target(&self, call: &CallExpression<'_>) -> Option<BindingId> {
+    fn target(&self, call: &CallExpression<'_>) -> Option<(BindingId, Location)> {
         let Expression::Identifier(id) = &call.callee else {
             return None;
         };
@@ -119,17 +120,20 @@ impl Renders<'_> {
         let JSXElementName::IdentifierReference(component) = &element.opening_element.name else {
             return None;
         };
-        self.ids.binding_for_reference(component)
+        Some((
+            self.ids.binding_for_reference(component)?,
+            (element.span.start, element.span.end),
+        ))
     }
 }
 
 impl<'a> Visit<'a> for Renders<'_> {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        if let Some(target) = self.target(call) {
+        if let Some((target, view)) = self.target(call) {
             self.calls
                 .entry(target)
                 .or_default()
-                .push((call.span.start, call.span.end));
+                .push(((call.span.start, call.span.end), view));
         }
         walk::walk_call_expression(self, call);
     }
@@ -199,7 +203,10 @@ pub(super) fn analyze(
             && uses.get(&binding) == Some(&calls.len())
             && let Some(root) = template_root(f, clones)
         {
-            plan.render_calls.extend(calls);
+            for &(call, view) in calls {
+                plan.render_calls.insert(call);
+                plan.render_views.insert(view);
+            }
             plan.html_roots.insert(root);
         }
     }

@@ -4068,6 +4068,46 @@ mod tests {
     }
 
     #[test]
+    fn omits_collection_identity_only_for_closed_single_component_sites() {
+        let source = r#"
+            import { render as mount } from 'fict';
+            function Label(props) { return <span>{props.text}</span> }
+            function App() { return <main><Label text="ok"/></main> }
+            export function start(a, b) {
+                mount(() => <App/>, a);
+                return mount(() => (<App/>), b);
+            }
+        "#;
+        let result = compile(request(source, "direct-sites.tsx"));
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        assert_emission_count(&result, "type: App", 2);
+        assert_emission_count(&result, "type: Label", 1);
+        assert_omitted(&result, &["__fictVNodeScope", "__fictVNodeSlot"]);
+
+        // An unrelated collection in the same module must still distinguish
+        // repeated components, and escaping the leaf invalidates its proof.
+        let mixed = format!("{source} export const views = [<Other/>, <Other/>];");
+        let result = compile(request(&mixed, "mixed-sites.tsx"));
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        assert_emission_count(&result, "__fictVNodeSlot:", 2);
+        assert_emitted(&result, &["__fictVNodeScope"]);
+        let escaped = format!("{source} export const views = [<Label text=\"other\"/>];");
+        let result = compile(request(&escaped, "escaping-sites.tsx"));
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        for (offset, _) in escaped.match_indices("<Label ") {
+            assert_emitted(&result, &[&format!("__fictVNodeSlot: {offset}")]);
+        }
+
+        let mut dev = request(source, "debug-sites.tsx");
+        dev.options.dev = true;
+        let result = compile(dev);
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        for (offset, _) in source.match_indices("<App/>") {
+            assert_emitted(&result, &[&format!("__fictVNodeSlot: {offset}")]);
+        }
+    }
+
+    #[test]
     fn specializes_only_closed_literal_template_insertions() {
         let source = r#"
             import { render } from 'fict';
