@@ -11,13 +11,7 @@
  * - The compiler transforms JSX expressions to use these primitives
  */
 
-import {
-  cleanupPosition,
-  disposeRegistration,
-  unregisterCleanup,
-  EVENT_CLEANUPS,
-  type EventSlot,
-} from './cleanup-list'
+import { disposeRegistration, EVENT_CLEANUPS, type EventSlot } from './cleanup-list'
 import {
   $$EVENTS,
   Aliases,
@@ -27,7 +21,6 @@ import {
   normalizeSVGAttributeName,
   resolveNamespacedAttribute,
 } from './constants'
-import { DelegatedEventNames } from './delegated-events'
 import { createElement } from './dom'
 import { isNodeLike } from './dom-guards'
 import { assertValidDOMAttributeName } from './dom-names'
@@ -92,7 +85,7 @@ const EVENT_LISTENER_CACHE = Symbol('fict:event-listener-cache')
 const REF_ASSIGN_CACHE = Symbol('fict:ref-assign-cache')
 const SPREAD_STATE_CACHE = Symbol('fict:spread-state-cache')
 const EVENT_ERROR_ROOTS = new WeakMap<EventTarget, RootContext>()
-const EVENT_INPUT = /* @__PURE__ */ Symbol('fict:event-input')
+export const EVENT_INPUT = /* @__PURE__ */ Symbol('fict:event-input')
 
 // Generic listeners share the root's group drain. A compiled snapshot
 // uses its own cleanup slot and inherits the callback's shared fields.
@@ -121,22 +114,22 @@ interface TemplateEvent extends DelegatedRegistration {
   handler: () => ListenerEvent['handler']
 }
 
-interface SnapshotDescriptor extends DelegatedRegistration {
+export interface SnapshotDescriptor extends DelegatedRegistration {
   data: string
   expand(host: InlineRow): SnapshotEvent
   handler: EventListener
 }
-interface SnapshotEvent extends SnapshotDescriptor {
+export interface SnapshotEvent extends SnapshotDescriptor {
   index: number
   rootRef: RootContext | undefined
   node: Element
   [EVENT_INPUT]: unknown
 }
 
-type IndexedListener = SnapshotEvent | TemplateEvent
+export type IndexedListener = SnapshotEvent | TemplateEvent
 type OwnedEvent = IndexedListener | ListenerEvent
 type Invoker<T extends OwnedEvent = ListenerEvent> = EventListener & { [EVENT_CLEANUPS]: T }
-type DelegatedHost = Element &
+export type DelegatedHost = Element &
   Record<string, EventListener | undefined> & {
     [EVENT_CLEANUPS]?: OwnedEvent | SnapshotDescriptor | undefined
   }
@@ -164,7 +157,7 @@ export function rollbackRootAfterFailure(root: RootContext): void {
   tryRollback(destroyRoot, root)
 }
 
-type EventHandlerTuple = [EventListenerOrEventListenerObject, unknown, string?]
+export type EventHandlerTuple = [EventListenerOrEventListenerObject, unknown, string?]
 
 // Group large sets by the three option bits. Each bucket can reuse the
 // original event name, including user-defined names, without encoding it.
@@ -1513,7 +1506,7 @@ type DocumentEvents = Set<string> & {
   listeners?: Map<string, { key: string; handler: EventListener }>
 }
 
-function delegateEvent(name: string, doc: Document): string {
+export function delegateEvent(name: string, doc: Document): string {
   const events: DocumentEvents =
     (doc[$$EVENTS] as DocumentEvents) || (doc[$$EVENTS] = new Set<string>())
   if (events.has(name)) return events.listeners?.get(name)?.key ?? `$$${name}`
@@ -1728,15 +1721,15 @@ function setEventListener(
 // A fresh row target can hold the item and cleanup position directly.
 // A numeric slot belongs to that target. A string is the delegated key
 // after extraction or disposal, and a sealed target can keep a manual value.
-const ROW_LISTENER = /* @__PURE__ */ Symbol('fict:row-listener')
-const ROW_OWNER = /* @__PURE__ */ Symbol('fict:row-owner')
-type RowTarget = DelegatedHost & {
+export const ROW_LISTENER = /* @__PURE__ */ Symbol('fict:row-listener')
+export const ROW_OWNER = /* @__PURE__ */ Symbol('fict:row-owner')
+export type RowTarget = DelegatedHost & {
   [ROW_OWNER]?: RootContext | undefined
   [EVENT_INPUT]?: unknown
   [ROW_LISTENER]?: string | number | { value: EventListener | undefined } | undefined
 }
 
-type InlineRow = RowTarget & {
+export type InlineRow = RowTarget & {
   [EVENT_CLEANUPS]: SnapshotDescriptor
   [ROW_LISTENER]: number
   [disposeRegistration](): void
@@ -1745,7 +1738,7 @@ type InlineRow = RowTarget & {
 // Only a fresh target carries its own cleanup. On first extraction or
 // replacement, swap the stack entry in place so a retained invoker has
 // its own stable receiver even if the target gets a different listener.
-function directEvent(host: RowTarget): OwnedEvent | undefined {
+export function directEvent(host: RowTarget): OwnedEvent | undefined {
   const direct = host[EVENT_CLEANUPS]
   if (direct && typeof host[ROW_LISTENER] === 'number') {
     return (direct as SnapshotDescriptor).expand(host as InlineRow)
@@ -1753,206 +1746,24 @@ function directEvent(host: RowTarget): OwnedEvent | undefined {
   return direct as OwnedEvent | undefined
 }
 
-let frozenRows: WeakMap<RowTarget, SnapshotEvent> | undefined
-
-function expandRow(this: SnapshotDescriptor, host: InlineRow): SnapshotEvent {
-  const frozen = Object.isFrozen(host)
-  const saved = frozen && frozenRows?.get(host)
-  if (saved) return saved
-  const root = host[ROW_OWNER]!
-  const entry = snapshotEntry(this, host, root, host[EVENT_INPUT])
-  // A read must still work after Object.freeze. Such a target cannot
-  // accept a replacement, or release its own properties during teardown.
-  if (frozen) {
-    ;(frozenRows ??= new WeakMap()).set(host, entry)
-    return entry
-  }
-  const stack = root.cleanups
-  // Unrelated early stops may already have compacted this stack.
-  const position = cleanupPosition(stack, host[ROW_LISTENER], host)
-  if (position >= 0) {
-    stack[position] = entry
-    entry.index = position
-  }
-  const target: RowTarget = host
-  target[EVENT_CLEANUPS] = entry
-  target[ROW_LISTENER] = this.key
-  host[EVENT_INPUT] = host[ROW_OWNER] = undefined
-  return entry
+// Only compiled row listeners register an accessor. Keep its identity
+// available to ordinary listeners that replace compiled ones.
+interface RowAccessor {
+  configurable: boolean
+  enumerable: boolean
+  get(this: RowTarget): EventListener | undefined
+  set(this: RowTarget, value: EventListener | undefined): void
 }
-
-function releaseRow(this: RowTarget): void {
-  const descriptor = this[EVENT_CLEANUPS] as SnapshotDescriptor
-  this[EVENT_CLEANUPS] = undefined
-  this[ROW_LISTENER] = descriptor.key
-  this[EVENT_INPUT] = this[ROW_OWNER] = undefined
-  clearDelegatedSlot(this, descriptor.key, descriptor, true)
-}
-
-function readRowListener(this: RowTarget) {
-  const slot = this[ROW_LISTENER]
-  if (slot === undefined || typeof slot === 'object') return slot?.value
-  const entry = directEvent(this)
-  if (!entry || (typeof slot === 'string' && entry.key !== slot)) return
-  if (entry.invoke === invokeListener) entry.invoke = invokeListener.bind(entry)
-  return entry.invoke
-}
-
-// Only compiled snapshot events install this accessor. Ordinary delegated
-// listeners can drop both the accessor and snapshot unlinking when bundled.
-let rowListener: ReturnType<typeof createRowListener> | undefined
-function createRowListener() {
-  return {
-    configurable: true,
-    enumerable: true,
-    get: readRowListener,
-    set(this: RowTarget, value: EventListener | undefined) {
-      // Replacing the property must not change the existing owner's slot.
-      if (typeof this[ROW_LISTENER] === 'number') directEvent(this)
-      const slot = this[ROW_LISTENER]
-      if (typeof slot === 'string' && Object.getOwnPropertyDescriptor(this, slot)?.configurable) {
-        Object.defineProperty(this, slot, { value, writable: true })
-        this[ROW_LISTENER] = undefined
-      } else {
-        // A sealed target still supports assignments. Only non-configurable
-        // properties can use side storage without outliving a deleted handler.
-        this[ROW_LISTENER] = { value }
-      }
-    },
-  }
-}
-
-function snapshotEntry(
-  descriptor: SnapshotDescriptor,
-  node: Element,
-  rootRef: RootContext | undefined,
-  item: unknown,
-): SnapshotEvent {
-  const entry: SnapshotEvent = Object.create(descriptor)
-  entry.rootRef = rootRef
-  entry.node = node
-  entry[EVENT_INPUT] = item
-  entry.index = -1
-  return entry
-}
-
-// A compiled handler can be its own root cleanup. Its stack position
-// permits early replacement without retaining a listener or receiver.
-function unlinkIndexedListener(this: IndexedListener): void {
-  const index = this.index
-  if (index >= 0) {
-    this.index = -1
-    // A forward effect pass can be traversing this list during destruction.
-    // Its normal drain will pop the revoked registration.
-    const root = this.rootRef!
-    if (!root.destroying) unregisterCleanup(root.cleanups, index, this)
-  }
-}
-
-function releaseIndexedListener(this: IndexedListener): void {
-  if (this.index < 0) return
-  this.index = -1
-  removeOwnedEvent(this)
-}
-
-function installDelegatedEntry(entry: IndexedListener): void {
-  const { node, key, rootRef } = entry
-  entry.invoke = invokeListener.bind(entry)
-  setDelegatedListener(node as DelegatedHost, key, entry)
-  if (rootRef) {
-    entry.index = rootRef.cleanups.length
-    registerRootCleanup(entry)
-  }
-}
-
-/** @internal A compiler-created getter for a delegated event in a closed
- * template. Read it at dispatch time, preserving the ordinary listener slot
- * and the registration root without a reactive marker or a group drain. */
-export function __fictTemplateEvent(
-  node: Element,
-  eventName: string,
-  handler: () => EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
-): void {
-  const rootRef = getCurrentRoot()
-  const key = delegateEvent(eventName, resolveDelegationDocument(node, rootRef))
-  installDelegatedEntry({
-    node,
-    key,
-    eventName,
-    rootRef,
-    handler,
-    index: -1,
-    invoke: invokeListener,
-    unlink: unlinkIndexedListener,
-    [disposeRegistration]: releaseIndexedListener,
-  })
-}
-
-// The compiler hoists the callback. Its key, data property and shared
-// methods can serve every row without keeping old callbacks alive.
-// Reuse only the latest built-in name per callback. Extracted listeners
-// and earlier registrations keep their own descriptor when it changes.
-const snapshotDescriptors = /* @__PURE__ */ new WeakMap<object, SnapshotDescriptor>()
-
-/** @internal Only a parameterless, void-returning delegated arrow
- * can be lowered here. Keep its snapshot on the registration so replacing
- * a listener never changes a previously extracted invoker. */
-export function __fictRowEvent<T>(
-  node: Element,
-  eventName: string,
-  handler: (item: T) => void,
-  item: T,
-): void {
-  const rootRef = getCurrentRoot()
-  let descriptor = snapshotDescriptors.get(handler)
-  if (!descriptor || descriptor.eventName !== eventName) {
-    const key = `$$${eventName}`
-    descriptor = {
-      eventName,
-      key,
-      data: key + 'Data',
-      expand: expandRow,
-      unlink: unlinkIndexedListener,
-      handler: handler as EventListener,
-      invoke: invokeListener,
-      [disposeRegistration]: releaseIndexedListener,
-    }
-    if ((DelegatedEventNames as readonly string[]).includes(eventName)) {
-      snapshotDescriptors.set(handler, descriptor)
-    }
-  }
-  delegateEvent(eventName, resolveDelegationDocument(node, rootRef))
-  const key = descriptor.key
-  const host = node as RowTarget
-  const data = descriptor.data
-  if (
-    rootRef &&
-    !(EVENT_CLEANUPS in host) &&
-    !(ROW_LISTENER in host) &&
-    !(disposeRegistration in host) &&
-    !(key in host) &&
-    !(data in host) &&
-    Object.isExtensible(host)
-  ) {
-    Object.defineProperty(host, key, (rowListener ??= createRowListener()))
-    host[data] = undefined
-    // No registration object or per-element function until the first read.
-    const row = host as InlineRow
-    row[EVENT_CLEANUPS] = descriptor
-    row[ROW_OWNER] = rootRef
-    row[EVENT_INPUT] = item
-    row[ROW_LISTENER] = rootRef.cleanups.length
-    row[disposeRegistration] = releaseRow
-    registerRootCleanup(row)
-    return
-  }
-  installDelegatedEntry(snapshotEntry(descriptor, node, rootRef, item))
+export let rowListener: RowAccessor | undefined
+export function installRowListener(descriptor: RowAccessor): RowAccessor {
+  rowListener = descriptor
+  return descriptor
 }
 
 // Most elements have just one owned listener. Store its registration next
 // to the public handler instead of extending a fresh function per element.
 // Additional names and unowned handlers keep their own registration.
-function setDelegatedListener(
+export function setDelegatedListener(
   node: DelegatedHost,
   key: string,
   entry: OwnedEvent | undefined,
@@ -2009,7 +1820,7 @@ function cleanupEventGroup(): void {
   removeOwnedEvent(event)
 }
 
-function removeOwnedEvent(entry: OwnedEvent): void {
+export function removeOwnedEvent(entry: OwnedEvent): void {
   const { node, key } = entry
   if (typeof key === 'number') {
     removeNative!(node, entry.eventName, key, entry)
@@ -2021,7 +1832,7 @@ function removeOwnedEvent(entry: OwnedEvent): void {
   }
 }
 
-function clearDelegatedSlot(
+export function clearDelegatedSlot(
   host: RowTarget,
   key: string,
   entry: OwnedEvent | SnapshotDescriptor,
@@ -2068,7 +1879,10 @@ function assignEventListener(
   addEventListener(node, name, handler, delegate, options)
 }
 
-function resolveDelegationDocument(node: Element, rootRef: RootContext | undefined): Document {
+export function resolveDelegationDocument(
+  node: Element,
+  rootRef: RootContext | undefined,
+): Document {
   const nodeDocument = node.ownerDocument ?? undefined
   if (rootRef?.ownerDocument && nodeDocument?.defaultView == null) {
     return rootRef.ownerDocument
@@ -2283,7 +2097,7 @@ function createEventEntry(
   return entry
 }
 
-function invokeListener(this: OwnedEvent, event: Event): void {
+export function invokeListener(this: OwnedEvent, event: Event): void {
   // A different copy can own the document listener. Its batch does not
   // flush this graph. Match local bubbling without closing an outer batch
   // or changing the scheduling of native listeners and detached invokers.

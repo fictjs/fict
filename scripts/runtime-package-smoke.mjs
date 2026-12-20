@@ -433,6 +433,36 @@ try {
     const stop = runtime.render(view, host)
     assert.equal(host.firstChild.nodeType, Node.TEXT_NODE)
     stop()
+
+    // Compiled listeners use a separate entry but can share a document with
+    // another runtime. Replacing a listener must not adopt its old owner.
+    const other = entries === esmEntries ? cjsEntries : esmEntries
+    const next = other.get('./internal')
+    const button = document.body.appendChild(document.createElement('button'))
+    const seen = []
+    const first = runtime.createRoot(() =>
+      internal.__fictRowEvent(button, 'click', item => seen.push(item), 'first'),
+    )
+    const saved = button.$$click
+    const second = other
+      .get('.')
+      .createRoot(() => next.__fictTemplateEvent(button, 'click', () => () => seen.push('second')))
+    first.dispose()
+    button.click()
+    saved(new dom.window.Event('click'))
+    assert.deepEqual(seen, ['second', 'first'], label)
+    internal.clearDelegatedEvents(document)
+    const third = other
+      .get('.')
+      .createRoot(() => next.__fictRowEvent(button, 'click', item => seen.push(item), 'third'))
+    second.dispose()
+    button.click()
+    third.dispose()
+    assert.equal(button.$$click, undefined, label)
+    button.click()
+    assert.deepEqual(seen, ['second', 'first', 'third'], label)
+    next.clearDelegatedEvents(document)
+    button.remove()
   }
 
   for (const [label, runtime, jsxRuntime, factoryName] of [
