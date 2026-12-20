@@ -107,6 +107,7 @@ interface SnapshotDescriptor {
   eventName: string
   key: string
   data: string
+  unlink(this: SnapshotEvent): void
   expand(host: InlineRow): SnapshotEvent
   handler: EventListener
   invoke: EventListener
@@ -1912,23 +1913,28 @@ function readRowListener(this: RowTarget) {
   return entry.invoke
 }
 
-const rowListener = {
-  configurable: true,
-  enumerable: true,
-  get: readRowListener,
-  set(this: RowTarget, value: EventListener | undefined) {
-    // Replacing the property must not change the existing owner's slot.
-    if (typeof this[ROW_LISTENER] === 'number') directEvent(this)
-    const slot = this[ROW_LISTENER]
-    if (typeof slot === 'string' && Object.getOwnPropertyDescriptor(this, slot)?.configurable) {
-      Object.defineProperty(this, slot, { value, writable: true })
-      this[ROW_LISTENER] = undefined
-    } else {
-      // A sealed target still supports assignments. Only non-configurable
-      // properties can use side storage without outliving a deleted handler.
-      this[ROW_LISTENER] = { value }
-    }
-  },
+// Only compiled snapshot events install this accessor. Ordinary delegated
+// listeners can drop both the accessor and snapshot unlinking when bundled.
+let rowListener: ReturnType<typeof createRowListener> | undefined
+function createRowListener() {
+  return {
+    configurable: true,
+    enumerable: true,
+    get: readRowListener,
+    set(this: RowTarget, value: EventListener | undefined) {
+      // Replacing the property must not change the existing owner's slot.
+      if (typeof this[ROW_LISTENER] === 'number') directEvent(this)
+      const slot = this[ROW_LISTENER]
+      if (typeof slot === 'string' && Object.getOwnPropertyDescriptor(this, slot)?.configurable) {
+        Object.defineProperty(this, slot, { value, writable: true })
+        this[ROW_LISTENER] = undefined
+      } else {
+        // A sealed target still supports assignments. Only non-configurable
+        // properties can use side storage without outliving a deleted handler.
+        this[ROW_LISTENER] = { value }
+      }
+    },
+  }
 }
 
 function snapshotEntry(
@@ -1947,6 +1953,17 @@ function snapshotEntry(
 
 // A snapshot handler can be its own root cleanup. Its stack position
 // permits early replacement without retaining a listener or receiver.
+function unlinkSnapshot(this: SnapshotEvent): void {
+  const index = this.index
+  if (index >= 0) {
+    this.index = -1
+    // A forward effect pass can be traversing this list during destruction.
+    // Its normal drain will pop the revoked registration.
+    const root = this.rootRef!
+    if (!root.destroying) unregisterCleanup(root.cleanups, index, this)
+  }
+}
+
 function releaseSnapshot(this: SnapshotEvent): void {
   if (this.index < 0) return
   this.index = -1
@@ -1977,6 +1994,7 @@ export function __fictRowEvent<T>(
       key,
       data: key + 'Data',
       expand: expandRow,
+      unlink: unlinkSnapshot,
       handler: handler as EventListener,
       invoke: invokeListener,
       [disposeRegistration]: releaseSnapshot,
@@ -1998,7 +2016,7 @@ export function __fictRowEvent<T>(
     !(data in host) &&
     Object.isExtensible(host)
   ) {
-    Object.defineProperty(host, key, rowListener)
+    Object.defineProperty(host, key, (rowListener ??= createRowListener()))
     host[data] = undefined
     // No registration object or per-element function until the first read.
     const row = host as InlineRow
@@ -2053,17 +2071,7 @@ function setDelegatedListener(
 // A snapshot owns a separate stack entry. Adjacent ordinary listeners
 // share a cleanup until the next unrelated root callback.
 function unlinkEvent(entry: OwnedEvent): void {
-  if (EVENT_INPUT in entry) {
-    const index = entry.index
-    if (index >= 0) {
-      entry.index = -1
-      // A forward effect pass can be traversing this list during destruction.
-      // Its normal drain will pop the revoked registration.
-      const root = entry.rootRef!
-      if (!root.destroying) unregisterCleanup(root.cleanups, index, entry)
-    }
-    return
-  }
+  if (EVENT_INPUT in entry) return entry.unlink()
   if (entry.binding) entry.binding.current = undefined
   const { prev, next, rootRef } = entry
   entry.prev = entry.next = undefined
@@ -2107,9 +2115,9 @@ function clearDelegatedSlot(
   entry: OwnedEvent | SnapshotDescriptor,
   direct: boolean,
 ): void {
-  if (direct && host[ROW_LISTENER] === key) {
+  if (rowListener && direct && host[ROW_LISTENER] === key) {
     // A host can delete or redefine the listener behind the setter.
-    if (Object.getOwnPropertyDescriptor(host, key)?.get === readRowListener) {
+    if (Object.getOwnPropertyDescriptor(host, key)?.get === rowListener.get) {
       host[key + 'Data'] = undefined
       return
     }
