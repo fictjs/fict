@@ -75,7 +75,8 @@ test('the published freeze document describes the implemented hook and Suspense 
       '__fictUseEffect',
       '__fictRender',
     ],
-    'props.ts': ['__fictProp', '__fictPropsRest'],
+    'props.ts': ['__fictProp'],
+    'props-copy.ts': ['__fictPropsRest'],
     'suspense.ts': ['createSuspenseToken'],
   }
   for (const [file, names] of Object.entries(contracts)) {

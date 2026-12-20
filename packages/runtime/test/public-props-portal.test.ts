@@ -13,7 +13,7 @@ import {
 } from '../src/index'
 import { createScope, createSignal } from '../src/advanced'
 import { createPropsProxy, mergeProps as mergeSpread } from '../src/internal'
-import { materializePropsForSnapshot } from '../src/props'
+import { materializePropsForSnapshot } from '../src/props-copy'
 
 const tick = () => new Promise<void>(resolve => queueMicrotask(resolve))
 

@@ -1,5 +1,6 @@
 import type { HookContext } from './hooks'
-import { materializePropsForSnapshot, unwrapProps } from './props'
+import { unwrapProps } from './props'
+import { materializePropsForSnapshot } from './props-copy'
 import { createResumableHost, getScopeRegistry, type ScopeRecord } from './resumable-host'
 import {
   getSSRSession,

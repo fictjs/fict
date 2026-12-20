@@ -94,15 +94,8 @@ export { __fictGetSSRStreamHooks, __fictSetSSRStreamHooks } from './ssr-stream'
 // Props Helpers (Compiler-generated code)
 // ============================================================================
 
-export {
-  __fictObjectRest,
-  __fictProp,
-  __fictPropsRest,
-  createPropsProxy,
-  mergePropsRaw as mergeProps,
-  prop,
-  keyed,
-} from './props'
+export { __fictObjectRest, __fictPropsRest } from './props-copy'
+export { __fictProp, createPropsProxy, mergePropsRaw as mergeProps, prop, keyed } from './props'
 
 // ============================================================================
 // DOM Bindings (Compiler-generated code)

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 
 import { createElement, mergeProps, prop, render } from '../src/index'
 import { createSignal, reactive } from '../src/advanced'
-import { materializePropsForSnapshot } from '../src/props'
+import { materializePropsForSnapshot } from '../src/props-copy'
 import {
   __fictProp,
   __fictPropsRest,
