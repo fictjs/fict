@@ -110,20 +110,22 @@ function createRootDiagnostics() {
   }
 }
 
+// Only roots that suspend need their own flag. Use the freed slot for
+// the listener tail so registering an event after mount does not grow
+// a separate property store on every row.
+const rootDefaults = { suspended: false }
+
 export function createRootContext(parent?: RootContext): RootContext {
   const ownerDocument = parent?.ownerDocument
   const renderNamespace = parent?.renderNamespace
-  // Keep the two shapes explicit. Descendants of a mount boundary often
-  // register listeners immediately. Adding their boundary and event tail
-  // later can allocate a separate property array on every row. Standalone
-  // roots need neither slot.
-  const root: RootContext = parent?.mountBoundary
+  // Reserve a boundary slot only while inheriting a mount boundary.
+  const root = parent?.mountBoundary
     ? {
+        __proto__: rootDefaults,
         parent,
         ownerDocument,
         renderNamespace,
         cleanups: [],
-        suspended: false,
         destroying: false,
         destroyed: false,
         [ROOT_MOUNT_PHASE]: undefined,
@@ -131,14 +133,15 @@ export function createRootContext(parent?: RootContext): RootContext {
         [EVENT_CLEANUPS]: undefined,
       }
     : {
+        __proto__: rootDefaults,
         parent,
         ownerDocument,
         renderNamespace,
         cleanups: [],
-        suspended: false,
         destroying: false,
         destroyed: false,
         [ROOT_MOUNT_PHASE]: undefined,
+        [EVENT_CLEANUPS]: undefined,
       }
   development?.register(root)
   return root

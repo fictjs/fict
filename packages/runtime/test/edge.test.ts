@@ -367,6 +367,29 @@ describe('ErrorBoundary recursion guard', () => {
 })
 
 describe('boundary registration', () => {
+  it.each([true, false])('isolates sibling suspension with inherited boundary = %s', inherit => {
+    const parent = createRootContext()
+    if (inherit) parent.mountBoundary = { shouldDefer: () => false }
+    const first = createRootContext(parent)
+    const second = createRootContext(parent)
+    const previous = pushRoot(parent)
+    try {
+      registerSuspenseHandler(() => true)
+      expect(handleSuspend(createSuspenseToken().token, first)).toBe(true)
+      expect(first.suspended).toBe(true)
+      expect(parent.suspended).toBe(false)
+      expect(second.suspended).toBe(false)
+      expect(handleSuspend(createSuspenseToken().token, second)).toBe(true)
+      first.suspended = false
+      expect(second.suspended).toBe(true)
+    } finally {
+      popRoot(previous)
+      destroyRoot(first)
+      destroyRoot(second)
+      destroyRoot(parent)
+    }
+  })
+
   it('finds late handlers on an existing ancestor without leaking them to another root', () => {
     const owner = createRootContext()
     const child = createRootContext(owner)
