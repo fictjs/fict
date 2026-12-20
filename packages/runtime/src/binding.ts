@@ -127,8 +127,10 @@ type DelegatedHost = Element &
     [EVENT_CLEANUPS]?: OwnedEvent | SnapshotDescriptor | undefined
   }
 
-const DELEGATED_DATA_ONLY_MARKER = '__fictDataOnly'
-const DELEGATED_DATA_PLAIN_MARKER = '__fictDataOnlyPlain'
+const enum DelegatedMarker {
+  DataOnly = '__fictDataOnly',
+  DataOnlyPlain = '__fictDataOnlyPlain',
+}
 
 export function configureRootForDOMParent(
   root: RootContext,
@@ -2340,13 +2342,13 @@ function invokeEventTuple(tuple: EventHandlerTuple, event: Event, node: EventTar
   const handler = resolveEventHandlerValue(tuple[0] as EventListenerOrEventListenerObject)
   const hasData = tuple.length > 1
   const data = hasData ? resolveEventData(tuple[1], event) : undefined
-  const plain = tuple[2] === DELEGATED_DATA_PLAIN_MARKER
+  const plain = tuple[2] === DelegatedMarker.DataOnlyPlain
   callEventHandler(
     handler,
     event,
     node,
     data,
-    plain || tuple[2] === DELEGATED_DATA_ONLY_MARKER,
+    plain || tuple[2] === DelegatedMarker.DataOnly,
     plain,
     hasData,
   )

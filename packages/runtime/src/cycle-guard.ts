@@ -34,15 +34,17 @@ interface CycleWindowEntry {
   budget: number
 }
 
-const HARD_EFFECT_RUNS = 100_000
-const HARD_ROOT_DEPTH = 100
-const HARD_WINDOW_SIZE = 100
+const enum HardLimit {
+  EffectRuns = 100_000,
+  RootDepth = 100,
+  WindowSize = 100,
+}
 
 /** Non-disableable ceilings that keep production from spinning indefinitely. */
 export const CYCLE_PROTECTION_HARD_LIMITS = /* @__PURE__ */ Object.freeze({
-  effectRunsPerFlush: HARD_EFFECT_RUNS,
-  rootReentrantDepth: HARD_ROOT_DEPTH,
-  windowSize: HARD_WINDOW_SIZE,
+  effectRunsPerFlush: HardLimit.EffectRuns,
+  rootReentrantDepth: HardLimit.RootDepth,
+  windowSize: HardLimit.WindowSize,
 })
 
 const defaultOptions: Required<CycleProtectionOptions> = {
@@ -172,7 +174,7 @@ function beforeEffectRunGuard(effect: EffectRunCounter = anonymousEffect): boole
       reportCycle('flush-budget-exceeded', {
         effectRuns: next,
         limit,
-        hardLimit: limit === HARD_EFFECT_RUNS,
+        hardLimit: limit === HardLimit.EffectRuns,
       })
     }
     return false
@@ -204,7 +206,7 @@ function enterRootGuard(root: object): boolean {
       reportCycle('root-reentry', {
         depth,
         limit,
-        hardLimit: limit === HARD_ROOT_DEPTH,
+        hardLimit: limit === HardLimit.RootDepth,
       })
     }
     return false
@@ -226,7 +228,7 @@ function exitRootGuard(root: object): void {
 
 const recordWindowUsage = (used: number, budget: number): void => {
   if (!options.enableWindowWarning) return
-  const windowSize = boundedInteger(options.windowSize, 1, HARD_WINDOW_SIZE)
+  const windowSize = boundedInteger(options.windowSize, 1, HardLimit.WindowSize)
   const highUsageRatio = boundedRatio(options.highUsageRatio, defaultOptions.highUsageRatio)
   const entry = { used, budget }
   windowUsage.push(entry)
@@ -248,15 +250,17 @@ const recordWindowUsage = (used: number, budget: number): void => {
 }
 
 const effectiveEffectRunLimit = (): number => {
-  if (!enabled) return HARD_EFFECT_RUNS
+  if (!enabled) return HardLimit.EffectRuns
   return Math.min(
-    boundedInteger(options.maxFlushCyclesPerMicrotask, 0, HARD_EFFECT_RUNS),
-    boundedInteger(options.maxEffectRunsPerFlush, 0, HARD_EFFECT_RUNS),
+    boundedInteger(options.maxFlushCyclesPerMicrotask, 0, HardLimit.EffectRuns),
+    boundedInteger(options.maxEffectRunsPerFlush, 0, HardLimit.EffectRuns),
   )
 }
 
 const effectiveRootReentrantLimit = (): number =>
-  enabled ? boundedInteger(options.maxRootReentrantDepth, 0, HARD_ROOT_DEPTH) : HARD_ROOT_DEPTH
+  enabled
+    ? boundedInteger(options.maxRootReentrantDepth, 0, HardLimit.RootDepth)
+    : HardLimit.RootDepth
 
 const boundedInteger = (value: number, minimum: number, maximum: number): number => {
   if (!Number.isFinite(value)) return maximum
