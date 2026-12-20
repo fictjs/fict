@@ -1,3 +1,4 @@
+import { isDev } from './environment'
 import {
   signal,
   batch,
@@ -51,18 +52,9 @@ const presenceSignalCache = new WeakMap<object, PropertySignals<boolean>>()
 // Descriptor reflection must not evaluate getters or share value equality.
 const descriptorSignalCache = new WeakMap<object, PropertySignals<PropertyDescriptor | undefined>>()
 
-// Map of target object -> monotonically increasing iterate version
-const iterateVersionCache = new WeakMap<object, number>()
-
-function getIterateVersion(target: object): number {
-  return iterateVersionCache.get(target) ?? 0
-}
-
-function bumpIterateVersion(target: object): number {
-  const next = getIterateVersion(target) + 1
-  iterateVersionCache.set(target, next)
-  return next
-}
+// Normally only live readers need a version. DevTools can edit the signal
+// and observe its value across subscriptions, so keep its counter separate.
+const devIterationVersions = isDev ? new WeakMap<object, number>() : undefined
 
 function isArrayIndexKey(prop: string | symbol): prop is string {
   if (typeof prop !== 'string') return false
@@ -461,7 +453,7 @@ function track(target: object, prop: string | symbol, initialValue?: unknown) {
     // not an equality baseline for a later data descriptor.
     const initial =
       prop === ITERATE_KEY
-        ? getIterateVersion(target)
+        ? (devIterationVersions?.get(target) ?? 0)
         : getPropertyDescriptor(target, prop)?.get
           ? {}
           : initialValue
@@ -554,7 +546,18 @@ function invalidateProperty(target: object, prop: string | symbol) {
 function trigger(target: object, prop: string | symbol, nextValue?: unknown) {
   // Use the committed value from the writer. Never evaluate a getter here.
   const s = signalCache.get(target)?.get(prop)
-  s?.signal(prop === ITERATE_KEY ? bumpIterateVersion(target) : nextValue)
+  if (!s) return
+  if (prop === ITERATE_KEY) {
+    // Use the latest pending version even across several writes in one batch.
+    const previous = devIterationVersions
+      ? (devIterationVersions.get(target) ?? 0)
+      : (s.pendingValue as number)
+    const version = previous + 1
+    devIterationVersions?.set(target, version)
+    s.signal(version)
+  } else {
+    s.signal(nextValue)
+  }
 }
 
 function isPlainObject(value: object): boolean {

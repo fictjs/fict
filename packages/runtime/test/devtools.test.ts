@@ -152,6 +152,36 @@ describe('devtools hook integration', () => {
     }
   })
 
+  it('keeps iteration versions independent of edits and re-subscriptions in DevTools', () => {
+    const [map] = createStore(new Map<string, number>())
+    const seen: string[][] = []
+    const observe = () => {
+      seen.push(Array.from(map.keys()))
+    }
+    const stop = createEffect(observe)
+    try {
+      const id = Number(events.find(event => event.startsWith('signal:'))!.split(':')[1])
+      const { __FICT_DEVTOOLS_SIGNALS__: setters } = globalThis as typeof globalThis & {
+        __FICT_DEVTOOLS_SIGNALS__: Map<number, (value: unknown) => void>
+      }
+      batch(() => {
+        setters.get(id)!(40)
+        map.set('first', 1)
+        map.set('second', 2)
+      })
+    } finally {
+      stop()
+    }
+    const again = createEffect(observe)
+    again()
+    expect(seen).toEqual([[], ['first', 'second'], ['first', 'second']])
+    expect(
+      events
+        .filter(event => event.startsWith('signal:'))
+        .map(event => event.split(':').slice(2).join(':')),
+    ).toEqual(['register:0', 'update:40', 'update:1', 'update:2', 'register:2'])
+  })
+
   it('releases store keys only after the last reader and re-tracks new snapshots', async () => {
     const [store] = createStore<Record<string, number>>({ item: 1 })
     const seen: unknown[] = []
