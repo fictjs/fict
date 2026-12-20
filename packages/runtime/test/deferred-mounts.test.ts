@@ -4,15 +4,73 @@ import { addEventListener } from '../src/binding'
 import {
   clearRoot,
   createRootContext,
+  deferRootRefAssignments,
   destroyRoot,
   flushDeferredMounts,
+  flushDeferredRefAssignments,
   flushOnMount,
+  getCurrentRoot,
   onMount,
+  queueDeferredRefAssignment,
   withRootContext,
   type MountBoundary,
 } from '../src/lifecycle'
 
 describe('deferred mount ownership', () => {
+  it('creates a ref queue on demand and keeps reentrant deferrals separate', () => {
+    const root = createRootContext()
+    const log: number[] = []
+    try {
+      deferRootRefAssignments(root)
+      expect(Array.isArray(root.deferredRefAssignments)).toBe(false)
+      flushDeferredRefAssignments(root)
+      withRootContext(root, () => {
+        expect(queueDeferredRefAssignment(() => {})).toBe(false)
+        deferRootRefAssignments(root)
+        expect(
+          queueDeferredRefAssignment(() => {
+            expect(getCurrentRoot()).toBe(root)
+            log.push(1)
+            expect(queueDeferredRefAssignment(() => {})).toBe(false)
+            deferRootRefAssignments(root)
+            expect(
+              queueDeferredRefAssignment(() => {
+                log.push(3)
+              }),
+            ).toBe(true)
+          }),
+        ).toBe(true)
+        expect(
+          queueDeferredRefAssignment(() => {
+            log.push(2)
+          }),
+        ).toBe(true)
+      })
+      flushDeferredRefAssignments(root)
+      expect(log).toEqual([1, 2])
+      flushDeferredRefAssignments(root)
+      expect(log).toEqual([1, 2, 3])
+    } finally {
+      destroyRoot(root)
+    }
+  })
+
+  it.each([false, true])('cancels pending refs on disposal with queued work = %s', queued => {
+    const root = createRootContext()
+    deferRootRefAssignments(root)
+    let calls = 0
+    if (queued)
+      withRootContext(root, () =>
+        queueDeferredRefAssignment(() => {
+          calls++
+        }),
+      )
+    destroyRoot(root)
+    expect(root.deferredRefAssignments).toBeUndefined()
+    flushDeferredRefAssignments(root)
+    expect(calls).toBe(0)
+  })
+
   it('defers repeatedly without accumulating cleanup callbacks or empty queues', () => {
     let waiting = true
     const boundary: MountBoundary = { shouldDefer: () => waiting }

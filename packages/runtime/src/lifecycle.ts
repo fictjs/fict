@@ -34,8 +34,8 @@ export interface RootContext {
   ownerDocument?: Document | undefined
   renderNamespace?: RenderNamespaceContext | undefined
   onMountCallbacks?: LifecycleFn[]
-  deferRefAssignments?: boolean | undefined
-  deferredRefAssignments?: LifecycleFn[] | undefined
+  /** true until a deferred branch actually assigns a ref. */
+  deferredRefAssignments?: true | LifecycleFn[] | undefined
   cleanups: CleanupEntry[]
   destroyCallbacks?: Cleanup[]
   errorHandlers?: ErrorHandler[]
@@ -247,23 +247,28 @@ export function flushDeferredMounts(boundary: MountBoundary): void {
   }
 }
 
+// Conditional branches defer refs even when they never assign one. Keep
+// the pending state on the root and allocate a queue on the first write.
+let refDeferralsUsed = false
+
 export function deferRootRefAssignments(root: RootContext): void {
-  root.deferRefAssignments = true
-  root.deferredRefAssignments = []
+  refDeferralsUsed = true
+  root.deferredRefAssignments = true
 }
 
 export function queueDeferredRefAssignment(fn: LifecycleFn): boolean {
   const root = currentRoot
-  if (!root?.deferRefAssignments) return false
-  ;(root.deferredRefAssignments ||= []).push(fn)
+  if (!root?.deferredRefAssignments) return false
+  const pending = root.deferredRefAssignments
+  if (pending === true) root.deferredRefAssignments = [fn]
+  else pending.push(fn)
   return true
 }
 
 export function flushDeferredRefAssignments(root: RootContext): void {
   const cbs = root.deferredRefAssignments
-  root.deferRefAssignments = false
   root.deferredRefAssignments = undefined
-  if (!cbs || cbs.length === 0) return
+  if (!cbs || cbs === true) return
   withRootContext(root, () => {
     for (let i = 0; i < cbs.length; i++) {
       cbs[i]?.()
@@ -340,11 +345,11 @@ export function destroyRoot(root: RootContext): void {
     if (runMount && root.onMountCallbacks) {
       root.onMountCallbacks.length = 0
     }
-    if (root.deferredRefAssignments) {
-      root.deferredRefAssignments.length = 0
+    // Client bundles without conditional branches can drop this check.
+    if (refDeferralsUsed && root.deferredRefAssignments) {
+      if (root.deferredRefAssignments !== true) root.deferredRefAssignments.length = 0
       root.deferredRefAssignments = undefined
     }
-    if (root.deferRefAssignments) root.deferRefAssignments = false
     if (dispatchError && root.errorHandlers) {
       root.errorHandlers.length = 0
     }
