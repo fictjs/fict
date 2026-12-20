@@ -961,6 +961,48 @@ describe('ErrorBoundary', () => {
     }
   })
 
+  it.each([false, true])(
+    'keeps the nearest event boundary when its parent finishes mounting (wrapped = %s)',
+    wrapped => {
+      const container = document.body.appendChild(document.createElement('div'))
+      const button = document.createElement('button')
+      const seen: string[] = []
+      const Button = () => {
+        bindEvent(button, 'click', () => {
+          throw new Error('inner click')
+        })
+        return button
+      }
+      const inner = {
+        type: ErrorBoundary,
+        props: {
+          fallback: 'inner',
+          onError: () => seen.push('inner'),
+          children: { type: Button, props: {} },
+        },
+      }
+      const dispose = render(
+        () => ({
+          type: ErrorBoundary,
+          props: {
+            fallback: 'outer',
+            onError: () => seen.push('outer'),
+            children: wrapped ? { type: 'section', props: { children: inner } } : inner,
+          },
+        }),
+        container,
+      )
+      try {
+        button.click()
+        expect(seen).toEqual(['inner'])
+        expect(container.textContent).toBe('inner')
+      } finally {
+        dispose()
+        container.remove()
+      }
+    },
+  )
+
   it('does not capture sibling event errors outside the boundary subtree', async () => {
     const container = document.createElement('div')
     document.body.appendChild(container)

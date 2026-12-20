@@ -201,7 +201,13 @@ function asEventNode(value: unknown): Node | null {
 }
 
 export function setEventErrorRoot(node: Node, owner: EventErrorOwner): void {
-  ;(eventErrorRoots ??= new WeakMap()).set(node, owner)
+  const roots = (eventErrorRoots ??= new WeakMap())
+  // The inner render completes first. Its errors already propagate to
+  // this ancestor. Only a move between unrelated owners needs a new route.
+  for (let root = roots.get(node)?.root; root; root = root.parent) {
+    if (root === owner.root) return
+  }
+  roots.set(node, owner)
   node.childNodes.forEach(child => setEventErrorRoot(child, owner))
 }
 
