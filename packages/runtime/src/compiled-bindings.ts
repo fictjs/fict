@@ -13,8 +13,8 @@ import {
 } from './binding'
 import { assertSimpleAttribute } from './dom-names'
 import { createRenderBinding, createTargetBinding } from './effect'
-import { createSnapshotBinding } from './snapshot-effect'
 import { syncSelectValue } from './select-value'
+import { createSnapshotBinding } from './snapshot-effect'
 import type { Cleanup } from './types'
 
 /**

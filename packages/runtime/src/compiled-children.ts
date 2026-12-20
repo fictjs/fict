@@ -52,11 +52,11 @@ import {
   insertNodeBefore,
   insertNodesBefore,
 } from './node-ops'
-import { takeHydratedInsertStart } from './template-path'
 import { scopeHost } from './resume-context'
 import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
 import { computed, untrack, activeCleanupFlushId } from './signal'
+import { takeHydratedInsertStart } from './template-path'
 import type { Cleanup, FictNode, FictVNode } from './types'
 import { createVNodeReconciler } from './vnode-reconcile'
 
