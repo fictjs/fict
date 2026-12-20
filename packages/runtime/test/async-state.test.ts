@@ -43,6 +43,36 @@ describe('async readiness contract', () => {
     expect(finished).toEqual(['first', 'second'])
   })
 
+  it('cancels only live leases after single and overlapping requests change owners', () => {
+    const requests = Array.from({ length: 4 }, () => new AsyncState<number>(false))
+    const shared = new TransitionScope(() => {})
+    const other = new TransitionScope(() => {})
+    const subscribe = (index: number, scope: TransitionScope) => {
+      const request = requests[index]!
+      if (!request.snapshot.pending) request.begin()
+      return withTransitionContext(new Set([scope]), () => request.trackTransitions(true))!
+    }
+    subscribe(0, shared)()
+    subscribe(0, other)
+    const second = subscribe(1, shared)
+    subscribe(2, shared)
+    second()
+    subscribe(1, other)
+    subscribe(3, shared)
+    shared.cancel()
+    expect(requests.map(request => request.transitionContext)).toEqual([
+      new Set([other]),
+      new Set([other]),
+      undefined,
+      undefined,
+    ])
+    other.cancel()
+    for (const request of requests) {
+      expect(request.transitionContext).toBeUndefined()
+      request.dispose()
+    }
+  })
+
   it('counts single and nested transition readers independently through repeated cleanup', async () => {
     const state = new AsyncState<number>(false)
     const token = state.begin()

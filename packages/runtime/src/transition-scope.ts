@@ -33,7 +33,9 @@ export class TransitionScope {
   private closed = false
   private finishQueued = false
   private finished: (() => void) | undefined
-  private cancellations: Set<() => void> | undefined
+  // The common case waits for one request. Allocate an index only when
+  // requests overlap, so arbitrary early releases remain constant-time.
+  private cancellations: (() => void) | Set<() => void> | undefined
 
   constructor(finished: () => void) {
     this.finished = finished
@@ -42,12 +44,21 @@ export class TransitionScope {
   retain(onCancel?: () => void): () => void {
     if (!this.active) return () => {}
     this.count++
-    if (onCancel) (this.cancellations ??= new Set()).add(onCancel)
+    if (onCancel) {
+      const current = this.cancellations
+      if (!current) this.cancellations = onCancel
+      else if (typeof current === 'function') this.cancellations = new Set([current, onCancel])
+      else current.add(onCancel)
+    }
     let released = false
     return () => {
       if (released) return
       released = true
-      if (onCancel) this.cancellations?.delete(onCancel)
+      if (onCancel) {
+        const current = this.cancellations
+        if (current === onCancel) this.cancellations = undefined
+        else if (typeof current !== 'function') current?.delete(onCancel)
+      }
       this.release()
     }
   }
@@ -67,7 +78,8 @@ export class TransitionScope {
     // readiness leases before publishing completion to surviving owners.
     const cancellations = this.cancellations
     this.cancellations = undefined
-    if (cancellations) for (const cancel of cancellations) cancel()
+    if (typeof cancellations === 'function') cancellations()
+    else if (cancellations) for (const cancel of cancellations) cancel()
     if (finished) withTransitionContext(undefined, finished)
   }
 
