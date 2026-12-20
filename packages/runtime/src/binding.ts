@@ -77,7 +77,7 @@ import {
   registerSelectValueSetter,
   syncSelectValue,
 } from './select-value'
-import { signal, untrack, isSignal, isComputed, isAsyncRejection } from './signal'
+import { signal, untrack, getBatchDepth, isSignal, isComputed, isAsyncRejection } from './signal'
 import type { Cleanup, FictNode, FictVNode } from './types'
 import { createVNodeReconciler, type VNodePlan } from './vnode-reconcile'
 
@@ -2410,6 +2410,18 @@ function createEventEntry(
 }
 
 function invokeListener(this: OwnedEvent, event: Event): void {
+  // A different copy can own the document listener. Its batch does not
+  // flush this graph. Match local bubbling without closing an outer batch
+  // or changing the scheduling of native listeners and detached invokers.
+  if (
+    !getBatchDepth() &&
+    typeof this.key === 'string' &&
+    event?.eventPhase &&
+    event.currentTarget === this.node
+  ) {
+    batch(() => withRootContext(this.rootRef, invokeInRoot, this, event))
+    return
+  }
   withRootContext(this.rootRef, invokeInRoot, this, event)
 }
 
