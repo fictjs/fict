@@ -22,6 +22,7 @@ import {
   type DelegatedHost,
 } from './binding'
 import {
+  cleanupIndex,
   cleanupPosition,
   disposeRegistration,
   EVENT_CLEANUPS,
@@ -49,7 +50,7 @@ function expandRow(this: SnapshotDescriptor, host: InlineRow): SnapshotEvent {
   const position = cleanupPosition(stack, host[ROW_LISTENER], host)
   if (position >= 0) {
     stack[position] = entry
-    entry.index = position
+    entry[cleanupIndex] = position
   }
   const target: RowTarget = host
   target[EVENT_CLEANUPS] = entry
@@ -108,16 +109,16 @@ function snapshotEntry(
   entry.rootRef = rootRef
   entry.node = node
   entry[EVENT_INPUT] = item
-  entry.index = -1
+  entry[cleanupIndex] = -1
   return entry
 }
 
 // A compiled handler can be its own root cleanup. Its stack position
 // permits early replacement without retaining a listener or receiver.
 function unlinkIndexedListener(this: IndexedListener): void {
-  const index = this.index
+  const index = this[cleanupIndex]
   if (index >= 0) {
-    this.index = -1
+    this[cleanupIndex] = -1
     // A forward effect pass can be traversing this list during destruction.
     // Its normal drain will pop the revoked registration.
     unregisterCleanup(this.rootRef, index, this)
@@ -125,8 +126,8 @@ function unlinkIndexedListener(this: IndexedListener): void {
 }
 
 function releaseIndexedListener(this: IndexedListener): void {
-  if (this.index < 0) return
-  this.index = -1
+  if (this[cleanupIndex] < 0) return
+  this[cleanupIndex] = -1
   removeOwnedEvent(this)
 }
 
@@ -135,7 +136,7 @@ function installDelegatedEntry(entry: IndexedListener): void {
   entry.invoke = invokeListener.bind(entry)
   setDelegatedListener(node as DelegatedHost, key, entry)
   if (rootRef) {
-    entry.index = rootRef.cleanups.length
+    entry[cleanupIndex] = rootRef.cleanups.length
     registerRootCleanup(entry)
   }
 }
@@ -156,7 +157,7 @@ export function __fictTemplateEvent(
     eventName,
     rootRef,
     handler,
-    index: -1,
+    [cleanupIndex]: -1,
     invoke: invokeListener,
     unlink: unlinkIndexedListener,
     [disposeRegistration]: releaseIndexedListener,

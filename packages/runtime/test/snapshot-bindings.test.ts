@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { createSignal } from '../src/advanced'
 import { setClass } from '../src/binding'
+import { cleanupGaps, type CleanupList } from '../src/cleanup-list'
 import { createRoot, batch } from '../src/index'
 import {
   __fictRowEvent,
@@ -240,6 +241,41 @@ describe('delegated template getters', () => {
       root.dispose()
     }
     expect(el.$$click).toBeUndefined()
+  })
+
+  it('updates materialized listener positions in place when the owner shrinks', () => {
+    const nodes = Array.from({ length: 32 }, () => document.createElement('button'))
+    const heard: number[] = []
+    const handle = (i: number) => {
+      heard.push(i)
+    }
+    const owner = createRoot(() => {
+      nodes.forEach((node, i) => {
+        if (i % 2) __fictTemplateEvent(node, 'click', () => () => handle(i))
+        else __fictRowEvent(node, 'click', handle, i)
+      })
+      const saved = nodes.map(node => Reflect.get(node, '$$click') as EventListener)
+      const stack: CleanupList = getCurrentRoot()!.cleanups
+      for (let i = 0; i < 16; i++) addEventListener(nodes[i]!, 'click', null, true)
+      expect(stack).toHaveLength(16)
+      expect(stack[cleanupGaps]).toBeUndefined()
+      for (let i = 31; i >= 18; i--) addEventListener(nodes[i]!, 'click', null, true)
+      expect(stack).toHaveLength(2)
+      return saved
+    })
+    try {
+      for (const node of nodes) {
+        const listener = Reflect.get(node, '$$click') as EventListener | undefined
+        listener?.(new Event('click'))
+      }
+      expect(heard).toEqual([16, 17])
+    } finally {
+      owner.dispose()
+    }
+    expect(nodes.every(node => !Reflect.get(node, '$$click'))).toBe(true)
+    owner.value[18]!(new Event('click'))
+    owner.value[19]!(new Event('click'))
+    expect(heard).toEqual([16, 17, 18, 19])
   })
 
   it('isolates replacements across row, template and ordinary listeners', () => {

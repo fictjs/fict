@@ -12,6 +12,7 @@
  */
 
 import {
+  cleanupIndex,
   disposeRegistration,
   EVENT_CLEANUPS,
   retireCleanupGroup,
@@ -130,7 +131,7 @@ interface DelegatedRegistration {
 }
 
 interface TemplateEvent extends DelegatedRegistration {
-  index: number
+  [cleanupIndex]: number
   rootRef: RootContext | undefined
   node: Element
   handler: () => ListenerEvent['handler']
@@ -142,7 +143,7 @@ export interface SnapshotDescriptor extends DelegatedRegistration {
   handler: EventListener
 }
 export interface SnapshotEvent extends SnapshotDescriptor {
-  index: number
+  [cleanupIndex]: number
   rootRef: RootContext | undefined
   node: Element
   [EVENT_INPUT]: unknown
