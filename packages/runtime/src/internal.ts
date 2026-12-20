@@ -36,14 +36,11 @@ export {
   __fictUseContext,
   __fictPushContext,
   __fictPopContext,
-  __fictUseSignal,
-  __fictUseMemo,
-  __fictUseAsyncMemo,
-  __fictUseEffect,
   __fictRender,
   __fictResetContext,
   __fictPrepareContext,
 } from './hooks'
+export { __fictUseSignal, __fictUseMemo, __fictUseAsyncMemo, __fictUseEffect } from './hook-slots'
 
 // ============================================================================
 // SSR / Resumability (Internal)
