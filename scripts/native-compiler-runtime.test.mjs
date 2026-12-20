@@ -193,7 +193,11 @@ test('shared snapshot readers keep each mount, signal and live index independent
     options: { dev: false, strictGuarantee: true },
   })
   assert.deepEqual(result.diagnostics, [])
-  for (const name of ['Class', 'Text', 'Event']) {
+  assert.match(
+    result.code,
+    /__fictRowStringClassAvailable \? __fictRowStringClass\([^;]+ : bindClass\(/,
+  )
+  for (const name of ['StringClass', 'Text', 'Event']) {
     assert.equal(result.code.split(`? __fictRow${name}(`).length - 1, 1, result.code)
   }
   const { mount, calls } = await importCompiledModule(result.code, 'snapshot-projections')
