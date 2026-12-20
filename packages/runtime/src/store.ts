@@ -11,9 +11,9 @@ import { type PropertySignals, signalsFor } from './store-tracking'
 
 // The marker belongs to the proxy itself. Inheriting it would unwrap a
 // child record to its prototype and redirect writes to the wrong object.
-const PROXY = Symbol('fict:store-proxy')
-const TARGET = Symbol('fict:store-target')
-const ITERATE_KEY = Symbol('fict:iterate')
+const PROXY = /* @__PURE__ */ Symbol('fict:store-proxy')
+const TARGET = /* @__PURE__ */ Symbol('fict:store-target')
+const ITERATE_KEY = /* @__PURE__ */ Symbol('fict:iterate')
 
 // ============================================================================
 // Store (Deep Proxy)
@@ -398,7 +398,9 @@ const recordTraps: RecordHandler = {
   },
 }
 
-const inheritedTraps: RecordHandler = { ...recordTraps, inherited: true }
+// Defer the spread so bundlers can discard all traps when a consumer
+// imports only the session helpers from the same generated chunk.
+let inheritedTraps: RecordHandler | undefined
 
 function wrap<T>(value: T): T {
   if (value === null || typeof value !== 'object') return value
@@ -421,7 +423,11 @@ function wrap<T>(value: T): T {
   if (builtinKind === 'raw') return value
 
   const handler =
-    builtinKind === 'collection' ? collectionTraps : proxyOwner ? inheritedTraps : recordTraps
+    builtinKind === 'collection'
+      ? collectionTraps
+      : proxyOwner
+        ? (inheritedTraps ??= { ...recordTraps, inherited: true })
+        : recordTraps
   const proxy = new Proxy(value, handler)
   proxyCache.set(value, proxy)
   return proxy as T

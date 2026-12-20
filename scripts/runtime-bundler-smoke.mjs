@@ -79,6 +79,18 @@ async function checkProductionBundles() {
     fail('Production render lost cycle detection or reporting.')
   }
 
+  const session = await build({
+    ...production,
+    stdin: {
+      resolveDir: smokeDir,
+      contents: "export { __fictIsSSRSessionActive } from '@fictjs/runtime/internal'",
+    },
+    write: false,
+  })
+  if (/fict:store-(?:proxy|target)/.test(session.outputFiles[0].text)) {
+    fail('Checking the active SSR session retained the reactive store implementation.')
+  }
+
   const outfile = path.join(smokeDir, 'state.mjs')
   await build({
     ...production,
