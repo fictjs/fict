@@ -31,6 +31,8 @@ import {
   spread,
   assign,
   __fictProp,
+  __fictRowEvent,
+  __fictTemplateEvent,
   delegateEvents,
   clearDelegatedEvents,
   addEventListener,
@@ -2784,6 +2786,130 @@ describe('Binding Edge Cases', () => {
           }
         })
         expect(root.cleanups.length).toBeLessThanOrEqual(2)
+      } finally {
+        destroyRoot(root)
+      }
+    })
+
+    it.each([
+      'listener then effect',
+      'effect then listener',
+      'deferred listeners',
+      'reversed listeners',
+      'all listeners first',
+      'all effects first',
+      'extra effects',
+    ])('bounds vacated listener groups between effects (%s)', order => {
+      const root = createRootContext()
+      const pinned = document.createElement('button')
+      container.append(pinned)
+      const live = vi.fn()
+      const retired = vi.fn()
+      try {
+        withRootContext(root, () => {
+          addEventListener(pinned, 'click', live, true)
+          const listeners: (() => void)[] = []
+          const effects: (() => void)[] = []
+          for (let i = 0; i < 512; i++) {
+            const stop = createEffect(() => {})
+            const target = document.createElement('button')
+            const delegated = i % 2 === 0
+            addEventListener(target, 'click', retired, delegated)
+            const remove = () => {
+              addEventListener(target, 'click', null, delegated)
+              container.append(target)
+              target.click()
+              target.remove()
+            }
+            if (order === 'listener then effect') {
+              remove()
+              stop()
+            } else if (order === 'effect then listener') {
+              stop()
+              remove()
+            } else {
+              listeners.push(remove)
+              if (order === 'deferred listeners' || order === 'reversed listeners') stop()
+              else effects.push(stop)
+              if (order === 'extra effects') {
+                for (let j = 0; j < 4; j++) effects.push(createEffect(() => {}))
+              }
+            }
+          }
+          if (order === 'reversed listeners') listeners.reverse()
+          const batches =
+            order === 'all effects first' ? [effects, listeners] : [listeners, effects]
+          for (const callbacks of batches) for (const cancel of callbacks) cancel()
+        })
+        expect(root.cleanups.length).toBeLessThanOrEqual(16)
+        pinned.click()
+        expect(live).toHaveBeenCalledOnce()
+        expect(retired).not.toHaveBeenCalled()
+        clearRoot(root)
+        expect(root.cleanups).toHaveLength(0)
+        pinned.click()
+        expect(live).toHaveBeenCalledOnce()
+      } finally {
+        destroyRoot(root)
+      }
+    })
+
+    it('preserves live cleanup order and indexed cancellations when listener groups move', () => {
+      const root = createRootContext()
+      const node = document.createElement('button')
+      const row = document.createElement('button')
+      const template = document.createElement('button')
+      container.append(node, row, template)
+      const order: string[] = []
+      const click = vi.fn()
+      const remove = node.removeEventListener.bind(node)
+      vi.spyOn(node, 'removeEventListener').mockImplementation((name, listener, options) => {
+        remove(name, listener, options)
+        order.push(name)
+      })
+      try {
+        withRootContext(root, () => {
+          addEventListener(node, 'first', () => {})
+          const cancel: Array<() => void> = []
+          for (let i = 0; i < 128; i++) {
+            cancel.push(createEffect(() => {}))
+            const target = document.createElement('button')
+            addEventListener(target, 'click', click, true)
+            cancel.push(() => addEventListener(target, 'click', null, true))
+          }
+          root.cleanups.push(() => {
+            order.push('before')
+          })
+          addEventListener(node, 'second', () => {})
+          __fictRowEvent(row, 'click', click, 42)
+          const stop = createEffect(() => () => {
+            order.push('stopped')
+          })
+          __fictTemplateEvent(template, 'click', () => click)
+          addEventListener(node, 'third', () => {})
+          root.cleanups.push(() => {
+            order.push('after')
+          })
+          addEventListener(node, 'last', () => {})
+          for (const dispose of cancel) dispose()
+          expect(root.cleanups.length).toBeLessThan(32)
+          row.click()
+          template.click()
+          expect(click).toHaveBeenCalledTimes(2)
+          stop()
+          addEventListener(row, 'click', null, true)
+          addEventListener(template, 'click', null, true)
+          row.click()
+          template.click()
+          expect(click).toHaveBeenCalledTimes(2)
+          expect(order).toEqual(['stopped'])
+        })
+        clearRoot(root)
+        expect(order).toEqual(['stopped', 'last', 'after', 'third', 'second', 'before', 'first'])
+        expect(root.cleanups).toHaveLength(0)
+        withRootContext(root, () => addEventListener(node, 'again', () => {}))
+        destroyRoot(root)
+        expect(order[order.length - 1]).toBe('again')
       } finally {
         destroyRoot(root)
       }

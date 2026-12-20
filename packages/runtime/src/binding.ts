@@ -11,7 +11,13 @@
  * - The compiler transforms JSX expressions to use these primitives
  */
 
-import { disposeRegistration, EVENT_CLEANUPS, type EventSlot } from './cleanup-list'
+import {
+  disposeRegistration,
+  EVENT_CLEANUPS,
+  retireCleanupGroup,
+  type EventSlot,
+  type SweepGroups,
+} from './cleanup-list'
 import {
   $$EVENTS,
   Aliases,
@@ -102,13 +108,16 @@ class ListenerEvent implements EventSlot {
     readonly key: string | number = '',
   ) {}
 
-  unlink(): void {
+  unlink(draining = false): void {
     if (this.binding) this.binding.current = undefined
     const { prev, next, rootRef } = this
     this.prev = this.next = undefined
     if (prev) prev.next = next
     if (next) next.prev = prev
     else if (rootRef?.[EVENT_CLEANUPS] === this) rootRef[EVENT_CLEANUPS] = prev
+    else return
+    if (!draining && rootRef && !isListener(prev) && !isListener(next))
+      retireCleanupGroup(rootRef, sweepListenerGroups)
   }
 }
 
@@ -1858,21 +1867,49 @@ export function setDelegatedListener(
   }
 }
 
-// Pop one event before running host hooks. The separator ends the group
+function isListener(slot: EventSlot | undefined | null): slot is ListenerEvent {
+  return !!slot && Object.prototype.hasOwnProperty.call(slot, 'invoke')
+}
+
+const sweepListenerGroups: SweepGroups = (owner, list, vacant) => {
+  // Visit the listener chain and its shared drains together in LIFO order.
+  // Remove a separator only when its group has no live entries left.
+  const first = list.indexOf(cleanupEventGroup)
+  let cursor = owner[EVENT_CLEANUPS]
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i] !== cleanupEventGroup) continue
+    if (isListener(cursor)) {
+      // A large first group has no earlier slot to locate.
+      if (i === first) break
+      do {
+        cursor = cursor.prev
+      } while (isListener(cursor))
+    } else {
+      list[i] = vacant
+      if (cursor) {
+        if (cursor.prev) cursor.prev.next = cursor.next
+        if (cursor.next) cursor.next.prev = cursor.prev
+        else owner[EVENT_CLEANUPS] = cursor.prev
+      }
+    }
+    cursor = cursor?.prev
+  }
+}
+
+// Pop one event before running host hooks. A separator ends the group
 // so unrelated cleanups run in their original order.
 function cleanupEventGroup(): void {
   const owner = getCurrentRoot()!
   const tail = owner[EVENT_CLEANUPS]
   if (!tail) return
-  if (!Object.prototype.hasOwnProperty.call(tail, 'invoke')) {
+  if (!isListener(tail)) {
     owner[EVENT_CLEANUPS] = tail.prev
     if (tail.prev) tail.prev.next = undefined
     return
   }
-  const event = tail as ListenerEvent
-  event.unlink()
+  tail.unlink(true)
   if (owner[EVENT_CLEANUPS]) owner.cleanups.push(cleanupEventGroup)
-  removeOwnedEvent(event)
+  removeOwnedEvent(tail)
 }
 
 export function removeOwnedEvent(entry: OwnedEvent): void {

@@ -16,13 +16,25 @@ export interface EventSlot {
 }
 
 // Root disposal pops from the end. For out-of-order stops, compact only
-// after half the entries are empty, preserving order and amortized linear work.
+// after enough cancellations, keeping the original order of live entries.
 // Only lists with holes and callbacks moved by compaction need bookkeeping.
+const SMALL_CLEANUP_LIST = 16
 const vacant = () => {}
 const gaps = /* @__PURE__ */ Symbol('fict:cleanup-gaps')
-type CleanupList = CleanupEntry[] & {
-  [gaps]?: { count: number; moved?: WeakMap<CleanupEntry, number> }
+interface CleanupOwner {
+  cleanups: CleanupEntry[] | undefined
+  destroying?: boolean
+  [EVENT_CLEANUPS]?: EventSlot | undefined
 }
+
+export type SweepGroups = (owner: CleanupOwner, list: CleanupEntry[], vacant: Cleanup) => void
+interface CleanupGaps {
+  // Includes potentially empty listener groups, which can be reused.
+  count: number
+  moved?: WeakMap<CleanupEntry, number>
+  sweep?: SweepGroups | undefined
+}
+type CleanupList = CleanupEntry[] & { [gaps]?: CleanupGaps }
 
 export function cleanupPosition(list: CleanupList, index: number, stop: CleanupEntry): number {
   if (list[index] === stop) return index
@@ -30,7 +42,13 @@ export function cleanupPosition(list: CleanupList, index: number, stop: CleanupE
   return moved !== undefined && list[moved] === stop ? moved : -1
 }
 
-export function unregisterCleanup(list: CleanupList, index: number, stop: CleanupEntry): void {
+export function unregisterCleanup(
+  owner: CleanupOwner | undefined,
+  index: number,
+  stop: CleanupEntry,
+): void {
+  if (!owner?.cleanups || owner.destroying) return
+  const list: CleanupList = owner.cleanups
   index = cleanupPosition(list, index, stop)
   if (index < 0) return
   if (!list[gaps] && index === list.length - 1) {
@@ -44,7 +62,27 @@ export function unregisterCleanup(list: CleanupList, index: number, stop: Cleanu
     list.pop()
     slots.count--
   }
+  compact(owner, list, slots)
+}
+
+// Listener groups share a drain function, so an empty group cannot be
+// located by callback identity. Count it with unrelated stops. Recheck
+// the groups at compaction time because later listeners can reuse them.
+export function retireCleanupGroup(owner: CleanupOwner, sweep: SweepGroups): void {
+  const list: CleanupList | undefined = owner.cleanups
+  if (!list || owner.destroying || list.length < SMALL_CLEANUP_LIST) return
+  const slots = (list[gaps] ??= { count: 0 })
+  slots.count++
+  slots.sweep ??= sweep
+  compact(owner, list, slots)
+}
+
+function compact(owner: CleanupOwner, list: CleanupList, slots: CleanupGaps): void {
   if (slots.count > 0 && slots.count * 2 >= list.length) {
+    if (slots.sweep) {
+      slots.sweep(owner, list, vacant)
+      slots.sweep = undefined
+    }
     const moved = (slots.moved ??= new WeakMap())
     let next = 0
     for (const entry of list) {
@@ -61,5 +99,6 @@ export function unregisterCleanup(list: CleanupList, index: number, stop: Cleanu
 // leaving the indices and relocation metadata of sparse lists untouched.
 export function trimCleanups(owner: { cleanups: CleanupList }): void {
   const list = owner.cleanups
-  if (list.length > 0 && list.length < 16 && !list[gaps]) owner.cleanups = list.slice()
+  if (list.length > 0 && list.length < SMALL_CLEANUP_LIST && !list[gaps])
+    owner.cleanups = list.slice()
 }

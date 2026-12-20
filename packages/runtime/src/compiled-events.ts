@@ -120,8 +120,7 @@ function unlinkIndexedListener(this: IndexedListener): void {
     this.index = -1
     // A forward effect pass can be traversing this list during destruction.
     // Its normal drain will pop the revoked registration.
-    const root = this.rootRef!
-    if (!root.destroying) unregisterCleanup(root.cleanups, index, this)
+    unregisterCleanup(this.rootRef, index, this)
   }
 }
 

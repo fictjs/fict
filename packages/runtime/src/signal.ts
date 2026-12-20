@@ -1834,7 +1834,7 @@ export function createAsyncGraphNode<T>(
   const dispose = () => {
     if (node.disposed) return
     // Manual disposal must not pin latest() in a still-live parent.
-    if (node.root && !node.root.destroying) unregisterCleanup(node.root.cleanups, index, dispose)
+    unregisterCleanup(node.root, index, dispose)
     try {
       onDispose(publish)
     } finally {

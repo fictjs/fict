@@ -32,7 +32,7 @@ function ownCleanup(fn: () => void): () => void {
     const release = pending
     if (!release) return
     pending = undefined
-    if (owner?.cleanups) unregisterCleanup(owner.cleanups, index, finish)
+    unregisterCleanup(owner, index, finish)
     owner = undefined
     release()
   }

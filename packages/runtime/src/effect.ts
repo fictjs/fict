@@ -147,8 +147,7 @@ export const ManagedEffect = /* @__PURE__ */ (() => {
       this.index = released
       if (this.handle) this.handle.node = undefined
       if (index >= 0 && !this.root?.destroying) {
-        const list = (this.owner ?? this.root)?.cleanups
-        if (list) unregisterCleanup(list, index, this)
+        unregisterCleanup(this.owner ?? this.root, index, this)
       }
       if (this.owner) this.owner = undefined
       try {
