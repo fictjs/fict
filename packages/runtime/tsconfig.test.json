@@ -56,6 +56,7 @@
     "test/store.test.ts",
     "test/deferred-mounts.test.ts",
     "test/delegated-runtime.test.ts",
+    "test/dom-diagnostics.test.ts",
     "test/dom-names.test.ts",
     "test/hydration-context.test.ts",
     "test/namespace.test.ts",

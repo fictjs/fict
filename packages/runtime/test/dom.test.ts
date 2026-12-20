@@ -1198,48 +1198,6 @@ describe('DOM Module', () => {
       }
     })
 
-    it('warns about hydration mismatches in dev without an issue handler', () => {
-      container.innerHTML = 'server'
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-
-      const teardown = hydrateComponent(() => createElement('client'), container)
-
-      expect(container.textContent).toBe('client')
-      expect(warnSpy).toHaveBeenCalledWith(
-        '[fict/hydration] Hydrated text content does not match client output.',
-      )
-
-      teardown()
-      warnSpy.mockRestore()
-    })
-
-    it('throws on hydration mismatches when strictHydration is enabled', () => {
-      container.innerHTML = 'server'
-      const issues: HydrationIssue[] = []
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-
-      expect(() =>
-        hydrateComponent(() => createElement('client'), container, {
-          strictHydration: true,
-          onHydrationIssue: issue => issues.push(issue),
-        }),
-      ).toThrow('[fict/hydration] Hydrated text content does not match client output.')
-
-      expect(container.textContent).toBe('server')
-      expect(issues).toContainEqual(
-        expect.objectContaining({
-          code: 'text_mismatch',
-          expected: 'client',
-          actual: 'server',
-        }),
-      )
-      expect(warnSpy).toHaveBeenCalledWith(
-        '[fict/hydration] Hydrated text content does not match client output.',
-      )
-
-      warnSpy.mockRestore()
-    })
-
     it('cleans up effects when hydrated mount flushing throws', async () => {
       container.innerHTML = '<span>app</span>'
       const trigger = createSignal(0)
@@ -2536,22 +2494,6 @@ describe('DOM Module', () => {
         dispose()
         expect(ref.current).toBeNull()
       })
-
-      it('still assigns refs outside a root while warning in dev', () => {
-        const ref = { current: null as Element | null }
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-
-        const result = createElement({
-          type: 'div',
-          props: { ref },
-          key: undefined,
-        })
-
-        expect(ref.current).toBe(result as Element)
-        expect(warn).toHaveBeenCalledTimes(1)
-
-        warn.mockRestore()
-      })
     })
 
     describe('dangerouslySetInnerHTML', () => {
@@ -2780,88 +2722,6 @@ describe('DOM Module', () => {
       expect(node.children.length).toBe(2)
       expect((node.children[0] as HTMLSpanElement).textContent).toBe('A')
       expect((node.children[1] as HTMLSpanElement).textContent).toBe('B')
-    })
-
-    // Multi-root template warning tests
-    describe('multi-root template protection', () => {
-      it('warns in dev mode when template has multiple root nodes', () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-
-        // Template with two root nodes
-        const factory = template('<div>First</div><div>Second</div>')
-        const node = factory()
-
-        // Should return a fragment with both nodes
-        expect(node).toBeInstanceOf(DocumentFragment)
-        const nodes = Array.from((node as DocumentFragment).childNodes)
-        expect(nodes.length).toBe(2)
-        expect((nodes[0] as HTMLDivElement).textContent).toBe('First')
-        expect((nodes[1] as HTMLDivElement).textContent).toBe('Second')
-
-        // Should have warned about multi-root
-        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('[fict] Multi-root template'))
-
-        warnSpy.mockRestore()
-      })
-
-      it('warns in dev mode for multi-root SVG templates', () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-
-        // SVG template with two root nodes
-        const factory = template(
-          '<circle cx="10" cy="10" r="5"/><circle cx="20" cy="20" r="5"/>',
-          false,
-          true,
-        )
-        const node = factory()
-
-        // Should return a fragment with both nodes
-        expect(node).toBeInstanceOf(DocumentFragment)
-        const nodes = Array.from((node as DocumentFragment).childNodes)
-        expect(nodes.length).toBe(2)
-        expect(nodes[0]?.nodeName.toLowerCase()).toBe('circle')
-        expect(nodes[1]?.nodeName.toLowerCase()).toBe('circle')
-
-        // Should have warned about multi-root
-        expect(warnSpy).toHaveBeenCalledWith(
-          expect.stringContaining('[fict] Multi-root SVG template'),
-        )
-
-        warnSpy.mockRestore()
-      })
-
-      it('warns in dev mode for multi-root MathML templates', () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-
-        // MathML template with two root nodes
-        const factory = template('<mi>x</mi><mo>+</mo>', false, false, true)
-        const node = factory()
-
-        // Should return a fragment with both nodes
-        expect(node).toBeInstanceOf(DocumentFragment)
-        const nodes = Array.from((node as DocumentFragment).childNodes)
-        expect(nodes.length).toBe(2)
-        expect(nodes[0]?.nodeName.toLowerCase()).toBe('mi')
-        expect(nodes[1]?.nodeName.toLowerCase()).toBe('mo')
-
-        // Should have warned about multi-root
-        expect(warnSpy).toHaveBeenCalledWith(
-          expect.stringContaining('[fict] Multi-root MathML template'),
-        )
-
-        warnSpy.mockRestore()
-      })
-
-      it('does not warn for single-root templates', () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-
-        const factory = template('<div><span>Nested</span></div>')
-        factory()
-
-        expect(warnSpy).not.toHaveBeenCalled()
-
-        warnSpy.mockRestore()
-      })
     })
   })
 
