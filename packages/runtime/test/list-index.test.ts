@@ -37,6 +37,99 @@ describe('keyed lists with ordered numeric keys', () => {
     }
   })
 
+  it('indexes both skipped and newly created rows when ordered insertions become duplicates', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const host = document.createElement('div')
+    const items = createSignal([-4, -0, 4, 10])
+    const reads: number[] = []
+    const list = createKeyedList(
+      items,
+      key => {
+        reads.push(key)
+        return key
+      },
+      () => document.createElement('i'),
+    )
+    try {
+      host.append(list.marker)
+      list.flush?.()
+      const [, zero, four, ten] = Array.from(host.children)
+      const update = (next: number[]) => {
+        reads.length = 0
+        batch(() => items(next))
+        expect(reads).toEqual(next)
+      }
+      update([-2, 0, 3, 4, 10, Infinity])
+      expect(host.children[1]).toBe(zero)
+      expect(host.children[3]).toBe(four)
+      expect(host.children[4]).toBe(ten)
+      const three = host.children[2]
+      // First 6 is new. The second requires an occurrence token, and 3
+      // from the old range is still reusable even after passing it.
+      update([-0, 4, 6, 6, 3, 0, 10])
+      const [, , six, secondSix, , secondZero] = Array.from(host.children)
+      expect(six).not.toBe(secondSix)
+      expect(secondZero).not.toBe(zero)
+      expect(list.__duplicateKeyIdentitySize?.()).toBe(2)
+      update([6, 3, 0, 6, 4, -0, 10])
+      ;[six, three, zero, secondSix, four, secondZero, ten].forEach((node, i) =>
+        expect(host.children[i]).toBe(node),
+      )
+      update([0, 3, 4, 6])
+      expect(list.__duplicateKeyIdentitySize?.()).toBe(0)
+      expect(host.children[3]).toBe(six)
+    } finally {
+      list.dispose()
+      warn.mockRestore()
+    }
+  })
+
+  it('recovers only surviving rows after a rejected ordered replacement', () => {
+    const host = document.createElement('div')
+    const items = createSignal([1, 3, 5])
+    const released: number[] = []
+    const list = createKeyedList(
+      items,
+      key => key,
+      read => {
+        const id = read()
+        onDestroy(() => {
+          released.push(id)
+        })
+        const el = document.createElement('span')
+        el.textContent = String(id)
+        return el
+      },
+    )
+    const insert = host.insertBefore.bind(host)
+    try {
+      host.append(list.marker)
+      list.flush?.()
+      const [one, three, five] = Array.from(host.children)
+      let reject = true
+      host.insertBefore = ((node: Node, anchor: Node | null) => {
+        const result = insert(node, anchor)
+        if (reject && node.textContent === '4') {
+          reject = false
+          throw new Error('rejected replacement')
+        }
+        return result
+      }) as typeof host.insertBefore
+      expect(() => batch(() => items([1, 4, 5]))).toThrow('rejected replacement')
+      expect(released).toEqual([3, 4])
+      expect(host.textContent).toBe('15')
+      batch(() => items([1, 3, 4, 5]))
+      expect(host.textContent).toBe('1345')
+      expect(host.children[0]).toBe(one)
+      expect(host.children[1]).not.toBe(three)
+      expect(host.children[3]).toBe(five)
+    } finally {
+      host.insertBefore = insert as typeof host.insertBefore
+      list.dispose()
+    }
+    expect(released).toEqual([3, 4, 1, 3, 4, 5])
+  })
+
   it('indexes the entire prefix when duplicate keys appear during population', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const host = document.createElement('div')

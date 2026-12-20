@@ -1143,8 +1143,11 @@ function createFineGrainedKeyedList<T>(
       }
     }
 
-    // Same-order updates can also leave this index empty.
-    if (!blocks.size) indexRows(blocks, prevOrderedBlocks)
+    // An empty index means the committed keys are strictly increasing
+    // numbers. Merge in one pass while the next keys stay ordered too.
+    let indexByKey = blocks.size ? blocks : undefined
+    let cursor = 0
+    let previous = -Infinity
     nextOrderedBlocks.length = 0
     const createdBlocks: KeyedBlock<T>[] = []
     let mismatchCount = 0
@@ -1153,11 +1156,8 @@ function createFineGrainedKeyedList<T>(
     let keyOccurrences: Map<ListKey, number> | undefined
     let updatedBlocks: { block: UpdatingRow<T>; item: T; index: number }[] | undefined
     let removalFailure: DisposalFailure | undefined
-    let patching = false
+    let recoveryOrder: KeyedBlock<T>[] | undefined
 
-    // Keep one key index. A position is valid for this pass only if the
-    // in-progress order already contains this exact block there. This
-    // makes duplicate detection independent of holes and abandoned passes.
     try {
       for (let i = 0; i < newCount; i++) {
         if (!inputs) break
@@ -1173,12 +1173,34 @@ function createFineGrainedKeyedList<T>(
               : keyFn(item, index)
         if (!inputs) break
         let duplicate: DuplicateListKey | undefined
-        let block = blocks.get(key)
-        if (block && nextOrderedBlocks[block.position] === block) {
-          warnDuplicateListKey(key, 'rendering')
-          if (isDev && !inputs) break // A warning hook can dispose the list.
-          duplicate = resolveDuplicateKey(container, key, (keyOccurrences ??= new Map()))
-          block = blocks.get(duplicate)
+        let block: KeyedBlock<T> | undefined
+        if (!indexByKey && typeof key === 'number' && key > previous) {
+          previous = key
+          while (cursor < prevCount) {
+            const candidate = prevOrderedBlocks[cursor]!
+            if ((candidate.key as number) > key) break
+            cursor++
+            if (candidate.key === key) {
+              block = candidate
+              break
+            }
+          }
+        } else {
+          if (!indexByKey) {
+            // A skipped key may occur later, and a new key from this
+            // pass can already have a duplicate. Index both sets once.
+            indexByKey = indexRows(blocks, prevOrderedBlocks)
+            indexRows(blocks, createdBlocks)
+          }
+          block = indexByKey.get(key)
+          // A position from an earlier attempt is valid only if this
+          // exact block has already been placed there in the new order.
+          if (block && nextOrderedBlocks[block.position] === block) {
+            warnDuplicateListKey(key, 'rendering')
+            if (isDev && !inputs) break // A warning hook can dispose the list.
+            duplicate = resolveDuplicateKey(container, key, (keyOccurrences ??= new Map()))
+            block = indexByKey.get(duplicate)
+          }
         }
 
         if (block) {
@@ -1195,7 +1217,7 @@ function createFineGrainedKeyedList<T>(
           block = createKeyedBlock(key, duplicate, item, index, renderItem, hostRoot, parent)
           createdBlocks.push(block)
           if (!inputs) break
-          blocks.set(rowIdentity(block), block)
+          indexByKey?.set(rowIdentity(block), block)
         }
 
         block.position = i
@@ -1211,7 +1233,7 @@ function createFineGrainedKeyedList<T>(
         return
       }
 
-      patching = true
+      recoveryOrder = prevOrderedBlocks
       const canAppend = prevCount > 0 && newCount > prevCount && mismatchFirst === prevCount
       if (canAppend) {
         const appendedNodes = container.nextNodes
@@ -1251,7 +1273,7 @@ function createFineGrainedKeyedList<T>(
         }
       } else {
         // Phase 2: Remove old blocks that are no longer in the list
-        if (blocks.size > newCount) {
+        if (prevCount + createdBlocks.length > newCount) {
           // A renderer can transfer existing DOM to a new key. Reconciliation
           // still considers these nodes attached, including a focused input.
           let transferred: Set<Node> | undefined
@@ -1261,6 +1283,7 @@ function createFineGrainedKeyedList<T>(
             }
           }
           removalFailure = removeKeyedBlocks(prevOrderedBlocks, container, transferred)
+          recoveryOrder = nextOrderedBlocks
           if (!inputs) {
             if (removalFailure) throw removalFailure.error
             return
@@ -1298,13 +1321,16 @@ function createFineGrainedKeyedList<T>(
         if (updateNodeBuffer && !commitOrder(parent, nextOrderedBlocks, !skipReconcile)) return
       }
     } catch (error) {
+      // Recovery probes the index after dropping staged rows. Once
+      // removal has run, never reintroduce the roots it already destroyed.
+      if (!indexByKey && recoveryOrder) indexRows(blocks, recoveryOrder)
       recoverRows(
         parent,
         createdBlocks,
         blocks,
         prevOrderedBlocks,
         nextOrderedBlocks,
-        patching,
+        recoveryOrder !== undefined,
         updatedBlocks,
       )
       throw error
