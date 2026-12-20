@@ -424,7 +424,7 @@ export function createReactiveSystem({
     let next = link.nextSub
     let stack: StackFrame | undefined
 
-    top: for (;;) {
+    for (;;) {
       const sub = link.sub
       let flags = sub.flags
 
@@ -461,7 +461,7 @@ export function createReactiveSystem({
         if (subSubs !== undefined) {
           const nextSub = subSubs.nextSub
           if (nextSub !== undefined) {
-            stack = { value: next, prev: stack }
+            if (next !== undefined) stack = { value: next, prev: stack }
             next = nextSub
           }
           link = subSubs
@@ -469,21 +469,13 @@ export function createReactiveSystem({
         }
       }
 
-      if (next !== undefined) {
-        link = next
-        next = link.nextSub
-        continue
-      }
-
-      while (stack !== undefined) {
-        link = stack.value!
+      if (next === undefined) {
+        if (!stack) break
+        next = stack.value!
         stack = stack.prev
-        if (link !== undefined) {
-          next = link.nextSub
-          continue top
-        }
       }
-      break
+      link = next
+      next = link.nextSub
     }
   }
   function customCheckDirty(firstLink: Link, sub: ReactiveNode): boolean {
@@ -748,7 +740,7 @@ function propagateGraph(firstLink: Link): void {
   let stack: StackFrame | undefined
   let promoted: Set<ReactiveNode> | undefined
 
-  top: for (;;) {
+  for (;;) {
     const sub = link.sub
     let flags = sub.flags
     if (transitions && flags & Flags.Pending && transitions.queue.length && !transitions.active) {
@@ -789,7 +781,7 @@ function propagateGraph(firstLink: Link): void {
       if (subSubs !== undefined) {
         const nextSub = subSubs.nextSub
         if (nextSub !== undefined) {
-          stack = { value: next, prev: stack }
+          if (next !== undefined) stack = { value: next, prev: stack }
           next = nextSub
         }
         link = subSubs
@@ -797,22 +789,16 @@ function propagateGraph(firstLink: Link): void {
       }
     }
 
-    if (next !== undefined) {
-      link = next
-      next = link.nextSub
-      continue
-    }
-
-    // Only following a computed node's subscribers can push this stack.
-    while (memoGraph && stack !== undefined) {
-      link = stack.value!
+    if (next === undefined) {
+      // A frame always has a real sibling to resume. Only a computed
+      // subscriber can push one, so signal-only bundles omit the stack.
+      if (!memoGraph) break
+      if (!stack) break
+      next = stack.value!
       stack = stack.prev
-      if (link !== undefined) {
-        next = link.nextSub
-        continue top
-      }
     }
-    break
+    link = next
+    next = link.nextSub
   }
 
   // Urgent writes stop at already pending memos. Follow only pending

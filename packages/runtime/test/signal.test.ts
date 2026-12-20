@@ -38,6 +38,36 @@ const tick = () =>
   )
 
 describe('signal runtime robustness', () => {
+  it('resumes deferred siblings in order across a deep chain of final children', () => {
+    const { Mutable, Watching } = ReactiveFlags
+    const expected: ReturnType<typeof createScopeNode>[] = []
+    const seen: unknown[] = []
+    const graph = createReactiveSystem({
+      update: () => true,
+      notify: node => seen.push(node),
+      unwatched() {},
+    })
+    const add = (parent: ReturnType<typeof createScopeNode>, flags: number) => {
+      const child = createScopeNode()
+      child.flags = flags
+      graph.link(parent, child, 1)
+      return child
+    }
+    const top = createScopeNode()
+    const first = add(top, Mutable)
+    const last = add(top, Watching)
+    let current = add(first, Mutable)
+    const penultimate = add(first, Watching)
+    for (let i = 0; i < 4096; i++) {
+      expected.push(add(current, Watching))
+      current = add(current, Mutable)
+    }
+    expected.push(add(current, Watching), penultimate, last)
+    graph.propagate(top.subs!)
+    expect(seen.length).toBe(expected.length)
+    expect(seen.every((node, i) => node === expected[i])).toBe(true)
+  })
+
   it('checks later inputs when an inner memo loses a subscriber during validation', () => {
     const source = createSignal(0)
     const other = createSignal(0)
