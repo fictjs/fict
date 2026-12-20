@@ -127,7 +127,6 @@ export function useTransition(): [() => boolean, (fn: () => void | PromiseLike<u
 
   const start = (fn: () => void | PromiseLike<unknown>) => {
     if (disposed) return
-    beginPending()
     let task: TransitionTask | undefined
     const scope = new TransitionScope(() => {
       if (task) task.scope = undefined
@@ -135,10 +134,14 @@ export function useTransition(): [() => boolean, (fn: () => void | PromiseLike<u
       endPending()
     })
     scopes.add(scope)
-    const context = new Set(captureTransitionContext())
-    context.add(scope)
     let result!: void | PromiseLike<unknown>
     try {
+      // Publishing pending can synchronously dispose the owner. Register
+      // the scope first so teardown balances it and suppresses the task.
+      beginPending()
+      if (disposed) return
+      const context = new Set(captureTransitionContext())
+      context.add(scope)
       withTransitionContext(context, () =>
         startTransition(() => {
           result = withRootContext(owner ?? currentRoot, fn)

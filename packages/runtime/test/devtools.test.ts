@@ -7,6 +7,7 @@ import {
   createRoot,
   createSuspenseToken,
   render,
+  useTransition,
 } from '../src/index'
 import {
   FICT_DEVTOOLS_MIN_PROTOCOL_VERSION,
@@ -248,6 +249,25 @@ describe('devtools hook integration', () => {
       }
     },
   )
+
+  it('does not launch a transition if reporting pending disposes its owner', () => {
+    const owner = createRoot(() => useTransition())
+    const [pending, start] = owner.value
+    const host = globalThis as typeof globalThis & {
+      __FICT_DEVTOOLS_HOOK__: { updateSignal: (id: number, value: unknown) => void }
+    }
+    host.__FICT_DEVTOOLS_HOOK__.updateSignal = (_, value) => {
+      if (value === true) owner.dispose()
+    }
+    const job = vi.fn(() => new Promise<void>(() => {}))
+    try {
+      start(job)
+      expect(job).not.toHaveBeenCalled()
+      expect(pending()).toBe(false)
+    } finally {
+      owner.dispose()
+    }
+  })
 
   it('unregisters a selector key from DevTools when its last consumer leaves', () => {
     const owner = createRoot(() => createSelector(() => 1))
