@@ -84,12 +84,6 @@ const CLASS_STATE_CACHE = Symbol('fict:class-state')
 const EVENT_LISTENER_CACHE = Symbol('fict:event-listener-cache')
 const REF_ASSIGN_CACHE = Symbol('fict:ref-assign-cache')
 const SPREAD_STATE_CACHE = Symbol('fict:spread-state-cache')
-// A retained node can outlive its boundary or move to a different tree.
-// One revocable owner covers every descendant rendered in this attempt.
-export interface EventErrorOwner {
-  root: RootContext | undefined
-}
-let eventErrorRoots: WeakMap<EventTarget, EventErrorOwner> | undefined
 export const EVENT_INPUT = /* @__PURE__ */ Symbol('fict:event-input')
 
 // Generic listeners share the root's group drain. A compiled snapshot
@@ -198,6 +192,27 @@ interface SpreadState {
 
 function asEventNode(value: unknown): Node | null {
   return value && typeof (value as Node).nodeType === 'number' ? (value as Node) : null
+}
+
+// A retained node can outlive its boundary or move to a different tree.
+// One revocable owner covers every descendant rendered in this attempt.
+let eventErrorRoots: WeakMap<EventTarget, EventErrorOwner> | undefined
+let eventOwnerCount = 0
+
+export class EventErrorOwner {
+  root: RootContext | undefined
+  constructor(root: RootContext) {
+    this.root = root
+    eventOwnerCount++
+  }
+
+  release(): void {
+    if (!this.root) return
+    this.root = undefined
+    // Collection can remove all keys without shrinking the table. Return
+    // its backing store when the last boundary lets go of its render.
+    if (--eventOwnerCount === 0) eventErrorRoots = undefined
+  }
 }
 
 function hasEventOwner(entry: EventErrorOwner | undefined, owner: EventErrorOwner): boolean {

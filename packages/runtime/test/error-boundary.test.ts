@@ -964,6 +964,33 @@ describe('ErrorBoundary', () => {
     }
   })
 
+  it('keeps event routes in a second live boundary when the first root is disposed', () => {
+    const first = document.createElement('div')
+    const second = document.body.appendChild(document.createElement('div'))
+    const button = document.createElement('button')
+    const unbind = bindEvent(button, 'click', () => {
+      throw new Error('second')
+    })
+    const disposeFirst = render(
+      () => ErrorBoundary({ fallback: 'first', children: 'ready' }),
+      first,
+    )
+    const disposeSecond = render(
+      () => ErrorBoundary({ fallback: 'second', children: button }),
+      second,
+    )
+    try {
+      disposeFirst()
+      disposeFirst()
+      button.click()
+      expect(second.textContent).toBe('second')
+    } finally {
+      unbind()
+      disposeSecond()
+      second.remove()
+    }
+  })
+
   it('routes a reused button through its new parent after the previous boundary unmounts', () => {
     const container = document.body.appendChild(document.createElement('div'))
     const button = document.createElement('button')

@@ -1,4 +1,4 @@
-import { isReactive, setEventErrorRoot, type EventErrorOwner } from './binding'
+import { isReactive, setEventErrorRoot, EventErrorOwner } from './binding'
 import { readBoundaryChildren, rollbackBoundaryAttempt } from './boundary-children'
 import { createElement } from './dom'
 import { createEffect } from './effect'
@@ -113,7 +113,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
       popRoot(prev)
       didPopRoot = true
     }
-    const eventOwner: EventErrorOwner = { root }
+    const eventOwner = new EventErrorOwner(root)
     const release = () => {
       if (attemptDestroyed) return
       attemptDestroyed = true
@@ -122,7 +122,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
       } finally {
         // Events during cleanup still belong to this render. Revoke the
         // whole association before removing nodes, even on a failed mount.
-        eventOwner.root = undefined
+        eventOwner.release()
         removeNodes(nodes)
       }
     }
