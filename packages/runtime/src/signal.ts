@@ -2264,32 +2264,25 @@ export function batch<T>(fn: () => T): T {
   if (enteringOuterBatch && isDev) {
     batchStartDevtools()
   }
-  let result!: T
-  let didThrow = false
-  let error: unknown
+  let result: T
   try {
     result = fn()
-  } catch (e) {
-    didThrow = true
-    error = e
-  } finally {
-    --batchDepth
-    if (batchDepth === 0) {
-      if (isDev) {
-        batchEndDevtools()
-      }
+  } catch (error) {
+    // A failed callback still flushes its writes. Only this path has a
+    // prior exception to preserve, including a thrown undefined.
+    if (--batchDepth === 0) {
+      if (isDev) batchEndDevtools()
       try {
         flush()
-      } catch (flushErr) {
-        if (!didThrow) {
-          didThrow = true
-          error = flushErr
-        }
+      } catch {
+        // The callback error wins.
       }
     }
-  }
-  if (didThrow) {
     throw error
+  }
+  if (--batchDepth === 0) {
+    if (isDev) batchEndDevtools()
+    flush()
   }
   return result
 }
