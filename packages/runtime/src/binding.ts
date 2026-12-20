@@ -200,15 +200,41 @@ function asEventNode(value: unknown): Node | null {
   return value && typeof (value as Node).nodeType === 'number' ? (value as Node) : null
 }
 
-export function setEventErrorRoot(node: Node, owner: EventErrorOwner): void {
-  const roots = (eventErrorRoots ??= new WeakMap())
+function hasEventOwner(entry: EventErrorOwner | undefined, owner: EventErrorOwner): boolean {
   // The inner render completes first. Its errors already propagate to
   // this ancestor. Only a move between unrelated owners needs a new route.
-  for (let root = roots.get(node)?.root; root; root = root.parent) {
-    if (root === owner.root) return
+  for (let root = entry?.root; root; root = root.parent) {
+    if (root === owner.root) return true
   }
-  roots.set(node, owner)
-  node.childNodes.forEach(child => setEventErrorRoot(child, owner))
+  return false
+}
+
+export function setEventErrorRoot(node: Node, owner: EventErrorOwner): void {
+  const roots = (eventErrorRoots ??= new WeakMap())
+  // Follow sibling links to avoid retaining a live NodeList for every node.
+  // Stop at the supplied subtree even when it has already been inserted.
+  let current = node
+  visit: for (;;) {
+    if (!hasEventOwner(roots.get(current), owner)) {
+      roots.set(current, owner)
+      const child = current.firstChild
+      if (child) {
+        current = child
+        continue
+      }
+    }
+    while (current !== node) {
+      const next = current.nextSibling
+      if (next) {
+        current = next
+        continue visit
+      }
+      const parent = current.parentNode
+      if (!parent) return
+      current = parent
+    }
+    return
+  }
 }
 
 function getEventErrorRoot(node: EventTarget | null | undefined): RootContext | undefined {

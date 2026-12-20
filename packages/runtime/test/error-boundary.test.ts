@@ -932,6 +932,38 @@ describe('ErrorBoundary', () => {
     document.body.removeChild(container)
   })
 
+  it('indexes detached descendants across branches without materializing live child lists', () => {
+    const container = document.body.appendChild(document.createElement('div'))
+    const section = document.createElement('section')
+    section.innerHTML = '<p><b>First</b></p><div><button>Last</button></div>'
+    const button = section.querySelector('button')!
+    const first = section.firstChild!
+    Object.defineProperty(first, 'childNodes', {
+      get() {
+        throw new Error('unexpected live list')
+      },
+    })
+    const stop = bindEvent(button, 'click', () => {
+      throw new Error('detached')
+    })
+    const dispose = render(
+      () => ({ type: ErrorBoundary, props: { fallback: 'caught', children: section } }),
+      container,
+    )
+    try {
+      expect(container.textContent).toBe('FirstLast')
+      // Its original parent can no longer supply the error route.
+      document.body.append(button)
+      button.click()
+      expect(container.textContent).toBe('caught')
+    } finally {
+      stop()
+      dispose()
+      button.remove()
+      container.remove()
+    }
+  })
+
   it('routes a reused button through its new parent after the previous boundary unmounts', () => {
     const container = document.body.appendChild(document.createElement('div'))
     const button = document.createElement('button')
