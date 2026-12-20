@@ -4,6 +4,7 @@ import { afterEach, expect, it } from 'vitest'
 import { createRoot, render, Suspense } from '@fictjs/runtime'
 import { createSignal, reactive } from '@fictjs/runtime/advanced'
 import { __resetReactiveState } from '@fictjs/runtime/internal'
+import { getCurrentRoot } from '../../runtime/src/lifecycle'
 import { resource } from '../src/resource'
 
 const disposers: (() => void)[] = []
@@ -211,6 +212,45 @@ it.skipIf(!collect)(
     }
     expect(owner.value.filter(entry => entry.deref())).toHaveLength(0)
     owner.dispose()
+  },
+)
+
+it.skipIf(!collect)(
+  'releases retired prefetch registrations while a shared read is still pending',
+  async () => {
+    const next = request()
+    let requests = 0
+    const query = resource({
+      cache: { mode: 'none' },
+      suspense: false,
+      fetch({ signal }) {
+        requests++
+        next.signal = signal
+        return next.promise
+      },
+    })
+    const reader = createRoot(() => query.read())
+    disposers.push(reader.dispose)
+    const handles = Array.from({ length: 24 }, () => {
+      const owner = createRoot(() => {
+        query.prefetch()
+        const { cleanups } = getCurrentRoot()!
+        const handle = cleanups[cleanups.length - 1]!
+        return new WeakRef(handle)
+      })
+      owner.dispose()
+      return owner.value
+    })
+    for (let i = 0; i < 4; i++) {
+      await new Promise(resolve => setTimeout(resolve, 0))
+      collect!()
+    }
+    expect(handles.filter(entry => entry.deref())).toHaveLength(0)
+    expect(requests).toBe(1)
+    expect(next.signal!.aborted).toBe(false)
+    next.resolve('shared')
+    await drain()
+    expect(reader.value.data).toBe('shared')
   },
 )
 

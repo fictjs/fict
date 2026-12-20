@@ -220,7 +220,7 @@ interface ResourceEntry<T, Args> {
 
 interface ResourceFlight {
   cancel(): void
-  prefetches?: (() => void)[] | undefined
+  prefetches?: Set<() => void> | undefined
 }
 
 interface Delivery<T> {
@@ -240,18 +240,27 @@ function observeRequest<T>(request: Promise<T>, slot: { current: Delivery<T> | u
 
 // Older v1 runtimes keep onCleanup registrations until teardown. Sever
 // the request reference on completion even when the slot cannot be removed.
-function ownPrefetch<T>(
-  source: AsyncSource<T>,
-  release: (() => void) | undefined,
-): (() => void) | undefined {
-  if (!release) return
-  if (source.ownCleanup) return source.ownCleanup(release)
+function legacyCleanup(release: (() => void) | undefined): () => void {
   const finish = () => {
     const pending = release
     release = undefined
     pending?.()
   }
   onCleanup(finish)
+  return finish
+}
+
+function ownPrefetch<T, Args>(entry: ResourceEntry<T, Args>): (() => void) | undefined {
+  const release = entry.retain?.()
+  if (!release) return
+  let finish: (() => void) | undefined
+  const revoke = () => {
+    // Another owner can keep the shared transport pending indefinitely.
+    // Discard this registration even when the request itself stays alive.
+    if (finish) entry.inFlight?.prefetches?.delete(finish)
+    release()
+  }
+  finish = entry.source.ownCleanup?.(revoke) ?? legacyCleanup(revoke)
   return finish
 }
 
@@ -612,7 +621,7 @@ export function resource<T, Args = void>(
     // that genuinely need a fresh fetch (refresh, mutate) abort explicitly
     // before calling startFetch.
     if (entry.inFlight) {
-      if (options.prefetch) (entry.inFlight.prefetches ??= []).push(options.prefetch)
+      if (options.prefetch) (entry.inFlight.prefetches ??= new Set()).add(options.prefetch)
       return
     }
     const controller = new AbortController()
@@ -644,7 +653,7 @@ export function resource<T, Args = void>(
       },
     }
     const flight: ResourceFlight = {
-      prefetches: options.prefetch && [options.prefetch],
+      prefetches: options.prefetch && new Set([options.prefetch]),
       cancel() {
         if (entry.inFlight !== flight) return
         entry.inFlight = undefined
@@ -699,7 +708,7 @@ export function resource<T, Args = void>(
     if (!usableData) {
       entry.lastArgs = args
       entry.lastVersion = untrack(() => entry.version())
-      startFetch(cache, entry, args, { prefetch: ownPrefetch(entry.source, entry.retain?.()) })
+      startFetch(cache, entry, args, { prefetch: ownPrefetch(entry) })
     }
   }
 
