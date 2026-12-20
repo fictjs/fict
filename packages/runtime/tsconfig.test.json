@@ -65,6 +65,7 @@
     "test/memory-lifecycle.test.ts",
     "test/row-lifetime.test.ts",
     "test/snapshot-bindings.test.ts",
+    "test/template-components.test.ts",
     "test/template-insertion.test.ts",
     "test/template-session.test.ts",
     "test/binding.test.ts",

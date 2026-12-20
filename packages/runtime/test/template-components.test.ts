@@ -117,6 +117,8 @@ describe('compiled component template ownership', () => {
 })
 
 describe('compiled template lists', () => {
+  type Row = { id: number; label: string }
+
   it.each([false, true])(
     'keeps every fragment child through a template swap and removal (hydrate = %s)',
     hydrate => {
@@ -131,7 +133,7 @@ describe('compiled template lists', () => {
       const rows = createSignal([1, 2, 3])
       const render = template(markup)
       if (hydrate) __fictEnterHydration()
-      const list = __fictTemplateList(
+      const list = __fictTemplateList<number>(
         rows,
         x => x,
         () => render(),
@@ -191,12 +193,12 @@ describe('compiled template lists', () => {
         { id: 1, label: 'A' },
         { id: 2, label: 'B' },
       ])
-      const list = __fictTemplateList(
+      const list = __fictTemplateList<Row>(
         rows,
         row => row.id,
         (item, index, key) => {
           if (key === 3) throw new Error('rejected')
-          const value = untrack(item)
+          const value = untrack<Row>(item)
           const el = document.createElement('b')
           bindProperty(el, 'textContent', () => (snapshot ? value : item()).label + index(), true)
           return el
@@ -239,12 +241,14 @@ describe('compiled template lists', () => {
     const rows = createSignal([a, b])
     const created: [typeof a, number, string | number][] = []
     const disposed: number[] = []
-    const list = __fictSnapshotList(
+    const list = __fictSnapshotList<typeof a>(
       rows,
       item => item.id,
       (item, index, key) => {
         created.push([item, index, key])
-        onDestroy(() => disposed.push(item.id))
+        onDestroy(() => {
+          disposed.push(item.id)
+        })
         const node = document.createElement('span')
         bindProperty(node, 'textContent', () => item.label(), true)
         return node
@@ -293,11 +297,11 @@ describe('compiled template lists', () => {
         { id: 2, label: 'B' },
       ])
       const created: number[] = []
-      const list = __fictTemplateList(
+      const list = __fictTemplateList<Row>(
         rows,
         row => row.id,
         (read, index) => {
-          const item = untrack(read)
+          const item = untrack<Row>(read)
           created.push(item.id)
           const node = document.createElement('span')
           bindProperty(node, 'textContent', () => item.label + index(), true)
@@ -359,7 +363,7 @@ describe('compiled template lists', () => {
       const detached: number[] = []
       const make = template('<b></b>')
       if (hydrate) __fictEnterHydration()
-      const list = __fictTemplateList(
+      const list = __fictTemplateList<{ id: number; value: string }>(
         rows,
         row => row.id,
         (read, _, key) => {
