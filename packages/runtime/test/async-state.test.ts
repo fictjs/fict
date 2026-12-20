@@ -43,6 +43,34 @@ describe('async readiness contract', () => {
     expect(finished).toEqual(['first', 'second'])
   })
 
+  it('counts single and nested transition readers independently through repeated cleanup', async () => {
+    const state = new AsyncState<number>(false)
+    const token = state.begin()
+    const finished: string[] = []
+    const a = new TransitionScope(() => finished.push('a'))
+    const b = new TransitionScope(() => finished.push('b'))
+    const read = (...scopes: TransitionScope[]) =>
+      withTransitionContext(new Set(scopes), () => state.trackTransitions(true))!
+    const singleA = read(a)
+    const both = read(a, b)
+    const singleB = read(b)
+    a.close()
+    b.close()
+    singleA()
+    singleA()
+    expect(state.transitionContext).toEqual(new Set([a, b]))
+    both()
+    both()
+    await Promise.resolve()
+    expect(finished).toEqual(['a'])
+    expect(state.transitionContext).toEqual(new Set([b]))
+    state.reject(token.generation, 'rejected')
+    await token
+    singleB()
+    singleB()
+    expect(finished).toEqual(['a', 'b'])
+  })
+
   it('keeps transition completion in order with interleaved readiness callbacks', async () => {
     const state = new AsyncState<number>(false)
     const token = state.begin()

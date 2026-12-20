@@ -155,14 +155,22 @@ function retainTransition(
   return lease
 }
 
-// The owner can keep its cleanup after settlement. Capture just the
-// detachable leases, never the original context or generation map.
-function releaseReaders(subscriptions: TransitionLease[]): () => void {
+function dropReader(lease: TransitionLease): void {
+  if (lease.close && --lease.readers === 0 && !lease.generation) lease.close()
+}
+
+// Hold a single lease directly. Only nested transitions need an array.
+// The owner can keep its cleanup after settlement, so capture neither
+// the original context nor the generation map.
+function releaseReaders(
+  subscriptions: TransitionLease | TransitionLease[] | undefined,
+): () => void {
   return () => {
-    for (const lease of subscriptions) {
-      if (lease.close && --lease.readers === 0 && !lease.generation) lease.close()
-    }
-    subscriptions.length = 0
+    const current = subscriptions
+    subscriptions = undefined
+    if (Array.isArray(current)) {
+      for (const lease of current) dropReader(lease)
+    } else if (current) dropReader(current)
   }
 }
 
@@ -223,6 +231,7 @@ export class AsyncState<T> {
         retainTransition(scope, transitions, (this.flight!.leases ??= watchTransitions(pending)))
       if (consumer) {
         lease.readers++
+        if (context.size === 1) return releaseReaders(lease)
         ;(subscriptions ??= []).push(lease)
       } else lease.generation = true
     }
