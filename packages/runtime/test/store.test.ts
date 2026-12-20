@@ -1255,6 +1255,31 @@ describe('createDiffingSignal reactivity', () => {
 })
 
 describe('createStore collections and internal-slot objects', () => {
+  it('keeps detached collection methods and chained results on their own proxy', () => {
+    const raw = new Map<object, unknown>()
+    const [map] = createStore(raw)
+    const [other] = createStore(new Map<object, unknown>())
+    const [set] = createStore(new Set<object>())
+    const [weakMap] = createStore(new WeakMap<object, number>())
+    const [weakSet] = createStore(new WeakSet<object>())
+    const key = {}
+    const insert = map.set
+    const lookup = map.get
+    const add = set.add
+    expect(other.set(key, 1)).toBe(other)
+    expect(insert(key, raw)).toBe(map)
+    expect(lookup(key)).toBe(map)
+    expect(other.get(key)).toBe(1)
+    expect(add(key)).toBe(set)
+    expect(set.has(key)).toBe(true)
+    expect(weakMap.set(key, 2)).toBe(weakMap)
+    expect(weakMap.get(key)).toBe(2)
+    expect(weakSet.add(key)).toBe(weakSet)
+    expect(weakSet.has(key)).toBe(true)
+    expect(createStore(raw)[0]).toBe(map)
+    expect(unwrapStore(map)).toBe(raw)
+  })
+
   it('reads and mutates a stored Map without crashing', () => {
     const [store] = createStore({ m: new Map<string, number>([['a', 1]]) })
 

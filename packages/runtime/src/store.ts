@@ -264,40 +264,35 @@ const collectionMutators = new Set(['set', 'add', 'delete', 'clear'])
  * internal slots), reads subscribe to a per-collection version, and any
  * mutation bumps it. Values read out of collections are returned raw.
  */
-function wrapCollection<T extends object>(target: T): T {
-  const handler: ProxyHandler<object> = {
-    get(t, prop) {
-      if (prop === PROXY) return proxy
-      if (prop === TARGET) return t
-      if (prop === 'size') {
-        track(t, ITERATE_KEY)
-        return Reflect.get(t, 'size', t)
-      }
-      const value = Reflect.get(t, prop, t)
-      if (typeof value !== 'function') {
-        track(t, prop, value)
-        return value
-      }
-      if (collectionMutators.has(prop as string)) {
-        return function (this: unknown, ...args: unknown[]) {
-          const result = (value as (...inner: unknown[]) => unknown).apply(t, args)
-          // delete() returning false removed nothing; skip the notification.
-          if (prop !== 'delete' || result === true) {
-            trigger(t, ITERATE_KEY)
-          }
-          return result === t ? proxy : result
-        }
-      }
+const collectionTraps: ProxyHandler<object> = {
+  get(t, prop) {
+    if (prop === PROXY) return proxyCache.get(t)
+    if (prop === TARGET) return t
+    if (prop === 'size') {
+      track(t, ITERATE_KEY)
+      return Reflect.get(t, 'size', t)
+    }
+    const value = Reflect.get(t, prop, t)
+    if (typeof value !== 'function') {
+      track(t, prop, value)
+      return value
+    }
+    if (collectionMutators.has(prop as string)) {
       return function (this: unknown, ...args: unknown[]) {
-        track(t, ITERATE_KEY)
         const result = (value as (...inner: unknown[]) => unknown).apply(t, args)
-        return result === t ? proxy : result
+        // delete() returning false removed nothing; skip the notification.
+        if (prop !== 'delete' || result === true) {
+          trigger(t, ITERATE_KEY)
+        }
+        return result === t ? proxyCache.get(t) : result
       }
-    },
-  }
-
-  const proxy = new Proxy(target, handler) as T
-  return proxy
+    }
+    return function (this: unknown, ...args: unknown[]) {
+      track(t, ITERATE_KEY)
+      const result = (value as (...inner: unknown[]) => unknown).apply(t, args)
+      return result === t ? proxyCache.get(t) : result
+    }
+  },
 }
 
 // The cache establishes the proxy identity before any trap can run.
@@ -431,16 +426,11 @@ function wrap<T>(value: T): T {
   const createdDuringCheck = proxyCache.get(value)
   if (createdDuringCheck) return createdDuringCheck as T
 
-  if (builtinKind === 'collection') {
-    const collectionProxy = wrapCollection(value)
-    proxyCache.set(value, collectionProxy)
-    return collectionProxy
-  }
-  if (builtinKind === 'raw') {
-    return value
-  }
+  if (builtinKind === 'raw') return value
 
-  const proxy = new Proxy(value, proxyOwner ? inheritedTraps : recordTraps)
+  const handler =
+    builtinKind === 'collection' ? collectionTraps : proxyOwner ? inheritedTraps : recordTraps
+  const proxy = new Proxy(value, handler)
   proxyCache.set(value, proxy)
   return proxy as T
 }
