@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 
 async function loadRuntime() {
   vi.resetModules()
-  return import('../src/binding')
+  return import('../src/internal')
 }
 
 it('detaches each document listener even when another runtime clears delegation', async () => {

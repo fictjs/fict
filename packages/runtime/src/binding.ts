@@ -30,14 +30,9 @@ import {
 import { DelegatedEventNames } from './delegated-events'
 import { createElement } from './dom'
 import { isNodeLike } from './dom-guards'
-import { assertValidDOMAttributeName, assertSimpleAttribute } from './dom-names'
+import { assertValidDOMAttributeName } from './dom-names'
 import { resolveParentRenderNamespace } from './dom-namespace'
-import {
-  createRenderBinding,
-  createRenderTransaction,
-  createTargetBinding,
-  createSnapshotBinding,
-} from './effect'
+import { createRenderBinding, createRenderTransaction, createTargetBinding } from './effect'
 import { isPropGetter, isNonReactiveFn, isExplicitReactiveFn, reactive } from './function-markers'
 import {
   claimChildRange,
@@ -444,14 +439,6 @@ export function createTextBinding(
 }
 
 /**
- * Bind a reactive value to an existing text node.
- * This is a convenience function for binding to existing DOM nodes.
- */
-export function bindText(textNode: Text, getValue: () => unknown, ownerOnly = false): Cleanup {
-  return createTargetBinding(getValue, textNode, setText, ownerOnly)
-}
-
-/**
  * Bind a reactive value to an element's textContent.
  * Used for raw-text/RCDATA elements where parser comment slots become text.
  */
@@ -654,35 +641,6 @@ export function createAttributeBinding(
   }
 }
 
-/**
- * Bind a reactive value to an element's attribute.
- */
-export function bindAttribute(
-  el: Element,
-  key: string,
-  getValue: () => unknown,
-  ownerOnly = false,
-): Cleanup {
-  return createRenderBinding(getValue, next => setAttr(el, key, next), undefined, ownerOnly)
-}
-
-/**
- * Bind a reactive value to an explicitly boolean attribute.
- */
-export function bindBooleanAttribute(
-  el: Element,
-  key: string,
-  getValue: () => unknown,
-  ownerOnly = false,
-): Cleanup {
-  return createRenderBinding(
-    getValue,
-    next => setBooleanAttribute(el, key, next),
-    undefined,
-    ownerOnly,
-  )
-}
-
 export function syncFormAttribute(el: Element, key: string): void {
   syncInputValue(el, key)
   if (key === 'value' || key === 'selected') syncSelectValue(el)
@@ -697,35 +655,11 @@ export function setBooleanAttribute(el: Element, key: string, value: unknown): v
   else el.removeAttribute(key)
 }
 
-function attributeCache(el: Element): Record<string, unknown> {
+export function attributeCache(el: Element): Record<string, unknown> {
   const cacheTarget = el as unknown as Record<PropertyKey, unknown>
   return (
     (cacheTarget[ATTR_CACHE] as Record<string, unknown> | undefined) ??
     (cacheTarget[ATTR_CACHE] = Object.create(null))
-  )
-}
-
-/** @internal A closed HTML leaf reads a string literal from its props.
- * Keep tracking, the attribute cache and failure boundary intact. The compiler
- * excludes namespaced attributes and custom elements. */
-export function __fictBindStringAttribute(
-  el: Element,
-  key: string,
-  read: () => string,
-  ownerOnly = false,
-): Cleanup {
-  return createRenderBinding(
-    read,
-    value => {
-      assertSimpleAttribute(key)
-      const cache = attributeCache(el)
-      const write = cache[key] !== value || el.getAttribute(key) !== value
-      if (write) el.setAttribute(key, value)
-      cache[key] = value
-      if (write) syncFormAttribute(el, key)
-    },
-    undefined,
-    ownerOnly,
   )
 }
 
@@ -768,55 +702,6 @@ export function writeDOMAttribute(
     else el.setAttribute(key, value)
   }
   return true
-}
-
-function writeTextProperty(el: Element, value: unknown, state: { previous: unknown }): void {
-  const { previous } = state
-  const next = value == null ? '' : value
-  if (previous !== false && previous === value && el.textContent === next) return
-  el.textContent = next as string
-  // Option text supplies its value when the value attribute is absent.
-  syncSelectValue(el)
-  // Only string and nullish inputs can match the live text. Coercible
-  // objects may change between reads and can retain arbitrary graphs.
-  state.previous = value == null || typeof value === 'string' ? value : false
-}
-
-/** @internal The compiler hoists just the reader. Each call still gets
- * its own graph node, DOM target, previous value and cleanup scope. */
-export function __fictRowText<T>(el: Element, read: (item: T) => unknown, item: T): void {
-  createSnapshotBinding(read, item, el, writeTextProperty)
-}
-
-export function __fictRowClass<T>(
-  el: Element,
-  read: (item: T) => Parameters<typeof setClass>[1],
-  item: T,
-): void {
-  createSnapshotBinding(read, item, el, setClass)
-}
-
-/** @internal Only a compiler-proven string projection can skip class maps. */
-export function __fictRowStringClass<T>(el: Element, read: (item: T) => string, item: T): void {
-  createSnapshotBinding(read, item, el, writeStringClass)
-}
-
-/**
- * Bind a reactive value to an element's property.
- */
-export function bindProperty(
-  el: Element,
-  key: string,
-  getValue: () => unknown,
-  ownerOnly = false,
-): Cleanup {
-  if (key === 'textContent') {
-    // A fixed property needs no per-element property dictionary. Keep property
-    // coercion (including booleans/objects) distinct from JSX text formatting,
-    // and check the live DOM so an external mutation is repaired on the next run.
-    return createTargetBinding(getValue, el, writeTextProperty, ownerOnly)
-  }
-  return createRenderBinding(getValue, next => setProp(el, key, next), undefined, ownerOnly)
 }
 
 const linkPrototypes = {
@@ -869,20 +754,6 @@ export function setCustomElementProp(el: Element, key: string, value: unknown): 
   } else {
     setAttr(el, key, value)
   }
-}
-
-export function bindCustomElementProp(
-  el: Element,
-  key: string,
-  getValue: () => unknown,
-  ownerOnly = false,
-): Cleanup {
-  return createRenderBinding(
-    getValue,
-    next => setCustomElementProp(el, key, next),
-    undefined,
-    ownerOnly,
-  )
 }
 
 function isHTMLSelect(el: Element): el is HTMLSelectElement {
@@ -1240,7 +1111,7 @@ export function setClass(
 
 // Share the cache with ordinary bindings. A class map written after a
 // snapshot string must still clear that string before applying its keys.
-function writeStringClass(el: Element, value: string): void {
+export function writeStringClass(el: Element, value: string): void {
   const cache = el as Element & { [CLASS_STATE_CACHE]?: string | Record<string, boolean> }
   if (cache[CLASS_STATE_CACHE] === value && getClassString(el) === value) return
   setClassString(el, value)

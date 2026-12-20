@@ -99,16 +99,9 @@ export { __fictProp, createPropsProxy, mergePropsRaw as mergeProps, prop, keyed 
 // ============================================================================
 
 export {
-  bindText,
   bindTextContent,
-  __fictRowClass,
-  __fictRowStringClass,
-  __fictRowText,
   __fictRowEvent,
   __fictTemplateEvent,
-  bindAttribute,
-  __fictBindStringAttribute,
-  bindBooleanAttribute,
   bindStyle,
   bindClass,
   setText,
@@ -120,8 +113,6 @@ export {
   setClass,
   bindEvent,
   callEventHandler,
-  bindProperty,
-  bindCustomElementProp,
   setCustomElementProp,
   bindRef,
   __fictReactive,
@@ -132,6 +123,17 @@ export {
   isReactive,
   unwrap,
 } from './binding'
+export {
+  bindText,
+  bindAttribute,
+  bindBooleanAttribute,
+  __fictBindStringAttribute,
+  __fictRowText,
+  __fictRowClass,
+  __fictRowStringClass,
+  bindProperty,
+  bindCustomElementProp,
+} from './compiled-bindings'
 export { insert, insertBetween, createConditional, __fictInsertTemplate } from './compiled-children'
 export { spread } from './compiled-props'
 
