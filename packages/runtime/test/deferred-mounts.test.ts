@@ -54,6 +54,34 @@ describe('deferred mount ownership', () => {
     }
   })
 
+  it('keeps the document and namespace inherited at child creation', () => {
+    const owner = createRootContext()
+    const other = document.implementation.createHTMLDocument()
+    const boundary: MountBoundary = { shouldDefer: () => true }
+    owner.ownerDocument = other
+    owner.renderNamespace = 'svg'
+    owner.mountBoundary = boundary
+    const early = createRootContext(owner)
+    owner.ownerDocument = document
+    owner.renderNamespace = 'html'
+    delete owner.mountBoundary
+    const late = createRootContext(owner)
+    try {
+      expect(early.parent).toBe(owner)
+      expect(early.ownerDocument).toBe(other)
+      expect(early.renderNamespace).toBe('svg')
+      expect(early.mountBoundary).toBe(boundary)
+      expect(late.parent).toBe(owner)
+      expect(late.ownerDocument).toBe(document)
+      expect(late.renderNamespace).toBe('html')
+      expect(late.mountBoundary).toBeUndefined()
+    } finally {
+      destroyRoot(early)
+      destroyRoot(late)
+      destroyRoot(owner)
+    }
+  })
+
   it('keeps a replacement boundary installed by a render callback', () => {
     const boundary: MountBoundary = { shouldDefer: () => true }
     const host = document.createElement('div')

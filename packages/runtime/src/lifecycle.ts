@@ -114,39 +114,47 @@ function createRootDiagnostics() {
   }
 }
 
-// Only roots that suspend need their own flag. Use the freed slot for
-// the listener tail so registering an event after mount does not grow
-// a separate property store on every row.
-const rootDefaults = { suspended: false }
+// Keep the initial suspension flag on the prototype. A constructor lets
+// the engine allocate roots with that prototype from the start, including
+// a slot for listeners that attach after mount.
+const LifecycleRoot = /* @__PURE__ */ (() => {
+  class LifecycleRoot implements RootContext {
+    declare suspended: boolean
+    cleanups: CleanupEntry[] = []
+    destroying = false
+    destroyed = false;
+    [ROOT_MOUNT_PHASE]: MountPhase | undefined = undefined;
+    [EVENT_CLEANUPS]: EventSlot | undefined = undefined
+
+    constructor(
+      public parent: RootContext | undefined,
+      public ownerDocument: Document | undefined,
+      public renderNamespace: RenderNamespaceContext | undefined,
+    ) {}
+  }
+
+  LifecycleRoot.prototype.suspended = false
+  return LifecycleRoot
+})()
+
+// Only descendants that inherit a mount boundary need its extra slot.
+class BoundaryRoot extends LifecycleRoot {
+  constructor(
+    parent: RootContext,
+    ownerDocument: Document | undefined,
+    renderNamespace: RenderNamespaceContext | undefined,
+    public mountBoundary: MountBoundary,
+  ) {
+    super(parent, ownerDocument, renderNamespace)
+  }
+}
 
 export function createRootContext(parent?: RootContext): RootContext {
   const ownerDocument = parent?.ownerDocument
   const renderNamespace = parent?.renderNamespace
-  // Reserve a boundary slot only while inheriting a mount boundary.
   const root = parent?.mountBoundary
-    ? {
-        __proto__: rootDefaults,
-        parent,
-        ownerDocument,
-        renderNamespace,
-        cleanups: [],
-        destroying: false,
-        destroyed: false,
-        [ROOT_MOUNT_PHASE]: undefined,
-        mountBoundary: parent.mountBoundary,
-        [EVENT_CLEANUPS]: undefined,
-      }
-    : {
-        __proto__: rootDefaults,
-        parent,
-        ownerDocument,
-        renderNamespace,
-        cleanups: [],
-        destroying: false,
-        destroyed: false,
-        [ROOT_MOUNT_PHASE]: undefined,
-        [EVENT_CLEANUPS]: undefined,
-      }
+    ? new BoundaryRoot(parent, ownerDocument, renderNamespace, parent.mountBoundary)
+    : new LifecycleRoot(parent, ownerDocument, renderNamespace)
   development?.register(root)
   return root
 }
