@@ -653,10 +653,7 @@ function link(dep: ReactiveNode, sub: ReactiveNode, version: number, ownership =
  * @returns The next dependency link
  */
 function unlink(lnk: Link, sub: ReactiveNode = lnk.sub): Link | undefined {
-  const dep = lnk.dep
-  const next = detachLink(lnk, sub, unwatched)
-  if (isDev) untrackDependencyDevtools(dep, sub)
-  return next
+  return detachLink(lnk, sub, unwatched)
 }
 
 function detachLink(
@@ -694,6 +691,9 @@ function detachLink(
     lnk.prevSub = undefined
   }
   if (!successor) onUnwatched(dep)
+  // Custom systems own their graph notifications. The built-in graph
+  // reports the original edge, including when its node was also its link.
+  if (isDev && onUnwatched === unwatched) untrackDependencyDevtools(dep, sub)
 
   return nextDep
 }
@@ -1154,7 +1154,7 @@ function purgeDeps(sub: ReactiveNode): void {
     const dep = tail !== undefined ? tail.nextDep : sub.deps
     if (dep === undefined) break
     try {
-      unlink(dep, sub)
+      detachLink(dep, sub, unwatched)
     } catch (err) {
       // Unlinking an owned effect can run user cleanup. Finish detaching its
       // siblings before reporting a failure from one child.
@@ -1195,7 +1195,10 @@ function disposeNode(node: ReactiveNode): void {
     error = err
     didThrow = true
   }
-  while (node.subs !== undefined) unlink(node.subs)
+  while (node.subs !== undefined) {
+    const edge = node.subs
+    detachLink(edge, edge.sub, unwatched)
+  }
 
   if (isDev) {
     if ('fn' in node && typeof node.fn === 'function') {
@@ -2221,7 +2224,7 @@ export function trigger(fn: () => void): void {
     activeSub = prevSub
     while (sub.deps !== undefined) {
       const dep = sub.deps.dep
-      unlink(sub.deps, sub)
+      detachLink(sub.deps, sub, unwatched)
       const subs = dep.subs
       if (subs !== undefined) {
         sub.flags = 0
