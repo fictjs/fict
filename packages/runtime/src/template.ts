@@ -3,6 +3,43 @@ import { isDev } from './environment'
 import { claimNodes, isHydratingActive } from './hydration'
 import { untrack } from './scheduler'
 
+// Share the parser across factories. Publish only completed bases so a
+// failed parse can be retried in this document without disturbing others.
+function templateBase(
+  ownerDocument: Document,
+  nodeByDocument: WeakMap<Document, Node>,
+  html: string,
+  tag: 'svg' | 'math' | null,
+  forceFragment?: boolean,
+): Node {
+  const cached = nodeByDocument.get(ownerDocument)
+  if (cached) return cached
+  const t = ownerDocument.createElement('template')
+  t.innerHTML = tag ? `<${tag}>${html}</${tag}>` : html
+  const content = tag ? t.content.firstChild! : t.content
+  // A cached child otherwise keeps the parsing fragment, template and
+  // namespace wrapper alive for the lifetime of its rendering document.
+  const first = forceFragment ? null : content.firstChild
+  let base: Node
+  if (first && !first.nextSibling) {
+    base = content.removeChild(first)
+  } else {
+    if (isDev && !forceFragment) {
+      const namespace = tag === 'svg' ? ' SVG' : tag === 'math' ? ' MathML' : ''
+      console.warn(`[fict] Multi-root${namespace} template.`)
+    }
+    if (!tag) base = content
+    else {
+      // Drop the namespace wrapper without retaining its live NodeList.
+      const fragment = ownerDocument.createDocumentFragment()
+      while (content.firstChild) fragment.appendChild(content.firstChild)
+      base = fragment
+    }
+  }
+  nodeByDocument.set(ownerDocument, base)
+  return base
+}
+
 /**
  * Create a template cloning factory from an HTML string.
  * Used by the compiler for efficient DOM generation.
@@ -20,59 +57,25 @@ export function template(
   isMathML?: boolean,
   forceFragment?: boolean,
 ): () => Node {
-  const nodeByDocument = new WeakMap<Document, Node>()
+  // An unused template needs no cache. Keeping the weak keys local to
+  // each factory also releases the table when the factory goes away.
+  let nodeByDocument: WeakMap<Document, Node> | undefined
   // Template content belongs to an inert document. Import custom elements into
   // the rendering document so registered setters exist before prop bindings.
+  const tag = isSVG ? 'svg' : isMathML ? 'math' : null
   const needsImport = isImportNode || /<[a-z][^\s/>]*-|\sis\s*=/i.test(html)
 
-  const create = (ownerDocument: Document): Node => {
-    const t = ownerDocument.createElement('template')
-    const tag = isSVG ? 'svg' : isMathML ? 'math' : null
-    t.innerHTML = tag ? `<${tag}>${html}</${tag}>` : html
-    const content = tag ? t.content.firstChild! : t.content
-    // A cached child otherwise keeps the parsing fragment, template and
-    // namespace wrapper alive for the lifetime of its rendering document.
-    if (!forceFragment) {
-      const first = content.firstChild
-      if (first && !first.nextSibling) return content.removeChild(first)
-    }
-    if (isDev && !forceFragment) {
-      const namespace = isSVG ? ' SVG' : isMathML ? ' MathML' : ''
-      console.warn(`[fict] Multi-root${namespace} template.`)
-    }
-    if (!tag) return content
-
-    // Remove the namespace wrapper without materializing or spreading a
-    // live NodeList. Preserve the order and document of all fragment roots.
-    const fragment = ownerDocument.createDocumentFragment()
-    while (content.firstChild) fragment.appendChild(content.firstChild)
-    return fragment
+  const clone = () => {
+    const owner = resolveOwnerDocument()
+    const base = templateBase(owner, (nodeByDocument ??= new WeakMap()), html, tag, forceFragment)
+    if (isHydratingActive())
+      return claimNodes(base, () =>
+        needsImport ? owner.importNode(base, true) : base.cloneNode(true),
+      )
+    return needsImport ? owner.importNode(base, true) : base.cloneNode(true)
   }
-
-  const getBase = (ownerDocument: Document): Node => {
-    const cached = nodeByDocument.get(ownerDocument)
-    if (cached) return cached
-    const created = create(ownerDocument)
-    nodeByDocument.set(ownerDocument, created)
-    return created
-  }
-
-  // Create the cloning function
-  const fn = needsImport
-    ? () =>
-        untrack(() => {
-          const ownerDocument = resolveOwnerDocument()
-          const base = getBase(ownerDocument)
-          return isHydratingActive()
-            ? claimNodes(base, () => ownerDocument.importNode(base, true))
-            : ownerDocument.importNode(base, true)
-        })
-    : () => {
-        const base = getBase(resolveOwnerDocument())
-        return isHydratingActive()
-          ? claimNodes(base, () => base.cloneNode(true))
-          : base.cloneNode(true)
-      }
+  // Importing a custom element may run user code during its construction.
+  const fn = needsImport ? () => untrack(clone) : clone
 
   // Add cloneNode property for compatibility
   ;(fn as { cloneNode?: typeof fn }).cloneNode = fn

@@ -22,7 +22,13 @@ import {
   template,
   toNodeArray,
 } from '../src/internal'
-import { registerErrorHandler, registerSuspenseHandler } from '../src/lifecycle'
+import {
+  createRootContext,
+  destroyRoot,
+  registerErrorHandler,
+  registerSuspenseHandler,
+  withRootContext,
+} from '../src/lifecycle'
 import {
   isCommentLike,
   isDocumentFragmentLike,
@@ -40,6 +46,35 @@ const tick = () =>
       ? queueMicrotask(resolve)
       : Promise.resolve().then(resolve),
   )
+
+it('retries a failed parse and keeps successful template caches local to each document', () => {
+  const other = document.implementation.createHTMLDocument()
+  const owner = createRootContext()
+  owner.ownerDocument = other
+  const first = template('<span>first</span>', true)
+  const second = template('<span>second</span>', true)
+  const parse = vi.spyOn(other, 'createElement')
+  const failure = new Error('template rejected')
+  try {
+    const initial = first()
+    expect(initial.ownerDocument).toBe(document)
+    expect(parse).not.toHaveBeenCalled()
+    parse.mockImplementationOnce(() => {
+      throw failure
+    })
+    expect(() => withRootContext(owner, first)).toThrow(failure)
+    const foreign = withRootContext(owner, first)
+    expect(foreign.ownerDocument).toBe(other)
+    foreign.textContent = 'edited'
+    expect(withRootContext(owner, second).textContent).toBe('second')
+    expect(withRootContext(owner, first).textContent).toBe('first')
+    expect(first().ownerDocument).toBe(document)
+    expect(parse.mock.calls.filter(([name]) => name === 'template')).toHaveLength(3)
+  } finally {
+    parse.mockRestore()
+    destroyRoot(owner)
+  }
+})
 
 it('caches a detached single root without retaining its parser container', () => {
   const create = vi.spyOn(document, 'createElement')
