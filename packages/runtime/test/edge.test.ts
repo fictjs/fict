@@ -366,62 +366,6 @@ describe('ErrorBoundary recursion guard', () => {
   })
 })
 
-describe('boundary registration', () => {
-  it.each([true, false])('isolates sibling suspension with inherited boundary = %s', inherit => {
-    const parent = createRootContext()
-    if (inherit) parent.mountBoundary = { shouldDefer: () => false }
-    const first = createRootContext(parent)
-    const second = createRootContext(parent)
-    const previous = pushRoot(parent)
-    try {
-      registerSuspenseHandler(() => true)
-      expect(handleSuspend(createSuspenseToken().token, first)).toBe(true)
-      expect(first.suspended).toBe(true)
-      expect(parent.suspended).toBe(false)
-      expect(second.suspended).toBe(false)
-      expect(handleSuspend(createSuspenseToken().token, second)).toBe(true)
-      first.suspended = false
-      expect(second.suspended).toBe(true)
-    } finally {
-      popRoot(previous)
-      destroyRoot(first)
-      destroyRoot(second)
-      destroyRoot(parent)
-    }
-  })
-
-  it('finds late handlers on an existing ancestor without leaking them to another root', () => {
-    const owner = createRootContext()
-    const child = createRootContext(owner)
-    const unrelated = createRootContext()
-    const failure = new Error('child')
-    const { token } = createSuspenseToken()
-    expect(handleError(failure, undefined, child)).toBe(false)
-    expect(handleSuspend(token, child)).toBe(false)
-    const error = vi.fn()
-    const suspend = vi.fn()
-    const previous = pushRoot(owner)
-    try {
-      registerErrorHandler(error)
-      expect(handleError(failure, undefined, child)).toBe(true)
-      expect(handleSuspend(token, child)).toBe(false)
-      registerSuspenseHandler(suspend)
-      expect(handleSuspend(token, child)).toBe(true)
-      expect(child.suspended).toBe(true)
-      expect(owner.suspended).toBe(false)
-      expect(handleError(failure, undefined, unrelated)).toBe(false)
-      expect(handleSuspend(token, unrelated)).toBe(false)
-    } finally {
-      popRoot(previous)
-      destroyRoot(owner)
-    }
-    expect(handleError(failure, undefined, child)).toBe(false)
-    expect(handleSuspend(token, child)).toBe(false)
-    expect(error).toHaveBeenCalledTimes(1)
-    expect(suspend).toHaveBeenCalledTimes(1)
-  })
-})
-
 describe('handleError return value', () => {
   it('returns false when no error handler handles the error', () => {
     const root = createRootContext()

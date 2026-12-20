@@ -32,6 +32,7 @@
     "test/cleanup-isolation.test.ts",
     "test/list-disposal-errors.test.ts",
     "test/list-rollback.test.ts",
+    "test/boundary-registration.test.ts",
     "test/boundary-rollback.test.ts",
     "test/child-binding-disposal.test.ts",
     "test/child-rollback.test.ts",
