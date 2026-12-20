@@ -32,9 +32,10 @@ interface CleanupGaps {
   // Includes potentially empty listener groups, which can be reused.
   count: number
   moved?: WeakMap<CleanupEntry, number>
+  rebuildAt?: number
   sweep?: SweepGroups | undefined
 }
-type CleanupList = CleanupEntry[] & { [gaps]?: CleanupGaps }
+type CleanupList = CleanupEntry[] & { [gaps]?: CleanupGaps | undefined }
 
 export function cleanupPosition(list: CleanupList, index: number, stop: CleanupEntry): number {
   if (list[index] === stop) return index
@@ -78,18 +79,24 @@ export function retireCleanupGroup(owner: CleanupOwner, sweep: SweepGroups): voi
 }
 
 function compact(owner: CleanupOwner, list: CleanupList, slots: CleanupGaps): void {
-  if (slots.count > 0 && slots.count * 2 >= list.length) {
+  // Weak keys release callbacks, but the index itself can stay as large
+  // as the peak list. Rebuild after a halving even when tail stops have
+  // left no holes. The successive rebuilds still take linear total work.
+  if (!list.length) {
+    list[gaps] = undefined
+  } else if (slots.count * 2 >= list.length || list.length <= (slots.rebuildAt ?? 0)) {
     if (slots.sweep) {
       slots.sweep(owner, list, vacant)
       slots.sweep = undefined
     }
-    const moved = (slots.moved ??= new WeakMap())
+    const moved = (slots.moved = new WeakMap<CleanupEntry, number>())
     let next = 0
     for (const entry of list) {
       if (entry === vacant) continue
       moved.set(entry, next)
       list[next++] = entry
     }
+    slots.rebuildAt = next >>> 1
     list.length = next
     slots.count = 0
   }

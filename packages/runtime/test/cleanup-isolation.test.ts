@@ -11,10 +11,36 @@ import {
 } from '../src/index'
 import { createSignal, effectScope } from '../src/advanced'
 import { createStore } from '../src/store'
-import { registerErrorHandler } from '../src/lifecycle'
+import { getCurrentRoot, registerErrorHandler } from '../src/lifecycle'
 import { isComponentRenderActive, runComponentRender } from '../src/render-phase'
 
 describe('cleanup dependency isolation', () => {
+  it('keeps relocated stops usable as a large sparse owner shrinks from the tail', () => {
+    const closed: number[] = []
+    const owner = createRoot(() => {
+      const stops = Array.from({ length: 1024 }, (_, i) =>
+        createEffect(() => () => {
+          closed.push(i)
+        }),
+      )
+      // Move all survivors, then retire most of them without making new holes.
+      for (let i = 0; i < 512; i++) stops[i]!()
+      for (let i = 1023; i >= 520; i--) stops[i]!()
+      expect(getCurrentRoot()!.cleanups).toHaveLength(8)
+      const extra = createEffect(() => () => {
+        closed.push(1024)
+      })
+      stops[515]!()
+      stops[515]!()
+      extra()
+      expect(closed.slice(-2)).toEqual([515, 1024])
+    })
+    owner.dispose()
+    expect(closed.slice(-7)).toEqual([519, 518, 517, 516, 514, 513, 512])
+    expect(closed).toHaveLength(1025)
+    expect(new Set(closed).size).toBe(1025)
+  })
+
   it('restores the render phase before reporting the first of several teardown errors', () => {
     const calls: unknown[] = []
     runComponentRender(() => {
