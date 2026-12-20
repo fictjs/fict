@@ -13,6 +13,7 @@ import {
   addEventListener as addListener,
   bindProperty,
   hydrateComponent,
+  insert,
   resolvePath,
   setAttr,
   template,
@@ -70,6 +71,26 @@ describe('production literal template slots', () => {
     } finally {
       stop()
     }
+  })
+
+  it('does not probe adjacent server text for ordinary client insertions', () => {
+    const host = document.createElement('div')
+    const marker = document.createComment('slot')
+    host.append('prefix ', marker)
+    const previous = vi.spyOn(marker, 'previousSibling', 'get')
+    const message = createSignal('first')
+    const stop = insert(host, message, marker)
+    try {
+      expect(host.textContent).toBe('prefix first')
+      batch(() => message('second'))
+      expect(host.textContent).toBe('prefix second')
+      expect(previous).not.toHaveBeenCalled()
+    } finally {
+      previous.mockRestore()
+      stop()
+    }
+    expect(host.textContent).toBe('prefix ')
+    expect(host.lastChild).toBe(marker)
   })
 
   it('shares the attribute cache and repairs external changes for projected string props', () => {

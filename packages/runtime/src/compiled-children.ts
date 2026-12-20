@@ -23,6 +23,7 @@ import {
   claimConditionalRange,
   hydratedRangeFragment,
   hydrateFragment,
+  claims,
   claimText,
   getPendingHydrationRepairToken,
   suppressHydrationClaimsForPendingRepair,
@@ -241,33 +242,32 @@ function insertDynamic(
   let initialHydrating = __fictIsHydrating()
   let disposed = false
 
-  const expectedMarker = (marker as Node & { [HYDRATED_TEMPLATE_NODE]?: Node })[
-    HYDRATED_TEMPLATE_NODE
-  ]
-  const expectedPreviousSibling = expectedMarker?.previousSibling
-  const hydratedPreviousSibling = marker.previousSibling
-  if (
-    __fictIsHydrating() &&
-    !ownsMarker &&
-    expectedMarker?.nodeType === 8 &&
-    hydratedPreviousSibling?.nodeType === 3
-  ) {
-    const expectedStaticPrefix =
-      expectedPreviousSibling?.nodeType === 3 ? (expectedPreviousSibling as Text).data : ''
-    const hydratedText = hydratedPreviousSibling as Text
-    if (hydratedText.data.startsWith(expectedStaticPrefix)) {
-      if (expectedStaticPrefix.length === 0) {
-        currentText = hydratedText
-        currentNodes = [currentText]
-      } else {
-        const dynamicText = hydratedText.data.slice(expectedStaticPrefix.length)
-        // A nullish, boolean or empty value rendered no text on the server. Only
-        // split off a node when the server merged dynamic text into the prefix.
-        if (dynamicText.length > 0) {
-          hydratedText.data = expectedStaticPrefix
-          currentText = markerOwnerDocument.createTextNode(dynamicText)
-          marker.parentNode?.insertBefore(currentText, marker)
+  // Only a server marker can have its dynamic text merged into a static
+  // prefix. Avoid touching sibling getters on an ordinary client insert.
+  if (claims && initialHydrating && !ownsMarker) {
+    const expectedMarker = (marker as Node & { [HYDRATED_TEMPLATE_NODE]?: Node })[
+      HYDRATED_TEMPLATE_NODE
+    ]
+    const expectedPreviousSibling = expectedMarker?.previousSibling
+    const hydratedPreviousSibling = marker.previousSibling
+    if (expectedMarker?.nodeType === 8 && hydratedPreviousSibling?.nodeType === 3) {
+      const expectedStaticPrefix =
+        expectedPreviousSibling?.nodeType === 3 ? (expectedPreviousSibling as Text).data : ''
+      const hydratedText = hydratedPreviousSibling as Text
+      if (hydratedText.data.startsWith(expectedStaticPrefix)) {
+        if (expectedStaticPrefix.length === 0) {
+          currentText = hydratedText
           currentNodes = [currentText]
+        } else {
+          const dynamicText = hydratedText.data.slice(expectedStaticPrefix.length)
+          // A nullish, boolean or empty value rendered no text on the server. Only
+          // split off a node when the server merged dynamic text into the prefix.
+          if (dynamicText.length > 0) {
+            hydratedText.data = expectedStaticPrefix
+            currentText = markerOwnerDocument.createTextNode(dynamicText)
+            marker.parentNode?.insertBefore(currentText, marker)
+            currentNodes = [currentText]
+          }
         }
       }
     }
@@ -340,49 +340,55 @@ function insertDynamic(
     currentNodes = insertedNodes
   }
 
-  const hydrateInitialContent = (start: Node, root: RootContext): void => {
-    const prev = pushRoot(root)
-    let primitive = false
-    let reconciled = false
-    let committed = false
-    try {
-      const fragment = hydrateRange(start, marker, markerOwnerDocument, () =>
-        hydrateFragment(markerOwnerDocument, () => {
-          // A helper or children getter can itself create template nodes, so
-          // evaluation must run inside the same range as materialization.
-          const value = readValue()
-          primitive = isPrimitiveChild(value)
-          if (primitive) {
-            if (value != null && typeof value !== 'boolean') {
-              const text = String(value)
-              claimText(text, () => markerOwnerDocument.createTextNode(text))
-            }
-          } else if (reconcileKeys(value, root, true)) {
-            reconciled = true
-          } else if (createFn) {
-            // The DOM array path preserves live hydration nodes and gives
-            // reactive functions their own child binding without reparenting.
-            untrack(() => createFn!(isReactive(value) ? [value] : value))
+  // A client insertion never enters initial hydration on a later update.
+  // Guard the closure itself so a client-only bundle can drop the range
+  // and fragment operations it captures.
+  const hydrateInitialContent =
+    claims && initialHydrating
+      ? (start: Node, root: RootContext): void => {
+          const prev = pushRoot(root)
+          let primitive = false
+          let reconciled = false
+          let committed = false
+          try {
+            const fragment = hydrateRange(start, marker, markerOwnerDocument, () =>
+              hydrateFragment(markerOwnerDocument, () => {
+                // A helper or children getter can itself create template nodes, so
+                // evaluation must run inside the same range as materialization.
+                const value = readValue()
+                primitive = isPrimitiveChild(value)
+                if (primitive) {
+                  if (value != null && typeof value !== 'boolean') {
+                    const text = String(value)
+                    claimText(text, () => markerOwnerDocument.createTextNode(text))
+                  }
+                } else if (reconcileKeys(value, root, true)) {
+                  reconciled = true
+                } else if (createFn) {
+                  // The DOM array path preserves live hydration nodes and gives
+                  // reactive functions their own child binding without reparenting.
+                  untrack(() => createFn!(isReactive(value) ? [value] : value))
+                }
+              }),
+            )
+            currentNodes = reconciled ? [] : toNodeArray(fragment, markerOwnerDocument)
+            currentText =
+              primitive && currentNodes.length === 1 && currentNodes[0]?.nodeType === 3
+                ? (currentNodes[0] as Text)
+                : null
+            currentRoot = primitive ? null : root
+            initialHydrating = false
+            if (primitive) destroyRoot(root)
+            committed = !primitive
+          } catch (error) {
+            rollbackRootAfterFailure(root)
+            throw error
+          } finally {
+            popRoot(prev)
+            if (committed) flushOnMount(root)
           }
-        }),
-      )
-      currentNodes = reconciled ? [] : toNodeArray(fragment, markerOwnerDocument)
-      currentText =
-        primitive && currentNodes.length === 1 && currentNodes[0]?.nodeType === 3
-          ? (currentNodes[0] as Text)
-          : null
-      currentRoot = primitive ? null : root
-      initialHydrating = false
-      if (primitive) destroyRoot(root)
-      committed = !primitive
-    } catch (error) {
-      rollbackRootAfterFailure(root)
-      throw error
-    } finally {
-      popRoot(prev)
-      if (committed) flushOnMount(root)
-    }
-  }
+        }
+      : undefined
 
   let dispose: Cleanup
   try {
@@ -395,7 +401,13 @@ function insertDynamic(
       // A template-only text slot never materializes a VNode. Still claim
       // its range, including strict mismatch diagnostics and repair. Ordinary
       // insert calls without a materializer keep the legacy behavior.
-      if (isHydratingActive() && initialHydrating && hydrationStart && (createFn || !materialize)) {
+      if (
+        hydrateInitialContent &&
+        isHydratingActive() &&
+        initialHydrating &&
+        hydrationStart &&
+        (createFn || !materialize)
+      ) {
         hydrateInitialContent(currentText ?? hydrationStart, root)
         return
       }
@@ -459,18 +471,22 @@ function insertDynamic(
       }
       try {
         const ownerDocument = root.ownerDocument ?? markerOwnerDocument
-        const hydrationScopeHost =
-          isHydratingActive() &&
-          initialHydrating &&
-          value !== null &&
-          typeof value === 'object' &&
-          !Array.isArray(value) &&
-          typeof (value as FictVNode).type === 'function' &&
-          marker.previousSibling?.nodeType === 1 &&
-          (marker.previousSibling as Element).localName.toLowerCase() === 'fict-host' &&
-          (marker.previousSibling as Element).hasAttribute('data-fict-host')
-            ? marker.previousSibling
-            : null
+        let hydrationScopeHost: ChildNode | null = null
+        if (claims) {
+          if (
+            isHydratingActive() &&
+            initialHydrating &&
+            value !== null &&
+            typeof value === 'object' &&
+            !Array.isArray(value) &&
+            typeof (value as FictVNode).type === 'function' &&
+            marker.previousSibling?.nodeType === 1 &&
+            (marker.previousSibling as Element).localName.toLowerCase() === 'fict-host' &&
+            (marker.previousSibling as Element).hasAttribute('data-fict-host')
+          ) {
+            hydrationScopeHost = marker.previousSibling
+          }
+        }
         const createValue = () =>
           materialize ? materialize(value, createFn, ownerDocument) : createFn!(value)
 
