@@ -1523,18 +1523,8 @@ function flush(): void {
   // A batch can finish while an effect is already being flushed. Let the
   // outer loop drain newly queued work so queue indices cannot invalidate one another.
   if (isFlushing) return
-  isFlushing = true
-  try {
-    flushQueues()
-  } finally {
-    releaseCleanupSnapshots()
-    isFlushing = false
-    scheduleFlush()
-  }
-}
-
-function flushQueues(): void {
   beginFlushGuard()
+  isFlushing = true
   try {
     if (batchDepth > 0) return
     flushScheduled = false
@@ -1549,7 +1539,15 @@ function flushQueues(): void {
       if (isDev) flushEndDevtools()
     }
   } finally {
-    endFlushGuard()
+    // A diagnostic can throw. Always retire the snapshots and reschedule
+    // any unprocessed suffix even if reporting failed.
+    try {
+      endFlushGuard()
+    } finally {
+      releaseCleanupSnapshots()
+      isFlushing = false
+      scheduleFlush()
+    }
   }
 }
 
