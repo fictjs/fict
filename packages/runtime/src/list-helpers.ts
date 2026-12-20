@@ -1335,8 +1335,9 @@ function createFineGrainedKeyedList<T>(
   }
 
   const disconnectObserver = () => {
-    connectObserver?.disconnect()
+    const observer = connectObserver
     connectObserver = null
+    observer?.disconnect()
   }
 
   const ensureEffectStarted = (): boolean => {
@@ -1353,6 +1354,12 @@ function createFineGrainedKeyedList<T>(
     // returns its handle. Claim startup first, and allow retries on failure.
     effectStarted = true
     try {
+      // An explicit flush can connect the markers in a detached tree.
+      // The observed document may never deliver another mutation.
+      if (connectObserver) {
+        disconnectObserver()
+        if (!inputs) return false
+      }
       const stop = createRenderTransaction(performDiff)
       if (inputs) effectDispose = stop
       else stop()
@@ -1368,19 +1375,19 @@ function createFineGrainedKeyedList<T>(
   const waitForConnection = () => {
     if (!inputs || connectObserver || typeof MutationObserver === 'undefined') return
     const root = container.startMarker.getRootNode?.() ?? markerOwnerDocument
-    connectObserver = new MutationObserver(() => {
-      if (!inputs) return
-      if (getUsableParent()) {
-        disconnectObserver()
-        if (ensureEffectStarted()) {
-          flush()
-        }
-      }
+    const observer = new MutationObserver(() => {
+      if (connectObserver === observer && ensureEffectStarted()) flush()
     })
+    connectObserver = observer
     const options = { childList: true, subtree: true }
-    connectObserver.observe(markerOwnerDocument, options)
-    // A ShadowRoot is already a DocumentFragment, including across realms.
-    if (root?.nodeType === 11) connectObserver.observe(root, options)
+    try {
+      observer.observe(markerOwnerDocument, options)
+      // A ShadowRoot is already a DocumentFragment, including across realms.
+      if (root?.nodeType === 11 && connectObserver === observer) observer.observe(root, options)
+    } catch (error) {
+      if (connectObserver === observer) tryRollback(disconnectObserver, undefined)
+      throw error
+    }
   }
 
   const scheduleStart = () => {
@@ -1438,7 +1445,11 @@ function createFineGrainedKeyedList<T>(
           failure ??= { error }
         }
       }
-      disconnectObserver()
+      try {
+        disconnectObserver()
+      } catch (error) {
+        failure ??= { error }
+      }
       try {
         container.dispose()
       } catch (error) {

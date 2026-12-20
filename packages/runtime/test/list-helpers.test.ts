@@ -594,13 +594,8 @@ describe('List Helpers', () => {
     }
   })
 
-  it('observes a split marker range in a shadow root only once', async () => {
-    const host = document.createElement('div')
-    const shadow = host.attachShadow({ mode: 'open' })
-    const start = shadow.appendChild(document.createComment('start'))
-    const end = document.createComment('end')
-    const observe = vi.spyOn(MutationObserver.prototype, 'observe')
-    const list = createKeyedList(
+  const splitList = (start: Comment, end: Comment) =>
+    createKeyedList(
       () => [1],
       x => x,
       () => document.createTextNode('row'),
@@ -608,6 +603,14 @@ describe('List Helpers', () => {
       start,
       end,
     )
+
+  it('observes a split marker range in a shadow root only once', async () => {
+    const host = document.createElement('div')
+    const shadow = host.attachShadow({ mode: 'open' })
+    const start = shadow.appendChild(document.createComment('start'))
+    const end = document.createComment('end')
+    const observe = vi.spyOn(MutationObserver.prototype, 'observe')
+    const list = splitList(start, end)
     try {
       list.flush?.()
       expect(observe.mock.calls.filter(([target]) => target === shadow)).toHaveLength(1)
@@ -618,6 +621,85 @@ describe('List Helpers', () => {
     } finally {
       observe.mockRestore()
       list.dispose()
+    }
+  })
+
+  it('stops observing immediately when an explicit flush connects a detached range', async () => {
+    const parent = document.createElement('section')
+    const start = parent.appendChild(document.createComment('start'))
+    const end = document.createComment('end')
+    const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect')
+    const list = splitList(start, end)
+    try {
+      list.flush?.()
+      await tick()
+      expect(disconnect).not.toHaveBeenCalled()
+      parent.append(end)
+      list.flush?.()
+      expect(parent.textContent).toBe('row')
+      expect(disconnect).toHaveBeenCalledOnce()
+      list.dispose()
+      expect(disconnect).toHaveBeenCalledOnce()
+    } finally {
+      disconnect.mockRestore()
+      list.dispose()
+      container.remove()
+    }
+  })
+
+  it('releases a partial observation and retries when watching a shadow root fails', async () => {
+    const shadow = container.attachShadow({ mode: 'open' })
+    const start = shadow.appendChild(document.createComment('start'))
+    const end = document.createComment('end')
+    const observe = MutationObserver.prototype.observe
+    const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect')
+    let fail = true
+    const watch = vi.spyOn(MutationObserver.prototype, 'observe').mockImplementation(function (
+      this: MutationObserver,
+      node,
+      options,
+    ) {
+      if (node === shadow && fail) throw new Error('rejected shadow')
+      observe.call(this, node, options)
+    })
+    const list = splitList(start, end)
+    try {
+      expect(() => list.flush?.()).toThrow('rejected shadow')
+      fail = false
+      expect(disconnect).toHaveBeenCalledOnce()
+      list.flush?.()
+      await tick()
+      shadow.append(end)
+      await tick()
+      expect(shadow.textContent).toBe('row')
+    } finally {
+      watch.mockRestore()
+      disconnect.mockRestore()
+      list.dispose()
+      container.remove()
+    }
+  })
+
+  it('still disposes pending markers if the connection observer throws on disconnect', () => {
+    const start = container.appendChild(document.createComment('start'))
+    const end = document.createComment('end')
+    const list = splitList(start, end)
+    list.flush?.()
+    container.append(end)
+    const disconnect = MutationObserver.prototype.disconnect
+    const spy = vi.spyOn(MutationObserver.prototype, 'disconnect').mockImplementationOnce(function (
+      this: MutationObserver,
+    ) {
+      disconnect.call(this)
+      throw new Error('failed disconnect')
+    })
+    try {
+      expect(() => list.dispose()).toThrow('failed disconnect')
+      expect(container.childNodes).toHaveLength(0)
+      list.dispose()
+    } finally {
+      spy.mockRestore()
+      container.remove()
     }
   })
 
