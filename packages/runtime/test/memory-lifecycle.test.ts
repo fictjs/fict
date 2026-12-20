@@ -10,6 +10,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 import {
   batch,
+  createSuspenseToken,
+  Suspense,
   ErrorBoundary,
   createMemo,
   createEffect,
@@ -31,6 +33,8 @@ import { createRenderBinding } from '../src/effect'
 import { createSnapshotBinding } from '../src/snapshot-effect'
 import { effectWithCleanup, endBatch, getActiveSub, startBatch } from '../src/signal'
 import {
+  __fictCreateSSRSession,
+  __fictRunWithSSRSession,
   __fictEnsureScope,
   __fictGetScopeProps,
   addEventListener,
@@ -101,6 +105,46 @@ describe('Memory and Lifecycle Tests', () => {
       await collectGarbage()
       expect(retained.button.parentNode).toBeNull()
       expect(retained.owner.deref() === undefined).toBe(true)
+    },
+  )
+
+  it.skipIf(!collect).each(['resolve', 'reject'] as const)(
+    'disconnects a pending Suspense token and session before a late %s',
+    async outcome => {
+      const { token, resolve, reject } = createSuspenseToken()
+      const called = vi.fn()
+      const retained = (() => {
+        const session = __fictCreateSSRSession()
+        let owner!: WeakRef<object>
+        const Child = () => {
+          throw token
+        }
+        const stop = __fictRunWithSSRSession(session, () =>
+          render(() => {
+            owner = new WeakRef(getCurrentRoot()!)
+            return Suspense({
+              fallback: 'loading',
+              onResolve: called,
+              onReject: called,
+              children: { type: Child, props: {} },
+            })
+          }, container),
+        )
+        expect(container.textContent).toBe('loading')
+        stop()
+        return { owner, session: new WeakRef(session) }
+      })()
+      try {
+        await collectGarbage()
+        expect(retained.owner.deref() === undefined).toBe(true)
+        expect(retained.session.deref() === undefined).toBe(true)
+      } finally {
+        if (outcome === 'resolve') resolve()
+        else reject(new Error('late rejection'))
+        await tick()
+      }
+      expect(called).not.toHaveBeenCalled()
+      expect(container.textContent).toBe('')
     },
   )
 

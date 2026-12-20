@@ -69,6 +69,30 @@ const isThenable = (value: unknown): value is PromiseLike<unknown> =>
   value !== null &&
   typeof (value as PromiseLike<unknown>).then === 'function'
 
+// A PromiseLike may keep its reactions forever. Give each epoch a revocable
+// pair of callbacks outside the boundary's closure, with a fresh pair of
+// forwarding functions on every subscription (including repeated tokens).
+function createTokenReplay(
+  resolve: (() => void) | undefined,
+  reject: ((error: unknown) => void) | undefined,
+) {
+  return {
+    listen(token: PromiseLike<unknown>) {
+      token.then(
+        () => {
+          resolve?.()
+        },
+        error => {
+          reject?.(error)
+        },
+      )
+    },
+    release() {
+      resolve = reject = undefined
+    },
+  }
+}
+
 export function Suspense(props: SuspenseProps): FictNode {
   const streamHooks = __fictGetSSRStreamHooks()
   const runInCapturedSSRSession = captureSSRSession()
@@ -393,6 +417,86 @@ export function Suspense(props: SuspenseProps): FictNode {
     })
   }
 
+  const createReplay = (tokenEpoch: number) =>
+    createTokenReplay(
+      () => {
+        runInCapturedSSRSession(() => {
+          if (disposed) return
+          // This prevents stale token resolutions from affecting state after
+          // a reset. The order is important: check epoch first, then update state.
+          if (epoch !== tokenEpoch) {
+            // Token is stale (from before a reset), ignore it completely
+            return
+          }
+          // Use Math.max as a defensive measure - pending should never go below 0,
+          // but this protects against edge cases where a token might resolve twice
+          // or after the component has been reset.
+          const newPending = Math.max(0, pending() - 1)
+          pending(newPending)
+          if (newPending === 0) {
+            // Directly render children instead of using switchView
+            // Retain completed requests across another suspended replay.
+            // Release only after the entire view has attached live readers.
+            renderView(readBoundaryChildren(props))
+            // Rendering can immediately reveal another token. Only settle the
+            // boundary after checking the live state produced by that render.
+            if (isSettledInEpoch(tokenEpoch)) {
+              releaseLegacyLeases()
+              if (!onResolveMaybe()) return
+              // onResolve can synchronously flush a reset (for example through
+              // batch), which may register a new token before it returns.
+              // Do not include `disposed` here: an outer ErrorBoundary may have
+              // handled an onResolve error by disposing this boundary, while the
+              // existing stream boundary still needs to settle.
+              if (epoch !== tokenEpoch || untrack(() => pending()) !== 0) return
+              scheduleStreamResolution(tokenEpoch)
+            }
+          }
+        })
+      },
+      err => {
+        runInCapturedSSRSession(() => {
+          if (disposed) return
+          // Same epoch check - ignore stale tokens
+          if (epoch !== tokenEpoch) {
+            return
+          }
+          const newPending = Math.max(0, pending() - 1)
+          pending(newPending)
+          let rejectionError = err
+          try {
+            props.onReject?.(err)
+          } catch (callbackError) {
+            rejectionError = callbackError
+          }
+
+          const handled = handleError(rejectionError, { source: 'render' }, hostRoot)
+          if (!handled) {
+            if (streamHooks?.onError) {
+              streamHooks.onError(rejectionError, streamBoundaryId ?? undefined)
+              return
+            }
+            throw rejectionError
+          }
+          if (
+            newPending === 0 &&
+            streamPending &&
+            streamBoundaryId &&
+            streamHooks?.boundaryResolved
+          ) {
+            streamPending = false
+            streamHooks.boundaryResolved(streamBoundaryId)
+          }
+        })
+      },
+    )
+
+  let replay: ReturnType<typeof createTokenReplay> | undefined
+  const revokeReplay = () => {
+    replay?.release()
+    replay = undefined
+  }
+
   withRootContext(boundaryRoot, () => {
     registerSuspenseHandler(token => {
       if (disposed) return false
@@ -429,7 +533,9 @@ export function Suspense(props: SuspenseProps): FictNode {
         return true
       }
 
-      const tokenEpoch = epoch
+      if (disposed) return false
+      // Capture before retain, stream hooks or fallback rendering can reset us.
+      const listeners = (replay ??= createReplay(epoch))
       const releaseLease = retainSuspenseToken(thenable)
       if (releaseLease) (legacyLeases ??= new Set()).add(releaseLease)
       if (!streamPending && streamBoundaryId && streamHooks?.boundaryPending) {
@@ -445,86 +551,14 @@ export function Suspense(props: SuspenseProps): FictNode {
       cleanupParked()
       renderView(readFallback(), hostRoot)
 
-      thenable.then(
-        () => {
-          const resume = () =>
-            runInCapturedSSRSession(() => {
-              if (disposed) return
-              // This prevents stale token resolutions from affecting state after
-              // a reset. The order is important: check epoch first, then update state.
-              if (epoch !== tokenEpoch) {
-                // Token is stale (from before a reset), ignore it completely
-                return
-              }
-              // Use Math.max as a defensive measure - pending should never go below 0,
-              // but this protects against edge cases where a token might resolve twice
-              // or after the component has been reset.
-              const newPending = Math.max(0, pending() - 1)
-              pending(newPending)
-              if (newPending === 0) {
-                // Directly render children instead of using switchView
-                // Retain completed requests across another suspended replay.
-                // Release only after the entire view has attached live readers.
-                renderView(readBoundaryChildren(props))
-                // Rendering can immediately reveal another token. Only settle the
-                // boundary after checking the live state produced by that render.
-                if (isSettledInEpoch(tokenEpoch)) {
-                  releaseLegacyLeases()
-                  if (!onResolveMaybe()) return
-                  // onResolve can synchronously flush a reset (for example through
-                  // batch), which may register a new token before it returns.
-                  // Do not include `disposed` here: an outer ErrorBoundary may have
-                  // handled an onResolve error by disposing this boundary, while the
-                  // existing stream boundary still needs to settle.
-                  if (epoch !== tokenEpoch || untrack(() => pending()) !== 0) return
-                  scheduleStreamResolution(tokenEpoch)
-                }
-              }
-            })
-          resume()
-        },
-        err => {
-          runInCapturedSSRSession(() => {
-            if (disposed) return
-            // Same epoch check - ignore stale tokens
-            if (epoch !== tokenEpoch) {
-              return
-            }
-            const newPending = Math.max(0, pending() - 1)
-            pending(newPending)
-            let rejectionError = err
-            try {
-              props.onReject?.(err)
-            } catch (callbackError) {
-              rejectionError = callbackError
-            }
-
-            const handled = handleError(rejectionError, { source: 'render' }, hostRoot)
-            if (!handled) {
-              if (streamHooks?.onError) {
-                streamHooks.onError(rejectionError, streamBoundaryId ?? undefined)
-                return
-              }
-              throw rejectionError
-            }
-            if (
-              newPending === 0 &&
-              streamPending &&
-              streamBoundaryId &&
-              streamHooks?.boundaryResolved
-            ) {
-              streamPending = false
-              streamHooks.boundaryResolved(streamBoundaryId)
-            }
-          })
-        },
-      )
+      listeners.listen(thenable)
       return true
     })
   })
 
   registerRootCleanup(() => {
     disposed = true
+    revokeReplay()
     try {
       releaseLegacyLeases()
       if (streamBoundaryId && streamHooks?.boundaryAbandoned) {
@@ -559,6 +593,7 @@ export function Suspense(props: SuspenseProps): FictNode {
       if (resetKeysChanged(prev, next)) {
         prev = next
         const resetEpoch = ++epoch
+        revokeReplay()
         releaseLegacyLeases()
         graphTokens.clear()
         cleanupParked()

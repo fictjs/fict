@@ -69,3 +69,66 @@ it.each(['stack', 'carrier'])('resumes Suspense in the captured %s session', asy
     restore?.()
   }
 })
+
+it.each(['resolve', 'reject'] as const)(
+  'revokes the previous session callback before a stale %s on reset',
+  async outcome => {
+    vi.resetModules()
+    const { batch, render, Suspense, createSuspenseToken } = await import('../src/index')
+    const { createSignal } = await import('../src/advanced')
+    const runtime = await import('../src/internal')
+    const session = runtime.__fictCreateSSRSession()
+    let runs = 0
+    const restore = runtime.__fictInstallSSRSessionCarrier({
+      getStore: () => session,
+      run(current, fn) {
+        expect(current).toBe(session)
+        runs++
+        return fn()
+      },
+    })
+    const host = document.createElement('div')
+    const stale = createSuspenseToken()
+    const live = createSuspenseToken()
+    const key = createSignal(0)
+    let pending = true
+    const Child = () => {
+      if (pending) throw (key() ? live : stale).token
+      return 'ready'
+    }
+    const rejected = vi.fn()
+    const resolved = vi.fn()
+    let stop: (() => void) | undefined
+    try {
+      stop = render(
+        () =>
+          Suspense({
+            children: { type: Child, props: {} },
+            fallback: 'pending',
+            onResolve: resolved,
+            onReject: rejected,
+            resetKeys: key,
+          }),
+        host,
+      )
+      batch(() => key(1))
+      expect(host.textContent).toBe('pending')
+      const before = runs
+      if (outcome === 'resolve') stale.resolve()
+      else stale.reject(new Error('stale'))
+      await Promise.resolve()
+      expect(runs).toBe(before)
+      expect(rejected).not.toHaveBeenCalled()
+      expect(resolved).not.toHaveBeenCalled()
+      pending = false
+      live.resolve()
+      await Promise.resolve()
+      expect(host.textContent).toBe('ready')
+      expect(resolved).toHaveBeenCalledTimes(1)
+      expect(runs).toBeGreaterThan(before)
+    } finally {
+      stop?.()
+      restore()
+    }
+  },
+)
