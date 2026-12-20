@@ -236,6 +236,43 @@ describe('keyed list disposal errors', () => {
     },
   )
 
+  it('finishes a full clear and preserves the first thrown value across multiple failures', () => {
+    const host = document.createElement('div')
+    const items = createSignal([1, 2, 3])
+    const released: number[] = []
+    const list = createKeyedList<number>(
+      items,
+      id => id,
+      read => {
+        const id = read()
+        onDestroy(() => {
+          released.push(id)
+          if (id === 1) throw undefined
+          if (id === 2) throw new Error('secondary cleanup failure')
+        })
+        return document.createElement('i')
+      },
+    )
+    host.append(list.marker)
+    try {
+      list.flush?.()
+      let caught: unknown = 'no failure'
+      try {
+        batch(() => items([]))
+      } catch (error) {
+        caught = error
+      }
+      expect(caught).toBeUndefined()
+      expect(released).toEqual([1, 2, 3])
+      expect(host.children).toHaveLength(0)
+      batch(() => items([4]))
+      expect(host.children).toHaveLength(1)
+    } finally {
+      list.dispose()
+    }
+    expect(released).toEqual([1, 2, 3, 4])
+  })
+
   it('still disposes row roots when the list effect cleanup throws', () => {
     const container = document.createElement('div')
     document.body.append(container)

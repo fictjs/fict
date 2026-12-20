@@ -350,9 +350,9 @@ interface DisposalFailure {
   error: unknown
 }
 
-function destroyKeyedBlocks<T>(
+// Only partial removals and rollbacks need per-block DOM work.
+function removeKeyedBlocks<T>(
   blocks: KeyedBlock<T>[],
-  remove = false,
   container?: KeyedListContainer<T>,
   preserve?: ReadonlySet<Node>,
 ): DisposalFailure | undefined {
@@ -368,13 +368,11 @@ function destroyKeyedBlocks<T>(
     } catch (error) {
       failure ??= { error }
     }
-    if (remove) {
-      try {
-        const nodes = asNodeList(block.nodes)
-        removeNodes(preserve ? nodes.filter(node => !preserve.has(node)) : nodes)
-      } catch (error) {
-        failure ??= { error }
-      }
+    try {
+      const nodes = asNodeList(block.nodes)
+      removeNodes(preserve ? nodes.filter(node => !preserve.has(node)) : nodes)
+    } catch (error) {
+      failure ??= { error }
     }
   }
   return failure
@@ -391,14 +389,18 @@ function indexRows<T>(
   return blocks
 }
 
-function mountKeyedBlocks<T>(createdBlocks: KeyedBlock<T>[]): DisposalFailure | undefined {
+// A whole range shares one ordered pass for mounting or releasing its
+// roots. The caller owns the DOM range. A callback may dispose the list,
+// so keep reading the live length and finish siblings after a failure.
+function visitRowRoots<T>(
+  blocks: KeyedBlock<T>[],
+  visit: (root: RootContext) => void,
+): DisposalFailure | undefined {
   let failure: DisposalFailure | undefined
-  for (let i = 0; i < createdBlocks.length; i++) {
-    const block = createdBlocks[i]!
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i]!
     try {
-      // An earlier callback may have removed this row. flushOnMount
-      // checks the root's lifetime even when the list has no key index.
-      flushOnMount(block.root)
+      visit(block.root)
     } catch (error) {
       failure ??= { error }
     }
@@ -428,12 +430,7 @@ function writeBlockRange<T>(
 }
 
 function rollbackKeyedBlocks<T>(createdBlocks: KeyedBlock<T>[], committed?: Node[]): void {
-  const failure = destroyKeyedBlocks(
-    createdBlocks,
-    true,
-    undefined,
-    committed && new Set(committed),
-  )
+  const failure = removeKeyedBlocks(createdBlocks, undefined, committed && new Set(committed))
   if (failure)
     reportRollbackFailure('[fict] Failed to roll back a keyed list update.', failure.error)
 }
@@ -455,8 +452,8 @@ function createKeyedListContainer<T = unknown>(
   const endMarker = endOverride ?? markerOwnerDocument.createComment('fict:list:end')
 
   const dispose = () => {
-    let failure = destroyKeyedBlocks(container.orderedBlocks)
-    const pendingFailure = destroyKeyedBlocks(container.nextOrderedBlocks)
+    let failure = visitRowRoots(container.orderedBlocks, destroyRoot)
+    const pendingFailure = visitRowRoots(container.nextOrderedBlocks, destroyRoot)
     failure ??= pendingFailure
     try {
       if (startMarker.parentNode && startMarker.parentNode === endMarker.parentNode) {
@@ -804,7 +801,7 @@ function createFineGrainedKeyedList<T>(
   // Release every keyed row and its nodes while keeping both markers.
   const clearRows = (parent: ParentNode & Node): DisposalFailure | undefined => {
     if (!container.orderedBlocks.length && container.currentNodes.length === 2) return
-    const failure = destroyKeyedBlocks(container.orderedBlocks)
+    const failure = visitRowRoots(container.orderedBlocks, destroyRoot)
     if (!inputs) return failure
     // Disposed roots cannot be reused, even if a custom host rejects the DOM
     // operation. Drop ownership before calling back into the host.
@@ -1070,7 +1067,7 @@ function createFineGrainedKeyedList<T>(
       container.currentNodes = [container.startMarker, ...collectBetween(), container.endMarker]
       container.nextNodes.length = 0
     }
-    const failure = mountKeyedBlocks(nextOrderedBlocks)
+    const failure = visitRowRoots(nextOrderedBlocks, flushOnMount)
     if (failure) throw failure.error
   }
 
@@ -1224,7 +1221,7 @@ function createFineGrainedKeyedList<T>(
               if (node.parentNode === parent) (transferred ??= new Set()).add(node)
             }
           }
-          removalFailure = destroyKeyedBlocks(prevOrderedBlocks, true, container, transferred)
+          removalFailure = removeKeyedBlocks(prevOrderedBlocks, container, transferred)
           if (!inputs) {
             if (removalFailure) throw removalFailure.error
             return
@@ -1278,7 +1275,7 @@ function createFineGrainedKeyedList<T>(
     container.nextOrderedBlocks = prevOrderedBlocks
     prevOrderedBlocks.length = 0
     pruneDuplicateKeyIdentities(container, keyOccurrences)
-    const mountFailure = mountKeyedBlocks(createdBlocks)
+    const mountFailure = visitRowRoots(createdBlocks, flushOnMount)
     if (removalFailure) throw removalFailure.error
     if (mountFailure) throw mountFailure.error
   }
