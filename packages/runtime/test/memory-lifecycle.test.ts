@@ -303,6 +303,44 @@ describe('Memory and Lifecycle Tests', () => {
   )
 
   it.skipIf(!collect)(
+    'does not hold the previous yield in a still-pending next call after disposal',
+    async () => {
+      let reject!: (error: unknown) => void
+      const pending = new Promise<never>((_, fail) => {
+        reject = fail
+      })
+      const retained = await (async () => {
+        let reads = 0
+        const memo = createAsyncMemo<Uint8Array>(() => ({
+          [Symbol.asyncIterator]() {
+            return {
+              next() {
+                return ++reads === 1
+                  ? Promise.resolve({ done: false as const, value: new Uint8Array(1024 * 1024) })
+                  : pending
+              },
+            }
+          },
+        }))
+        memo.state()
+        await tick()
+        expect(reads).toBe(2)
+        const result = new WeakRef(memo.latest())
+        memo.dispose()
+        expect(memo.latest() === result.deref()).toBe(true)
+        return result
+      })()
+      try {
+        await collectGarbage()
+        expect(retained.deref() === undefined).toBe(true)
+      } finally {
+        reject(new Error('late next failure'))
+        await tick()
+      }
+    },
+  )
+
+  it.skipIf(!collect)(
     'releases manually disposed async results while the parent stays live',
     async () => {
       const owner = createRoot(() => {

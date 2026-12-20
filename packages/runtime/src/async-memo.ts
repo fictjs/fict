@@ -78,16 +78,24 @@ interface Stream<T> {
   reject(error: unknown): void
 }
 
-async function driveIterator<T>(sub: Subscription<Stream<T>>): Promise<void> {
+// Consume the result outside the async frame. A local in the loop can
+// retain the previous yield through the next await, even after disposal.
+// Recheck the destination only after next() settles.
+function resumeIterator<T>(sub: Subscription<Stream<T>>, result: IteratorResult<T>) {
+  return sub.target?.resume(result)
+}
+
+// Use the detachable slot as the receiver so minifiers keep the driver
+// outside the memo's closure even when there is just one call site.
+async function driveIterator<T>(this: Subscription<Stream<T>>): Promise<void> {
   try {
-    while (sub.target) {
-      const result = await untrack(sub.target.next)
-      if (!sub.target?.resume(result)) return
+    while (this.target) {
+      if (!resumeIterator(this, await untrack(this.target.next))) return
     }
   } catch (error) {
-    sub.target?.reject(error)
+    this.target?.reject(error)
   } finally {
-    detach(sub)
+    detach(this)
   }
 }
 
@@ -194,7 +202,7 @@ export function createAsyncMemo<T>(
   }
 
   const stream = (flight: AsyncFlight<T>, advance: Stream<T>['next']) => {
-    void driveIterator(
+    void driveIterator.call(
       subscribe<Stream<T>>(flight.generation, {
         next: advance,
         resume(result) {
