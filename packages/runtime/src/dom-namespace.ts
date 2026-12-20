@@ -14,9 +14,6 @@ export type ElementNamespaceContext = 'html' | 'svg' | 'mathml'
 export const SVG_NS = 'http://www.w3.org/2000/svg'
 export const HTML_NS = 'http://www.w3.org/1999/xhtml'
 export const MATHML_NS = 'http://www.w3.org/1998/Math/MathML'
-const SVG_HTML_INTEGRATION_POINTS = new Set(['foreignobject', 'title', 'desc'])
-const MATHML_TEXT_INTEGRATION_POINTS = new Set(['mi', 'mo', 'mn', 'ms', 'mtext'])
-const MATHML_TEXT_INTEGRATION_EXCEPTIONS = new Set(['mglyph', 'malignmark'])
 
 // The HTML parser restores mixed-case SVG names. Build the same mapping
 // only when a render needs it, keeping each canonical spelling once.
@@ -80,7 +77,7 @@ export function resolveNamespace(
   if (namespace === 'mathmlAnnotationXml' || semanticTagName === 'math') return 'mathml'
   if (
     namespace === 'mathmlTextIntegration' &&
-    MATHML_TEXT_INTEGRATION_EXCEPTIONS.has(semanticTagName)
+    (semanticTagName === 'mglyph' || semanticTagName === 'malignmark')
   )
     return 'mathml'
   if (namespace === null && isDev && SVGElements.has(svgTagName(semanticTagName))) return 'svg'
@@ -93,11 +90,22 @@ export function resolveChildNamespace(
 ): RenderNamespaceContext {
   if (namespace === 'html') return 'html'
   const semanticTagName = element.localName.toLowerCase()
-  if (namespace === 'svg' && SVG_HTML_INTEGRATION_POINTS.has(semanticTagName)) {
+  if (
+    namespace === 'svg' &&
+    (semanticTagName === 'foreignobject' ||
+      semanticTagName === 'title' ||
+      semanticTagName === 'desc')
+  ) {
     return 'html'
   }
   if (namespace === 'mathml') {
-    if (MATHML_TEXT_INTEGRATION_POINTS.has(semanticTagName)) {
+    if (
+      semanticTagName === 'mi' ||
+      semanticTagName === 'mo' ||
+      semanticTagName === 'mn' ||
+      semanticTagName === 'ms' ||
+      semanticTagName === 'mtext'
+    ) {
       return 'mathmlTextIntegration'
     }
     if (semanticTagName === 'annotation-xml') {
