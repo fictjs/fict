@@ -72,7 +72,15 @@ import {
   registerSelectValueSetter,
   syncSelectValue,
 } from './select-value'
-import { signal, untrack, getBatchDepth, isSignal, isComputed, isAsyncRejection } from './signal'
+import {
+  signal,
+  untrack,
+  getBatchDepth,
+  SIGNAL_MARKER,
+  COMPUTED_MARKER,
+  type ReactiveMarkers,
+  isAsyncRejection,
+} from './signal'
 import type { Cleanup, FictNode, FictVNode } from './types'
 import { createVNodeReconciler, type VNodePlan } from './vnode-reconcile'
 
@@ -329,7 +337,12 @@ export function isReactive(value: unknown): value is () => unknown {
   // Explicit non-reactive marker always wins.
   if (isNonReactiveFn(value)) return false
 
-  return isSignal(value) || isComputed(value) || isPropGetter(value) || isExplicitReactiveFn(value)
+  return (
+    (value as ReactiveMarkers)[SIGNAL_MARKER] === true ||
+    (value as ReactiveMarkers)[COMPUTED_MARKER] === true ||
+    isPropGetter(value) ||
+    isExplicitReactiveFn(value)
+  )
 }
 
 // The marker-based check also covers regular callbacks in event bindings.

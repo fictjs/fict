@@ -392,11 +392,20 @@ const enqueueMicrotask =
     : (fn: () => void) => {
         Promise.resolve().then(fn)
       }
-// This ensures type detection works correctly even after minification
-const SIGNAL_MARKER = /* @__PURE__ */ Symbol.for('fict:signal')
-const COMPUTED_MARKER = /* @__PURE__ */ Symbol.for('fict:computed')
-const EFFECT_MARKER = /* @__PURE__ */ Symbol.for('fict:effect')
-const EFFECT_SCOPE_MARKER = /* @__PURE__ */ Symbol.for('fict:effectScope')
+// Props and bindings have already narrowed their input to a function.
+// Share the cross-runtime markers so these paths can read them directly.
+export const SIGNAL_MARKER = /* @__PURE__ */ Symbol.for('fict:signal')
+export const COMPUTED_MARKER = /* @__PURE__ */ Symbol.for('fict:computed')
+export const EFFECT_MARKER = /* @__PURE__ */ Symbol.for('fict:effect')
+export const EFFECT_SCOPE_MARKER = /* @__PURE__ */ Symbol.for('fict:effectScope')
+
+export interface ReactiveMarkers {
+  [SIGNAL_MARKER]?: unknown
+  [COMPUTED_MARKER]?: unknown
+  [EFFECT_MARKER]?: unknown
+  [EFFECT_SCOPE_MARKER]?: unknown
+}
+
 export const ReactiveFlags = {
   None: 0,
   Mutable: Flags.Mutable as number,
@@ -2470,9 +2479,7 @@ export function peek<T>(accessor: () => T): T {
  * @returns True if the function is a signal accessor
  */
 export function isSignal(fn: unknown): fn is SignalAccessor<unknown> {
-  return (
-    typeof fn === 'function' && (fn as unknown as Record<symbol, boolean>)[SIGNAL_MARKER] === true
-  )
+  return typeof fn === 'function' && (fn as ReactiveMarkers)[SIGNAL_MARKER] === true
 }
 /**
  * Check if a function is a computed accessor
@@ -2480,9 +2487,7 @@ export function isSignal(fn: unknown): fn is SignalAccessor<unknown> {
  * @returns True if the function is a computed accessor
  */
 export function isComputed(fn: unknown): fn is ComputedAccessor<unknown> {
-  return (
-    typeof fn === 'function' && (fn as unknown as Record<symbol, boolean>)[COMPUTED_MARKER] === true
-  )
+  return typeof fn === 'function' && (fn as ReactiveMarkers)[COMPUTED_MARKER] === true
 }
 /**
  * Check if a function is an effect disposer
@@ -2490,9 +2495,7 @@ export function isComputed(fn: unknown): fn is ComputedAccessor<unknown> {
  * @returns True if the function is an effect disposer
  */
 export function isEffect(fn: unknown): fn is EffectDisposer {
-  return (
-    typeof fn === 'function' && (fn as unknown as Record<symbol, boolean>)[EFFECT_MARKER] === true
-  )
+  return typeof fn === 'function' && (fn as ReactiveMarkers)[EFFECT_MARKER] === true
 }
 /**
  * Check if a function is an effect scope disposer
@@ -2500,10 +2503,7 @@ export function isEffect(fn: unknown): fn is EffectDisposer {
  * @returns True if the function is an effect scope disposer
  */
 export function isEffectScope(fn: unknown): fn is EffectScopeDisposer {
-  return (
-    typeof fn === 'function' &&
-    (fn as unknown as Record<symbol, boolean>)[EFFECT_SCOPE_MARKER] === true
-  )
+  return typeof fn === 'function' && (fn as ReactiveMarkers)[EFFECT_SCOPE_MARKER] === true
 }
 // ============================================================================
 // Transition Context (for priority scheduling)

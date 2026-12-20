@@ -10,10 +10,11 @@ import {
 import { createMemo } from './memo'
 import {
   isAsyncRejection,
-  isComputed,
-  isEffect,
-  isEffectScope,
-  isSignal,
+  SIGNAL_MARKER,
+  COMPUTED_MARKER,
+  EFFECT_MARKER,
+  EFFECT_SCOPE_MARKER,
+  type ReactiveMarkers,
   registerAsyncRejection,
   untrack,
   withAsyncErrorScope,
@@ -67,10 +68,20 @@ export function __fictProp<T>(getter: () => T, initialize = false): () => T {
 function normalizePropsFunction(value: unknown): unknown {
   if (typeof value !== 'function') return value
   if (value.length !== 0) return value
-  if (isPropGetter(value) || isSignal(value) || isComputed(value) || isExplicitReactiveFn(value)) {
+  if (
+    isPropGetter(value) ||
+    (value as ReactiveMarkers)[SIGNAL_MARKER] === true ||
+    (value as ReactiveMarkers)[COMPUTED_MARKER] === true ||
+    isExplicitReactiveFn(value)
+  ) {
     return value
   }
-  if (isEffect(value) || isEffectScope(value) || isNonReactiveFn(value)) return value
+  if (
+    (value as ReactiveMarkers)[EFFECT_MARKER] === true ||
+    (value as ReactiveMarkers)[EFFECT_SCOPE_MARKER] === true ||
+    isNonReactiveFn(value)
+  )
+    return value
   return nonReactive(value as (...args: unknown[]) => unknown)
 }
 

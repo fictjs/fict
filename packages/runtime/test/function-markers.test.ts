@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { isReactive } from '../src/binding'
 import {
   isExplicitReactiveFn,
   isNonReactiveFn,
@@ -7,7 +8,7 @@ import {
   nonReactive,
   reactive,
 } from '../src/function-markers'
-import { __fictProp } from '../src/props'
+import { __fictProp, createPropsProxy } from '../src/props'
 
 describe('realm-wide function markers', () => {
   it.each([
@@ -40,4 +41,49 @@ describe('realm-wide function markers', () => {
       }
     },
   )
+
+  it.each([
+    ['signal', true],
+    ['computed', true],
+    ['effect', false],
+    ['effectScope', false],
+  ] as const)(
+    'preserves functions carrying the %s marker across runtime copies',
+    (name, tracked) => {
+      const fn = Object.freeze(
+        Object.assign(
+          () => {
+            throw new Error('must not be invoked')
+          },
+          {
+            [Symbol.for('fict:' + name)]: true,
+          },
+        ),
+      )
+      expect(createPropsProxy({ fn }).fn).toBe(fn)
+      expect(isNonReactiveFn(fn)).toBe(false)
+      expect(isReactive(fn)).toBe(tracked)
+      expect(isReactive(nonReactive(fn))).toBe(false)
+    },
+  )
+
+  it('checks marker values strictly and short circuits later accessors', () => {
+    const first = Symbol.for('fict:signal')
+    const next = Symbol.for('fict:computed')
+    const fn = Object.defineProperties(() => 1, {
+      [first]: { value: true },
+      [next]: {
+        get() {
+          throw new Error('unexpected getter')
+        },
+      },
+    })
+    expect(isReactive(fn)).toBe(true)
+    expect(createPropsProxy({ fn }).fn).toBe(fn)
+    const unmarked = Object.assign(() => 1, { [first]: 1, [next]: 'true' })
+    expect(isReactive(unmarked)).toBe(false)
+    expect(createPropsProxy({ fn: unmarked }).fn).toBe(unmarked)
+    expect(isNonReactiveFn(unmarked)).toBe(true)
+    expect(isReactive({ [first]: true })).toBe(false)
+  })
 })
