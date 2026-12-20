@@ -1,6 +1,7 @@
 import { isDev } from './environment'
 import { isAsyncPending, type AsyncSnapshot } from './async-state'
 import {
+  cleanupIndex,
   unregisterCleanup,
   trimCleanups,
   disposeRegistration,
@@ -1786,10 +1787,9 @@ export function createAsyncGraphNode<T>(
 ): { read: () => T; publish: (value: T) => void; invalidate: () => void; dispose: () => void } {
   const node = createComputedNode(getter, options)
   node.retainDependencies = true
-  const rawRead = (computedOper as (this: ComputedNode<T>) => T).bind(node)
   const read = () => {
     try {
-      return rawRead()
+      return (computedOper<T>).call(node)
     } catch (error) {
       if (node.disposed) throw error
       const value = withRootContext(node.root, () =>
@@ -1838,11 +1838,10 @@ export function createAsyncGraphNode<T>(
       }
     })
   }
-  const index = node.root?.cleanups.length ?? 0
   const dispose = () => {
     if (node.disposed) return
     // Manual disposal must not pin latest() in a still-live parent.
-    unregisterCleanup(node.root, index, dispose)
+    if (node.root) unregisterCleanup(node.root, registration[cleanupIndex], registration)
     try {
       onDispose(publish)
     } finally {
@@ -1850,8 +1849,11 @@ export function createAsyncGraphNode<T>(
       disposeComputedPermanently(node)
     }
   }
-  if (node.root) registerRootCleanup(dispose)
-  return {
+  // The graph handle doubles as its owner registration. Compaction can
+  // update the slot directly without indexing a separate dispose callback.
+  const registration = {
+    [cleanupIndex]: node.root?.cleanups.length ?? -1,
+    [disposeRegistration]: dispose,
     read,
     publish,
     invalidate: () => {
@@ -1866,6 +1868,8 @@ export function createAsyncGraphNode<T>(
     },
     dispose,
   }
+  if (node.root) registerRootCleanup(registration)
+  return registration
 }
 function computedOper<T>(this: ComputedNode<T>): T {
   // fix: During cleanup, return previous value for this flush without triggering updates.

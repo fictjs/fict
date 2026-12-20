@@ -2,6 +2,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 
 import { createAsyncMemo, type AsyncMemo } from '../src/async-memo'
 import { AsyncDisposedError, AsyncEmptyError } from '../src/async-state'
+import { cleanupGaps, type CleanupList } from '../src/cleanup-list'
 import { createEffect } from '../src/effect'
 import { createRoot, getCurrentRoot, onCleanup } from '../src/lifecycle'
 import { createMemo } from '../src/memo'
@@ -39,6 +40,28 @@ const drain = async () => {
 }
 
 describe('explicit async computed node', () => {
+  it('relocates unstarted memos without a side index and keeps their disposers valid', () => {
+    const produce = vi.fn(() => 1)
+    const parent = createRoot(() => {
+      const memos = Array.from({ length: 64 }, () => createAsyncMemo(produce))
+      const stack: CleanupList = getCurrentRoot()!.cleanups
+      return { memos, stack }
+    })
+    disposers.push(parent.dispose)
+    const { memos, stack } = parent.value
+    for (const memo of memos.slice(0, 32)) memo.dispose()
+    expect(stack).toHaveLength(32)
+    expect(stack[cleanupGaps]).toBeUndefined()
+    const stop = memos[55]!.dispose
+    stop()
+    stop()
+    expect(stack[cleanupGaps]?.count).toBe(1)
+    expect(memos[55]!.state().status).toBe('disposed')
+    parent.dispose()
+    expect(memos.every(memo => memo.state().status === 'disposed')).toBe(true)
+    expect(produce).not.toHaveBeenCalled()
+  })
+
   it('compacts out-of-order stops without changing mixed root cleanup order', () => {
     const closed: number[] = []
     const parent = createRoot(() => {
