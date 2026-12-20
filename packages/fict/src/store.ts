@@ -349,12 +349,7 @@ const storeHandler: StoreHandler = {
         return currentValue
       }
 
-      let boundMethods = BOUND_METHOD_CACHE.get(target)
-      if (!boundMethods) {
-        boundMethods = new Map()
-        BOUND_METHOD_CACHE.set(target, boundMethods)
-      }
-      const cached = boundMethods.get(prop)
+      const cached = BOUND_METHOD_CACHE.get(target)?.get(prop)
       if (cached && cached.ref === currentValue) {
         return cached.bound
       }
@@ -366,6 +361,16 @@ const storeHandler: StoreHandler = {
           ? (...args: unknown[]) =>
               untrack(() => batch(() => Reflect.apply(currentValue, proxy, args)))
           : (currentValue as AnyFn).bind(proxy)
+
+      // Function.bind reads length and name. Their getters can read or
+      // replace this method and hand out another binding in the meantime.
+      let boundMethods = BOUND_METHOD_CACHE.get(target)
+      const current = boundMethods?.get(prop)
+      if (current !== cached) return current?.ref === currentValue ? current.bound : bound
+      if (!boundMethods) {
+        boundMethods = new Map()
+        BOUND_METHOD_CACHE.set(target, boundMethods)
+      }
       boundMethods.set(prop, { ref: currentValue as AnyFn, bound })
       return bound
     }

@@ -7,6 +7,45 @@ import { describe, expect, it, vi } from 'vitest'
 import { $store } from '../src/store'
 
 describe('$store subscription lifetime', () => {
+  it('keeps the method already returned by a reentrant bind', () => {
+    function read(this: { name: string }) {
+      return this.name
+    }
+    const state = $store({ name: 'record', read })
+    let nested: typeof read | undefined
+    let entered = false
+    Object.defineProperty(read, 'length', {
+      get() {
+        if (!entered) {
+          entered = true
+          nested = state.read
+        }
+        return 0
+      },
+    })
+    const first = state.read
+    expect(first === nested).toBe(true)
+    expect(state.read).toBe(first)
+    expect(first.call({ name: 'different' })).toBe('record')
+  })
+
+  it('does not overwrite a replacement bound during an earlier bind', () => {
+    const read = () => 'old'
+    const state = $store({ read })
+    let replacement: typeof read | undefined
+    Object.defineProperty(read, 'name', {
+      get() {
+        state.read = () => 'new'
+        replacement = state.read
+        return 'read'
+      },
+    })
+    const previous = state.read
+    expect(previous()).toBe('old')
+    expect(state.read === replacement).toBe(true)
+    expect(state.read()).toBe('new')
+  })
+
   it('keeps cached methods and fallback receivers specific to each store', () => {
     function read(this: { name: string }) {
       return this.name
