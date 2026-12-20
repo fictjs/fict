@@ -48,7 +48,7 @@ import {
   normalizeSVGAttributeName,
   resolveNamespacedAttribute,
 } from './constants'
-import { getSafeDevtoolsHook as getDevtoolsHook } from './devtools'
+import { getSafeDevtoolsHook as getDevtoolsHook, type FictDevtoolsHook } from './devtools'
 import { isDocumentFragmentLike, isHTMLElementLike, isNodeLike } from './dom-guards'
 import { assertValidDOMAttributeName, assertValidDOMElementName } from './dom-names'
 import {
@@ -126,8 +126,6 @@ export interface HydrateComponentOptions {
   strictHydration?: boolean | undefined
 }
 
-let nextComponentId = 1
-
 function createKeyedComponentProps(
   rawProps: Record<string, unknown>,
   key: unknown,
@@ -160,14 +158,41 @@ function createKeyedComponentProps(
   return props
 }
 
+// Keep the build flag on the initializer so bundlers can drop the entire
+// observer, including the mount callbacks and DOM inspection helpers.
+const componentTools = (typeof __DEV__ !== 'undefined' ? __DEV__ : isDev)
+  ? { getDevtoolsHook, register: registerComponent }
+  : undefined
+let nextComponentId = 1
+
+function registerComponent(hook: FictDevtoolsHook, name: string) {
+  const parentId = __fictGetCurrentComponentId()
+  const id = nextComponentId++
+  if (hook.registerComponent) hook.registerComponent(id, name, parentId)
+  let elements: HTMLElement[] | undefined
+  return {
+    id,
+    parentId,
+    rendered() {
+      hook.componentRender?.(id)
+      onMount(() => {
+        hook.componentMount?.(id, elements)
+      })
+      onCleanup(() => hook.componentUnmount?.(id))
+    },
+    annotate(node: Node) {
+      elements = collectComponentMountElements(node)
+      annotateComponentElements(elements, id, name)
+    },
+  }
+}
+
 type DevtoolsAnnotatedElement = HTMLElement & {
   __fict_component_id__?: number
   __fict_component_name__?: string
 }
 
 function collectComponentMountElements(node: Node): HTMLElement[] {
-  // Keep the devtools-only DOM brand probes out of closed template bundles.
-  if (!isDev) return []
   if (isDocumentFragmentLike(node)) {
     return toNodeArray(node).filter((child): child is HTMLElement =>
       isHTMLElementLike(child, node.ownerDocument),
@@ -615,28 +640,16 @@ function createComponent(
       )
     : proxyProps(rawProps)
   const componentType = (componentMeta?.id ?? component.name) || 'Anonymous'
-  // Create a fresh hook context for this component instance.
-  // This preserves slot state across re-renders driven by __fictRender.
-  const hook = isDev ? getDevtoolsHook() : undefined
+  const hook = componentTools?.getDevtoolsHook()
   const componentName = component.name || 'Anonymous'
-  const parentId = hook ? __fictGetCurrentComponentId() : undefined
-  const componentId = hook ? nextComponentId++ : undefined
-
-  // Register component
-  if (hook?.registerComponent && componentId !== undefined) {
-    hook.registerComponent(componentId, componentName, parentId)
-  }
-
+  const inspection = hook && componentTools?.register(hook, componentName)
   const ctx = __fictPushContext()
   const asyncErrorScope = ctx as { asyncFailure?: { error: unknown } | undefined }
   let setupCompleted = false
-  if (componentId !== undefined) {
-    ctx.componentId = componentId
-    if (parentId !== undefined) {
-      ctx.parentId = parentId
-    }
+  if (inspection) {
+    ctx.componentId = inspection.id
+    if (inspection.parentId !== undefined) ctx.parentId = inspection.parentId
   }
-
   try {
     const renderRoot = getCurrentRoot()
     const previousRenderNamespace = renderRoot?.renderNamespace
@@ -650,19 +663,7 @@ function createComponent(
     } finally {
       if (renderRoot) renderRoot.renderNamespace = previousRenderNamespace
     }
-    let mountElements: HTMLElement[] | undefined
-
-    if (hook && componentId !== undefined) {
-      hook.componentRender?.(componentId)
-    }
-
-    // Register lifecycle hooks
-    if (hook && componentId !== undefined) {
-      onMount(() => {
-        hook.componentMount?.(componentId, mountElements)
-      })
-      onCleanup(() => hook.componentUnmount?.(componentId))
-    }
+    inspection?.rendered()
     // Check the mode before rendering any children. Nested renders can
     // enter a different SSR session.
     const makeHost =
@@ -673,10 +674,7 @@ function createComponent(
     const componentRoot = makeHost
       ? makeHost(content, namespace, ownerDocument, ctx, componentType, rawProps, componentMeta)
       : content
-    if (hook && componentId !== undefined) {
-      mountElements = collectComponentMountElements(componentRoot)
-      annotateComponentElements(mountElements, componentId, componentName)
-    }
+    inspection?.annotate(componentRoot)
     if (makeHost) return componentRoot
     if (__fictIsSSR()) {
       const range = ownerDocument.createDocumentFragment()

@@ -55,11 +55,33 @@ if (!readdirSync(path.join(runtimeDir, 'dist')).some(file => /^dom-[\w-]+\.js$/.
 rmSync(smokeDir, { recursive: true, force: true })
 mkdirSync(smokeDir, { recursive: true })
 
-async function checkStateBundle() {
+async function checkProductionBundles() {
   const require = createRequire(import.meta.url)
   const { build } = createRequire(require.resolve('@size-limit/esbuild'))('esbuild')
+  const production = {
+    bundle: true,
+    minify: true,
+    format: 'esm',
+    platform: 'browser',
+    tsconfigRaw: { compilerOptions: {} },
+    define: { __DEV__: 'false', 'process.env.NODE_ENV': '"production"' },
+  }
+  const render = await build({
+    ...production,
+    stdin: { resolveDir: smokeDir, contents: "export { render } from '@fictjs/runtime'" },
+    write: false,
+  })
+  const client = render.outputFiles[0].text
+  if (/registerSignal|registerComponent|data-fict-component-id/.test(client)) {
+    fail('Production render retained component or reactive graph inspection hooks.')
+  }
+  if (!client.includes('cycleDetected') || !client.includes('flush-budget-exceeded')) {
+    fail('Production render lost cycle detection or reporting.')
+  }
+
   const outfile = path.join(smokeDir, 'state.mjs')
   await build({
+    ...production,
     stdin: {
       resolveDir: smokeDir,
       contents: `import { batch, createEffect } from '@fictjs/runtime'
@@ -74,12 +96,6 @@ doubled.dispose()
 if (results.join(',') !== '2,6') throw new Error('Bundled state did not update')
 `,
     },
-    bundle: true,
-    minify: true,
-    format: 'esm',
-    platform: 'browser',
-    tsconfigRaw: { compilerOptions: {} },
-    define: { __DEV__: 'false', 'process.env.NODE_ENV': '"production"' },
     outfile,
   })
   const code = readFileSync(outfile, 'utf8')
@@ -104,7 +120,7 @@ if (results.join(',') !== '2,6') throw new Error('Bundled state did not update')
 }
 
 try {
-  await checkStateBundle()
+  await checkProductionBundles()
   writeFileSync(
     entryPath,
     `import { createPortal, render } from '@fictjs/runtime'
