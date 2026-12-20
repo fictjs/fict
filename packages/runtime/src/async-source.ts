@@ -1,11 +1,14 @@
 import { AsyncState, readAsyncSnapshot, type AsyncSnapshot } from './async-state'
-import { withRootContext } from './lifecycle'
+import { unregisterCleanup } from './cleanup-list'
+import { registerEffectCleanup, withRootContext, type EffectCleanupScope } from './lifecycle'
 import { createMemo } from './memo'
 import { createAsyncGraphNode, isRunningCleanup, registerAsyncRead } from './signal'
 import { withTransitionContext } from './transition-scope'
 
 /** Internal async graph source for cache/query policies that own their transport. */
 export interface AsyncSource<T> {
+  /** Associate temporary work with its caller until completion or teardown. */
+  ownCleanup?(release: () => void): () => void
   read(): T
   state(): AsyncSnapshot<T>
   peek(): AsyncSnapshot<T>
@@ -16,6 +19,27 @@ export interface AsyncSource<T> {
   resolve(generation: number, value: T): boolean
   reject(generation: number, error: unknown): boolean
   dispose(): void
+}
+
+// Prefetch may settle long before the caller is destroyed. Register it
+// exactly like onCleanup (including untracked calls inside effects), then
+// release both the ownership slot and the callback on either exit path.
+function ownCleanup(fn: () => void): () => void {
+  let pending: (() => void) | undefined = fn
+  let owner: EffectCleanupScope | undefined
+  let index = -1
+  function finish(): void {
+    const release = pending
+    if (!release) return
+    pending = undefined
+    if (owner?.cleanups) unregisterCleanup(owner.cleanups, index, finish)
+    owner = undefined
+    release()
+  }
+  // Registering on a destroyed root can synchronously run finish.
+  owner = registerEffectCleanup(finish)
+  if (owner) index = owner.cleanups!.length - 1
+  return finish
 }
 
 /**
@@ -48,6 +72,7 @@ export function __fictCreateAsyncSource<T>(): AsyncSource<T> {
     return accepted
   }
   return {
+    ownCleanup,
     read,
     state: node.read,
     peek: () => state.snapshot,

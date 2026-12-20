@@ -2,7 +2,13 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { __fictCreateAsyncSource } from '../src/async-source'
 import { AsyncDisposedError, AsyncState, isAsyncPending } from '../src/async-state'
 import { createEffect } from '../src/effect'
-import { createRoot, registerSuspenseHandler } from '../src/lifecycle'
+import {
+  createRoot,
+  getCurrentRoot,
+  onCleanup,
+  registerSuspenseHandler,
+  withRootContext,
+} from '../src/lifecycle'
 import {
   __resetReactiveState,
   flush,
@@ -20,6 +26,88 @@ afterEach(() => {
 })
 
 describe('async graph sources for query policies', () => {
+  it('detaches completed leases without reordering pending disposal', () => {
+    const source = __fictCreateAsyncSource<void>()
+    disposers.push(source.dispose)
+    const events: number[] = []
+    const owner = createRoot(() => {
+      const root = getCurrentRoot()!
+      onCleanup(() => {
+        events.push(-1)
+      })
+      const leases = Array.from({ length: 64 }, (_, id) =>
+        source.ownCleanup!(() => {
+          events.push(id)
+        }),
+      )
+      onCleanup(() => {
+        events.push(-2)
+      })
+      return { leases, root }
+    })
+    disposers.push(owner.dispose)
+    const { leases, root } = owner.value
+    for (const stop of leases.slice(2)) stop()
+    expect(root.cleanups.length).toBeLessThan(9)
+    expect(events).toEqual(Array.from({ length: 62 }, (_, i) => i + 2))
+    owner.dispose()
+    for (const stop of leases) stop()
+    expect(events.slice(62)).toEqual([-2, 1, 0, -1])
+  })
+
+  it('revokes leases before a throwing release or immediate registration on a terminal root', () => {
+    const source = __fictCreateAsyncSource<void>()
+    disposers.push(source.dispose)
+    let executions = 0
+    let recursive!: () => void
+    const owner = createRoot(() => ({
+      root: getCurrentRoot()!,
+      finish: source.ownCleanup!(() => {
+        executions++
+        recursive()
+        throw new Error('release')
+      }),
+    }))
+    recursive = owner.value.finish
+    expect(owner.value.finish).toThrow('release')
+    expect(owner.value.root.cleanups).toHaveLength(0)
+    owner.dispose()
+    const finish = withRootContext(owner.value.root, () =>
+      source.ownCleanup!(() => {
+        executions++
+      }),
+    )
+    finish()
+    expect(executions).toBe(2)
+    expect(owner.value.root.cleanups).toHaveLength(0)
+  })
+
+  it('ties untracked leases to the enclosing effect and isolates child roots', () => {
+    const source = __fictCreateAsyncSource<void>()
+    disposers.push(source.dispose)
+    const events: string[] = []
+    let child!: { dispose: () => void }
+    const owner = createRoot(() =>
+      createEffect(() => {
+        child = createRoot(() =>
+          source.ownCleanup!(() => {
+            events.push('child')
+          }),
+        )
+        untrack(() =>
+          source.ownCleanup!(() => {
+            events.push('effect')
+          }),
+        )
+      }),
+    )
+    disposers.push(owner.dispose, child.dispose)
+    owner.value()
+    expect(events).toEqual(['effect'])
+    child.dispose()
+    expect(events).toEqual(['effect', 'child'])
+  })
+
   it('classifies an untracked first read and clears the rejection before scope reuse', () => {
     const source = __fictCreateAsyncSource<number>()
     disposers.push(source.dispose)

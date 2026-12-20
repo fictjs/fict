@@ -441,12 +441,13 @@ export function registerManagedEffectCleanup(fn: CleanupEntry): EffectCleanupSco
   return currentRoot?.destroyed ? undefined : currentRoot
 }
 
-export function registerEffectCleanup(fn: Cleanup): void {
+export function registerEffectCleanup(fn: Cleanup): EffectCleanupScope | undefined {
   if (currentEffectCleanups && currentEffectCleanupRoot === currentRoot) {
     ;(currentEffectCleanups.cleanups ??= []).push(fn)
-  } else {
-    registerRootCleanup(fn)
+    return currentEffectCleanups
   }
+  registerRootCleanup(fn)
+  return currentRoot?.destroyed ? undefined : currentRoot
 }
 
 // Defer reporting until both tracking and the caller's render phase are
