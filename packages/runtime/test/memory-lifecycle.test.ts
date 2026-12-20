@@ -213,6 +213,38 @@ describe('Memory and Lifecycle Tests', () => {
     },
   )
 
+  it.skipIf(!collect)(
+    'releases a completed callback while its returned task is still pending',
+    async () => {
+      const owner = createRoot(() => useTransition())
+      const [pending, start] = owner.value
+      let resolve!: () => void
+      const request = new Promise<void>(done => {
+        resolve = done
+      })
+      const retained = (() => {
+        const payload = new Uint8Array(1024 * 1024)
+        const work = () => {
+          payload[0] = 1
+          return request
+        }
+        start(work)
+        return { callback: new WeakRef(work), payload: new WeakRef(payload) }
+      })()
+      try {
+        await collectGarbage()
+        expect(pending()).toBe(true)
+        expect(retained.callback.deref() === undefined).toBe(true)
+        expect(retained.payload.deref() === undefined).toBe(true)
+        resolve()
+        await new Promise(done => setTimeout(done, 0))
+        expect(pending()).toBe(false)
+      } finally {
+        owner.dispose()
+      }
+    },
+  )
+
   it.skipIf(!collect).each(['promise', 'thenable', 'reentrant getter'])(
     'detaches an unfinished transition task after owner disposal (%s)',
     async kind => {

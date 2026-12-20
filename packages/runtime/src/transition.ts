@@ -53,6 +53,34 @@ interface TransitionTask {
   scope: TransitionScope | undefined
 }
 
+// Once the callback has returned, only readiness belongs to the scope.
+// Keep the callback and its return value out of the finish closure.
+function runTransitionTask(
+  scope: TransitionScope,
+  owner: typeof currentRoot,
+  fn: () => void | PromiseLike<unknown>,
+): Promise<unknown> | undefined {
+  let result!: void | PromiseLike<unknown>
+  const context = new Set(captureTransitionContext())
+  context.add(scope)
+  withTransitionContext(context, () =>
+    startTransition(() => {
+      result = withRootContext(owner ?? currentRoot, fn)
+    }),
+  )
+
+  if (result instanceof Promise) return Promise.resolve(result)
+  // A thenable may expose a one-shot getter. Capture its method once,
+  // retaining the receiver and normal asynchronous Promise assimilation.
+  const then = result?.then
+  if (typeof then === 'function') {
+    return Promise.resolve({
+      then: (...args: unknown[]) => Reflect.apply(then, result, args),
+    })
+  }
+  return undefined
+}
+
 function reportTransitionFailure(error: unknown): void {
   if (typeof console !== 'undefined' && typeof console.error === 'function') {
     console.error('[fict/transition] Async transition failed.', error)
@@ -135,33 +163,12 @@ export function useTransition(): [() => boolean, (fn: () => void | PromiseLike<u
       endPending()
     })
     scopes.add(scope)
-    let result!: void | PromiseLike<unknown>
     try {
       // Publishing pending can synchronously dispose the owner. Register
       // the scope first so teardown balances it and suppresses the task.
       beginPending()
       if (disposed) return
-      const context = new Set(captureTransitionContext())
-      context.add(scope)
-      withTransitionContext(context, () =>
-        startTransition(() => {
-          result = withRootContext(owner ?? currentRoot, fn)
-        }),
-      )
-
-      let promise: Promise<unknown> | undefined
-      if (result instanceof Promise) {
-        promise = Promise.resolve(result)
-      } else {
-        // A thenable may expose a one-shot getter. Capture its method once,
-        // retaining the receiver and normal asynchronous Promise assimilation.
-        const then = result?.then
-        if (typeof then === 'function') {
-          promise = Promise.resolve({
-            then: (...args: unknown[]) => Reflect.apply(then, result, args),
-          })
-        }
-      }
+      const promise = runTransitionTask(scope, owner, fn)
       if (promise) {
         // The callback or a thenable getter may already have disposed us.
         task = { scope: scope.active ? scope : undefined }
