@@ -1136,6 +1136,7 @@ function createFineGrainedKeyedList<T>(
           const block = prevOrderedBlocks[i]!
           if (isDev && block[duplicateKey]) {
             warnDuplicateListKey(block.key, 'rendering')
+            if (!inputs) return
           }
           if (updateInputs && hasInputs(block)) updateInputs(block, item, index)
         }

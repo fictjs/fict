@@ -1494,6 +1494,33 @@ describe('List Helpers', () => {
       }
     })
 
+    it('stops an equal-key patch when a duplicate warning disposes the list', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const items = createSignal([1, 1, 2])
+      const destroyed = vi.fn()
+      const list = createKeyedList<number>(
+        items,
+        id => id,
+        () => {
+          onDestroy(destroyed)
+          return document.createElement('span')
+        },
+      )
+      try {
+        container.append(list.marker)
+        list.flush?.()
+        expect(container.children).toHaveLength(3)
+        warn.mockImplementationOnce(() => list.dispose())
+        batch(() => items([1, 1, 2]))
+        expect(destroyed).toHaveBeenCalledTimes(3)
+        expect(container.childNodes).toHaveLength(0)
+        expect(list.__duplicateKeyIdentitySize?.()).toBe(0)
+      } finally {
+        list.dispose()
+        warn.mockRestore()
+      }
+    })
+
     it('prunes duplicate-key identities for keys that leave the list', async () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
       const items = createSignal([
