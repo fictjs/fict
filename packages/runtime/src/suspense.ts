@@ -30,7 +30,7 @@ import {
 import { insertNodesBefore, removeNodes, toNodeArray } from './node-ops'
 import { resetKeysChanged } from './reset-keys'
 import { createSignal, hasAsyncReadConsumer, registerAsyncSuspension, untrack } from './signal'
-import { __fictGetCurrentSSRSession, runWithSSRSession } from './ssr-session'
+import { captureSSRSession } from './ssr-current'
 import { __fictGetSSRStreamHooks, __fictPopSSRBoundary, __fictPushSSRBoundary } from './ssr-stream'
 import { retainSuspenseToken } from './suspense-lease'
 import type { BaseProps, FictNode, SuspenseToken } from './types'
@@ -71,7 +71,7 @@ const isThenable = (value: unknown): value is PromiseLike<unknown> =>
 
 export function Suspense(props: SuspenseProps): FictNode {
   const streamHooks = __fictGetSSRStreamHooks()
-  const ssrSession = __fictGetCurrentSSRSession()
+  const runInCapturedSSRSession = captureSSRSession()
   const pending = createSignal(0)
   let resolvedOnce = false
   let epoch = 0
@@ -83,9 +83,6 @@ export function Suspense(props: SuspenseProps): FictNode {
     typeof props.fallback === 'function'
       ? (props.fallback as (e?: unknown) => FictNode)(err)
       : props.fallback
-
-  const runInCapturedSSRSession = <T>(fn: () => T): T =>
-    ssrSession ? runWithSSRSession(ssrSession, fn) : fn()
 
   const cleanupActive = () => {
     renderGeneration++

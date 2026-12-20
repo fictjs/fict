@@ -1,0 +1,72 @@
+import { expect, it, vi } from 'vitest'
+
+import type { FictSSRSession } from '../src/internal'
+
+// Enter each mode first in a fresh runtime. A carrier may already have a
+// store before any code has called __fictRunWithSSRSession.
+it.each(['stack', 'carrier'])('resumes Suspense in the captured %s session', async mode => {
+  vi.resetModules()
+  const { render, Suspense, createSuspenseToken } = await import('../src/index')
+  const runtime = await import('../src/internal')
+  const { __fictGetCurrentSSRSession: current, __fictRunWithSSRSession: run } = runtime
+  const first = runtime.__fictCreateSSRSession()
+  const next = runtime.__fictCreateSSRSession()
+  let store: FictSSRSession | undefined
+  let restore: (() => void) | undefined
+  const observed: (FictSSRSession | null)[] = []
+  const { token, resolve } = createSuspenseToken()
+  const container = document.createElement('div')
+  const child = () => {
+    observed.push(current())
+    if (observed.length === 1) throw token
+    return 'done'
+  }
+  const mount = () =>
+    render(
+      () => ({
+        type: Suspense,
+        props: {
+          fallback: 'pending',
+          children: { type: child, props: {} },
+          onResolve: () => {
+            observed.push(current())
+          },
+        },
+      }),
+      container,
+    )
+  let dispose: (() => void) | undefined
+  try {
+    if (mode === 'carrier') {
+      store = first
+      restore = runtime.__fictInstallSSRSessionCarrier({
+        getStore: () => store,
+        run(session, fn) {
+          const previous = store
+          store = session
+          try {
+            return fn()
+          } finally {
+            store = previous
+          }
+        },
+      })
+      dispose = mount()
+      store = next
+    } else {
+      dispose = run(first, mount)
+    }
+    expect(container.textContent).toBe('pending')
+    resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(container.textContent).toBe('done')
+    expect(observed).toHaveLength(3)
+    for (const session of observed) expect(session).toBe(first)
+    expect(current()).toBe(store ?? null)
+    expect(runtime.__fictIsSSRSessionActive()).toBe(false)
+  } finally {
+    dispose?.()
+    restore?.()
+  }
+})

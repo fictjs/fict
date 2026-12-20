@@ -4,7 +4,7 @@ import {
   __fictCreateSSRSession,
   __fictGetCurrentSSRSession,
   type FictSSRSession,
-} from './ssr-session'
+} from './ssr-current'
 
 export interface ComponentMeta {
   id?: string

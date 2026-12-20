@@ -1,20 +1,17 @@
-export interface FictSSRSession {
-  ssrEnabled: boolean
-  captureScopes: boolean
-  scopeCounter: number
-  scopeIdentifierPrefix: string
-  scopeRegistry: Map<string, unknown>
-  boundaryScopes: Map<string, Set<string>>
-  snapshotState: unknown | null
-  streamHooks: unknown | null
-  boundaryStack: string[]
-  manifest?: Record<string, string> | undefined
-}
+import {
+  installSessionReaders,
+  runDirectly,
+  type SSRTaskRunner,
+  type FictSSRSession,
+  type FictSSRSessionCarrier,
+} from './ssr-current'
 
-export interface FictSSRSessionCarrier {
-  getStore(): FictSSRSession | undefined
-  run<T>(session: FictSSRSession, fn: () => T): T
-}
+export {
+  __fictCreateSSRSession,
+  __fictGetCurrentSSRSession,
+  type FictSSRSession,
+  type FictSSRSessionCarrier,
+} from './ssr-current'
 
 let currentSession: FictSSRSession | null = null
 const carrierRegistrations: {
@@ -24,22 +21,17 @@ const carrierRegistrations: {
 let sessionCarrier: FictSSRSessionCarrier | null = null
 let activeSSRSessionCount = 0
 
-export function __fictCreateSSRSession(): FictSSRSession {
-  return {
-    ssrEnabled: false,
-    captureScopes: false,
-    scopeCounter: 0,
-    scopeIdentifierPrefix: '',
-    scopeRegistry: new Map(),
-    boundaryScopes: new Map(),
-    snapshotState: null,
-    streamHooks: null,
-    boundaryStack: [],
-    manifest: undefined,
-  }
+function readSession(): FictSSRSession | null {
+  return sessionCarrier?.getStore() ?? currentSession
+}
+
+function captureSession(): SSRTaskRunner {
+  const session = readSession()
+  return session ? fn => runWithSSRSession(session, fn) : runDirectly
 }
 
 export function runWithSSRSession<T>(session: FictSSRSession, fn: () => T): T {
+  installSessionReaders(readSession, captureSession)
   const release = __fictRetainSSRSession()
 
   let result: T
@@ -90,11 +82,8 @@ function runWithSessionStack<T>(session: FictSSRSession, fn: () => T): T {
   }
 }
 
-export function __fictGetCurrentSSRSession(): FictSSRSession | null {
-  return sessionCarrier?.getStore() ?? currentSession
-}
-
 export function installSSRSessionCarrier(carrier: FictSSRSessionCarrier): () => void {
+  installSessionReaders(readSession, captureSession)
   const registration = { carrier, active: true }
   carrierRegistrations.push(registration)
   sessionCarrier = carrier

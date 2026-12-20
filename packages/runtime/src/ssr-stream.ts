@@ -1,4 +1,4 @@
-import { __fictGetCurrentSSRSession } from './ssr-session'
+import { __fictGetCurrentSSRSession } from './ssr-current'
 
 export interface SSRStreamHooks {
   registerBoundary?: (start: Comment, end: Comment) => string | null
