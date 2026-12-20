@@ -51,8 +51,8 @@ import {
   removeNodes,
   insertNodeBefore,
   insertNodesBefore,
-  takeHydratedInsertStart,
 } from './node-ops'
+import { takeHydratedInsertStart } from './template-path'
 import { createScopeHost, __fictIsSSR, __fictIsResumable } from './resume-context'
 import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
