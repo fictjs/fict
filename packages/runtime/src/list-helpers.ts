@@ -57,12 +57,8 @@ type ListNamespaceContext =
   | null
   | undefined
 type ListKey = string | number
+type DuplicateListKey = symbol
 type InternalListKey = ListKey | DuplicateListKey
-
-interface DuplicateListKey {
-  readonly key: ListKey
-  readonly occurrence: number
-}
 
 // Re-export shared DOM helpers for compiler-generated code
 export { insertNodesBefore, removeNodes, toNodeArray }
@@ -71,20 +67,27 @@ export { insertNodesBefore, removeNodes, toNodeArray }
 // Types
 // ============================================================================
 
-/**
- * A keyed block represents a single item in a list with its associated DOM nodes and state
- */
+// Never look up occurrence metadata by a string that might be inherited.
+const duplicateKey = /* @__PURE__ */ Symbol()
+
+/** A keyed item with its DOM nodes and lifecycle root. */
 interface RowBlock {
-  /** Unique key for this block */
+  /** Key supplied by the caller, including duplicate occurrences. */
   key: ListKey
-  /** Internal key used for nth-occurrence matching when public keys duplicate */
-  identityKey: InternalListKey
+  /** Only subsequent occurrences need an identity distinct from the public key. */
+  [duplicateKey]?: DuplicateListKey
   /** Dense position in the order most recently built, independent of sparse source indices. */
   position: number
   /** Retain direct nodes without a one-element array. */
   nodes: Node | Node[]
   /** Root context for lifecycle management */
   root: RootContext
+}
+
+// A unique row already owns its lookup key. Later occurrences need a
+// stable token without losing the exact key (including the sign of zero).
+function rowIdentity(block: RowBlock): InternalListKey {
+  return block[duplicateKey] ?? block.key
 }
 
 interface UpdatingRow<T> extends RowBlock {
@@ -202,18 +205,15 @@ function resolveDuplicateKey<T>(
   const occurrence = keyOccurrences.get(key) ?? 1
   keyOccurrences.set(key, occurrence + 1)
 
-  // Invariant: identities is append-only with identities[i].occurrence === i + 1,
-  // and its objects must stay reference-stable across renders because existing
-  // blocks are keyed by them. Prune departed keys after a completed diff.
+  // The map and array index already identify the public key and occurrence.
+  // Keep just an opaque token per extra occurrence until the row departs.
   const duplicates = (container.duplicateKeyIdentities ??= new Map())
   let identities = duplicates.get(key)
   if (!identities) {
     identities = []
     duplicates.set(key, identities)
   }
-  while (identities.length < occurrence) {
-    identities.push({ key, occurrence: identities.length + 1 })
-  }
+  while (identities.length < occurrence) identities.push(Symbol())
 
   return identities[occurrence - 1]!
 }
@@ -361,7 +361,7 @@ function removeKeyedBlocks<T>(
     const block = blocks[i]!
     if (container) {
       if (container.nextOrderedBlocks[block.position] === block) continue
-      container.blocks.delete(block.identityKey)
+      container.blocks.delete(rowIdentity(block))
     }
     try {
       destroyRoot(block.root)
@@ -384,7 +384,7 @@ function indexRows<T>(
 ): Map<InternalListKey, KeyedBlock<T>> {
   for (let i = 0; i < order.length; i++) {
     const block = order[i]!
-    blocks.set(block.identityKey, block)
+    blocks.set(rowIdentity(block), block)
   }
   return blocks
 }
@@ -700,7 +700,7 @@ function createFineGrainedKeyedList<T>(
   // so releasing the input record also releases those references.
   function createKeyedBlock(
     key: ListKey,
-    identityKey: InternalListKey,
+    duplicate: DuplicateListKey | undefined,
     item: T,
     index: number,
     render: FineGrainedRenderItem<T>,
@@ -763,18 +763,21 @@ function createFineGrainedKeyedList<T>(
       popRoot(prevRoot)
     }
 
-    if (snapshot && !needsIndex) return { key, identityKey, position: -1, nodes, root }
-    return {
-      key,
-      identityKey,
-      position: -1,
-      nodes,
-      root,
-      item: cell,
-      index: indexSig,
-      rawItem: item,
-      rawIndex: index,
-    }
+    const block: KeyedBlock<T> =
+      snapshot && !needsIndex
+        ? { key, position: -1, nodes, root }
+        : {
+            key,
+            position: -1,
+            nodes,
+            root,
+            item: cell,
+            index: indexSig,
+            rawItem: item,
+            rawIndex: index,
+          }
+    if (duplicate) block[duplicateKey] = duplicate
+    return block
   }
 
   const collectBetween = (): Node[] => {
@@ -907,13 +910,13 @@ function createFineGrainedKeyedList<T>(
     if (inputs) {
       // Retained keys never left the index. Only staged rows and their
       // duplicate slots need to be removed before the next attempt.
-      for (const block of createdBlocks) blocks.delete(block.identityKey)
+      for (const block of createdBlocks) blocks.delete(rowIdentity(block))
       nextOrderedBlocks.length = 0
       if (patching) {
         // Removal callbacks may already have run. Only live rows can be
         // restored, and the DOM may have moved before insertion failed.
         container.orderedBlocks = prevOrderedBlocks.filter(
-          block => blocks.get(block.identityKey) === block,
+          block => blocks.get(rowIdentity(block)) === block,
         )
         container.nextNodes.length = 0
         writeBlockRange(container, container.orderedBlocks, container.currentNodes)
@@ -1001,7 +1004,7 @@ function createFineGrainedKeyedList<T>(
         const index = indices?.[entryIndex] ?? entryIndex
         const key = keyFn(item, index)
         if (!inputs) break
-        let identityKey: InternalListKey = key
+        let duplicate: DuplicateListKey | undefined
         if (!indexByKey) {
           if (typeof key === 'number' && key > previous) previous = key
           else indexByKey = indexRows(blocks, nextOrderedBlocks)
@@ -1009,13 +1012,13 @@ function createFineGrainedKeyedList<T>(
         if (indexByKey?.has(key)) {
           warnDuplicateListKey(key, hydrate ? 'hydration' : 'rendering')
           if (isDev && !inputs) break // A warning hook can dispose the list.
-          identityKey = resolveDuplicateKey(container, key, (occurrences ??= new Map()))
+          duplicate = resolveDuplicateKey(container, key, (occurrences ??= new Map()))
         }
-        const block = createKeyedBlock(key, identityKey, item, index, renderItem, hostRoot, parent)
+        const block = createKeyedBlock(key, duplicate, item, index, renderItem, hostRoot, parent)
         nextOrderedBlocks.push(block)
         if (!inputs) break
         block.position = entryIndex
-        indexByKey?.set(identityKey, block)
+        indexByKey?.set(rowIdentity(block), block)
       }
     }
     try {
@@ -1095,7 +1098,7 @@ function createFineGrainedKeyedList<T>(
           const item = values[i]!
           const index = indices?.[i] ?? i
           const block = prevOrderedBlocks[i]!
-          if (isDev && !Object.is(block.key, block.identityKey)) {
+          if (isDev && block[duplicateKey]) {
             warnDuplicateListKey(block.key, 'rendering')
           }
           if (updateInputs && hasInputs(block)) updateInputs(block, item, index)
@@ -1133,13 +1136,13 @@ function createFineGrainedKeyedList<T>(
               ? changedKey
               : keyFn(item, index)
         if (!inputs) break
-        let identityKey: InternalListKey = key
+        let duplicate: DuplicateListKey | undefined
         let block = blocks.get(key)
         if (block && nextOrderedBlocks[block.position] === block) {
           warnDuplicateListKey(key, 'rendering')
           if (isDev && !inputs) break // A warning hook can dispose the list.
-          identityKey = resolveDuplicateKey(container, key, (keyOccurrences ??= new Map()))
-          block = blocks.get(identityKey)
+          duplicate = resolveDuplicateKey(container, key, (keyOccurrences ??= new Map()))
+          block = blocks.get(duplicate)
         }
 
         if (block) {
@@ -1153,10 +1156,10 @@ function createFineGrainedKeyedList<T>(
           }
         } else {
           // Create new block
-          block = createKeyedBlock(key, identityKey, item, index, renderItem, hostRoot, parent)
+          block = createKeyedBlock(key, duplicate, item, index, renderItem, hostRoot, parent)
           createdBlocks.push(block)
           if (!inputs) break
-          blocks.set(identityKey, block)
+          blocks.set(rowIdentity(block), block)
         }
 
         block.position = i

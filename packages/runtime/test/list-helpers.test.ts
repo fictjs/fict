@@ -1269,6 +1269,42 @@ describe('List Helpers', () => {
       }
     })
 
+    it('keeps the raw key distinct from the occurrence token when zero changes sign', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const items = createSignal([-1, 0, 2])
+      const created: Array<string | number> = []
+      const list = createKeyedList<number>(
+        items,
+        key => key,
+        (_item, _index, key) => {
+          created.push(key)
+          return document.createElement('span')
+        },
+      )
+      try {
+        container.append(list.marker)
+        list.flush?.()
+        const [minusOne, zero, two] = Array.from(container.children)
+        batch(() => items([0, -0, -1, 2]))
+        const other = container.children[1]
+        expect(created).toEqual([-1, 0, 2, -0])
+        expect(other).not.toBe(zero)
+        batch(() => items([-1, -0, 2, 0]))
+        expect(Array.from(container.children)).toEqual([minusOne, zero, two, other])
+        expect(container.children[1]).toBe(zero)
+        expect(container.children[3]).toBe(other)
+        batch(() => items([0, 2]))
+        expect(list.__duplicateKeyIdentitySize?.()).toBe(0)
+        batch(() => items([0, 0, 2]))
+        expect(created).toEqual([-1, 0, 2, -0, 0])
+        expect(container.children[0]).toBe(zero)
+        expect(container.children[1]).not.toBe(other)
+      } finally {
+        list.dispose()
+        warn.mockRestore()
+      }
+    })
+
     it('keeps repeated NaN keys distinct across rollback, reordering and removal', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
       const items = createSignal([NaN, 1, NaN])
