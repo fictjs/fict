@@ -24,28 +24,33 @@ export interface AsyncSource<T> {
 // Prefetch may settle long before the caller is destroyed. Register it
 // exactly like onCleanup (including untracked calls inside effects), then
 // release both the ownership slot and the callback on either exit path.
-class PrefetchCleanup {
-  owner: EffectCleanupScope | undefined;
-  [cleanupIndex] = -1
+// The computed method name is an internal symbol. Allow consumers of
+// unrelated helpers in this chunk to drop the class and its cleanup graph.
+const PrefetchCleanup = /* @__PURE__ */ (() => {
+  class PrefetchCleanup {
+    owner: EffectCleanupScope | undefined;
+    [cleanupIndex] = -1
 
-  constructor(private release: (() => void) | undefined) {}
+    constructor(private release: (() => void) | undefined) {}
 
-  [disposeRegistration](): void {
-    this.finish()
+    [disposeRegistration](): void {
+      this.finish()
+    }
+
+    finish(): void {
+      const release = this.release
+      if (!release) return
+      this.release = undefined
+      const index = this[cleanupIndex]
+      const owner = this.owner
+      this[cleanupIndex] = -1
+      this.owner = undefined
+      unregisterCleanup(owner, index, this)
+      release()
+    }
   }
-
-  finish(): void {
-    const release = this.release
-    if (!release) return
-    this.release = undefined
-    const index = this[cleanupIndex]
-    const owner = this.owner
-    this[cleanupIndex] = -1
-    this.owner = undefined
-    unregisterCleanup(owner, index, this)
-    release()
-  }
-}
+  return PrefetchCleanup
+})()
 
 function ownCleanup(fn: () => void): () => void {
   const entry = new PrefetchCleanup(fn)

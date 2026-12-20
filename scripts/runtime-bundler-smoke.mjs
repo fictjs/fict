@@ -87,8 +87,12 @@ async function checkProductionBundles() {
     },
     write: false,
   })
-  if (/fict:store-(?:proxy|target)/.test(session.outputFiles[0].text)) {
+  const sessionCode = session.outputFiles[0].text
+  if (/fict:store-(?:proxy|target)/.test(sessionCode)) {
     fail('Checking the active SSR session retained the reactive store implementation.')
+  }
+  if (/fict:(?:dispose-registration|cleanup-index|cleanup-gaps)/.test(sessionCode)) {
+    fail('Checking the active SSR session retained prefetch cleanup registration.')
   }
 
   const outfile = path.join(smokeDir, 'state.mjs')
