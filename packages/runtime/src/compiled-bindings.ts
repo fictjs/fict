@@ -12,7 +12,8 @@ import {
   setCustomElementProp,
 } from './binding'
 import { assertSimpleAttribute } from './dom-names'
-import { createRenderBinding, createTargetBinding, createSnapshotBinding } from './effect'
+import { createRenderBinding, createTargetBinding } from './effect'
+import { createSnapshotBinding } from './snapshot-effect'
 import { syncSelectValue } from './select-value'
 import type { Cleanup } from './types'
 

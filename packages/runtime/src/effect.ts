@@ -1,6 +1,5 @@
 import { isAsyncPending } from './async-state'
 import { unregisterCleanup, disposeRegistration } from './cleanup-list'
-import { firstNeighbors, initialLink } from './initial-link'
 import {
   getCurrentRoot,
   handleError,
@@ -19,7 +18,6 @@ import {
   type EffectNode,
   type EffectOptions,
   type Link,
-  type ReactiveNode,
 } from './signal'
 import type { Cleanup } from './types'
 
@@ -54,7 +52,7 @@ type Commit<T> = (value: T) => void | Cleanup
 interface WriteState {
   previous: unknown
 }
-type Write<T, S> = (target: S, value: T, state: WriteState) => void
+export type Write<T, S> = (target: S, value: T, state: WriteState) => void
 
 // The graph and cleanup list share the node. A retained stop handle keeps
 // only this revocable pointer, even if one of the cleanups throws.
@@ -72,7 +70,7 @@ const released = -2
 
 // An owned DOM effect usually allocates neither a stop handle nor
 // cleanup storage. Shadow these defaults only for the effects that do.
-const ManagedEffect = /* @__PURE__ */ (() => {
+export const ManagedEffect = /* @__PURE__ */ (() => {
   class ManagedEffect<T, S = never> implements EffectNode, EffectCleanupScope {
     root = getCurrentRoot()
     flags = 0
@@ -174,7 +172,7 @@ const ManagedEffect = /* @__PURE__ */ (() => {
 
   return ManagedEffect
 })()
-type ManagedEffect<T, S = never> = InstanceType<typeof ManagedEffect<T, S>>
+export type ManagedEffect<T, S = never> = InstanceType<typeof ManagedEffect<T, S>>
 
 function prepareRun<T>(this: ManagedEffect<T>): T | typeof skipCommit {
   if (!this.onDispose) return skipCommit
@@ -219,7 +217,7 @@ function createManagedEffect<T = void, S = never>(
   )
 }
 
-function mountManagedEffect<T, S>(
+export function mountManagedEffect<T, S>(
   node: ManagedEffect<T, S>,
   options: EffectOptions | undefined,
   releaseUnobserved: boolean,
@@ -275,61 +273,6 @@ export function createTargetBinding<T, S extends object>(
   ownerOnly = false,
 ): Cleanup {
   return createManagedEffect<T, S>(target, undefined, true, prepare, write, ownerOnly)
-}
-
-// Keep the extra input on a distinct layout. Ordinary effects allocated
-// before a list should neither reserve this slot nor force every row to
-// grow a property backing store for it.
-const SnapshotEffect = /* @__PURE__ */ (() => {
-  class SnapshotEffect<T, S> extends ManagedEffect<T, S> implements Link {
-    // A projection commonly reads just one source. Its first edge can use
-    // the binding itself as the subscriber, with room to grow on either axis.
-    version = -1
-    dep: ReactiveNode = this
-    prevSub: Link | undefined = undefined
-    declare prevDep: Link | undefined
-    declare nextDep: Link | undefined
-    declare nextSub: Link | undefined
-    // Reserve the cache slot on this layout. Repeated text bindings should
-    // not allocate an extra property store on their first write.
-    override previous: unknown = undefined
-
-    get sub(): this {
-      return this
-    }
-
-    get [initialLink](): Link | undefined {
-      return this.version === -1 ? this : undefined
-    }
-
-    constructor(
-      target: S,
-      read: (input?: unknown) => T,
-      write: Write<T, S>,
-      public override input: unknown,
-    ) {
-      super(target, read, write)
-    }
-
-    override readValue(): T {
-      const read = this.read!
-      return read(this.input)
-    }
-  }
-
-  Object.assign(SnapshotEffect.prototype, firstNeighbors)
-  return SnapshotEffect
-})()
-
-/** A compiler-proven one-parameter reader shared by independent row owners. */
-export function createSnapshotBinding<I, T, S extends object>(
-  read: (item: I) => T,
-  input: I,
-  target: S,
-  write: Write<T, S>,
-): void {
-  const node = new SnapshotEffect<T, S>(target, read as (input?: unknown) => T, write, input)
-  mountManagedEffect(node, undefined, true, true)
 }
 
 /** Internal views which prepare their own roots/DOM before committing them. */

@@ -26,7 +26,8 @@ import {
 import { createAsyncMemo, createSelector, createSignal, effectScope } from '../src/advanced'
 import { beginFlushGuard, beforeEffectRunGuard, endFlushGuard } from '../src/cycle-guard'
 import { getCurrentRoot } from '../src/lifecycle'
-import { createRenderBinding, createSnapshotBinding } from '../src/effect'
+import { createRenderBinding } from '../src/effect'
+import { createSnapshotBinding } from '../src/snapshot-effect'
 import { effectWithCleanup, endBatch, getActiveSub, startBatch } from '../src/signal'
 import {
   __fictEnsureScope,
