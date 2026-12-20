@@ -932,6 +932,35 @@ describe('ErrorBoundary', () => {
     document.body.removeChild(container)
   })
 
+  it('routes a reused button through its new parent after the previous boundary unmounts', () => {
+    const container = document.body.appendChild(document.createElement('div'))
+    const button = document.createElement('button')
+    const previous = render(
+      () => ({ type: ErrorBoundary, props: { fallback: 'old', children: button } }),
+      container,
+    )
+    previous()
+
+    const section = document.createElement('section')
+    const dispose = render(
+      () => ({ type: ErrorBoundary, props: { fallback: 'new', children: section } }),
+      container,
+    )
+    // The new boundary saw only the parent during setup.
+    section.append(button)
+    const stop = bindEvent(button, 'click', () => {
+      throw new Error('moved')
+    })
+    try {
+      button.click()
+      expect(container.textContent).toBe('new')
+    } finally {
+      stop()
+      dispose()
+      container.remove()
+    }
+  })
+
   it('does not capture sibling event errors outside the boundary subtree', async () => {
     const container = document.createElement('div')
     document.body.appendChild(container)

@@ -1,4 +1,4 @@
-import { isReactive, setEventErrorRoot } from './binding'
+import { isReactive, setEventErrorRoot, type EventErrorOwner } from './binding'
 import { readBoundaryChildren, rollbackBoundaryAttempt } from './boundary-children'
 import { createElement } from './dom'
 import { createEffect } from './effect'
@@ -113,15 +113,22 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
       popRoot(prev)
       didPopRoot = true
     }
-    const destroyAttempt = () => {
-      restoreRoot()
+    const eventOwner: EventErrorOwner = { root }
+    const release = () => {
       if (attemptDestroyed) return
       attemptDestroyed = true
       try {
         destroyRoot(root)
       } finally {
+        // Events during cleanup still belong to this render. Revoke the
+        // whole association before removing nodes, even on a failed mount.
+        eventOwner.root = undefined
         removeNodes(nodes)
       }
+    }
+    const destroyAttempt = () => {
+      restoreRoot()
+      release()
     }
     const popStreamBoundary = () => {
       if (!streamBoundaryPushed) return
@@ -151,7 +158,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
       if (parentNode) {
         nodes = insertNodesBefore(parentNode, nodes, marker)
       }
-      nodes.forEach(node => setEventErrorRoot(node, root))
+      nodes.forEach(node => setEventErrorRoot(node, eventOwner))
       restoreRoot()
       flushOnMount(root)
       if (generation !== renderGeneration) {
@@ -171,13 +178,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
       popStreamBoundary()
     }
 
-    cleanup = () => {
-      try {
-        destroyRoot(root)
-      } finally {
-        removeNodes(nodes)
-      }
-    }
+    cleanup = release
     activeNodes = nodes
   }
 

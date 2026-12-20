@@ -10,6 +10,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 import {
   batch,
+  ErrorBoundary,
   createMemo,
   createEffect,
   createRoot,
@@ -71,6 +72,37 @@ describe('Memory and Lifecycle Tests', () => {
       collect!()
     }
   }
+
+  it.skipIf(!collect).each(['dispose', 'rollback'])(
+    'releases the event error root of an escaped descendant after %s',
+    async phase => {
+      const retained = (() => {
+        const button = document.createElement('button')
+        let owner!: WeakRef<object>
+        const Child = () => {
+          owner = new WeakRef(getCurrentRoot()!)
+          const section = document.createElement('section')
+          section.append(button)
+          onMount(() => {
+            // The descendant no longer belongs to the tree at cleanup time.
+            button.remove()
+            if (phase === 'rollback') throw new Error('mount failed')
+          })
+          return section
+        }
+        const dispose = render(
+          () => ErrorBoundary({ fallback: 'caught', children: { type: Child, props: {} } }),
+          container,
+        )
+        if (phase === 'rollback') expect(container.textContent).toBe('caught')
+        dispose()
+        return { button, owner }
+      })()
+      await collectGarbage()
+      expect(retained.button.parentNode).toBeNull()
+      expect(retained.owner.deref() === undefined).toBe(true)
+    },
+  )
 
   it.skipIf(!collect)('releases a transition source skipped by an unchanged memo', async () => {
     const enabled = createSignal(true)

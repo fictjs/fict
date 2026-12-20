@@ -84,7 +84,12 @@ const CLASS_STATE_CACHE = Symbol('fict:class-state')
 const EVENT_LISTENER_CACHE = Symbol('fict:event-listener-cache')
 const REF_ASSIGN_CACHE = Symbol('fict:ref-assign-cache')
 const SPREAD_STATE_CACHE = Symbol('fict:spread-state-cache')
-const EVENT_ERROR_ROOTS = new WeakMap<EventTarget, RootContext>()
+// A retained node can outlive its boundary or move to a different tree.
+// One revocable owner covers every descendant rendered in this attempt.
+export interface EventErrorOwner {
+  root: RootContext | undefined
+}
+let eventErrorRoots: WeakMap<EventTarget, EventErrorOwner> | undefined
 export const EVENT_INPUT = /* @__PURE__ */ Symbol('fict:event-input')
 
 // Generic listeners share the root's group drain. A compiled snapshot
@@ -195,15 +200,16 @@ function asEventNode(value: unknown): Node | null {
   return value && typeof (value as Node).nodeType === 'number' ? (value as Node) : null
 }
 
-export function setEventErrorRoot(node: Node, root: RootContext): void {
-  EVENT_ERROR_ROOTS.set(node, root)
-  node.childNodes.forEach(child => setEventErrorRoot(child, root))
+export function setEventErrorRoot(node: Node, owner: EventErrorOwner): void {
+  ;(eventErrorRoots ??= new WeakMap()).set(node, owner)
+  node.childNodes.forEach(child => setEventErrorRoot(child, owner))
 }
 
 function getEventErrorRoot(node: EventTarget | null | undefined): RootContext | undefined {
+  if (!eventErrorRoots) return
   let current = asEventNode(node)
   while (current) {
-    const root = EVENT_ERROR_ROOTS.get(current)
+    const root = eventErrorRoots.get(current)?.root
     if (root) return root
     current = current.parentNode
   }
