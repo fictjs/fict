@@ -33,60 +33,70 @@ const STORE_PROXY = Symbol('fict-store-proxy')
 /** Cache of proxied objects to avoid duplicate proxies */
 const PROXY_CACHE = new WeakMap<object, unknown>()
 
-/** Dev mode detection */
-const isDev =
+// Keep the samples, warning filter and checks behind one build-time branch.
+// In unbundled browsers the store still defaults to development diagnostics.
+const diagnostics = (
   typeof __DEV__ !== 'undefined'
     ? __DEV__
     : typeof process === 'undefined' || process.env?.NODE_ENV !== 'production'
+)
+  ? /* @__PURE__ */ createMutationDiagnostics()
+  : undefined
 
-/** Track if we've warned about direct mutation for a target object */
-const MUTATION_WARNED = new WeakSet<object>()
+function createMutationDiagnostics() {
+  const warned = new WeakSet<object>()
 
-/** Properties to skip for direct mutation warning (built-in/internal properties) */
-const SKIP_MUTATION_WARNING_PROPS: (string | symbol)[] = [
-  'constructor',
-  'prototype',
-  '__proto__',
-  'toString',
-  'valueOf',
-  'toLocaleString',
-  'hasOwnProperty',
-  'isPrototypeOf',
-  'propertyIsEnumerable',
-  Symbol.toStringTag,
-  Symbol.iterator,
-  Symbol.toPrimitive,
-]
+  const ignored: (string | symbol)[] = [
+    'constructor',
+    'prototype',
+    '__proto__',
+    'toString',
+    'valueOf',
+    'toLocaleString',
+    'hasOwnProperty',
+    'isPrototypeOf',
+    'propertyIsEnumerable',
+    Symbol.toStringTag,
+    Symbol.iterator,
+    Symbol.toPrimitive,
+  ]
 
-// Dev-only mutation detection must work even for imperative reads, without
-// creating a subscriber or registering global DevTools setters.
-const samples = new WeakMap<object, Map<string | symbol, unknown>>()
+  // Dev-only mutation detection must work even for imperative reads, without
+  // creating a subscriber or registering global DevTools setters.
+  const samples = new WeakMap<object, Map<string | symbol, unknown>>()
 
-function checkRawMutation(target: object, prop: string | symbol, value: unknown): void {
-  if (MUTATION_WARNED.has(target) || SKIP_MUTATION_WARNING_PROPS.includes(prop)) return
-  let values = samples.get(target)
-  if (!values) {
-    values = new Map()
-    samples.set(target, values)
+  function checkRawMutation(target: object, prop: string | symbol, value: unknown): void {
+    if (warned.has(target) || ignored.includes(prop)) return
+    let values = samples.get(target)
+    if (!values) {
+      values = new Map()
+      samples.set(target, values)
+    }
+    if (!values.has(prop)) {
+      if (!getPropertyDescriptor(target, prop)?.get) values.set(prop, value)
+    } else if (!Object.is(values.get(prop), value) && !getPropertyDescriptor(target, prop)?.get) {
+      warned.add(target)
+      samples.delete(target)
+      console.warn(`[fict] Use $store for ${String(prop)}.`)
+    }
   }
-  if (!values.has(prop)) {
-    if (!getPropertyDescriptor(target, prop)?.get) values.set(prop, value)
-  } else if (!Object.is(values.get(prop), value) && !getPropertyDescriptor(target, prop)?.get) {
-    MUTATION_WARNED.add(target)
-    samples.delete(target)
-    console.warn(`[fict] Use $store for ${String(prop)}.`)
-  }
-}
 
-function updateSample(
-  target: object,
-  prop: string | symbol,
-  descriptor?: PropertyDescriptor,
-): void {
-  const values = samples.get(target)
-  if (!values?.has(prop)) return
-  if (descriptor && 'value' in descriptor) values.set(prop, descriptor.value)
-  else values.delete(prop)
+  function updateSample(
+    target: object,
+    prop: string | symbol,
+    descriptor?: PropertyDescriptor,
+  ): void {
+    const values = samples.get(target)
+    if (!values?.has(prop)) return
+    if (descriptor && 'value' in descriptor) values.set(prop, descriptor.value)
+    else values.delete(prop)
+  }
+
+  return {
+    checkRawMutation,
+    updateSample,
+    sampledKeys: (target: object) => samples.get(target)?.keys(),
+  }
 }
 
 /** Cache of bound methods to preserve function identity across reads */
@@ -151,7 +161,7 @@ function publishVisibleValue(
   own?: PropertyDescriptor,
 ): void {
   const entry = values.get(target, prop)
-  if (isDev) updateSample(target, prop, own)
+  if (diagnostics) diagnostics.updateSample(target, prop, own)
   const descriptor = own ?? (entry && getPropertyDescriptor(target, prop))
   const value = descriptor?.value
   const exact = mustReturnExactDataValue(descriptor)
@@ -180,7 +190,7 @@ function notifyArrayLength(target: unknown[], before: PropertyDescriptor | undef
   const previous = before.value as number
   if (length === previous) return
   values.get(target, 'length')?.signal(length)
-  if (isDev) updateSample(target, 'length', after)
+  if (diagnostics) diagnostics.updateSample(target, 'length', after)
   if (length < previous) {
     // Keep small removals (e.g. pop) proportional to the suffix. For a large
     // sparse truncation, visit tracked keys instead of billions of holes.
@@ -192,8 +202,8 @@ function notifyArrayLength(target: unknown[], before: PropertyDescriptor | undef
       for (const key of descriptors.keys(target)) tracked.add(key)
       // Untracked method reads still bind and cache the array as receiver.
       for (const key of BOUND_METHOD_CACHE.get(target)?.keys() ?? []) tracked.add(key)
-      if (isDev) {
-        for (const key of samples.get(target)?.keys() ?? []) tracked.add(key)
+      if (diagnostics) {
+        for (const key of diagnostics.sampledKeys(target) ?? []) tracked.add(key)
       }
       for (const key of tracked) {
         if (typeof key !== 'string') continue
@@ -252,7 +262,7 @@ function notifyWrite(
 
   if (Array.isArray(target) && target.length !== oldLength) {
     values.get(target, 'length')?.signal(target.length)
-    if (isDev) updateSample(target, 'length', { value: target.length })
+    if (diagnostics) diagnostics.updateSample(target, 'length', { value: target.length })
     triggerDescriptor(target, 'length')
   }
 }
@@ -361,8 +371,8 @@ export function $store<T extends object>(initialValue: T): T {
         throw error
       }
       values.track(target, prop, currentValue)
-      if (isDev && (!proxyOwner || Object.prototype.hasOwnProperty.call(target, prop))) {
-        checkRawMutation(target, prop, currentValue)
+      if (diagnostics && (!proxyOwner || Object.prototype.hasOwnProperty.call(target, prop))) {
+        diagnostics.checkRawMutation(target, prop, currentValue)
       }
 
       if (typeof currentValue === 'function') {

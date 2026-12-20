@@ -2079,6 +2079,23 @@ describe('$store', () => {
       expect(warn).toHaveBeenCalledWith('[fict] Use $store for a.')
     })
 
+    it('refreshes imperative read samples after sparse truncation and warns once per array', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const raw: number[] = []
+      raw[5000] = 1
+      const store = $store(raw)
+      expect(store[5000]).toBe(1)
+      store.length = 0
+      expect(store[5000]).toBeUndefined()
+      expect(warn).not.toHaveBeenCalled()
+
+      raw[5000] = 2
+      expect(store[5000]).toBe(2)
+      raw[5000] = 3
+      expect(store[5000]).toBe(3)
+      expect(warn).toHaveBeenCalledExactlyOnceWith('[fict] Use $store for 5000.')
+    })
+
     it('should not warn when mutations go through proxy', async () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
