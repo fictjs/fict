@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAsyncMemo, type AsyncMemo } from '../src/async-memo'
 import { reactive } from '../src/binding'
 import { spread } from '../src/compiled-props'
@@ -40,6 +40,50 @@ const drain = async () => {
 }
 
 describe('async graph render boundaries', () => {
+  it('waits for every consumer of a shared token and the other pending source', async () => {
+    const first = deferred<string>()
+    const second = deferred<string>()
+    const host = document.createElement('div')
+    const show = signal(true)
+    const resolved = vi.fn()
+    const Child = () => {
+      const a = createAsyncMemo(() => first.promise)
+      const b = createAsyncMemo(() => second.promise)
+      return {
+        type: 'span',
+        props: {
+          children: [
+            reactive(() => (show() ? a() : '-')),
+            reactive(() => a()),
+            reactive(() => b()),
+          ],
+        },
+      }
+    }
+    const stop = render(
+      () => ({
+        type: Suspense,
+        props: {
+          fallback: 'pending',
+          onResolve: resolved,
+          children: { type: Child, props: {} },
+        },
+      }),
+      host,
+    )
+    disposers.push(stop)
+    expect(host.textContent).toBe('pending')
+    show(false)
+    second.resolve('B')
+    await drain()
+    expect(host.textContent).toBe('pending')
+    expect(resolved).not.toHaveBeenCalled()
+    first.resolve('A')
+    await drain()
+    expect(host.textContent).toBe('-AB')
+    expect(resolved).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps component-local computations and DOM alive while their binding is pending', async () => {
     const request = deferred<string>()
     const container = document.createElement('div')

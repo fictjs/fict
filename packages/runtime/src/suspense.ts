@@ -249,14 +249,14 @@ export function Suspense(props: SuspenseProps): FictNode {
       // Suspended view: child threw a suspense token and was handled upstream.
       // Avoid replacing existing fallback content; tear down this attempt.
       const suspendedAttempt =
-        (isMain && graphTokens.size > 0) ||
+        (isMain && graphWaits > 0) ||
         (root.suspended && !root.graphSuspended) ||
         (nodes.length > 0 &&
           nodes.every(
             node => isCommentLike(node, markerOwnerDocument) && node.data === 'fict:suspend',
           ))
       if (suspendedAttempt) {
-        if (isMain && graphTokens.size) {
+        if (isMain && graphWaits > 0) {
           restoreRoot()
           cleanup = destroyAttempt
           activeNodes = nodes
@@ -322,7 +322,9 @@ export function Suspense(props: SuspenseProps): FictNode {
         cleanup: () => void
       }
     | undefined
-  const graphTokens = new Map<PromiseLike<unknown>, number>()
+  // Each registered consumer releases its wait exactly once. We only
+  // need to know whether any wait remains, even when tokens are shared.
+  let graphWaits = 0
   let legacyLeases: Set<() => void> | undefined
   const releaseLegacyLeases = () => {
     const leases = legacyLeases
@@ -513,14 +515,12 @@ export function Suspense(props: SuspenseProps): FictNode {
         const tokenEpoch = epoch
         const release = registerAsyncSuspension(thenable, () => {
           if (disposed || epoch !== tokenEpoch) return
-          const count = (graphTokens.get(thenable) ?? 1) - 1
-          if (count) graphTokens.set(thenable, count)
-          else graphTokens.delete(thenable)
+          graphWaits--
           pending(Math.max(0, untrack(() => pending()) - 1))
           scheduleGraphReveal(tokenEpoch)
         })
         if (!release) return true
-        graphTokens.set(thenable, (graphTokens.get(thenable) ?? 0) + 1)
+        graphWaits++
         pending(untrack(() => pending()) + 1)
         if (!streamPending && streamBoundaryId && streamHooks?.boundaryPending) {
           streamPending = true
@@ -570,7 +570,7 @@ export function Suspense(props: SuspenseProps): FictNode {
         cleanupActive()
       } finally {
         try {
-          graphTokens.clear()
+          graphWaits = 0
           mountBoundary.deferred = undefined
           cleanupParked()
         } finally {
@@ -595,7 +595,7 @@ export function Suspense(props: SuspenseProps): FictNode {
         const resetEpoch = ++epoch
         revokeReplay()
         releaseLegacyLeases()
-        graphTokens.clear()
+        graphWaits = 0
         cleanupParked()
         pending(0)
         resolvedOnce = false
