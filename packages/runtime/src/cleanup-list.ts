@@ -3,7 +3,10 @@ import type { Cleanup } from './types'
 // Internal registrations are shared by the graph and its cleanup list.
 // Only a caller keeping a manual disposer retains the bound function.
 export const disposeRegistration = /* @__PURE__ */ Symbol('fict:dispose-registration')
-export type CleanupEntry = Cleanup | { [disposeRegistration](): void }
+// Keep the position on internal registrations that already own an index.
+// User callbacks and inline DOM registrations still use the weak fallback.
+export const cleanupIndex = /* @__PURE__ */ Symbol('fict:cleanup-index')
+export type CleanupEntry = Cleanup | { [disposeRegistration](): void; [cleanupIndex]?: number }
 
 export const EVENT_CLEANUPS = /* @__PURE__ */ Symbol('fict:event-cleanups')
 
@@ -98,17 +101,27 @@ function compact(owner: CleanupOwner, list: CleanupList, slots: CleanupGaps): vo
       slots.sweep(owner, list, vacant)
       slots.sweep = undefined
     }
-    const moved = (slots.moved = new WeakMap<CleanupEntry, number>())
+    let moved: WeakMap<CleanupEntry, number> | undefined
     let next = 0
     for (const entry of list) {
       if (entry === vacant) continue
-      moved.set(entry, next)
+      // Do not revive a registration revoked by a reentrant stop.
+      if (typeof entry !== 'function' && entry[cleanupIndex] !== undefined) {
+        if (entry[cleanupIndex] >= 0) entry[cleanupIndex] = next
+      } else {
+        moved ??= new WeakMap()
+        moved.set(entry, next)
+      }
       list[next++] = entry
     }
-    slots.rebuildAt = next >>> 1
     list.length = next
-    if (!next) list[cleanupGaps] = undefined
-    slots.count = 0
+    if (moved) {
+      slots.moved = moved
+      slots.rebuildAt = next >>> 1
+      slots.count = 0
+    } else {
+      list[cleanupGaps] = undefined
+    }
   }
 }
 

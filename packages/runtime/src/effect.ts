@@ -1,5 +1,5 @@
 import { isAsyncPending } from './async-state'
-import { unregisterCleanup, disposeRegistration } from './cleanup-list'
+import { unregisterCleanup, disposeRegistration, cleanupIndex } from './cleanup-list'
 import {
   getCurrentRoot,
   handleError,
@@ -80,8 +80,8 @@ export const ManagedEffect = /* @__PURE__ */ (() => {
     declare cleanups: EffectCleanupScope['cleanups']
     // Root-owned effects already have a root pointer. Only a nested
     // cleanup scope needs a distinct owner. Nonnegative indices are cleanup-list slots.
-    declare owner: EffectCleanupScope | undefined
-    index = -1
+    declare owner: EffectCleanupScope | undefined;
+    [cleanupIndex] = -1
     declare handle: StopHandle | undefined
     declare previous: unknown
     declare input: unknown
@@ -102,7 +102,7 @@ export const ManagedEffect = /* @__PURE__ */ (() => {
     }
 
     get onDispose(): this | undefined {
-      return this.index === released ? undefined : this
+      return this[cleanupIndex] === released ? undefined : this
     }
 
     constructor(
@@ -142,9 +142,9 @@ export const ManagedEffect = /* @__PURE__ */ (() => {
     }
 
     [disposeRegistration](): void {
-      const index = this.index
+      const index = this[cleanupIndex]
       if (index === released) return
-      this.index = released
+      this[cleanupIndex] = released
       if (this.handle) this.handle.node = undefined
       if (index >= 0 && !this.root?.destroying) {
         unregisterCleanup(this.owner ?? this.root, index, this)
@@ -230,7 +230,7 @@ export function mountManagedEffect<T, S>(
   if (node.disposed) return noopCleanup
   if (owner) {
     if (owner !== node.root) node.owner = owner
-    node.index = owner.cleanups!.length - 1
+    node[cleanupIndex] = owner.cleanups!.length - 1
   }
   // Generated template statements discard the result. Their graph and
   // lifecycle owners still perform exactly the same cleanup.

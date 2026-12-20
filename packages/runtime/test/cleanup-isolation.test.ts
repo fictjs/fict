@@ -11,6 +11,7 @@ import {
 } from '../src/index'
 import { createSignal, effectScope } from '../src/advanced'
 import { createStore } from '../src/store'
+import { cleanupGaps, type CleanupList } from '../src/cleanup-list'
 import { clearRoot, getCurrentRoot, registerErrorHandler } from '../src/lifecycle'
 import { isComponentRenderActive, runComponentRender } from '../src/render-phase'
 
@@ -25,6 +26,9 @@ describe('cleanup dependency isolation', () => {
       )
       // Move all survivors, then retire most of them without making new holes.
       for (let i = 0; i < 512; i++) stops[i]!()
+      const survivors: CleanupList = getCurrentRoot()!.cleanups
+      expect(survivors).toHaveLength(512)
+      expect(survivors[cleanupGaps]).toBeUndefined()
       for (let i = 1023; i >= 520; i--) stops[i]!()
       expect(getCurrentRoot()!.cleanups).toHaveLength(8)
       const extra = createEffect(() => () => {
@@ -39,6 +43,40 @@ describe('cleanup dependency isolation', () => {
     expect(closed.slice(-7)).toEqual([519, 518, 517, 516, 514, 513, 512])
     expect(closed).toHaveLength(1025)
     expect(new Set(closed).size).toBe(1025)
+  })
+
+  it('reuses moved effect positions without reading properties on user callbacks', () => {
+    const closed: number[] = []
+    const owner = createRoot(() => {
+      const stops = Array.from({ length: 10 }, (_, i) =>
+        createEffect(() => () => {
+          closed.push(i)
+        }),
+      )
+      const cleanup = new Proxy(
+        () => {
+          closed.push(10)
+        },
+        {
+          get() {
+            throw new Error('unexpected callback inspection')
+          },
+        },
+      )
+      onCleanup(cleanup)
+      // Compaction moves 6 through 9 and a plain cleanup into positions 0 through 4.
+      for (let i = 0; i < 6; i++) stops[i]!()
+      for (let i = 11; i < 16; i++) {
+        stops[i] = createEffect(() => () => {
+          closed.push(i)
+        })
+      }
+      // Each reused index must still address the correct owner slot.
+      for (const i of [7, 13, 8, 6, 12, 14, 7, 14]) stops[i]!()
+      expect(getCurrentRoot()!.cleanups.length).toBeLessThanOrEqual(5)
+    })
+    owner.dispose()
+    expect(closed).toEqual([0, 1, 2, 3, 4, 5, 7, 13, 8, 6, 12, 14, 15, 11, 10, 9])
   })
 
   it('keeps new work registered during and after draining a sparse root', () => {
