@@ -501,7 +501,7 @@ export function createReactiveSystem({
       } else if ((depFlags & Flags.MutableDirty) === Flags.MutableDirty) {
         if (update(dep)) {
           const subs = dep.subs
-          if (subs !== undefined && subs.nextSub !== undefined) {
+          if (subs && (subs !== link || subs.nextSub)) {
             customShallowPropagate(subs)
           }
           dirty = true
@@ -514,7 +514,8 @@ export function createReactiveSystem({
             continue
           }
         } else {
-          if (link.prevSub !== link) {
+          // Keep the continuation even if the sole reader is replaced.
+          if (link.prevSub !== link || link.nextDep) {
             stack = { value: link, prev: stack }
           }
           link = dep.deps
@@ -533,17 +534,19 @@ export function createReactiveSystem({
       }
 
       while (checkDepth-- > 0) {
-        const firstSub = sub.subs!
-        const hasMultipleSubs = firstSub.nextSub !== undefined
-
-        if (hasMultipleSubs) {
-          link = stack!.value!
-          stack = stack!.prev
+        const firstSub = sub.subs
+        if (!firstSub) return true
+        // A getter can add or remove a subscriber during validation.
+        // Take the saved path only at the node where it was recorded.
+        if (stack?.value?.dep === sub) {
+          link = stack.value
+          stack = stack.prev
         } else link = firstSub
 
         if (dirty) {
           if (update(sub)) {
-            if (hasMultipleSubs) customShallowPropagate(firstSub)
+            const current = sub.subs
+            if (current && (current !== link || current.nextSub)) customShallowPropagate(current)
             sub = link.sub
             continue
           }
@@ -949,7 +952,7 @@ function checkDirty(firstLink: Link, sub: ReactiveNode): boolean {
     const dep = link.dep
     const flags = dep.flags
     if ((flags & Flags.MutableDirty) === Flags.MutableDirty) {
-      if (refreshDirtyDependency(dep)) return true
+      if (refreshDirtyDependency(dep, link)) return true
     } else if (memoGraph && (flags & Flags.MutablePending) === Flags.MutablePending) {
       return memoGraph.check(link, sub)
     }
@@ -959,13 +962,15 @@ function checkDirty(firstLink: Link, sub: ReactiveNode): boolean {
   return false
 }
 
-function refreshDirtyDependency(dep: ReactiveNode): boolean {
+function refreshDirtyDependency(dep: ReactiveNode, link: Link): boolean {
   // Before the first computed node, mutable dependencies can only be
   // signals. Keep the cached-failure path with the optional memo graph.
   const changed = memoGraph ? memoGraph.update(dep) : updateSignal(dep as SignalNode)
   if (!changed) return false
   const subs = dep.subs
-  if (subs?.nextSub) shallowPropagate(subs)
+  // Equality can detach this reader. Skip propagation only when the
+  // reader we're already checking is still the sole subscriber.
+  if (subs && (subs !== link || subs.nextSub)) shallowPropagate(subs)
   return true
 }
 
@@ -982,7 +987,7 @@ function checkDirtyGraph(firstLink: Link, sub: ReactiveNode): boolean {
     if (sub.flags & Flags.Dirty) {
       dirty = true
     } else if ((depFlags & Flags.MutableDirty) === Flags.MutableDirty) {
-      dirty = refreshDirtyDependency(dep)
+      dirty = refreshDirtyDependency(dep, link)
     } else if ((depFlags & Flags.MutablePending) === Flags.MutablePending) {
       if (!dep.deps) {
         // No dependencies to check, skip this node
@@ -992,7 +997,8 @@ function checkDirtyGraph(firstLink: Link, sub: ReactiveNode): boolean {
           continue
         }
       } else {
-        if (link.prevSub !== link) {
+        // Only unbranched chains can return through the sole reader.
+        if (link.prevSub !== link || link.nextDep) {
           stack = { value: link, prev: stack }
         }
         link = dep.deps
@@ -1011,20 +1017,20 @@ function checkDirtyGraph(firstLink: Link, sub: ReactiveNode): boolean {
     }
 
     while (checkDepth-- > 0) {
-      const firstSub = sub.subs!
-      const hasMultipleSubs = firstSub.nextSub !== undefined
-
-      if (hasMultipleSubs) {
-        link = stack!.value!
-        stack = stack!.prev
-      } else {
-        link = firstSub
-      }
+      const firstSub = sub.subs
+      if (!firstSub) return true
+      // A getter can add or remove a subscriber during validation.
+      // Take the saved path only at the node where it was recorded.
+      if (stack?.value?.dep === sub) {
+        link = stack.value
+        stack = stack.prev
+      } else link = firstSub
 
       if (dirty) {
         const changed = updateDependency(sub)
         if (changed) {
-          if (hasMultipleSubs) shallowPropagate(firstSub)
+          const current = sub.subs
+          if (current && (current !== link || current.nextSub)) shallowPropagate(current)
           sub = link.sub
           continue
         }

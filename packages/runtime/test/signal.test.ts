@@ -26,6 +26,7 @@ import {
   effectScope as rawEffectScope,
   effectWithCleanup as rawEffectWithCleanup,
   getActiveSub,
+  ReactiveFlags,
   signal as rawSignal,
 } from '../src/signal'
 
@@ -37,6 +38,111 @@ const tick = () =>
   )
 
 describe('signal runtime robustness', () => {
+  it('checks later inputs when an inner memo loses a subscriber during validation', () => {
+    const source = createSignal(0)
+    const other = createSignal(0)
+    const seen: number[][] = []
+    const owner = createRoot(() => {
+      let stop: () => void
+      const child = createMemo(() => {
+        const next = source()
+        if (next === 2) stop()
+        return next
+      })
+      const middle = createMemo(() => child())
+      const parity = createMemo(() => middle() % 2)
+      createEffect(() => {
+        seen.push([parity(), other()])
+      })
+      createEffect(() => {
+        parity()
+      })
+      stop = createEffect(() => {
+        middle()
+      })
+    })
+
+    batch(() => {
+      source(2)
+      other(1)
+    })
+    batch(() => source(3))
+    owner.dispose()
+    expect(seen).toEqual([
+      [0, 0],
+      [0, 1],
+      [1, 1],
+    ])
+  })
+
+  it.each(['adds', 'replaces'])('keeps later inputs when an update %s a subscriber', mode => {
+    const { Mutable, Dirty, Pending, Watching } = ReactiveFlags
+    const input = createScopeNode()
+    const memo = createScopeNode()
+    const owner = createScopeNode()
+    const extra = createScopeNode()
+    const other = createScopeNode()
+    input.flags = Mutable | Dirty
+    memo.flags = Mutable | Pending
+    owner.flags = Watching | Pending
+    extra.flags = Watching
+    other.flags = Mutable | Dirty
+    const graph = createReactiveSystem({
+      update(node) {
+        if (node === input) {
+          if (mode === 'replaces') graph.unlink(owner.deps!)
+          graph.link(memo, extra, 1)
+        }
+        return node !== memo
+      },
+      notify() {},
+      unwatched() {},
+    })
+    graph.link(input, memo, 1)
+    graph.link(memo, owner, 1)
+    graph.link(other, owner, 1)
+    expect(graph.checkDirty(owner.deps!, owner)).toBe(true)
+    expect(memo.subs!.prevSub).toBe(extra.deps)
+  })
+
+  it.each(['signal', 'memo'])(
+    'notifies the surviving reader when the first one stops during %s validation',
+    kind => {
+      const seen: number[] = []
+      let stop: () => void
+      let writing = false
+      const source = rawSignal(0, {
+        equals(previous, next) {
+          if (kind === 'signal' && !writing) stop()
+          return previous === next
+        },
+      })
+      const read =
+        kind === 'signal'
+          ? source
+          : rawComputed(() => {
+              const value = source()
+              if (value === 1) stop()
+              return value
+            })
+      stop = rawEffect(() => {
+        read()
+      })
+      const stopLast = rawEffect(() => {
+        seen.push(read())
+      })
+      rawBatch(() => {
+        writing = true
+        source(1)
+        writing = false
+      })
+      rawBatch(() => source(2))
+      stop()
+      stopLast()
+      expect(seen).toEqual([0, 1, 2])
+    },
+  )
+
   it('switches live subscribers from direct signals to a newly created memo chain', () => {
     const first = createSignal(1)
     const second = createSignal(10)
