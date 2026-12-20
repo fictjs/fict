@@ -116,7 +116,38 @@ if (results.join(',') !== '2,6') throw new Error('Bundled state did not update')
   ) {
     fail('Production state bundle retained root inspection hooks.')
   }
+  if (code.includes('high-usage-window') || code.includes('This indicates a reactive cycle')) {
+    fail('Production state bundle retained unused cycle diagnostics.')
+  }
   await import(pathToFileURL(outfile).href)
+
+  const configured = path.join(smokeDir, 'configured.mjs')
+  await build({
+    ...production,
+    stdin: {
+      resolveDir: smokeDir,
+      contents: `import { batch, createEffect } from '@fictjs/runtime'
+import { createSignal, setCycleProtectionOptions } from '@fictjs/runtime/advanced'
+const value = createSignal(0)
+let runs = 0
+const stop = createEffect(() => {
+  const next = value()
+  if (next && ++runs < 10) value(next + 1)
+})
+setCycleProtectionOptions({ enabled: true, devMode: true, maxEffectRunsPerFlush: 2 })
+try {
+  batch(() => value(1))
+  throw new Error('Production cycle limit was ignored')
+} catch (error) {
+  if (!String(error).includes('flush-budget-exceeded') || runs !== 2) throw error
+} finally {
+  stop()
+}
+`,
+    },
+    outfile: configured,
+  })
+  await import(pathToFileURL(configured).href)
 }
 
 try {

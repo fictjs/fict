@@ -100,6 +100,57 @@ describe('cycle guard defaults', () => {
     mod.endFlushGuard()
   })
 
+  it('applies late production limits to effects and roots already in progress', async () => {
+    const mod = await loadCycleGuardForEnv('production')
+    const root = {}
+    const effect = {}
+    mod.beginFlushGuard()
+    expect(mod.beforeEffectRunGuard(effect)).toBe(true)
+    expect(mod.enterRootGuard(root)).toBe(true)
+
+    mod.setCycleProtectionOptions({
+      enabled: true,
+      devMode: true,
+      maxEffectRunsPerFlush: 1,
+      maxRootReentrantDepth: 1,
+      enableWindowWarning: false,
+    })
+    expect(mod.beforeEffectRunGuard({})).toBe(true)
+    expect(() => mod.beforeEffectRunGuard(effect)).toThrow('flush-budget-exceeded')
+    expect(() => mod.enterRootGuard(root)).toThrow('root-reentry')
+    mod.exitRootGuard(root)
+    mod.endFlushGuard()
+
+    mod.beginFlushGuard()
+    expect(mod.enterRootGuard(root)).toBe(true)
+    expect(mod.beforeEffectRunGuard(effect)).toBe(true)
+    mod.exitRootGuard(root)
+    mod.endFlushGuard()
+  })
+
+  it('retains the current peak when configuring a production window mid-flush', async () => {
+    const mod = await loadCycleGuardForEnv('production')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    mod.beginFlushGuard()
+    expect(mod.beforeEffectRunGuard()).toBe(true)
+    mod.setCycleProtectionOptions({
+      enabled: true,
+      windowSize: 1,
+      highUsageRatio: 0.5,
+      maxEffectRunsPerFlush: 2,
+      enableBackoffWarning: true,
+    })
+    mod.endFlushGuard()
+    expect(warn).toHaveBeenCalledWith('[fict] cycle protection triggered: high-usage-window', {
+      windowSize: 1,
+      ratio: 0.5,
+    })
+    mod.beginFlushGuard()
+    expect(mod.beforeEffectRunGuard()).toBe(true)
+    mod.endFlushGuard()
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
   it('suppresses duplicate warnings only until the root unwinds', async () => {
     const mod = await loadCycleGuardForEnv('production')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
