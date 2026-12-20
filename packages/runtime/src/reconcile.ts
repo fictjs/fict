@@ -24,11 +24,14 @@ export default function reconcileArrays(parent: ParentNode, previous: Node[], ne
     }
     if (start < end) moveChildBefore(parent, next[start]!, anchor)
   } else if (start === oldEnd) {
+    // Keep the insertion range stable even if a DOM callback mutates next.
     const added = next.slice(start, end)
     const fragment = !added.some(node => node.parentNode === parent)
       ? parent.ownerDocument?.createDocumentFragment()
       : null
-    for (const child of added) moveChildBefore(fragment ?? parent, child, fragment ? null : anchor)
+    const host = fragment ?? parent
+    const before = fragment ? null : anchor
+    for (let i = 0; i < added.length; i++) moveChildBefore(host, added[i]!, before)
     if (fragment) parent.insertBefore(fragment, anchor)
   } else {
     reorderRange(parent, previous, next, start, oldEnd, end, anchor)

@@ -108,6 +108,37 @@ describe('reconcileArrays', () => {
     expect(Array.from(parent.childNodes)).toEqual(next)
   })
 
+  it('preserves a focused sibling when adding it alongside new nodes inside a range', () => {
+    const start = document.createComment('start')
+    const end = document.createComment('end')
+    const field = document.createElement('input')
+    Object.defineProperty(parent, 'moveBefore', { value: undefined })
+    parent.append(start, end, field)
+    document.body.append(parent)
+    try {
+      field.value = 'draft'
+      field.focus()
+      field.setSelectionRange(1, 3, 'backward')
+      const next = [
+        start,
+        document.createTextNode('before'),
+        field,
+        document.createTextNode('after'),
+        end,
+      ]
+      reconcileArrays(parent, [start, end], next)
+      expect([...parent.childNodes]).toEqual(next)
+      expect(document.activeElement).toBe(field)
+      expect([field.selectionStart, field.selectionEnd, field.selectionDirection]).toEqual([
+        1,
+        3,
+        'backward',
+      ])
+    } finally {
+      parent.remove()
+    }
+  })
+
   it('keeps a retained input focused across permutations without a native state-preserving move', () => {
     document.body.append(parent)
     Object.defineProperty(parent, 'moveBefore', { value: undefined })
