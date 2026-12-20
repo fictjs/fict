@@ -800,7 +800,8 @@ function propagateGraph(firstLink: Link): void {
       continue
     }
 
-    while (stack !== undefined) {
+    // Only following a computed node's subscribers can push this stack.
+    while (memoGraph && stack !== undefined) {
       link = stack.value!
       stack = stack.prev
       if (link !== undefined) {
@@ -2914,7 +2915,7 @@ function checkSelectorDependencies(node: ReactiveNode): void {
       const dep = link.dep
       link = link.nextDep
       const selector = isKeyedSignal(dep) ? dep.keyMap.selector : undefined
-      const child = selector ?? ('getter' in dep && dep.getter ? dep : undefined)
+      const child = selector ?? (memoGraph && 'getter' in dep && dep.getter ? dep : undefined)
       if (!child || child.flags & Flags.Running || seen.has(child)) continue
       if (selector ? hasPendingOwner(selector) : child.flags & Flags.Dirty) continue
       seen.add(child)
