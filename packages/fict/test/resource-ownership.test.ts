@@ -26,51 +26,62 @@ const request = () => {
 
 const collect = (globalThis as typeof globalThis & { gc?: () => void }).gc
 
-it.skipIf(!collect).each(['read', 'prefetch', 'invalidate', 'prefetch-invalidate'])(
-  'disconnects the aborted %s cache from an unresponsive transport',
-  async mode => {
-    const held = request()
-    const retained = (() => {
-      const args = { payload: new Uint8Array(1024 * 1024) }
-      const query = resource<string, typeof args>({
-        key: 'stable',
-        suspense: false,
-        cache: { mode: mode === 'invalidate' ? 'memory' : 'none' },
-        fetch({ signal }) {
-          held.signal = signal
-          return held.promise
-        },
-      })
-      if (mode === 'prefetch-invalidate') {
-        query.prefetch(args)
-        query.invalidate()
-      } else {
-        const owner = createRoot(() => {
-          if (mode === 'prefetch') query.prefetch(args)
-          else query.read(args)
-        })
-        owner.dispose()
-        if (mode === 'invalidate') query.invalidate()
+// Keep the fetcher separate from the caller's arguments. An AbortError
+// can hold the abort call stack, including the resource, until formatted.
+function createQuery(held: ReturnType<typeof request>, cached: boolean) {
+  const fetch = ({ signal }: { signal: AbortSignal }) => {
+    held.signal = signal
+    return held.promise
+  }
+  const query = resource<string, { payload: Uint8Array }>({
+    key: 'stable',
+    suspense: false,
+    cache: { mode: cached ? 'memory' : 'none' },
+    fetch,
+  })
+  return { query, fetch: new WeakRef(fetch) }
+}
+
+for (const retainSignal of [false, true]) {
+  it.skipIf(!collect).each(['read', 'prefetch', 'invalidate', 'prefetch-invalidate'])(
+    `disconnects aborted %s inputs from a pending transport (keep signal = ${retainSignal})`,
+    async mode => {
+      const held = request()
+      const retained = (() => {
+        const { query, fetch } = createQuery(held, mode === 'invalidate')
+        const args = { payload: new Uint8Array(1024 * 1024) }
+        if (mode === 'prefetch-invalidate') {
+          query.prefetch(args)
+          query.invalidate()
+        } else {
+          const owner = createRoot(() => {
+            if (mode === 'prefetch') query.prefetch(args)
+            else query.read(args)
+          })
+          owner.dispose()
+          if (mode === 'invalidate') query.invalidate()
+        }
+        return { fetch, args: new WeakRef(args) }
+      })()
+      try {
+        expect(held.signal?.aborted).toBe(true)
+        if (!retainSignal) held.signal = undefined
+        for (let i = 0; i < 4; i++) {
+          await new Promise(resolve => setTimeout(resolve, 0))
+          collect!()
+        }
+        expect(retained.args.deref() === undefined).toBe(true)
+        if (retainSignal) expect(held.signal?.aborted).toBe(true)
+        else expect(retained.fetch.deref() === undefined).toBe(true)
+      } finally {
+        // The transport may outlive the reader and ignore cancellation completely.
+        if (retainSignal) held.resolve('late')
+        else held.reject(new Error('late failure'))
+        await drain()
       }
-      return new WeakRef(args)
-    })()
-    try {
-      expect(held.signal?.aborted).toBe(true)
-      // Keep the unresponsive request alive in isolation. A platform AbortError
-      // can separately hold the abort call stack until its first formatting.
-      held.signal = undefined
-      for (let i = 0; i < 4; i++) {
-        await new Promise(resolve => setTimeout(resolve, 0))
-        collect!()
-      }
-      expect(retained.deref() === undefined).toBe(true)
-    } finally {
-      // The transport may outlive the reader and ignore cancellation completely.
-      held.reject(new Error('late failure'))
-      await drain()
-    }
-  },
-)
+    },
+  )
+}
 
 it.each(['graph', 'legacy', 'plain'])(
   'no-cache %s readers cancel only after the last owner leaves',

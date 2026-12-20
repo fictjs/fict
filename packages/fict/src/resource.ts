@@ -245,6 +245,15 @@ function releasePrefetches(flight: ResourceFlight): void {
   for (const release of releases) void Promise.resolve().then(release)
 }
 
+// A disposed result or an externally retained abort signal may outlive
+// the last reader. Drop inputs needed only to compare live generations.
+function disposeEntry<T, Args>(entry: ResourceEntry<T, Args>): void {
+  entry.lastArgs = undefined
+  entry.lastReset = undefined
+  entry.legacyPending = undefined
+  entry.source.dispose()
+}
+
 const defaultCacheOptions: Required<ResourceCacheOptions> = {
   mode: 'memory',
   scope: 'request',
@@ -501,7 +510,7 @@ export function resource<T, Args = void>(
           try {
             entry.inFlight?.cancel()
           } finally {
-            entry.source.dispose()
+            disposeEntry(entry)
           }
         }
       }
@@ -641,7 +650,7 @@ export function resource<T, Args = void>(
 
   const invalidateEntry = (entry: ResourceEntry<T, Args>) => {
     entry.inFlight?.cancel()
-    entry.source.dispose()
+    disposeEntry(entry)
     entry.version(untrack(() => entry.version()) + 1)
     entry.expiresAt = Date.now() - 1
   }
