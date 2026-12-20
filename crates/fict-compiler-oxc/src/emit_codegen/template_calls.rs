@@ -327,25 +327,62 @@ impl<'a> AstRewriter<'a, '_> {
 
     // Only the synchronous initializer can consume a snapshot. A getter
     // retained by a handler must see later values even inside untrack.
-    pub(super) fn has_snapshot_item(&self, render: &Expression<'_>, reads: &[SourceSpan]) -> bool {
+    pub(super) fn specialize_snapshot_item(
+        &mut self,
+        render: &mut Expression<'a>,
+        reads: &[SourceSpan],
+        needs_index: bool,
+        callee: &mut Expression<'a>,
+    ) -> bool {
         let [read] = reads else {
             return false;
         };
         let Expression::ArrowFunctionExpression(callback) = render else {
             return false;
         };
-        let Some(Statement::VariableDeclaration(decl)) = callback.body.statements.first() else {
-            return false;
-        };
-        let Some(Expression::CallExpression(call)) =
-            decl.declarations.first().and_then(|d| d.init.as_ref())
+        let Some(Statement::VariableDeclaration(decl)) = callback.body.statements.first_mut()
         else {
             return false;
         };
-        matches!((&call.callee,call.arguments.as_slice()),
-            (Expression::Identifier(callee), [Argument::Identifier(id)])
-            if read.start()==id.span.start && read.end()==id.span.end
-                && self.semantic_identities.binding_for_reference(callee).is_some_and(|b|self.template_calls.untrack.contains(&b)))
+        let Some(init) = decl.declarations.first_mut().and_then(|d| d.init.as_mut()) else {
+            return false;
+        };
+        let Expression::CallExpression(call) = init else {
+            return false;
+        };
+        let (Expression::Identifier(untrack), [Argument::Identifier(item)]) =
+            (&call.callee, call.arguments.as_slice())
+        else {
+            return false;
+        };
+        if call.optional
+            || read.start() != item.span.start
+            || read.end() != item.span.end
+            || !self
+                .semantic_identities
+                .binding_for_reference(untrack)
+                .is_some_and(|b| self.template_calls.untrack.contains(&b))
+        {
+            return false;
+        }
+        // The captured value itself may be callable. Use the same namespace
+        // probe to choose both the renderer ABI and the initializer. Runtimes
+        // with only accessor support must still perform the untracked read.
+        if !needs_index {
+            let raw = self.local_ref(item.span, item.name.as_str());
+            let fallback = callee.take_in(&self.allocator);
+            *callee = self.template_method("__fictSnapshotList", fallback);
+            let method = &self.template_calls.methods["__fictSnapshotList"];
+            let span = init.span();
+            *init = Expression::new_conditional_expression(
+                span,
+                self.local_ref(span, &method.available),
+                raw,
+                init.take_in(&self.allocator),
+                &AstBuilder::new(self.allocator),
+            );
+        }
+        true
     }
 
     // Legacy insert needs its materializer even for primitive text: the

@@ -3903,12 +3903,31 @@ mod tests {
         assert_emitted(
             &output,
             &[
-                "const snapshot = peek(item);",
+                "__fictSnapshotListAvailable ? __fictSnapshotList : __fictTemplateListAvailable ? __fictTemplateList : createKeyedList",
+                "const snapshot = __fictSnapshotListAvailable ? item : peek(item);",
                 "const snapshot = peek(() => item);",
             ],
         );
         let flag = r#""html", false, true)"#;
         assert_emitted(&output, &[flag]);
+        let indexed = source
+            .replace("item => {", "(item, index) => {")
+            .replace("{snapshot.id}", "{snapshot.id + index}");
+        let indexed = compile(request(&indexed, "indexed-snapshot.tsx"));
+        assert_emitted(&indexed, &[flag, "const snapshot = peek(item);"]);
+        assert_omitted(&indexed, &["__fictSnapshotList"]);
+        let reserved = source.replace(
+            "export function List()",
+            "export function List(__fictSnapshotListAvailable, __fictSnapshotList)",
+        );
+        let reserved = compile(request(&reserved, "reserved-snapshot.tsx"));
+        assert_emitted(
+            &reserved,
+            &[
+                "__fictSnapshotListAvailable_ ? __fictSnapshotList_ :",
+                "const snapshot = __fictSnapshotListAvailable_ ? item : peek(item);",
+            ],
+        );
         for code in [
             source.replace("{snapshot.id}", "{snapshot.id + item.id}"),
             source.replace(
@@ -3918,7 +3937,7 @@ mod tests {
         ] {
             let live = compile(request(&code, "mixed-reads.tsx"));
             assert_emitted(&live, &["__fictTemplateList", "peek(item)"]);
-            assert_omitted(&live, &[flag]);
+            assert_omitted(&live, &[flag, "__fictSnapshotList"]);
         }
         for code in [
             source.replace("List()", "List(peek)"),
@@ -3927,7 +3946,7 @@ mod tests {
             source.replace("() => item", "(value = side()) => item"),
         ] {
             let other = compile(request(&code, "preserved.tsx"));
-            assert_omitted(&other, &["peek(item)", flag]);
+            assert_omitted(&other, &["peek(item)", flag, "__fictSnapshotList"]);
             assert_emitted(&other, &["=> item()"]);
         }
     }

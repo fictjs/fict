@@ -585,6 +585,30 @@ function rowNodes(
 // the VNode renderer. Keep these imports out of a template-only bundle.
 const listFallback = { validate: isNodeLike, nodes: rowNodes, insert, createElement }
 
+/** @internal Only a single synchronous, untracked item read and no index.
+ * The same renderer receives accessor arguments on older runtimes. */
+export function __fictSnapshotList<T>(
+  getItems: () => T[],
+  keyFn: (item: T, index: number) => string | number,
+  renderItem: (item: T, index: number, key: ListKey) => Node,
+  _needsIndex: false,
+  start: Comment,
+  end: Comment,
+  skipHoles: boolean,
+  namespace: Exclude<ListNamespaceContext, 'parent' | null | undefined>,
+): KeyedListBinding {
+  return createFineGrainedKeyedList(
+    { getItems, keyFn, renderItem, hostRoot: getCurrentRoot() },
+    false,
+    start,
+    end,
+    skipHoles,
+    namespace,
+    undefined,
+    true,
+  )
+}
+
 /** @internal A statically dispatched array with a fixed DOM template row. */
 export function __fictTemplateList<T>(
   getItems: () => T[],
@@ -600,13 +624,12 @@ export function __fictTemplateList<T>(
   snapshot?: boolean,
 ): KeyedListBinding {
   return createFineGrainedKeyedList(
-    { getItems, keyFn, renderItem, hostRoot: getCurrentRoot() },
+    { getItems, keyFn, renderItem: withRowReaders(renderItem), hostRoot: getCurrentRoot() },
     needsIndex,
     start,
     end,
     skipHoles,
     namespace,
-    false,
     undefined,
     snapshot,
   )
@@ -638,13 +661,18 @@ export function createKeyedList<T>(
   const resolvedNeedsIndex =
     arguments.length >= 4 ? !!needsIndex : renderItem.length > 1 /* has index param */
   return createFineGrainedKeyedList(
-    { getItems, keyFn, renderItem, hostRoot: getCurrentRoot() },
+    {
+      getItems,
+      keyFn,
+      renderItem: withRowReaders(renderItem),
+      mappedItem: mapDispatch ? renderItem : undefined,
+      hostRoot: getCurrentRoot(),
+    },
     resolvedNeedsIndex,
     startMarker,
     endMarker,
     !!skipHoles,
     namespace,
-    !!mapDispatch,
     listFallback,
   )
 }
@@ -659,10 +687,24 @@ function inheritsArrayMap(value: unknown): value is unknown[] {
   )
 }
 
+// Adapt once per list. Only the accessor ABI needs to construct readers
+// for a row. Keep escaped readers isolated from the other row arguments.
+function withRowReaders<T>(render: FineGrainedRenderItem<T>): ListInputs<T>['renderItem'] {
+  return (item, index, key, cell, indexSig) =>
+    render(cell ? itemReader(cell) : staticReader(item), indexSig ?? staticReader(index), key)
+}
+
 interface ListInputs<T> {
   getItems: () => T[]
   keyFn: (item: T, index: number) => ListKey
-  renderItem: FineGrainedRenderItem<T>
+  renderItem: (
+    item: T,
+    index: number,
+    key: ListKey,
+    cell?: ItemCell<T>,
+    indexSig?: Signal<number>,
+  ) => FictNode
+  mappedItem?: FineGrainedRenderItem<T> | undefined
   hostRoot: RootContext | undefined
 }
 
@@ -673,7 +715,6 @@ function createFineGrainedKeyedList<T>(
   endOverride?: Comment,
   skipHoles = false,
   namespace?: ListNamespaceContext,
-  mapDispatch?: boolean,
   fallback?: typeof listFallback,
   snapshot?: boolean,
 ): KeyedListBinding {
@@ -703,7 +744,7 @@ function createFineGrainedKeyedList<T>(
     duplicate: DuplicateListKey | undefined,
     item: T,
     index: number,
-    render: FineGrainedRenderItem<T>,
+    render: ListInputs<T>['renderItem'],
     hostRoot?: RootContext,
     namespaceParent?: Node | null,
   ): KeyedBlock<T> {
@@ -735,15 +776,11 @@ function createFineGrainedKeyedList<T>(
 
     try {
       try {
-        const rendered = render(
-          cell ? itemReader(cell) : staticReader(item),
-          indexSig ?? staticReader(index),
-          key,
-        )
+        const rendered = render(item, index, key, cell, indexSig)
         if (fallback) {
           nodes = fallback.nodes(rendered, nodeOwnerDocument, namespace, namespaceParent)
         } else {
-          // Only __fictTemplateList accepts a renderer proven to return a DOM node.
+          // A template renderer is proven to return a DOM node.
           const node = rendered as Node
           nodes = node.nodeType === 11 ? getFragmentChildNodes(node) : node
         }
@@ -856,6 +893,7 @@ function createFineGrainedKeyedList<T>(
     parent: ParentNode & Node,
     receiver: unknown,
     renderer: typeof listFallback,
+    renderItem: FineGrainedRenderItem<T>,
   ) => {
     if (mapped) {
       mapped.receiver = receiver
@@ -866,7 +904,7 @@ function createFineGrainedKeyedList<T>(
     // first server node after the start marker as the insertion range start.
     initialHydrating = false
     if (!inputs) return
-    const { hostRoot, keyFn, renderItem } = inputs
+    const { hostRoot, keyFn } = inputs
     const state = {
       receiver,
       version: createSignal(mappedVersion),
@@ -1291,7 +1329,7 @@ function createFineGrainedKeyedList<T>(
       ? (container.startMarker.parentNode as (ParentNode & Node) | null)
       : getUsableParent()
     if (!parent) return
-    const { getItems } = inputs
+    const { getItems, mappedItem } = inputs
     batch(() => {
       const prevOrderedBlocks = container.orderedBlocks
       // Read the current branch before mutating any row or reconciliation buffer.
@@ -1299,14 +1337,14 @@ function createFineGrainedKeyedList<T>(
       if (!inputs) return
       // Only lists with dynamic map dispatch can own a mapped range.
       // Keep its teardown out of the statically dispatched array path.
-      if (mapDispatch && fallback) {
+      if (mappedItem && fallback) {
         if (!inheritsArrayMap(newItems)) {
           if (!mapped) {
             const failure = clearRows(parent)
             if (failure) throw failure.error
             if (!inputs) return
           }
-          renderMapped(parent, newItems, fallback)
+          renderMapped(parent, newItems, fallback, mappedItem)
           return
         }
         releaseMapped()
@@ -1438,7 +1476,7 @@ function createFineGrainedKeyedList<T>(
       } catch (error) {
         failure = { error }
       }
-      if (mapDispatch && fallback) {
+      if (fallback && mapped) {
         try {
           releaseMapped()
         } catch (error) {

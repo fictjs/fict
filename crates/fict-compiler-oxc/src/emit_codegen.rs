@@ -5379,22 +5379,25 @@ impl<'a> AstRewriter<'a, '_> {
         }
         let builder = AstBuilder::new(self.allocator);
         let get_items = zero_parameter_expression_arrow(self.allocator, items, span);
-        let callee = self.local_ref(span, helper);
-        let snapshot = template_row
-            && row_memo.is_none()
-            && self.has_snapshot_item(&render_callback, item_references);
-        if snapshot {
-            self.share_snapshot_readers(&mut render_callback, statements);
-        }
-        let callee = if template_row {
+        let mut callee = self.local_ref(span, helper);
+        let mut snapshot = false;
+        if template_row {
+            callee = self.template_method("__fictTemplateList", callee);
+            snapshot = row_memo.is_none()
+                && self.specialize_snapshot_item(
+                    &mut render_callback,
+                    item_references,
+                    needs_index,
+                    &mut callee,
+                );
+            if snapshot {
+                self.share_snapshot_readers(&mut render_callback, statements);
+            }
             // Snapshot readers inspect the generated arrow before it is inlined.
             if let Expression::ArrowFunctionExpression(row) = &mut render_callback {
                 self.inline_template_return(&mut row.body.statements);
             }
-            self.template_method("__fictTemplateList", callee)
-        } else {
-            callee
-        };
+        }
         let mut arguments = ArenaVec::new_in(&self.allocator);
         arguments.extend([
             Argument::from(get_items),

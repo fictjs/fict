@@ -177,6 +177,7 @@ export {
   insertNodesBefore,
   createKeyedList,
   __fictTemplateList,
+  __fictSnapshotList,
   toNodeArray,
   isNodeBetweenMarkers,
   type KeyedListBinding,

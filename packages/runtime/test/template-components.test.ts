@@ -8,6 +8,7 @@ import {
   __fictDisableSSR,
   __fictEnableSSR,
   __fictRenderTemplate,
+  __fictSnapshotList,
   __fictTemplateList,
   __fictUseContext,
   __fictUseSignal,
@@ -226,6 +227,59 @@ describe('compiled template lists', () => {
       }
     },
   )
+
+  it('passes callable snapshot values through untouched and only recreates removed keys', () => {
+    const host = document.createElement('section')
+    const start = document.createComment('start')
+    const end = document.createComment('end')
+    host.append(start, end)
+    const a = Object.assign(vi.fn(), { id: 1, label: createSignal('A') })
+    const b = Object.assign(vi.fn(), { id: 2, label: createSignal('B') })
+    const c = Object.assign(vi.fn(), { id: 1, label: createSignal('C') })
+    const rows = createSignal([a, b])
+    const created: [typeof a, number, string | number][] = []
+    const disposed: number[] = []
+    const list = __fictSnapshotList(
+      rows,
+      item => item.id,
+      (item, index, key) => {
+        created.push([item, index, key])
+        onDestroy(() => disposed.push(item.id))
+        const node = document.createElement('span')
+        bindProperty(node, 'textContent', () => item.label(), true)
+        return node
+      },
+      false,
+      start,
+      end,
+      true,
+      'html',
+    )
+    try {
+      list.flush?.()
+      const first = host.firstElementChild
+      expect(host.textContent).toBe('AB')
+      batch(() => rows([b, c]))
+      expect(host.children[1]).toBe(first)
+      expect(host.textContent).toBe('BA')
+      batch(() => a.label('A2'))
+      expect(host.textContent).toBe('BA2')
+      batch(() => rows([b]))
+      expect(disposed).toEqual([1])
+      batch(() => rows([b, c]))
+      expect(host.textContent).toBe('BC')
+      expect(host.children[1]).not.toBe(first)
+      expect(created).toEqual([
+        [a, 0, 1],
+        [b, 1, 2],
+        [c, 1, 1],
+      ])
+      for (const item of [a, b, c]) expect(item).not.toHaveBeenCalled()
+    } finally {
+      list.dispose()
+    }
+    expect(disposed.sort()).toEqual([1, 1, 2])
+  })
 
   it.each([false, true])(
     'retains the original snapshot across replacement and moves (live index = %s)',
