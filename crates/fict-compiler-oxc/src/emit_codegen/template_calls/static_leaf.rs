@@ -8,6 +8,7 @@ struct Leaf {
     root: Location,
     fields: BTreeMap<String, bool>,
     projections: BTreeSet<Location>,
+    events: BTreeSet<Location>,
 }
 
 impl Leaf {
@@ -94,10 +95,11 @@ impl Leaf {
                 JSXAttributeValue::ExpressionContainer(c) => {
                     let expr = c.expression.as_expression()?;
                     self.field(expr, parameter, event)?;
-                    if !event
-                        && key
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                    if event {
+                        self.events.insert((expr.span().start, expr.span().end));
+                    } else if key
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
                     {
                         self.projections
                             .insert((expr.span().start, expr.span().end));
@@ -298,6 +300,7 @@ pub(super) fn extend(
             plan.html_roots.insert(leaf.root);
             plan.leaf_calls.extend(locations);
             plan.strings.extend(&leaf.projections);
+            plan.events.extend(&leaf.events);
         }
     }
 }

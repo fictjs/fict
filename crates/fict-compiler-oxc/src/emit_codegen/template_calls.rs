@@ -12,6 +12,7 @@ pub(super) struct Plan {
     untrack: BTreeSet<BindingId>,
     pub(super) leaf_calls: BTreeSet<Location>,
     pub(super) strings: BTreeSet<Location>,
+    pub(super) events: BTreeSet<Location>,
     pub(super) render_calls: BTreeSet<Location>,
     pub(super) html_roots: BTreeSet<Location>,
     runtime: Option<String>,
@@ -311,6 +312,65 @@ impl<'a> AstRewriter<'a, '_> {
             create,
             &AstBuilder::new(self.allocator),
         )
+    }
+
+    // Keep the complete v1 call, including the original closure and argument
+    // count. Only the selected runtime should construct a reader.
+    pub(super) fn template_call(
+        &mut self,
+        name: &'static str,
+        args: ArenaVec<'a, Argument<'a>>,
+        fallback: Expression<'a>,
+    ) -> Expression<'a> {
+        let span = fallback.span();
+        let Expression::ConditionalExpression(mut choice) = self.template_method(name, fallback)
+        else {
+            unreachable!()
+        };
+        choice.consequent = Expression::new_call_expression(
+            span,
+            choice.consequent.take_in(&self.allocator),
+            NONE,
+            args,
+            false,
+            &AstBuilder::new(self.allocator),
+        );
+        Expression::ConditionalExpression(choice)
+    }
+
+    // A closed prop read is already wrapped in a compiler-generated getter.
+    // Forward that getter only for the option-free delegated listener ABI.
+    pub(super) fn template_event(&mut self, fallback: Expression<'a>) -> Expression<'a> {
+        let Expression::CallExpression(call) = &fallback else {
+            return fallback;
+        };
+        let [
+            element,
+            event,
+            Argument::CallExpression(marker),
+            Argument::BooleanLiteral(delegated),
+        ] = call.arguments.as_slice()
+        else {
+            return fallback;
+        };
+        let [getter @ Argument::ArrowFunctionExpression(_)] = marker.arguments.as_slice() else {
+            return fallback;
+        };
+        if !delegated.value
+            || !matches!(&marker.callee, Expression::Identifier(id)
+            if Some(id.name.as_str()) == self.active_vnode_reactive_local.as_deref())
+        {
+            return fallback;
+        }
+        let args = ArenaVec::from_array_in(
+            [
+                element.clone_in(self.allocator),
+                event.clone_in(self.allocator),
+                getter.clone_in(self.allocator),
+            ],
+            &self.allocator,
+        );
+        self.template_call("__fictTemplateEvent", args, fallback)
     }
 
     pub(super) fn template_method(

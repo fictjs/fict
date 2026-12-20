@@ -231,7 +231,6 @@ impl<'a> AstRewriter<'a, '_> {
         let Some((scope, body)) = Scope::inspect(render) else {
             return;
         };
-        let builder = AstBuilder::new(self.allocator);
         for stmt in body {
             let Statement::ExpressionStatement(stmt) = stmt else {
                 continue;
@@ -255,22 +254,7 @@ impl<'a> AstRewriter<'a, '_> {
             before.push(const_statement(self.allocator, &name, read, span));
             args.push(Argument::from(self.local_ref(span, &name)));
             args.push(Argument::from(self.local_ref(span, &scope.item)));
-            // Guard the entire call. An older runtime gets the original
-            // binding with exactly its old argument list and local closure.
-            let Expression::ConditionalExpression(mut choice) =
-                self.template_method(method, expr.take_in(&self.allocator))
-            else {
-                unreachable!()
-            };
-            choice.consequent = Expression::new_call_expression(
-                span,
-                choice.consequent.take_in(&self.allocator),
-                NONE,
-                args,
-                false,
-                &builder,
-            );
-            *expr = Expression::ConditionalExpression(choice);
+            *expr = self.template_call(method, args, expr.take_in(&self.allocator));
         }
     }
 }

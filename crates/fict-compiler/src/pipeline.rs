@@ -4062,6 +4062,30 @@ mod tests {
             1,
         );
         assert_emission_count(&result, "__fictBindStringAttribute : bindAttribute", 1);
+        assert_emission_count(
+            &result,
+            "__fictTemplateEventAvailable ? __fictTemplateEvent(",
+            1,
+        );
+        assert_emitted(
+            &result,
+            &[
+                r#""__fictTemplateEvent" in __fictTemplates"#,
+                r#""click", () => props.run)"#,
+                r#""click", __fictReactive(() => props.run), true)"#,
+            ],
+        );
+        for event in ["onFocus", "onClickCapture"] {
+            let native = compile(request(
+                &source.replace("onClick", event),
+                "native-event.tsx",
+            ));
+            assert!(!native.has_errors(), "{:?}", native.diagnostics);
+            assert_omitted(&native, &["__fictTemplateEvent"]);
+        }
+        let mut dev = request(source, "leaf.tsx");
+        dev.options.dev = true;
+        assert_omitted(&compile(dev), &["__fictTemplateEvent"]);
         let unicode = compile(request(
             &source.replace("id={props.id}", "data-é={props.id}"),
             "unicode.tsx",
@@ -4113,7 +4137,10 @@ mod tests {
                 "{code}: {}",
                 result.code
             );
-            assert_omitted(&result, &["__fictBindStringAttribute"]);
+            assert_omitted(
+                &result,
+                &["__fictBindStringAttribute", "__fictTemplateEvent"],
+            );
             assert!(
                 !result.code.contains("__fictCreateTemplate"),
                 "{code}: {}",

@@ -4550,6 +4550,11 @@ impl<'a> AstRewriter<'a, '_> {
                             false,
                             &builder,
                         );
+                    } else if delegated
+                        && options.is_empty()
+                        && self.template_calls.events.contains(&location)
+                    {
+                        call = self.template_event(call);
                     }
                     statements.push(Statement::new_expression_statement(span, call, &builder));
                 }

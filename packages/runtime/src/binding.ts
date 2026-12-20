@@ -103,15 +103,25 @@ interface ListenerEvent extends EventSlot {
   eventName: string
 }
 
-interface SnapshotDescriptor {
+interface DelegatedRegistration {
   eventName: string
   key: string
+  invoke: EventListener
+  unlink(this: IndexedListener): void
+  [disposeRegistration](): void
+}
+
+interface TemplateEvent extends DelegatedRegistration {
+  index: number
+  rootRef: RootContext | undefined
+  node: Element
+  handler: () => ListenerEvent['handler']
+}
+
+interface SnapshotDescriptor extends DelegatedRegistration {
   data: string
-  unlink(this: SnapshotEvent): void
   expand(host: InlineRow): SnapshotEvent
   handler: EventListener
-  invoke: EventListener
-  [disposeRegistration](): void
 }
 interface SnapshotEvent extends SnapshotDescriptor {
   index: number
@@ -120,7 +130,8 @@ interface SnapshotEvent extends SnapshotDescriptor {
   [EVENT_INPUT]: unknown
 }
 
-type OwnedEvent = SnapshotEvent | ListenerEvent
+type IndexedListener = SnapshotEvent | TemplateEvent
+type OwnedEvent = IndexedListener | ListenerEvent
 type Invoker<T extends OwnedEvent = ListenerEvent> = EventListener & { [EVENT_CLEANUPS]: T }
 type DelegatedHost = Element &
   Record<string, EventListener | undefined> & {
@@ -1941,9 +1952,9 @@ function snapshotEntry(
   return entry
 }
 
-// A snapshot handler can be its own root cleanup. Its stack position
+// A compiled handler can be its own root cleanup. Its stack position
 // permits early replacement without retaining a listener or receiver.
-function unlinkSnapshot(this: SnapshotEvent): void {
+function unlinkIndexedListener(this: IndexedListener): void {
   const index = this.index
   if (index >= 0) {
     this.index = -1
@@ -1954,10 +1965,44 @@ function unlinkSnapshot(this: SnapshotEvent): void {
   }
 }
 
-function releaseSnapshot(this: SnapshotEvent): void {
+function releaseIndexedListener(this: IndexedListener): void {
   if (this.index < 0) return
   this.index = -1
   removeOwnedEvent(this)
+}
+
+function installDelegatedEntry(entry: IndexedListener): void {
+  const { node, key, rootRef } = entry
+  entry.invoke = invokeListener.bind(entry)
+  setDelegatedListener(node as DelegatedHost, key, entry)
+  if (rootRef) {
+    entry.index = rootRef.cleanups.length
+    registerRootCleanup(entry)
+  }
+}
+
+/** @internal A compiler-created getter for a delegated event in a closed
+ * template. Read it at dispatch time, preserving the ordinary listener slot
+ * and the registration root without a reactive marker or a group drain. */
+export function __fictTemplateEvent(
+  node: Element,
+  eventName: string,
+  handler: () => EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
+): void {
+  const rootRef = getCurrentRoot()
+  const key = delegatedKey(eventName)
+  delegateEvent(eventName, resolveDelegationDocument(node, rootRef))
+  installDelegatedEntry({
+    node,
+    key,
+    eventName,
+    rootRef,
+    handler,
+    index: -1,
+    invoke: invokeListener,
+    unlink: unlinkIndexedListener,
+    [disposeRegistration]: releaseIndexedListener,
+  })
 }
 
 // The compiler hoists the callback. Its key, data property and shared
@@ -1984,10 +2029,10 @@ export function __fictRowEvent<T>(
       key,
       data: key + 'Data',
       expand: expandRow,
-      unlink: unlinkSnapshot,
+      unlink: unlinkIndexedListener,
       handler: handler as EventListener,
       invoke: invokeListener,
-      [disposeRegistration]: releaseSnapshot,
+      [disposeRegistration]: releaseIndexedListener,
     }
     if ((DelegatedEventNames as readonly string[]).includes(eventName)) {
       snapshotDescriptors.set(handler, descriptor)
@@ -2018,13 +2063,7 @@ export function __fictRowEvent<T>(
     registerRootCleanup(row)
     return
   }
-  const entry = snapshotEntry(descriptor, node, rootRef, item)
-  entry.invoke = invokeListener.bind(entry)
-  setDelegatedListener(host, key, entry)
-  if (rootRef) {
-    entry.index = rootRef.cleanups.length
-    registerRootCleanup(entry)
-  }
+  installDelegatedEntry(snapshotEntry(descriptor, node, rootRef, item))
 }
 
 // Most elements have just one owned listener. Store its registration next
@@ -2058,10 +2097,10 @@ function setDelegatedListener(
   }
 }
 
-// A snapshot owns a separate stack entry. Adjacent ordinary listeners
+// Compiled listeners own separate stack entries. Adjacent ordinary listeners
 // share a cleanup until the next unrelated root callback.
 function unlinkEvent(entry: OwnedEvent): void {
-  if (EVENT_INPUT in entry) return entry.unlink()
+  if (disposeRegistration in entry) return entry.unlink()
   if (entry.binding) entry.binding.current = undefined
   const { prev, next, rootRef } = entry
   entry.prev = entry.next = undefined
@@ -2370,15 +2409,19 @@ function invokeInRoot(entry: OwnedEvent, event: Event): void {
 }
 
 function dispatchListener(entry: OwnedEvent, event: Event): void {
-  const { node, rootRef, handler } = entry
+  const { node, rootRef } = entry
   try {
     if (EVENT_INPUT in entry) {
-      const execute = handler as (input: unknown) => void
+      const execute = entry.handler as (input: unknown) => void
       execute(entry[EVENT_INPUT])
       return
     }
     // A reactive handler can select either a callback or a data tuple.
-    const current = unwrap<typeof handler>(handler)
+    let current: ListenerEvent['handler']
+    if (disposeRegistration in entry) {
+      const read = entry.handler
+      current = read()
+    } else current = unwrap<ListenerEvent['handler']>(entry.handler)
     if (Array.isArray(current)) invokeEventTuple(current as EventHandlerTuple, event, node)
     else callEventHandler(current, event, node)
   } catch (err) {
