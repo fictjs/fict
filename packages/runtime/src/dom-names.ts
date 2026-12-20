@@ -17,6 +17,20 @@ const simpleAttribute = /^[A-Za-z_][-A-Za-z_0-9]*$/
 
 /** @internal The compiler narrows template strings to plain HTML names. */
 export function assertSimpleAttribute(name: string): void {
+  // Mirror the fixed HTML names in the compiler's literal leaf analysis.
+  // Bundlers can fold these comparisons for a constant key. Projections such
+  // as data-* and aria-* still need the complete simple-name check.
+  if (
+    name === 'id' ||
+    name === 'class' ||
+    name === 'title' ||
+    name === 'type' ||
+    name === 'role' ||
+    name === 'name' ||
+    name === 'href' ||
+    name === 'for'
+  )
+    return
   if (typeof name !== 'string' || !simpleAttribute.test(name))
     throwDOMNameError('attribute', name, 'InvalidCharacterError')
 }

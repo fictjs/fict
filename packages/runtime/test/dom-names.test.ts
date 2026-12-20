@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { assertSimpleAttribute } from '../src/dom-names'
 import { createElement } from '../src/index'
 import {
   SVGElements,
@@ -39,6 +40,27 @@ function expectNamespaceError(fn: () => unknown): void {
 }
 
 describe('DOM name handling', () => {
+  it('validates template projections even when a name starts with a known attribute', () => {
+    for (const name of [
+      'id',
+      'class',
+      'title',
+      'type',
+      'role',
+      'name',
+      'href',
+      'for',
+      'aria-label',
+      'data-row_2',
+    ]) {
+      assertSimpleAttribute(name)
+      expectInvalidCharacterError(() => assertSimpleAttribute(name + ' x'))
+      expectInvalidCharacterError(() => assertSimpleAttribute(name + ':value'))
+    }
+    expectInvalidCharacterError(() => assertSimpleAttribute('1id'))
+    expectInvalidCharacterError(() => assertSimpleAttribute(''))
+  })
+
   it.each(['1div', 'div name', 'div><script data-fict-xss="tag">', 'svg/onload'])(
     'rejects an invalid dynamic element name before DOM creation: %s',
     name => {
