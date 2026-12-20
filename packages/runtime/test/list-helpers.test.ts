@@ -872,6 +872,18 @@ describe('List Helpers', () => {
       expect(result).toBe(array)
     })
 
+    it('checks user-provided fragments before accepting claimed nodes', () => {
+      const fragment = document.createDocumentFragment()
+      const actual = fragment.appendChild(document.createTextNode('actual'))
+      const claimed = document.createTextNode('claimed')
+      Object.defineProperty(fragment, Symbol.for('fict:hydration-fragment-nodes'), {
+        value: [claimed],
+      })
+      expect(toNodeArray(fragment)[0]).toBe(claimed)
+      Object.defineProperty(fragment, 'nodeType', { value: 1 })
+      expect(toNodeArray(fragment)[0]).toBe(actual)
+    })
+
     it('toNodeArray converts DocumentFragment to array', () => {
       const frag = document.createDocumentFragment()
       const div1 = document.createElement('div')

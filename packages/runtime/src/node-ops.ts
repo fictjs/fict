@@ -11,7 +11,9 @@ import { syncSelectValue } from './select-value'
 
 const HYDRATED_FRAGMENT_NODES = Symbol.for('fict:hydration-fragment-nodes')
 const HYDRATED_INSERT_START = Symbol('fict:hydration-insert-start')
-const DOCUMENT_FRAGMENT_NODE = 11
+const enum NodeType {
+  Fragment = 11,
+}
 
 type HydratedFragment = DocumentFragment & { [HYDRATED_FRAGMENT_NODES]?: Node[] }
 type HydratedTemplateNode = Node & { [HYDRATED_TEMPLATE_NODE]?: Node }
@@ -26,7 +28,7 @@ export function takeHydratedInsertStart(marker: Node): Node | undefined {
 }
 
 function getHydratedFragmentNodes(node: Node): Node[] | undefined {
-  return node.nodeType === DOCUMENT_FRAGMENT_NODE ? claimedNodes(node) : undefined
+  return node.nodeType === NodeType.Fragment ? claimedNodes(node) : undefined
 }
 
 function claimedNodes(node: Node): Node[] | undefined {
@@ -34,16 +36,18 @@ function claimedNodes(node: Node): Node[] | undefined {
   return Array.isArray(nodes) ? nodes : undefined
 }
 
+// Only call after identifying a fragment. A hydrated fragment can own
+// live children even though its physical child list is empty.
 export function getFragmentChildNodes(node: Node): Node[] {
-  return getHydratedFragmentNodes(node) ?? Array.from(node.childNodes)
+  return claimedNodes(node) ?? Array.from(node.childNodes)
 }
 
 // A fragment empties on insertion. Keep its children as the identities used
 // by all subsequent moves and removals, including claimed hydration nodes.
 export function flattenFragments(nodes: Node[]): Node[] {
-  return nodes.some(node => node?.nodeType === DOCUMENT_FRAGMENT_NODE)
+  return nodes.some(node => node?.nodeType === NodeType.Fragment)
     ? nodes.flatMap(node =>
-        node?.nodeType === DOCUMENT_FRAGMENT_NODE ? getFragmentChildNodes(node) : node,
+        node?.nodeType === NodeType.Fragment ? getFragmentChildNodes(node) : node,
       )
     : nodes
 }
@@ -85,7 +89,9 @@ export function toNodeArray(
   if (isNodeLike(node, ownerDocument)) {
     try {
       if (isDocumentFragmentLike(node, ownerDocument)) {
-        return getFragmentChildNodes(node as Node)
+        // A branded fragment can still have a shadowed nodeType getter.
+        // Preserve the defensive checks on this arbitrary input path.
+        return getHydratedFragmentNodes(node) ?? Array.from(node.childNodes)
       }
     } catch {
       // Ignore fragment check error
@@ -162,7 +168,7 @@ export function insertNodesBefore(
     if (nodes.length === 1) {
       const node = nodes[0]!
       if (node === undefined || node === null) return []
-      if (node.nodeType === DOCUMENT_FRAGMENT_NODE) {
+      if (node.nodeType === NodeType.Fragment) {
         return insertNodesBefore(parent, getFragmentChildNodes(node), anchor)
       }
       const inserted = insertNodeBefore(parent, node, anchor)
@@ -259,11 +265,7 @@ export function resolvePath(root: Node, path: number[], freshTemplate = false): 
   const expected = (root as HydratedTemplateNode)[HYDRATED_TEMPLATE_NODE] ?? null
   // Fresh element clones need only sibling links. Keep fragment claims and
   // template content off the common path without reading content getters.
-  if (
-    !freshTemplate ||
-    expected ||
-    (root.nodeType === DOCUMENT_FRAGMENT_NODE && claimedNodes(root))
-  ) {
+  if (!freshTemplate || expected || (root.nodeType === NodeType.Fragment && claimedNodes(root))) {
     return resolveLogicalPath(root, expected, path)
   }
   return resolvePhysicalPath(root, path)
@@ -386,5 +388,5 @@ function getTemplateContentRoot(current: Node): DocumentFragment | null {
   if (current.nodeType !== 1) return null
   const element = current as Element & { content?: DocumentFragment }
   const content = element.localName === 'template' ? element.content : undefined
-  return content?.nodeType === DOCUMENT_FRAGMENT_NODE ? content : null
+  return content?.nodeType === NodeType.Fragment ? content : null
 }
