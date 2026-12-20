@@ -2942,17 +2942,12 @@ mod tests {
         ));
         assert!(!var_state.has_errors(), "{:?}", var_state.diagnostics);
         assert!(!var_state.code.contains("$state"));
-        assert!(
-            var_state.code.contains("var count = __fictUseSignal("),
-            "{}",
-            var_state.code
-        );
-        assert!(
-            var_state
-                .code
-                .contains("return __fictReactive(() => count())"),
-            "{}",
-            var_state.code
+        assert_emitted(
+            &var_state,
+            &[
+                "var count = __fictUseSignal(",
+                "return __fictReactive(() => count())",
+            ],
         );
 
         let pattern_default = compile(request(
@@ -2964,11 +2959,7 @@ mod tests {
             "{:?}",
             pattern_default.diagnostics
         );
-        assert!(
-            pattern_default.code.contains("value = count()"),
-            "{}",
-            pattern_default.code
-        );
+        assert_emitted(&pattern_default, &["value = count()"]);
         assert!(
             !pattern_default.code.contains("view = <span>")
                 && pattern_default
@@ -2983,16 +2974,13 @@ mod tests {
             "component.jsx",
         ));
         assert!(!jsx.has_errors(), "{:?}", jsx.diagnostics);
-        assert!(jsx.code.contains("import { template }"), "{}", jsx.code);
-        assert!(
-            jsx.code.contains("template(\"<button>Save</button>\")"),
-            "{}",
-            jsx.code
-        );
-        assert!(
-            jsx.code.contains("return __fictElementNamespaceMatches"),
-            "{}",
-            jsx.code
+        assert_emitted(
+            &jsx,
+            &[
+                "import { template }",
+                "template(\"<button>Save</button>\")",
+                "return __fictElementNamespaceMatches",
+            ],
         );
 
         let dynamic = compile(request(
@@ -3018,19 +3006,12 @@ mod tests {
         ));
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(
-            result
-                .code
-                .contains("const __fict_tmpl0_1 = template(\"<svg><path d=\\\"M0 0\\\"></path></svg>\", void 0, true)"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("template(\"<math><mi>x</mi></math>\", void 0, void 0, true)"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &[
+                "const __fict_tmpl0_1 = template(\"<svg><path d=\\\"M0 0\\\"></path></svg>\", void 0, true)",
+                "template(\"<math><mi>x</mi></math>\", void 0, void 0, true)",
+            ],
         );
         let fragment = "template(\"<i>a</i><i>b</i>\", void 0, void 0, void 0, true)";
         assert!(result.code.contains(fragment), "{}", result.code);
@@ -3051,9 +3032,7 @@ mod tests {
             "{}",
             result.code
         );
-        assert!(result.code.contains("bindClass("), "{}", result.code);
-        assert!(result.code.contains("bindStyle("), "{}", result.code);
-        assert!(result.code.contains("bindAttribute("), "{}", result.code);
+        assert_emitted(&result, &["bindClass(", "bindStyle(", "bindAttribute("]);
         for name in ["value", "checked", "className", "style", "title"] {
             let owned = format!("() => props.{name}, true)");
             assert!(result.code.contains(&owned), "{}", result.code);
@@ -3074,8 +3053,7 @@ mod tests {
             "{}",
             result.code
         );
-        assert!(result.code.contains("bindAttribute("), "{}", result.code);
-        assert!(result.code.contains("bindClass("), "{}", result.code);
+        assert_emitted(&result, &["bindAttribute(", "bindClass("]);
     }
 
     #[test]
@@ -3218,8 +3196,7 @@ mod tests {
         ));
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(result.code.contains("insert("), "{}", result.code);
-        assert!(result.code.contains("() => count()"), "{}", result.code);
+        assert_emitted(&result, &["insert(", "() => count()"]);
     }
 
     #[test]
@@ -3230,26 +3207,13 @@ mod tests {
         ));
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(
-            result
-                .code
-                .contains("createElementInNamespace(__fict_child, \"svg\")"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("createElementInNamespace(__fict_child, \"mathml\")"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("createElementInParentNamespace(__fict_child"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &[
+                "createElementInNamespace(__fict_child, \"svg\")",
+                "createElementInNamespace(__fict_child, \"mathml\")",
+                "createElementInParentNamespace(__fict_child",
+            ],
         );
     }
 
@@ -3271,12 +3235,9 @@ mod tests {
                 .count(),
             1
         );
-        assert!(
-            result
-                .code
-                .contains("template(\"<div id=\\\"before\\\">child</div>\")"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &["template(\"<div id=\\\"before\\\">child</div>\")"],
         );
         let first_spread = result.code.find("() => first").expect("first spread");
         let explicit_class = result.code.find("setClass(").expect("explicit class");
@@ -3287,13 +3248,7 @@ mod tests {
             result.code
         );
         assert_eq!(result.code.matches("spread(").count(), 2, "{}", result.code);
-        assert!(
-            result
-                .code
-                .contains(", false, true, [\"class\", \"className\"])"),
-            "{}",
-            result.code
-        );
+        assert_emitted(&result, &[", false, true, [\"class\", \"className\"])"]);
     }
 
     #[test]
@@ -3343,11 +3298,7 @@ mod tests {
                 result.code
             );
         }
-        assert!(
-            result.code.contains("\"dangerouslySetInnerHTML\""),
-            "{}",
-            result.code
-        );
+        assert_emitted(&result, &["\"dangerouslySetInnerHTML\""]);
         for property in [
             "defaultValue",
             "defaultChecked",
@@ -3368,22 +3319,15 @@ mod tests {
                 result.code
             );
         }
-        assert!(result.code.contains("bindClass("), "{}", result.code);
-        assert!(
-            result.code.contains("bindCustomElementProp("),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("setCustomElementProp("),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("setAttr("), "{}", result.code);
-        assert!(
-            result.code.contains("bindBooleanAttribute("),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &[
+                "bindClass(",
+                "bindCustomElementProp(",
+                "setCustomElementProp(",
+                "setAttr(",
+                "bindBooleanAttribute(",
+            ],
         );
     }
 
@@ -3476,8 +3420,7 @@ mod tests {
             "parenthesized-direct-macros.tsx",
         ));
         assert!(!direct.has_errors(), "{:?}", direct.diagnostics);
-        assert!(direct.code.contains("__fictUseSignal"), "{}", direct.code);
-        assert!(direct.code.contains("__fictUseEffect"), "{}", direct.code);
+        assert_emitted(&direct, &["__fictUseSignal", "__fictUseEffect"]);
 
         for (name, import, callee) in [
             ("named", "$memo", "$memo"),
@@ -3554,15 +3497,12 @@ mod tests {
                 .count(),
             2
         );
-        assert!(
-            result.code.contains("() => svgProps, true, false"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("() => mathProps, \"mathml\", false"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &[
+                "() => svgProps, true, false",
+                "() => mathProps, \"mathml\", false",
+            ],
         );
     }
 
@@ -3835,11 +3775,7 @@ mod tests {
         ] {
             let check = compile(request(code, "shadowed.tsx"));
             assert!(!check.has_errors(), "{:?}", check.diagnostics);
-            assert!(
-                !check.code.contains("__fictRenderTemplate"),
-                "{}",
-                check.code
-            );
+            assert_omitted(&check, &["__fictRenderTemplate"]);
         }
     }
 
@@ -3854,21 +3790,9 @@ mod tests {
         "#;
         let result = compile(request(source, "html-rows.tsx"));
         assert_emitted(&result, &["__fictTemplateList : createKeyedList"]);
-        assert!(
-            !result
-                .code
-                .contains(r#"__fictElementNamespaceMatches("li""#),
-            "{}",
-            result.code
-        );
+        assert_omitted(&result, &[r#"__fictElementNamespaceMatches("li""#]);
         // The outer component can still be called in foreign content.
-        assert!(
-            result
-                .code
-                .contains(r#"__fictElementNamespaceMatches("ul""#),
-            "{}",
-            result.code
-        );
+        assert_emitted(&result, &[r#"__fictElementNamespaceMatches("ul""#]);
         let mut dev = request(source, "html-rows.tsx");
         dev.options.dev = true;
         assert!(!compile(dev).code.contains("__fictTemplateList"));
@@ -4652,12 +4576,9 @@ mod tests {
                 "const __fictPropObject = __fictProps.user",
             ],
         );
-        assert!(
-            result
-                .code
-                .contains(r#"Cannot destructure prop \"user\" because it is nullish"#),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &[r#"Cannot destructure prop \"user\" because it is nullish"#],
         );
         assert_emitted(
             &result,
@@ -4990,8 +4911,7 @@ mod tests {
         ] {
             assert_eq!(safe.code.matches(expression).count(), 1, "{}", safe.code);
         }
-        assert!(!safe.code.contains("props()()"), "{}", safe.code);
-        assert!(!safe.code.contains("props()?.()"), "{}", safe.code);
+        assert_omitted(&safe, &["props()()", "props()?.()"]);
     }
 
     #[test]
@@ -5004,12 +4924,9 @@ mod tests {
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(
-            result
-                .code
-                .contains("const greeting = resource(async (_ctx, name) =>"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &["const greeting = resource(async (_ctx, name) =>"],
         );
         assert!(
             result.code.contains("const model = $store({")
@@ -5018,24 +4935,17 @@ mod tests {
             "{}",
             result.code
         );
-        assert!(
-            result
-                .code
-                .contains("const selected = createSelector(() => model.selected);"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &[
+                "const selected = createSelector(() => model.selected);",
+                "const result = greeting.read(\"world\");",
+            ],
         );
-        assert!(
-            result
-                .code
-                .contains("const result = greeting.read(\"world\");"),
-            "{}",
-            result.code
+        assert_omitted(
+            &result,
+            &["model()", "greeting()", "selected()", "__fictUseContext"],
         );
-        assert!(!result.code.contains("model()"), "{}", result.code);
-        assert!(!result.code.contains("greeting()"), "{}", result.code);
-        assert!(!result.code.contains("selected()"), "{}", result.code);
-        assert!(!result.code.contains("__fictUseContext"), "{}", result.code);
     }
 
     #[test]
@@ -5065,13 +4975,7 @@ mod tests {
             diagnostic.code.as_str() == "FICT-R004"
                 && diagnostic.severity == DiagnosticSeverity::Warning
         }));
-        assert!(
-            fallback
-                .code
-                .contains("const selected = select(() => ready);"),
-            "{}",
-            fallback.code
-        );
+        assert_emitted(&fallback, &["const selected = select(() => ready);"]);
     }
 
     #[test]
@@ -5241,11 +5145,7 @@ mod tests {
             diagnostic.code.as_str() == "FICT-R006"
                 && diagnostic.severity == DiagnosticSeverity::Warning
         }));
-        assert!(
-            fallback.code.contains("if (bucket.count())"),
-            "{}",
-            fallback.code
-        );
+        assert_emitted(&fallback, &["if (bucket.count())"]);
 
         let supported = compile(request(
             r#"
@@ -5269,13 +5169,7 @@ mod tests {
                 .iter()
                 .all(|diagnostic| { diagnostic.code.as_str() != "FICT-R006" })
         );
-        assert!(
-            supported
-                .code
-                .contains("createConditional(() => bucket.count()"),
-            "{}",
-            supported.code
-        );
+        assert_emitted(&supported, &["createConditional(() => bucket.count()"]);
     }
 
     #[test]
@@ -5290,23 +5184,13 @@ mod tests {
                 .iter()
                 .all(|diagnostic| diagnostic.code.as_str() != "FICT-R006")
         );
-        assert!(
-            result.code.contains("createConditional(() => count() > 10"),
-            "{}",
-            result.code
-        );
+        assert_emitted(&result, &["createConditional(() => count() > 10"]);
         let prop_ternary = compile(request(
             "export function App(props) { return props.broken ? <Broken /> : <Ready />; }",
             "prop-ternary-return.tsx",
         ));
         assert!(!prop_ternary.has_errors(), "{:?}", prop_ternary.diagnostics);
-        assert!(
-            prop_ternary
-                .code
-                .contains("createConditional(() => props.broken"),
-            "{}",
-            prop_ternary.code
-        );
+        assert_emitted(&prop_ternary, &["createConditional(() => props.broken"]);
 
         let non_jsx = compile(request(
             "import { $state } from 'fict'; export function App() { const count = $state(0); if (count > 10 && maybe()) return count; return 0; }",
@@ -5393,15 +5277,9 @@ mod tests {
             "else-if-return.tsx",
         ));
         assert!(else_if.diagnostics.is_empty(), "{:?}", else_if.diagnostics);
-        assert!(
-            else_if.code.contains("createConditional(() => true"),
-            "{}",
-            else_if.code
-        );
-        assert!(
-            else_if.code.contains("trackBranchReads: true"),
-            "{}",
-            else_if.code
+        assert_emitted(
+            &else_if,
+            &["createConditional(() => true", "trackBranchReads: true"],
         );
 
         let switch = compile(request(
@@ -5409,15 +5287,9 @@ mod tests {
             "switch-return.tsx",
         ));
         assert!(switch.diagnostics.is_empty(), "{:?}", switch.diagnostics);
-        assert!(
-            switch.code.contains("createConditional(() => true"),
-            "{}",
-            switch.code
-        );
-        assert!(
-            switch.code.contains("trackBranchReads: true"),
-            "{}",
-            switch.code
+        assert_emitted(
+            &switch,
+            &["createConditional(() => true", "trackBranchReads: true"],
         );
 
         let fallthrough_switch = compile(request(
@@ -5441,11 +5313,7 @@ mod tests {
             "{:?}",
             sequential.diagnostics
         );
-        assert!(
-            sequential.code.contains("trackBranchReads: true"),
-            "{}",
-            sequential.code
-        );
+        assert_emitted(&sequential, &["trackBranchReads: true"]);
     }
 
     #[test]
@@ -5541,11 +5409,7 @@ mod tests {
             diagnostic.code.as_str() == "FICT-R006"
                 && diagnostic.severity == DiagnosticSeverity::Warning
         }));
-        assert!(
-            fallback.code.contains("delete object.value"),
-            "{}",
-            fallback.code
-        );
+        assert_emitted(&fallback, &["delete object.value"]);
     }
 
     #[test]
@@ -5567,20 +5431,9 @@ mod tests {
             "{:?}",
             safe_fallback.diagnostics
         );
-        assert!(
-            safe_fallback.code.contains("__fictUseMemo"),
-            "{}",
-            safe_fallback.code
-        );
-        assert!(
-            safe_fallback.code.contains("return { heading };"),
-            "{}",
-            safe_fallback.code
-        );
-        assert!(
-            safe_fallback.code.contains("().heading"),
-            "{}",
-            safe_fallback.code
+        assert_emitted(
+            &safe_fallback,
+            &["__fictUseMemo", "return { heading };", "().heading"],
         );
 
         let unsafe_source = "import { $state } from 'fict'; const external = { fmt() { return 'count:'; } }; export function App() { const count = $state(0); let heading = 'empty'; if (count > 0) heading = external.fmt() + count; return <h1>{heading}</h1>; }";
@@ -5617,12 +5470,17 @@ mod tests {
                 .iter()
                 .any(|diagnostic| { diagnostic.code.as_str() == "FICT-R006" })
         );
-        assert!(story.code.contains("__fictUseMemo"), "{}", story.code);
-        assert!(story.code.contains("switch (mode())"), "{}", story.code);
-        assert!(story.code.contains("case 0:"), "{}", story.code);
-        assert!(story.code.contains("case 1:"), "{}", story.code);
-        assert!(story.code.contains("default:"), "{}", story.code);
-        assert!(story.code.contains("().label"), "{}", story.code);
+        assert_emitted(
+            &story,
+            &[
+                "__fictUseMemo",
+                "switch (mode())",
+                "case 0:",
+                "case 1:",
+                "default:",
+                "().label",
+            ],
+        );
 
         let returns_source = "import { $state } from 'fict'; export function App() { const mode = $state(0); switch (mode) { case 0: return <Zero />; default: return <Many />; } }";
         let returns = compile(request(returns_source, "switch-return.tsx"));
@@ -5650,16 +5508,17 @@ mod tests {
             diagnostic.code.as_str() == "FICT-R006"
                 && diagnostic.severity == DiagnosticSeverity::Warning
         }));
-        assert!(fallback.code.contains("__fictUseMemo"), "{}", fallback.code);
-        assert!(fallback.code.contains("return {"), "{}", fallback.code);
-        assert!(fallback.code.contains("label,"), "{}", fallback.code);
-        assert!(fallback.code.contains("detail"), "{}", fallback.code);
-        assert!(fallback.code.contains("().label"), "{}", fallback.code);
-        assert!(fallback.code.contains("().detail"), "{}", fallback.code);
-        assert!(
-            fallback.code.contains("consume(__fict_region"),
-            "{}",
-            fallback.code
+        assert_emitted(
+            &fallback,
+            &[
+                "__fictUseMemo",
+                "return {",
+                "label,",
+                "detail",
+                "().label",
+                "().detail",
+                "consume(__fict_region",
+            ],
         );
     }
 
@@ -5675,28 +5534,17 @@ mod tests {
             diagnostic.code.as_str() == "FICT-R006"
                 && diagnostic.severity == DiagnosticSeverity::Warning
         }));
-        assert!(
-            fallback
-                .code
-                .contains("var branchVar = readIntermediate();"),
-            "{}",
-            fallback.code
+        assert_emitted(
+            &fallback,
+            &[
+                "var branchVar = readIntermediate();",
+                "() => intermediate",
+                "return {",
+                "out,\n\t\t\tintermediate,\n\t\t\tbranchVar",
+                "().out",
+                "().branchVar",
+            ],
         );
-        assert!(
-            fallback.code.contains("() => intermediate"),
-            "{}",
-            fallback.code
-        );
-        assert!(fallback.code.contains("return {"), "{}", fallback.code);
-        assert!(
-            fallback
-                .code
-                .contains("out,\n\t\t\tintermediate,\n\t\t\tbranchVar"),
-            "{}",
-            fallback.code
-        );
-        assert!(fallback.code.contains("().out"), "{}", fallback.code);
-        assert!(fallback.code.contains("().branchVar"), "{}", fallback.code);
         let retained = fallback
             .code
             .find("let retained = side();")
@@ -5755,18 +5603,15 @@ mod tests {
             "{:?}",
             compiled.diagnostics
         );
-        assert!(compiled.code.contains("try {"), "{}", compiled.code);
-        assert!(compiled.code.contains("catch (error)"), "{}", compiled.code);
-        assert!(compiled.code.contains("finally {"), "{}", compiled.code);
-        assert!(
-            compiled.code.contains("result(\"try\"), \"try\";"),
-            "{}",
-            compiled.code
-        );
-        assert!(
-            compiled.code.contains(")(result() + \"!\");"),
-            "{}",
-            compiled.code
+        assert_emitted(
+            &compiled,
+            &[
+                "try {",
+                "catch (error)",
+                "finally {",
+                "result(\"try\"), \"try\";",
+                ")(result() + \"!\");",
+            ],
         );
     }
 
@@ -5981,25 +5826,16 @@ mod tests {
                 .iter()
                 .any(|item| item.code.as_str() == "FICT-R006")
         );
-        assert!(
-            result.code.contains("while (count() < 1)"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &[
+                "while (count() < 1)",
+                "while (count() < 2)",
+                "for (let index = 0; index < 1; index++)",
+                "__fict_value++",
+                "count() + index",
+            ],
         );
-        assert!(
-            result.code.contains("while (count() < 2)"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result
-                .code
-                .contains("for (let index = 0; index < 1; index++)"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("__fict_value++"), "{}", result.code);
-        assert!(result.code.contains("count() + index"), "{}", result.code);
     }
 
     #[test]
@@ -6009,31 +5845,16 @@ mod tests {
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
-        assert!(
-            result.code.contains("for (const value of values)"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("for (const key in object)"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("for await (const value of values)"),
-            "{}",
-            result.code
-        );
-        assert!(result.code.contains("total() + value"), "{}", result.code);
-        assert!(
-            result.code.contains("total() + key.length"),
-            "{}",
-            result.code
-        );
-        assert!(
-            result.code.contains("total() + await value"),
-            "{}",
-            result.code
+        assert_emitted(
+            &result,
+            &[
+                "for (const value of values)",
+                "for (const key in object)",
+                "for await (const value of values)",
+                "total() + value",
+                "total() + key.length",
+                "total() + await value",
+            ],
         );
     }
 
