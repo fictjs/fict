@@ -38,6 +38,28 @@ const tick = () =>
   )
 
 describe('signal runtime robustness', () => {
+  it('keeps the prior object snapshot through each large cleanup pass', () => {
+    const sources = Array.from({ length: 2048 }, () => createSignal({ value: 0 }))
+    const history: number[][] = []
+    const stop = createEffect(() => {
+      for (const source of sources) source()
+      return () => {
+        history.push(sources.map(source => source().value))
+      }
+    })
+    try {
+      for (const value of [1, 2]) {
+        batch(() => {
+          for (const source of sources) source({ value })
+        })
+        expect(history[value - 1]).toEqual(sources.map(() => value - 1))
+      }
+    } finally {
+      stop()
+    }
+    expect(history[2]).toEqual(sources.map(() => 2))
+  })
+
   it('resumes deferred siblings in order across a deep chain of final children', () => {
     const { Mutable, Watching } = ReactiveFlags
     const expected: ReturnType<typeof createScopeNode>[] = []

@@ -1311,11 +1311,14 @@ function commitUnobservedSignal(node: SignalNode): void {
 
 function releaseCleanupSnapshots(): void {
   releaseUnobservedSignals()
+  const large = cleanupSnapshotNodes.length > MAX_REUSABLE_QUEUE_LENGTH
   while (cleanupSnapshotNodes.length) {
     const node = cleanupSnapshotNodes.pop()!
     node.prevValue = undefined
     node.prevFlushId = undefined
   }
+  // Explicit truncation lets the engine release the old backing array.
+  if (large) cleanupSnapshotNodes.length = 0
 }
 /**
  * Update a signal node
