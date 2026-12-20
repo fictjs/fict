@@ -19,8 +19,12 @@ type HydratedFragment = DocumentFragment & { [HYDRATED_FRAGMENT_NODES]?: Node[] 
 type HydratedTemplateNode = Node & { [HYDRATED_TEMPLATE_NODE]?: Node }
 type HydratedInsertMarker = Node & { [HYDRATED_INSERT_START]?: Node }
 
-/** Consume the first server node skipped while resolving an insertion marker. */
-export function takeHydratedInsertStart(marker: Node): Node | undefined {
+// A physical template path never writes the private marker. Install its
+// consumer only when resolving a logical path, keeping it available even
+// if insertion happens after the hydration frame has returned.
+export let takeHydratedInsertStart: typeof takeStart | undefined
+
+function takeStart(marker: Node): Node | undefined {
   const target = marker as HydratedInsertMarker
   const start = target[HYDRATED_INSERT_START]
   delete target[HYDRATED_INSERT_START]
@@ -354,6 +358,7 @@ function resolveLogicalChild(parent: Node, template: Node | null, index: number)
           value: target,
         })
         if (target.nodeType === 8) {
+          takeHydratedInsertStart ??= takeStart
           Object.defineProperty(actual.node, HYDRATED_INSERT_START, {
             configurable: true,
             value: rangeStart,

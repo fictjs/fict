@@ -104,8 +104,7 @@ export function __fictInsertTemplate<T extends FictNode>(
     isDev ||
     __fictIsSSR() ||
     __fictIsResumable() ||
-    __fictIsHydrating() ||
-    isHydratingActive() ||
+    (claims && (__fictIsHydrating() || isHydratingActive())) ||
     !marker ||
     marker.parentNode !== parent ||
     isRootDisposed(host) ||
@@ -238,7 +237,7 @@ function insertDynamic(
   let currentText: Text | null = null
   let currentRoot: RootContext | null = null
   let keyed: ReturnType<typeof createVNodeReconciler> | undefined
-  let initialHydrating = __fictIsHydrating()
+  let initialHydrating = !!claims && __fictIsHydrating()
   let disposed = false
 
   // Only a server marker can have its dynamic text merged into a static
@@ -396,11 +395,12 @@ function insertDynamic(
       const parentNode = marker.parentNode as (ParentNode & Node) | null
       const root = createRootContext(hostRoot)
       configureRootForDOMParent(root, parentNode ?? parent, markerOwnerDocument)
-      const hydrationStart = takeHydratedInsertStart(marker)
+      const hydrationStart = takeHydratedInsertStart?.(marker)
       // A template-only text slot never materializes a VNode. Still claim
       // its range, including strict mismatch diagnostics and repair. Ordinary
       // insert calls without a materializer keep the legacy behavior.
       if (
+        claims &&
         hydrateInitialContent &&
         isHydratingActive() &&
         initialHydrating &&
@@ -491,7 +491,7 @@ function insertDynamic(
           general ? general.materializeChild(value, createFn, ownerDocument) : createFn!(value)
 
         let newNode: Node | Node[]
-        if (hydrationScopeHost && parentNode) {
+        if (claims && hydrationScopeHost && parentNode) {
           newNode = hydrateRange(
             hydrationScopeHost,
             marker,

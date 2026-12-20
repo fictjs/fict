@@ -73,6 +73,41 @@ describe('production literal template slots', () => {
     }
   })
 
+  it('consumes a deferred marker without retaining its skipped server node', () => {
+    const host = document.createElement('div')
+    host.innerHTML = '<b>server<!----></b>'
+    const parent = host.firstElementChild!
+    const server = parent.firstChild
+    const marker = parent.lastChild!
+    const retainsServer = () =>
+      Object.getOwnPropertySymbols(marker).some(
+        key => Object.getOwnPropertyDescriptor(marker, key)?.value === server,
+      )
+    const stop = hydrateComponent(
+      () => {
+        const el = template('<b><!----></b>')()
+        expect(__fictTemplatePath(el, [0])).toBe(marker)
+        return el
+      },
+      host,
+      { strictHydration: true },
+    )
+    try {
+      expect(retainsServer()).toBe(true)
+      const release = insert(parent, () => 'client', marker)
+      try {
+        expect(retainsServer()).toBe(false)
+        expect(parent.textContent).toBe('serverclient')
+      } finally {
+        release()
+      }
+      expect(parent.firstChild).toBe(server)
+      expect(parent.textContent).toBe('server')
+    } finally {
+      stop()
+    }
+  })
+
   it.each([true, false])(
     'releases each child of a foreign template fragment (owned = %s)',
     owned => {
