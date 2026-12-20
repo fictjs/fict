@@ -602,7 +602,9 @@ function createComponent(
     }
     hydrationRepairToken = getPendingHydrationRepairToken()
   }
-  const restoreHydrationClaims = suppressHydrationClaimsForPendingRepair(hydrationRepairToken)
+  // Only an outstanding repair can suppress claims or replace the result.
+  const restoreHydrationClaims =
+    hydrationRepairToken && suppressHydrationClaimsForPendingRepair(hydrationRepairToken)
 
   const rawProps = materialize ? unwrapProps(vnode.props ?? {}) : (vnode.props ?? {})
   const props = materialize
@@ -683,11 +685,12 @@ function createComponent(
       )
       return range as DOMElement
     }
-    restoreHydrationClaims()
-    return finalizePendingHydrationRepair(hydrationRepairToken, componentRoot) as DOMElement
+    if (!hydrationRepairToken) return componentRoot
+    restoreHydrationClaims?.()
+    return finalizePendingHydrationRepair(hydrationRepairToken, componentRoot)
   } catch (err) {
-    restoreHydrationClaims()
-    abandonPendingHydrationRepair(hydrationRepairToken)
+    restoreHydrationClaims?.()
+    if (hydrationRepairToken) abandonPendingHydrationRepair(hydrationRepairToken)
     if (isAsyncRejection(err, asyncErrorScope)) {
       registerAsyncRejection(err)
       throw err
@@ -704,7 +707,7 @@ function createComponent(
     }
     throw err
   } finally {
-    restoreHydrationClaims()
+    restoreHydrationClaims?.()
     __fictPopContext()
   }
 }
