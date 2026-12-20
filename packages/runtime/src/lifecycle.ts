@@ -10,7 +10,7 @@ import { getSafeDevtoolsHook as getDevtoolsHook } from './devtools'
 import type { RenderNamespaceContext } from './dom-namespace'
 import { runOutsideComponentRender } from './render-phase'
 import { tryRollback } from './rollback'
-import { getActiveSub, setActiveSub, untrack, type ReactiveNode } from './signal'
+import { activeSub, setActiveSub, untrack, type ReactiveNode } from './signal'
 import type { Cleanup, ErrorInfo, SuspenseToken } from './types'
 
 // Create the whole inspector behind the compile-time flag. Production
@@ -415,7 +415,7 @@ export function withEffectCleanups<T, S extends EffectCleanupScope>(
   const prevOwner = currentEffectCleanupOwner
   const prevRoot = currentEffectCleanupRoot
   currentEffectCleanups = bucket
-  currentEffectCleanupOwner = getActiveSub()
+  currentEffectCleanupOwner = activeSub
   currentEffectCleanupRoot = currentRoot
   try {
     return fn(bucket, value)
@@ -430,7 +430,7 @@ export function withEffectCleanups<T, S extends EffectCleanupScope>(
 export function registerManagedEffectCleanup(fn: CleanupEntry): EffectCleanupScope | undefined {
   if (
     currentEffectCleanups &&
-    currentEffectCleanupOwner === getActiveSub() &&
+    currentEffectCleanupOwner === activeSub &&
     currentEffectCleanupRoot === currentRoot
   ) {
     const list = (currentEffectCleanups.cleanups ??= [])

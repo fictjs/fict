@@ -75,7 +75,7 @@ import {
 import {
   signal,
   untrack,
-  getBatchDepth,
+  batchDepth,
   SIGNAL_MARKER,
   COMPUTED_MARKER,
   type ReactiveMarkers,
@@ -2288,7 +2288,7 @@ function invokeListener(this: OwnedEvent, event: Event): void {
   // flush this graph. Match local bubbling without closing an outer batch
   // or changing the scheduling of native listeners and detached invokers.
   if (
-    !getBatchDepth() &&
+    !batchDepth &&
     typeof this.key === 'string' &&
     event?.eventPhase &&
     event.currentTarget === this.node

@@ -359,13 +359,15 @@ enum Flags {
 
 // Global state
 let cycle = 0
-let batchDepth = 0
-let activeSub: ReactiveNode | undefined
+// These live bindings are read-only to lifecycle and DOM code. Keep writes
+// here so nested batches and cleanup scopes always restore the current state.
+export let batchDepth = 0
+export let activeSub: ReactiveNode | undefined
 let flushScheduled = false
 let isFlushing = false
 let currentFlushId = 0
 // Flush ids start at one. Zero means ordinary live, tracked reads.
-let activeCleanupFlushId = 0
+export let activeCleanupFlushId = 0
 // Installed only while selector work is queued. Regular updates have no
 // dependency walk or validation set, and standalone memos can omit the walk.
 let checkSelectors: ((node: ReactiveNode) => void) | undefined

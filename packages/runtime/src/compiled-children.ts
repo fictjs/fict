@@ -56,7 +56,7 @@ import { takeHydratedInsertStart } from './template-path'
 import { createScopeHost, __fictIsSSR, __fictIsResumable } from './resume-context'
 import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
-import { computed, untrack, isRunningCleanup } from './signal'
+import { computed, untrack, activeCleanupFlushId } from './signal'
 import type { Cleanup, FictNode, FictVNode } from './types'
 import { createVNodeReconciler } from './vnode-reconcile'
 
@@ -107,7 +107,7 @@ export function __fictInsertTemplate<T extends FictNode>(
     !marker ||
     marker.parentNode !== parent ||
     isRootDisposed(host) ||
-    isRunningCleanup()
+    activeCleanupFlushId !== 0
   ) {
     return insertDynamic(parent, read, marker, create as CreateElementFn | undefined)
   }
