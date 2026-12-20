@@ -2,7 +2,9 @@ import { isAsyncPending } from './async-state'
 import {
   disposeRegistration,
   EVENT_CLEANUPS,
+  cleanupGaps,
   type CleanupEntry,
+  type CleanupList,
   type EventSlot,
 } from './cleanup-list'
 import { enterRootGuard, exitRootGuard } from './cycle-guard'
@@ -453,7 +455,7 @@ export function registerEffectCleanup(fn: Cleanup): EffectCleanupScope | undefin
 // Defer reporting until both tracking and the caller's render phase are
 // restored. Only the exceptional path needs a box, since even undefined
 // can be thrown and the first failure must survive subsequent callbacks.
-function drainCleanups(list: CleanupEntry[]): { error: unknown } | undefined {
+function drainCleanups(list: CleanupList): { error: unknown } | undefined {
   const prevSub = setActiveSub(undefined)
   let failure: { error: unknown } | undefined
   try {
@@ -466,6 +468,11 @@ function drainCleanups(list: CleanupEntry[]): { error: unknown } | undefined {
         failure ??= { error }
       }
     }
+    // A drained root may stay live. Popping alone can keep a large array
+    // and its position index. Release both before an error handler can
+    // register work for the next pass.
+    list.length = 0
+    if (list[cleanupGaps]) list[cleanupGaps] = undefined
     return failure
   } finally {
     setActiveSub(prevSub)

@@ -20,7 +20,7 @@ export interface EventSlot {
 // Only lists with holes and callbacks moved by compaction need bookkeeping.
 const SMALL_CLEANUP_LIST = 16
 const vacant = () => {}
-const gaps = /* @__PURE__ */ Symbol('fict:cleanup-gaps')
+export const cleanupGaps = /* @__PURE__ */ Symbol('fict:cleanup-gaps')
 interface CleanupOwner {
   cleanups: CleanupEntry[] | undefined
   destroying?: boolean
@@ -35,11 +35,11 @@ interface CleanupGaps {
   rebuildAt?: number
   sweep?: SweepGroups | undefined
 }
-type CleanupList = CleanupEntry[] & { [gaps]?: CleanupGaps | undefined }
+export type CleanupList = CleanupEntry[] & { [cleanupGaps]?: CleanupGaps | undefined }
 
 export function cleanupPosition(list: CleanupList, index: number, stop: CleanupEntry): number {
   if (list[index] === stop) return index
-  const moved = list[gaps]?.moved?.get(stop)
+  const moved = list[cleanupGaps]?.moved?.get(stop)
   return moved !== undefined && list[moved] === stop ? moved : -1
 }
 
@@ -61,11 +61,11 @@ export function unregisterCleanup(
   const list: CleanupList = owner.cleanups
   index = cleanupPosition(list, index, stop)
   if (index < 0) return
-  if (!list[gaps] && index === list.length - 1) {
+  if (!list[cleanupGaps] && index === list.length - 1) {
     dropTail(list)
     return
   }
-  const slots = (list[gaps] ??= { count: 0 })
+  const slots = (list[cleanupGaps] ??= { count: 0 })
   list[index] = vacant
   slots.count++
   while (list[list.length - 1] === vacant) {
@@ -81,7 +81,7 @@ export function unregisterCleanup(
 export function retireCleanupGroup(owner: CleanupOwner, sweep: SweepGroups): void {
   const list: CleanupList | undefined = owner.cleanups
   if (!list || owner.destroying || list.length < SMALL_CLEANUP_LIST) return
-  const slots = (list[gaps] ??= { count: 0 })
+  const slots = (list[cleanupGaps] ??= { count: 0 })
   slots.count++
   slots.sweep ??= sweep
   compact(owner, list, slots)
@@ -92,7 +92,7 @@ function compact(owner: CleanupOwner, list: CleanupList, slots: CleanupGaps): vo
   // as the peak list. Rebuild after a halving even when tail stops have
   // left no holes. The successive rebuilds still take linear total work.
   if (!list.length) {
-    list[gaps] = undefined
+    list[cleanupGaps] = undefined
   } else if (slots.count * 2 >= list.length || list.length <= (slots.rebuildAt ?? 0)) {
     if (slots.sweep) {
       slots.sweep(owner, list, vacant)
@@ -107,6 +107,7 @@ function compact(owner: CleanupOwner, list: CleanupList, slots: CleanupGaps): vo
     }
     slots.rebuildAt = next >>> 1
     list.length = next
+    if (!next) list[cleanupGaps] = undefined
     slots.count = 0
   }
 }
@@ -115,6 +116,6 @@ function compact(owner: CleanupOwner, list: CleanupList, slots: CleanupGaps): vo
 // leaving the indices and relocation metadata of sparse lists untouched.
 export function trimCleanups(owner: { cleanups: CleanupList }): void {
   const list = owner.cleanups
-  if (list.length > 0 && list.length < SMALL_CLEANUP_LIST && !list[gaps])
+  if (list.length > 0 && list.length < SMALL_CLEANUP_LIST && !list[cleanupGaps])
     owner.cleanups = list.slice()
 }

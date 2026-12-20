@@ -11,7 +11,7 @@ import {
 } from '../src/index'
 import { createSignal, effectScope } from '../src/advanced'
 import { createStore } from '../src/store'
-import { getCurrentRoot, registerErrorHandler } from '../src/lifecycle'
+import { clearRoot, getCurrentRoot, registerErrorHandler } from '../src/lifecycle'
 import { isComponentRenderActive, runComponentRender } from '../src/render-phase'
 
 describe('cleanup dependency isolation', () => {
@@ -39,6 +39,43 @@ describe('cleanup dependency isolation', () => {
     expect(closed.slice(-7)).toEqual([519, 518, 517, 516, 514, 513, 512])
     expect(closed).toHaveLength(1025)
     expect(new Set(closed).size).toBe(1025)
+  })
+
+  it('keeps new work registered during and after draining a sparse root', () => {
+    const calls: string[] = []
+    const failure = new Error('during cleanup')
+    const parent = createRoot(() => {
+      registerErrorHandler(error => {
+        calls.push(error === failure ? 'handled' : 'unexpected')
+        onCleanup(() => {
+          calls.push('retry')
+        })
+        return true
+      })
+      onCleanup(() => {
+        calls.push('last')
+        onCleanup(() => {
+          calls.push('nested')
+        })
+        throw failure
+      })
+      const stops = Array.from({ length: 512 }, () => createEffect(() => {}))
+      for (let i = 0; i < 300; i++) stops[i]!()
+      onCleanup(() => {
+        calls.push('first')
+      })
+      return getCurrentRoot()!
+    })
+    try {
+      clearRoot(parent.value)
+      expect(calls).toEqual(['first', 'last', 'nested', 'handled'])
+      expect(parent.value.cleanups).toHaveLength(1)
+      clearRoot(parent.value)
+      expect(calls).toEqual(['first', 'last', 'nested', 'handled', 'retry'])
+      expect(parent.value.cleanups).toHaveLength(0)
+    } finally {
+      parent.dispose()
+    }
   })
 
   it('restores the render phase before reporting the first of several teardown errors', () => {
