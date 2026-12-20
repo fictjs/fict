@@ -1998,7 +1998,7 @@ export function effectWithCleanup(
     depsTail: undefined,
     flags: 0,
     runCleanup: cleanupRunner,
-    onDispose: onDispose && (() => onDispose()),
+    onDispose: onDispose ?? disposedEffect,
     root: root ?? getCurrentRoot(),
   }
   // Only managed render bindings opt into one-shot release at startup.
@@ -2080,13 +2080,19 @@ export function startEffect(
   return true
 }
 
+function disposedEffect(): void {}
+
 // A cleanup can reenter disposal. Managed registrations revoke themselves
 // on both the graph path and the manual stop path.
 function finishEffect(node: EffectNode): void {
   const finish = node.onDispose
   if (typeof finish === 'function') {
+    // A raw disposer or a pending queue entry can outlive the graph.
+    // Drop its captures before invoking even a throwing finalizer.
     node.onDispose = undefined
-    finish.call(node)
+    node.fn = disposedEffect
+    node.runCleanup = node.root = undefined
+    finish()
   } else finish?.[disposeRegistration]()
 }
 

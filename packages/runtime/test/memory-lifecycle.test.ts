@@ -27,7 +27,7 @@ import { createAsyncMemo, createSelector, createSignal, effectScope } from '../s
 import { beginFlushGuard, beforeEffectRunGuard, endFlushGuard } from '../src/cycle-guard'
 import { getCurrentRoot } from '../src/lifecycle'
 import { createRenderBinding, createSnapshotBinding } from '../src/effect'
-import { endBatch, getActiveSub, startBatch } from '../src/signal'
+import { effectWithCleanup, endBatch, getActiveSub, startBatch } from '../src/signal'
 import {
   __fictEnsureScope,
   __fictGetScopeProps,
@@ -402,33 +402,68 @@ describe('Memory and Lifecycle Tests', () => {
     }
   })
 
-  it.skipIf(!collect)(
-    'releases a disposed selector source, owner and future lookup keys',
-    async () => {
-      const escaped = (() => {
-        const source = createSignal(7)
-        const owner = createRoot(() => ({
-          root: new WeakRef(getCurrentRoot()!),
-          matches: createSelector<number, object | number>(() => source()),
-        }))
-        owner.dispose()
-        return { ...owner.value, source: new WeakRef(source) }
-      })()
-      let ref: WeakRef<object> | undefined
-      const stop = createEffect(() => {
-        const key = {}
-        ref = new WeakRef(key)
-        escaped.matches(key)
-      })
+  it.skipIf(!collect).each([true, false])(
+    'releases a disposed selector source, owner and future lookup keys (queued: %s)',
+    async queued => {
+      startBatch()
       try {
-        await collectGarbage()
-        expect(escaped.source.deref()).toBeUndefined()
-        expect(escaped.root.deref()).toBeUndefined()
-        expect(ref?.deref()).toBeUndefined()
-        expect(escaped.matches(7)).toBe(true)
+        const escaped = (() => {
+          const source = createSignal(7)
+          const owner = createRoot(() => ({
+            root: new WeakRef(getCurrentRoot()!),
+            matches: createSelector<number, object | number>(() => source()),
+          }))
+          if (queued) source(8)
+          owner.dispose()
+          return { ...owner.value, source: new WeakRef(source) }
+        })()
+        let ref: WeakRef<object> | undefined
+        const stop = createEffect(() => {
+          const key = {}
+          ref = new WeakRef(key)
+          escaped.matches(key)
+        })
+        try {
+          await collectGarbage()
+          expect(escaped.source.deref()).toBeUndefined()
+          expect(escaped.root.deref()).toBeUndefined()
+          expect(ref?.deref()).toBeUndefined()
+          expect(escaped.matches(7)).toBe(true)
+        } finally {
+          stop()
+        }
       } finally {
-        stop()
+        endBatch()
       }
+    },
+  )
+
+  it.skipIf(!collect).each([true, false])(
+    'drops raw effect captures from retained disposers (throwing finalizer: %s)',
+    async throwing => {
+      const failures: unknown[] = []
+      function release() {
+        const run = () => {}
+        const before = () => {}
+        const finish = function (this: unknown) {
+          failures.push(this)
+          throw new Error('finalizer')
+        }
+        const owner = createRoot(() => ({
+          root: getCurrentRoot()!,
+          stop: effectWithCleanup(run, before, undefined, undefined, throwing ? finish : undefined),
+        }))
+        const { root, stop } = owner.value
+        if (throwing) expect(stop).toThrow('finalizer')
+        else stop()
+        owner.dispose()
+        return { refs: [root, run, before, finish].map(value => new WeakRef(value)), stop }
+      }
+      const kept = release()
+      await collectGarbage()
+      for (const ref of kept.refs) expect(ref.deref()).toBeUndefined()
+      kept.stop()
+      expect(failures).toEqual(throwing ? [undefined] : [])
     },
   )
 
