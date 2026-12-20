@@ -215,10 +215,34 @@ interface ResourceEntry<T, Args> {
   lastReset: unknown
   /** Timestamp when the cached value expires */
   expiresAt: number | undefined
-  /** Currently in-flight fetch promise */
-  inFlight: Promise<void> | undefined
-  /** AbortController for cancelling in-flight requests */
-  controller: AbortController | undefined
+  inFlight: ResourceFlight | undefined
+}
+
+interface ResourceFlight {
+  cancel(): void
+  prefetches?: (() => void)[] | undefined
+}
+
+interface Delivery<T> {
+  resolve(value: T): void
+  reject(error: unknown): void
+  finish(): void
+}
+
+// A transport can ignore its AbortSignal indefinitely. Its promise reactions
+// may keep this slot, but must not retain the cache, arguments or readers.
+function observeRequest<T>(request: Promise<T>, slot: { current: Delivery<T> | undefined }): void {
+  void request
+    .then(value => slot.current?.resolve(value))
+    .catch(error => slot.current?.reject(error))
+    .finally(() => slot.current?.finish())
+}
+
+function releasePrefetches(flight: ResourceFlight): void {
+  const releases = flight.prefetches
+  if (!releases) return
+  flight.prefetches = undefined
+  for (const release of releases) void Promise.resolve().then(release)
 }
 
 const defaultCacheOptions: Required<ResourceCacheOptions> = {
@@ -460,7 +484,6 @@ export function resource<T, Args = void>(
       lastReset: undefined,
       expiresAt: undefined,
       inFlight: undefined,
-      controller: undefined,
     }
     if (resolvedCacheOptions.mode === 'none') {
       const entry = state
@@ -476,7 +499,7 @@ export function resource<T, Args = void>(
           // Remove lookup ownership before invoking user transport callbacks.
           if (cache.get(key) === entry) cache.delete(key)
           try {
-            entry.controller?.abort()
+            entry.inFlight?.cancel()
           } finally {
             entry.source.dispose()
           }
@@ -551,21 +574,61 @@ export function resource<T, Args = void>(
     cache: Cache,
     entry: ResourceEntry<T, Args>,
     args: Args,
-    options: { isRevalidating?: boolean; clearValue?: boolean } = {},
+    options: {
+      isRevalidating?: boolean
+      clearValue?: boolean
+      prefetch?: (() => void) | undefined
+    } = {},
   ) => {
     const isRevalidating = options.isRevalidating === true
     // The entry is keyed by request identity, so any in-flight fetch already
     // serves these args - reuse it instead of abort/restart churn. Callers
     // that genuinely need a fresh fetch (refresh, mutate) abort explicitly
     // before calling startFetch.
-    if (entry.inFlight) return
-    entry.controller?.abort()
+    if (entry.inFlight) {
+      if (options.prefetch) (entry.inFlight.prefetches ??= []).push(options.prefetch)
+      return
+    }
     const controller = new AbortController()
-    entry.controller = controller
     entry.revalidating = isRevalidating
     const currentGen = entry.source.begin(!options.clearValue)
     entry.legacyPending = undefined
 
+    const slot: { current: Delivery<T> | undefined } = {
+      current: {
+        resolve(value) {
+          if (entry.source.peek().generation !== currentGen) return
+          markExpiry(entry)
+          entry.source.resolve(currentGen, value)
+        },
+        reject(error) {
+          if (entry.source.peek().generation !== currentGen) return
+          if (resolvedCacheOptions.cacheErrors) markExpiry(entry)
+          else entry.expiresAt = Date.now() - 1
+          entry.source.reject(currentGen, error)
+        },
+        finish() {
+          slot.current = undefined
+          releasePrefetches(flight)
+          if (entry.inFlight !== flight) return
+          entry.inFlight = undefined
+          // In-flight entries were protected from eviction.
+          evictOverflowEntries(cache)
+        },
+      },
+    }
+    const flight: ResourceFlight = {
+      prefetches: options.prefetch && [options.prefetch],
+      cancel() {
+        if (entry.inFlight !== flight) return
+        entry.inFlight = undefined
+        slot.current = undefined
+        releasePrefetches(flight)
+        controller.abort()
+      },
+    }
+    // A synchronous fetcher may start another reader or invalidate this one.
+    entry.inFlight = flight
     let request: Promise<T>
     try {
       request = Promise.resolve(fetcher({ signal: controller.signal }, args))
@@ -573,35 +636,11 @@ export function resource<T, Args = void>(
       request = Promise.reject(err)
     }
 
-    const fetchPromise = request
-      .then(res => {
-        if (controller.signal.aborted || entry.source.peek().generation !== currentGen) return
-        markExpiry(entry)
-        entry.source.resolve(currentGen, res)
-      })
-      .catch(err => {
-        if (controller.signal.aborted || entry.source.peek().generation !== currentGen) return
-        if (resolvedCacheOptions.cacheErrors) markExpiry(entry)
-        else entry.expiresAt = Date.now() - 1
-        entry.source.reject(currentGen, err)
-      })
-      .finally(() => {
-        if (entry.source.peek().generation !== currentGen || entry.inFlight !== fetchPromise) return
-        entry.inFlight = undefined
-        if (entry.controller === controller) {
-          entry.controller = undefined
-        }
-        // A full cache may temporarily retain in-flight entries. Re-apply the
-        // bound once work settles so concurrent prefetches cannot leave it
-        // permanently above maxEntries.
-        evictOverflowEntries(cache)
-      })
-
-    entry.inFlight = fetchPromise
+    observeRequest(request, slot)
   }
 
   const invalidateEntry = (entry: ResourceEntry<T, Args>) => {
-    entry.controller?.abort()
+    entry.inFlight?.cancel()
     entry.source.dispose()
     entry.version(untrack(() => entry.version()) + 1)
     entry.expiresAt = Date.now() - 1
@@ -633,8 +672,7 @@ export function resource<T, Args = void>(
       entry.lastVersion = untrack(() => entry.version())
       const release = entry.retain?.()
       if (release) onCleanup(release)
-      startFetch(cache, entry, args)
-      if (release) void entry.inFlight?.then(release, release)
+      startFetch(cache, entry, args, { prefetch: release })
     }
   }
 
@@ -654,8 +692,7 @@ export function resource<T, Args = void>(
     const nextValue =
       typeof value === 'function' ? (value as (prev: T | undefined) => T)(prevValue) : value
 
-    entry.controller?.abort()
-    entry.inFlight = undefined
+    entry.inFlight?.cancel()
     const generation = entry.source.begin()
     entry.revalidating = false
     entry.source.resolve(generation, nextValue)
@@ -717,8 +754,7 @@ export function resource<T, Args = void>(
 
         if (shouldRefetch) {
           if (entry.inFlight && (argsChanged || versionChanged || resetChanged)) {
-            entry.controller?.abort()
-            entry.inFlight = undefined
+            entry.inFlight.cancel()
           }
           if (resetChanged) {
             entry.expiresAt = Date.now() - 1

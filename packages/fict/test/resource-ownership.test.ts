@@ -1,3 +1,5 @@
+/// <reference lib="es2021.weakref" />
+
 import { afterEach, expect, it } from 'vitest'
 import { createRoot, render, Suspense } from '@fictjs/runtime'
 import { createSignal, reactive } from '@fictjs/runtime/advanced'
@@ -21,6 +23,54 @@ const request = () => {
   })
   return { promise, resolve, reject, signal: undefined as AbortSignal | undefined }
 }
+
+const collect = (globalThis as typeof globalThis & { gc?: () => void }).gc
+
+it.skipIf(!collect).each(['read', 'prefetch', 'invalidate', 'prefetch-invalidate'])(
+  'disconnects the aborted %s cache from an unresponsive transport',
+  async mode => {
+    const held = request()
+    const retained = (() => {
+      const args = { payload: new Uint8Array(1024 * 1024) }
+      const query = resource<string, typeof args>({
+        key: 'stable',
+        suspense: false,
+        cache: { mode: mode === 'invalidate' ? 'memory' : 'none' },
+        fetch({ signal }) {
+          held.signal = signal
+          return held.promise
+        },
+      })
+      if (mode === 'prefetch-invalidate') {
+        query.prefetch(args)
+        query.invalidate()
+      } else {
+        const owner = createRoot(() => {
+          if (mode === 'prefetch') query.prefetch(args)
+          else query.read(args)
+        })
+        owner.dispose()
+        if (mode === 'invalidate') query.invalidate()
+      }
+      return new WeakRef(args)
+    })()
+    try {
+      expect(held.signal?.aborted).toBe(true)
+      // Keep the unresponsive request alive in isolation. A platform AbortError
+      // can separately hold the abort call stack until its first formatting.
+      held.signal = undefined
+      for (let i = 0; i < 4; i++) {
+        await new Promise(resolve => setTimeout(resolve, 0))
+        collect!()
+      }
+      expect(retained.deref() === undefined).toBe(true)
+    } finally {
+      // The transport may outlive the reader and ignore cancellation completely.
+      held.reject(new Error('late failure'))
+      await drain()
+    }
+  },
+)
 
 it.each(['graph', 'legacy', 'plain'])(
   'no-cache %s readers cancel only after the last owner leaves',
@@ -193,6 +243,55 @@ it('changing graph arguments cancels an unobserved initial request', async () =>
   requests[0]!.resolve('obsolete')
   await drain()
   expect(container.textContent).toBe('B')
+})
+
+it('shares a request with a same-key prefetch inside the fetcher', async () => {
+  const requests: ReturnType<typeof request>[] = []
+  const query = resource<string, string>({
+    fetch({ signal }, key) {
+      const next = request()
+      next.signal = signal
+      requests.push(next)
+      if (requests.length === 1) query.prefetch(key)
+      return next.promise
+    },
+  })
+  query.prefetch('shared')
+  expect(requests).toHaveLength(1)
+  expect(requests[0]!.signal!.aborted).toBe(false)
+  requests[0]!.resolve('ready')
+  await drain()
+  const reader = createRoot(() => query.read('shared'))
+  disposers.push(reader.dispose)
+  expect(reader.value.data).toBe('ready')
+})
+
+it('keeps the new generation when a fetcher replaces its own pending value', async () => {
+  const requests: ReturnType<typeof request>[] = []
+  const query = resource<string, string>({
+    suspense: false,
+    fetch({ signal }, key) {
+      const next = request()
+      next.signal = signal
+      requests.push(next)
+      if (requests.length === 1) query.mutate(key, 'optimistic')
+      return next.promise
+    },
+  })
+  query.prefetch('shared')
+  expect(requests[0]!.signal!.aborted).toBe(true)
+  const reader = createRoot(() => query.read('shared'))
+  disposers.push(reader.dispose)
+  expect(reader.value.data).toBe('optimistic')
+  reader.value.refresh()
+  await drain()
+  expect(requests).toHaveLength(2)
+  requests[0]!.reject('obsolete')
+  await drain()
+  expect(requests[1]!.signal!.aborted).toBe(false)
+  requests[1]!.resolve('ready')
+  await drain()
+  expect(reader.value.data).toBe('ready')
 })
 
 it('unowned no-cache prefetch releases its lease when the request settles', async () => {
