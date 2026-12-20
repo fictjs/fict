@@ -4041,6 +4041,33 @@ mod tests {
     }
 
     #[test]
+    fn inlines_only_generated_tail_templates_after_sharing_snapshot_readers() {
+        let source = r#"
+            import { $state, render, untrack } from 'fict';
+            function App() {
+                let rows = $state([{ id: 1, label: () => "a" }]);
+                return <main>{rows.map(item => {
+                    const row = untrack(() => item);
+                    return <div key={item.id}><b textContent={row.label()}/></div>
+                })}</main>
+            }
+            render(() => <App/>, host);
+        "#;
+        let result = compile(request(source, "tail.tsx"));
+        assert_emitted(
+            &result,
+            &["__fictTemplateListAvailable", "__fictRowTextAvailable"],
+        );
+        assert_omitted(&result, &["return (() => {"]);
+
+        let authored = compile(request(
+            "export function run() { return (() => { const value = read(); return value })() }",
+            "authored.tsx",
+        ));
+        assert_emitted(&authored, &["return (() => {"]);
+    }
+
+    #[test]
     fn specializes_only_closed_literal_template_insertions() {
         let source = r#"
             import { render } from 'fict';
@@ -4055,6 +4082,7 @@ mod tests {
         "#;
         let result = compile(request(source, "leaf.tsx"));
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        assert_omitted(&result, &["return (() => {"]);
         assert_emission_count(&result, "__fictInsertTemplate : insert", 3);
         assert_emission_count(
             &result,

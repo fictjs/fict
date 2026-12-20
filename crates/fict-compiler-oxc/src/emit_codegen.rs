@@ -3165,6 +3165,7 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
                 &mut self.matched_conditional_returns,
                 self.semantic_identities,
             );
+            self.inline_template_return(&mut body.statements);
         }
     }
     fn visit_arrow_function_expression(&mut self, function: &mut ArrowFunctionExpression<'a>) {
@@ -5386,6 +5387,10 @@ impl<'a> AstRewriter<'a, '_> {
             self.share_snapshot_readers(&mut render_callback, statements);
         }
         let callee = if template_row {
+            // Snapshot readers inspect the generated arrow before it is inlined.
+            if let Expression::ArrowFunctionExpression(row) = &mut render_callback {
+                self.inline_template_return(&mut row.body.statements);
+            }
             self.template_method("__fictTemplateList", callee)
         } else {
             callee

@@ -231,6 +231,47 @@ impl Plan {
 }
 
 impl<'a> AstRewriter<'a, '_> {
+    // A direct return already has the correct exit point. Keep the block
+    // scope of the generated locals, but skip building a function for it.
+    // Only block_iife uses the entire proven JSX span for both call and
+    // arrow. An authored call, namespace fallback or await must stay intact.
+    pub(super) fn inline_template_return(&self, statements: &mut [Statement<'a>]) {
+        let Some(last) = statements.last_mut() else {
+            return;
+        };
+        let Statement::ReturnStatement(ret) = last else {
+            return;
+        };
+        let return_span = ret.span;
+        let Some(Expression::CallExpression(call)) = ret
+            .argument
+            .as_mut()
+            .map(Expression::get_inner_expression_mut)
+        else {
+            return;
+        };
+        let span = call.span;
+        let location = (span.start, span.end);
+        if !self.template_calls.html_roots.contains(&location)
+            || !self.matched_clones.contains(&location)
+            || call.optional
+            || !call.arguments.is_empty()
+        {
+            return;
+        }
+        let Expression::ArrowFunctionExpression(arrow) = &mut call.callee else {
+            return;
+        };
+        if arrow.span != span || arrow.r#async || arrow.expression {
+            return;
+        }
+        *last = Statement::new_block_statement(
+            return_span,
+            arrow.body.statements.take_in(&self.allocator),
+            &AstBuilder::new(self.allocator),
+        );
+    }
+
     // After list lowering, `untrack(() => row)` reads as `untrack(() =>
     // row())`. The imported helper calls its argument synchronously with
     // no receiver or arguments. Pass the accessor directly to avoid keeping
