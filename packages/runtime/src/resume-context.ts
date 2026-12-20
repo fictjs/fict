@@ -1,10 +1,5 @@
 import type { createResumableHost } from './resumable-host'
 import type { ResumedScopeEntry } from './resume'
-import {
-  __fictCreateSSRSession,
-  __fictGetCurrentSSRSession,
-  type FictSSRSession,
-} from './ssr-current'
 
 export interface ComponentMeta {
   id?: string
@@ -14,31 +9,22 @@ export interface ComponentMeta {
 // Each SSR or resumability entry point (including session carriers) installs
 // the host operations before exposing its mode. Store only functions so each
 // render observes its own session, even after a nested render throws.
-export let scopeHost:
-  | {
-      create: typeof createResumableHost
-      isSSR: typeof __fictIsSSR
-      isResumable: typeof __fictIsResumable
-    }
-  | undefined
-
-export function setScopeHostFactory(create: typeof createResumableHost): void {
-  if (scopeHost?.create !== create) {
-    scopeHost = { create, isSSR: __fictIsSSR, isResumable: __fictIsResumable }
-  }
+interface ScopeHost {
+  create: typeof createResumableHost
+  isSSR(): boolean
+  isResumable(): boolean
 }
 
-let resumableEnabled = false
-let defaultSSRSession: FictSSRSession | undefined
+export let scopeHost: ScopeHost | undefined
+
+export function setScopeHostFactory(host: ScopeHost): void {
+  scopeHost = host
+}
 
 // Reading legacy metadata and registering teardown on an ordinary client
 // element need neither of the resumability registries.
 export let resumedScopeHosts: WeakMap<Element, ResumedScopeEntry> | undefined
 let componentMetaRegistry: WeakMap<object, ComponentMeta> | undefined
-
-export function setResumableEnabled(enabled: boolean): void {
-  resumableEnabled = enabled
-}
 
 export function registerResumedScopeHost(entry: ResumedScopeEntry): void {
   ;(resumedScopeHosts ??= new WeakMap()).set(entry.host, entry)
@@ -49,20 +35,6 @@ export function __fictRegisterResumedScopeTeardown(
   teardown: () => void,
 ): () => void {
   return resumedScopeHosts?.get(host)?.registerTeardown(teardown) ?? teardown
-}
-
-export function getSSRSession(): FictSSRSession {
-  return __fictGetCurrentSSRSession() ?? (defaultSSRSession ??= __fictCreateSSRSession())
-}
-
-// Client rendering checks the mode without needing scope or boundary registries.
-export function __fictIsResumable(): boolean {
-  const session = __fictGetCurrentSSRSession() ?? defaultSSRSession
-  return session?.ssrEnabled ? session.captureScopes : resumableEnabled
-}
-
-export function __fictIsSSR(): boolean {
-  return (__fictGetCurrentSSRSession() ?? defaultSSRSession)?.ssrEnabled ?? false
 }
 
 function isComponentMetaTarget(value: unknown): value is object {

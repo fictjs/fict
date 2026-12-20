@@ -10,9 +10,47 @@ import {
 } from './dom-namespace'
 import type { HookContext } from './hooks'
 import { registerRootCleanup } from './lifecycle'
-import { __fictIsResumable, getSSRSession, type ComponentMeta } from './resume-context'
+import { scopeHost, setScopeHostFactory, type ComponentMeta } from './resume-context'
+import {
+  __fictCreateSSRSession,
+  __fictGetCurrentSSRSession,
+  type FictSSRSession,
+} from './ssr-session'
 import { __fictGetCurrentSSRBoundary } from './ssr-stream'
 import type { DOMElement } from './types'
+
+// Ordinary clients need the live host lookup, but only the host installer
+// needs mode switches or the factory for a default server session.
+let resumableEnabled = false
+let defaultSSRSession: FictSSRSession | undefined
+
+export function setResumableEnabled(enabled: boolean): void {
+  resumableEnabled = enabled
+}
+
+export function getSSRSession(): FictSSRSession {
+  return __fictGetCurrentSSRSession() ?? (defaultSSRSession ??= __fictCreateSSRSession())
+}
+
+// Client rendering checks the mode without needing scope or boundary registries.
+export function __fictIsResumable(): boolean {
+  const session = __fictGetCurrentSSRSession() ?? defaultSSRSession
+  return session?.ssrEnabled ? session.captureScopes : resumableEnabled
+}
+
+export function __fictIsSSR(): boolean {
+  return (__fictGetCurrentSSRSession() ?? defaultSSRSession)?.ssrEnabled ?? false
+}
+
+export function installScopeHost(): void {
+  if (scopeHost?.create !== createResumableHost) {
+    setScopeHostFactory({
+      create: createResumableHost,
+      isSSR: __fictIsSSR,
+      isResumable: __fictIsResumable,
+    })
+  }
+}
 
 const FOREIGN_CONTENT_HTML_BREAKOUT_TAGS = /* @__PURE__ */ new Set([
   'b',

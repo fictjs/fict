@@ -1,14 +1,14 @@
 import type { HookContext } from './hooks'
 import { unwrapProps } from './props'
 import { materializePropsForSnapshot } from './props-copy'
-import { createResumableHost, getScopeRegistry, type ScopeRecord } from './resumable-host'
 import {
   getSSRSession,
-  registerResumedScopeHost,
-  resumedScopeHosts,
   setResumableEnabled,
-  setScopeHostFactory,
-} from './resume-context'
+  installScopeHost,
+  getScopeRegistry,
+  type ScopeRecord,
+} from './resumable-host'
+import { registerResumedScopeHost, resumedScopeHosts } from './resume-context'
 import { batch, createSignal, isSignal } from './signal'
 import {
   __fictGetCurrentSSRSession,
@@ -21,6 +21,8 @@ import {
 import { createStore, isStoreProxy, unwrapStore } from './store'
 
 export {
+  __fictIsSSR,
+  __fictIsResumable,
   __fictGetScopeRegistry,
   __fictGetScopesForBoundary,
   __fictRegisterScope,
@@ -29,8 +31,6 @@ export {
 } from './resumable-host'
 export {
   __fictGetComponentMeta,
-  __fictIsResumable,
-  __fictIsSSR,
   __fictRegisterResumedScopeTeardown,
   __fictSetComponentMeta,
   type ComponentMeta,
@@ -277,17 +277,17 @@ function resetSSRTrackingState(session = getSSRSession()): void {
 // including via an async carrier. Suspense only re-enters existing
 // sessions and can use the lower-level runner directly.
 export function __fictRunWithSSRSession<T>(session: FictSSRSession, fn: () => T): T {
-  setScopeHostFactory(createResumableHost)
+  installScopeHost()
   return runWithSSRSession(session, fn)
 }
 
 export function __fictInstallSSRSessionCarrier(carrier: FictSSRSessionCarrier): () => void {
-  setScopeHostFactory(createResumableHost)
+  installScopeHost()
   return installSSRSessionCarrier(carrier)
 }
 
 export function __fictEnableSSR(captureScopes = true): void {
-  setScopeHostFactory(createResumableHost)
+  installScopeHost()
   const session = getSSRSession()
   resetSSRTrackingState(session)
   session.ssrEnabled = true
@@ -301,7 +301,7 @@ export function __fictDisableSSR(): void {
 }
 
 export function __fictEnableResumable(): void {
-  setScopeHostFactory(createResumableHost)
+  installScopeHost()
   setResumableEnabled(true)
 }
 

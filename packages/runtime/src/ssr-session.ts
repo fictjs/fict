@@ -7,11 +7,25 @@ import {
 } from './ssr-current'
 
 export {
-  __fictCreateSSRSession,
   __fictGetCurrentSSRSession,
   type FictSSRSession,
   type FictSSRSessionCarrier,
 } from './ssr-current'
+
+export function __fictCreateSSRSession(): FictSSRSession {
+  return {
+    ssrEnabled: false,
+    captureScopes: false,
+    scopeCounter: 0,
+    scopeIdentifierPrefix: '',
+    scopeRegistry: new Map(),
+    boundaryScopes: new Map(),
+    snapshotState: null,
+    streamHooks: null,
+    boundaryStack: [],
+    manifest: undefined,
+  }
+}
 
 let currentSession: FictSSRSession | null = null
 const carrierRegistrations: {

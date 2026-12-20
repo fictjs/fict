@@ -16,21 +16,6 @@ export interface FictSSRSessionCarrier {
   run<T>(session: FictSSRSession, fn: () => T): T
 }
 
-export function __fictCreateSSRSession(): FictSSRSession {
-  return {
-    ssrEnabled: false,
-    captureScopes: false,
-    scopeCounter: 0,
-    scopeIdentifierPrefix: '',
-    scopeRegistry: new Map(),
-    boundaryScopes: new Map(),
-    snapshotState: null,
-    streamHooks: null,
-    boundaryStack: [],
-    manifest: undefined,
-  }
-}
-
 // Suspense can run client callbacks directly. Only an explicit session
 // or carrier needs a captured runner and the server's session stack.
 export type SSRTaskRunner = <T>(fn: () => T) => T
