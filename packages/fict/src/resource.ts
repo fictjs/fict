@@ -649,15 +649,18 @@ export function resource<T, Args = void>(
   const invalidate = (key?: unknown) => {
     const cache = resolveCache()
     if (key === undefined) {
-      cache.forEach(invalidateEntry)
+      // Aborting can synchronously start a new request for the same key.
+      // Retire only the entries owned by this call.
+      const entries = Array.from(cache.values())
       cache.clear()
+      entries.forEach(invalidateEntry)
       return
     }
     const normalizedKey = structuralArgsKey(key)
     const entry = cache.get(normalizedKey)
     if (entry) {
-      invalidateEntry(entry)
       cache.delete(normalizedKey)
+      invalidateEntry(entry)
     }
   }
 

@@ -315,6 +315,38 @@ it('unowned no-cache prefetch releases its lease when the request settles', asyn
   expect(requests[1]!.signal!.aborted).toBe(true)
 })
 
+it.each(['one', 'all'])(
+  'preserves the same-key successor started during invalidate %s',
+  async mode => {
+    const requests: ReturnType<typeof request>[] = []
+    const query = resource<string, string>({
+      suspense: false,
+      fetch: ({ signal }) => {
+        const next = request()
+        next.signal = signal
+        requests.push(next)
+        if (requests.length === 1) {
+          signal.addEventListener('abort', () => query.prefetch('key'))
+        }
+        return next.promise
+      },
+    })
+    query.prefetch('key')
+    if (mode === 'one') query.invalidate('key')
+    else query.invalidate()
+    expect(requests).toHaveLength(2)
+    expect(requests[0]!.signal!.aborted).toBe(true)
+    expect(requests[1]!.signal!.aborted).toBe(false)
+    requests[1]!.resolve('successor')
+    requests[0]!.reject('obsolete')
+    await drain()
+    const reader = createRoot(() => query.read('key'))
+    disposers.push(reader.dispose)
+    expect(requests).toHaveLength(2)
+    expect(reader.value.data).toBe('successor')
+  },
+)
+
 it('an abort callback can start an independent reader for the same key', async () => {
   const requests: ReturnType<typeof request>[] = []
   let readSuccessor: (() => string | undefined) | undefined
