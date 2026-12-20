@@ -53,7 +53,7 @@ import {
   insertNodesBefore,
 } from './node-ops'
 import { takeHydratedInsertStart } from './template-path'
-import { createScopeHost, __fictIsSSR, __fictIsResumable } from './resume-context'
+import { scopeHost } from './resume-context'
 import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
 import { computed, untrack, activeCleanupFlushId } from './signal'
@@ -102,7 +102,7 @@ export function __fictInsertTemplate<T extends FictNode>(
   if (
     !host ||
     isDev ||
-    (createScopeHost && (__fictIsSSR() || __fictIsResumable())) ||
+    (scopeHost && (scopeHost.isSSR() || scopeHost.isResumable())) ||
     (claims && (__fictIsHydrating() || isHydratingActive())) ||
     !marker ||
     marker.parentNode !== parent ||

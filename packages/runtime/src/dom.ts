@@ -109,9 +109,7 @@ import { createPropsProxy, proxyProps, unwrapProps } from './props'
 import { runComponentRender } from './render-phase'
 import { tryRollback } from './rollback'
 import {
-  createScopeHost,
-  __fictIsResumable,
-  __fictIsSSR,
+  scopeHost,
   __fictGetComponentMeta,
   __fictRegisterResumedScopeTeardown,
 } from './resume-context'
@@ -459,10 +457,7 @@ function elementNamespaceMatches(
 ): boolean {
   // Early JSX values must claim their server DOM in the consumer's insertion scope.
   const owner = getCurrentRoot()
-  if (
-    (beforeInsertion ?? owner === preparingOwner) &&
-    ((createScopeHost && __fictIsSSR()) || isHydratingActive())
-  )
+  if ((beforeInsertion ?? owner === preparingOwner) && (scopeHost?.isSSR() || isHydratingActive()))
     return false
   const namespace = owner?.renderNamespace ?? null
   // A root with no inherited DOM context keeps the compiler's standalone
@@ -669,8 +664,7 @@ function createComponent(
     inspection?.rendered()
     // Check the mode before rendering any children. Nested renders can
     // enter a different SSR session.
-    const makeHost =
-      createScopeHost && __fictIsResumable() && !__fictIsHydrating() ? createScopeHost : undefined
+    const makeHost = scopeHost?.isResumable() && !__fictIsHydrating() ? scopeHost.create : undefined
     const content = materialize
       ? materialize(rendered, namespace, ownerDocument)
       : (rendered as DOMElement)
@@ -679,7 +673,7 @@ function createComponent(
       : content
     inspection?.annotate(componentRoot)
     if (makeHost) return componentRoot
-    if (createScopeHost && __fictIsSSR()) {
+    if (scopeHost?.isSSR()) {
       const range = ownerDocument.createDocumentFragment()
       range.append(
         ownerDocument.createComment('fict:component-start'),

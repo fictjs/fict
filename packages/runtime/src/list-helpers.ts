@@ -31,7 +31,7 @@ import {
   getFragmentChildNodes,
 } from './node-ops'
 import reconcileArrays from './reconcile'
-import { createScopeHost, __fictIsSSR } from './resume-context'
+import { scopeHost } from './resume-context'
 import { reportRollbackFailure, tryRollback } from './rollback'
 import { batch } from './scheduler'
 import { syncSelectValue } from './select-value'
@@ -1348,7 +1348,7 @@ function createFineGrainedKeyedList<T>(
   const performDiff = () => {
     if (!inputs) return
     // During SSR, render synchronously without waiting for DOM connection
-    const isSSR = createScopeHost && __fictIsSSR()
+    const isSSR = scopeHost?.isSSR()
     const parent = isSSR
       ? (container.startMarker.parentNode as (ParentNode & Node) | null)
       : getUsableParent()
@@ -1406,7 +1406,7 @@ function createFineGrainedKeyedList<T>(
     if (!inputs || effectStarted) return effectStarted
     const { hostRoot } = inputs
     // During SSR, render synchronously without waiting for DOM connection
-    const isSSR = createScopeHost && __fictIsSSR()
+    const isSSR = scopeHost?.isSSR()
     const parent = isSSR
       ? (container.startMarker.parentNode as (ParentNode & Node) | null)
       : getUsableParent()

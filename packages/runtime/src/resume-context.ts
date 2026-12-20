@@ -12,13 +12,20 @@ export interface ComponentMeta {
 }
 
 // Each SSR or resumability entry point (including session carriers) installs
-// this factory before exposing its mode. Its absence rules out both modes.
-// Once installed it stays available, so always sample the current session
-// again when rendering, including after a nested session has returned.
-export let createScopeHost: typeof createResumableHost | undefined
+// the host operations before exposing its mode. Store only functions so each
+// render observes its own session, even after a nested render throws.
+export let scopeHost:
+  | {
+      create: typeof createResumableHost
+      isSSR: typeof __fictIsSSR
+      isResumable: typeof __fictIsResumable
+    }
+  | undefined
 
 export function setScopeHostFactory(create: typeof createResumableHost): void {
-  createScopeHost = create
+  if (scopeHost?.create !== create) {
+    scopeHost = { create, isSSR: __fictIsSSR, isResumable: __fictIsResumable }
+  }
 }
 
 let resumableEnabled = false

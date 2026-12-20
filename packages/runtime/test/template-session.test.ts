@@ -49,3 +49,32 @@ it.each(['session', 'carrier'])(
     expect(render()).toBe('<b></b>')
   },
 )
+
+it('samples the active session again after an inner client render throws', async () => {
+  vi.resetModules()
+  const runtime = await import('../src/internal')
+  const server = runtime.__fictCreateSSRSession()
+  server.ssrEnabled = true
+  server.captureScopes = false
+  const client = runtime.__fictCreateSSRSession()
+  const render = () => {
+    const host = document.createElement('div')
+    host.append(
+      runtime.__fictCreateTemplate({ type: () => document.createElement('b'), props: null }),
+    )
+    return host.innerHTML
+  }
+  runtime.__fictRunWithSSRSession(server, () => {
+    const outer = render()
+    expect(outer).toBe('<!--fict:component-start--><b></b><!--fict:component-end-->')
+    const failure = new Error('rejected client')
+    expect(() =>
+      runtime.__fictRunWithSSRSession(client, () => {
+        expect(render()).toBe('<b></b>')
+        throw failure
+      }),
+    ).toThrow(failure)
+    expect(render()).toBe(outer)
+  })
+  expect(render()).toBe('<b></b>')
+})
