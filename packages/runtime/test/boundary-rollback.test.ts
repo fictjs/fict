@@ -3,9 +3,60 @@ import { describe, expect, it, vi } from 'vitest'
 import { createSignal, reactive } from '../src/advanced'
 import { batch, createRoot, ErrorBoundary, onDestroy, render, Suspense } from '../src/index'
 import { jsx } from '../src/jsx'
-import { registerErrorHandler } from '../src/lifecycle'
+import { getCurrentRoot, registerErrorHandler, type RootContext } from '../src/lifecycle'
+import { __fictSetSSRStreamHooks } from '../src/ssr-stream'
 
 describe('error boundary rollback', () => {
+  it.each(['abandon', 'cleanup', 'both'])(
+    'releases the child and boundary after a failing %s callback',
+    phase => {
+      const host = document.createElement('div')
+      const failure = new Error('stream')
+      const childFailure = new Error('destroy')
+      const reportFailure = new Error('onError')
+      const destroyed = vi.fn()
+      let child!: RootContext
+      const Child = () => {
+        child = getCurrentRoot()!
+        onDestroy(() => {
+          destroyed()
+          if (phase !== 'abandon') throw childFailure
+        })
+        return 'ready'
+      }
+      __fictSetSSRStreamHooks({
+        registerErrorBoundary: () => 'boundary',
+        boundaryAbandoned() {
+          if (phase !== 'cleanup') throw failure
+        },
+      })
+      try {
+        const stop = render(
+          () =>
+            jsx(ErrorBoundary, {
+              fallback: 'caught',
+              children: { type: Child, props: {} },
+              onError() {
+                throw reportFailure
+              },
+            }),
+          host,
+        )
+        expect(host.textContent).toBe('ready')
+        const boundary = child.parent!
+        expect(() => stop()).toThrow(phase === 'cleanup' ? reportFailure : failure)
+        expect(destroyed).toHaveBeenCalledOnce()
+        expect(child.destroyed).toBe(true)
+        expect(boundary.destroyed).toBe(true)
+        expect(host.textContent).toBe('')
+        stop()
+        expect(destroyed).toHaveBeenCalledOnce()
+      } finally {
+        __fictSetSSRStreamHooks(null)
+      }
+    },
+  )
+
   it.each(['initial', 'reset'])('renders one fallback for a rejected %s attempt', phase => {
     const host = document.createElement('div')
     const primary = new Error('render')

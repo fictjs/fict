@@ -230,20 +230,34 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
   registerRootCleanup(() => {
     disposing = true
     renderGeneration++
+    const release = cleanup
+    cleanup = undefined
+    activeNodes = []
+    // The stream, active render and boundary each own resources. Complete
+    // every teardown and report the first failure, including a thrown undefined.
+    let failure: { error: unknown } | undefined
     try {
       if (streamBoundaryId && streamHooks?.boundaryAbandoned) {
         streamPending = false
         streamHooks.boundaryAbandoned(streamBoundaryId)
       }
-      if (cleanup) {
-        cleanup()
-        cleanup = undefined
-      }
+    } catch (error) {
+      failure = { error }
+    }
+    try {
+      release?.()
+    } catch (error) {
+      failure ??= { error }
+    }
+    try {
       destroyRoot(boundaryRoot)
+    } catch (error) {
+      failure ??= { error }
     } finally {
       disposing = false
       disposed = true
     }
+    if (failure) throw failure.error
   })
 
   // Register ownership before the initial render. A successful fallback can
