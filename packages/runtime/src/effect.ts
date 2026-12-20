@@ -124,21 +124,22 @@ const ManagedEffect = /* @__PURE__ */ (() => {
       return read()
     }
 
-    runCleanup(): void {
+    runCleanup(root = this.root): void {
       const pending = this.cleanups
       if (pending) {
         this.cleanups = undefined
-        runCleanupList(pending, this.root)
+        runCleanupList(pending, root)
       }
     }
 
     fn(value?: unknown): void {
       if (!this.onDispose) return
+      const root = this.root
       try {
         withEffectCleanups(this, commitRun, value)
       } finally {
         // Self-disposal can be followed by a late cleanup returned by the body.
-        if (!this.onDispose) this.runCleanup()
+        if (!this.onDispose) this.runCleanup(root)
       }
     }
 
@@ -155,6 +156,9 @@ const ManagedEffect = /* @__PURE__ */ (() => {
       try {
         this.runCleanup()
       } finally {
+        // The scheduler may hold a stopped node until the batch drains.
+        // Only in-flight calls need the root for late cleanups or failures.
+        this.root = undefined
         if (!this.disposed) disposeEffectNode(this)
       }
     }
@@ -174,10 +178,11 @@ type ManagedEffect<T, S = never> = InstanceType<typeof ManagedEffect<T, S>>
 
 function prepareRun<T>(this: ManagedEffect<T>): T | typeof skipCommit {
   if (!this.onDispose) return skipCommit
+  const root = this.root
   try {
     return this.readValue()
   } catch (err) {
-    handleEffectFailure(err, this.root)
+    handleEffectFailure(err, root)
     return skipCommit
   }
 }
@@ -185,7 +190,7 @@ function prepareRun<T>(this: ManagedEffect<T>): T | typeof skipCommit {
 function commitRun<T, S>(node: ManagedEffect<T, S>, value: unknown): void {
   // User callbacks are ordinary function calls. Never expose the graph node
   // as their receiver or pass the prepared value to a plain effect.
-  const { body, commit } = node
+  const { body, commit, root } = node
   try {
     if (commit && body !== noopCleanup) {
       ;(commit as Write<T, S>)(body as S, value as T, node)
@@ -194,7 +199,7 @@ function commitRun<T, S>(node: ManagedEffect<T, S>, value: unknown): void {
     const cleanup = commit ? (commit as Commit<T>)(value as T) : (body as Effect)()
     if (typeof cleanup === 'function') (node.cleanups ??= []).push(cleanup)
   } catch (err) {
-    handleEffectFailure(err, node.root)
+    handleEffectFailure(err, root)
   }
 }
 

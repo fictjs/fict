@@ -3,9 +3,64 @@ import { describe, expect, it } from 'vitest'
 import { batch, createEffect, createMemo, createRoot, onCleanup } from '../src/index'
 import { createSignal } from '../src/advanced'
 import { effectScope, trigger } from '../src/signal'
-import { getCurrentRoot } from '../src/lifecycle'
+import { getCurrentRoot, registerErrorHandler } from '../src/lifecycle'
+import { createRenderBinding } from '../src/effect'
 
 describe('nested effect cleanup', () => {
+  it('keeps the running owner for late cleanups after a self-stop', () => {
+    const tick = createSignal(false)
+    const seen: unknown[] = []
+    let stop!: () => void
+    const owner = createRoot(() => {
+      stop = createEffect(() => {
+        if (!tick()) return
+        stop()
+        onCleanup(() => {
+          seen.push(getCurrentRoot())
+        })
+        return () => {
+          seen.push(getCurrentRoot())
+        }
+      })
+      return getCurrentRoot()
+    })
+    const other = createRoot(() => batch(() => tick(true)))
+    other.dispose()
+    owner.dispose()
+    expect(owner.value).toBeDefined()
+    expect(seen).toEqual([owner.value, owner.value])
+  })
+
+  it.each(['prepare', 'commit'])('routes a %s error after a self-stop to its owner', phase => {
+    const tick = createSignal(false)
+    const seen: unknown[] = []
+    const error = new Error(phase)
+    let stop!: () => void
+    function fail(): never {
+      stop()
+      throw error
+    }
+    const owner = createRoot(() => {
+      registerErrorHandler(err => {
+        seen.push(err)
+      })
+      stop = createRenderBinding(
+        () => {
+          const active = tick()
+          if (active && phase === 'prepare') fail()
+          return active
+        },
+        active => {
+          if (active) fail()
+        },
+      )
+    })
+    batch(() => tick(true))
+    batch(() => tick(false))
+    owner.dispose()
+    expect(seen).toEqual([error])
+  })
+
   it.each([false, true])('cleans children when their parent re-runs (root: %s)', rooted => {
     const source = createSignal(0)
     const childSource = createSignal(0)

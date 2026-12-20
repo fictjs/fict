@@ -561,7 +561,7 @@ describe('Memory and Lifecycle Tests', () => {
   )
 
   it.skipIf(!collect)(
-    'releases the input, target and callbacks of disposed bindings still queued in a batch',
+    'releases the owner, input, target and callbacks of disposed bindings still queued in a batch',
     async () => {
       const version = createSignal(0)
       let commits = 0
@@ -579,10 +579,11 @@ describe('Memory and Lifecycle Tests', () => {
         const owner = createRoot(() => {
           createSnapshotBinding(read, input, target, write)
           createEffect(body)
+          return getCurrentRoot()!
         })
         version(1)
         owner.dispose()
-        return [input, target, read, write, body].map(value => new WeakRef(value))
+        return [input, target, read, write, body, owner.value].map(value => new WeakRef(value))
       }
       startBatch()
       try {
