@@ -313,6 +313,24 @@ describe('delegated snapshot events', () => {
     expect(el.$$input).toBeUndefined()
   })
 
+  it('can extract a stable callback after the target has been frozen', () => {
+    const node = document.createElement('button')
+    const calls = vi.fn()
+    const errors = vi.fn(() => true)
+    const root = createRoot(() => {
+      registerErrorHandler(errors)
+      __fictRowEvent(node, 'click', calls, 12)
+    })
+    Object.freeze(node)
+    const saved = Reflect.get(node, '$$click') as EventListener
+    expect(Reflect.get(node, '$$click')).toBe(saved)
+    saved(new Event('click'))
+    expect(calls).toHaveBeenCalledWith(12)
+    root.dispose()
+    // Removing an own field on a frozen host still reaches the boundary.
+    expect(errors).toHaveBeenCalledOnce()
+  })
+
   it('retains the existing setter and listener on a non-extensible host', () => {
     const el = document.createElement('button') as HTMLButtonElement & { $$click?: EventListener }
     let stored: EventListener | undefined

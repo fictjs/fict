@@ -1,6 +1,11 @@
 import { isDev } from './environment'
 import { isAsyncPending } from './async-state'
-import { unregisterCleanup, trimCleanups, disposeRegistration } from './cleanup-list'
+import {
+  unregisterCleanup,
+  trimCleanups,
+  disposeRegistration,
+  EVENT_CLEANUPS,
+} from './cleanup-list'
 import {
   beginFlushGuard,
   beforeEffectRunGuard,
@@ -2114,9 +2119,10 @@ function renderDisposer(scope: EffectScopeNode, root?: RootContext): () => void 
     const entries = root.cleanups
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i]!
-      // Ordinary callbacks and delegated row handlers still drain in
-      // reverse registration order, after this forward effect pass.
-      if (typeof entry === 'function' || !('onDispose' in entry)) continue
+      // Root callbacks and row listeners drain later, in reverse order.
+      // Never treat a host property named onDispose as an effect hook.
+      if (typeof entry === 'function' || EVENT_CLEANUPS in entry || !('onDispose' in entry))
+        continue
       if (
         !link ||
         link.dep.subs !== link ||
@@ -2145,7 +2151,7 @@ function releaseRenderEffects(): void {
   let failure: { error: unknown } | undefined
   for (let i = 0, end = list.length; i < end; i++) {
     const entry = list[i]
-    if (!entry || typeof entry === 'function') continue
+    if (!entry || typeof entry === 'function' || EVENT_CLEANUPS in entry) continue
     const child = entry as EffectRegistration
     if (!child.onDispose) continue
     try {

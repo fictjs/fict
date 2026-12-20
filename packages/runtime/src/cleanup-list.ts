@@ -24,14 +24,16 @@ type CleanupList = CleanupEntry[] & {
   [gaps]?: { count: number; moved?: WeakMap<CleanupEntry, number> }
 }
 
+export function cleanupPosition(list: CleanupList, index: number, stop: CleanupEntry): number {
+  if (list[index] === stop) return index
+  const moved = list[gaps]?.moved?.get(stop)
+  return moved !== undefined && list[moved] === stop ? moved : -1
+}
+
 export function unregisterCleanup(list: CleanupList, index: number, stop: CleanupEntry): void {
-  const state = list[gaps]
-  if (list[index] !== stop) {
-    const position = state?.moved?.get(stop)
-    if (position === undefined || list[position] !== stop) return
-    index = position
-  }
-  if (!state && index === list.length - 1) {
+  index = cleanupPosition(list, index, stop)
+  if (index < 0) return
+  if (!list[gaps] && index === list.length - 1) {
     list.pop()
     return
   }

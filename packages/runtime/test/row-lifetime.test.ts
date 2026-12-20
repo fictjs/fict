@@ -38,6 +38,69 @@ function mountRow(setup: (el: HTMLElement) => void) {
 }
 
 describe('keyed row ownership', () => {
+  it('preserves the listener slot when the first read follows cleanup compaction', () => {
+    const node = document.createElement('button')
+    const handle = vi.fn((input: string) => [input, getCurrentRoot()])
+    const calls: unknown[] = []
+    const old = createRoot(() => {
+      const stops = Array.from({ length: 12 }, () => createEffect(() => {}))
+      const owner = getCurrentRoot()
+      onCleanup(() => calls.push(Reflect.get(node, '$$click')))
+      __fictRowEvent(node, 'click', handle, 'first')
+      onCleanup(() => calls.push(Reflect.get(node, '$$click')))
+      for (const stop of stops) stop()
+      return owner
+    })
+    const saved = Reflect.get(node, '$$click') as EventListener
+    expect(Reflect.get(node, '$$click')).toBe(saved)
+    old.dispose()
+    expect(calls).toEqual([saved, undefined])
+    expect(Reflect.get(node, '$$click')).toBeUndefined()
+    saved(new Event('click'))
+    expect(handle).toHaveReturnedWith(['first', old.value])
+  })
+
+  it('ignores a host property named onDispose during both effect passes', () => {
+    const read = vi.fn(() => {
+      throw new Error('not an effect')
+    })
+    const cleanup = vi.fn()
+    const list = mountRow(node => {
+      Object.defineProperty(node, 'onDispose', { get: read })
+      __fictRowEvent(node, 'click', () => {}, 1)
+      createEffect(() => () => {
+        cleanup()
+      })
+    })
+    list.dispose()
+    expect(read).not.toHaveBeenCalled()
+    expect(cleanup).toHaveBeenCalledTimes(1)
+  })
+
+  it.skipIf(!collect)('releases an unread listener and its owner on a retained host', async () => {
+    const node = document.createElement('button')
+    let input!: WeakRef<object>
+    let callback!: WeakRef<object>
+    let owner!: WeakRef<object>
+    const mount = () =>
+      createRoot(() => {
+        const item = {}
+        const handle = (value: object) => {
+          void value
+        }
+        input = new WeakRef(item)
+        callback = new WeakRef(handle)
+        owner = new WeakRef(getCurrentRoot()!)
+        __fictRowEvent(node, 'click', handle, item)
+      })
+    mount().dispose()
+    await collectGarbage()
+    expect(input.deref()).toBeUndefined()
+    expect(callback.deref()).toBeUndefined()
+    expect(owner.deref()).toBeUndefined()
+    expect(Reflect.get(node, '$$click')).toBeUndefined()
+  })
+
   it.skipIf(!collect)('releases replaced row handlers after cleanup-list compaction', async () => {
     const node = document.createElement('button')
     let callback!: WeakRef<object>

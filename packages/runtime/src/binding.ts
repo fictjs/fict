@@ -12,6 +12,7 @@
  */
 
 import {
+  cleanupPosition,
   disposeRegistration,
   unregisterCleanup,
   EVENT_CLEANUPS,
@@ -106,6 +107,7 @@ interface SnapshotDescriptor {
   eventName: string
   key: string
   data: string
+  expand(host: InlineRow): SnapshotEvent
   handler: EventListener
   invoke: EventListener
   [disposeRegistration](): void
@@ -121,7 +123,7 @@ type OwnedEvent = SnapshotEvent | ListenerEvent
 type Invoker<T extends OwnedEvent = ListenerEvent> = EventListener & { [EVENT_CLEANUPS]: T }
 type DelegatedHost = Element &
   Record<string, EventListener | undefined> & {
-    [EVENT_CLEANUPS]?: OwnedEvent | undefined
+    [EVENT_CLEANUPS]?: OwnedEvent | SnapshotDescriptor | undefined
   }
 
 const DELEGATED_DATA_ONLY_MARKER = '__fictDataOnly'
@@ -1837,19 +1839,75 @@ function setEventListener(
   return entry
 }
 
-// A fresh delegated slot can share a descriptor until dispatch or
-// extraction actually needs a bound function. Remember its key even after
-// disposal so a later write can restore an ordinary data property.
+// A fresh row target can hold the item and cleanup position directly.
+// A numeric slot belongs to that target. A string is the delegated key
+// after extraction or disposal, and a sealed target can keep a manual value.
 const ROW_LISTENER = /* @__PURE__ */ Symbol('fict:row-listener')
+const ROW_OWNER = /* @__PURE__ */ Symbol('fict:row-owner')
 type RowTarget = DelegatedHost & {
-  [ROW_LISTENER]?: string | { value: EventListener | undefined } | undefined
+  [ROW_OWNER]?: RootContext | undefined
+  [EVENT_INPUT]?: unknown
+  [ROW_LISTENER]?: string | number | { value: EventListener | undefined } | undefined
+}
+
+type InlineRow = RowTarget & {
+  [EVENT_CLEANUPS]: SnapshotDescriptor
+  [ROW_LISTENER]: number
+  [disposeRegistration](): void
+}
+
+// Only a fresh target carries its own cleanup. On first extraction or
+// replacement, swap the stack entry in place so a retained invoker has
+// its own stable receiver even if the target gets a different listener.
+function directEvent(host: RowTarget): OwnedEvent | undefined {
+  const direct = host[EVENT_CLEANUPS]
+  if (direct && typeof host[ROW_LISTENER] === 'number') {
+    return (direct as SnapshotDescriptor).expand(host as InlineRow)
+  }
+  return direct as OwnedEvent | undefined
+}
+
+let frozenRows: WeakMap<RowTarget, SnapshotEvent> | undefined
+
+function expandRow(this: SnapshotDescriptor, host: InlineRow): SnapshotEvent {
+  const frozen = Object.isFrozen(host)
+  const saved = frozen && frozenRows?.get(host)
+  if (saved) return saved
+  const root = host[ROW_OWNER]!
+  const entry = snapshotEntry(this, host, root, host[EVENT_INPUT])
+  // A read must still work after Object.freeze. Such a target cannot
+  // accept a replacement, or release its own properties during teardown.
+  if (frozen) {
+    ;(frozenRows ??= new WeakMap()).set(host, entry)
+    return entry
+  }
+  const stack = root.cleanups
+  // Unrelated early stops may already have compacted this stack.
+  const position = cleanupPosition(stack, host[ROW_LISTENER], host)
+  if (position >= 0) {
+    stack[position] = entry
+    entry.index = position
+  }
+  const target: RowTarget = host
+  target[EVENT_CLEANUPS] = entry
+  target[ROW_LISTENER] = this.key
+  host[EVENT_INPUT] = host[ROW_OWNER] = undefined
+  return entry
+}
+
+function releaseRow(this: RowTarget): void {
+  const descriptor = this[EVENT_CLEANUPS] as SnapshotDescriptor
+  this[EVENT_CLEANUPS] = undefined
+  this[ROW_LISTENER] = descriptor.key
+  this[EVENT_INPUT] = this[ROW_OWNER] = undefined
+  clearDelegatedSlot(this, descriptor.key, descriptor, true)
 }
 
 function readRowListener(this: RowTarget) {
   const slot = this[ROW_LISTENER]
-  if (typeof slot !== 'string') return slot?.value
-  const entry = this[EVENT_CLEANUPS]
-  if (!entry || entry.key !== slot) return
+  if (slot === undefined || typeof slot === 'object') return slot?.value
+  const entry = directEvent(this)
+  if (!entry || (typeof slot === 'string' && entry.key !== slot)) return
   if (entry.invoke === invokeListener) entry.invoke = invokeListener.bind(entry)
   return entry.invoke
 }
@@ -1859,6 +1917,8 @@ const rowListener = {
   enumerable: true,
   get: readRowListener,
   set(this: RowTarget, value: EventListener | undefined) {
+    // Replacing the property must not change the existing owner's slot.
+    if (typeof this[ROW_LISTENER] === 'number') directEvent(this)
     const slot = this[ROW_LISTENER]
     if (typeof slot === 'string' && Object.getOwnPropertyDescriptor(this, slot)?.configurable) {
       Object.defineProperty(this, slot, { value, writable: true })
@@ -1869,6 +1929,20 @@ const rowListener = {
       this[ROW_LISTENER] = { value }
     }
   },
+}
+
+function snapshotEntry(
+  descriptor: SnapshotDescriptor,
+  node: Element,
+  rootRef: RootContext | undefined,
+  item: unknown,
+): SnapshotEvent {
+  const entry: SnapshotEvent = Object.create(descriptor)
+  entry.rootRef = rootRef
+  entry.node = node
+  entry[EVENT_INPUT] = item
+  entry.index = -1
+  return entry
 }
 
 // A snapshot handler can be its own root cleanup. Its stack position
@@ -1902,6 +1976,7 @@ export function __fictRowEvent<T>(
       eventName,
       key,
       data: key + 'Data',
+      expand: expandRow,
       handler: handler as EventListener,
       invoke: invokeListener,
       [disposeRegistration]: releaseSnapshot,
@@ -1912,31 +1987,32 @@ export function __fictRowEvent<T>(
   }
   delegateEvent(eventName, resolveDelegationDocument(node, rootRef))
   const key = descriptor.key
-  // Start each row with only its owner, host, input and cleanup position.
-  // Binding the listener on the first read shadows the shared invoker.
-  const entry: SnapshotEvent = Object.create(descriptor)
-  entry.rootRef = rootRef
-  entry.node = node
-  entry[EVENT_INPUT] = item
-  entry.index = -1
   const host = node as RowTarget
   const data = descriptor.data
   if (
     rootRef &&
     !(EVENT_CLEANUPS in host) &&
     !(ROW_LISTENER in host) &&
+    !(disposeRegistration in host) &&
     !(key in host) &&
     !(data in host) &&
     Object.isExtensible(host)
   ) {
     Object.defineProperty(host, key, rowListener)
     host[data] = undefined
-    host[EVENT_CLEANUPS] = entry
-    host[ROW_LISTENER] = key
-  } else {
-    entry.invoke = invokeListener.bind(entry)
-    setDelegatedListener(host, key, entry)
+    // No registration object or per-element function until the first read.
+    const row = host as InlineRow
+    row[EVENT_CLEANUPS] = descriptor
+    row[ROW_OWNER] = rootRef
+    row[EVENT_INPUT] = item
+    row[ROW_LISTENER] = rootRef.cleanups.length
+    row[disposeRegistration] = releaseRow
+    registerRootCleanup(row)
+    return
   }
+  const entry = snapshotEntry(descriptor, node, rootRef, item)
+  entry.invoke = invokeListener.bind(entry)
+  setDelegatedListener(host, key, entry)
   if (rootRef) {
     entry.index = rootRef.cleanups.length
     registerRootCleanup(entry)
@@ -1951,7 +2027,7 @@ function setDelegatedListener(
   key: string,
   entry: OwnedEvent | undefined,
 ): void {
-  const direct = node[EVENT_CLEANUPS]
+  const direct = node[EVENT_CLEANUPS]?.key === key ? directEvent(node) : undefined
   const listener = node[key] as Invoker<OwnedEvent> | undefined
   const previous = direct?.key === key && direct.node === node ? direct : listener?.[EVENT_CLEANUPS]
   node[key] = entry?.invoke
@@ -2019,21 +2095,29 @@ function removeOwnedEvent(entry: OwnedEvent): void {
     removeNative!(node, entry.eventName, key, entry)
   } else {
     const host = node as RowTarget
-    if (host[EVENT_CLEANUPS] === entry) {
-      host[EVENT_CLEANUPS] = undefined
-      if (host[ROW_LISTENER] === key) {
-        // A host can delete or redefine the listener behind the setter.
-        if (Object.getOwnPropertyDescriptor(host, key)?.get === readRowListener) {
-          host[key + 'Data'] = undefined
-          return
-        }
-        host[ROW_LISTENER] = undefined
-      }
-    }
-    if (host[key] !== entry.invoke) return
-    host[key] = undefined
-    host[key + 'Data'] = undefined
+    const direct = host[EVENT_CLEANUPS] === entry
+    if (direct) host[EVENT_CLEANUPS] = undefined
+    clearDelegatedSlot(host, key, entry, direct)
   }
+}
+
+function clearDelegatedSlot(
+  host: RowTarget,
+  key: string,
+  entry: OwnedEvent | SnapshotDescriptor,
+  direct: boolean,
+): void {
+  if (direct && host[ROW_LISTENER] === key) {
+    // A host can delete or redefine the listener behind the setter.
+    if (Object.getOwnPropertyDescriptor(host, key)?.get === readRowListener) {
+      host[key + 'Data'] = undefined
+      return
+    }
+    host[ROW_LISTENER] = undefined
+  }
+  if (host[key] !== entry.invoke) return
+  host[key] = undefined
+  host[key + 'Data'] = undefined
 }
 
 function ownEventCleanup(owner: RootContext, entry: ListenerEvent): void {
