@@ -1621,35 +1621,27 @@ export function delegateEvents(eventNames: string[], doc: Document = window.docu
   for (let i = 0, l = eventNames.length; i < l; i++) delegateEvent(eventNames[i]!, doc)
 }
 
-// Repeated rows can share the property name. Only cache built-in names,
-// never arbitrary event strings or entries added to the public event set.
-const delegatedKeys = /* @__PURE__ */ new Map<string, string>()
-
-function delegatedKey(name: string): string {
-  let key = delegatedKeys.get(name)
-  if (!key) {
-    key = `$$${name}`
-    if ((DelegatedEventNames as readonly string[]).includes(name)) delegatedKeys.set(name, key)
-  }
-  return key
-}
-
 // Different runtime copies share the document's set of reserved names,
 // but each copy has its own callback identity. Keep the Set protocol for
-// older bundles and remember the actual callback for each installation.
-type DocumentEvents = Set<string> & { listeners?: Map<string, EventListener> }
+// older bundles. Share the property name for the life of the document
+// listener, so clearing delegation also releases the cached names.
+type DocumentEvents = Set<string> & {
+  listeners?: Map<string, { key: string; handler: EventListener }>
+}
 
-function delegateEvent(name: string, doc: Document): void {
+function delegateEvent(name: string, doc: Document): string {
   const events: DocumentEvents =
     (doc[$$EVENTS] as DocumentEvents) || (doc[$$EVENTS] = new Set<string>())
-  if (events.has(name)) return
+  if (events.has(name)) return events.listeners?.get(name)?.key ?? `$$${name}`
+  const key = `$$${name}`
   // Reserve the name across reentrant registrations, but allow a failed
   // document listener to be retried by the next binding.
   events.add(name)
   const listeners = (events.listeners ??= new Map())
-  listeners.set(name, globalEventHandler)
+  listeners.set(name, { key, handler: globalEventHandler })
   try {
     doc.addEventListener(name, globalEventHandler)
+    return key
   } catch (error) {
     events.delete(name)
     listeners.delete(name)
@@ -1666,7 +1658,7 @@ export function clearDelegatedEvents(doc: Document = window.document): void {
   const e = doc[$$EVENTS] as DocumentEvents | undefined
   if (e) {
     for (const name of e.keys()) {
-      doc.removeEventListener(name, e.listeners?.get(name) ?? globalEventHandler)
+      doc.removeEventListener(name, e.listeners?.get(name)?.handler ?? globalEventHandler)
     }
     delete doc[$$EVENTS]
   }
@@ -1692,7 +1684,7 @@ function restoreEventProperty(e: Event, key: string, previous?: PropertyDescript
  */
 function globalEventHandler(e: Event): void {
   let node = asEventElement(e.target)
-  const key = delegatedKey(e.type)
+  const key = `$$${e.type}`
   const dataKey = `${key}Data` as `$$${string}Data`
   const oriTarget = e.target
   const oriCurrentTarget = e.currentTarget
@@ -1828,9 +1820,8 @@ function setEventListener(
   }
   let entry: ListenerEvent | undefined
   if (delegate) {
-    const key = delegatedKey(name)
+    const key = handler ? delegateEvent(name, resolveDelegationDocument(node, owner)) : `$$${name}`
     if (handler) {
-      delegateEvent(name, resolveDelegationDocument(node, owner))
       entry = createEventEntry(name, handler, node, owner, key)
     }
     setDelegatedListener(node as DelegatedHost, key, entry)
@@ -1999,8 +1990,7 @@ export function __fictTemplateEvent(
   handler: () => EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
 ): void {
   const rootRef = getCurrentRoot()
-  const key = delegatedKey(eventName)
-  delegateEvent(eventName, resolveDelegationDocument(node, rootRef))
+  const key = delegateEvent(eventName, resolveDelegationDocument(node, rootRef))
   installDelegatedEntry({
     node,
     key,
@@ -2032,7 +2022,7 @@ export function __fictRowEvent<T>(
   const rootRef = getCurrentRoot()
   let descriptor = snapshotDescriptors.get(handler)
   if (!descriptor || descriptor.eventName !== eventName) {
-    const key = delegatedKey(eventName)
+    const key = `$$${eventName}`
     descriptor = {
       eventName,
       key,
