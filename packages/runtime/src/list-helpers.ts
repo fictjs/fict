@@ -1323,7 +1323,9 @@ function createFineGrainedKeyedList<T>(
     } catch (error) {
       // Recovery probes the index after dropping staged rows. Once
       // removal has run, never reintroduce the roots it already destroyed.
-      if (!indexByKey && recoveryOrder) indexRows(blocks, recoveryOrder)
+      // A failed cleanup can dispose the whole list. Its local staging
+      // buffer still contains rows, but the handle has released its index.
+      if (inputs && !indexByKey && recoveryOrder) indexRows(blocks, recoveryOrder)
       recoverRows(
         parent,
         createdBlocks,

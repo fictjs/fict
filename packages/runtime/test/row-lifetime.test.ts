@@ -38,6 +38,51 @@ function mountRow(setup: (el: HTMLElement) => void) {
 }
 
 describe('keyed row ownership', () => {
+  it.skipIf(!collect)(
+    'does not rebuild the row index after disposal during failed removal',
+    async () => {
+      const destroyed: number[] = []
+      let row!: WeakRef<Node>
+      let owner!: WeakRef<object>
+      function mount() {
+        const host = document.createElement('div')
+        const items = createSignal([1, 2, 3])
+        const failure = new Error('disposed while removing a row')
+        const list = createKeyedList<number>(
+          items,
+          id => id,
+          item => {
+            const id = item()
+            const el = document.createElement('span')
+            if (id === 2) {
+              row = new WeakRef(el)
+              owner = new WeakRef(getCurrentRoot()!)
+            }
+            onCleanup(() => {
+              destroyed.push(id)
+              if (id === 1) {
+                list.dispose()
+                throw failure
+              }
+            })
+            return el
+          },
+        )
+        host.append(list.marker)
+        list.flush?.()
+        expect(() => batch(() => items([2, 3, 4]))).toThrow(failure)
+        expect(host.childNodes).toHaveLength(0)
+        return list
+      }
+      const list = mount()
+      expect(destroyed).toEqual([1, 2, 3, 4])
+      await collectGarbage()
+      expect(row.deref()).toBeUndefined()
+      expect(owner.deref()).toBeUndefined()
+      expect(list.dispose).not.toThrow()
+    },
+  )
+
   it('preserves the listener slot when the first read follows cleanup compaction', () => {
     const node = document.createElement('button')
     const handle = vi.fn((input: string) => [input, getCurrentRoot()])
