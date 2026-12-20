@@ -73,6 +73,38 @@ describe('production literal template slots', () => {
     }
   })
 
+  it.each([true, false])(
+    'releases each child of a foreign template fragment (owned = %s)',
+    owned => {
+      const host = document.createElement('main')
+      const marker = host.appendChild(document.createComment('end'))
+      const other = document.implementation.createHTMLDocument()
+      const first = other.createTextNode('a')
+      const last = other.createElement('em')
+      const type = () => {
+        const fragment = other.createDocumentFragment()
+        fragment.append(first, last)
+        return fragment
+      }
+      const mount = () =>
+        __fictInsertTemplate(host, () => ({ type, props: null }), marker, __fictCreateTemplate)
+      const root = createRootContext()
+      const stop = owned ? withRootContext(root, mount) : mount()
+      try {
+        expect(host.firstChild).toBe(first)
+        expect(first.nextSibling).toBe(last)
+        expect(last.nextSibling).toBe(marker)
+        if (owned) destroyRoot(root)
+        else stop()
+        expect(host.firstChild).toBe(marker)
+        expect(last.parentNode).toBeNull()
+      } finally {
+        stop()
+        destroyRoot(root)
+      }
+    },
+  )
+
   it('does not probe adjacent server text for ordinary client insertions', () => {
     const host = document.createElement('div')
     const marker = document.createComment('slot')

@@ -28,6 +28,7 @@ import {
   insertNodesBefore,
   removeNodes,
   toNodeArray,
+  getFragmentChildNodes,
 } from './node-ops'
 import reconcileArrays from './reconcile'
 import { __fictIsSSR } from './resume-context'
@@ -269,11 +270,20 @@ function warnDuplicateListKey(key: ListKey, phase: 'hydration' | 'rendering'): v
  * @param anchor - Node to insert before (or null for end)
  */
 export function moveNodesBefore(parent: Node, nodes: Node[], anchor: Node | null): void {
+  moveBlockNodes(parent, nodes, anchor, isNodeLike)
+}
+
+function moveBlockNodes(
+  parent: Node,
+  nodes: Node[],
+  anchor: Node | null,
+  validate?: typeof isNodeLike,
+): void {
   // Insert in reverse order to maintain correct sequence
   // This way each node becomes the new anchor for the next
   for (let i = nodes.length - 1; i >= 0; i--) {
     const node = nodes[i]!
-    if (!isNodeLike(node, parent.ownerDocument ?? undefined)) {
+    if (validate && !validate(node, parent.ownerDocument ?? undefined)) {
       const message = isDev ? 'Invalid node in moveNodesBefore' : 'FICT:E_NODE'
       throw new Error(message)
     }
@@ -520,9 +530,10 @@ function reorderBySwap<T>(
   parent: ParentNode & Node,
   first: KeyedBlock<T>,
   second: KeyedBlock<T>,
+  validate?: typeof isNodeLike,
 ): boolean {
   if (first === second) return false
-  // moveNodesBefore can adopt a clone, even before a later move throws.
+  // moveBlockNodes can adopt a clone, even before a later move throws.
   // Copy any fallback back to a direct block without retaining its array.
   const firstNodes = asNodeList(first.nodes)
   const secondNodes = asNodeList(second.nodes)
@@ -532,8 +543,8 @@ function reorderBySwap<T>(
   const afterFirst = lastFirst.nextSibling
   const afterSecond = lastSecond.nextSibling
   try {
-    moveNodesBefore(parent, firstNodes, afterSecond)
-    moveNodesBefore(parent, secondNodes, afterFirst)
+    moveBlockNodes(parent, firstNodes, afterSecond, validate)
+    moveBlockNodes(parent, secondNodes, afterFirst, validate)
   } finally {
     if (firstNodes !== first.nodes) first.nodes = firstNodes[0]!
     if (secondNodes !== second.nodes) second.nodes = secondNodes[0]!
@@ -545,21 +556,31 @@ function reorderBySwap<T>(
 // High-Level List Binding (for compiler-generated code)
 // ============================================================================
 
-function materializeRow(
+function rowNodes(
   rendered: FictNode,
+  owner: Document,
   namespace?: ListNamespaceContext,
   namespaceParent?: Node | null,
-) {
-  return namespace === 'parent' && namespaceParent
-    ? createElementInParentNamespace(rendered, namespaceParent)
-    : namespace && namespace !== 'parent'
-      ? createElementInNamespace(rendered, namespace)
-      : createElement(rendered)
+): Node | Node[] {
+  // Preserve nodes and arrays supplied by users, including foreign realms.
+  if (isNodeLike(rendered, owner)) {
+    return rendered.nodeType === 11 ? toNodeArray(rendered, owner) : rendered
+  }
+  if (Array.isArray(rendered) && rendered.every(n => isNodeLike(n, owner))) {
+    return flattenFragments(rendered)
+  }
+  const element =
+    namespace === 'parent' && namespaceParent
+      ? createElementInParentNamespace(rendered, namespaceParent)
+      : namespace && namespace !== 'parent'
+        ? createElementInNamespace(rendered, namespace)
+        : createElement(rendered)
+  return toNodeArray(element, owner)
 }
 
 // Only arbitrary row results and receivers with their own map need
 // the VNode renderer. Keep these imports out of a template-only bundle.
-const listFallback = { materialize: materializeRow, insert, createElement }
+const listFallback = { validate: isNodeLike, nodes: rowNodes, insert, createElement }
 
 /** @internal A statically dispatched array with a fixed DOM template row. */
 export function __fictTemplateList<T>(
@@ -716,21 +737,12 @@ function createFineGrainedKeyedList<T>(
           indexSig ?? staticReader(index),
           key,
         )
-        // If render returns real DOM nodes/arrays, preserve them to avoid
-        // reparenting side-effects (tests may pre-insert them).
-        if (!fallback || isNodeLike(rendered, nodeOwnerDocument)) {
-          // The DOM brand has already been checked, including foreign realms.
-          // Only fragments need flattening (and hydration's claimed-node lookup).
-          const dom = rendered as Node
-          nodes = dom.nodeType === 11 ? toNodeArray(dom, nodeOwnerDocument) : dom
-        } else if (
-          Array.isArray(rendered) &&
-          rendered.every(n => isNodeLike(n, nodeOwnerDocument))
-        ) {
-          nodes = flattenFragments(rendered)
+        if (fallback) {
+          nodes = fallback.nodes(rendered, nodeOwnerDocument, namespace, namespaceParent)
         } else {
-          const element = fallback.materialize(rendered, namespace, namespaceParent)
-          nodes = toNodeArray(element, nodeOwnerDocument)
+          // Only __fictTemplateList accepts a renderer proven to return a DOM node.
+          const node = rendered as Node
+          nodes = node.nodeType === 11 ? getFragmentChildNodes(node) : node
         }
       } finally {
         finishRenderScope(scope, nodes !== undefined)
@@ -1222,6 +1234,7 @@ function createFineGrainedKeyedList<T>(
                 parent,
                 prevOrderedBlocks[mismatchFirst]!,
                 prevOrderedBlocks[mismatchSecond]!,
+                fallback?.validate,
               )
             ) {
               skipReconcile = true

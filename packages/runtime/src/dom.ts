@@ -166,6 +166,8 @@ type DevtoolsAnnotatedElement = HTMLElement & {
 }
 
 function collectComponentMountElements(node: Node): HTMLElement[] {
+  // Keep the devtools-only DOM brand probes out of closed template bundles.
+  if (!isDev) return []
   if (isDocumentFragmentLike(node)) {
     return toNodeArray(node).filter((child): child is HTMLElement =>
       isHTMLElementLike(child, node.ownerDocument),

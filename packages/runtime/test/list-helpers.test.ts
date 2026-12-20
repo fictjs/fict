@@ -632,6 +632,17 @@ describe('List Helpers', () => {
   })
 
   describe('DOM Manipulation', () => {
+    it('keeps DOM brand validation for public moves', () => {
+      const host = document.createElement('div')
+      const spoof = {
+        nodeType: 1,
+        nodeName: 'DIV',
+        parentNode: host,
+        nextSibling: null,
+      } as unknown as Node
+      expect(() => moveNodesBefore(host, [spoof], null)).toThrow(/Invalid node|E_NODE/)
+    })
+
     it('moveNodesBefore moves nodes to correct position', () => {
       const div1 = document.createElement('div')
       div1.textContent = '1'

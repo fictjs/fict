@@ -47,6 +47,7 @@ import {
 } from './lifecycle'
 import {
   toNodeArray,
+  getFragmentChildNodes,
   removeNodes,
   insertNodeBefore,
   insertNodesBefore,
@@ -65,6 +66,10 @@ function containsKeyedVNode(node: FictNode): boolean {
     : node != null && typeof node === 'object' && 'type' in node && node.key !== undefined
 }
 
+// General insertions accept user values, arrays and a marker overload.
+// Compiler-owned slots have a fixed marker and a single-node factory.
+const generalInsert = { isNodeLike, materializeChild, toNodeArray, createVNodeReconciler }
+
 /**
  * Insert reactive content into a parent element.
  * This is a simpler API than createChildBinding for basic cases.
@@ -80,14 +85,7 @@ export function insert(
   markerOrCreateElement?: Node | CreateElementFn,
   createElementFn?: CreateElementFn,
 ): Cleanup {
-  return insertDynamic(
-    parent,
-    getValue,
-    markerOrCreateElement,
-    createElementFn,
-    createVNodeReconciler,
-    materializeChild,
-  )
+  return insertDynamic(parent, getValue, markerOrCreateElement, createElementFn, generalInsert)
 }
 
 /** @internal A local template invocation with inert arguments, or a
@@ -176,7 +174,7 @@ function insertTemplateComponent<T extends FictNode>(
       const value = read()
       try {
         const node = untrack(() => create(value))
-        nodes = node.nodeType === 11 ? toNodeArray(node, owner) : node
+        nodes = node.nodeType === 11 ? getFragmentChildNodes(node) : node
         if (
           !isRootDisposed(host) &&
           !isRootDisposed(root) &&
@@ -213,8 +211,7 @@ function insertDynamic(
   getValue: () => FictNode,
   markerOrCreateElement?: Node | CreateElementFn,
   createElementFn?: CreateElementFn,
-  reconcile?: typeof createVNodeReconciler,
-  materialize?: typeof materializeChild,
+  general?: typeof generalInsert,
 ): Cleanup {
   // Supplying the collection operations only at the general entry keeps
   // array reconciliation out of modules that only insert templates.
@@ -224,8 +221,10 @@ function insertDynamic(
   let ownsMarker = false
   let createFn: CreateElementFn | undefined = createElementFn
 
-  if (isNodeLike(markerOrCreateElement, parentOwnerDocument)) {
-    marker = markerOrCreateElement
+  if (
+    general ? general.isNodeLike(markerOrCreateElement, parentOwnerDocument) : markerOrCreateElement
+  ) {
+    marker = markerOrCreateElement as Node
     createFn = createElementFn
   } else {
     marker = parentOwnerDocument.createComment('fict:insert')
@@ -275,7 +274,7 @@ function insertDynamic(
 
   const readValue = (): FictNode => {
     const value = getValue()
-    return Array.isArray(value) ? resolveReactiveNode(value) : value
+    return general && Array.isArray(value) ? resolveReactiveNode(value) : value
   }
 
   const clearCurrentNodes = (keepKeys = false) => {
@@ -298,8 +297,8 @@ function insertDynamic(
   // compiler cannot specialize its mapping operation. Keep their instances
   // under the insertion owner across successive evaluation roots.
   const reconcileKeys = (value: FictNode, root: RootContext, hydrating: boolean): boolean => {
-    if (!reconcile || !createFn || !Array.isArray(value) || !containsKeyedVNode(value)) return false
-    keyed ??= reconcile(createFn, hostRoot, markerOwnerDocument)
+    if (!general || !createFn || !Array.isArray(value) || !containsKeyedVNode(value)) return false
+    keyed ??= general.createVNodeReconciler(createFn, hostRoot, markerOwnerDocument)
     const reconciler = keyed
     const plan = untrack(() => reconciler.prepare(value))
     try {
@@ -371,7 +370,7 @@ function insertDynamic(
                 }
               }),
             )
-            currentNodes = reconciled ? [] : toNodeArray(fragment, markerOwnerDocument)
+            currentNodes = reconciled ? [] : getFragmentChildNodes(fragment)
             currentText =
               primitive && currentNodes.length === 1 && currentNodes[0]?.nodeType === 3
                 ? (currentNodes[0] as Text)
@@ -406,7 +405,7 @@ function insertDynamic(
         isHydratingActive() &&
         initialHydrating &&
         hydrationStart &&
-        (createFn || !materialize)
+        (createFn || !general)
       ) {
         hydrateInitialContent(currentText ?? hydrationStart, root)
         return
@@ -441,6 +440,7 @@ function insertDynamic(
 
       try {
         if (
+          general &&
           Array.isArray(value) &&
           withRootContext(root, () => reconcileKeys(value, root, false))
         ) {
@@ -488,7 +488,7 @@ function insertDynamic(
           }
         }
         const createValue = () =>
-          materialize ? materialize(value, createFn, ownerDocument) : createFn!(value)
+          general ? general.materializeChild(value, createFn, ownerDocument) : createFn!(value)
 
         let newNode: Node | Node[]
         if (hydrationScopeHost && parentNode) {
@@ -502,7 +502,13 @@ function insertDynamic(
           newNode = untrack(createValue)
         }
 
-        nodes = toNodeArray(newNode, ownerDocument)
+        if (general) {
+          nodes = general.toNodeArray(newNode, ownerDocument)
+        } else {
+          // The closed component factory always returns a single DOM node.
+          const node = newNode as Node
+          nodes = node.nodeType === 11 ? getFragmentChildNodes(node) : [node]
+        }
         if (disposed || isRootDisposed(root) || isRootDisposed(hostRoot)) {
           release()
           return

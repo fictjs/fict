@@ -117,6 +117,69 @@ describe('compiled component template ownership', () => {
 
 describe('compiled template lists', () => {
   it.each([false, true])(
+    'keeps every fragment child through a template swap and removal (hydrate = %s)',
+    hydrate => {
+      const doc = document.implementation.createHTMLDocument()
+      const host = doc.createElement('section')
+      doc.body.append(host)
+      const markup = '<b></b><i></i>'
+      host.innerHTML = '<!--start-->' + (hydrate ? markup.repeat(3) : '') + '<!--end-->'
+      const server = [...host.children]
+      const start = host.firstChild as Comment
+      const end = host.lastChild as Comment
+      const rows = createSignal([1, 2, 3])
+      const render = template(markup)
+      if (hydrate) __fictEnterHydration()
+      const list = __fictTemplateList(
+        rows,
+        x => x,
+        () => render(),
+        false,
+        start,
+        end,
+        true,
+        'html',
+        false,
+        true,
+      )
+      try {
+        if (hydrate) {
+          withHydration(
+            doc.body,
+            () => {
+              expect(template('<section><!----><!----></section>')()).toBe(host)
+              list.flush?.()
+            },
+            { strictHydration: true },
+          )
+        } else list.flush?.()
+      } finally {
+        if (hydrate) __fictExitHydration()
+      }
+      try {
+        const nodes = [...host.children]
+        expect(nodes).toHaveLength(6)
+        nodes.forEach((node, i) => {
+          expect(node.ownerDocument).toBe(doc)
+          if (hydrate) expect(node).toBe(server[i])
+        })
+        batch(() => rows([3, 2, 1]))
+        ;[4, 5, 2, 3, 0, 1].forEach((index, position) =>
+          expect(host.children[position]).toBe(nodes[index]),
+        )
+        batch(() => rows([2]))
+        expect(host.children).toHaveLength(2)
+        expect(host.firstElementChild).toBe(nodes[2])
+        expect(host.lastElementChild).toBe(nodes[3])
+        batch(() => rows([]))
+        expect(start.nextSibling).toBe(end)
+      } finally {
+        list.dispose()
+      }
+    },
+  )
+
+  it.each([false, true])(
     'restores live indices after a rejected template row (snapshot = %s)',
     snapshot => {
       const parent = document.createElement('section')

@@ -34,7 +34,7 @@ function claimedNodes(node: Node): Node[] | undefined {
   return Array.isArray(nodes) ? nodes : undefined
 }
 
-function getFragmentChildNodes(node: Node): Node[] {
+export function getFragmentChildNodes(node: Node): Node[] {
   return getHydratedFragmentNodes(node) ?? Array.from(node.childNodes)
 }
 
