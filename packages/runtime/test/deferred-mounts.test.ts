@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { addEventListener } from '../src/binding'
+import { render } from '../src/dom'
 import {
   clearRoot,
   createRootContext,
@@ -14,9 +15,66 @@ import {
   queueDeferredRefAssignment,
   withRootContext,
   type MountBoundary,
+  type RootContext,
 } from '../src/lifecycle'
 
 describe('deferred mount ownership', () => {
+  it('drops the one-shot render boundary before running deferred mounts', () => {
+    const host = document.createElement('div')
+    const seen: string[] = []
+    let early!: RootContext
+    let late!: RootContext
+    const stop = render(() => {
+      const parent = getCurrentRoot()!
+      early = createRootContext(parent)
+      withRootContext(early, () =>
+        onMount(() => {
+          seen.push('early ' + host.textContent)
+          late = createRootContext(parent)
+          withRootContext(late, () =>
+            onMount(() => {
+              seen.push('late ' + host.textContent)
+            }),
+          )
+          flushOnMount(late)
+        }),
+      )
+      flushOnMount(early)
+      expect(seen).toEqual([])
+      return document.createTextNode('committed')
+    }, host)
+    try {
+      expect(seen).toEqual(['early committed', 'late committed'])
+      expect(early.mountBoundary?.shouldDefer()).toBe(false)
+      expect(late.mountBoundary).toBeUndefined()
+    } finally {
+      destroyRoot(late)
+      destroyRoot(early)
+      stop()
+    }
+  })
+
+  it('keeps a replacement boundary installed by a render callback', () => {
+    const boundary: MountBoundary = { shouldDefer: () => true }
+    const host = document.createElement('div')
+    const seen: string[] = []
+    const stop = render(() => {
+      getCurrentRoot()!.mountBoundary = boundary
+      onMount(() => {
+        seen.push('mounted')
+      })
+      return document.createTextNode('ready')
+    }, host)
+    try {
+      expect(seen).toEqual([])
+      boundary.shouldDefer = () => false
+      flushDeferredMounts(boundary)
+      expect(seen).toEqual(['mounted'])
+    } finally {
+      stop()
+    }
+  })
+
   it('creates a ref queue on demand and keeps reentrant deferrals separate', () => {
     const root = createRootContext()
     const log: number[] = []

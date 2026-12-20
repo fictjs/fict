@@ -296,6 +296,8 @@ function renderView<T extends FictNode>(
     container.setAttribute('data-fict-fine-grained', '1')
 
     mountBoundary.shouldDefer = allowMount
+    // Roots created after this render cannot be deferred by its one-shot boundary.
+    if (root.mountBoundary === mountBoundary) Reflect.deleteProperty(root, 'mountBoundary')
     flushDeferredMounts(mountBoundary)
     flushOnMount(root)
 
