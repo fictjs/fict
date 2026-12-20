@@ -11,11 +11,14 @@ import {
 import { __fictProp, createPropsProxy } from '../src/props'
 
 describe('realm-wide function markers', () => {
-  it.each([
+  type Reader = () => number
+  const markers: [string, (fn: Reader) => boolean, (fn: Reader) => Reader][] = [
     ['prop-getter', isPropGetter, __fictProp],
     ['reactive-fn', isExplicitReactiveFn, reactive],
     ['non-reactive-fn', isNonReactiveFn, nonReactive],
-  ] as const)(
+  ]
+
+  it.each(markers)(
     'keeps %s lookups read-only and observes later registrations',
     (name, check, mark) => {
       const key = Symbol.for('fict:' + name + '-registry')
@@ -27,7 +30,7 @@ describe('realm-wide function markers', () => {
         const absent = check(earlier)
         const created = Object.prototype.hasOwnProperty.call(globalThis, key)
         // A different copy of the runtime can write first in this realm.
-        const registry = new WeakSet([earlier])
+        const registry = new WeakSet<Reader>([earlier])
         Reflect.set(globalThis, key, registry)
         mark(later)
         expect(absent).toBe(false)

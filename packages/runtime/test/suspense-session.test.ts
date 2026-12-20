@@ -7,6 +7,7 @@ import type { FictSSRSession } from '../src/internal'
 it.each(['stack', 'carrier'])('resumes Suspense in the captured %s session', async mode => {
   vi.resetModules()
   const { render, Suspense, createSuspenseToken } = await import('../src/index')
+  const { jsx } = await import('../src/jsx')
   const runtime = await import('../src/internal')
   const { __fictGetCurrentSSRSession: current, __fictRunWithSSRSession: run } = runtime
   const first = runtime.__fictCreateSSRSession()
@@ -23,16 +24,14 @@ it.each(['stack', 'carrier'])('resumes Suspense in the captured %s session', asy
   }
   const mount = () =>
     render(
-      () => ({
-        type: Suspense,
-        props: {
+      () =>
+        jsx(Suspense, {
           fallback: 'pending',
-          children: { type: child, props: {} },
+          children: jsx(child, {}),
           onResolve: () => {
             observed.push(current())
           },
-        },
-      }),
+        }),
       container,
     )
   let dispose: (() => void) | undefined

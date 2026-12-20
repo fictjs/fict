@@ -9,7 +9,7 @@ describe('keyed lists with ordered numeric keys', () => {
     const host = document.createElement('div')
     const items = createSignal<Array<string | number>>([-2, 0, 5, Infinity])
     const reads: Array<string | number> = []
-    const list = createKeyedList(
+    const list = createKeyedList<string | number>(
       items,
       value => {
         reads.push(value)
@@ -42,7 +42,7 @@ describe('keyed lists with ordered numeric keys', () => {
     const host = document.createElement('div')
     const items = createSignal([-4, -0, 4, 10])
     const reads: number[] = []
-    const list = createKeyedList(
+    const list = createKeyedList<number>(
       items,
       key => {
         reads.push(key)
@@ -88,7 +88,7 @@ describe('keyed lists with ordered numeric keys', () => {
     const host = document.createElement('div')
     const items = createSignal([1, 3, 5])
     const released: number[] = []
-    const list = createKeyedList(
+    const list = createKeyedList<number>(
       items,
       key => key,
       read => {
@@ -134,7 +134,7 @@ describe('keyed lists with ordered numeric keys', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const host = document.createElement('div')
     const items = createSignal([-4, -0, 7, 0, NaN, NaN])
-    const list = createKeyedList(
+    const list = createKeyedList<number>(
       items,
       key => key,
       () => document.createElement('i'),
@@ -158,7 +158,7 @@ describe('keyed lists with ordered numeric keys', () => {
     const host = document.createElement('div')
     const items = createSignal([1, 2, 3])
     const released: number[] = []
-    const list = createKeyedList(
+    const list = createKeyedList<number>(
       items,
       key => key,
       read => {
