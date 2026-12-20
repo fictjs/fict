@@ -13,7 +13,7 @@
       "@babel/plugin-transform-typescript": "7.28.5"
     },
     "oracleInputsSha256": "da6f9e7a18c9d2be46ca1fc6bcdb34d8a6e569d6cc5fbbe817c5f25afd01e2bb",
-    "rustCodegenCorpusSha256": "7b2329300be89b520d5d2480ee5d29ad7599c36f5caa90916ec03b687f80a5d3",
+    "rustCodegenCorpusSha256": "05f588f2b34e33c9ad8c8eaaa13df0c5dd73fc6aa24a0159dcbed51acf223ae8",
     "sharedRuntimePackage": "@fictjs/runtime@0.37.0",
     "runtimeExecutionModel": "frozen-babel-and-live-rust-output-share-current-runtime"
   },
