@@ -250,17 +250,24 @@ function legacyCleanup(release: (() => void) | undefined): () => void {
   return finish
 }
 
-function ownPrefetch<T, Args>(entry: ResourceEntry<T, Args>): (() => void) | undefined {
+// Cached requests need no lease (undefined). Only a synchronously
+// revoked no-cache lease (null) should prevent the request.
+function ownPrefetch<T, Args>(entry: ResourceEntry<T, Args>): (() => void) | undefined | null {
   const release = entry.retain?.()
   if (!release) return
-  let finish: (() => void) | undefined
+  let finish: (() => void) | undefined | null
   const revoke = () => {
     // Another owner can keep the shared transport pending indefinitely.
     // Discard this registration even when the request itself stays alive.
     if (finish) entry.inFlight?.prefetches?.delete(finish)
+    finish = null
     release()
   }
-  finish = entry.source.ownCleanup?.(revoke) ?? legacyCleanup(revoke)
+  const handle = entry.source.ownCleanup?.(revoke) ?? legacyCleanup(revoke)
+  // A terminal owner runs its cleanup immediately. Do not start or join
+  // a transport after losing the lease, even if another reader is active.
+  if (finish === null) return null
+  finish = handle
   return finish
 }
 
@@ -706,9 +713,11 @@ export function resource<T, Args = void>(
     const entry = ensureEntry(cache, key)
     const usableData = hasData(entry) && !isExpired(entry)
     if (!usableData) {
+      const prefetch = ownPrefetch(entry)
+      if (prefetch === null) return
       entry.lastArgs = args
       entry.lastVersion = untrack(() => entry.version())
-      startFetch(cache, entry, args, { prefetch: ownPrefetch(entry) })
+      startFetch(cache, entry, args, { prefetch })
     }
   }
 

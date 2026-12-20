@@ -4,7 +4,7 @@ import { afterEach, expect, it } from 'vitest'
 import { createRoot, render, Suspense } from '@fictjs/runtime'
 import { createSignal, reactive } from '@fictjs/runtime/advanced'
 import { __resetReactiveState } from '@fictjs/runtime/internal'
-import { getCurrentRoot } from '../../runtime/src/lifecycle'
+import { getCurrentRoot, withRootContext } from '../../runtime/src/lifecycle'
 import { resource } from '../src/resource'
 
 const disposers: (() => void)[] = []
@@ -253,6 +253,33 @@ it.skipIf(!collect)(
     expect(reader.value.data).toBe('shared')
   },
 )
+
+it('skips prefetch when the owner retires its cleanup during registration', async () => {
+  const next = request()
+  let requests = 0
+  const query = resource({
+    cache: { mode: 'none' },
+    suspense: false,
+    fetch({ signal }) {
+      requests++
+      next.signal = signal
+      return next.promise
+    },
+  })
+  const retired = createRoot(() => getCurrentRoot()!)
+  retired.dispose()
+  withRootContext(retired.value, () => query.prefetch())
+  expect(requests).toBe(0)
+  const reader = createRoot(() => query.read())
+  disposers.push(reader.dispose)
+  withRootContext(retired.value, () => query.prefetch())
+  expect(requests).toBe(1)
+  expect(next.signal!.aborted).toBe(false)
+  reader.dispose()
+  expect(next.signal!.aborted).toBe(true)
+  next.resolve('obsolete')
+  await drain()
+})
 
 it('a prefetch owner cannot cancel a request retained by a resource reader', async () => {
   const next = request()
