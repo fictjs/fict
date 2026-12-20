@@ -1634,16 +1634,25 @@ function delegatedKey(name: string): string {
   return key
 }
 
+// Different runtime copies share the document's set of reserved names,
+// but each copy has its own callback identity. Keep the Set protocol for
+// older bundles and remember the actual callback for each installation.
+type DocumentEvents = Set<string> & { listeners?: Map<string, EventListener> }
+
 function delegateEvent(name: string, doc: Document): void {
-  const events = (doc[$$EVENTS] as Set<string>) || (doc[$$EVENTS] = new Set<string>())
+  const events: DocumentEvents =
+    (doc[$$EVENTS] as DocumentEvents) || (doc[$$EVENTS] = new Set<string>())
   if (events.has(name)) return
   // Reserve the name across reentrant registrations, but allow a failed
   // document listener to be retried by the next binding.
   events.add(name)
+  const listeners = (events.listeners ??= new Map())
+  listeners.set(name, globalEventHandler)
   try {
     doc.addEventListener(name, globalEventHandler)
   } catch (error) {
     events.delete(name)
+    listeners.delete(name)
     throw error
   }
 }
@@ -1654,10 +1663,10 @@ function delegateEvent(name: string, doc: Document): void {
  * @param doc - The document to clear handlers from (default: window.document)
  */
 export function clearDelegatedEvents(doc: Document = window.document): void {
-  const e = doc[$$EVENTS] as Set<string> | undefined
+  const e = doc[$$EVENTS] as DocumentEvents | undefined
   if (e) {
     for (const name of e.keys()) {
-      doc.removeEventListener(name, globalEventHandler)
+      doc.removeEventListener(name, e.listeners?.get(name) ?? globalEventHandler)
     }
     delete doc[$$EVENTS]
   }
