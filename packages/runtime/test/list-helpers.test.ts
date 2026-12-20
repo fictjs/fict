@@ -1209,6 +1209,42 @@ describe('List Helpers', () => {
       expect(take()).toEqual(['3', '4'])
     })
 
+    it.each([true, false])('releases a custom map range exactly once (switch: %s)', switchBack => {
+      const items = createSignal<unknown>({ map: (row: (value: number) => Node) => [row(7)] })
+      const start = document.createComment('')
+      const end = document.createComment('')
+      container.append(start, end)
+      const mounted: number[] = []
+      const destroyed: number[] = []
+      const list = createKeyedList(
+        () => items() as number[],
+        item => item,
+        read => {
+          const item = read()
+          mounted.push(item)
+          onDestroy(() => {
+            destroyed.push(item)
+            list.dispose()
+          })
+          return document.createTextNode(String(item))
+        },
+        false,
+        start,
+        end,
+        true,
+        'html',
+        true,
+      )
+      list.flush?.()
+      expect(container.textContent).toBe('7')
+      if (switchBack) batch(() => items([8]))
+      else list.dispose()
+      expect(container.childNodes.length).toBe(0)
+      list.dispose()
+      expect(mounted).toEqual([7])
+      expect(destroyed).toEqual([7])
+    })
+
     it('preserves duplicate keyed items while warning in dev', async () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
       const items = createSignal([

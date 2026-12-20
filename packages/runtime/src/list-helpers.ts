@@ -1297,17 +1297,21 @@ function createFineGrainedKeyedList<T>(
       // Read the current branch before mutating any row or reconciliation buffer.
       const newItems = getItems()
       if (!inputs) return
-      if (mapDispatch && fallback && !inheritsArrayMap(newItems)) {
-        if (!mapped) {
-          const failure = clearRows(parent)
-          if (failure) throw failure.error
-          if (!inputs) return
+      // Only lists with dynamic map dispatch can own a mapped range.
+      // Keep its teardown out of the statically dispatched array path.
+      if (mapDispatch && fallback) {
+        if (!inheritsArrayMap(newItems)) {
+          if (!mapped) {
+            const failure = clearRows(parent)
+            if (failure) throw failure.error
+            if (!inputs) return
+          }
+          renderMapped(parent, newItems, fallback)
+          return
         }
-        renderMapped(parent, newItems, fallback)
-        return
+        releaseMapped()
+        if (!inputs) return
       }
-      releaseMapped()
-      if (!inputs) return
       const { values, indices } = collectListEntries(newItems, skipHoles, prevOrderedBlocks.length)
       if (!inputs) return
       const newCount = values.length
@@ -1427,10 +1431,12 @@ function createFineGrainedKeyedList<T>(
       } catch (error) {
         failure = { error }
       }
-      try {
-        releaseMapped()
-      } catch (error) {
-        failure ??= { error }
+      if (mapDispatch && fallback) {
+        try {
+          releaseMapped()
+        } catch (error) {
+          failure ??= { error }
+        }
       }
       disconnectObserver()
       try {
