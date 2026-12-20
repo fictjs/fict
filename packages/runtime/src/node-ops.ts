@@ -5,7 +5,7 @@
 
 import { isDocumentFragmentLike, isNodeLike } from './dom-guards'
 import { moveChildBefore } from './dom-move'
-import { HYDRATED_TEMPLATE_NODE } from './hydration'
+import { claims, HYDRATED_TEMPLATE_NODE } from './hydration'
 import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
 
@@ -266,6 +266,21 @@ export function resolvePath(root: Node, path: number[], freshTemplate = false): 
   ) {
     return resolveLogicalPath(root, expected, path)
   }
+  return resolvePhysicalPath(root, path)
+}
+
+/** @internal Only for nodes just returned by this runtime's template factory.
+ * Entering hydration installs the claim table before any factory can claim
+ * a server node. Keep using the full resolver after that, even for a range
+ * whose outer hydration frame has already finished. Applications without
+ * hydration can drop logical slot matching altogether.
+ */
+export function __fictTemplatePath(root: Node, path: number[]): Node | null {
+  if (claims) return resolvePath(root, path, true)
+  return resolvePhysicalPath(root, path)
+}
+
+function resolvePhysicalPath(root: Node, path: number[]): Node | null {
   let current: Node | null = root
   for (let i = 0; i < path.length; i++) {
     const index = path[i]!

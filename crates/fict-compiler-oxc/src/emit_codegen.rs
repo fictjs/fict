@@ -4222,6 +4222,17 @@ impl<'a> AstRewriter<'a, '_> {
                     helper,
                 } => {
                     let callee = self.local_ref(span, &helper);
+                    // A closed HTML root is always cloned by the same runtime.
+                    // Keep the original fresh-template call for older releases.
+                    let callee = if self
+                        .template_calls
+                        .html_roots
+                        .contains(&(span.start, span.end))
+                    {
+                        self.template_method("__fictTemplatePath", callee)
+                    } else {
+                        callee
+                    };
                     let source = self.local_ref(span, &source);
                     let mut path_elements = ArenaVec::with_capacity_in(path.len(), &self.allocator);
                     for index in path {

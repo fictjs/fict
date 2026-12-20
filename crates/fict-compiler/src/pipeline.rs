@@ -3995,6 +3995,33 @@ mod tests {
     }
 
     #[test]
+    fn dispatches_only_proven_template_paths_to_the_optional_runtime_helper() {
+        let source = r#"
+            import { render } from 'fict';
+            function App() {
+                return <main><span title={read()}/><b>{text()}</b></main>
+            }
+            render(() => <App/>, host);
+        "#;
+        let result = compile(request(source, "paths.tsx"));
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        assert_emitted(
+            &result,
+            &[
+                "\"__fictTemplatePath\" in __fictTemplates",
+                "__fictTemplatePathAvailable ? __fictTemplatePath : resolvePath)(",
+                ", [0], true)",
+            ],
+        );
+        let escaped = compile(request(&format!("{source} export {{ App }}"), "other.tsx"));
+        assert_omitted(&escaped, &["__fictTemplatePath"]);
+        assert_emitted(&escaped, &["resolvePath("]);
+        let mut dev = request(source, "paths.tsx");
+        dev.options.dev = true;
+        assert_omitted(&compile(dev), &["__fictTemplatePath"]);
+    }
+
+    #[test]
     fn specializes_only_closed_literal_template_insertions() {
         let source = r#"
             import { render } from 'fict';

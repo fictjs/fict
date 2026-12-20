@@ -9,6 +9,7 @@ import {
   __fictEnableSSR,
   __fictInsertTemplate,
   __fictRenderTemplate,
+  __fictTemplatePath,
   addEventListener as addListener,
   bindProperty,
   hydrateComponent,
@@ -28,6 +29,49 @@ import { registerSelectValueSetter } from '../src/select-value'
 vi.mock('../src/environment', () => ({ isDev: false }))
 
 describe('production literal template slots', () => {
+  it('walks fresh paths through template contents without changing the general resolver', () => {
+    const clone = template('<div><template><b></b><i></i></template></div>')()
+    const inner = (clone.firstChild as HTMLTemplateElement).content.lastChild
+    expect(__fictTemplatePath(clone, [0, 1])).toBe(inner)
+    expect(__fictTemplatePath(clone, [])).toBe(clone)
+    for (const path of [
+      [0, -1],
+      [0, NaN],
+      [0, 0.5],
+      [0, 2],
+      [1, 0],
+    ]) {
+      expect(__fictTemplatePath(clone, path)).toBeNull()
+    }
+    const ordinary = template(
+      '<div><!--fict:slot:start--><i></i><!--fict:slot:end--><b></b></div>',
+    )()
+    expect(resolvePath(ordinary, [1])).toBe(ordinary.lastChild)
+    expect(__fictTemplatePath(ordinary, [1])).toBe(ordinary.childNodes[1])
+  })
+
+  it('preserves claimed nodes after the hydration frame ends', () => {
+    const host = document.createElement('section')
+    host.innerHTML = '<b>first</b><i>second</i>'
+    const second = host.lastChild
+    let fragment!: Node
+    const stop = hydrateComponent(
+      () => {
+        fragment = template('<b>first</b><i>second</i>')()
+        expect(__fictTemplatePath(fragment, [1])).toBe(second)
+        return fragment
+      },
+      host,
+      { strictHydration: true },
+    )
+    try {
+      expect(__fictTemplatePath(fragment, [1])).toBe(second)
+      expect(__fictTemplatePath(fragment, [2])).toBeNull()
+    } finally {
+      stop()
+    }
+  })
+
   it('shares the attribute cache and repairs external changes for projected string props', () => {
     const button = document.createElement('button')
     const root = createRootContext()
@@ -212,7 +256,9 @@ describe('production literal template slots', () => {
     const make = template('<b><!----></b>')
     const view = () => {
       const el = make() as Element
-      __fictInsertTemplate(el, () => 'client', resolvePath(el, [0], true)!)
+      const marker = __fictTemplatePath(el, [0])
+      expect(marker).toBe(resolvePath(el, [0], true))
+      __fictInsertTemplate(el, () => 'client', marker!)
       return el
     }
     for (const strictHydration of [true, false]) {

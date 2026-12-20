@@ -36,7 +36,7 @@ export interface HydrationOptions {
 // indirect lets client-only bundles discard the matching and repair code.
 // Store functions only: a suspended range can resume after the outer root
 // exits, but no context or DOM node should survive through this table.
-let claims: ReturnType<typeof createClaims> | undefined
+export let claims: ReturnType<typeof createClaims> | undefined
 
 function createClaims() {
   return {

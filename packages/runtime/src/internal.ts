@@ -156,7 +156,7 @@ export function assign(
   __fictAssign(node, props, namespace, skipChildren, prevProps, skipRef, excludedProps)
 }
 
-export { resolvePath, getSlotEnd } from './node-ops'
+export { __fictTemplatePath, resolvePath, getSlotEnd } from './node-ops'
 export { assertValidDOMElementName, assertValidDOMAttributeName } from './dom-names'
 export { isHTMLVoidElement } from './html-void-elements'
 
