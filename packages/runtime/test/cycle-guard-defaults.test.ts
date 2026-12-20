@@ -100,6 +100,20 @@ describe('cycle guard defaults', () => {
     mod.endFlushGuard()
   })
 
+  it('suppresses duplicate warnings only until the root unwinds', async () => {
+    const mod = await loadCycleGuardForEnv('production')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const root = {}
+    mod.setCycleProtectionOptions({ enabled: true, maxRootReentrantDepth: 1 })
+    for (const count of [1, 2]) {
+      expect(mod.enterRootGuard(root)).toBe(true)
+      expect(mod.enterRootGuard(root)).toBe(false)
+      expect(mod.enterRootGuard(root)).toBe(false)
+      expect(warn).toHaveBeenCalledTimes(count)
+      mod.exitRootGuard(root)
+    }
+  })
+
   it('reports production guard trips without trusting optional DevTools methods', async () => {
     const mod = await loadCycleGuardForEnv('production')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})

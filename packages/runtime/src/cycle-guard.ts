@@ -80,7 +80,7 @@ let guardGeneration = 0
 let effectRunsThisFlush = 0
 let windowUsage: CycleWindowEntry[] = []
 let rootDepth = new WeakMap<object, number>()
-let warnedRoots = new WeakSet<object>()
+let warnedRoots: WeakSet<object> | undefined
 let flushWarned = false
 let windowWarned = false
 // Backoff warning state
@@ -106,7 +106,7 @@ function resetCycleProtectionStateForTests(): void {
   clearEffectRuns()
   windowUsage = []
   rootDepth = new WeakMap<object, number>()
-  warnedRoots = new WeakSet<object>()
+  warnedRoots = undefined
   flushWarned = false
   windowWarned = false
   // Reset backoff state
@@ -201,6 +201,7 @@ function enterRootGuard(root: object): boolean {
           `\n  - Check for components that trigger re-renders during their own render phase.`,
       )
     }
+    warnedRoots ??= new WeakSet()
     if (!warnedRoots.has(root)) {
       warnedRoots.add(root)
       reportCycle('root-reentry', {
@@ -220,7 +221,7 @@ function exitRootGuard(root: object): void {
   if (depth === undefined) return
   if (depth <= 1) {
     rootDepth.delete(root)
-    warnedRoots.delete(root)
+    warnedRoots?.delete(root)
   } else {
     rootDepth.set(root, depth - 1)
   }
