@@ -7,6 +7,33 @@ import { describe, expect, it, vi } from 'vitest'
 import { $store } from '../src/store'
 
 describe('$store subscription lifetime', () => {
+  it('keeps string and symbol bindings when another method is read during promotion', () => {
+    const key = Symbol('read')
+    const first = () => 1
+    const second = () => 2
+    const state = $store({ first, second, [key]: first })
+    const initial = state.first
+    let symbolRead: typeof first | undefined
+    Object.defineProperty(second, 'length', {
+      get() {
+        symbolRead = state[key]
+        return 0
+      },
+    })
+    const next = state.second
+    expect(state.first).toBe(initial)
+    expect(state.second).toBe(next)
+    expect(state[key]).toBe(symbolRead)
+    expect(state[key]).not.toBe(initial)
+    state.first = second
+    expect(state.first()).toBe(2)
+    expect(state.first).not.toBe(initial)
+    Reflect.deleteProperty(state, 'second')
+    expect(state[key]).toBe(symbolRead)
+    state.second = second
+    expect(state.second).not.toBe(next)
+  })
+
   it('keeps the method already returned by a reentrant bind', () => {
     function read(this: { name: string }) {
       return this.name
@@ -192,16 +219,18 @@ describe('$store subscription lifetime', () => {
   })
 
   const collect = (globalThis as typeof globalThis & { gc?: () => void }).gc
-  it.skipIf(!collect)(
-    'forgets methods read without a subscriber before sparse truncation',
-    async () => {
+  it.skipIf(!collect).each([false, true])(
+    'forgets methods after sparse truncation (additional bound method: %s)',
+    async additional => {
       const { ref, state } = (() => {
         const method = () => 3
         const raw: Array<() => number> = []
         raw[100_000] = method
         const state = $store(raw)
         expect(state[100_000]!()).toBe(3)
+        const pop = additional ? state.pop : undefined
         state.length = 0
+        if (additional) expect(state.pop).toBe(pop)
         return { ref: new WeakRef(method), state }
       })()
       for (let attempt = 0; attempt < 4; attempt++) {

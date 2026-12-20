@@ -112,12 +112,45 @@ const ARRAY_MUTATORS = new Set([
   'copyWithin',
 ])
 
-const BOUND_METHOD_CACHE = new WeakMap<object, Map<string | symbol, BoundMethodEntry>>()
+// Most records only bind one method. Store that entry directly and
+// promote it to a table when another key needs a stable binding.
+type MethodKey = string | symbol
+type MethodCache = (BoundMethodEntry & { key: MethodKey }) | Map<MethodKey, BoundMethodEntry>
+const BOUND_METHOD_CACHE = new WeakMap<object, MethodCache>()
 
-function clearBoundMethod(target: object, prop: string | symbol, keep?: unknown): void {
+function boundMethod(methods: MethodCache | undefined, key: MethodKey) {
+  return methods instanceof Map ? methods.get(key) : methods?.key === key ? methods : undefined
+}
+
+function clearBoundMethod(target: object, key: MethodKey, keep?: unknown): void {
   const methods = BOUND_METHOD_CACHE.get(target)
-  if (methods?.get(prop)?.ref === keep) return
-  if (methods?.delete(prop) && !methods.size) BOUND_METHOD_CACHE.delete(target)
+  if (!methods) return
+  const cached = boundMethod(methods, key)
+  if (!cached || cached.ref === keep) return
+  if (methods instanceof Map) {
+    methods.delete(key)
+    if (methods.size) return
+  }
+  BOUND_METHOD_CACHE.delete(target)
+}
+
+function cacheBoundMethod(
+  target: object,
+  methods: MethodCache | undefined,
+  key: MethodKey,
+  ref: AnyFn,
+  bound: AnyFn,
+) {
+  if (methods instanceof Map) {
+    methods.set(key, { ref, bound })
+  } else if (!methods || methods.key === key) {
+    BOUND_METHOD_CACHE.set(target, { key, ref, bound })
+  } else {
+    const table = new Map<MethodKey, BoundMethodEntry>()
+    table.set(methods.key, { ref: methods.ref, bound: methods.bound })
+    table.set(key, { ref, bound })
+    BOUND_METHOD_CACHE.set(target, table)
+  }
 }
 
 /** Special key for tracking iteration (Object.keys, for-in, etc.) */
@@ -201,7 +234,10 @@ function notifyArrayLength(target: unknown[], before: PropertyDescriptor | undef
       for (const key of presence.keys(target)) tracked.add(key)
       for (const key of descriptors.keys(target)) tracked.add(key)
       // Untracked method reads still bind and cache the array as receiver.
-      for (const key of BOUND_METHOD_CACHE.get(target)?.keys() ?? []) tracked.add(key)
+      const methods = BOUND_METHOD_CACHE.get(target)
+      if (methods instanceof Map) {
+        for (const key of methods.keys()) tracked.add(key)
+      } else if (methods) tracked.add(methods.key)
       if (diagnostics) {
         for (const key of diagnostics.sampledKeys(target) ?? []) tracked.add(key)
       }
@@ -349,7 +385,7 @@ const storeHandler: StoreHandler = {
         return currentValue
       }
 
-      const cached = BOUND_METHOD_CACHE.get(target)?.get(prop)
+      const cached = boundMethod(BOUND_METHOD_CACHE.get(target), prop)
       if (cached && cached.ref === currentValue) {
         return cached.bound
       }
@@ -364,14 +400,12 @@ const storeHandler: StoreHandler = {
 
       // Function.bind reads length and name. Their getters can read or
       // replace this method and hand out another binding in the meantime.
-      let boundMethods = BOUND_METHOD_CACHE.get(target)
-      const current = boundMethods?.get(prop)
-      if (current !== cached) return current?.ref === currentValue ? current.bound : bound
-      if (!boundMethods) {
-        boundMethods = new Map()
-        BOUND_METHOD_CACHE.set(target, boundMethods)
+      const methods = BOUND_METHOD_CACHE.get(target)
+      const current = boundMethod(methods, prop)
+      if (current?.ref !== cached?.ref || current?.bound !== cached?.bound) {
+        return current?.ref === currentValue ? current.bound : bound
       }
-      boundMethods.set(prop, { ref: currentValue as AnyFn, bound })
+      cacheBoundMethod(target, methods, prop, currentValue as AnyFn, bound)
       return bound
     }
     clearBoundMethod(target, prop)
