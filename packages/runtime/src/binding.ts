@@ -326,20 +326,8 @@ export function isReactive(value: unknown): value is () => unknown {
   return isSignal(value) || isComputed(value) || isPropGetter(value) || isExplicitReactiveFn(value)
 }
 
-/**
- * Stricter reactive check that only considers explicitly marked values.
- * Used in DOM/event paths where regular callbacks must not be treated as
- * reactive getters.
- *
- * Only returns true for:
- * - Signal accessors (created by createSignal)
- * - Computed accessors (created by createMemo)
- * - Prop getters (marked by __fictProp)
- * - Explicitly marked getters (reactive(...))
- */
-export function isStrictlyReactive(value: unknown): value is () => unknown {
-  return isReactive(value)
-}
+// The marker-based check also covers regular callbacks in event bindings.
+export { isReactive as isStrictlyReactive }
 
 export { nonReactive, reactive } from './function-markers'
 
@@ -2334,12 +2322,8 @@ function resolveEventData(value: unknown, event: Event): unknown {
   }
 }
 
-function resolveEventHandlerValue<T>(value: T): T {
-  return isStrictlyReactive(value) ? (value() as T) : value
-}
-
 function invokeEventTuple(tuple: EventHandlerTuple, event: Event, node: EventTarget | null): void {
-  const handler = resolveEventHandlerValue(tuple[0] as EventListenerOrEventListenerObject)
+  const handler = unwrap<EventListenerOrEventListenerObject>(tuple[0])
   const hasData = tuple.length > 1
   const data = hasData ? resolveEventData(tuple[1], event) : undefined
   const plain = tuple[2] === DelegatedMarker.DataOnlyPlain
@@ -2394,7 +2378,7 @@ function dispatchListener(entry: OwnedEvent, event: Event): void {
       return
     }
     // A reactive handler can select either a callback or a data tuple.
-    const current = resolveEventHandlerValue(handler)
+    const current = unwrap<typeof handler>(handler)
     if (Array.isArray(current)) invokeEventTuple(current as EventHandlerTuple, event, node)
     else callEventHandler(current, event, node)
   } catch (err) {
