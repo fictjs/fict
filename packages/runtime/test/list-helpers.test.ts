@@ -335,6 +335,13 @@ describe('List Helpers', () => {
       expect(keys).toEqual([0, 1])
       expect(container.textContent).toBe('3@0 1@1 ')
       expect(container.firstElementChild).toBe(three)
+      const inherited = new Array<number>(5)
+      Object.setPrototypeOf(inherited, Object.assign(Object.create(Array.prototype), { 3: 3 }))
+      keys.length = 0
+      batch(() => rows(inherited))
+      expect(keys).toEqual([3])
+      expect(container.textContent).toBe('3@3 ')
+      expect(container.firstElementChild).toBe(three)
       keys.length = 0
       batch(() => rows(new Array<number>(5)))
       expect(keys).toEqual([])
