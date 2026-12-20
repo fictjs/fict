@@ -352,6 +352,38 @@ describe('Multi-Priority Scheduler', () => {
       },
     )
 
+    it('preserves the suffix of a large interrupted queue and accepts a second batch', async () => {
+      const low = createSignal(0)
+      const high = createSignal(0)
+      const order: number[] = []
+      const ids = Array.from({ length: 2048 }, (_, i) => i)
+      const stops = ids.map(i =>
+        createEffect(() => {
+          const value = low()
+          if (!value) return
+          order.push(i)
+          if (i === 100 && value === 1) high(1)
+        }),
+      )
+      stops.push(
+        createEffect(() => {
+          if (high()) order.push(-1)
+        }),
+      )
+      try {
+        batch(() => startTransition(() => low(1)))
+        expect(order).toEqual(ids.slice(0, 101))
+        await tick()
+        await tick()
+        expect(order).toEqual([...ids.slice(0, 101), -1, ...ids.slice(101)])
+        order.length = 0
+        batch(() => low(2))
+        expect(order).toEqual(ids)
+      } finally {
+        for (const stop of stops.reverse()) stop()
+      }
+    })
+
     it('schedules high-priority work queued by the final low-priority effect', async () => {
       const low = createSignal(0)
       const high = createSignal(0)

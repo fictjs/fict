@@ -374,6 +374,9 @@ let checkSelectors: ((node: ReactiveNode) => void) | undefined
 let pendingSelectors = 0
 let checkedSelectors: WeakSet<ReactiveNode> | undefined
 // Dual-priority queue for scheduler
+// Keep storage for common batches. Larger queues can otherwise retain
+// their peak allocation for the lifetime of this module, even when empty.
+const MAX_REUSABLE_QUEUE_LENGTH = 1024
 const highPriorityQueue: EffectNode[] = []
 // A priority scope can be entered during an ongoing flush. Publish its
 // queue on first entry so urgent work can also preempt that first batch.
@@ -1582,8 +1585,10 @@ function drainQueue(queue: EffectNode[], priority: 1 | 2): void {
       index++
       runScheduledEffect(effect)
     }
-    // Clear consumed entries without discarding capacity on small queues.
-    while (queue.length) queue.pop()
+    // Only a complete drain can release the whole queue. Early returns
+    // and exceptions still need the unprocessed suffix below.
+    if (queue.length > MAX_REUSABLE_QUEUE_LENGTH) queue.length = 0
+    else while (queue.length) queue.pop()
   } finally {
     // A preemption or ordinary effect failure leaves the unprocessed suffix
     // pending. The throwing effect itself has already consumed its slot.
