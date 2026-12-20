@@ -1201,9 +1201,19 @@ function disposeNode(node: ReactiveNode): void {
       disposeSignalDevtools(node as SignalNode)
     }
   }
-  if (effect?.onDispose) {
+  // A child cleanup may have stopped its owner. Inspect the live
+  // registration once, after all the links have been detached.
+  const finish = effect?.onDispose
+  if (effect && finish) {
     try {
-      finishEffect(effect)
+      if (typeof finish === 'function') {
+        // A raw disposer or a pending queue entry can outlive the graph.
+        // Drop its captures before invoking even a throwing finalizer.
+        effect.onDispose = undefined
+        effect.fn = disposedEffect
+        effect.runCleanup = effect.root = undefined
+        finish()
+      } else finish[disposeRegistration]()
     } catch (err) {
       if (!didThrow) {
         error = err
@@ -2069,20 +2079,6 @@ export function startEffect(
 }
 
 function disposedEffect(): void {}
-
-// A cleanup can reenter disposal. Managed registrations revoke themselves
-// on both the graph path and the manual stop path.
-function finishEffect(node: EffectNode): void {
-  const finish = node.onDispose
-  if (typeof finish === 'function') {
-    // A raw disposer or a pending queue entry can outlive the graph.
-    // Drop its captures before invoking even a throwing finalizer.
-    node.onDispose = undefined
-    node.fn = disposedEffect
-    node.runCleanup = node.root = undefined
-    finish()
-  } else finish?.[disposeRegistration]()
-}
 
 export const disposeEffectNode: (node: EffectNode) => void = disposeNode
 

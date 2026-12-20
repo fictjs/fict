@@ -2,9 +2,43 @@ import { describe, expect, it } from 'vitest'
 
 import { batch, createEffect, createMemo } from '../src/index'
 import { createSignal } from '../src/advanced'
-import { effect, getActiveSub, type ReactiveNode } from '../src/signal'
+import { effect, effectWithCleanup, getActiveSub, type ReactiveNode } from '../src/signal'
 
 describe('disposed effect dependency graph', () => {
+  it('finishes a reentrant raw stop once and preserves the first child error', () => {
+    const calls: string[] = []
+    const failure = new Error('child')
+    let stop = () => {}
+    stop = effectWithCleanup(
+      () => {
+        for (const name of ['first', 'second']) {
+          effectWithCleanup(
+            () => {},
+            undefined,
+            undefined,
+            undefined,
+            () => {
+              calls.push(name)
+              stop()
+              if (name === 'first') throw failure
+            },
+          )
+        }
+      },
+      undefined,
+      undefined,
+      undefined,
+      () => {
+        calls.push('owner')
+        stop()
+        throw new Error('owner')
+      },
+    )
+    expect(stop).toThrow(failure)
+    stop()
+    expect(calls).toEqual(['first', 'second', 'owner'])
+  })
+
   it.each([false, true])(
     'detaches memo reads made after self-disposal (throw: %s)',
     throwAfterRead => {
