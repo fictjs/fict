@@ -16,7 +16,7 @@ import { getSafeDevtoolsHook as getDevtoolsHook } from './devtools'
 import { __fictGetCurrentComponentId } from './hooks'
 import { firstNeighbors, initialLink } from './initial-link'
 import {
-  getCurrentRoot,
+  currentRoot,
   registerManagedEffectCleanup,
   registerRootCleanup,
   withRootContext,
@@ -1771,7 +1771,7 @@ function createComputedNode<T>(
   if (options?.name !== undefined) c.name = options.name
   if (options?.devToolsSource !== undefined) c.devToolsSource = options.devToolsSource
   if (options?.internal === true) c.devToolsInternal = true
-  const root = getCurrentRoot()
+  const root = currentRoot
   if (root) c.root = root
   if (isDev) registerComputedDevtools(c)
   return c
@@ -2016,7 +2016,7 @@ export function effectWithCleanup(
     flags: 0,
     runCleanup: cleanupRunner,
     onDispose: onDispose ?? disposedEffect,
-    root: root ?? getCurrentRoot(),
+    root: root ?? currentRoot,
   }
   // Only managed render bindings opt into one-shot release at startup.
   startEffect(e, options)
@@ -2165,7 +2165,7 @@ function renderDisposer(scope: EffectScopeNode, root?: RootContext): () => void 
 // of surviving children. While destroying, stops revoke their node in place.
 // Exclude callbacks appended by a reentrant cleanup from this forward pass.
 function releaseRenderEffects(): void {
-  const root = getCurrentRoot()!
+  const root = currentRoot!
   const list = root.destroying ? root.cleanups : root.cleanups.slice()
   let failure: { error: unknown } | undefined
   for (let i = 0, end = list.length; i < end; i++) {
@@ -2187,12 +2187,12 @@ export function finishRenderScope(scope: EffectScopeNode, complete: boolean): vo
   activeSub = undefined
   if (!complete) {
     // This runs in finally while the render error is still propagating.
-    const root = getCurrentRoot()
+    const root = currentRoot
     if (root) root.rollingBack = true
     rollbackReactiveNode(scope)
     return
   }
-  const root = getCurrentRoot()
+  const root = currentRoot
   if (scope.deps) registerRootCleanup(renderDisposer(scope, root))
   if (root && !root.destroying && !root.destroyed) trimCleanups(root)
 }

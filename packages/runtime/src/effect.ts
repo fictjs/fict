@@ -1,7 +1,7 @@
 import { isAsyncPending } from './async-state'
 import { unregisterCleanup, disposeRegistration, cleanupIndex } from './cleanup-list'
 import {
-  getCurrentRoot,
+  currentRoot,
   handleError,
   handleSuspend,
   registerManagedEffectCleanup,
@@ -72,7 +72,7 @@ const released = -2
 // cleanup storage. Shadow these defaults only for the effects that do.
 export const ManagedEffect = /* @__PURE__ */ (() => {
   class ManagedEffect<T, S = never> implements EffectNode, EffectCleanupScope {
-    root = getCurrentRoot()
+    root = currentRoot
     flags = 0
     deps: Link | undefined = undefined
     depsTail: Link | undefined = undefined

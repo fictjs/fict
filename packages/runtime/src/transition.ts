@@ -1,5 +1,5 @@
 import { createEffect } from './effect'
-import { getCurrentRoot, registerRootCleanup, withRootContext } from './lifecycle'
+import { currentRoot, registerRootCleanup, withRootContext } from './lifecycle'
 import {
   enableTransitionTracking,
   setTransitionContext,
@@ -83,7 +83,7 @@ export function startTransition(fn: () => void): void {
 export function useTransition(): [() => boolean, (fn: () => void | PromiseLike<unknown>) => void] {
   enableTransitionTracking()
   const pending = signal(false)
-  const owner = getCurrentRoot()
+  const owner = currentRoot
   const scopes = new Set<TransitionScope>()
   let disposed = false
   let pendingCount = 0
@@ -123,7 +123,7 @@ export function useTransition(): [() => boolean, (fn: () => void | PromiseLike<u
     try {
       withTransitionContext(context, () =>
         startTransition(() => {
-          result = withRootContext(owner ?? getCurrentRoot(), fn)
+          result = withRootContext(owner ?? currentRoot, fn)
         }),
       )
 

@@ -97,7 +97,7 @@ import {
   pushRoot,
   popRoot,
   registerRootCleanup,
-  getCurrentRoot,
+  currentRoot,
   onMount,
   onCleanup,
   resolveParentOwnerDocument,
@@ -433,7 +433,7 @@ function hydrateRoot(
 export function createElement(node: FictNode): DOMElement {
   return createElementWithContext(
     node,
-    getCurrentRoot()?.renderNamespace ?? null,
+    currentRoot?.renderNamespace ?? null,
     resolveOwnerDocument(),
   )
 }
@@ -444,7 +444,7 @@ export function createElementInNamespace(node: FictNode, namespace: NamespaceCon
 
 export function createElementInParentNamespace(node: FictNode, parent: Node): DOMElement {
   const ownerDocument = resolveParentOwnerDocument(parent, resolveOwnerDocument())
-  const namespace = resolveParentRenderNamespace(parent, getCurrentRoot()?.renderNamespace ?? null)
+  const namespace = resolveParentRenderNamespace(parent, currentRoot?.renderNamespace ?? null)
   return createElementWithContext(node, namespace, ownerDocument)
 }
 
@@ -455,7 +455,7 @@ function elementNamespaceMatches(
   beforeInsertion?: boolean,
 ): boolean {
   // Early JSX values must claim their server DOM in the consumer's insertion scope.
-  const owner = getCurrentRoot()
+  const owner = currentRoot
   if ((beforeInsertion ?? owner === preparingOwner) && (scopeHost?.isSSR() || isHydratingActive()))
     return false
   const namespace = owner?.renderNamespace ?? null
@@ -466,14 +466,14 @@ function elementNamespaceMatches(
   )
 }
 
-let preparingOwner: ReturnType<typeof getCurrentRoot> | null = null
+let preparingOwner: typeof currentRoot | null = null
 
 // A render helper can live in another compiled module. Its caller knows when
 // the result is being prepared for a later JSX insertion. Keep that information
 // scoped to this synchronous evaluation and its current render owner.
 function prepareChild<T>(read: () => T): T {
   const previousOwner = preparingOwner
-  preparingOwner = getCurrentRoot()
+  preparingOwner = currentRoot
   try {
     return read()
   } finally {
@@ -489,7 +489,7 @@ export const __fictElementNamespaceMatches = /* @__PURE__ */ Object.assign(
 )
 
 export function resolveOwnerDocument(ownerDocument?: Document): Document {
-  return ownerDocument ?? getCurrentRoot()?.ownerDocument ?? document
+  return ownerDocument ?? currentRoot?.ownerDocument ?? document
 }
 
 function createTextNodeWithHydration(value: string, ownerDocument: Document): Text {
@@ -592,7 +592,7 @@ type TemplateVNode = FictVNode & { type: (props: Record<string, unknown>) => Nod
 /** @internal Only for a compiler-verified component invocation. Hydration,
  * SSR markers, hook context and error handling stay on the component path. */
 export function __fictCreateTemplate(node: TemplateVNode): DOMElement {
-  return createComponent(node, getCurrentRoot()?.renderNamespace ?? null, resolveOwnerDocument())
+  return createComponent(node, currentRoot?.renderNamespace ?? null, resolveOwnerDocument())
 }
 
 function createComponent(
@@ -648,7 +648,7 @@ function createComponent(
     if (inspection.parentId !== undefined) ctx.parentId = inspection.parentId
   }
   try {
-    const renderRoot = getCurrentRoot()
+    const renderRoot = currentRoot
     const previousRenderNamespace = renderRoot?.renderNamespace
     if (renderRoot) renderRoot.renderNamespace = namespace
     let rendered: FictNode
@@ -1001,7 +1001,7 @@ function appendChildren(
  * Both types are automatically cleaned up on unmount.
  */
 function applyRef(el: Element, value: unknown): void {
-  if (!getCurrentRoot() && isDev) {
+  if (!currentRoot && isDev) {
     console.warn('rootless ref')
   }
   bindRef(el, value)

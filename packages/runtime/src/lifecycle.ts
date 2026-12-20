@@ -79,7 +79,9 @@ export interface CreateRootOptions {
 type ErrorHandler = (err: unknown, info?: ErrorInfo) => boolean | void
 type SuspenseHandler = (token: SuspenseToken | PromiseLike<unknown>) => boolean | void
 
-let currentRoot: RootContext | undefined
+// Internal consumers read the live binding. Capture it in a local when
+// an operation must keep its owner across callbacks or nested renders.
+export let currentRoot: RootContext | undefined
 export interface EffectCleanupScope {
   cleanups: CleanupEntry[] | undefined
 }

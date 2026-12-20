@@ -17,7 +17,7 @@ import {
   destroyRoot,
   flushOnMount,
   flushDeferredMounts,
-  getCurrentRoot,
+  currentRoot,
   handleError,
   handleSuspend,
   pushRoot,
@@ -99,7 +99,7 @@ export function Suspense(props: SuspenseProps): FictNode {
   const pending = createSignal(0)
   let resolvedOnce = false
   let epoch = 0
-  const hostRoot = getCurrentRoot()
+  const hostRoot = currentRoot
   const boundaryRoot = createRootContext(hostRoot)
   const markerOwnerDocument = hostRoot?.ownerDocument ?? document
 

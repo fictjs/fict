@@ -29,7 +29,7 @@ import {
   unregisterCleanup,
 } from './cleanup-list'
 import { DelegatedEventNames } from './delegated-events'
-import { getCurrentRoot, registerRootCleanup, type RootContext } from './lifecycle'
+import { currentRoot, registerRootCleanup, type RootContext } from './lifecycle'
 
 let frozenRows: WeakMap<RowTarget, SnapshotEvent> | undefined
 
@@ -149,7 +149,7 @@ export function __fictTemplateEvent(
   eventName: string,
   handler: () => EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
 ): void {
-  const rootRef = getCurrentRoot()
+  const rootRef = currentRoot
   const key = delegateEvent(eventName, resolveDelegationDocument(node, rootRef))
   installDelegatedEntry({
     node,
@@ -179,7 +179,7 @@ export function __fictRowEvent<T>(
   handler: (item: T) => void,
   item: T,
 ): void {
-  const rootRef = getCurrentRoot()
+  const rootRef = currentRoot
   let descriptor = snapshotDescriptors.get(handler)
   if (!descriptor || descriptor.eventName !== eventName) {
     const key = `$$${eventName}`

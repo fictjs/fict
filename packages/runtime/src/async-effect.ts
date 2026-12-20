@@ -3,7 +3,7 @@ import {
   createRootContext,
   destroyRoot,
   flushOnMount,
-  getCurrentRoot,
+  currentRoot,
   onCleanup,
   onMount,
   registerManagedEffectCleanup,
@@ -22,7 +22,7 @@ export function createAsyncEffect<T>(
   commit: (value: T) => ReturnType<Effect>,
   options?: EffectOptions,
 ): () => void {
-  const root = createRootContext(getCurrentRoot())
+  const root = createRootContext(currentRoot)
   const stop = () => destroyRoot(root)
   registerManagedEffectCleanup(stop)
   if (root.destroyed) return stop

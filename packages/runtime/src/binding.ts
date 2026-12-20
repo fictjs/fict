@@ -50,7 +50,7 @@ import {
   destroyRoot,
   flushDeferredRefAssignments,
   flushOnMount,
-  getCurrentRoot,
+  currentRoot as activeRoot,
   handleError,
   handleSuspend,
   pushRoot,
@@ -1402,7 +1402,7 @@ export function createChildBinding(
     if (start) target.appendChild(start)
     target.appendChild(marker)
   }
-  const hostRoot = getCurrentRoot()
+  const hostRoot = activeRoot
   const reconciler = createVNodeReconciler(createElementFn, hostRoot, ownerDocument)
   let initializingHydration = !!hydration
   let disposed = false
@@ -1763,7 +1763,7 @@ function setEventListener(
   delegate: boolean,
   options?: boolean | AddEventListenerOptions,
 ): ListenerEvent | undefined {
-  const owner = getCurrentRoot()
+  const owner = activeRoot
   // Read the Web IDL options once. The registration key and native listener
   // must agree even for getters, and removal only needs the original phase.
   if (!delegate && handler && options && typeof options === 'object') {
@@ -1900,7 +1900,7 @@ const sweepListenerGroups: SweepGroups = (owner, list, vacant) => {
 // Pop one event before running host hooks. A separator ends the group
 // so unrelated cleanups run in their original order.
 function cleanupEventGroup(): void {
-  const owner = getCurrentRoot()!
+  const owner = activeRoot!
   const tail = owner[EVENT_CLEANUPS]
   if (!tail) return
   if (!isListener(tail)) {
@@ -1967,7 +1967,7 @@ function assignEventListener(
   if (!delegate && handler) {
     const current = nativeListenerSlot(node, name, nativeEventFlags(options))?.[EVENT_CLEANUPS]
     // A declarative once listener stays consumed until its handler or owner changes.
-    if (current?.handler === handler && current.rootRef === getCurrentRoot()) return
+    if (current?.handler === handler && current.rootRef === activeRoot) return
   }
   addEventListener(node, name, handler, delegate, options)
 }
@@ -2411,7 +2411,7 @@ function updateAssignedRefBinding(node: Element, value: unknown): void {
   const host = node as {
     [REF_ASSIGN_CACHE]?: AssignedRefState
   }
-  const owner = getCurrentRoot()
+  const owner = activeRoot
   let state = host[REF_ASSIGN_CACHE]
 
   if (state && (state.owner !== owner || (!owner && value == null))) {
@@ -2526,7 +2526,7 @@ export function bindVNodeProps(
   read: () => Record<string, unknown>,
   namespace: boolean | 'mathml',
 ): void {
-  const layer: SpreadLayer = { props: {}, owner: getCurrentRoot(), namespace, skipChildren: true }
+  const layer: SpreadLayer = { props: {}, owner: activeRoot, namespace, skipChildren: true }
   const state = registerSpreadLayer(node, layer, true)
   createRenderBinding(read, next => {
     updateAssignedRefBinding(node, next.ref)
@@ -2788,7 +2788,7 @@ export function createPortal(
   const publicSignature = typeof childrenOrContainer === 'function'
   const container = publicSignature
     ? typeof targetOrRender === 'string'
-      ? (getCurrentRoot()?.ownerDocument ?? document).querySelector(targetOrRender)
+      ? (activeRoot?.ownerDocument ?? document).querySelector(targetOrRender)
       : (targetOrRender as Element)
     : childrenOrContainer
   const render = publicSignature ? childrenOrContainer : (targetOrRender as () => FictNode)
@@ -2797,7 +2797,7 @@ export function createPortal(
   if (!create) throw new Error('[fict] Portal rendering requires the DOM runtime')
   // Capture the parent root BEFORE any effects run
   // This is needed because createRenderEffect will push/pop its own root context
-  const parentRoot = getCurrentRoot()
+  const parentRoot = activeRoot
 
   const markerOwnerDocument = container.ownerDocument ?? document
   const marker = markerOwnerDocument.createComment('fict:portal')

@@ -51,7 +51,7 @@ import {
   createRootContext,
   destroyRoot,
   flushOnMount,
-  getCurrentRoot,
+  currentRoot as activeRoot,
   popRoot,
   pushRoot,
   registerRootCleanup,
@@ -128,7 +128,7 @@ function getContextMap(root: RootContext): Map<symbol, ContextCell> {
 }
 
 function findContextCell(id: symbol): ContextCell | undefined {
-  let root = getCurrentRoot()
+  let root = activeRoot
   while (root) {
     const contextMap = contextStorage.get(root)
     const cell = contextMap?.get(id)
@@ -189,7 +189,7 @@ export function createContext<T>(defaultValue: T): Context<T> {
 
   // Create the Provider component
   context.Provider = function Provider(props: ProviderProps<T>): FictNode {
-    const hostRoot = getCurrentRoot()
+    const hostRoot = activeRoot
     const callSiteRenderNamespace = hostRoot?.renderNamespace
 
     // Create DOM structure
@@ -381,7 +381,7 @@ export function useContext<T>(context: Context<T>): T {
   if (!cell) return context.defaultValue
 
   const value = cell.read() as T
-  const root = getCurrentRoot()
+  const root = activeRoot
   if (isComponentRenderActive() && !getActiveSub() && root) {
     cell.markSnapshotConsumer(root)
   }
@@ -422,7 +422,7 @@ export function useContextAccessor<T>(context: Context<T>): ContextAccessor<T> {
  * ```
  */
 export function hasContext<T>(context: Context<T>): boolean {
-  let root = getCurrentRoot()
+  let root = activeRoot
 
   while (root) {
     const contextMap = contextStorage.get(root)

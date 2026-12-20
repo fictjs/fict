@@ -38,7 +38,7 @@ import {
   destroyRoot,
   flushDeferredRefAssignments,
   flushOnMount,
-  getCurrentRoot,
+  currentRoot as activeRoot,
   pushRoot,
   popRoot,
   registerRootCleanup,
@@ -98,7 +98,7 @@ export function __fictInsertTemplate<T extends FictNode>(
   marker: Node,
   create?: (value: T) => Node,
 ): Cleanup {
-  const host = getCurrentRoot()
+  const host = activeRoot
   if (
     !host ||
     isDev ||
@@ -213,7 +213,7 @@ function insertDynamic(
 ): Cleanup {
   // Supplying the collection operations only at the general entry keeps
   // array reconciliation out of modules that only insert templates.
-  const hostRoot = getCurrentRoot()
+  const hostRoot = activeRoot
   const parentOwnerDocument = parent.ownerDocument ?? document
   let marker: Node
   let ownsMarker = false
@@ -574,7 +574,7 @@ export function insertBetween(
   getValue: () => FictNode,
   createElementFn?: CreateElementFn,
 ): Cleanup {
-  const hostRoot = getCurrentRoot()
+  const hostRoot = activeRoot
   const markerOwnerDocument = start.ownerDocument ?? end.ownerDocument ?? document
   let currentNodes: Node[] = []
   let currentText: Text | null = null
@@ -807,7 +807,7 @@ export function createConditional(
   options?: ConditionalBindingOptions,
 ): BindingHandle {
   const trackBranchReads = options?.trackBranchReads === true
-  const hostRoot = getCurrentRoot()
+  const hostRoot = activeRoot
   const useProvided = !!(startOverride && endOverride)
   const hydratedRange = useProvided ? null : claimConditionalRange()
   const hydrationRepair = useProvided || hydratedRange ? null : getPendingHydrationRepairToken()

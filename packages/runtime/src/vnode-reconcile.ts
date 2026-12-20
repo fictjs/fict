@@ -15,7 +15,7 @@ import {
   destroyRoot,
   flushOnMount,
   flushDeferredMounts,
-  getCurrentRoot,
+  currentRoot,
   withRootContext,
   type RootContext,
 } from './lifecycle'
@@ -152,7 +152,7 @@ export function createVNodeReconciler(
   let disposed = false
   const mount = (vnode: FictVNode): Block => {
     const root = createRootContext(hostRoot)
-    const evaluationRoot = getCurrentRoot()
+    const evaluationRoot = currentRoot
     root.ownerDocument = evaluationRoot?.ownerDocument ?? owner
     root.renderNamespace = evaluationRoot?.renderNamespace ?? root.renderNamespace
     const value = signal(vnode)

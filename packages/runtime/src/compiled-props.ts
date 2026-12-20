@@ -25,7 +25,7 @@ import {
   createRootContext,
   destroyRoot,
   flushOnMount,
-  getCurrentRoot,
+  currentRoot as activeRoot,
   pushRoot,
   popRoot,
   registerRootCleanup,
@@ -52,7 +52,7 @@ function resolveAssignedChildrenValue(value: FictNode | undefined): FictNode {
 }
 
 function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindingState {
-  const hostRoot = getCurrentRoot()
+  const hostRoot = activeRoot
   const revision = signal(0)
   let version = 0
   let currentNodes: Node[] = []
@@ -259,7 +259,7 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
 function updateChildrenBinding(node: Element, value: FictNode): void {
   const host = node as { [CHILDREN_BINDING_CACHE]?: ChildrenBindingState }
   const state = host[CHILDREN_BINDING_CACHE]
-  if (state && state.owner === getCurrentRoot()) return state.value(value)
+  if (state && state.owner === activeRoot) return state.value(value)
   if (state) {
     delete host[CHILDREN_BINDING_CACHE]
     state.cleanup()
@@ -304,7 +304,7 @@ export function spread(
   const excludedProps = exclude.length > 0 ? new Set(exclude) : undefined
   const layer: SpreadLayer = {
     props: {},
-    owner: getCurrentRoot(),
+    owner: activeRoot,
     excludedProps,
     namespace,
     skipChildren,

@@ -8,7 +8,7 @@ import {
 import {
   createRootContext,
   destroyRoot,
-  getCurrentRoot,
+  currentRoot,
   withRootContext,
   type RootContext,
 } from './lifecycle'
@@ -101,7 +101,7 @@ export function createAsyncMemo<T>(
   options?: AsyncMemoOptions,
 ): AsyncMemo<T> {
   const state = new AsyncState<T>()
-  let owner = getCurrentRoot()
+  let owner = currentRoot
   let producer: typeof produce | undefined = produce
   let active: AsyncFlight<T> | undefined
   let evaluating = false

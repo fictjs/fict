@@ -15,7 +15,7 @@ import {
   createRootContext,
   destroyRoot,
   flushOnMount,
-  getCurrentRoot,
+  currentRoot,
   pushRoot,
   popRoot,
   registerErrorHandler,
@@ -49,7 +49,7 @@ function createResetHandle(reset: (() => void) | undefined) {
 
 export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
   const stream = captureBoundaryStream?.()
-  const hostRoot = getCurrentRoot()
+  const hostRoot = currentRoot
   const boundaryRoot = createRootContext(hostRoot)
   const markerOwnerDocument = hostRoot?.ownerDocument ?? document
   const hydratedRange = claimErrorBoundaryRange()

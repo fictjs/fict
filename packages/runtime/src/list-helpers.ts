@@ -16,7 +16,7 @@ import {
   createRootContext,
   destroyRoot,
   flushOnMount,
-  getCurrentRoot,
+  currentRoot,
   popRoot,
   pushRoot,
   resolveParentOwnerDocument,
@@ -596,7 +596,7 @@ export function __fictSnapshotList<T>(
   namespace: Exclude<ListNamespaceContext, 'parent' | null | undefined>,
 ): KeyedListBinding {
   return createFineGrainedKeyedList(
-    { getItems, keyFn, renderItem, hostRoot: getCurrentRoot() },
+    { getItems, keyFn, renderItem, hostRoot: currentRoot },
     false,
     start,
     end,
@@ -622,7 +622,7 @@ export function __fictTemplateList<T>(
   snapshot?: boolean,
 ): KeyedListBinding {
   return createFineGrainedKeyedList(
-    { getItems, keyFn, renderItem: withRowReaders(renderItem), hostRoot: getCurrentRoot() },
+    { getItems, keyFn, renderItem: withRowReaders(renderItem), hostRoot: currentRoot },
     needsIndex,
     start,
     end,
@@ -664,7 +664,7 @@ export function createKeyedList<T>(
       keyFn,
       renderItem: withRowReaders(renderItem),
       mappedItem: mapDispatch ? renderItem : undefined,
-      hostRoot: getCurrentRoot(),
+      hostRoot: currentRoot,
     },
     resolvedNeedsIndex,
     startMarker,

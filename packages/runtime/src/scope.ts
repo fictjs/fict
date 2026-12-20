@@ -4,7 +4,7 @@ import {
   createRootContext,
   destroyRoot,
   flushOnMount,
-  getCurrentRoot,
+  currentRoot,
   onCleanup,
   popRoot,
   pushRoot,
@@ -26,7 +26,7 @@ export interface ReactiveScope {
  * The scope registers with the current root for cleanup.
  */
 export function createScope(): ReactiveScope {
-  const owner = getCurrentRoot()
+  const owner = currentRoot
   let activeRoot: RootContext | undefined
   let generation = 0
 
