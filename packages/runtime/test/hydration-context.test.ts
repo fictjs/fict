@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import {
+  __fictEnterHydration,
+  __fictExitHydration,
+  claims,
   claimText,
+  withoutHydrationClaims,
   hydrateRange,
   isHydratingActive,
   withHydration,
@@ -9,6 +13,33 @@ import {
 } from '../src/hydration'
 
 describe('nested hydration contexts', () => {
+  it('distinguishes initial render depth, active ranges and paused claims', () => {
+    const root = document.createElement('div')
+    __fictEnterHydration()
+    try {
+      expect(claims?.hydrating()).toBe(true)
+      expect(claims?.active()).toBe(false)
+      withHydration(root, () => {
+        expect(claims?.active()).toBe(true)
+        expect(() =>
+          withoutHydrationClaims(() => {
+            expect(claims?.active()).toBe(false)
+            expect(claims?.hydrating()).toBe(true)
+            throw new Error('aborted repair')
+          }),
+        ).toThrow('aborted repair')
+        expect(claims?.active()).toBe(true)
+      })
+    } finally {
+      __fictExitHydration()
+    }
+    withHydration(root, () => {
+      expect(claims?.hydrating()).toBe(false)
+      expect(claims?.active()).toBe(true)
+    })
+    expect(claims?.active()).toBe(false)
+  })
+
   it('reuses the original range after its enclosing hydration frame has exited', () => {
     const host = document.createElement('div')
     const original = document.createTextNode('deferred')

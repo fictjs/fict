@@ -11,7 +11,7 @@ import { createElement, createElementInNamespace, createElementInParentNamespace
 import { isNodeLike } from './dom-guards'
 import { resolveParentRenderNamespace } from './dom-namespace'
 import { createRenderTransaction } from './effect'
-import { isHydratingActive, __fictIsHydrating, hydrateRange } from './hydration'
+import { claims, hydrateRange } from './hydration'
 import {
   createRootContext,
   destroyRoot,
@@ -733,7 +733,7 @@ function createFineGrainedKeyedList<T>(
   let connectObserver: MutationObserver | null = null
   let effectStarted = false
   let startScheduled = false
-  let initialHydrating = __fictIsHydrating()
+  let initialHydrating = !!claims?.hydrating()
 
   // Close over the fixed list mode. Pass the renderer and owner explicitly
   // so releasing the input record also releases those references.
@@ -1378,7 +1378,7 @@ function createFineGrainedKeyedList<T>(
       if (!inputs) return
       const newCount = values.length
 
-      const hydrate = isHydratingActive() && initialHydrating
+      const hydrate = !!claims?.active() && initialHydrating
       if (
         hydrate ||
         (newCount > 0 && prevOrderedBlocks.length === 0 && container.blocks.size === 0)

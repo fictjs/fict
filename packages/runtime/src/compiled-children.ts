@@ -103,7 +103,7 @@ export function __fictInsertTemplate<T extends FictNode>(
     !host ||
     isDev ||
     (scopeHost && (scopeHost.isSSR() || scopeHost.isResumable())) ||
-    (claims && (__fictIsHydrating() || isHydratingActive())) ||
+    (claims && (claims.hydrating() || claims.active())) ||
     !marker ||
     marker.parentNode !== parent ||
     isRootDisposed(host) ||
@@ -236,7 +236,7 @@ function insertDynamic(
   let currentText: Text | null = null
   let currentRoot: RootContext | null = null
   let keyed: ReturnType<typeof createVNodeReconciler> | undefined
-  let initialHydrating = !!claims && __fictIsHydrating()
+  let initialHydrating = !!claims?.hydrating()
   let disposed = false
 
   // Only a server marker can have its dynamic text merged into a static
@@ -401,7 +401,7 @@ function insertDynamic(
       if (
         claims &&
         hydrateInitialContent &&
-        isHydratingActive() &&
+        claims.active() &&
         initialHydrating &&
         hydrationStart &&
         (createFn || !general)
@@ -473,7 +473,7 @@ function insertDynamic(
         let hydrationScopeHost: ChildNode | null = null
         if (claims) {
           if (
-            isHydratingActive() &&
+            claims.active() &&
             initialHydrating &&
             value !== null &&
             typeof value === 'object' &&

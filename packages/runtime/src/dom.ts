@@ -74,13 +74,12 @@ import {
   claimResumableScopeHost,
   claimText,
   abandonPendingHydrationRepair,
-  finalizePendingHydrationRepair,
   getPendingHydrationRepairToken,
   isHydratingActive,
   suppressHydrationClaimsForPendingRepair,
   __fictEnterHydration,
   __fictExitHydration,
-  __fictIsHydrating,
+  claims,
   withHydration,
   hydrateChildren,
   hydrateRange,
@@ -300,7 +299,7 @@ function renderView<T extends FictNode>(
       untrack(() => {
         const output = view()
         // Keep component lifecycle ownership inside this independent root.
-        if (__fictIsHydrating()) {
+        if (claims?.hydrating()) {
           hydrateChildren(container, () => {
             dom = materialize(output)
           })
@@ -313,7 +312,7 @@ function renderView<T extends FictNode>(
     }
 
     renderOwners.set(container, root)
-    if (!__fictIsHydrating()) {
+    if (!claims?.hydrating()) {
       container.replaceChildren(dom)
     }
     container.setAttribute('data-fict-fine-grained', '1')
@@ -664,7 +663,7 @@ function createComponent(
     inspection?.rendered()
     // Check the mode before rendering any children. Nested renders can
     // enter a different SSR session.
-    const makeHost = scopeHost?.isResumable() && !__fictIsHydrating() ? scopeHost.create : undefined
+    const makeHost = scopeHost?.isResumable() && !claims?.hydrating() ? scopeHost.create : undefined
     const content = materialize
       ? materialize(rendered, namespace, ownerDocument)
       : (rendered as DOMElement)
@@ -682,9 +681,9 @@ function createComponent(
       )
       return range as DOMElement
     }
-    if (!hydrationRepairToken) return componentRoot
+    if (!claims || !hydrationRepairToken) return componentRoot
     restoreHydrationClaims?.()
-    return finalizePendingHydrationRepair(hydrationRepairToken, componentRoot)
+    return claims.repair(hydrationRepairToken, componentRoot)
   } catch (err) {
     restoreHydrationClaims?.()
     if (hydrationRepairToken) abandonPendingHydrationRepair(hydrationRepairToken)

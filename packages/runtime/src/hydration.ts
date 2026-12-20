@@ -40,6 +40,11 @@ export let claims: ReturnType<typeof createClaims> | undefined
 
 function createClaims() {
   return {
+    // Deferred ranges can claim nodes outside the initial render. A repair
+    // can also pause claims without leaving hydration. Sample both states.
+    active: isHydratingActive,
+    hydrating: __fictIsHydrating,
+    repair: finalizePendingHydrationRepair,
     withHydration,
     withHydrationRange,
     claimTemplate,
