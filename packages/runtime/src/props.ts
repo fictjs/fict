@@ -123,30 +123,35 @@ export function createPropsProxy<T extends Record<string, unknown>>(props: T): T
   return proxyProps(props, target)
 }
 
+// Traps receive the target and receiver on every call, so the handler
+// never needs to capture an individual component's props.
+const propsHandler: ProxyHandler<object> = {
+  get(target, prop, receiver) {
+    const value = Reflect.get(target, prop, receiver)
+    if (typeof value !== 'function') return value
+    if (isPropGetter(value)) {
+      return value()
+    }
+    return normalizePropsFunction(value)
+  },
+  getOwnPropertyDescriptor(target, prop) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, prop)
+    if (descriptor && 'value' in descriptor && isPropGetter(descriptor.value)) {
+      return { ...descriptor, value: descriptor.value() }
+    }
+    return descriptor
+  },
+}
+
 // Only the compiler passes a fresh, unshared object literal without
 // invariant-constrained getters. Preserve the same proxy traps and identity.
 export function proxyProps<T extends Record<string, unknown>>(props: T, target = props): T {
-  const proxy = new Proxy(target, {
-    get(target, prop, receiver) {
-      const value = Reflect.get(target, prop, receiver)
-      if (isPropGetter(value)) {
-        return value()
-      }
-      return normalizePropsFunction(value)
-    },
-    getOwnPropertyDescriptor(target, prop) {
-      const descriptor = Object.getOwnPropertyDescriptor(target, prop)
-      if (descriptor && 'value' in descriptor && isPropGetter(descriptor.value)) {
-        return { ...descriptor, value: descriptor.value() }
-      }
-      return descriptor
-    },
-  })
+  const proxy = new Proxy<T>(target, propsHandler)
 
   rawToProxy.set(props, proxy)
   proxyToRaw.set(proxy, props)
 
-  return proxy as T
+  return proxy
 }
 
 export function unwrapProps<T extends Record<string, unknown>>(props: T): T {
