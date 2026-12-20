@@ -155,7 +155,9 @@ function beforeEffectRunGuard(effect: EffectRunCounter = anonymousEffect): boole
   effect.guardGeneration = guardGeneration
   effect.guardRuns = next
   effectRunsThisFlush = Math.max(effectRunsThisFlush, next)
-  const limit = effectiveEffectRunLimit()
+  // Check at the call site so builds with no configurable guard can
+  // omit option handling while still enforcing the hard limits.
+  const limit = enabled ? configuredEffectRunLimit() : HardLimit.EffectRuns
 
   if (enabled && options.enableBackoffWarning) warnBackoff?.(next, limit)
 
@@ -185,12 +187,14 @@ function beforeEffectRunGuard(effect: EffectRunCounter = anonymousEffect): boole
 function endFlushGuard(): void {
   const peak = effectRunsThisFlush
   clearEffectRuns()
-  if (enabled) recordWindowUsage(peak, effectiveEffectRunLimit())
+  if (enabled) recordWindowUsage(peak, configuredEffectRunLimit())
 }
 
 function enterRootGuard(root: object): boolean {
   const depth = (rootDepth.get(root) ?? 0) + 1
-  const limit = effectiveRootReentrantLimit()
+  const limit = enabled
+    ? boundedInteger(options.maxRootReentrantDepth, 0, HardLimit.RootDepth)
+    : HardLimit.RootDepth
   if (depth > limit) {
     const message = `[fict] cycle protection triggered: root-reentry`
     if (throwOnCycle) {
@@ -250,18 +254,12 @@ const recordWindowUsage = (used: number, budget: number): void => {
   }
 }
 
-const effectiveEffectRunLimit = (): number => {
-  if (!enabled) return HardLimit.EffectRuns
+const configuredEffectRunLimit = (): number => {
   return Math.min(
     boundedInteger(options.maxFlushCyclesPerMicrotask, 0, HardLimit.EffectRuns),
     boundedInteger(options.maxEffectRunsPerFlush, 0, HardLimit.EffectRuns),
   )
 }
-
-const effectiveRootReentrantLimit = (): number =>
-  enabled
-    ? boundedInteger(options.maxRootReentrantDepth, 0, HardLimit.RootDepth)
-    : HardLimit.RootDepth
 
 const boundedInteger = (value: number, minimum: number, maximum: number): number => {
   if (!Number.isFinite(value)) return maximum
