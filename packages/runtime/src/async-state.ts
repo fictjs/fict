@@ -235,7 +235,7 @@ export class AsyncState<T> {
         ;(subscriptions ??= []).push(lease)
       } else lease.generation = true
     }
-    if (subscriptions) return releaseReaders(subscriptions)
+    return subscriptions ? releaseReaders(subscriptions) : undefined
   }
 
   begin(retainValue = true): AsyncPending {
