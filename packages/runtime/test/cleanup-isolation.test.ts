@@ -66,6 +66,9 @@ describe('cleanup dependency isolation', () => {
       onCleanup(cleanup)
       // Compaction moves 6 through 9 and a plain cleanup into positions 0 through 4.
       for (let i = 0; i < 6; i++) stops[i]!()
+      const survivors: CleanupList = getCurrentRoot()!.cleanups
+      expect(survivors).toHaveLength(5)
+      expect(survivors[cleanupGaps]).toBeUndefined()
       for (let i = 11; i < 16; i++) {
         stops[i] = createEffect(() => () => {
           closed.push(i)

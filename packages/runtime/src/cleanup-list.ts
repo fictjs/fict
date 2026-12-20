@@ -4,9 +4,10 @@ import type { Cleanup } from './types'
 // Only a caller keeping a manual disposer retains the bound function.
 export const disposeRegistration = /* @__PURE__ */ Symbol('fict:dispose-registration')
 // Keep the position on internal registrations that already own an index.
-// User callbacks and inline DOM registrations still use the weak fallback.
+// Inline DOM registrations can be frozen and use the weak fallback.
 export const cleanupIndex = /* @__PURE__ */ Symbol('fict:cleanup-index')
-export type CleanupEntry = Cleanup | { [disposeRegistration](): void; [cleanupIndex]?: number }
+type CleanupRegistration = { [disposeRegistration](): void; [cleanupIndex]?: number }
+export type CleanupEntry = Cleanup | CleanupRegistration
 
 export const EVENT_CLEANUPS = /* @__PURE__ */ Symbol('fict:event-cleanups')
 
@@ -20,7 +21,7 @@ export interface EventSlot {
 
 // Root disposal pops from the end. For out-of-order stops, compact only
 // after enough cancellations, keeping the original order of live entries.
-// Only lists with holes and callbacks moved by compaction need bookkeeping.
+// Only lists with holes or relocated inline DOM nodes need bookkeeping.
 const SMALL_CLEANUP_LIST = 16
 const vacant = () => {}
 export const cleanupGaps = /* @__PURE__ */ Symbol('fict:cleanup-gaps')
@@ -34,13 +35,17 @@ export type SweepGroups = (owner: CleanupOwner, list: CleanupEntry[], vacant: Cl
 interface CleanupGaps {
   // Includes potentially empty listener groups, which can be reused.
   count: number
-  moved?: WeakMap<CleanupEntry, number>
+  moved?: WeakMap<CleanupRegistration, number>
   rebuildAt?: number
   sweep?: SweepGroups | undefined
 }
 export type CleanupList = CleanupEntry[] & { [cleanupGaps]?: CleanupGaps | undefined }
 
-export function cleanupPosition(list: CleanupList, index: number, stop: CleanupEntry): number {
+export function cleanupPosition(
+  list: CleanupList,
+  index: number,
+  stop: CleanupRegistration,
+): number {
   if (list[index] === stop) return index
   const moved = list[cleanupGaps]?.moved?.get(stop)
   return moved !== undefined && list[moved] === stop ? moved : -1
@@ -58,7 +63,7 @@ function dropTail(list: CleanupList): void {
 export function unregisterCleanup(
   owner: CleanupOwner | undefined,
   index: number,
-  stop: CleanupEntry,
+  stop: CleanupRegistration,
 ): void {
   if (!owner?.cleanups || owner.destroying) return
   const list: CleanupList = owner.cleanups
@@ -91,7 +96,7 @@ export function retireCleanupGroup(owner: CleanupOwner, sweep: SweepGroups): voi
 }
 
 function compact(owner: CleanupOwner, list: CleanupList, slots: CleanupGaps): void {
-  // Weak keys release callbacks, but the index itself can stay as large
+  // Weak keys release nodes, but the index itself can stay as large
   // as the peak list. Rebuild after a halving even when tail stops have
   // left no holes. The successive rebuilds still take linear total work.
   if (!list.length) {
@@ -101,16 +106,21 @@ function compact(owner: CleanupOwner, list: CleanupList, slots: CleanupGaps): vo
       slots.sweep(owner, list, vacant)
       slots.sweep = undefined
     }
-    let moved: WeakMap<CleanupEntry, number> | undefined
+    let moved: WeakMap<CleanupRegistration, number> | undefined
     let next = 0
     for (const entry of list) {
       if (entry === vacant) continue
-      // Do not revive a registration revoked by a reentrant stop.
-      if (typeof entry !== 'function' && entry[cleanupIndex] !== undefined) {
-        if (entry[cleanupIndex] >= 0) entry[cleanupIndex] = next
-      } else {
-        moved ??= new WeakMap()
-        moved.set(entry, next)
+      // Plain callbacks can never be cancelled by position. Do not inspect
+      // their properties or retain a relocation index for them.
+      if (typeof entry !== 'function') {
+        if (entry[cleanupIndex] === undefined) {
+          // An inline row node may already be frozen.
+          moved ??= new WeakMap()
+          moved.set(entry, next)
+        } else if (entry[cleanupIndex] >= 0) {
+          // Do not revive a registration revoked by a reentrant stop.
+          entry[cleanupIndex] = next
+        }
       }
       list[next++] = entry
     }
