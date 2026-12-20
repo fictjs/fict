@@ -86,23 +86,37 @@ const REF_ASSIGN_CACHE = Symbol('fict:ref-assign-cache')
 const SPREAD_STATE_CACHE = Symbol('fict:spread-state-cache')
 export const EVENT_INPUT = /* @__PURE__ */ Symbol('fict:event-input')
 
-// Generic listeners share the root's group drain. A compiled snapshot
-// uses its own cleanup slot and inherits the callback's shared fields.
-interface ListenerEvent extends EventSlot {
-  invoke: EventListener
-  handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined
-  rootRef: RootContext | undefined
-  node: Element
-  binding?: { current: ListenerEvent | undefined }
-  key: string | number
-  eventName: string
+// The invoker and its cleanup share one record. Ordinary listeners use
+// a shared group drain. Compiled entries own indexed slots and can omit
+// the group machinery when this listener class is unused.
+class ListenerEvent implements EventSlot {
+  invoke: EventListener = invokeListener.bind(this)
+  prev: EventSlot | undefined = undefined
+  next: EventSlot | null | undefined = undefined
+  declare binding?: { current: ListenerEvent | undefined }
+  constructor(
+    readonly eventName: string,
+    public handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
+    readonly node: Element,
+    public rootRef: RootContext | undefined,
+    readonly key: string | number = '',
+  ) {}
+
+  unlink(): void {
+    if (this.binding) this.binding.current = undefined
+    const { prev, next, rootRef } = this
+    this.prev = this.next = undefined
+    if (prev) prev.next = next
+    if (next) next.prev = prev
+    else if (rootRef?.[EVENT_CLEANUPS] === this) rootRef[EVENT_CLEANUPS] = prev
+  }
 }
 
 interface DelegatedRegistration {
   eventName: string
   key: string
   invoke: EventListener
-  unlink(this: IndexedListener): void
+  unlink(): void
   [disposeRegistration](): void
 }
 
@@ -1752,7 +1766,7 @@ function setEventListener(
   if (delegate) {
     const key = handler ? delegateEvent(name, resolveDelegationDocument(node, owner)) : `$$${name}`
     if (handler) {
-      entry = createEventEntry(name, handler, node, owner, key)
+      entry = new ListenerEvent(name, handler, node, owner, key)
     }
     setDelegatedListener(node as DelegatedHost, key, entry)
   } else {
@@ -1761,7 +1775,7 @@ function setEventListener(
       removeStoredEventListener(node, name, key)
       return
     }
-    entry = createEventEntry(name, handler, node, owner, key)
+    entry = new ListenerEvent(name, handler, node, owner, key)
     removeNative ??= removeStoredEventListener
     const listener = entry.invoke as Invoker
     listener[EVENT_CLEANUPS] = entry
@@ -1828,7 +1842,7 @@ export function setDelegatedListener(
   node[key + 'Data'] = undefined
   if (previous?.key === key && previous.node === node) {
     if (node[EVENT_CLEANUPS] === previous) node[EVENT_CLEANUPS] = undefined
-    unlinkEvent(previous)
+    previous.unlink()
   }
   if (!entry) return
   // A custom setter can synchronously install a replacement.
@@ -1844,20 +1858,8 @@ export function setDelegatedListener(
   }
 }
 
-// Compiled listeners own separate stack entries. Adjacent ordinary listeners
-// share a cleanup until the next unrelated root callback.
-function unlinkEvent(entry: OwnedEvent): void {
-  if (disposeRegistration in entry) return entry.unlink()
-  if (entry.binding) entry.binding.current = undefined
-  const { prev, next, rootRef } = entry
-  entry.prev = entry.next = undefined
-  if (prev) prev.next = next
-  if (next) next.prev = prev
-  else if (rootRef?.[EVENT_CLEANUPS] === entry) rootRef[EVENT_CLEANUPS] = prev
-}
-
-// Pop one event before running host hooks. A separator remains in the list
-// even if either group becomes empty, preserving unrelated cleanup order.
+// Pop one event before running host hooks. The separator ends the group
+// so unrelated cleanups run in their original order.
 function cleanupEventGroup(): void {
   const owner = getCurrentRoot()!
   const tail = owner[EVENT_CLEANUPS]
@@ -1868,7 +1870,7 @@ function cleanupEventGroup(): void {
     return
   }
   const event = tail as ListenerEvent
-  unlinkEvent(event)
+  event.unlink()
   if (owner[EVENT_CLEANUPS]) owner.cleanups.push(cleanupEventGroup)
   removeOwnedEvent(event)
 }
@@ -2094,7 +2096,7 @@ function detachNativeListener(node: Element, name: string, listener: Invoker, fl
     entry.next = undefined
     return
   }
-  unlinkEvent(entry)
+  entry.unlink()
   node.removeEventListener(name, listener, !!(flags & NATIVE_CAPTURE))
 }
 
@@ -2125,29 +2127,6 @@ function invokeEventTuple(tuple: EventHandlerTuple, event: Event, node: EventTar
     plain,
     hasData,
   )
-}
-
-// The invoker and its cleanup share one record. Bound listeners always use
-// the registration root, even when an event crosses a portal or document.
-function createEventEntry(
-  eventName: string,
-  handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
-  node: Element,
-  rootRef: RootContext | undefined,
-  key: string | number = '',
-): ListenerEvent {
-  const entry: ListenerEvent = {
-    invoke: invokeListener,
-    handler,
-    rootRef,
-    eventName,
-    node,
-    key,
-    prev: undefined,
-    next: undefined,
-  }
-  entry.invoke = invokeListener.bind(entry)
-  return entry
 }
 
 export function invokeListener(this: OwnedEvent, event: Event): void {
@@ -2248,7 +2227,7 @@ export function bindEvent(
   return () => {
     const current = binding.current
     if (!current) return
-    unlinkEvent(current)
+    current.unlink()
     removeOwnedEvent(current)
   }
 }
@@ -2484,7 +2463,7 @@ export function updateSpreadLayer(
     if (previous?.source === source) {
       props[prop] = previous
     } else {
-      let invoke: EventListener | undefined = createEventEntry(
+      let invoke: EventListener | undefined = new ListenerEvent(
         name,
         source as EventListener,
         node,
