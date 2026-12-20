@@ -76,7 +76,6 @@ const ManagedEffect = /* @__PURE__ */ (() => {
   class ManagedEffect<T, S = never> implements EffectNode, EffectCleanupScope {
     root = getCurrentRoot()
     flags = 0
-    disposed = false
     deps: Link | undefined = undefined
     depsTail: Link | undefined = undefined
     subs: Link | undefined = undefined
@@ -87,6 +86,22 @@ const ManagedEffect = /* @__PURE__ */ (() => {
     index = -1
     declare handle: StopHandle | undefined
     declare previous: unknown
+    declare input: unknown
+
+    // A queued node can outlive its owner. Reserve null for a revoked
+    // commit so the live binding needs no separate disposal flag.
+    get disposed() {
+      return this.commit === null
+    }
+    set disposed(value: boolean) {
+      if (value) {
+        this.commit = null
+        this.body = noopCleanup
+        this.read = undefined
+        if (this.input !== undefined) this.input = undefined
+        if (this.previous !== undefined) this.previous = undefined
+      }
+    }
 
     get onDispose(): this | undefined {
       return this.index === released ? undefined : this
@@ -94,11 +109,11 @@ const ManagedEffect = /* @__PURE__ */ (() => {
 
     constructor(
       public body: Effect | S,
-      public readonly read: ((input?: unknown) => T) | undefined,
-      public commit: Commit<T> | Write<T, S> | undefined,
+      public read: ((input?: unknown) => T) | undefined,
+      public commit: Commit<T> | Write<T, S> | undefined | null,
     ) {}
 
-    // The reader never changes. Its presence already tells us whether
+    // A live reader never changes. Its presence already tells us whether
     // to prepare a value, so no effect needs a second function slot.
     get prepare(): EffectNode['prepare'] {
       return this.read && prepareRun
@@ -149,6 +164,7 @@ const ManagedEffect = /* @__PURE__ */ (() => {
     cleanups: undefined,
     handle: undefined,
     previous: undefined,
+    input: undefined,
     owner: undefined,
   })
 
@@ -285,7 +301,7 @@ const SnapshotEffect = /* @__PURE__ */ (() => {
       target: S,
       read: (input?: unknown) => T,
       write: Write<T, S>,
-      readonly input: unknown,
+      public override input: unknown,
     ) {
       super(target, read, write)
     }

@@ -26,8 +26,8 @@ import {
 import { createAsyncMemo, createSelector, createSignal, effectScope } from '../src/advanced'
 import { beginFlushGuard, beforeEffectRunGuard, endFlushGuard } from '../src/cycle-guard'
 import { getCurrentRoot } from '../src/lifecycle'
-import { createRenderBinding } from '../src/effect'
-import { getActiveSub } from '../src/signal'
+import { createRenderBinding, createSnapshotBinding } from '../src/effect'
+import { endBatch, getActiveSub, startBatch } from '../src/signal'
 import {
   __fictEnsureScope,
   __fictGetScopeProps,
@@ -557,6 +557,42 @@ describe('Memory and Lifecycle Tests', () => {
       expect(kept.root.deref()).toBeUndefined()
       expect(kept.element.deref()).toBeUndefined()
       kept.stop()
+    },
+  )
+
+  it.skipIf(!collect)(
+    'releases the input, target and callbacks of disposed bindings still queued in a batch',
+    async () => {
+      const version = createSignal(0)
+      let commits = 0
+      function queueAndRelease() {
+        const input = { name: 'row' }
+        const target = { label: '' }
+        const read = (item: typeof input) => item.name + version()
+        const write = (node: typeof target, label: string) => {
+          commits++
+          node.label = label
+        }
+        const body = () => {
+          version()
+        }
+        const owner = createRoot(() => {
+          createSnapshotBinding(read, input, target, write)
+          createEffect(body)
+        })
+        version(1)
+        owner.dispose()
+        return [input, target, read, write, body].map(value => new WeakRef(value))
+      }
+      startBatch()
+      try {
+        const refs = queueAndRelease()
+        await collectGarbage()
+        for (const ref of refs) expect(ref.deref()).toBeUndefined()
+      } finally {
+        endBatch()
+      }
+      expect(commits).toBe(1)
     },
   )
 
