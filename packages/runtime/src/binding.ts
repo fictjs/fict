@@ -12,10 +12,10 @@
  */
 
 import {
-  cleanupIndex,
   disposeRegistration,
   EVENT_CLEANUPS,
   retireCleanupGroup,
+  type cleanupIndex,
   type EventSlot,
   type SweepGroups,
 } from './cleanup-list'

@@ -6,7 +6,10 @@ export const disposeRegistration = /* @__PURE__ */ Symbol('fict:dispose-registra
 // Keep the position on internal registrations that already own an index.
 // Inline DOM registrations can be frozen and use the weak fallback.
 export const cleanupIndex = /* @__PURE__ */ Symbol('fict:cleanup-index')
-type CleanupRegistration = { [disposeRegistration](): void; [cleanupIndex]?: number }
+interface CleanupRegistration {
+  [disposeRegistration](): void
+  [cleanupIndex]?: number
+}
 export type CleanupEntry = Cleanup | CleanupRegistration
 
 export const EVENT_CLEANUPS = /* @__PURE__ */ Symbol('fict:event-cleanups')
