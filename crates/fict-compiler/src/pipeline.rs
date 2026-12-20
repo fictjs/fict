@@ -1936,11 +1936,7 @@ mod tests {
         assert!(result.code.contains("useCount()() + 1"), "{}", result.code);
         assert!(result.code.contains("useCount()()"), "{}", result.code);
         assert!(!result.code.contains("useCount()()()"), "{}", result.code);
-        assert!(
-            result.code.contains("writable(__fict_value)"),
-            "{}",
-            result.code
-        );
+        assert!(result.code.contains("writable(2)"), "{}", result.code);
         assert!(result.code.contains("writable()"), "{}", result.code);
         assert!(result.code.contains("() => count()"), "{}", result.code);
         assert!(
@@ -2897,6 +2893,29 @@ mod tests {
         );
         assert_eq!(result.metadata_dependencies, ["/src/a.ts", "/src/b.ts"]);
         assert_eq!(result.unresolved_metadata_requests, ["./not-scanned"]);
+    }
+
+    #[test]
+    fn returns_short_literals_from_signal_writes_without_a_closure() {
+        let result = compile(request(
+            r#"
+                import { $state } from 'fict';
+                export function App(read) {
+                    let value = $state(null);
+                    return () => [value = null, value = false, value = 17, value = "text",
+                            value = read(), value = {}, value = "a long string"];
+                }
+            "#,
+            "literal-writes.js",
+        ));
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        for literal in ["null", "false", "17", r#""text""#] {
+            let write = format!("(value({literal}), {literal})");
+            assert!(result.code.contains(&write), "{}", result.code);
+        }
+        assert_emission_count(&result, "read()", 1);
+        assert_emission_count(&result, "a long string", 1);
+        assert_emission_count(&result, "value(__fict_value)", 3);
     }
 
     #[test]
@@ -5625,7 +5644,11 @@ mod tests {
         assert!(compiled.code.contains("try {"), "{}", compiled.code);
         assert!(compiled.code.contains("catch (error)"), "{}", compiled.code);
         assert!(compiled.code.contains("finally {"), "{}", compiled.code);
-        assert!(compiled.code.contains(")(\"try\");"), "{}", compiled.code);
+        assert!(
+            compiled.code.contains("result(\"try\"), \"try\";"),
+            "{}",
+            compiled.code
+        );
         assert!(
             compiled.code.contains(")(result() + \"!\");"),
             "{}",

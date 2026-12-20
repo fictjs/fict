@@ -301,9 +301,9 @@ fn maps_reactive_writes_across_try_catch_and_finally() {
     );
     let output = MappedOutput::compile(source, "try-origins.tsx");
 
-    output.assert_maps("result(__fict_value)", 0, "result = 'try'", 0);
-    output.assert_maps("result(__fict_value)", 1, "result = error.message", 0);
-    output.assert_maps("result(__fict_value)", 2, "result += '!'", 0);
+    output.assert_maps("result(\"try\")", 0, "result = 'try'", 0);
+    output.assert_maps("result(__fict_value)", 0, "result = error.message", 0);
+    output.assert_maps("result(__fict_value)", 1, "result += '!'", 0);
     output.assert_maps("result() + \"!\"", 0, "result += '!'", 0);
 }
 

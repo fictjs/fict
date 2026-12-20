@@ -7362,6 +7362,25 @@ fn value_preserving_setter<'a>(
     value: Expression<'a>,
     span: Span,
 ) -> Expression<'a> {
+    // A setter returns void, but the assignment evaluates to the RHS.
+    // Only repeat literals with no identity, effects or lookups. Keep the
+    // copy shorter than a minified value-preserving arrow at the call site.
+    if value.span().size() <= 8
+        && matches!(
+            value,
+            Expression::NullLiteral(_)
+                | Expression::BooleanLiteral(_)
+                | Expression::NumericLiteral(_)
+                | Expression::StringLiteral(_)
+        )
+    {
+        let setter = setter_call(allocator, signal, value.clone_in(allocator), span);
+        return Expression::new_sequence_expression(
+            span,
+            ArenaVec::from_array_in([setter, value], &allocator),
+            &AstBuilder::new(allocator),
+        );
+    }
     let value = preserve_assignment_name(allocator, signal, value);
     let parameter = generated_parameter_name(allocator, signal, "__fict_value", None);
     let parameter_value = || {
