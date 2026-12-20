@@ -3,7 +3,7 @@
 import { claims, HYDRATED_TEMPLATE_NODE } from './hydration'
 import { getHydratedFragmentNodes } from './node-ops'
 
-const HYDRATED_INSERT_START = Symbol('fict:hydration-insert-start')
+const HYDRATED_INSERT_START = /* @__PURE__ */ Symbol('fict:hydration-insert-start')
 
 type HydratedTemplateNode = Node & { [HYDRATED_TEMPLATE_NODE]?: Node }
 type HydratedInsertMarker = Node & { [HYDRATED_INSERT_START]?: Node }

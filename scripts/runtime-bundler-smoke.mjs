@@ -94,6 +94,13 @@ async function checkProductionBundles() {
   if (/fict:(?:dispose-registration|cleanup-index|cleanup-gaps)/.test(sessionCode)) {
     fail('Checking the active SSR session retained prefetch cleanup registration.')
   }
+  if (
+    /fict[.:](?:async-pending|children-binding-cache|committed-ssr-state-error|lazy-component)/.test(
+      sessionCode,
+    )
+  ) {
+    fail('Checking the active SSR session retained unrelated runtime symbols.')
+  }
 
   const outfile = path.join(smokeDir, 'state.mjs')
   await build({

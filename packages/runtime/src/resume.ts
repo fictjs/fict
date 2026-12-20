@@ -123,7 +123,7 @@ const enqueueResumedScopeMicrotask: (callback: () => void) => void =
     : callback => {
         void Promise.resolve().then(callback)
       }
-const COMMITTED_SSR_STATE_ERROR = Symbol('fict:committed-ssr-state-error')
+const COMMITTED_SSR_STATE_ERROR = /* @__PURE__ */ Symbol('fict:committed-ssr-state-error')
 
 export function __fictIsCommittedSSRStateError(
   error: unknown,

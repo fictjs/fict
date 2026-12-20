@@ -8,7 +8,7 @@ import { moveChildBefore } from './dom-move'
 import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
 
-const HYDRATED_FRAGMENT_NODES = Symbol.for('fict:hydration-fragment-nodes')
+const HYDRATED_FRAGMENT_NODES = /* @__PURE__ */ Symbol.for('fict:hydration-fragment-nodes')
 const enum NodeType {
   Fragment = 11,
 }

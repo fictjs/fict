@@ -2,7 +2,7 @@ import type { FictNode, FictVNode } from './types'
 
 type FictFragmentSymbol = symbol & { readonly __fictFragmentBrand: 'fict:fragment' }
 
-export const Fragment = Symbol.for('fict:fragment') as FictFragmentSymbol
+export const Fragment = /* @__PURE__ */ Symbol.for('fict:fragment') as FictFragmentSymbol
 
 // Defer inference from the props argument so the component defines its accepted props.
 type FactoryProps<Props> = [Props][Props extends unknown ? 0 : never] & object

@@ -84,13 +84,13 @@ import {
 import type { Cleanup, FictNode, FictVNode } from './types'
 import { createVNodeReconciler, type VNodePlan } from './vnode-reconcile'
 
-const ATTR_CACHE = Symbol('fict:attr')
-const PROP_CACHE = Symbol('fict:prop')
-const STYLE_CACHE = Symbol('fict:style')
-const CLASS_STATE_CACHE = Symbol('fict:class-state')
-const EVENT_LISTENER_CACHE = Symbol('fict:event-listener-cache')
-const REF_ASSIGN_CACHE = Symbol('fict:ref-assign-cache')
-const SPREAD_STATE_CACHE = Symbol('fict:spread-state-cache')
+const ATTR_CACHE = /* @__PURE__ */ Symbol('fict:attr')
+const PROP_CACHE = /* @__PURE__ */ Symbol('fict:prop')
+const STYLE_CACHE = /* @__PURE__ */ Symbol('fict:style')
+const CLASS_STATE_CACHE = /* @__PURE__ */ Symbol('fict:class-state')
+const EVENT_LISTENER_CACHE = /* @__PURE__ */ Symbol('fict:event-listener-cache')
+const REF_ASSIGN_CACHE = /* @__PURE__ */ Symbol('fict:ref-assign-cache')
+const SPREAD_STATE_CACHE = /* @__PURE__ */ Symbol('fict:spread-state-cache')
 export const EVENT_INPUT = /* @__PURE__ */ Symbol('fict:event-input')
 
 // The invoker and its cleanup share one record. Ordinary listeners use
@@ -544,7 +544,7 @@ export function setText(textNode: Text, value: unknown): void {
 // Writing .value makes the browser stop mirroring a textarea's default.
 // Mirror it only after control is released, until the live value diverges
 // from our last write. A later default can coincide with a user edit.
-const RELEASED_VALUE = Symbol('fict:released-value')
+const RELEASED_VALUE = /* @__PURE__ */ Symbol('fict:released-value')
 type ReleasedTextarea = HTMLTextAreaElement & { [RELEASED_VALUE]?: string }
 
 export function syncTextareaDefault(

@@ -37,7 +37,7 @@ import { syncSelectValue } from './select-value'
 import { signal, untrack } from './signal'
 import type { Cleanup, FictNode } from './types'
 
-const CHILDREN_BINDING_CACHE = Symbol('fict:children-binding-cache')
+const CHILDREN_BINDING_CACHE = /* @__PURE__ */ Symbol('fict:children-binding-cache')
 interface ChildrenBindingState {
   cleanup: Cleanup
   value: (next: FictNode) => void

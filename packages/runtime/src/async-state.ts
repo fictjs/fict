@@ -5,7 +5,7 @@ import {
 } from './transition-scope'
 
 /** Shared readiness protocol for graph computations and data-policy adapters. */
-const ASYNC_PENDING = Symbol.for('fict:async-pending')
+const ASYNC_PENDING = /* @__PURE__ */ Symbol.for('fict:async-pending')
 
 export interface AsyncPending extends PromiseLike<void> {
   readonly [ASYNC_PENDING]: true

@@ -26,8 +26,10 @@ export interface FictLazyComponent<
   readonly __preload: () => Promise<void>
 }
 
-const LAZY_COMPONENT_MARKER = Symbol.for('fict.lazy-component')
-const LAZY_COMPONENT_RETRY_PRELOAD = Symbol.for('fict.lazy-component.retry-preload.v1')
+const LAZY_COMPONENT_MARKER = /* @__PURE__ */ Symbol.for('fict.lazy-component')
+const LAZY_COMPONENT_RETRY_PRELOAD = /* @__PURE__ */ Symbol.for(
+  'fict.lazy-component.retry-preload.v1',
+)
 const localCompatibleRetryPreloads = new WeakMap<object, () => Promise<void>>()
 
 interface LazyCandidate {

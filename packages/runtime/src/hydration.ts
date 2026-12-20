@@ -87,8 +87,8 @@ export function __fictIsHydrating(): boolean {
 let currentHydration: HydrationContext | undefined
 let hydrationClaimSuppressionDepth = 0
 let hydrationFailures: WeakSet<object> | undefined
-const HYDRATED_FRAGMENT_NODES = Symbol.for('fict:hydration-fragment-nodes')
-export const HYDRATED_TEMPLATE_NODE = Symbol.for('fict:hydration-template-node')
+const HYDRATED_FRAGMENT_NODES = /* @__PURE__ */ Symbol.for('fict:hydration-fragment-nodes')
+export const HYDRATED_TEMPLATE_NODE = /* @__PURE__ */ Symbol.for('fict:hydration-template-node')
 type HydratedFragment = DocumentFragment & { [HYDRATED_FRAGMENT_NODES]?: Node[] }
 type HydratedTemplateNode = Node & { [HYDRATED_TEMPLATE_NODE]?: Node }
 
