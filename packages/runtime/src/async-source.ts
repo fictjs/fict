@@ -1,5 +1,5 @@
 import { AsyncState, readAsyncSnapshot, type AsyncSnapshot } from './async-state'
-import { unregisterCleanup } from './cleanup-list'
+import { cleanupIndex, disposeRegistration, unregisterCleanup } from './cleanup-list'
 import { registerEffectCleanup, withRootContext, type EffectCleanupScope } from './lifecycle'
 import { createMemo } from './memo'
 import { createAsyncGraphNode, isRunningCleanup, registerAsyncRead } from './signal'
@@ -24,22 +24,38 @@ export interface AsyncSource<T> {
 // Prefetch may settle long before the caller is destroyed. Register it
 // exactly like onCleanup (including untracked calls inside effects), then
 // release both the ownership slot and the callback on either exit path.
-function ownCleanup(fn: () => void): () => void {
-  let pending: (() => void) | undefined = fn
-  let owner: EffectCleanupScope | undefined
-  let index = -1
-  function finish(): void {
-    const release = pending
+class PrefetchCleanup {
+  owner: EffectCleanupScope | undefined;
+  [cleanupIndex] = -1
+
+  constructor(private release: (() => void) | undefined) {}
+
+  [disposeRegistration](): void {
+    this.finish()
+  }
+
+  finish(): void {
+    const release = this.release
     if (!release) return
-    pending = undefined
-    unregisterCleanup(owner, index, finish)
-    owner = undefined
+    this.release = undefined
+    const index = this[cleanupIndex]
+    const owner = this.owner
+    this[cleanupIndex] = -1
+    this.owner = undefined
+    unregisterCleanup(owner, index, this)
     release()
   }
-  // Registering on a destroyed root can synchronously run finish.
-  owner = registerEffectCleanup(finish)
-  if (owner) index = owner.cleanups!.length - 1
-  return finish
+}
+
+function ownCleanup(fn: () => void): () => void {
+  const entry = new PrefetchCleanup(fn)
+  // Registering on a destroyed root can dispose the entry immediately.
+  const owner = registerEffectCleanup(entry)
+  if (owner) {
+    entry.owner = owner
+    entry[cleanupIndex] = owner.cleanups!.length - 1
+  }
+  return entry.finish.bind(entry)
 }
 
 /**

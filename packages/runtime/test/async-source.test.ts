@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { __fictCreateAsyncSource } from '../src/async-source'
 import { AsyncDisposedError, AsyncState, isAsyncPending } from '../src/async-state'
+import { cleanupGaps, type CleanupList } from '../src/cleanup-list'
 import { createEffect } from '../src/effect'
 import {
   createRoot,
@@ -26,6 +27,39 @@ afterEach(() => {
 })
 
 describe('async graph sources for query policies', () => {
+  it('relocates live leases without a side index and honors their original handles', () => {
+    const source = __fictCreateAsyncSource<void>()
+    disposers.push(source.dispose)
+    const released: number[] = []
+    const owner = createRoot(() => {
+      const stops = Array.from({ length: 64 }, (_, index) =>
+        source.ownCleanup!(() => {
+          released.push(index)
+        }),
+      )
+      const stack: CleanupList = getCurrentRoot()!.cleanups
+      return { stops, stack }
+    })
+    disposers.push(owner.dispose)
+    const { stack, stops } = owner.value
+    for (const stop of stops.slice(0, 32)) stop()
+    expect(stack).toHaveLength(32)
+    expect(stack[cleanupGaps]).toBeUndefined()
+    stops[55]!()
+    stops[55]!()
+    owner.dispose()
+    for (const stop of stops) stop()
+    const keys = stops.map((_, index) => index)
+    expect(released).toEqual([
+      ...keys.slice(0, 32),
+      55,
+      ...keys
+        .slice(32)
+        .reverse()
+        .filter(i => i !== 55),
+    ])
+  })
+
   it('detaches completed leases without reordering pending disposal', () => {
     const source = __fictCreateAsyncSource<void>()
     disposers.push(source.dispose)

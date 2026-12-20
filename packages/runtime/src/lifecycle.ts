@@ -445,7 +445,7 @@ export function registerManagedEffectCleanup(fn: CleanupEntry): EffectCleanupSco
   return currentRoot?.destroyed ? undefined : currentRoot
 }
 
-export function registerEffectCleanup(fn: Cleanup): EffectCleanupScope | undefined {
+export function registerEffectCleanup(fn: CleanupEntry): EffectCleanupScope | undefined {
   if (currentEffectCleanups && currentEffectCleanupRoot === currentRoot) {
     ;(currentEffectCleanups.cleanups ??= []).push(fn)
     return currentEffectCleanups
