@@ -139,7 +139,6 @@ function retainTransition(
   transitions: Map<TransitionScope, TransitionLease>,
   leases: Set<TransitionLease>,
 ): TransitionLease {
-  const release = scope.retain()
   const lease: TransitionLease = {
     readers: 0,
     generation: false,
@@ -150,6 +149,7 @@ function retainTransition(
       release()
     },
   }
+  const release = scope.retain(lease.close)
   transitions.set(scope, lease)
   leases.add(lease)
   return lease

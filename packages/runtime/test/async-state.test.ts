@@ -17,6 +17,32 @@ const thrown = (fn: () => unknown): unknown => {
 }
 
 describe('async readiness contract', () => {
+  it('detaches a cancelled transition from every generation without releasing other readers', async () => {
+    const shared = new AsyncState<number>(false)
+    const sharedToken = shared.begin()
+    const other = new AsyncState<number>()
+    const finished: string[] = []
+    const first = new TransitionScope(() => finished.push('first'))
+    const second = new TransitionScope(() => finished.push('second'))
+    const stop = withTransitionContext(new Set([first, second]), () =>
+      shared.trackTransitions(true),
+    )!
+    const token = withTransitionContext(new Set([first]), () => other.begin())
+    first.close()
+    second.close()
+    first.cancel()
+    first.cancel()
+    expect(other.transitionContext).toBeUndefined()
+    expect(shared.transitionContext).toEqual(new Set([second]))
+    other.publish(token.generation, 2)
+    await token
+    expect(finished).toEqual(['first'])
+    shared.publish(sharedToken.generation, 1)
+    await sharedToken
+    stop()
+    expect(finished).toEqual(['first', 'second'])
+  })
+
   it('keeps transition completion in order with interleaved readiness callbacks', async () => {
     const state = new AsyncState<number>(false)
     const token = state.begin()

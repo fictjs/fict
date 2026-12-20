@@ -190,7 +190,7 @@ describe('Memory and Lifecycle Tests', () => {
     },
   )
 
-  it.skipIf(!collect).each(['withdrawn', 'settled', 'superseded'])(
+  it.skipIf(!collect).each(['withdrawn', 'settled', 'superseded', 'cancelled'])(
     'releases a %s transition while its cache and reader cleanup remain live',
     async phase => {
       const state = new AsyncState<number>(false)
@@ -200,12 +200,13 @@ describe('Memory and Lifecycle Tests', () => {
         const scope = new TransitionScope(() => finished++)
         const stop = withTransitionContext(new Set([scope]), () => state.trackTransitions(true))!
         scope.close()
+        if (phase === 'cancelled') scope.cancel()
         return { stop, ref: new WeakRef(scope) }
       })()
       try {
         if (phase === 'withdrawn') stop()
         else if (phase === 'settled') state.publish(token.generation, 1)
-        else state.begin()
+        else if (phase === 'superseded') state.begin()
         await collectGarbage()
         expect(finished).toBe(1)
         expect(ref.deref() === undefined).toBe(true)

@@ -33,18 +33,21 @@ export class TransitionScope {
   private closed = false
   private finishQueued = false
   private finished: (() => void) | undefined
+  private cancellations: Set<() => void> | undefined
 
   constructor(finished: () => void) {
     this.finished = finished
   }
 
-  retain(): () => void {
+  retain(onCancel?: () => void): () => void {
     if (!this.active) return () => {}
     this.count++
+    if (onCancel) (this.cancellations ??= new Set()).add(onCancel)
     let released = false
     return () => {
       if (released) return
       released = true
+      if (onCancel) this.cancellations?.delete(onCancel)
       this.release()
     }
   }
@@ -60,6 +63,11 @@ export class TransitionScope {
     this.active = false
     const finished = this.finished
     this.finished = undefined
+    // A cache or memo outside this owner may never settle. Unlink the
+    // readiness leases before publishing completion to surviving owners.
+    const cancellations = this.cancellations
+    this.cancellations = undefined
+    if (cancellations) for (const cancel of cancellations) cancel()
     if (finished) withTransitionContext(undefined, finished)
   }
 
