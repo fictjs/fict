@@ -2088,11 +2088,9 @@ function finishEffect(node: EffectNode): void {
   } else finish?.[disposeRegistration]()
 }
 
-export function disposeEffectNode(node: EffectNode): void {
-  disposeNode(node)
-}
+export const disposeEffectNode: (node: EffectNode) => void = disposeNode
 
-function effectOper(this: EffectNode): void {
+function effectOper(this: EffectNode | EffectScopeNode): void {
   disposeNode(this)
 }
 // ============================================================================
@@ -2105,7 +2103,7 @@ function effectOper(this: EffectNode): void {
  */
 export function effectScope(fn: () => void): EffectScopeDisposer {
   const scope = collectScope(fn)
-  const disposer = effectScopeOper.bind(scope) as EffectScopeDisposer & Record<symbol, boolean>
+  const disposer = effectOper.bind(scope) as EffectScopeDisposer & Record<symbol, boolean>
   disposer[EFFECT_SCOPE_MARKER] = true
   return disposer as EffectScopeDisposer
 }
@@ -2139,7 +2137,7 @@ function renderDisposer(scope: EffectScopeNode, root?: RootContext): () => void 
         link.nextSub ||
         (link.dep as EffectNode).onDispose !== entry
       )
-        return effectScopeOper.bind(scope)
+        return effectOper.bind(scope)
       link = link.nextDep
     }
     if (!link) {
@@ -2149,7 +2147,7 @@ function renderDisposer(scope: EffectScopeNode, root?: RootContext): () => void 
       return releaseRenderEffects
     }
   }
-  return effectScopeOper.bind(scope)
+  return effectOper.bind(scope)
 }
 
 // Later registrations have already been popped. Stops preserve the order
@@ -2204,9 +2202,6 @@ function collectScope(fn: () => void): EffectScopeNode {
   }
 }
 
-function effectScopeOper(this: EffectScopeNode): void {
-  disposeNode(this)
-}
 // ============================================================================
 // Trigger
 // ============================================================================
