@@ -238,6 +238,23 @@ function observeRequest<T>(request: Promise<T>, slot: { current: Delivery<T> | u
     .finally(() => slot.current?.finish())
 }
 
+// Older v1 runtimes keep onCleanup registrations until teardown. Sever
+// the request reference on completion even when the slot cannot be removed.
+function ownPrefetch<T>(
+  source: AsyncSource<T>,
+  release: (() => void) | undefined,
+): (() => void) | undefined {
+  if (!release) return
+  if (source.ownCleanup) return source.ownCleanup(release)
+  const finish = () => {
+    const pending = release
+    release = undefined
+    pending?.()
+  }
+  onCleanup(finish)
+  return finish
+}
+
 function releasePrefetches(flight: ResourceFlight): void {
   const releases = flight.prefetches
   if (!releases) return
@@ -682,9 +699,7 @@ export function resource<T, Args = void>(
     if (!usableData) {
       entry.lastArgs = args
       entry.lastVersion = untrack(() => entry.version())
-      const release = entry.retain?.()
-      if (release) onCleanup(release)
-      startFetch(cache, entry, args, { prefetch: release })
+      startFetch(cache, entry, args, { prefetch: ownPrefetch(entry.source, entry.retain?.()) })
     }
   }
 

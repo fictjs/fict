@@ -192,6 +192,28 @@ it.each(['graph', 'legacy'])(
   },
 )
 
+it.skipIf(!collect)(
+  'releases completed no-cache prefetches while the caller stays mounted',
+  async () => {
+    const owner = createRoot(() => {
+      return Array.from({ length: 24 }, (_, i) => {
+        const fetch = () => (i % 2 ? Promise.reject(i) : Promise.resolve(i))
+        const query = resource({ fetch, cache: { mode: 'none' }, suspense: false })
+        query.prefetch()
+        return new WeakRef(fetch)
+      })
+    })
+    disposers.push(owner.dispose)
+    await drain()
+    for (let i = 0; i < 4; i++) {
+      await new Promise(resolve => setTimeout(resolve, 0))
+      collect!()
+    }
+    expect(owner.value.filter(entry => entry.deref())).toHaveLength(0)
+    owner.dispose()
+  },
+)
+
 it('a prefetch owner cannot cancel a request retained by a resource reader', async () => {
   const next = request()
   const query = resource<string, string>({
