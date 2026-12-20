@@ -31,7 +31,7 @@ import { insertNodesBefore, removeNodes, toNodeArray } from './node-ops'
 import { resetKeysChanged } from './reset-keys'
 import { createSignal, hasAsyncReadConsumer, registerAsyncSuspension, untrack } from './signal'
 import { captureSSRSession } from './ssr-current'
-import { __fictGetSSRStreamHooks, __fictPopSSRBoundary, __fictPushSSRBoundary } from './ssr-stream'
+import { captureBoundaryStream } from './ssr-stream'
 import { retainSuspenseToken } from './suspense-lease'
 import type { BaseProps, FictNode, SuspenseToken } from './types'
 
@@ -94,7 +94,7 @@ function createTokenReplay(
 }
 
 export function Suspense(props: SuspenseProps): FictNode {
-  const streamHooks = __fictGetSSRStreamHooks()
+  const stream = captureBoundaryStream?.()
   const runInCapturedSSRSession = captureSSRSession()
   const pending = createSignal(0)
   let resolvedOnce = false
@@ -222,10 +222,7 @@ export function Suspense(props: SuspenseProps): FictNode {
       }
     }
     try {
-      if (streamBoundaryId) {
-        __fictPushSSRBoundary(streamBoundaryId)
-        boundaryPushed = true
-      }
+      boundaryPushed = stream?.push() ?? false
       if (isMain) renderingMain++
       let output: ReturnType<typeof createElement>
       try {
@@ -285,7 +282,7 @@ export function Suspense(props: SuspenseProps): FictNode {
       return
     } finally {
       if (boundaryPushed) {
-        __fictPopSSRBoundary(streamBoundaryId ?? undefined)
+        stream?.pop()
       }
     }
 
@@ -308,9 +305,6 @@ export function Suspense(props: SuspenseProps): FictNode {
   }
   let cleanup: (() => void) | undefined
   let activeNodes: Node[] = []
-  let streamBoundaryId: string | null = null
-  let streamPending = false
-  let streamResolveScheduled = false
   let disposed = false
   let renderGeneration = 0
   let renderingMain = 0
@@ -337,13 +331,7 @@ export function Suspense(props: SuspenseProps): FictNode {
   }
   boundaryRoot.mountBoundary = mountBoundary
 
-  if (streamHooks?.registerBoundary) {
-    streamBoundaryId = streamHooks.registerBoundary(startMarker, endMarker) ?? null
-    if (streamBoundaryId) {
-      startMarker.data = `fict:suspense-start:${streamBoundaryId}`
-      endMarker.data = `fict:suspense-end:${streamBoundaryId}`
-    }
-  }
+  stream?.register(startMarker, endMarker, 'registerBoundary')
 
   const onResolveMaybe = (): boolean => {
     if (resolvedOnce) return true
@@ -353,10 +341,7 @@ export function Suspense(props: SuspenseProps): FictNode {
     } catch (resolveError) {
       const handled = handleError(resolveError, { source: 'render' }, hostRoot)
       if (!handled) {
-        if (streamHooks?.onError) {
-          streamHooks.onError(resolveError, streamBoundaryId ?? undefined)
-          return false
-        }
+        if (stream?.report(resolveError)) return false
         throw resolveError
       }
     }
@@ -367,22 +352,10 @@ export function Suspense(props: SuspenseProps): FictNode {
     !disposed && epoch === expectedEpoch && untrack(() => pending()) === 0
 
   const scheduleStreamResolution = (expectedEpoch: number) => {
-    const boundaryId = streamBoundaryId
-    const resolveBoundary = streamHooks?.boundaryResolved
-    if (streamResolveScheduled || !streamPending || !boundaryId || !resolveBoundary) return
-    streamResolveScheduled = true
-    // Signal writes from onResolve flush in a microtask. Let that work reveal
-    // any new suspension before the stream is allowed to finalize.
-    void Promise.resolve().then(() => {
-      runInCapturedSSRSession(() => {
-        streamResolveScheduled = false
-        if (epoch !== expectedEpoch || untrack(() => pending()) !== 0 || !streamPending) {
-          return
-        }
-        streamPending = false
-        resolveBoundary(boundaryId)
-      })
-    })
+    stream?.scheduleResolution(
+      runInCapturedSSRSession,
+      () => epoch === expectedEpoch && untrack(() => pending()) === 0,
+    )
   }
 
   const readFallback = (): FictNode => {
@@ -474,21 +447,10 @@ export function Suspense(props: SuspenseProps): FictNode {
 
           const handled = handleError(rejectionError, { source: 'render' }, hostRoot)
           if (!handled) {
-            if (streamHooks?.onError) {
-              streamHooks.onError(rejectionError, streamBoundaryId ?? undefined)
-              return
-            }
+            if (stream?.report(rejectionError)) return
             throw rejectionError
           }
-          if (
-            newPending === 0 &&
-            streamPending &&
-            streamBoundaryId &&
-            streamHooks?.boundaryResolved
-          ) {
-            streamPending = false
-            streamHooks.boundaryResolved(streamBoundaryId)
-          }
+          if (newPending === 0) stream?.resolve()
         })
       },
     )
@@ -522,10 +484,7 @@ export function Suspense(props: SuspenseProps): FictNode {
         if (!release) return true
         graphWaits++
         pending(untrack(() => pending()) + 1)
-        if (!streamPending && streamBoundaryId && streamHooks?.boundaryPending) {
-          streamPending = true
-          streamHooks.boundaryPending(streamBoundaryId)
-        }
+        stream?.suspend()
         // A pending consumer owns its continuation. A branch change or disposal
         // releases its wait even when the original transport never settles.
         void Promise.resolve(thenable).then(release, release)
@@ -538,10 +497,7 @@ export function Suspense(props: SuspenseProps): FictNode {
       const listeners = (replay ??= createReplay(epoch))
       const releaseLease = retainSuspenseToken(thenable)
       if (releaseLease) (legacyLeases ??= new Set()).add(releaseLease)
-      if (!streamPending && streamBoundaryId && streamHooks?.boundaryPending) {
-        streamPending = true
-        streamHooks.boundaryPending(streamBoundaryId)
-      }
+      stream?.suspend()
       pending(untrack(() => pending()) + 1)
       // Directly render fallback instead of using switchView to avoid
       // triggering the effect which would cause duplicate renders
@@ -561,10 +517,7 @@ export function Suspense(props: SuspenseProps): FictNode {
     revokeReplay()
     try {
       releaseLegacyLeases()
-      if (streamBoundaryId && streamHooks?.boundaryAbandoned) {
-        streamPending = false
-        streamHooks.boundaryAbandoned(streamBoundaryId)
-      }
+      stream?.abandon()
     } finally {
       try {
         cleanupActive()
@@ -601,15 +554,7 @@ export function Suspense(props: SuspenseProps): FictNode {
         resolvedOnce = false
         // Directly render children instead of using switchView
         renderView(readBoundaryChildren(props))
-        if (
-          isSettledInEpoch(resetEpoch) &&
-          streamPending &&
-          streamBoundaryId &&
-          streamHooks?.boundaryResolved
-        ) {
-          streamPending = false
-          streamHooks.boundaryResolved(streamBoundaryId)
-        }
+        if (isSettledInEpoch(resetEpoch)) stream?.resolve()
       }
     })
   }

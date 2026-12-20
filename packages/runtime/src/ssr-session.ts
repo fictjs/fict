@@ -5,6 +5,7 @@ import {
   type FictSSRSession,
   type FictSSRSessionCarrier,
 } from './ssr-current'
+import { enableBoundaryStreams } from './ssr-stream'
 
 export {
   __fictGetCurrentSSRSession,
@@ -35,6 +36,11 @@ const carrierRegistrations: {
 let sessionCarrier: FictSSRSessionCarrier | null = null
 let activeSSRSessionCount = 0
 
+function installSessionSupport(): void {
+  installSessionReaders(readSession, captureSession)
+  enableBoundaryStreams()
+}
+
 function readSession(): FictSSRSession | null {
   return sessionCarrier?.getStore() ?? currentSession
 }
@@ -45,7 +51,7 @@ function captureSession(): SSRTaskRunner {
 }
 
 export function runWithSSRSession<T>(session: FictSSRSession, fn: () => T): T {
-  installSessionReaders(readSession, captureSession)
+  installSessionSupport()
   const release = __fictRetainSSRSession()
 
   let result: T
@@ -97,7 +103,7 @@ function runWithSessionStack<T>(session: FictSSRSession, fn: () => T): T {
 }
 
 export function installSSRSessionCarrier(carrier: FictSSRSessionCarrier): () => void {
-  installSessionReaders(readSession, captureSession)
+  installSessionSupport()
   const registration = { carrier, active: true }
   carrierRegistrations.push(registration)
   sessionCarrier = carrier

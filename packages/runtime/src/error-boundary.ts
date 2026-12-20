@@ -27,7 +27,7 @@ import { insertNodesBefore, removeNodes, toNodeArray } from './node-ops'
 import { runOutsideComponentRender } from './render-phase'
 import { resetKeysChanged } from './reset-keys'
 import { untrack } from './signal'
-import { __fictGetSSRStreamHooks, __fictPopSSRBoundary, __fictPushSSRBoundary } from './ssr-stream'
+import { captureBoundaryStream } from './ssr-stream'
 import type { BaseProps, FictNode } from './types'
 
 interface ErrorBoundaryProps extends BaseProps {
@@ -48,7 +48,7 @@ function createResetHandle(reset: (() => void) | undefined) {
 }
 
 export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
-  const streamHooks = __fictGetSSRStreamHooks()
+  const stream = captureBoundaryStream?.()
   const hostRoot = getCurrentRoot()
   const boundaryRoot = createRootContext(hostRoot)
   const markerOwnerDocument = hostRoot?.ownerDocument ?? document
@@ -67,16 +67,8 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
   let disposing = false
   let disposed = false
   let renderGeneration = 0
-  let streamBoundaryId: string | null = null
-  let streamPending = false
 
-  if (streamHooks?.registerErrorBoundary) {
-    streamBoundaryId = streamHooks.registerErrorBoundary(startMarker, marker) ?? null
-    if (streamBoundaryId) {
-      startMarker.data = `fict:suspense-start:${streamBoundaryId}`
-      marker.data = `fict:suspense-end:${streamBoundaryId}`
-    }
-  }
+  stream?.register(startMarker, marker, 'registerErrorBoundary')
 
   let resetHandle: ReturnType<typeof createResetHandle> | undefined
   const notifyError = (err: unknown) =>
@@ -144,13 +136,10 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
     const popStreamBoundary = () => {
       if (!streamBoundaryPushed) return
       streamBoundaryPushed = false
-      __fictPopSSRBoundary(streamBoundaryId ?? undefined)
+      stream?.pop()
     }
     try {
-      if (streamBoundaryId) {
-        __fictPushSSRBoundary(streamBoundaryId)
-        streamBoundaryPushed = true
-      }
+      streamBoundaryPushed = stream?.push() ?? false
       const hydrate = initialHydration
       initialHydration = false
       const output = untrack(() =>
@@ -200,10 +189,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
       notifyError(err)
       return
     }
-    if (!streamPending && streamBoundaryId && streamHooks?.boundaryPending) {
-      streamPending = true
-      streamHooks.boundaryPending(streamBoundaryId)
-    }
+    stream?.suspend()
     renderingFallback = true
     let rendered = false
     let fallbackError: unknown
@@ -227,10 +213,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
     if (rendered) renderingFallback = false
     notifyError(err)
     if (!rendered) throw fallbackError
-    if (streamPending && streamBoundaryId && streamHooks?.boundaryResolved) {
-      streamPending = false
-      streamHooks.boundaryResolved(streamBoundaryId)
-    }
+    stream?.resolve()
   }
 
   const reset = () => {
@@ -250,10 +233,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
     // every teardown and report the first failure, including a thrown undefined.
     let failure: { error: unknown } | undefined
     try {
-      if (streamBoundaryId && streamHooks?.boundaryAbandoned) {
-        streamPending = false
-        streamHooks.boundaryAbandoned(streamBoundaryId)
-      }
+      stream?.abandon()
     } catch (error) {
       failure = { error }
     }

@@ -132,3 +132,80 @@ it.each(['resolve', 'reject'] as const)(
     }
   },
 )
+
+it.each(['global', 'stack', 'carrier'])(
+  'captures nested stream hooks on the first %s render and restores the boundary stack',
+  async mode => {
+    vi.resetModules()
+    const { render, Suspense, ErrorBoundary, createSuspenseToken } = await import('../src/index')
+    const { jsx } = await import('../src/jsx')
+    const api = await import('../src/internal')
+    const { __fictGetCurrentSSRBoundary: current } = await import('../src/ssr-stream')
+    const session = api.__fictCreateSSRSession()
+    const ids: (string | null)[] = []
+    const pending = vi.fn()
+    const resolved = vi.fn()
+    const hooks = {
+      registerErrorBoundary() {
+        ids.push(current())
+        return 'outer'
+      },
+      registerBoundary() {
+        ids.push(current())
+        return 'inner'
+      },
+      boundaryPending: pending,
+      boundaryResolved: resolved,
+    }
+    const { token, resolve } = createSuspenseToken()
+    let waiting = true
+    const Child = () => {
+      ids.push(current())
+      if (waiting) throw token
+      return 'done'
+    }
+    const host = document.createElement('div')
+    const mount = () =>
+      render(
+        () =>
+          jsx(ErrorBoundary, {
+            fallback: 'error',
+            children: jsx(Suspense, { fallback: 'waiting', children: jsx(Child, {}) }),
+          }),
+        host,
+      )
+    let restore: (() => void) | undefined
+    let stop: (() => void) | undefined
+    try {
+      if (mode === 'global') api.__fictSetSSRStreamHooks(hooks)
+      else session.streamHooks = hooks
+      if (mode === 'carrier') {
+        restore = api.__fictInstallSSRSessionCarrier({
+          getStore: () => session,
+          run: (_, fn) => fn(),
+        })
+      }
+      stop = mode === 'stack' ? api.__fictRunWithSSRSession(session, mount) : mount()
+      expect(host.textContent).toBe('waiting')
+      expect(ids).toEqual([null, 'outer', 'inner'])
+      expect(pending).toHaveBeenCalledExactlyOnceWith('inner')
+      expect(current()).toBeNull()
+      expect(session.boundaryStack).toEqual([])
+      restore?.()
+      api.__fictSetSSRStreamHooks(null)
+      waiting = false
+      resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(ids).toEqual([null, 'outer', 'inner', 'inner'])
+      expect(resolved).toHaveBeenCalledExactlyOnceWith('inner')
+      expect(host.textContent).toBe('done')
+      expect(session.boundaryStack).toEqual([])
+      expect(current()).toBeNull()
+    } finally {
+      stop?.()
+      restore?.()
+      api.__fictSetSSRStreamHooks(null)
+    }
+  },
+)
