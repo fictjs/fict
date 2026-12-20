@@ -278,6 +278,32 @@ describe('production literal template slots', () => {
     },
   )
 
+  it('removes a rejected clone and reports the original insertion failure', () => {
+    const parent = document.createElement('div')
+    const marker = parent.appendChild(document.createComment('slot'))
+    const root = createRootContext()
+    const failure = new Error('original rejected')
+    const insert = parent.insertBefore.bind(parent)
+    const attempts: Node[] = []
+    parent.insertBefore = (node, anchor) => {
+      attempts.push(node)
+      if (attempts.length === 1) throw failure
+      insert(node, anchor)
+      throw new Error('clone rejected after insertion')
+    }
+    try {
+      expect(() =>
+        withRootContext(root, () => __fictInsertTemplate(parent, () => 'hello', marker)),
+      ).toThrow(failure)
+      expect(attempts).toHaveLength(2)
+      expect(attempts[1]).not.toBe(attempts[0])
+      expect(attempts[1]?.parentNode).toBeNull()
+      expect(Array.from(parent.childNodes)).toEqual([marker])
+    } finally {
+      destroyRoot(root)
+    }
+  })
+
   it('routes creation failures to the parent and rolls back the rejected child', () => {
     const parent = document.createElement('div')
     const root = createRootContext()

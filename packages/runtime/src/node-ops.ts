@@ -120,20 +120,29 @@ export function insertNodeBefore(parent: Node, nodeToInsert: Node, anchorNode: N
     parent.insertBefore(nodeToInsert, anchorNode)
     return nodeToInsert
   } catch (e: unknown) {
-    // A host may throw after forwarding the insertion to the DOM.
-    if (doc && nodeToInsert.parentNode !== parent) {
-      let clone: Node | undefined
-      try {
-        clone = doc.importNode(nodeToInsert, true)
-        parent.insertBefore(clone, anchorNode)
-        return clone
-      } catch {
-        // The caller still owns only the original node.
-        if (clone) tryRollback(removeNodes, [clone])
-      }
-    }
-    throw e
+    return retryWithClone(parent, nodeToInsert, anchorNode, doc, e)
   }
+}
+
+// Only retry a failed insert that hasn't already attached the original node.
+function retryWithClone(
+  parent: Node,
+  nodeToInsert: Node,
+  anchorNode: Node | null,
+  doc: Document | null,
+  originalError: unknown,
+): Node {
+  if (!doc || nodeToInsert.parentNode === parent) throw originalError
+  let clone: Node | undefined
+  try {
+    clone = doc.importNode(nodeToInsert, true)
+    parent.insertBefore(clone, anchorNode)
+    return clone
+  } catch {
+    // The caller still owns only the original node.
+    if (clone) tryRollback(removeNodes, [clone])
+  }
+  throw originalError
 }
 
 /**
