@@ -13,6 +13,7 @@ import {
 } from './lifecycle'
 import {
   startEffect,
+  skipCommit,
   disposeEffectNode,
   isAsyncRejection,
   type EffectNode,
@@ -80,7 +81,6 @@ const ManagedEffect = /* @__PURE__ */ (() => {
     depsTail: Link | undefined = undefined
     subs: Link | undefined = undefined
     declare cleanups: EffectCleanupScope['cleanups']
-    value: T | undefined = undefined
     // Root-owned effects already have a root pointer. Only a nested
     // cleanup scope needs a distinct owner. Nonnegative indices are cleanup-list slots.
     declare owner: EffectCleanupScope | undefined
@@ -117,10 +117,10 @@ const ManagedEffect = /* @__PURE__ */ (() => {
       }
     }
 
-    fn(): void {
+    fn(value?: unknown): void {
       if (!this.onDispose) return
       try {
-        withEffectCleanups(this, commitRun)
+        withEffectCleanups(this, commitRun, value)
       } finally {
         // Self-disposal can be followed by a late cleanup returned by the body.
         if (!this.onDispose) this.runCleanup()
@@ -156,32 +156,29 @@ const ManagedEffect = /* @__PURE__ */ (() => {
 })()
 type ManagedEffect<T, S = never> = InstanceType<typeof ManagedEffect<T, S>>
 
-function prepareRun<T>(this: ManagedEffect<T>): boolean {
-  if (!this.onDispose) return false
+function prepareRun<T>(this: ManagedEffect<T>): T | typeof skipCommit {
+  if (!this.onDispose) return skipCommit
   try {
-    this.value = this.readValue()
-    return true
+    return this.readValue()
   } catch (err) {
     handleEffectFailure(err, this.root)
-    return false
+    return skipCommit
   }
 }
 
-function commitRun<T, S>(node: ManagedEffect<T, S>): void {
+function commitRun<T, S>(node: ManagedEffect<T, S>, value: unknown): void {
   // User callbacks are ordinary function calls. Never expose the graph node
   // as their receiver or pass the prepared value to a plain effect.
   const { body, commit } = node
   try {
     if (commit && body !== noopCleanup) {
-      ;(commit as Write<T, S>)(body as S, node.value as T, node)
+      ;(commit as Write<T, S>)(body as S, value as T, node)
       return
     }
-    const cleanup = commit ? (commit as Commit<T>)(node.value as T) : (body as Effect)()
+    const cleanup = commit ? (commit as Commit<T>)(value as T) : (body as Effect)()
     if (typeof cleanup === 'function') (node.cleanups ??= []).push(cleanup)
   } catch (err) {
     handleEffectFailure(err, node.root)
-  } finally {
-    node.value = undefined
   }
 }
 

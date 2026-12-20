@@ -561,6 +561,41 @@ describe('Memory and Lifecycle Tests', () => {
   )
 
   it.skipIf(!collect)(
+    'releases an uncommitted value after cleanup throws, before a live binding retries',
+    async () => {
+      const version = createSignal(0)
+      const applied: number[] = []
+      let rejected!: WeakRef<object>
+      const owner = createRoot(() => {
+        createRenderBinding(
+          () => {
+            const value = { version: version() }
+            if (value.version === 1) rejected = new WeakRef(value)
+            return value
+          },
+          value => {
+            applied.push(value.version)
+            if (!value.version)
+              return () => {
+                throw new Error('cleanup failed')
+              }
+          },
+        )
+      })
+      try {
+        expect(() => batch(() => version(1))).toThrow('cleanup failed')
+        expect(applied).toEqual([0])
+        await collectGarbage()
+        expect(rejected.deref()).toBeUndefined()
+        batch(() => version(2))
+        expect(applied).toEqual([0, 2])
+      } finally {
+        owner.dispose()
+      }
+    },
+  )
+
+  it.skipIf(!collect)(
     'releases a temporary prepared value while the binding stays live',
     async () => {
       const version = createSignal(0)

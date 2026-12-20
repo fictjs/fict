@@ -408,7 +408,8 @@ export function createRoot<T>(
 
 export function withEffectCleanups<T, S extends EffectCleanupScope>(
   bucket: S,
-  fn: (scope: S) => T,
+  fn: (scope: S, value: unknown) => T,
+  value: unknown,
 ): T {
   const prev = currentEffectCleanups
   const prevOwner = currentEffectCleanupOwner
@@ -417,7 +418,7 @@ export function withEffectCleanups<T, S extends EffectCleanupScope>(
   currentEffectCleanupOwner = getActiveSub()
   currentEffectCleanupRoot = currentRoot
   try {
-    return fn(bucket)
+    return fn(bucket, value)
   } finally {
     currentEffectCleanups = prev
     currentEffectCleanupOwner = prevOwner

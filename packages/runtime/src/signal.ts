@@ -237,9 +237,9 @@ export interface EffectNode extends BaseNode, EffectRunCounter {
   /** Storage offered by a new binding for its first subscription. */
   readonly [initialLink]?: Link | undefined
   /** Effect function to execute */
-  fn: () => void
+  fn: (value?: unknown) => void
   /** Optional pure preparation which precedes cleanup and DOM/effect commit. */
-  prepare?: (() => boolean) | undefined
+  prepare?: (() => unknown) | undefined
   /** First dependency link */
   deps: Link | undefined
   /** Last dependency link */
@@ -1409,6 +1409,10 @@ function runEffect(e: EffectNode): void {
   else withRootContext(e.root, runEffectInRoot, e)
 }
 
+// A binding may legitimately prepare any user value, including undefined.
+// Only this internal sentinel suppresses a commit after a handled failure.
+export const skipCommit = /* @__PURE__ */ Symbol()
+
 function runEffectInRoot(e: EffectNode): void {
   const flags = e.flags
   if (e.disposed) return
@@ -1440,7 +1444,11 @@ function runEffectInRoot(e: EffectNode): void {
   }
 
   // Both direct writes and changed memos prepare before replacing committed work.
-  if (e.prepare && !prepareEffect(e)) return
+  // Keep the value local across cleanup. A failed cleanup must not keep
+  // the uncommitted value alive on the still-subscribed node.
+  const prepare = e.prepare
+  const value = prepare ? prepareEffect(e) : undefined
+  if (value === skipCommit) return
   if (e.runCleanup) {
     if (isDev) effectCleanupDevtools(e)
     activeCleanupFlushId = currentFlushId
@@ -1455,7 +1463,7 @@ function runEffectInRoot(e: EffectNode): void {
     }
   }
   if (e.disposed) return
-  if (!e.prepare) {
+  if (!prepare) {
     ++cycle
     e.depsTail = undefined
     if (asyncReadsUsed) resetAsyncReads(e)
@@ -1464,7 +1472,8 @@ function runEffectInRoot(e: EffectNode): void {
   const prevSub = activeSub
   activeSub = e
   try {
-    e.fn()
+    if (prepare) e.fn(value)
+    else e.fn()
     activeSub = prevSub
     const ranFlags = e.flags
     if (e.disposed) {
@@ -1484,7 +1493,7 @@ function runEffectInRoot(e: EffectNode): void {
   }
 }
 
-function prepareEffect(e: EffectNode): boolean {
+function prepareEffect(e: EffectNode): unknown {
   ++cycle
   e.depsTail = undefined
   if (asyncReadsUsed) resetAsyncReads(e)
@@ -1492,9 +1501,9 @@ function prepareEffect(e: EffectNode): boolean {
   const previous = activeSub
   activeSub = e
   try {
-    const ready = e.prepare!()
-    if (suspensionUsed && ready) e.asyncSuspension?.release()
-    return ready && !e.disposed
+    const value = e.prepare!()
+    if (suspensionUsed && value !== skipCommit) e.asyncSuspension?.release()
+    return e.disposed ? skipCommit : value
   } finally {
     activeSub = previous
     if (e.disposed) e.depsTail = undefined
@@ -2000,7 +2009,9 @@ export function effectWithCleanup(
 }
 
 function startEffectInRoot(e: EffectNode): void {
-  if (!e.prepare || e.prepare()) e.fn()
+  if (!e.prepare) return e.fn()
+  const value = e.prepare()
+  if (value !== skipCommit) e.fn(value)
 }
 
 function rollbackReactiveNode(node: ReactiveNode, release = disposeNode): void {
@@ -2584,9 +2595,9 @@ let registerEffectDevtools: (node: EffectNode) => number | undefined = () => und
 let effectRunDevtools: (node: EffectNode, duration?: number) => void = () => {}
 let wrapEffectFnWithDevtoolsTiming: (
   node: EffectNode,
-  fn: () => void,
+  fn: EffectNode['fn'],
   managed: boolean,
-) => () => void = (_node, fn) => fn
+) => EffectNode['fn'] = (_node, fn) => fn
 let effectCleanupDevtools: (node: EffectNode) => void = () => {}
 let disposeEffectDevtools: (node: EffectNode) => void = () => {}
 let trackDependencyDevtools: (dep: ReactiveNode, sub: ReactiveNode) => void = () => {}
@@ -2715,10 +2726,10 @@ if (
   }
 
   wrapEffectFnWithDevtoolsTiming = (node, fn, managed) => {
-    return () => {
+    return value => {
       const startedAt = performance.now()
       try {
-        if (managed) fn.call(node)
+        if (managed) fn.call(node, value)
         else fn()
       } finally {
         effectRunDevtools(node, performance.now() - startedAt)

@@ -60,6 +60,34 @@ describe('managed preparation and commit calls', () => {
     owner.dispose()
   })
 
+  it('carries falsy values across nested binding setup in cleanup', () => {
+    const values = [false, undefined, null, 0, '', NaN, Symbol()]
+    const version = createSignal(0)
+    const applied: unknown[] = []
+    const owner = createRoot(() => {
+      createRenderBinding(
+        () => values[version()],
+        value => {
+          applied.push(value)
+          return () => {
+            createRenderBinding(
+              () => true,
+              nested => {
+                applied.push(nested)
+              },
+            )
+          }
+        },
+      )
+    })
+    try {
+      for (let i = 1; i < values.length; i++) batch(() => version(i))
+      expect(applied).toEqual(values.flatMap((value, i) => (i ? [true, value] : [value])))
+    } finally {
+      owner.dispose()
+    }
+  })
+
   it('never exposes the internal owner as a callback receiver, including on reruns', () => {
     const version = createSignal(0)
     const receivers: unknown[] = []
