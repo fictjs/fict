@@ -1,5 +1,5 @@
 import { isDev } from './environment'
-import { isAsyncPending } from './async-state'
+import { isAsyncPending, type AsyncSnapshot } from './async-state'
 import {
   unregisterCleanup,
   trimCleanups,
@@ -1189,7 +1189,7 @@ function disposeNode(node: ReactiveNode): void {
     node.transitionWrite = undefined
   }
   if (asyncReadsUsed && 'asyncReads' in node) node.asyncReads?.clear()
-  if ('asyncFailure' in node) node.asyncFailure = undefined
+  if (asyncReadsUsed && 'asyncFailure' in node) node.asyncFailure = undefined
   if (suspensionUsed && 'asyncSuspension' in node) node.asyncSuspension?.release()
   node.flags = 0
   let error: unknown
@@ -1320,7 +1320,7 @@ function updateSignal(s: SignalNode): boolean {
   return false
 }
 function memoFailure<T>(node: ComputedNode<T>, error: unknown) {
-  return node.asyncReads?.size || isAsyncPending(error)
+  return (asyncReadsUsed && node.asyncReads?.size) || isAsyncPending(error)
     ? { error, async: true, rejection: isAsyncRejection(error, node) }
     : { error }
 }
@@ -1341,8 +1341,7 @@ function updateComputed<T>(c: ComputedNode<T>): boolean {
   const equals = c.equals
   const wasBlocked = c.thrownError !== undefined
   c.depsTail = undefined
-  if (asyncReadsUsed) c.asyncReads?.clear()
-  if (c.asyncFailure) c.asyncFailure = undefined
+  if (asyncReadsUsed) resetAsyncReads(c)
   c.flags = Flags.MutableRunning
   const prevSub = activeSub
   activeSub = c
@@ -1459,8 +1458,7 @@ function runEffectInRoot(e: EffectNode): void {
   if (!e.prepare) {
     ++cycle
     e.depsTail = undefined
-    if (asyncReadsUsed) e.asyncReads?.clear()
-    if (e.asyncFailure) e.asyncFailure = undefined
+    if (asyncReadsUsed) resetAsyncReads(e)
   }
   e.flags = Flags.WatchingRunning
   const prevSub = activeSub
@@ -1489,8 +1487,7 @@ function runEffectInRoot(e: EffectNode): void {
 function prepareEffect(e: EffectNode): boolean {
   ++cycle
   e.depsTail = undefined
-  if (asyncReadsUsed) e.asyncReads?.clear()
-  if (e.asyncFailure) e.asyncFailure = undefined
+  if (asyncReadsUsed) resetAsyncReads(e)
   e.flags = Flags.WatchingRunning
   const previous = activeSub
   activeSub = e
@@ -1881,8 +1878,7 @@ function computedOper<T>(this: ComputedNode<T>): T {
       }
     } else if (!flags) {
       this.depsTail = undefined
-      if (asyncReadsUsed) this.asyncReads?.clear()
-      if (this.asyncFailure) this.asyncFailure = undefined
+      if (asyncReadsUsed) resetAsyncReads(this)
       this.flags = Flags.MutableRunning
       const prevSub = setActiveSub(this)
       try {
@@ -1893,7 +1889,7 @@ function computedOper<T>(this: ComputedNode<T>): T {
         // A tracked caller may catch this failure and render a fallback.
         // Retain the reads that can invalidate it, just as on later failures.
         // Unobserved synchronous reads must still be able to retry directly.
-        if (this.asyncReads?.size || (prevSub && this.deps)) {
+        if ((asyncReadsUsed && this.asyncReads?.size) || (prevSub && this.deps)) {
           this.flags = Flags.Mutable
           this.thrownError = memoFailure(this, err)
           if (isComputedDisposed(this)) this.depsTail = undefined
@@ -1931,10 +1927,15 @@ function computedOper<T>(this: ComputedNode<T>): T {
     }
     // Failed async reads still establish the edge needed to retry. Status reads
     // on an async node are deliberately nonblocking; its value accessor opts in.
-    if (!isComputedDisposed(this) && !this.retainDependencies && this.asyncReads?.size) {
+    if (
+      asyncReadsUsed &&
+      !isComputedDisposed(this) &&
+      !this.retainDependencies &&
+      this.asyncReads?.size
+    ) {
       if (activeSub) link(this, activeSub, cycle)
       this.asyncReader ??= (computedOper as (this: ComputedNode<T>) => T).bind(this)
-      registerAsyncRead(this.asyncReader)
+      trackAsyncRead(this.asyncReader)
     }
   }
 }
@@ -2320,7 +2321,7 @@ let asyncErrorTarget: AsyncErrorTarget | undefined
 export function withAsyncErrorScope<T>(target: AsyncErrorTarget, fn: () => T): T {
   const previous = asyncErrorTarget
   asyncErrorTarget = target
-  if (target.asyncFailure) target.asyncFailure = undefined
+  if (asyncReadsUsed && target.asyncFailure) target.asyncFailure = undefined
   try {
     return fn()
   } finally {
@@ -2328,7 +2329,10 @@ export function withAsyncErrorScope<T>(target: AsyncErrorTarget, fn: () => T): T
   }
 }
 
+// Sources register their value read before publishing a rejection. Consumers
+// may forward the same rejection after restoring an outer error scope.
 export function registerAsyncRejection(error: unknown): void {
+  if (!asyncReadsUsed) return
   const target = (activeSub ?? asyncErrorTarget) as AsyncErrorTarget | undefined
   if (target) target.asyncFailure = { error }
 }
@@ -2337,15 +2341,28 @@ export function isAsyncRejection(
   error: unknown,
   target: AsyncErrorTarget | ReactiveNode | undefined = activeSub ?? asyncErrorTarget,
 ): boolean {
+  if (!asyncReadsUsed) return false
   const failure = (target as AsyncErrorTarget | undefined)?.asyncFailure
   return failure !== undefined && Object.is(failure.error, error)
 }
 
 /** Register a current-value read, separate from nonblocking status/stale reads. */
-export function registerAsyncRead(read: () => unknown): void {
+export function registerAsyncRead(read: () => unknown, snapshot: AsyncSnapshot<unknown>): void {
+  // An untracked value read can still reject into an error scope. Only
+  // async sources enable this path. Computed readers forward existing reads.
+  asyncReadsUsed = true
+  trackAsyncRead(read)
+  if (snapshot.status === 'errored') registerAsyncRejection(snapshot.error)
+}
+
+function resetAsyncReads(sub: BaseNode): void {
+  sub.asyncReads?.clear()
+  if (sub.asyncFailure) sub.asyncFailure = undefined
+}
+
+function trackAsyncRead(read: () => unknown): void {
   const sub = activeSub
   if (sub && (('getter' in sub && sub.getter !== undefined) || 'fn' in sub)) {
-    asyncReadsUsed = true
     ;(sub.asyncReads ??= new Set()).add(read)
   }
 }

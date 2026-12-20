@@ -1,12 +1,7 @@
 import { AsyncState, readAsyncSnapshot, type AsyncSnapshot } from './async-state'
 import { withRootContext } from './lifecycle'
 import { createMemo } from './memo'
-import {
-  createAsyncGraphNode,
-  isRunningCleanup,
-  registerAsyncRead,
-  registerAsyncRejection,
-} from './signal'
+import { createAsyncGraphNode, isRunningCleanup, registerAsyncRead } from './signal'
 import { withTransitionContext } from './transition-scope'
 
 /** Internal async graph source for cache/query policies that own their transport. */
@@ -45,8 +40,7 @@ export function __fictCreateAsyncSource<T>(): AsyncSource<T> {
   )
   const read = () => {
     const snapshot = node.read()
-    registerAsyncRead(read)
-    if (snapshot.status === 'errored') registerAsyncRejection(snapshot.error)
+    registerAsyncRead(read, snapshot)
     return readAsyncSnapshot(snapshot)
   }
   const publish = (accepted: boolean) => {

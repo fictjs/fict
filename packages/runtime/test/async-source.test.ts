@@ -1,9 +1,17 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { __fictCreateAsyncSource } from '../src/async-source'
-import { AsyncDisposedError, isAsyncPending } from '../src/async-state'
+import { AsyncDisposedError, AsyncState, isAsyncPending } from '../src/async-state'
 import { createEffect } from '../src/effect'
 import { createRoot, registerSuspenseHandler } from '../src/lifecycle'
-import { __resetReactiveState, flush, getActiveSub, type ReactiveNode } from '../src/signal'
+import {
+  __resetReactiveState,
+  flush,
+  getActiveSub,
+  isAsyncRejection,
+  untrack,
+  withAsyncErrorScope,
+  type ReactiveNode,
+} from '../src/signal'
 
 const disposers: (() => void)[] = []
 afterEach(() => {
@@ -12,6 +20,32 @@ afterEach(() => {
 })
 
 describe('async graph sources for query policies', () => {
+  it('classifies an untracked first read and clears the rejection before scope reuse', () => {
+    const source = __fictCreateAsyncSource<number>()
+    disposers.push(source.dispose)
+    const token = new AsyncState().begin()
+    source.reject(source.begin(), token)
+    const scope = {}
+    let caught: unknown
+    try {
+      withAsyncErrorScope(scope, () => untrack(source.read))
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBe(token)
+    expect(isAsyncRejection(token, scope)).toBe(true)
+    __resetReactiveState()
+    expect(isAsyncRejection(token, scope)).toBe(true)
+    try {
+      withAsyncErrorScope(scope, () => {
+        throw token
+      })
+    } catch (error) {
+      expect(isAsyncPending(error)).toBe(true)
+      expect(isAsyncRejection(error, scope)).toBe(false)
+    }
+  })
+
   it('publishes readiness and values through one computed node', () => {
     const source = __fictCreateAsyncSource<number>()
     disposers.push(source.dispose)

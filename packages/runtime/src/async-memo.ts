@@ -12,13 +12,7 @@ import {
   withRootContext,
   type RootContext,
 } from './lifecycle'
-import {
-  createAsyncGraphNode,
-  isAsyncRejection,
-  registerAsyncRead,
-  registerAsyncRejection,
-  untrack,
-} from './signal'
+import { createAsyncGraphNode, isAsyncRejection, registerAsyncRead, untrack } from './signal'
 import { withTransitionContext } from './transition-scope'
 
 export type AsyncContext<T> = { readonly signal: AbortSignal } & (
@@ -317,16 +311,14 @@ export function createAsyncMemo<T>(
   }
   const accessor = (() => {
     const snapshot = readState()
-    registerAsyncRead(accessor)
-    if (snapshot.status === 'errored') registerAsyncRejection(snapshot.error)
+    registerAsyncRead(accessor, snapshot)
     return readAsyncSnapshot(snapshot)
   }) as AsyncMemo<T>
   accessor.state = readState
   accessor.latest = () => {
     const snapshot = readState()
     if (snapshot.hasValue) return snapshot.value
-    registerAsyncRead(accessor.latest)
-    if (snapshot.status === 'errored') registerAsyncRejection(snapshot.error)
+    registerAsyncRead(accessor.latest, snapshot)
     return readAsyncSnapshot(snapshot)
   }
   accessor.refresh = () => {
