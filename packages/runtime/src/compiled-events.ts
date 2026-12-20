@@ -168,7 +168,12 @@ export function __fictTemplateEvent(
 // methods can serve every row without keeping old callbacks alive.
 // Reuse only the latest built-in name per callback. Extracted listeners
 // and earlier registrations keep their own descriptor when it changes.
-const snapshotDescriptors = /* @__PURE__ */ new WeakMap<object, SnapshotDescriptor>()
+// The weak table itself can outlive every handler from a large mount.
+// Limit writes per table. A miss only rebuilds immutable metadata, never
+// the registrations or invokers already attached to other nodes.
+const DESCRIPTOR_CACHE_WRITES = 1024
+let snapshotDescriptors: WeakMap<object, SnapshotDescriptor> | undefined
+let descriptorWrites = 0
 
 /** @internal Only a parameterless, void-returning delegated arrow
  * can be lowered here. Keep its snapshot on the registration so replacing
@@ -180,7 +185,7 @@ export function __fictRowEvent<T>(
   item: T,
 ): void {
   const rootRef = currentRoot
-  let descriptor = snapshotDescriptors.get(handler)
+  let descriptor = snapshotDescriptors?.get(handler)
   if (!descriptor || descriptor.eventName !== eventName) {
     const key = `$$${eventName}`
     descriptor = {
@@ -194,6 +199,11 @@ export function __fictRowEvent<T>(
       [disposeRegistration]: releaseIndexedListener,
     }
     if ((DelegatedEventNames as readonly string[]).includes(eventName)) {
+      if (!snapshotDescriptors || descriptorWrites >= DESCRIPTOR_CACHE_WRITES) {
+        snapshotDescriptors = new WeakMap()
+        descriptorWrites = 0
+      }
+      descriptorWrites++
       snapshotDescriptors.set(handler, descriptor)
     }
   }

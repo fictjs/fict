@@ -309,6 +309,50 @@ describe('delegated template getters', () => {
 })
 
 describe('delegated snapshot events', () => {
+  it('keeps saved and unread listeners valid across descriptor cache rotations', () => {
+    const button = () =>
+      document.createElement('button') as HTMLButtonElement & { $$click?: EventListener }
+    const first = button()
+    const second = button()
+    const replacement = button()
+    const later = button()
+    const received: unknown[] = []
+    const handle = (i: number) => {
+      received.push([i, getCurrentRoot()])
+    }
+    const old = createRoot(() => {
+      __fictRowEvent(first, 'click', handle, 1)
+      __fictRowEvent(second, 'click', handle, 2)
+      return getCurrentRoot()
+    })
+    const saved = first.$$click!
+    const next = createRoot(() => {
+      for (let i = 0; i < 2200; i++) {
+        __fictRowEvent(replacement, 'click', n => handle(n), i)
+      }
+      __fictRowEvent(later, 'click', handle, 3)
+      return getCurrentRoot()
+    })
+    const event = new Event('click')
+    try {
+      second.$$click!(event)
+      old.dispose()
+      saved(event)
+      replacement.$$click!(event)
+      later.$$click!(event)
+      expect(received).toEqual([
+        [2, old.value],
+        [1, old.value],
+        [2199, next.value],
+        [3, next.value],
+      ])
+    } finally {
+      old.dispose()
+      next.dispose()
+    }
+    for (const node of [first, second, replacement, later]) expect(node.$$click).toBeUndefined()
+  })
+
   it('isolates owners and event names when the same reader is shared across hosts', () => {
     const names = ['click', 'click', 'keydown', 'click', '$custom']
     const nodes = names.map(() => document.createElement('button'))
