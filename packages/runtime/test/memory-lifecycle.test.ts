@@ -27,6 +27,8 @@ import {
   useTransition,
 } from '../src/index'
 import { createAsyncMemo, createSelector, createSignal, effectScope } from '../src/advanced'
+import { AsyncState } from '../src/async-state'
+import { TransitionScope, withTransitionContext } from '../src/transition-scope'
 import { beginFlushGuard, beforeEffectRunGuard, endFlushGuard } from '../src/cycle-guard'
 import { getCurrentRoot } from '../src/lifecycle'
 import { createRenderBinding } from '../src/effect'
@@ -185,6 +187,33 @@ describe('Memory and Lifecycle Tests', () => {
       expect(retained.payload.deref() === undefined).toBe(true)
       reset()
       expect(container.textContent).toBe('')
+    },
+  )
+
+  it.skipIf(!collect).each(['withdrawn', 'settled', 'superseded'])(
+    'releases a %s transition while its cache and reader cleanup remain live',
+    async phase => {
+      const state = new AsyncState<number>(false)
+      const token = state.begin()
+      let finished = 0
+      const { stop, ref } = (() => {
+        const scope = new TransitionScope(() => finished++)
+        const stop = withTransitionContext(new Set([scope]), () => state.trackTransitions(true))!
+        scope.close()
+        return { stop, ref: new WeakRef(scope) }
+      })()
+      try {
+        if (phase === 'withdrawn') stop()
+        else if (phase === 'settled') state.publish(token.generation, 1)
+        else state.begin()
+        await collectGarbage()
+        expect(finished).toBe(1)
+        expect(ref.deref() === undefined).toBe(true)
+        expect(state.transitionContext).toBeUndefined()
+      } finally {
+        stop()
+        state.dispose()
+      }
     },
   )
 

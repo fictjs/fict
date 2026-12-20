@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { AsyncDisposedError, AsyncEmptyError, AsyncState, isAsyncPending } from '../src/async-state'
 import { createMemo } from '../src/memo'
 import { __resetReactiveState, effect, flush, signal } from '../src/signal'
+import { TransitionScope, withTransitionContext } from '../src/transition-scope'
 
 afterEach(__resetReactiveState)
 
@@ -16,6 +17,33 @@ const thrown = (fn: () => unknown): unknown => {
 }
 
 describe('async readiness contract', () => {
+  it('keeps transition completion in order with interleaved readiness callbacks', async () => {
+    const state = new AsyncState<number>(false)
+    const token = state.begin()
+    const order: string[] = []
+    const attach = (name: string) => {
+      const scope = new TransitionScope(() => order.push(name))
+      const stop = withTransitionContext(new Set([scope]), () => state.trackTransitions(true))!
+      scope.close()
+      return stop
+    }
+    const first = attach('a')
+    const second = attach('b')
+    const waiter = token.then(() => {
+      expect(state.transitionContext?.size).toBe(1)
+      return Promise.resolve().then(() => order.push('waiter'))
+    })
+    const third = attach('c')
+    state.publish(token.generation, 1)
+    expect(order).toEqual([])
+    await waiter
+    first()
+    second()
+    third()
+    expect(order).toEqual(['a', 'b', 'waiter', 'c'])
+    expect(state.transitionContext).toBeUndefined()
+  })
+
   it('wakes early and late token waiters asynchronously even through an extracted then', async () => {
     const state = new AsyncState<number>()
     const token = state.begin()

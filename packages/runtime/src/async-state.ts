@@ -88,12 +88,14 @@ interface Flight {
   // No waiter yet, an active resolver, or a completed generation (null).
   wake: (() => void) | undefined | null
   yielded: boolean
+  leases?: Set<TransitionLease> | undefined
 }
 
 function wake(flight: Flight | undefined): void {
   if (!flight) return
   flight.wake?.()
   flight.wake = null
+  if (flight.leases) flight.leases = undefined
 }
 
 // A synchronous producer or an imperative state() read may never suspend.
@@ -101,6 +103,9 @@ function wake(flight: Flight | undefined): void {
 function createPending(flight: Flight): AsyncPending {
   let ready: Promise<void> | undefined
   const then: AsyncPending['then'] = (resolve, reject) => {
+    // A waiter must run between transition releases registered before
+    // and after it, even when they share the same pending token.
+    if (flight.leases) flight.leases = undefined
     ready ??=
       flight.wake === null
         ? Promise.resolve()
@@ -115,7 +120,50 @@ function createPending(flight: Flight): AsyncPending {
 interface TransitionLease {
   readers: number
   generation: boolean
-  release: () => void
+  close: (() => void) | undefined
+}
+
+// Repeated visits to an unresolved cache entry must not leave one Promise
+// reaction per departed reader. Share a reaction until the next token waiter.
+function watchTransitions(pending: AsyncPending): Set<TransitionLease> {
+  const leases = new Set<TransitionLease>()
+  const settle = () => {
+    for (const lease of leases) lease.close?.()
+  }
+  void pending.then(settle, settle)
+  return leases
+}
+
+function retainTransition(
+  scope: TransitionScope,
+  transitions: Map<TransitionScope, TransitionLease>,
+  leases: Set<TransitionLease>,
+): TransitionLease {
+  const release = scope.retain()
+  const lease: TransitionLease = {
+    readers: 0,
+    generation: false,
+    close() {
+      lease.close = undefined
+      transitions.delete(scope)
+      leases.delete(lease)
+      release()
+    },
+  }
+  transitions.set(scope, lease)
+  leases.add(lease)
+  return lease
+}
+
+// The owner can keep its cleanup after settlement. Capture just the
+// detachable leases, never the original context or generation map.
+function releaseReaders(subscriptions: TransitionLease[]): () => void {
+  return () => {
+    for (const lease of subscriptions) {
+      if (lease.close && --lease.readers === 0 && !lease.generation) lease.close()
+    }
+    subscriptions.length = 0
+  }
 }
 
 export function readAsyncSnapshot<T>(snapshot: AsyncSnapshot<T>): T {
@@ -168,40 +216,17 @@ export class AsyncState<T> {
     const context = captureTransitionContext()
     if (!pending || !context) return
     const transitions = (this.transitions ??= new Map())
-    const subscriptions: (() => void)[] = []
+    let subscriptions: TransitionLease[] | undefined
     for (const scope of context) {
-      let lease = transitions.get(scope)
-      if (!lease) {
-        const release = scope.retain()
-        lease = { readers: 0, generation: false, release }
-        transitions.set(scope, lease)
-        const currentLease = lease
-        const settled = () => {
-          if (transitions.get(scope) !== currentLease) return
-          transitions.delete(scope)
-          release()
-        }
-        void pending.then(settled, settled)
-      }
+      const lease =
+        transitions.get(scope) ??
+        retainTransition(scope, transitions, (this.flight!.leases ??= watchTransitions(pending)))
       if (consumer) {
         lease.readers++
-        const currentLease = lease
-        subscriptions.push(() => {
-          if (transitions.get(scope) !== currentLease) return
-          if (--currentLease.readers === 0 && !currentLease.generation) {
-            transitions.delete(scope)
-            currentLease.release()
-          }
-        })
+        ;(subscriptions ??= []).push(lease)
       } else lease.generation = true
     }
-    if (!subscriptions.length) return
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      for (const release of subscriptions) release()
-    }
+    if (subscriptions) return releaseReaders(subscriptions)
   }
 
   begin(retainValue = true): AsyncPending {
