@@ -36,6 +36,17 @@ interface ErrorBoundaryProps extends BaseProps {
   resetKeys?: unknown | (() => unknown)
 }
 
+// The fallback may keep its reset callback long after unmount. Only a
+// live callback should own the render closure, props and original document.
+function createResetHandle(reset: (() => void) | undefined) {
+  return {
+    run: () => reset?.(),
+    release() {
+      reset = undefined
+    },
+  }
+}
+
 export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
   const streamHooks = __fictGetSSRStreamHooks()
   const hostRoot = getCurrentRoot()
@@ -67,7 +78,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
     }
   }
 
-  let reset = () => {}
+  let resetHandle: ReturnType<typeof createResetHandle> | undefined
   const notifyError = (err: unknown) =>
     runOutsideComponentRender(() => untrack(() => props.onError?.(err)))
 
@@ -202,7 +213,8 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
       // from the fallback to the enclosing boundary.
       function renderFallback(): FictNode {
         const fallback = props.fallback
-        return typeof fallback === 'function' ? fallback(err, reset) : fallback
+        if (typeof fallback !== 'function') return fallback
+        return fallback(err, (resetHandle ??= createResetHandle(reset)).run)
       }
       renderValue({ type: renderFallback, props: {} }, hostRoot)
       rendered = true
@@ -221,7 +233,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
     }
   }
 
-  reset = () => {
+  const reset = () => {
     if (disposing || disposed) return
     renderingFallback = false
     renderValue(readBoundaryChildren(props))
@@ -229,6 +241,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
 
   registerRootCleanup(() => {
     disposing = true
+    resetHandle?.release()
     renderGeneration++
     const release = cleanup
     cleanup = undefined

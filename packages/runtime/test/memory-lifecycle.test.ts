@@ -148,6 +148,46 @@ describe('Memory and Lifecycle Tests', () => {
     },
   )
 
+  it.skipIf(!collect).each(['dispose', 'rollback'])(
+    'releases the boundary retained by a fallback reset after %s',
+    async phase => {
+      let reset!: () => void
+      const retained = (() => {
+        let owner!: WeakRef<object>
+        const payload = { value: 'fallback' }
+        const Child = () => {
+          throw new Error('rejected')
+        }
+        const mount = () =>
+          render(() => {
+            owner = new WeakRef(getCurrentRoot()!)
+            return ErrorBoundary({
+              fallback: (_error, retry) => {
+                reset = retry!
+                return payload.value
+              },
+              onError() {
+                if (phase === 'rollback') throw new Error('abort')
+              },
+              children: { type: Child, props: {} },
+            })
+          }, container)
+        if (phase === 'rollback') expect(mount).toThrow('abort')
+        else {
+          const stop = mount()
+          expect(container.textContent).toBe('fallback')
+          stop()
+        }
+        return { owner, payload: new WeakRef(payload) }
+      })()
+      await collectGarbage()
+      expect(retained.owner.deref() === undefined).toBe(true)
+      expect(retained.payload.deref() === undefined).toBe(true)
+      reset()
+      expect(container.textContent).toBe('')
+    },
+  )
+
   it.skipIf(!collect)('releases a transition source skipped by an unchanged memo', async () => {
     const enabled = createSignal(true)
     let source = createSignal<object | null>(null)
