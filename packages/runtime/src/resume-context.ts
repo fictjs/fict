@@ -24,18 +24,24 @@ export function setScopeHostFactory(create: typeof createResumableHost): void {
 let resumableEnabled = false
 let defaultSSRSession: FictSSRSession | undefined
 
-export const resumedScopeHosts = new WeakMap<Element, ResumedScopeEntry>()
-const componentMetaRegistry = new WeakMap<object, ComponentMeta>()
+// Reading legacy metadata and registering teardown on an ordinary client
+// element need neither of the resumability registries.
+export let resumedScopeHosts: WeakMap<Element, ResumedScopeEntry> | undefined
+let componentMetaRegistry: WeakMap<object, ComponentMeta> | undefined
 
 export function setResumableEnabled(enabled: boolean): void {
   resumableEnabled = enabled
+}
+
+export function registerResumedScopeHost(entry: ResumedScopeEntry): void {
+  ;(resumedScopeHosts ??= new WeakMap()).set(entry.host, entry)
 }
 
 export function __fictRegisterResumedScopeTeardown(
   host: Element,
   teardown: () => void,
 ): () => void {
-  return resumedScopeHosts.get(host)?.registerTeardown(teardown) ?? teardown
+  return resumedScopeHosts?.get(host)?.registerTeardown(teardown) ?? teardown
 }
 
 export function getSSRSession(): FictSSRSession {
@@ -58,12 +64,13 @@ function isComponentMetaTarget(value: unknown): value is object {
 
 export function __fictSetComponentMeta(component: unknown, meta: ComponentMeta): void {
   if (!isComponentMetaTarget(component)) return
-  componentMetaRegistry.set(component, meta)
+  ;(componentMetaRegistry ??= new WeakMap()).set(component, meta)
 }
 
 export function __fictGetComponentMeta(component: unknown): ComponentMeta | undefined {
   if (!isComponentMetaTarget(component)) return undefined
   return (
-    componentMetaRegistry.get(component) ?? (component as { __fictMeta?: ComponentMeta }).__fictMeta
+    componentMetaRegistry?.get(component) ??
+    (component as { __fictMeta?: ComponentMeta }).__fictMeta
   )
 }

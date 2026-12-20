@@ -3,6 +3,7 @@ import { materializePropsForSnapshot, unwrapProps } from './props'
 import { createResumableHost, getScopeRegistry, type ScopeRecord } from './resumable-host'
 import {
   getSSRSession,
+  registerResumedScopeHost,
   resumedScopeHosts,
   setResumableEnabled,
   setScopeHostFactory,
@@ -316,7 +317,7 @@ export function __fictDeleteResumedScopeForHost(
   host: Element,
   expectedContext?: HookContext,
 ): string | undefined {
-  const entry = resumedScopeHosts.get(host)
+  const entry = resumedScopeHosts?.get(host)
   if (
     !entry ||
     resumedScopes.get(entry.id) !== entry ||
@@ -602,7 +603,7 @@ function detachResumedScopeEntry(entry: ResumedScopeEntry): void {
     resumedScopes.delete(entry.id)
     detached = true
   }
-  if (resumedScopeHosts.get(entry.host) === entry) {
+  if (resumedScopeHosts?.get(entry.host) === entry) {
     resumedScopeHosts.delete(entry.host)
   }
   releaseResumedScopeObservationRoots(entry)
@@ -699,7 +700,7 @@ export function __fictEnsureScope(
     disposeResumedScopeEntry(existing)
   }
 
-  const occupiedHost = resumedScopeHosts.get(host)
+  const occupiedHost = resumedScopeHosts?.get(host)
   if (occupiedHost && resumedScopes.get(occupiedHost.id) === occupiedHost) {
     throw new Error(
       `[fict] Cannot resume host for scope "${scopeId}": it already owns scope "${occupiedHost.id}".`,
@@ -734,7 +735,7 @@ export function __fictEnsureScope(
   }
   captureAcceptedStoreTopologies(entry)
   resumedScopes.set(scopeId, entry)
-  resumedScopeHosts.set(host, entry)
+  registerResumedScopeHost(entry)
   try {
     observeResumedScopeRoots(entry)
   } catch (error) {
