@@ -91,6 +91,37 @@ async function driveIterator<T>(sub: Subscription<Stream<T>>): Promise<void> {
   }
 }
 
+// A producer can leave return() pending indefinitely. Its rejection handler
+// must not capture the memo, even indirectly through a shared closure scope.
+const ignoreReturnFailure = () => undefined
+
+function returnIterator<T>(flight: AsyncFlight<T>): void {
+  if (!flight.iterator || flight.iteratorDone || flight.iteratorReturned) return
+  flight.iteratorReturned = true
+  try {
+    const result = flight.iterator.return?.()
+    if (result) void Promise.resolve(result).catch(ignoreReturnFailure)
+  } catch {
+    // Teardown cannot resurrect a superseded transport or strand its owner.
+  }
+}
+
+function closeFlight<T>(flight: AsyncFlight<T> | undefined): void {
+  if (!flight || flight.closed) return
+  flight.closed = true
+  untrack(() => {
+    try {
+      flight.controller.abort()
+    } finally {
+      try {
+        returnIterator(flight)
+      } finally {
+        destroyRoot(flight.root)
+      }
+    }
+  })
+}
+
 /**
  * Explicit asynchronous computation. Only synchronous producer reads are tracked;
  * capture inputs before returning a Promise or entering an iterator continuation.
@@ -122,33 +153,6 @@ export function createAsyncMemo<T>(
     return next
   }
 
-  const returnIterator = (flight: AsyncFlight<T>) => {
-    if (!flight.iterator || flight.iteratorDone || flight.iteratorReturned) return
-    flight.iteratorReturned = true
-    try {
-      const result = flight.iterator.return?.()
-      if (result) void Promise.resolve(result).catch(() => undefined)
-    } catch {
-      // Teardown cannot resurrect a superseded transport or strand its owner.
-    }
-  }
-
-  const close = (flight: AsyncFlight<T> | undefined) => {
-    if (!flight || flight.closed) return
-    flight.closed = true
-    untrack(() => {
-      try {
-        flight.controller.abort()
-      } finally {
-        try {
-          returnIterator(flight)
-        } finally {
-          destroyRoot(flight.root)
-        }
-      }
-    })
-  }
-
   const current = (flight: AsyncFlight<T>) => active === flight && !flight.closed
 
   const waitForInput = (error: unknown, generation: number, rejection = false): boolean => {
@@ -167,7 +171,7 @@ export function createAsyncMemo<T>(
     const flight = active
     active = undefined
     try {
-      close(flight)
+      closeFlight(flight)
     } catch (cleanupError) {
       error = cleanupError
     }
@@ -229,7 +233,7 @@ export function createAsyncMemo<T>(
     active = flight
     evaluating = true
     try {
-      close(old)
+      closeFlight(old)
       // Abort, iterator.return and owner cleanup can synchronously dispose
       // the replacement. Do not start work with an already aborted signal.
       if (!current(flight)) return state.snapshot
@@ -297,7 +301,7 @@ export function createAsyncMemo<T>(
       // Notify surviving observers before user teardown can throw. The graph
       // detaches its subscriptions in finally even on a cleanup failure.
       publish(state.snapshot)
-      close(flight)
+      closeFlight(flight)
     },
     failInputs,
     options,

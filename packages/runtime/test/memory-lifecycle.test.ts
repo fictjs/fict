@@ -252,14 +252,23 @@ describe('Memory and Lifecycle Tests', () => {
     },
   )
 
-  it.skipIf(!collect).each(['promise', 'iterator', 'input'])(
+  it.skipIf(!collect).each(['promise', 'iterator', 'iterator return', 'input'])(
     'disconnects a disposed async memo from an unresolved %s',
     async kind => {
       let reject!: (error: unknown) => void
       const request = new Promise<never>((_, fail) => {
         reject = fail
       })
-      const iterator = { next: () => request }
+      let returned = 0
+      const iterator = {
+        next: () => (kind === 'iterator' ? request : new Promise<never>(() => {})),
+        return() {
+          returned++
+          return kind === 'iterator return'
+            ? request
+            : Promise.resolve({ done: true as const, value: undefined })
+        },
+      }
       const retained = (() => {
         let first = true
         const memo = createAsyncMemo<Uint8Array>(() => {
@@ -270,13 +279,16 @@ describe('Memory and Lifecycle Tests', () => {
           if (kind === 'input') {
             throw Object.assign(request, { [Symbol.for('fict:async-pending')]: true })
           }
-          if (kind === 'iterator') return { [Symbol.asyncIterator]: () => iterator }
+          if (kind === 'iterator' || kind === 'iterator return')
+            return { [Symbol.asyncIterator]: () => iterator }
           return request
         })
         const result = new WeakRef(memo())
         memo.refresh()
         expect(memo.state().status).toBe('refreshing')
         memo.dispose()
+        expect(returned).toBe(kind.startsWith('iterator') ? 1 : 0)
+        expect(memo.latest() === result.deref()).toBe(true)
         return result
       })()
       try {
