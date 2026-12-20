@@ -52,6 +52,43 @@ it('never unwraps an object through an inherited store marker', () => {
   expect(unwrapStore(read())).toBe(next)
 })
 
+it('preserves receivers and shadow subscriptions across store instances', () => {
+  const [parent] = createStore({
+    count: 1,
+    get receiver(): unknown {
+      return this
+    },
+  })
+  const raw = Object.create(parent) as typeof parent
+  const [child] = createStore(raw)
+  const [other] = createStore([child])
+  expect(child.receiver).toBe(child)
+  expect(parent.receiver).toBe(parent)
+  expect(Reflect.get(child, 'receiver', other)).toBe(other)
+  expect(Reflect.get(child, 'receiver', null)).toBeNull()
+  expect(unwrapStore(other[0])).toBe(raw)
+  expect(createStore(other)[0]).toBe(other)
+
+  const seen: number[] = []
+  const stop = createEffect(() => {
+    seen.push(child.count)
+  })
+  try {
+    batch(() => {
+      Object.defineProperty(child, 'count', { value: 2, configurable: true })
+    })
+    batch(() => {
+      parent.count = 3
+    })
+    batch(() => {
+      Reflect.deleteProperty(child, 'count')
+    })
+    expect(seen).toEqual([1, 2, 3])
+  } finally {
+    stop()
+  }
+})
+
 describe('createStore iteration tracking', () => {
   it('shares a property subscription created during the first descriptor read', () => {
     let pending = true

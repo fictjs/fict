@@ -300,6 +300,119 @@ function wrapCollection<T extends object>(target: T): T {
   return proxy
 }
 
+// The cache establishes the proxy identity before any trap can run.
+// Only stores that inherit from another proxy must track shadowing.
+interface RecordHandler extends ProxyHandler<object> {
+  readonly inherited: boolean
+}
+const recordTraps: RecordHandler = {
+  inherited: false,
+  get(target, prop, receiver) {
+    if (prop === PROXY) return proxyCache.get(target)
+    if (prop === TARGET) return target
+    if (this.inherited) trackPresence(target, prop)
+
+    let value: unknown
+    try {
+      value = Reflect.get(target, prop, receiver)
+    } catch (error) {
+      // A caught accessor error still depends on the property. Seed with a
+      // distinct token so even a replacement with undefined can retry.
+      track(target, prop, {})
+      throw error
+    }
+    track(target, prop, value)
+
+    // Recursively wrap objects
+    if (
+      value !== null &&
+      typeof value === 'object' &&
+      mustReturnExactDataValue(Reflect.getOwnPropertyDescriptor(target, prop))
+    ) {
+      return value
+    }
+    return wrap(value)
+  },
+  has(target, prop) {
+    const result = Reflect.has(target, prop)
+    trackPresence(target, prop, result)
+    return result
+  },
+  ownKeys(target) {
+    track(target, ITERATE_KEY)
+    return Reflect.ownKeys(target)
+  },
+  getOwnPropertyDescriptor(target, prop) {
+    const descriptor = Reflect.getOwnPropertyDescriptor(target, prop)
+    trackDescriptor(target, prop, descriptor)
+    return descriptor
+  },
+  set(target, prop, value, receiver) {
+    if (prop === PROXY || prop === TARGET) return false
+
+    // Ordinary writes notify through the receiver's defineProperty trap,
+    // even when a setter replaces itself and then throws. Only a completed
+    // setter may require an extra invalidation for hidden state.
+    // Do not track Reflect.set's implicit descriptor read.
+    const setter = getPropertyDescriptor(target, prop)?.set
+    const result = untrack(() => Reflect.set(target, prop, value, receiver))
+    if (setter && result) invalidateProperty(target, prop)
+    return result
+  },
+  defineProperty(target, prop, descriptor) {
+    const oldLength = Array.isArray(target) ? target.length : undefined
+    const oldDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
+    const result = Reflect.defineProperty(target, prop, descriptor)
+    // ArraySetLength can fail after changing only writable, even when no
+    // index was removed. Compare the final descriptor in either case.
+    if (!result && !(Array.isArray(target) && prop === 'length')) return false
+
+    const nextDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
+    if (!descriptorContentChanged(oldDescriptor, nextDescriptor)) return result
+    // Locking an object-valued property forces the proxy to expose the
+    // raw object even when the stored reference did not change.
+    if (
+      nextDescriptor &&
+      (!('value' in nextDescriptor) ||
+        (mustReturnExactDataValue(nextDescriptor) && proxyCache.has(nextDescriptor.value)))
+    ) {
+      invalidateProperty(target, prop)
+    } else trigger(target, prop, nextDescriptor?.value)
+    triggerPresence(target, prop)
+    triggerDescriptor(target, prop)
+
+    if (descriptorShapeChanged(oldDescriptor, nextDescriptor)) {
+      trigger(target, ITERATE_KEY)
+    }
+
+    if (Array.isArray(target)) {
+      if (target.length !== oldLength) {
+        trigger(target, 'length', target.length)
+        triggerDescriptor(target, 'length')
+      }
+      if (prop === 'length' && typeof oldLength === 'number' && target.length < oldLength) {
+        triggerTruncatedProperties(target, target.length, oldLength)
+        trigger(target, ITERATE_KEY)
+      }
+    }
+
+    return result
+  },
+  deleteProperty(target, prop) {
+    const hadKey = Object.prototype.hasOwnProperty.call(target, prop)
+    const result = Reflect.deleteProperty(target, prop)
+    if (result && hadKey) {
+      triggerRemovedValue(target, prop)
+      triggerPresence(target, prop)
+      triggerDescriptor(target, prop)
+      trigger(target, ITERATE_KEY)
+    }
+    return result
+  },
+}
+
+const inheritedTraps: RecordHandler = { ...recordTraps, inherited: true }
+
 function wrap<T>(value: T): T {
   if (value === null || typeof value !== 'object') return value
   const proxyOwner = Reflect.get(value, PROXY)
@@ -327,112 +440,7 @@ function wrap<T>(value: T): T {
     return value
   }
 
-  const handler: ProxyHandler<object> = {
-    get(target, prop, receiver) {
-      if (prop === PROXY) return proxy
-      if (prop === TARGET) return target
-      if (proxyOwner) trackPresence(target, prop)
-
-      let value: unknown
-      try {
-        value = Reflect.get(target, prop, receiver)
-      } catch (error) {
-        // A caught accessor error still depends on the property. Seed with a
-        // distinct token so even a replacement with undefined can retry.
-        track(target, prop, {})
-        throw error
-      }
-      track(target, prop, value)
-
-      // Recursively wrap objects
-      if (
-        value !== null &&
-        typeof value === 'object' &&
-        mustReturnExactDataValue(Reflect.getOwnPropertyDescriptor(target, prop))
-      ) {
-        return value
-      }
-      return wrap(value)
-    },
-    has(target, prop) {
-      const result = Reflect.has(target, prop)
-      trackPresence(target, prop, result)
-      return result
-    },
-    ownKeys(target) {
-      track(target, ITERATE_KEY)
-      return Reflect.ownKeys(target)
-    },
-    getOwnPropertyDescriptor(target, prop) {
-      const descriptor = Reflect.getOwnPropertyDescriptor(target, prop)
-      trackDescriptor(target, prop, descriptor)
-      return descriptor
-    },
-    set(target, prop, value, receiver) {
-      if (prop === PROXY || prop === TARGET) return false
-
-      // Ordinary writes notify through the receiver's defineProperty trap,
-      // even when a setter replaces itself and then throws. Only a completed
-      // setter may require an extra invalidation for hidden state.
-      // Do not track Reflect.set's implicit descriptor read.
-      const setter = getPropertyDescriptor(target, prop)?.set
-      const result = untrack(() => Reflect.set(target, prop, value, receiver))
-      if (setter && result) invalidateProperty(target, prop)
-      return result
-    },
-    defineProperty(target, prop, descriptor) {
-      const oldLength = Array.isArray(target) ? target.length : undefined
-      const oldDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
-      const result = Reflect.defineProperty(target, prop, descriptor)
-      // ArraySetLength can fail after changing only writable, even when no
-      // index was removed. Compare the final descriptor in either case.
-      if (!result && !(Array.isArray(target) && prop === 'length')) return false
-
-      const nextDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
-      if (!descriptorContentChanged(oldDescriptor, nextDescriptor)) return result
-      // Locking an object-valued property forces the proxy to expose the
-      // raw object even when the stored reference did not change.
-      if (
-        nextDescriptor &&
-        (!('value' in nextDescriptor) ||
-          (mustReturnExactDataValue(nextDescriptor) && proxyCache.has(nextDescriptor.value)))
-      ) {
-        invalidateProperty(target, prop)
-      } else trigger(target, prop, nextDescriptor?.value)
-      triggerPresence(target, prop)
-      triggerDescriptor(target, prop)
-
-      if (descriptorShapeChanged(oldDescriptor, nextDescriptor)) {
-        trigger(target, ITERATE_KEY)
-      }
-
-      if (Array.isArray(target)) {
-        if (target.length !== oldLength) {
-          trigger(target, 'length', target.length)
-          triggerDescriptor(target, 'length')
-        }
-        if (prop === 'length' && typeof oldLength === 'number' && target.length < oldLength) {
-          triggerTruncatedProperties(target, target.length, oldLength)
-          trigger(target, ITERATE_KEY)
-        }
-      }
-
-      return result
-    },
-    deleteProperty(target, prop) {
-      const hadKey = Object.prototype.hasOwnProperty.call(target, prop)
-      const result = Reflect.deleteProperty(target, prop)
-      if (result && hadKey) {
-        triggerRemovedValue(target, prop)
-        triggerPresence(target, prop)
-        triggerDescriptor(target, prop)
-        trigger(target, ITERATE_KEY)
-      }
-      return result
-    },
-  }
-
-  const proxy = new Proxy(value, handler)
+  const proxy = new Proxy(value, proxyOwner ? inheritedTraps : recordTraps)
   proxyCache.set(value, proxy)
   return proxy as T
 }
