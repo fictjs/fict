@@ -28,7 +28,11 @@ import {
 } from '../src/index'
 import { createAsyncMemo, createSelector, createSignal, effectScope } from '../src/advanced'
 import { AsyncState } from '../src/async-state'
-import { TransitionScope, withTransitionContext } from '../src/transition-scope'
+import {
+  captureTransitionContext,
+  TransitionScope,
+  withTransitionContext,
+} from '../src/transition-scope'
 import { beginFlushGuard, beforeEffectRunGuard, endFlushGuard } from '../src/cycle-guard'
 import { getCurrentRoot } from '../src/lifecycle'
 import { createRenderBinding } from '../src/effect'
@@ -187,6 +191,57 @@ describe('Memory and Lifecycle Tests', () => {
       expect(retained.payload.deref() === undefined).toBe(true)
       reset()
       expect(container.textContent).toBe('')
+    },
+  )
+
+  it.skipIf(!collect).each(['promise', 'thenable', 'reentrant getter'])(
+    'detaches an unfinished transition task after owner disposal (%s)',
+    async kind => {
+      let reject!: (reason: unknown) => void
+      const request = new Promise<void>((_, fail) => {
+        reject = fail
+      })
+      const retained = (() => {
+        const owner = createRoot(() => {
+          const root = getCurrentRoot()!
+          const [, start] = useTransition()
+          return { root: new WeakRef(root), start }
+        })
+        let scope!: WeakRef<TransitionScope>
+        const payload = new Uint8Array(1024 * 1024)
+        owner.value.start(() => {
+          payload[0] = 1
+          scope = new WeakRef([...captureTransitionContext()!][0]!)
+          if (kind === 'promise') return request
+          return {
+            get then() {
+              if (kind === 'reentrant getter') owner.dispose()
+              return request.then.bind(request)
+            },
+          }
+        })
+        owner.dispose()
+        return { root: owner.value.root, payload: new WeakRef(payload), scope }
+      })()
+      try {
+        await collectGarbage()
+        expect(retained.root.deref() === undefined).toBe(true)
+        expect(retained.payload.deref() === undefined).toBe(true)
+        expect(retained.scope.deref() === undefined).toBe(true)
+      } finally {
+        const error = new Error('late transition rejection')
+        const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+          reject(error)
+          await new Promise(resolve => setTimeout(resolve, 0))
+          expect(report).toHaveBeenCalledExactlyOnceWith(
+            '[fict/transition] Async transition failed.',
+            error,
+          )
+        } finally {
+          report.mockRestore()
+        }
+      }
     },
   )
 

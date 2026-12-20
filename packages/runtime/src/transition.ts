@@ -49,6 +49,22 @@ export function startTransition(fn: () => void): void {
 // useTransition - Hook for managing transition state
 // ============================================================================
 
+interface TransitionTask {
+  scope: TransitionScope | undefined
+}
+
+function reportTransitionFailure(error: unknown): void {
+  if (typeof console !== 'undefined' && typeof console.error === 'function') {
+    console.error('[fict/transition] Async transition failed.', error)
+  }
+}
+
+// The returned promise can outlive cancellation. Its reactions must not
+// capture start's callback, owner or the rest of the transition context.
+function watchTransitionTask(this: TransitionTask, promise: Promise<unknown>): void {
+  void promise.catch(reportTransitionFailure).finally(() => this.scope?.close())
+}
+
 /**
  * Returns transition readiness and a function for starting low-priority updates.
  * Pending includes registered downstream async graph work and a returned Promise.
@@ -112,7 +128,9 @@ export function useTransition(): [() => boolean, (fn: () => void | PromiseLike<u
   const start = (fn: () => void | PromiseLike<unknown>) => {
     if (disposed) return
     beginPending()
+    let task: TransitionTask | undefined
     const scope = new TransitionScope(() => {
+      if (task) task.scope = undefined
       scopes.delete(scope)
       endPending()
     })
@@ -141,15 +159,9 @@ export function useTransition(): [() => boolean, (fn: () => void | PromiseLike<u
         }
       }
       if (promise) {
-        void promise
-          .catch(error => {
-            if (typeof console !== 'undefined' && typeof console.error === 'function') {
-              console.error('[fict/transition] Async transition failed.', error)
-            }
-          })
-          .finally(() => {
-            scope.close()
-          })
+        // The callback or a thenable getter may already have disposed us.
+        task = { scope: scope.active ? scope : undefined }
+        watchTransitionTask.call(task, promise)
         return
       }
     } catch (error) {
