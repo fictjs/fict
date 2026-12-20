@@ -11,9 +11,10 @@ export interface ComponentMeta {
   resume?: string
 }
 
-// Only SSR and explicit resumability entry points need to construct
-// scope hosts. Keeping this reference unset lets client bundles drop
-// registration and the foreign-content parser checks together.
+// Each SSR or resumability entry point (including session carriers) installs
+// this factory before exposing its mode. Its absence rules out both modes.
+// Once installed it stays available, so always sample the current session
+// again when rendering, including after a nested session has returned.
 export let createScopeHost: typeof createResumableHost | undefined
 
 export function setScopeHostFactory(create: typeof createResumableHost): void {

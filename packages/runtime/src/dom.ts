@@ -459,7 +459,10 @@ function elementNamespaceMatches(
 ): boolean {
   // Early JSX values must claim their server DOM in the consumer's insertion scope.
   const owner = getCurrentRoot()
-  if ((beforeInsertion ?? owner === preparingOwner) && (__fictIsSSR() || isHydratingActive()))
+  if (
+    (beforeInsertion ?? owner === preparingOwner) &&
+    ((createScopeHost && __fictIsSSR()) || isHydratingActive())
+  )
     return false
   const namespace = owner?.renderNamespace ?? null
   // A root with no inherited DOM context keeps the compiler's standalone
@@ -676,7 +679,7 @@ function createComponent(
       : content
     inspection?.annotate(componentRoot)
     if (makeHost) return componentRoot
-    if (__fictIsSSR()) {
+    if (createScopeHost && __fictIsSSR()) {
       const range = ownerDocument.createDocumentFragment()
       range.append(
         ownerDocument.createComment('fict:component-start'),

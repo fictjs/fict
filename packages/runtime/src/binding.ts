@@ -70,7 +70,7 @@ import {
 import { toNodeArray, removeNodes, insertNodesBefore } from './node-ops'
 import { runOutsideComponentRender } from './render-phase'
 import { tryRollback } from './rollback'
-import { __fictIsSSR } from './resume-context'
+import { createScopeHost, __fictIsSSR } from './resume-context'
 import { batch } from './scheduler'
 import {
   registerSelectDefaultSetter,
@@ -1011,7 +1011,7 @@ function applySelectValue(select: HTMLSelectElement, value: unknown): void {
 const serverControlledFields = new WeakSet<Element>()
 
 function setOrdinaryElementProperty(el: Element, key: string, value: unknown): void {
-  if (__fictIsSSR() && el.namespaceURI === 'http://www.w3.org/1999/xhtml') {
+  if (createScopeHost && __fictIsSSR() && el.namespaceURI === 'http://www.w3.org/1999/xhtml') {
     // These live properties are not consistently reflected by server DOMs
     // (checked/selected/muted are also deliberately unreflected in browsers).
     // SSR must encode their initial state in HTML before child setup, notably
@@ -1441,7 +1441,7 @@ export function createChildBinding(
   const repairFragment = hydrationRepair ? ownerDocument.createDocumentFragment() : undefined
   const start =
     hydration?.start ??
-    (__fictIsSSR() ? ownerDocument.createComment('fict:child-start') : undefined)
+    (createScopeHost && __fictIsSSR() ? ownerDocument.createComment('fict:child-start') : undefined)
   const marker = hydration?.end ?? ownerDocument.createComment('fict:child')
   if (!hydration) {
     const target = repairFragment ?? parent
