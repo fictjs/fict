@@ -99,13 +99,14 @@ function watchTransitionTask(this: TransitionTask, promise: Promise<unknown>): v
 export function useTransition(): [() => boolean, (fn: () => void | PromiseLike<unknown>) => void] {
   enableTransitionTracking()
   const pending = signal(false)
-  const owner = currentRoot
+  let owner = currentRoot
   const scopes = new Set<TransitionScope>()
   let disposed = false
   let pendingCount = 0
 
   registerRootCleanup(() => {
     disposed = true
+    owner = undefined
     for (const scope of scopes) scope.cancel()
     scopes.clear()
   })

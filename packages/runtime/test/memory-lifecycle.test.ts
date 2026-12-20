@@ -194,6 +194,25 @@ describe('Memory and Lifecycle Tests', () => {
     },
   )
 
+  it.skipIf(!collect)(
+    'keeps escaped transition controls inert without retaining their root',
+    async () => {
+      const owner = createRoot(() => ({
+        controls: useTransition(),
+        root: new WeakRef(getCurrentRoot()!),
+      }))
+      const [pending, start] = owner.value.controls
+      start(() => new Promise<void>(() => {}))
+      owner.dispose()
+      await collectGarbage()
+      expect(owner.value.root.deref() === undefined).toBe(true)
+      const work = vi.fn()
+      start(work)
+      expect(work).not.toHaveBeenCalled()
+      expect(pending()).toBe(false)
+    },
+  )
+
   it.skipIf(!collect).each(['promise', 'thenable', 'reentrant getter'])(
     'detaches an unfinished transition task after owner disposal (%s)',
     async kind => {
