@@ -311,6 +311,129 @@ function isWrappableStoreObject(value: object): boolean {
   return !constructor || constructor.value === Object
 }
 
+// Only records inheriting a store need extra presence tracking. Share the
+// traps for each case instead of closing over every raw record and proxy.
+// A proxy is in the cache before any of its traps can be observed.
+interface StoreHandler extends ProxyHandler<object> {
+  readonly inherited: boolean
+}
+const storeHandler: StoreHandler = {
+  inherited: false,
+  get(target, prop, receiver) {
+    // A record inheriting from a store still needs its own proxy.
+    if (prop === STORE_PROXY) return PROXY_CACHE.get(target)
+    if (this.inherited) presence.track(target, prop, false)
+
+    let currentValue: unknown
+    try {
+      currentValue = Reflect.get(target, prop, receiver ?? PROXY_CACHE.get(target))
+    } catch (error) {
+      // A consumer that catches a getter error must be able to retry, even
+      // if the first successful value is undefined.
+      values.track(target, prop, {})
+      throw error
+    }
+    values.track(target, prop, currentValue)
+    if (diagnostics && (!this.inherited || Object.prototype.hasOwnProperty.call(target, prop))) {
+      diagnostics.checkRawMutation(target, prop, currentValue)
+    }
+
+    if (typeof currentValue === 'function') {
+      const proxy = PROXY_CACHE.get(target)
+      // Prototype lookup reaches this trap with the child as receiver.
+      // Only the receiving store can bind and cache the method.
+      if (
+        receiver !== proxy ||
+        mustReturnExactDataValue(Reflect.getOwnPropertyDescriptor(target, prop))
+      ) {
+        return currentValue
+      }
+
+      let boundMethods = BOUND_METHOD_CACHE.get(target)
+      if (!boundMethods) {
+        boundMethods = new Map()
+        BOUND_METHOD_CACHE.set(target, boundMethods)
+      }
+      const cached = boundMethods.get(prop)
+      if (cached && cached.ref === currentValue) {
+        return cached.bound
+      }
+
+      const bound =
+        Array.isArray(target) &&
+        ARRAY_MUTATORS.has(String(prop)) &&
+        currentValue === Reflect.get(Array.prototype, prop)
+          ? (...args: unknown[]) =>
+              untrack(() => batch(() => Reflect.apply(currentValue, proxy, args)))
+          : (currentValue as AnyFn).bind(proxy)
+      boundMethods.set(prop, { ref: currentValue as AnyFn, bound })
+      return bound
+    }
+    clearBoundMethod(target, prop)
+
+    // If the value is an object/array, we recursively wrap it in a store
+    if (typeof currentValue === 'object' && currentValue !== null) {
+      if (mustReturnExactDataValue(Reflect.getOwnPropertyDescriptor(target, prop))) {
+        return currentValue
+      }
+
+      return $store(currentValue as Record<string, unknown>)
+    }
+
+    return currentValue
+  },
+
+  set(target, prop, value, receiver) {
+    // Ordinary writes notify through the receiver's defineProperty trap,
+    // even when a setter replaces itself and then throws. Only a completed
+    // setter may require an extra invalidation for hidden state.
+    const setter = getPropertyDescriptor(target, prop)?.set
+    const result = untrack(() => Reflect.set(target, prop, value, receiver))
+    if (setter && result) publishVisibleValue(target, prop)
+    return result
+  },
+
+  deleteProperty(target, prop) {
+    const hadKey = Object.prototype.hasOwnProperty.call(target, prop)
+    const result = Reflect.deleteProperty(target, prop)
+
+    if (result && hadKey) {
+      notifyRemovedProperty(target, prop)
+      triggerIteration(target)
+    }
+
+    return result
+  },
+
+  ownKeys(target) {
+    values.track(target, ITERATE_KEY, 0)
+    return Reflect.ownKeys(target)
+  },
+
+  has(target, prop) {
+    presence.track(target, prop, false)
+    return Reflect.has(target, prop)
+  },
+
+  getOwnPropertyDescriptor(target, prop) {
+    descriptors.track(target, prop, 0)
+    values.track(target, ITERATE_KEY, 0)
+    return Reflect.getOwnPropertyDescriptor(target, prop)
+  },
+
+  defineProperty(target, prop, descriptor) {
+    const oldLength = Array.isArray(target) ? target.length : undefined
+    const oldDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
+    const result = Reflect.defineProperty(target, prop, descriptor)
+
+    notifyWrite(target, prop, oldDescriptor, oldLength, result)
+
+    return result
+  },
+}
+
+const inheritedStoreHandler: StoreHandler = { ...storeHandler, inherited: true }
+
 /**
  * Create a deep reactive store using Proxy.
  *
@@ -355,119 +478,7 @@ export function $store<T extends object>(initialValue: T): T {
   const cachedProxy = PROXY_CACHE.get(initialValue)
   if (cachedProxy) return cachedProxy as T
 
-  const proxy = new Proxy(initialValue, {
-    get(target, prop, receiver) {
-      // A record inheriting from a store still needs its own proxy.
-      if (prop === STORE_PROXY) return proxy
-      if (proxyOwner) presence.track(target, prop, false)
-
-      let currentValue: unknown
-      try {
-        currentValue = Reflect.get(target, prop, receiver ?? proxy)
-      } catch (error) {
-        // A consumer that catches a getter error must be able to retry, even
-        // if the first successful value is undefined.
-        values.track(target, prop, {})
-        throw error
-      }
-      values.track(target, prop, currentValue)
-      if (diagnostics && (!proxyOwner || Object.prototype.hasOwnProperty.call(target, prop))) {
-        diagnostics.checkRawMutation(target, prop, currentValue)
-      }
-
-      if (typeof currentValue === 'function') {
-        // Prototype lookup reaches this trap with the child as receiver.
-        // Only the receiving store can bind and cache the method.
-        if (
-          receiver !== proxy ||
-          mustReturnExactDataValue(Reflect.getOwnPropertyDescriptor(target, prop))
-        ) {
-          return currentValue
-        }
-
-        let boundMethods = BOUND_METHOD_CACHE.get(target)
-        if (!boundMethods) {
-          boundMethods = new Map()
-          BOUND_METHOD_CACHE.set(target, boundMethods)
-        }
-        const cached = boundMethods.get(prop)
-        if (cached && cached.ref === currentValue) {
-          return cached.bound
-        }
-
-        const bound =
-          Array.isArray(target) &&
-          ARRAY_MUTATORS.has(String(prop)) &&
-          currentValue === Reflect.get(Array.prototype, prop)
-            ? (...args: unknown[]) =>
-                untrack(() => batch(() => Reflect.apply(currentValue, proxy, args)))
-            : (currentValue as AnyFn).bind(proxy)
-        boundMethods.set(prop, { ref: currentValue as AnyFn, bound })
-        return bound
-      }
-      clearBoundMethod(target, prop)
-
-      // If the value is an object/array, we recursively wrap it in a store
-      if (typeof currentValue === 'object' && currentValue !== null) {
-        if (mustReturnExactDataValue(Reflect.getOwnPropertyDescriptor(target, prop))) {
-          return currentValue
-        }
-
-        return $store(currentValue as Record<string, unknown>)
-      }
-
-      return currentValue
-    },
-
-    set(target, prop, value, receiver) {
-      // Ordinary writes notify through the receiver's defineProperty trap,
-      // even when a setter replaces itself and then throws. Only a completed
-      // setter may require an extra invalidation for hidden state.
-      const setter = getPropertyDescriptor(target, prop)?.set
-      const result = untrack(() => Reflect.set(target, prop, value, receiver))
-      if (setter && result) publishVisibleValue(target, prop)
-      return result
-    },
-
-    deleteProperty(target, prop) {
-      const hadKey = Object.prototype.hasOwnProperty.call(target, prop)
-      const result = Reflect.deleteProperty(target, prop)
-
-      if (result && hadKey) {
-        notifyRemovedProperty(target, prop)
-        triggerIteration(target)
-      }
-
-      return result
-    },
-
-    ownKeys(target) {
-      values.track(target, ITERATE_KEY, 0)
-      return Reflect.ownKeys(target)
-    },
-
-    has(target, prop) {
-      presence.track(target, prop, false)
-      return Reflect.has(target, prop)
-    },
-
-    getOwnPropertyDescriptor(target, prop) {
-      descriptors.track(target, prop, 0)
-      values.track(target, ITERATE_KEY, 0)
-      return Reflect.getOwnPropertyDescriptor(target, prop)
-    },
-
-    defineProperty(target, prop, descriptor) {
-      const oldLength = Array.isArray(target) ? target.length : undefined
-      const oldDescriptor = Reflect.getOwnPropertyDescriptor(target, prop)
-      const result = Reflect.defineProperty(target, prop, descriptor)
-
-      notifyWrite(target, prop, oldDescriptor, oldLength, result)
-
-      return result
-    },
-  })
-
+  const proxy = new Proxy<T>(initialValue, proxyOwner ? inheritedStoreHandler : storeHandler)
   PROXY_CACHE.set(initialValue, proxy)
   return proxy
 }

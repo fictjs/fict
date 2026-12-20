@@ -7,6 +7,62 @@ import { describe, expect, it, vi } from 'vitest'
 import { $store } from '../src/store'
 
 describe('$store subscription lifetime', () => {
+  it('keeps cached methods and fallback receivers specific to each store', () => {
+    function read(this: { name: string }) {
+      return this.name
+    }
+    const parent = $store({
+      name: 'parent',
+      read,
+      get receiver() {
+        return this.name
+      },
+    })
+    const childRaw = Object.create(parent) as typeof parent
+    Object.defineProperty(childRaw, 'name', { value: 'child', writable: true })
+    const child = $store(childRaw)
+    const other = $store({ name: 'other', read })
+    const childRead = child.read
+    const otherRead = other.read
+    const parentRead = parent.read
+    expect([parentRead, childRead, otherRead].map(fn => fn.call({ name: 'unbound' }))).toEqual([
+      'parent',
+      'child',
+      'other',
+    ])
+    expect(Reflect.get(child, 'receiver', null)).toBe('child')
+    expect(Reflect.get(parent, 'receiver', undefined)).toBe('parent')
+    expect(Reflect.get(child, 'receiver', other)).toBe('other')
+    expect(Reflect.get(child, 'read', other)).toBe(read)
+    expect($store(childRaw)).toBe(child)
+    expect($store(child)).toBe(child)
+    expect(child.read).toBe(childRead)
+    expect(parent.read).toBe(parentRead)
+    expect(other.read).toBe(otherRead)
+  })
+
+  it('keeps the first cached store when a prototype check wraps the same record', () => {
+    let nested: { value: number } | undefined
+    let entered = false
+    const raw = new Proxy(
+      { value: 1 },
+      {
+        getPrototypeOf(target) {
+          if (!entered) {
+            entered = true
+            nested = $store(raw)
+          }
+          return Reflect.getPrototypeOf(target)
+        },
+      },
+    )
+    const state = $store(raw)
+    expect(nested).toBe(state)
+    expect($store(state)).toBe(state)
+    state.value++
+    expect(nested?.value).toBe(2)
+  })
+
   it('shares a property subscription created during the first descriptor read', () => {
     let pending = true
     let disposeInner = () => {}
