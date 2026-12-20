@@ -700,7 +700,7 @@ function detachLink(
 // Only computed nodes subscribe to other dependencies while also acting
 // as a mutable source. Keep traversal of nested dependencies out of
 // signal-only bundles. Publish both before the first observer can run.
-let memoGraph: { update: typeof updateComputed; check: typeof checkDirtyGraph } | undefined
+let memoGraph: { update: typeof updateDependency; check: typeof checkDirtyGraph } | undefined
 
 /**
  * Handle when a dependency becomes unwatched
@@ -959,7 +959,10 @@ function checkDirty(firstLink: Link, sub: ReactiveNode): boolean {
 }
 
 function refreshDirtyDependency(dep: ReactiveNode): boolean {
-  if (!updateDependency(dep)) return false
+  // Before the first computed node, mutable dependencies can only be
+  // signals. Keep the cached-failure path with the optional memo graph.
+  const changed = memoGraph ? memoGraph.update(dep) : updateSignal(dep as SignalNode)
+  if (!changed) return false
   const subs = dep.subs
   if (subs?.nextSub) shallowPropagate(subs)
   return true
@@ -1046,7 +1049,9 @@ function checkDirtyGraph(firstLink: Link, sub: ReactiveNode): boolean {
 /** A failed dependency invalidates consumers without skipping their own bodies. */
 function updateDependency(node: ReactiveNode): boolean {
   try {
-    return update(node)
+    return 'getter' in node && node.getter !== undefined
+      ? updateComputed(node as ComputedNode)
+      : updateSignal(node as SignalNode)
   } catch (error) {
     // A computed node caches its own failure. Continue the iterative traversal
     // so each ancestor gets to handle that failure at its actual read, rather
@@ -1073,17 +1078,6 @@ function shallowPropagate(firstLink: Link): void {
     link = link.nextSub
   } while (link !== undefined)
 }
-/**
- * Update a reactive node (signal or computed)
- * @param node - The node to update
- * @returns True if the value changed
- */
-function update(node: ReactiveNode): boolean {
-  return memoGraph && 'getter' in node && node.getter !== undefined
-    ? memoGraph.update(node as ComputedNode)
-    : updateSignal(node as SignalNode)
-}
-
 function valuesDiffer<T>(
   node: { equals?: false | ((prev: T, next: T) => boolean) | undefined },
   prev: T,
@@ -1741,7 +1735,7 @@ function createComputedNode<T>(
   getter: (oldValue?: T) => T,
   options?: MemoOptions<T>,
 ): ComputedNode<T> {
-  memoGraph ??= { update: updateComputed, check: checkDirtyGraph }
+  memoGraph ??= { update: updateDependency, check: checkDirtyGraph }
   const c: ComputedNode<T> = {
     value: undefined as unknown as T,
     subs: undefined,
