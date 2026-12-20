@@ -37,14 +37,13 @@ interface CycleWindowEntry {
 const enum HardLimit {
   EffectRuns = 100_000,
   RootDepth = 100,
-  WindowSize = 100,
 }
 
 /** Non-disableable ceilings that keep production from spinning indefinitely. */
 export const CYCLE_PROTECTION_HARD_LIMITS = /* @__PURE__ */ Object.freeze({
   effectRunsPerFlush: HardLimit.EffectRuns,
   rootReentrantDepth: HardLimit.RootDepth,
-  windowSize: HardLimit.WindowSize,
+  windowSize: 100,
 })
 
 const defaultOptions: Required<CycleProtectionOptions> = {
@@ -233,7 +232,7 @@ function exitRootGuard(root: object): void {
 
 const recordWindowUsage = (used: number, budget: number): void => {
   if (!options.enableWindowWarning) return
-  const windowSize = boundedInteger(options.windowSize, 1, HardLimit.WindowSize)
+  const windowSize = boundedInteger(options.windowSize, 1, CYCLE_PROTECTION_HARD_LIMITS.windowSize)
   const highUsageRatio = boundedRatio(options.highUsageRatio, defaultOptions.highUsageRatio)
   const entry = { used, budget }
   windowUsage.push(entry)
