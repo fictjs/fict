@@ -336,8 +336,8 @@ if (!legacy) {
   console.log('Click to render, repeat medians in milliseconds')
   console.table(Object.fromEntries(cases.map(([, label], i) => [label, display(medians[i])])))
 }
+const sizeRuns = Array.from({ length: 5 }, (_, i) => 'size' + (i + 1))
 if (!legacy) {
-  const sizeRuns = Array.from({ length: 5 }, (_, i) => 'size' + (i + 1))
   const sizes = matrix(sizeRuns, sizeCases, median)
   const report = Object.fromEntries(sizeCases.map(([, label], i) => [label, display(sizes[i])]))
   report['Size and first paint'] = display(scores(sizes))
@@ -645,6 +645,45 @@ function verifyDocs() {
       ...scores(matrix([round], cases, mean)).map(score => score.toFixed(6)),
     ]),
   )
+  // Keep the small control-versus-candidate run separate from the much
+  // larger five-way repeats. Each build gets its own fastest denominators.
+  const { steps, extended } = evidence('heap').summary
+  const control = 'fict-control'
+  const candidate = 'fict-main'
+  function measurements(build) {
+    const rows = matrix(['memory'], memoryCases, median, build)
+    return [
+      scores(rows)[fictIndex],
+      ...rows.map(row => row[fictIndex]),
+      scores(matrix(primary, cases, mean, build))[fictIndex],
+      scores(matrix(primary, cases, median, build), environment.benchmarkWeights)[fictIndex],
+      steps[build].slope,
+      extended[build][2000].usedSize,
+    ]
+  }
+  const before = measurements(control)
+  const after = measurements(candidate)
+  const fields = [
+    [flags.replay ? 'Memory score' : 'Primary memory score', 5],
+    ['Ready (MiB)', 5],
+    ['1,000 rows (MiB)', 5],
+    ['After five cycles (MiB)', 5],
+    [flags.replay ? 'Equal CPU score' : 'Primary equal CPU score', 6],
+    [flags.replay ? 'Default CPU score' : 'Primary default CPU score', 6],
+  ]
+  if (!flags.replay)
+    fields.push(['Heap bytes per extra row', 2], ['Heap bytes after 2,000 cycles', 0])
+  const compare = (label, a, b, digits) => [
+    label,
+    a.toFixed(digits),
+    b.toFixed(digits),
+    percent(b / a),
+  ]
+  checkTable(
+    report,
+    (flags.replay ? 'Replay primary measurement' : 'Measure') + '|Control|Candidate|Change',
+    fields.map(([label, digits], i) => compare(label, before[i], after[i], digits)),
+  )
   if (flags.replay) {
     checkTable(report, 'Framework|Replay memory|Replay equal|Replay default', grid)
     console.log('Verified repeated measurements from the restored archive.')
@@ -661,7 +700,58 @@ function verifyDocs() {
       bytes(build.brotli),
     ]),
   )
-  const { steps, extended } = evidence('heap').summary
+  const operations = [
+    'Create 1,000',
+    'Replace 1,000',
+    'Update every tenth row',
+    'Select one row',
+    'Swap two rows',
+    'Remove one row',
+    'Create 10,000',
+    'Append 1,000',
+    'Clear 1,000',
+  ]
+  const controlTimes = matrix(primary, cases, median, control)
+  const candidateTimes = matrix(primary, cases, median)
+  checkTable(
+    report,
+    'Case|Control (ms)|Candidate (ms)|Change',
+    operations.map((label, i) =>
+      compare(label, controlTimes[i][fictIndex], candidateTimes[i][fictIndex], 2),
+    ),
+  )
+  checkTable(
+    report,
+    ['Median time (ms)', 'Slowdown', ...labels].join('|'),
+    matrix(cpu, cases, median).map((row, i) => [
+      operations[i],
+      environment.cpuSlowdown[i] + '×',
+      ...row.map(x => x.toFixed(2)),
+    ]),
+  )
+  const delivery = matrix(sizeRuns, sizeCases, median)
+  checkTable(report, ['Metric', ...labels].join('|'), [
+    ...['Uncompressed (KiB)', 'Brotli (KiB)', 'First paint (ms)'].map((label, i) => [
+      label,
+      ...delivery[i].map(value => value.toFixed(1)),
+    ]),
+    ['Size and first paint score', ...scores(delivery).map(value => value.toFixed(4))],
+  ])
+  const packages = evidence('packages')
+  checkTable(
+    report,
+    'Entry point|Control (B)|Candidate (B)|Change (B)|Budget (B)',
+    ['Full ESM', 'Full CommonJS', 'Async memo', 'Sync memo', 'Store and batch', 'Resource'].map(
+      (label, i) => {
+        const { size, sizeLimit } = packages.candidate[i]
+        const previous = packages.control[i].size
+        const delta = (size - previous)
+          .toLocaleString('en-US', { signDisplay: 'always' })
+          .replace('-', '−')
+        return [label, bytes(previous), bytes(size), delta, bytes(sizeLimit)]
+      },
+    ),
+  )
   const entries = ['vue-vapor', 'solid', 'svelte', 'fict-main', 'react-compiler-hooks']
   const heapRow = (section, step, label) => [
     label,
