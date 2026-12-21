@@ -1,6 +1,6 @@
 {
   "name": "@fictjs/router",
-  "version": "0.37.0",
+  "version": "1.0.0",
   "description": "Reactive router for Fict applications",
   "publishConfig": {
     "access": "public",
@@ -54,8 +54,8 @@
     "tsdown": "^0.22.3"
   },
   "peerDependencies": {
-    "@fictjs/runtime": "workspace:^0.37.0",
-    "fict": "workspace:^0.37.0"
+    "@fictjs/runtime": "workspace:^0.38.0",
+    "fict": "workspace:^0.38.0"
   },
   "peerDependenciesMeta": {
     "fict": {

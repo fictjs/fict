@@ -1,5 +1,11 @@
 # @fictjs/runtime
 
+## 0.38.0
+
+### Minor Changes
+
+- fix
+
 ## 0.37.0
 
 ### Breaking Changes

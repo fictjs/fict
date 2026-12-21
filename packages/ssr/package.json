@@ -1,6 +1,6 @@
 {
   "name": "@fictjs/ssr",
-  "version": "0.37.0",
+  "version": "1.0.0",
   "description": "Fict server-side rendering",
   "publishConfig": {
     "access": "public",
@@ -77,8 +77,8 @@
   "author": "unadlib",
   "license": "MIT",
   "peerDependencies": {
-    "@fictjs/runtime": "workspace:^0.37.0",
-    "fict": "workspace:^0.37.0"
+    "@fictjs/runtime": "workspace:^0.38.0",
+    "fict": "workspace:^0.38.0"
   },
   "peerDependenciesMeta": {
     "fict": {

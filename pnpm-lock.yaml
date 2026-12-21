@@ -448,13 +448,13 @@ importers:
   packages/fict:
     dependencies:
       '@fictjs/router':
-        specifier: workspace:>=0.37.0
+        specifier: workspace:>=1.0.0
         version: link:../router
       '@fictjs/runtime':
-        specifier: workspace:^0.37.0
+        specifier: workspace:^0.38.0
         version: link:../runtime
       '@fictjs/ssr':
-        specifier: workspace:>=0.37.0
+        specifier: workspace:>=1.0.0
         version: link:../ssr
     devDependencies:
       '@fictjs/vite-plugin':

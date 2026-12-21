@@ -1,5 +1,11 @@
 # @fictjs/compiler-win32-x64-msvc
 
+## 0.38.0
+
+### Minor Changes
+
+- fix
+
 ## 0.37.0
 
 ### Minor Changes

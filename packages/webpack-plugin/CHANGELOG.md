@@ -1,5 +1,16 @@
 # @fictjs/webpack-plugin
 
+## 0.38.0
+
+### Minor Changes
+
+- fix
+
+### Patch Changes
+
+- Updated dependencies
+  - @fictjs/compiler@0.38.0
+
 ## 0.37.0
 
 ### Minor Changes

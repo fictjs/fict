@@ -1,5 +1,11 @@
 # @fictjs/compiler-darwin-x64
 
+## 0.38.0
+
+### Minor Changes
+
+- fix
+
 ## 0.37.0
 
 ### Minor Changes

@@ -1,5 +1,11 @@
 # @fictjs/compiler-linux-arm64-musl
 
+## 0.38.0
+
+### Minor Changes
+
+- fix
+
 ## 0.37.0
 
 ### Minor Changes

@@ -1,5 +1,17 @@
 # @fictjs/ssr
 
+## 1.0.0
+
+### Minor Changes
+
+- fix
+
+### Patch Changes
+
+- Updated dependencies
+  - fict@0.38.0
+  - @fictjs/runtime@0.38.0
+
 ## 0.37.0
 
 ### Breaking Changes
