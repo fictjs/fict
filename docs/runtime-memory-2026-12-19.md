@@ -90,7 +90,7 @@ utilization averaged at most 25% during any one of the 225 repeat jobs.
 Run these commands at the repository root with Node 24 and `tar`.
 
 ```sh
-node scripts/runtime-memory-results.mjs
+node scripts/runtime-memory-results.mjs 2026-12-19
 tar -tzf docs/benchmarks/runtime-memory-2026-12-19.tar.gz
 ```
 
