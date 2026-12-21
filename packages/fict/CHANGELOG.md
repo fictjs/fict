@@ -9,9 +9,9 @@
 ### Patch Changes
 
 - Updated dependencies
-  - @fictjs/router@1.0.0
+  - @fictjs/router@0.38.0
   - @fictjs/runtime@0.38.0
-  - @fictjs/ssr@1.0.0
+  - @fictjs/ssr@0.38.0
 
 ## 0.37.0
 

@@ -1,6 +1,6 @@
 # @fictjs/ssr
 
-## 1.0.0
+## 0.38.0
 
 ### Minor Changes
 

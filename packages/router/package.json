@@ -1,6 +1,6 @@
 {
   "name": "@fictjs/router",
-  "version": "1.0.0",
+  "version": "0.38.0",
   "description": "Reactive router for Fict applications",
   "publishConfig": {
     "access": "public",

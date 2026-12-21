@@ -94,8 +94,8 @@
   "author": "unadlib",
   "license": "MIT",
   "peerDependencies": {
-    "@fictjs/router": "workspace:>=1.0.0",
-    "@fictjs/ssr": "workspace:>=1.0.0"
+    "@fictjs/router": "workspace:>=0.38.0",
+    "@fictjs/ssr": "workspace:>=0.38.0"
   },
   "peerDependenciesMeta": {
     "@fictjs/router": {

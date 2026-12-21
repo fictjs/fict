@@ -1,6 +1,6 @@
 {
   "name": "@fictjs/ssr",
-  "version": "1.0.0",
+  "version": "0.38.0",
   "description": "Fict server-side rendering",
   "publishConfig": {
     "access": "public",
