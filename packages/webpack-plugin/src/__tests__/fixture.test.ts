@@ -57,6 +57,19 @@ describe('@fictjs/webpack-plugin build queue', () => {
 
     await rejection
   })
+
+  it('preserves a failed compilation that arrives before the edit finishes', async () => {
+    const builds = createBuildQueue()
+    builds.push(undefined, { hasErrors: () => false } as Stats)
+    builds.push(undefined, {
+      hasErrors: () => true,
+      toString: () => 'invalid hook syntax',
+    } as Stats)
+
+    await expect(
+      builds.nextMatching(() => false, { description: 'the invalid hook' }),
+    ).rejects.toThrow('invalid hook syntax')
+  })
 })
 
 describe('@fictjs/webpack-plugin package entrypoints', () => {

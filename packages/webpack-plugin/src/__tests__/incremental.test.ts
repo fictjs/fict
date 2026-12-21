@@ -166,7 +166,8 @@ describe('@fictjs/webpack-plugin incremental metadata', () => {
       )
     }
 
-    // The queue rejects on a compiler error. Ignore successful builds queued before the edit.
+    // Let the queue buffer callbacks during the edit, then attach the rejection assertion
+    // as soon as we start waiting. Skip any successful builds left over from earlier edits.
     const nextFailedBuild = (description: string) =>
       builds.nextMatching(() => false, { description })
 
@@ -192,9 +193,10 @@ describe('@fictjs/webpack-plugin incremental metadata', () => {
       assertSourceMap(rapidStats)
       await waitForWatchingReady(watching, { files: [entryPath, hookPath] })
 
-      const failedBuild = nextFailedBuild('the syntax error from the invalid hook')
       await replaceWatchedFile(hookPath, 'export function useCounter( {')
-      await expect(failedBuild).rejects.toThrow(/FICT-PARSE|Module build failed|Unexpected token/)
+      await expect(nextFailedBuild('the syntax error from the invalid hook')).rejects.toThrow(
+        /FICT-PARSE|Module build failed|Unexpected token/,
+      )
       await waitForWatchingReady(watching)
 
       const recoveredBuild = nextSignalBuild(4, 'the compiler-error recovery output')
@@ -204,9 +206,10 @@ describe('@fictjs/webpack-plugin incremental metadata', () => {
       assertSourceMap(recoveredStats)
       await waitForWatchingReady(watching, { files: [entryPath, hookPath] })
 
-      const deletedBuild = nextFailedBuild('the missing hook after deletion')
       await unlink(hookPath)
-      await expect(deletedBuild).rejects.toThrow(/FICT-H003|Module build failed|Module not found/)
+      await expect(nextFailedBuild('the missing hook after deletion')).rejects.toThrow(
+        /FICT-H003|Module build failed|Module not found/,
+      )
 
       const recreatedBuild = nextSignalBuild(7, 'the delete/recreate recovery output')
       await replaceWatchedFile(hookPath, signalHook(7))
