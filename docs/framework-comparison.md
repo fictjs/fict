@@ -43,6 +43,29 @@ replacement.
 
 ### 2.3 Keyed table performance
 
+The [December 21 keyed table results](./runtime-memory-2026-12-21.md) cover
+workspace `388fe8b5` and four pinned reference builds. Fict ranked second
+for page memory, third for equal-weight CPU and fourth for default CPU
+in the independent comparison. The [archive replay](./runtime-memory-2026-12-21.md#reproduction-from-the-archive)
+returned the same three ranks. The table shows the first run. Lower
+scores are better.
+
+| Framework      | Page memory | CPU equal | CPU default |
+| -------------- | ----------: | --------: | ----------: |
+| Solid          |     1.01511 |  1.033029 |    1.023916 |
+| Fict           |     1.13562 |  1.062163 |    1.073387 |
+| Svelte 5       |     1.16117 |  1.078891 |    1.059055 |
+| Vue Vapor      |     1.28052 |  1.011828 |    1.007933 |
+| React Compiler |     2.05830 |  1.675492 |    1.431309 |
+
+These scores pool 20 page memory groups and five CPU rounds separately.
+Fict used less memory than Svelte 5 with 1,000 rows, while Svelte 5
+used less at startup. The [lifecycle tests](./runtime-lifetime-2026-12-21.md)
+measure retained JavaScript objects outside the table comparison.
+
+<details>
+<summary>Earlier workspace comparison · December 16, 2026</summary>
+
 <!-- runtime-benchmark:start -->
 
 The [December 16 benchmark](./runtime-benchmark.md) measured workspace build
@@ -67,6 +90,8 @@ figure covers each application's HTML and JavaScript. See the
 and [separate npm 0.37.0 results](./runtime-benchmark.md#fict-0370-from-npm--2026-12-15).
 
 <!-- runtime-benchmark:end -->
+
+</details>
 
 ---
 

@@ -1,8 +1,18 @@
 # Runtime performance and correctness checks
 
-The [December 19 workspace qualification](./runtime-memory-2026-12-19.md)
-compares `64450291` with the preceding workspace build and the same four
-reference frameworks. It includes ten memory repeats and five additional CPU rounds.
+The [December 21 workspace results](./runtime-memory-2026-12-21.md)
+compare `388fe8b5` with `0232ad82` and the same four
+reference frameworks. With 20 independent groups Fict ranked second
+for page memory (**1.13562**). Across five repeat CPU rounds it scored
+**1.062163** with equal weights and **1.073387** with default weights.
+A [fresh installation of the archived builds](./runtime-memory-2026-12-21.md#reproduction-from-the-archive)
+also ranked Fict second for page memory (**1.15154**). All 14 CPU rounds
+across the two runs passed the equal-weight limit of 1.10.
+
+See the [lifecycle tests](./runtime-lifetime-2026-12-21.md) for cleanup and retention,
+the [archived observations](./benchmarks/runtime-memory-2026-12-21.tar.gz)
+for offline verification and the [December 19 results](./runtime-memory-2026-12-19.md)
+for the previous comparison. The older runs below use earlier builds.
 
 <!-- runtime-benchmark:start -->
 

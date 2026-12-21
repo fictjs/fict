@@ -31,6 +31,17 @@ yarn add fict
 
 You can visit [Fict](https://github.com/fictjs/fict) for more documentation.
 
+The [December 21 workspace results](https://github.com/fictjs/fict/blob/main/docs/runtime-memory-2026-12-21.md)
+cover `388fe8b5`, which ranked second for page memory (**1.13562**) among
+five keyed implementations. A fresh run of the archived applications
+confirmed the ranking. The table application's JavaScript was
+16,229 bytes with Brotli compression. The [package size checks](https://github.com/fictjs/fict/blob/main/docs/runtime-memory-2026-12-21.md#transfer-and-package-size)
+measure individual entry points. For the npm release, see the
+[published 0.37.0 comparison](https://github.com/fictjs/fict/blob/main/docs/runtime-benchmark.md#fict-0370-from-npm--2026-12-15).
+
+<details>
+<summary>Earlier workspace comparison · December 16, 2026</summary>
+
 <!-- runtime-benchmark:start -->
 
 The [keyed benchmark](https://github.com/fictjs/fict/blob/main/docs/runtime-benchmark.md)
@@ -41,6 +52,8 @@ JavaScript with Brotli compression. The report lists
 separately.
 
 <!-- runtime-benchmark:end -->
+
+</details>
 
 ## Package Surfaces
 

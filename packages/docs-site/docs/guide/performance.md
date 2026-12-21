@@ -84,6 +84,15 @@ Use `untrack(() => value)` when an effect needs the current value but must not s
 
 Use browser performance tools and Fict DevTools to inspect repeated effects, large reactive fan-out, list churn, and long synchronous tasks. Optimize the measured hot path rather than component count alone.
 
+In the [December 21 keyed table measurements](https://github.com/fictjs/fict/blob/main/docs/runtime-memory-2026-12-21.md),
+workspace `388fe8b5` ranked second for page memory (**1.13562**). A page
+with 1,000 rows used 2.553 MiB. After five create/clear cycles it used
+0.967 MiB. A [second run](https://github.com/fictjs/fict/blob/main/docs/runtime-memory-2026-12-21.md#reproduction-from-the-archive)
+put Fict second again. When investigating memory after disposal, measure
+both whole-page memory and the JavaScript heap. A [retained handle](https://github.com/fictjs/fict/blob/main/docs/runtime-lifetime-2026-12-21.md) can keep a
+cancelled request or an unmounted component alive even when the table
+looks empty.
+
 <!-- runtime-benchmark:start -->
 
 In the [December 16 keyed table benchmark](https://github.com/fictjs/fict/blob/main/docs/runtime-benchmark.md),

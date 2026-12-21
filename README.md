@@ -531,10 +531,40 @@ return branches) and lowers them to reactive conditionals.
 
 ## Performance
 
-In the [December 19 workspace qualification](./docs/runtime-memory-2026-12-19.md),
-Fict ranked third for page memory in all ten repeat groups. Its pooled
-memory score was **3.26% lower than Vue Vapor's**. All seven CPU rounds
-met the equal-weight target of **≤1.10**.
+### Keyed table · December 21, 2026
+
+Fict workspace `388fe8b5` ranked **second for page memory** in two runs
+of the same five-framework benchmark. Its memory score was **2.20% lower
+than Svelte 5’s** in the first run and **1.18% lower** in a fresh
+[replay from the archive](./docs/runtime-memory-2026-12-21.md#reproduction-from-the-archive).
+Fict used the least memory with 1,000 rows in both runs. Svelte 5 used
+less at startup. The table shows the first run’s independent measurements.
+
+| Framework      | Page memory | CPU equal | CPU default |
+| -------------- | ----------: | --------: | ----------: |
+| Solid          |     1.01511 |  1.033029 |    1.023916 |
+| Fict           |     1.13562 |  1.062163 |    1.073387 |
+| Svelte 5       |     1.16117 |  1.078891 |    1.059055 |
+| Vue Vapor      |     1.28052 |  1.011828 |    1.007933 |
+| React Compiler |     2.05830 |  1.675492 |    1.431309 |
+
+Lower scores are better. Page memory combines startup, 1,000 rows and
+five create/clear cycles across 20 groups. CPU uses five repeat rounds,
+with equal weights on means or the benchmark's default weights on medians.
+Fict ranked third by equal-weight CPU and fourth by default CPU in both
+runs. All 14 CPU rounds, including the primary rounds, met the **≤1.10**
+equal-weight target on an Apple M1 Max with Chrome 159.
+
+[Results and method](./docs/runtime-memory-2026-12-21.md) ·
+[Lifecycle tests](./docs/runtime-lifetime-2026-12-21.md) ·
+[Samples and builds](./docs/benchmarks/runtime-memory-2026-12-21.tar.gz) ·
+[Published 0.37.0 results](./docs/runtime-benchmark.md#fict-0370-from-npm--2026-12-15)
+
+Run `node scripts/runtime-memory-results.mjs --check-docs` to verify the
+workspace scores and tables offline. Add `--replay` for the second run.
+
+<details>
+<summary>Earlier workspace comparison · December 16, 2026</summary>
 
 <!-- runtime-benchmark:start -->
 
@@ -583,8 +613,10 @@ Vue Vapor 3.6.0-rc.5 · Solid 1.9.3 · Svelte 5.42.1 · Fict workspace `988ff419
 
 <!-- runtime-benchmark:end -->
 
-Run `node scripts/runtime-benchmark-report.mjs --check-readme` to verify the
-tables against the archived samples.
+Use `node scripts/runtime-benchmark-report.mjs --check-readme` to verify
+the earlier comparison.
+
+</details>
 
 ---
 
@@ -711,9 +743,9 @@ Not directly. Fict compiles to DOM operations, not React elements.
 <summary><strong>How big is the runtime?</strong></summary>
 
 Bundle size depends on the imported entry points and tree shaking. The
-[benchmark size measurements](./docs/runtime-benchmark.md#workspace-transfer-and-first-paint)
+[benchmark size measurements](./docs/runtime-memory-2026-12-21.md#transfer-and-package-size)
 include the table application, HTML and runtime code. For individual package
-imports, see the [measured entry sizes](./docs/runtime-benchmark.md#javascript-and-package-sizes)
+imports, see the [measured entry sizes](./docs/runtime-memory-2026-12-21.md#transfer-and-package-size)
 and [bundle size budgets](./.size-limit.mjs).
 
 </details>

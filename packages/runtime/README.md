@@ -134,6 +134,17 @@ Recommendation:
 
 ## Performance
 
+In the [December 21 keyed table comparison](../../docs/runtime-memory-2026-12-21.md),
+workspace `388fe8b5` ranked second for page memory (**1.13562**) and
+passed the 1.10 equal-weight CPU limit across all 14 rounds of the
+original run and its replay. The estimated
+JS heap per additional row fell from 805 to 561 bytes, including
+application data. The [lifecycle tests](../../docs/runtime-lifetime-2026-12-21.md)
+check whether live handles keep disposed owners and payloads reachable.
+
+<details>
+<summary>Earlier workspace comparison · December 16, 2026</summary>
+
 <!-- runtime-benchmark:start -->
 
 In the [December 16 keyed benchmark](../../docs/runtime-benchmark.md), Fict
@@ -150,6 +161,8 @@ See the [CPU table](../../README.md#performance), [raw samples](../../docs/bench
 and [published 0.37.0 results](../../docs/runtime-benchmark.md#fict-0370-from-npm--2026-12-15).
 
 <!-- runtime-benchmark:end -->
+
+</details>
 
 The benchmark uses a selector for a single selected ID, per-row label signals
 and stable row objects. Replacing objects under existing keys requires

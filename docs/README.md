@@ -55,7 +55,9 @@ boundary lives in [SCOPE.md](../SCOPE.md); Preview policy lives in
 
 ## Performance
 
-- [December 19 workspace qualification](./runtime-memory-2026-12-19.md) — Page memory, CPU, cleanup stress and offline verification for `64450291`
+- [December 21 workspace results](./runtime-memory-2026-12-21.md) — Five-framework scores, archive replay, heap diagnostics and package sizes for `388fe8b5`
+- [December 21 lifetime tests](./runtime-lifetime-2026-12-21.md) — 48 experiments covering teardown, stores, asynchronous work, transitions and roots
+- [December 19 workspace results](./runtime-memory-2026-12-19.md) — Earlier comparison for `64450291`
 
 <!-- runtime-benchmark:start -->
 
