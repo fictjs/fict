@@ -454,6 +454,7 @@ checkHeaps()
 
 // Source-only probes hold one side of each lifetime past the other.
 // Keep the deltas separate from UA page memory and distributed packages.
+const lifetimes = { held: [], timed: [], kept: [] }
 function verifyProbe(name, control, scenarios) {
   const { browser, esbuild, builds, jobs, count, cases: sizes, records } = evidence(name)
   const revision = environment.builds[1].revision
@@ -525,14 +526,19 @@ function verifyProbe(name, control, scenarios) {
     }
     if (timing[0].length) {
       const [before, after] = timing.map(median)
-      costs.push({ mode, n, controlMs: before.toFixed(2), candidateMs: after.toFixed(2) })
+      const faster = timing[1].filter((time, i) => time < timing[0][i]).length
+      lifetimes.timed.push({ before, after, faster })
+      costs.push({ mode, n, controlMs: before.toFixed(2), candidateMs: after.toFixed(2), faster })
       continue
     }
     const [heldControl, heldCandidate] = during.map(median)
     const [releasedControl, releasedCandidate] = after.map(median)
     report.push({ mode, n, heldControl, heldCandidate, wins, releasedControl, releasedCandidate })
   }
-  if (costs.length) console.table(costs)
+  if (costs.length) {
+    console.table(costs)
+    lifetimes.kept.push(...report)
+  } else lifetimes.held.push(...report)
   console.log(name, 'JS heap deltas in bytes against', control)
   console.table(report)
 }
@@ -583,8 +589,8 @@ if (date === '2026-12-21' && !flags.replay) {
 // the other CPU weighting into the independently measured comparison.
 function verifyDocs() {
   const read = name => readFileSync(path.resolve(directory, '../..', name), 'utf8')
-  function checkTable(file, header, rows) {
-    const lines = read(file)
+  function tableLines(file) {
+    return read(file)
       .split(/\r?\n/)
       .map(line =>
         line
@@ -592,6 +598,9 @@ function verifyDocs() {
           .slice(1, -1)
           .map(cell => cell.trim().replaceAll('**', '')),
       )
+  }
+  function checkTable(file, header, rows) {
+    const lines = tableLines(file)
     const start = lines.findIndex(row => row.join('|') === header)
     assert.ok(start >= 0, `Missing table in ${file}: ${header}`)
     const first = start + 2
@@ -690,6 +699,34 @@ function verifyDocs() {
     return
   }
   const bytes = n => n.toLocaleString('en-US')
+  // The lifetime report has one row per workload, followed by both root
+  // timing comparisons and the two sets of retained handles.
+  const lifetimeFile = `docs/runtime-lifetime-${date}.md`
+  const measured = tableLines(lifetimeFile)
+    .filter(row => row.some(cell => /^\d+\/7$/.test(cell)))
+    .map(row => row.slice(1))
+  const heapValues = row => [
+    bytes(row.heldControl),
+    bytes(row.heldCandidate),
+    percent(row.heldCandidate / row.heldControl),
+    row.wins + '/7',
+    bytes(row.releasedControl),
+    bytes(row.releasedCandidate),
+  ]
+  assert.deepEqual(
+    measured,
+    [
+      ...lifetimes.held.map(heapValues),
+      ...lifetimes.timed.map(({ before, after, faster }) => [
+        before.toFixed(2),
+        after.toFixed(2),
+        percent(after / before),
+        faster + '/7',
+      ]),
+      ...lifetimes.kept.map(heapValues),
+    ],
+    lifetimeFile,
+  )
   checkTable(
     report,
     'Fict application JS|Raw (B)|Gzip (B)|Brotli (B)',
