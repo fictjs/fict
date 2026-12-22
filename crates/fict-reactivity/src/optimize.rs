@@ -11,8 +11,8 @@ use fict_hir::{
 };
 
 use crate::{
-    AliasAnalysis, DependencyAnalysis, DependencyPath, InstructionLocation, SsaAnalysis,
-    SsaDefinitionLocation, SsaUseKind, SsaUseLocation, verify_ssa,
+    AliasAnalysis, DependencyAnalysis, InstructionLocation, SsaAnalysis, SsaDefinitionLocation,
+    SsaUseKind, SsaUseLocation, verify_ssa,
 };
 
 /// Explicit fixed-point budget for constant propagation.
@@ -159,10 +159,14 @@ pub struct DceAnalysis {
 enum CseExpression {
     Unary(UnaryOperator, ValueId),
     Binary(BinaryOperator, ValueId, ValueId),
-    Read(DependencyPath),
 }
 
 /// Find reusable pure expressions without crossing any dependency barrier.
+///
+/// Reads are never reusable. Code generation prints the authored expression and turns each
+/// reactive read into an accessor call through its own instruction, and a derived local is only
+/// recognized as an accessor after optimization. Merging `size * size` would drop the second
+/// read and print `size() * size`.
 pub fn analyze_cse(
     function: &HirFunction,
     ssa: &SsaAnalysis,
@@ -173,11 +177,6 @@ pub fn analyze_cse(
         .barriers
         .iter()
         .map(|barrier| barrier.location)
-        .collect();
-    let reads: BTreeMap<_, _> = dependencies
-        .reads
-        .iter()
-        .map(|read| (read.location, read.path.clone()))
         .collect();
     let mut replacements = Vec::new();
     let mut canonical_values = BTreeMap::new();
@@ -217,12 +216,6 @@ pub fn analyze_cse(
                     resolve_value(*left, &canonical_values),
                     resolve_value(*right, &canonical_values),
                 ),
-                HirInstructionKind::Read { .. } => {
-                    let Some(path) = reads.get(&location) else {
-                        continue;
-                    };
-                    CseExpression::Read(path.clone())
-                }
                 _ => continue,
             };
             candidates = candidates.saturating_add(1);

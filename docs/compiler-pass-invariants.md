@@ -70,6 +70,10 @@ metadata, caches, and bundler objects remain in the JavaScript host.
 
 - Constant propagation, CSE, inlining, DCE, and Phi elimination require proven
   purity/ownership and preserve evaluation count and order.
+- Every authored read keeps its own HIR instruction. Codegen prints the authored
+  expression and uses that instruction to place the accessor call, and a derived
+  local is only known to be an accessor after optimization. CSE therefore never
+  merges reads: `size * size` needs two of them.
 - `safe` mode avoids authored algebraic rewrites. Opt-in `full` mode is limited
   to binding-identified local constants and documented proven identities;
   rewrites that discard an expression must prove it side-effect free and preserve

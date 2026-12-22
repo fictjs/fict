@@ -2,7 +2,7 @@ use fict_compiler::{CorePassOptions, run_core_passes};
 use fict_compiler_oxc::{
     HirBuildOptions, OxcCompileOptions, OxcModuleKind, OxcSourceLanguage, build_hir,
 };
-use fict_hir::{print_hir, verify_hir};
+use fict_hir::{HirFile, HirInstructionKind, print_hir, verify_hir};
 use fict_reactivity::{
     ConstantPropagationOptions, analyze_aliases, analyze_constants, analyze_cse, analyze_dce,
     analyze_dependencies, analyze_ssa, apply_constant_folding, apply_cse_rewrites, apply_dce,
@@ -43,10 +43,31 @@ fn eagerly_recomputed_optimization(input: &fict_hir::HirFile) -> fict_compiler::
     .expect("reference final analyses")
 }
 
+/// Point every comparison at the operands of the first one.
+///
+/// Source HIR gives each authored read its own value, so CSE finds nothing to merge there. This
+/// shared-operand form still runs the CSE and DCE rewrites.
+fn share_comparison_operands(hir: &mut HirFile) {
+    for function in &mut hir.functions {
+        let mut shared = None;
+        for instruction in function
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.instructions)
+        {
+            if let HirInstructionKind::Binary { left, right, .. } = &mut instruction.kind {
+                (*left, *right) = *shared.get_or_insert((*left, *right));
+            }
+        }
+    }
+    verify_hir(hir).expect("shared-operand HIR");
+}
+
 #[test]
 fn retained_analyses_match_eager_recomputation_after_empty_and_nonempty_rewrites() {
+    let comparisons = "export function equal(a, b) { const first = a === b; const second = a === b; return [first, second]; }";
     let cases = [
-        "export function equal(a, b) { const first = a === b; const second = a === b; return [first, second]; }",
+        comparisons,
         "export function folded() { const dead = 6 * 7; const value = (1 + 2) * 3; return value; }",
         "export function primitive() { const a = !false; return [a, 1 === 1, delete 1]; }",
         "export function branch(a) { let b = 1 + 2; if (a) { b = 3 + 4; } else { b = 5 + 6; } return b; }",
@@ -58,7 +79,12 @@ fn retained_analyses_match_eager_recomputation_after_empty_and_nonempty_rewrites
     for source in cases {
         let build = build_hir(source, compile_options(), &HirBuildOptions::default());
         assert!(build.diagnostics.is_empty(), "{:?}", build.diagnostics);
-        let hir = build.hir.expect("reference fixture HIR");
+        let mut hir = build.hir.expect("reference fixture HIR");
+        if source == comparisons {
+            let authored = run_core_passes(&hir, CorePassOptions::default()).expect("authored");
+            assert_eq!(authored.stats.counters["cseReplacements"], 0);
+            share_comparison_operands(&mut hir);
+        }
         let expected = eagerly_recomputed_optimization(&hir);
         let actual = run_core_passes(&hir, CorePassOptions::default()).expect("retained analyses");
         assert_eq!(actual.hir, expected.hir, "{source}");

@@ -436,6 +436,59 @@ fn cse_reuses_pure_values_but_never_crosses_an_unknown_call_barrier() {
 }
 
 #[test]
+fn cse_keeps_every_authored_read_of_one_local() {
+    let mut file = file();
+    let zero = LiteralValue::Number(NumberLiteral::from_f64(0.0));
+    let read = || HirInstructionKind::Read {
+        place: Place::local(LocalId::new(0)),
+    };
+    let equal = |left, right| HirInstructionKind::Binary {
+        operator: BinaryOperator::StrictEqual,
+        left: ValueId::new(left),
+        right: ValueId::new(right),
+    };
+    file.functions[0].values = (0..7)
+        .map(|id| HirValue {
+            id: ValueId::new(id),
+            kind: if id == 0 {
+                ValueKind::Literal(zero.clone())
+            } else {
+                ValueKind::InstructionResult
+            },
+            origin: origin(),
+        })
+        .collect();
+    file.functions[0].blocks[0].instructions = vec![
+        instruction(Some(0), HirInstructionKind::Literal(zero)),
+        instruction(
+            None,
+            HirInstructionKind::Declare {
+                local: LocalId::new(0),
+                declaration_kind: DeclarationKind::Const,
+                initializer: Some(ValueId::new(0)),
+            },
+        ),
+        instruction(Some(1), read()),
+        instruction(Some(2), read()),
+        instruction(Some(3), equal(1, 2)),
+        instruction(Some(4), read()),
+        instruction(Some(5), read()),
+        instruction(Some(6), equal(4, 5)),
+    ];
+    file.functions[0].blocks[0].terminator.kind = TerminatorKind::Return {
+        value: Some(ValueId::new(6)),
+    };
+    verify_hir(&file).expect("valid repeated-read fixture");
+
+    let ssa = analyze_ssa(&file.functions[0]).expect("SSA");
+    let dependencies = analyze_dependencies(&file, FunctionId::new(0), &ssa).expect("dependencies");
+    let analysis = analyze_cse(&file.functions[0], &ssa, &dependencies).expect("CSE");
+    // A local can become an accessor after this pass. Both the reads and the comparisons built
+    // from them must keep their own authored operands.
+    assert_eq!(analysis.replacements, []);
+}
+
+#[test]
 fn cse_and_dce_remap_method_call_references_with_their_callee_reads() {
     let mut file = file();
     let zero = LiteralValue::Number(NumberLiteral::from_f64(0.0));

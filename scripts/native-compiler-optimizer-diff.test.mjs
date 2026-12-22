@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import test from 'node:test'
 
+import { executeDomCommonJs } from './lib/compiler-dom-semantic-harness.mjs'
 import { executeCommonJs } from './lib/compiler-semantic-harness.mjs'
 
 const require = createRequire(import.meta.url)
@@ -146,6 +147,79 @@ const reviewProfiles = profiles.flatMap(([profile, options]) =>
     { ...options, strictGuarantee },
   ]),
 )
+
+// A derived local only becomes an accessor after optimization, so merging two reads of it used to
+// print the second one as the accessor itself: `size() * size`.
+test('every read of a repeated derived value stays reactive', async () => {
+  const declarations = {
+    derived: ['const size = n + 1', n => n + 1],
+    alias: ['const size = n', n => n],
+    'let alias': ['let size = n', n => n],
+    prop: ['const size = props.base + n', n => 10 + n],
+  }
+  const expressions = [
+    ['size * size', size => size * size],
+    ['size - size', () => 0],
+    ['size * size * size', size => size ** 3],
+    ['Math.max(size, size)', size => size],
+    ['[size, size].join()', size => `${size},${size}`],
+    ['[size === 2, size === 2].join()', size => `${size === 2},${size === 2}`],
+    ['Math.sqrt(size * size + size * size)', size => Math.sqrt(2 * size * size)],
+  ]
+  for (const [kind, [declaration, derive]] of Object.entries(declarations)) {
+    const id = `repeated-${kind}`
+    const source = `
+      import { $effect, $state, render } from 'fict'
+      let root
+      const seen = { effects: [], events: [] }
+      function App(props: { base: number }) {
+        let n = $state(1)
+        ${declaration}
+        ${expressions.map(([code], index) => `const value${index} = ${code}`).join('\n')}
+        $effect(() => { seen.effects.push([${expressions.map(([code]) => code)}]) })
+        return <button onClick={() => { seen.events.push([${expressions.map(([code]) => code)}]); n++ }}>
+          <i>${expressions.map((_, index) => `{String(value${index})}`).join('|')}</i>
+          <b>${expressions.map(([code]) => `{String(${code})}`).join('|')}</b>
+        </button>
+      }
+      export function mount(host) { root = host; return render(() => <App base={10} />, host) }
+      export function observe() {
+        return [root.querySelector('i').textContent, root.querySelector('b').textContent, seen]
+      }
+    `
+    const values = n => expressions.map(([, evaluate]) => evaluate(derive(n)))
+    const text = n => values(n).join('|')
+    const expected = [
+      [text(1), text(1), { effects: [values(1)], events: [] }],
+      [text(2), text(2), { effects: [values(1), values(2)], events: [values(1)] }],
+    ]
+    for (const [profile, options] of profiles) {
+      for (const fineGrainedDom of [true, false]) {
+        const result = binding.transformSync({
+          code: source,
+          filename: `/optimizer-diff/${id}.tsx`,
+          moduleKind: 'commonjs',
+          options: { dev: false, strictGuarantee: true, ...options, fineGrainedDom },
+        })
+        assert.deepEqual(result.diagnostics, [], `${id}/${profile}`)
+        const trace = await executeDomCommonJs(result.code, {
+          mountExport: 'mount',
+          observeExport: 'observe',
+          steps: [
+            { kind: 'record', label: 'mounted' },
+            { kind: 'click', selector: 'button' },
+            { kind: 'record', label: 'clicked' },
+          ],
+        })
+        assert.deepEqual(
+          trace.map(row => row.value),
+          expected,
+          `${id}/${profile}/fine-grained-${fineGrainedDom}`,
+        )
+      }
+    }
+  }
+})
 
 const selectedExpressions = [
   ['logical-and', value => `true && (${value})`],
