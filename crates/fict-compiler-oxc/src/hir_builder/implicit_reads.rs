@@ -23,6 +23,8 @@ struct Evaluation<'a, 's> {
     semantic: &'s Semantic<'a>,
     aliases: &'s StaticHookAliases,
     roots: &'s BTreeSet<SymbolId>,
+    /// Derived object and array literals. Their members are still evaluated structurally.
+    literals: &'s BTreeSet<SymbolId>,
     props: &'s BTreeSet<SymbolId>,
     captured: BTreeSet<SymbolId>,
     depth: u8,
@@ -31,16 +33,25 @@ struct Evaluation<'a, 's> {
     budget: u16,
 }
 
+/// The reactive bindings that setup reads through the functions and accessors it runs.
+#[derive(Default)]
+pub(super) struct SetupReads {
+    pub(super) expressions: BTreeMap<SourceSpan, fict_hir::SynchronousReads>,
+    /// Values that a hook returns, for which such a read is the only sign of a snapshot.
+    pub(super) returned: BTreeSet<SourceSpan>,
+}
+
 pub(super) fn collect<'a>(
     semantic: &Semantic<'a>,
-    states: &BTreeSet<SymbolId>,
-    reactive: &BTreeSet<SymbolId>,
+    symbols: &ReactiveSymbolAnalysis,
+    settled: &BTreeSet<SymbolId>,
     functions: &[FunctionFact],
     hir: &[HirFunction],
     aliases: &StaticHookAliases,
     bindings: &BTreeMap<SymbolId, BindingId>,
-) -> BTreeMap<SourceSpan, fict_hir::SynchronousReads> {
-    let mut roots = states.clone();
+) -> SetupReads {
+    let reactive = &symbols.reactive;
+    let mut roots = symbols.state.clone();
     // Derived bindings, memos, stores and hook results are reactive values as well. A
     // callback that reads one of them observes it exactly like a state read.
     roots.extend(
@@ -59,10 +70,63 @@ pub(super) fn collect<'a>(
             props.extend(param.direct_binding);
         }
     }
-    let mut reads = BTreeMap::new();
+    let mut reads = SetupReads::default();
     if roots.is_empty() {
         return reads;
     }
+    // A literal that reads reactive state is rebuilt with it, so reading the binding from a
+    // function observes that state too. An earlier literal can feed a later one.
+    let mut observed = roots.clone();
+    let mut literals = BTreeSet::new();
+    for node in semantic.nodes().iter() {
+        if let AstKind::VariableDeclarator(d) = node.kind()
+            && let BindingPattern::BindingIdentifier(id) = &d.id
+            && let Some(init) = &d.init
+            && matches!(
+                init.get_inner_expression(),
+                Expression::ObjectExpression(_) | Expression::ArrayExpression(_)
+            )
+            && reactive.contains(&id.symbol_id())
+            && !semantic.scoping().symbol_is_mutated(id.symbol_id())
+            && !lexical_reads(semantic, aliases, &observed, init, true).is_empty()
+        {
+            observed.insert(id.symbol_id());
+            literals.insert(id.symbol_id());
+        }
+    }
+    let evaluate = |expr: &'a Expression<'a>, control| {
+        let mut eval = Evaluation {
+            semantic,
+            aliases,
+            roots: &roots,
+            literals: &literals,
+            props: &props,
+            captured: BTreeSet::new(),
+            depth: 0,
+            control,
+            repeatable: true,
+            budget: 192,
+        };
+        if eval.expr(expr, &BTreeMap::new()).is_some() {
+            (eval.captured, eval.repeatable)
+        } else {
+            // The evaluation could not prove which callbacks run. Fail closed: every
+            // reactive binding reachable from a function in the expression is treated as
+            // read. Replaying the expression then has the same contract as an expression
+            // that reads those bindings directly; side effects already observed during the
+            // partial evaluation still withhold the repeatable certification.
+            let repeatable = eval.repeatable;
+            (
+                lexical_reads(semantic, aliases, &observed, expr, false),
+                repeatable,
+            )
+        }
+    };
+    let hooks = functions
+        .iter()
+        .filter(|f| hir[f.id.as_usize()].kind == FunctionKind::Hook)
+        .map(|f| (f.span.start(), f.span.end()))
+        .collect();
     let eager = ordered_receiver_reads(semantic);
     for node in semantic.nodes().iter() {
         let control = matches!(
@@ -79,39 +143,40 @@ pub(super) fn collect<'a>(
             AstKind::SwitchCase(s) => s.test.as_ref(),
             // A destructuring pattern consumes the same initializer as an explicit
             // intermediate binding. Attribute the reads once, before projection.
-            AstKind::VariableDeclarator(d) if d.kind == VariableDeclarationKind::Const => {
+            // A `let` that is never written again holds the same derived value as a `const`.
+            AstKind::VariableDeclarator(d)
+                if d.kind == VariableDeclarationKind::Const
+                    || d.kind == VariableDeclarationKind::Let
+                        && !d
+                            .id
+                            .get_binding_identifiers()
+                            .iter()
+                            .any(|id| semantic.scoping().symbol_is_mutated(id.symbol_id())) =>
+            {
                 d.init.as_ref()
             }
             _ => None,
         };
+        for value in returned_values(semantic, &hooks, node) {
+            let read = match value {
+                Returned::Value(value) => !evaluate(value, false).0.is_subset(settled),
+                Returned::Spread(value) => literal_members::copied_getters(semantic, value)
+                    .into_iter()
+                    .any(|getter| {
+                        !getter_reads(semantic, aliases, &observed, getter).is_subset(settled)
+                    }),
+            };
+            if read {
+                let (Returned::Value(value) | Returned::Spread(value)) = value;
+                reads
+                    .returned
+                    .insert(source_span(value.get_inner_expression().span()));
+            }
+        }
         let Some(expr) = expression else {
             continue;
         };
-        let mut eval = Evaluation {
-            semantic,
-            aliases,
-            roots: &roots,
-            props: &props,
-            captured: BTreeSet::new(),
-            depth: 0,
-            control,
-            repeatable: true,
-            budget: 192,
-        };
-        let (mut captured, repeatable) = if eval.expr(expr, &BTreeMap::new()).is_some() {
-            (eval.captured, eval.repeatable)
-        } else {
-            // The evaluation could not prove which callbacks run. Fail closed: every
-            // reactive binding reachable from a function in the expression is treated as
-            // read. Replaying the expression then has the same contract as an expression
-            // that reads those bindings directly; side effects already observed during the
-            // partial evaluation still withhold the repeatable certification.
-            let repeatable = eval.repeatable;
-            (
-                lexical_reads(semantic, aliases, &roots, expr, false),
-                repeatable,
-            )
-        };
+        let (mut captured, repeatable) = evaluate(expr, control);
         if let AstKind::VariableDeclarator(d) = node.kind()
             && !matches!(d.id, BindingPattern::BindingIdentifier(_))
         {
@@ -120,7 +185,7 @@ pub(super) fn collect<'a>(
                     literal_members::pattern_input(semantic, id.node_id.get(), node.id(), expr)
                         .getters
                 {
-                    captured.extend(getter_reads(semantic, aliases, &roots, getter));
+                    captured.extend(getter_reads(semantic, aliases, &observed, getter));
                 }
             }
         }
@@ -129,7 +194,7 @@ pub(super) fn collect<'a>(
             .filter_map(|s| bindings.get(s).copied())
             .collect();
         if !captured.is_empty() && !eager.contains(&node.id()) {
-            reads.insert(
+            reads.expressions.insert(
                 source_span(expr.get_inner_expression().span()),
                 fict_hir::SynchronousReads {
                     bindings: captured.into_iter().collect(),
@@ -139,6 +204,78 @@ pub(super) fn collect<'a>(
         }
     }
     reads
+}
+
+enum Returned<'a> {
+    Value(&'a Expression<'a>),
+    /// Spreading an object runs its getters.
+    Spread(&'a Expression<'a>),
+}
+
+/// The expressions behind the slots of a hook result at one of its exits.
+fn returned_values<'a>(
+    semantic: &Semantic<'a>,
+    hooks: &BTreeSet<(u32, u32)>,
+    exit: &oxc::semantic::AstNode<'a>,
+) -> Vec<Returned<'a>> {
+    let is_hook = |span: Span| hooks.contains(&(span.start, span.end));
+    let result = match exit.kind() {
+        AstKind::ReturnStatement(statement) => statement.argument.as_ref().filter(|_| {
+            invocation::owner(semantic, exit.id())
+                .is_some_and(|owner| is_hook(semantic.nodes().get_node(owner).kind().span()))
+        }),
+        AstKind::ArrowFunctionExpression(function) if is_hook(function.span) => {
+            function.get_expression()
+        }
+        _ => None,
+    };
+    let mut pending: Vec<_> = result.into_iter().collect();
+    let mut values = Vec::new();
+    while let Some(value) = pending.pop() {
+        match value.get_inner_expression() {
+            Expression::ObjectExpression(object) => {
+                for property in &object.properties {
+                    match property {
+                        OxcObjectPropertyKind::ObjectProperty(property)
+                            if property.kind == PropertyKind::Init && !property.method =>
+                        {
+                            pending.push(&property.value);
+                        }
+                        OxcObjectPropertyKind::ObjectProperty(_) => {}
+                        OxcObjectPropertyKind::SpreadProperty(spread) => {
+                            values.push(Returned::Spread(&spread.argument));
+                        }
+                    }
+                }
+            }
+            Expression::ArrayExpression(array) => {
+                for element in &array.elements {
+                    match element {
+                        ArrayExpressionElement::SpreadElement(spread) => {
+                            values.push(Returned::Value(&spread.argument));
+                        }
+                        element => pending.extend(element.as_expression()),
+                    }
+                }
+            }
+            Expression::ConditionalExpression(expression) => {
+                pending.extend([&expression.consequent, &expression.alternate]);
+            }
+            Expression::LogicalExpression(expression) => {
+                pending.extend([&expression.left, &expression.right]);
+            }
+            Expression::SequenceExpression(sequence) => pending.extend(sequence.expressions.last()),
+            // Closures and JSX read state when they run.
+            Expression::ArrowFunctionExpression(_)
+            | Expression::FunctionExpression(_)
+            | Expression::ClassExpression(_)
+            | Expression::JSXElement(_)
+            | Expression::JSXFragment(_)
+            | Expression::Identifier(_) => {}
+            _ => values.push(Returned::Value(value)),
+        }
+    }
+    values
 }
 
 pub(super) type ReceiverReads = BTreeMap<NodeId, Vec<(Option<String>, NodeId)>>;
@@ -192,7 +329,7 @@ pub(super) fn receiver_reads(semantic: &Semantic<'_>) -> ReceiverReads {
                         }
                     } else {
                         for id in d.id.get_binding_identifiers() {
-                            if let Some(path) = literal_members::binding_path(&d.id, id.symbol_id())
+                            if let Some(path) = literal_members::slot_path(&d.id, id.symbol_id())
                                 && let Some(key) = path.first()
                             {
                                 entries.push((Some(key.clone()), access));
@@ -213,7 +350,7 @@ pub(super) fn receiver_reads(semantic: &Semantic<'_>) -> ReceiverReads {
 /// that changes the receiver observed by a getter. Defer only reads which
 /// remain valid on replay. Explicit memo and snapshot checks still inspect
 /// the original invocation independently.
-fn ordered_receiver_reads(semantic: &Semantic<'_>) -> BTreeSet<NodeId> {
+pub(super) fn ordered_receiver_reads(semantic: &Semantic<'_>) -> BTreeSet<NodeId> {
     let nodes = semantic.nodes();
     let mut writes = BTreeMap::new();
     let reads = receiver_reads(semantic);
@@ -395,6 +532,9 @@ impl<'a> Evaluation<'a, '_> {
                 }
                 if scoping.symbol_is_mutated(symbol) {
                     return None;
+                }
+                if self.depth != 0 && self.literals.contains(&symbol) {
+                    self.captured.insert(symbol);
                 }
                 match self.semantic.symbol_declaration(symbol).kind() {
                     AstKind::Function(f) if !f.r#async && !f.generator => {
@@ -1037,8 +1177,18 @@ fn is_opaque_reactive_binding(semantic: &Semantic<'_>, symbol: SymbolId) -> bool
         declarator.kind,
         VariableDeclarationKind::Const | VariableDeclarationKind::Let
     ) && declarator.init.as_ref().is_some_and(|init| {
+        // `const { f = 0 } = { f: n }` binds the value of a slot, not the literal itself.
+        let value = if matches!(declarator.id, BindingPattern::BindingIdentifier(_)) {
+            init
+        } else if let Some(value) =
+            literal_members::destructured_value(semantic, declarator, symbol)
+        {
+            value
+        } else {
+            return true;
+        };
         !matches!(
-            init.get_inner_expression(),
+            value.get_inner_expression(),
             Expression::ArrowFunctionExpression(_)
                 | Expression::FunctionExpression(_)
                 | Expression::ObjectExpression(_)

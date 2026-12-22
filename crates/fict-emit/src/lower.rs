@@ -1423,6 +1423,10 @@ fn lower_function(
         structured_hook_roots,
     );
     let mut iteration_receiver_targets = Vec::new();
+    let derivation = |local: Option<LocalId>| {
+        let binding = function.locals[local?.as_usize()].binding?;
+        hir.derivations.get(&binding)
+    };
     let mut operations: Vec<_> = sites[derived_start..]
         .iter()
         .map(|site| EmitOperation::CreateDerived {
@@ -1441,13 +1445,32 @@ fn lower_function(
             source_result: site.result,
             helper: (!function.flags.no_memo)
                 .then(|| creation_helper(function.kind, FictMacroKind::Memo)),
+            kept_locals: derivation(site.local)
+                .into_iter()
+                .flat_map(|plan| &plan.kept_locals)
+                .map(|binding| hir.bindings[binding.as_usize()].display_name.clone())
+                .collect(),
+            edits: derivation(site.local)
+                .map(|plan| plan.edits.clone())
+                .unwrap_or_default(),
             origin: reactive_site_origin(function, site.result),
         })
         .collect();
     if function_contains_jsx && function.kind != FunctionKind::Plain {
+        // An edit that runs with its container needs no effect of its own.
+        let derived_edits: BTreeSet<_> = sites[derived_start..]
+            .iter()
+            .filter_map(|site| derivation(site.local))
+            .flat_map(|plan| &plan.edits)
+            .collect();
         operations.extend(
             reactive_statement_sources
                 .into_iter()
+                .filter(|(origin, _)| {
+                    origin
+                        .primary_span
+                        .is_none_or(|span| !derived_edits.contains(&span))
+                })
                 .map(
                     |(origin, source_result)| EmitOperation::RegisterReactiveStatementEffect {
                         source_result,
@@ -1458,6 +1481,16 @@ fn lower_function(
         );
     }
     let mut hook_return_accessor_reads = hook_return_accessor_reads(function);
+    // `const count = useCounter().count` keeps the accessor instead of its value.
+    hook_return_accessor_reads.extend(declarations_by_value.iter().filter_map(|(value, local)| {
+        let binding = function.locals[local.as_usize()].binding?;
+        (hir.hook_binding_kind(binding).is_some()
+            && matches!(
+                function.instruction_for_result(*value)?.kind,
+                HirInstructionKind::Read { .. }
+            ))
+        .then_some(*value)
+    }));
     for site in &sites[derived_start..] {
         if let Some(HirInstructionKind::SyntaxFragment { fragment, inputs }) = function
             .instruction_for_result(site.result)

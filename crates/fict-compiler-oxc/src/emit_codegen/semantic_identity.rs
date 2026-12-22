@@ -1,5 +1,6 @@
 use super::{
-    DerivedCreationRewrite, convert_diagnostics, emit_error, zero_parameter_expression_arrow,
+    CreationRewrite, DerivedCreationRewrite, convert_diagnostics, emit_error, identifier_parameter,
+    single_expression_body, zero_parameter_expression_arrow,
 };
 use crate::frontend::symbol_is_runtime;
 use fict_diagnostics::{Diagnostic, GuaranteeClass, SourceSpan};
@@ -345,8 +346,8 @@ pub(super) fn rewrite_derived_declarator<'a>(
         declarator.init = Some(derived_accessor_from_getter(
             allocator,
             initializer_getter(initializer, declarator.span),
-            planned.rewrite.local,
-            planned.rewrite.context,
+            planned.rewrite,
+            &planned.kept_locals,
             declarator.span,
         ));
         matched.insert(identity.binding);
@@ -412,8 +413,8 @@ pub(super) fn rewrite_derived_declarator<'a>(
             derived_accessor_from_getter(
                 allocator,
                 getter,
-                planned.rewrite.local,
-                planned.rewrite.context,
+                planned.rewrite,
+                &planned.kept_locals,
                 declarator.span,
             )
         } else {
@@ -467,8 +468,8 @@ fn rewrite_shared_pattern_declarator<'a>(
     let shared_value = derived_accessor_from_getter(
         allocator,
         getter,
-        shared_plan.rewrite.local,
-        shared_plan.rewrite.context,
+        shared_plan.rewrite,
+        &shared_plan.kept_locals,
         declarator.span,
     );
     let builder = AstBuilder::new(allocator);
@@ -498,13 +499,7 @@ fn rewrite_shared_pattern_declarator<'a>(
             .cloned()
         {
             matched.insert(identity.binding);
-            derived_accessor_from_getter(
-                allocator,
-                getter,
-                planned.rewrite.local,
-                planned.rewrite.context,
-                declarator.span,
-            )
+            derived_accessor_from_getter(allocator, getter, planned.rewrite, &[], declarator.span)
         } else {
             invoke_zero_parameter_getter(allocator, getter, declarator.span)
         };
@@ -525,31 +520,87 @@ fn rewrite_shared_pattern_declarator<'a>(
     rewritten
 }
 
+/// A memo runs on first use, after setup finished. Passing a local through a parameter of the
+/// same name keeps the value it had at the declaration: `(k => useMemo(ctx, () => n() + k))(k)`.
 fn derived_accessor_from_getter<'a>(
     allocator: &'a Allocator,
     getter: Expression<'a>,
-    helper: Option<String>,
-    context: Option<String>,
+    rewrite: CreationRewrite,
+    kept_locals: &[String],
     span: Span,
 ) -> Expression<'a> {
-    let Some(helper) = helper else {
-        return getter;
-    };
     let builder = AstBuilder::new(allocator);
-    let callee = Expression::new_identifier(span, allocator.alloc_str(&helper), &builder);
-    let context = context
-        .map(|context| Expression::new_identifier(span, allocator.alloc_str(&context), &builder));
+    let identifier =
+        |name: &str| Expression::new_identifier(span, allocator.alloc_str(name), &builder);
+    let accessor = if let Some(helper) = &rewrite.local {
+        let context = rewrite.context.as_deref().map(identifier);
+        let arguments = ArenaVec::from_iter_in(
+            context.into_iter().chain([getter]).map(Argument::from),
+            &allocator,
+        );
+        Expression::new_call_expression(span, identifier(helper), NONE, arguments, false, &builder)
+    } else {
+        getter
+    };
+    if kept_locals.is_empty() {
+        return accessor;
+    }
+    let parameters = FormalParameters::boxed(
+        span,
+        FormalParameterKind::ArrowFormalParameters,
+        ArenaVec::from_iter_in(
+            kept_locals
+                .iter()
+                .map(|name| identifier_parameter(allocator, allocator.alloc_str(name), span)),
+            &allocator,
+        ),
+        NONE,
+        &builder,
+    );
+    let body = single_expression_body(allocator, accessor, span);
+    let keep = Expression::new_arrow_function_expression(
+        span, true, false, NONE, parameters, NONE, body, &builder,
+    );
     let arguments = ArenaVec::from_iter_in(
-        context.into_iter().chain([getter]).map(Argument::from),
+        kept_locals
+            .iter()
+            .map(|name| Argument::from(identifier(name))),
         &allocator,
     );
-    Expression::new_call_expression(span, callee, NONE, arguments, false, &builder)
+    Expression::new_call_expression(span, keep, NONE, arguments, false, &builder)
+}
+
+/// `() => { const list = [...items()]; list.sort(); return list }`
+pub(super) fn edited_getter_expression<'a>(
+    allocator: &'a Allocator,
+    name: &str,
+    initializer: Expression<'a>,
+    edits: Vec<Statement<'a>>,
+    span: Span,
+) -> Expression<'a> {
+    let pattern = BindingPattern::new_binding_identifier(
+        span,
+        allocator.alloc_str(name),
+        &AstBuilder::new(allocator),
+    );
+    block_getter_expression(allocator, pattern, initializer, edits, name, span)
 }
 
 fn pattern_getter_expression<'a>(
     allocator: &'a Allocator,
     pattern: BindingPattern<'a>,
     initializer: Expression<'a>,
+    result: &str,
+    span: Span,
+) -> Expression<'a> {
+    block_getter_expression(allocator, pattern, initializer, Vec::new(), result, span)
+}
+
+fn block_getter_expression<'a>(
+    allocator: &'a Allocator,
+    pattern: BindingPattern<'a>,
+    initializer: Expression<'a>,
+    edits: Vec<Statement<'a>>,
     result: &str,
     span: Span,
 ) -> Expression<'a> {
@@ -573,6 +624,7 @@ fn pattern_getter_expression<'a>(
         false,
         &builder,
     ));
+    statements.extend(edits);
     statements.push(Statement::new_return_statement(
         span,
         Some(Expression::new_identifier(

@@ -172,6 +172,32 @@ pub(super) fn callable<'a>(
     resolve_function(semantic, source, true)
 }
 
+/// The function that `callee` may name through slots, patterns and results of local factories.
+/// It is enough to detect effects, but it does not prove that a slot still holds the function.
+pub(super) fn possible_function<'r, 'a: 'r>(
+    semantic: &Semantic<'a>,
+    callee: &'r Expression<'a>,
+) -> Option<AstKind<'a>> {
+    if let Some(function) = callable(semantic, callee) {
+        return Some(function);
+    }
+    let mut keys = Vec::new();
+    let mut factories = BTreeSet::new();
+    let mut root = callee;
+    loop {
+        root = base(semantic, root, &mut keys, &mut BTreeMap::new())?;
+        let source = match root {
+            Expression::CallExpression(call) if factories.insert(call.node_id.get()) => {
+                root = returned(semantic, &call.callee)?;
+                continue;
+            }
+            _ if keys.is_empty() => root,
+            _ => lookup(semantic, root, keys, PropertyKind::Init, false)?,
+        };
+        return local_function(semantic, source);
+    }
+}
+
 /// Identify a stored function result without executing the factory again.
 /// Branching exits and suspended bodies do not establish a single return value.
 pub(super) fn returned<'a>(
@@ -1667,20 +1693,32 @@ pub(super) fn pattern_input<'r, 'a: 'r>(
     }
 }
 
+/// The slot whose value a destructured binding always receives.
 pub(super) fn binding_path(pattern: &BindingPattern<'_>, symbol: SymbolId) -> Option<Vec<String>> {
-    static_bindings(pattern)?
+    static_bindings(pattern, false)?
+        .into_iter()
+        .find_map(|(id, path)| (id == symbol).then_some(path))
+}
+
+/// The slot a destructured binding reads, even if a default can replace a missing value.
+pub(super) fn slot_path(pattern: &BindingPattern<'_>, symbol: SymbolId) -> Option<Vec<String>> {
+    static_bindings(pattern, true)?
         .into_iter()
         .find_map(|(id, path)| (id == symbol).then_some(path))
 }
 
 /// Each path names the literal slots traversed to initialize that binding.
 /// Rest and dynamic keys may leak a container through an untracked alias.
-fn static_bindings(pattern: &BindingPattern<'_>) -> Option<Vec<(SymbolId, Vec<String>)>> {
+fn static_bindings(
+    pattern: &BindingPattern<'_>,
+    defaults: bool,
+) -> Option<Vec<(SymbolId, Vec<String>)>> {
     let mut bindings = Vec::new();
     let mut pending = vec![(pattern, Vec::new())];
     while let Some((pattern, path)) = pending.pop() {
         match pattern {
             BindingPattern::BindingIdentifier(id) => bindings.push((id.symbol_id.get()?, path)),
+            BindingPattern::AssignmentPattern(a) if defaults => pending.push((&a.left, path)),
             BindingPattern::ObjectPattern(obj) if obj.rest.is_none() => {
                 for prop in &obj.properties {
                     let key = if prop.computed {
@@ -1754,7 +1792,7 @@ fn only_reads_slots(
                         if remaining == 0 {
                             break;
                         }
-                        let Some(aliases) = static_bindings(&decl.id) else {
+                        let Some(aliases) = static_bindings(&decl.id, false) else {
                             return false;
                         };
                         for (alias, path) in aliases {

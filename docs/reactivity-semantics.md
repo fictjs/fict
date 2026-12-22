@@ -42,20 +42,97 @@ Any binding that depends on reactive state becomes a memo accessor by default, w
 
 A `var` that can be read before initialization (including through a hoisted function), is redeclared or reassigned, or has a conditional initializer retains ordinary hoisted storage. Declare a derived value with `const` or `let` before its uses when you need reactive behavior in these cases.
 
-A reassigned `let` or `var` is ordinary storage. When one of its writes reads reactive state, the
-stored value is a one-time snapshot. Reading that local from a reactive consumer reports
-`FICT-R006` under the default `strictGuarantee`, because the consumer would never see a new value.
+A reassigned `let` or `var` is ordinary storage. When one of its writes reads reactive state, or
+runs only under a reactive condition, the stored value is a one-time snapshot. Reading that local
+from a reactive consumer reports `FICT-R006` under the default `strictGuarantee`, because the
+consumer would never see a new value.
 Reactive consumers are JSX children and attributes other than event handlers and `ref`,
 `$memo`/`$effect` callbacks, a component's returned value, a value a hook returns unchanged
 (directly or in a returned object or array literal), and derived `const` values those consumers
-read. The rule covers straight-line assignments, loop accumulation and writes from synchronous
-callbacks such as `forEach`. Locals read only by setup code or event handlers keep ordinary
-JavaScript semantics, and so do snapshots taken with `untrack(() => value)`.
+read. The rule covers straight-line assignments, assignments that read the local itself
+(`p = Math.min(p, 100)`), short-circuit and ternary assignments (`active && (cls = 'on')`), loop
+accumulation and writes from synchronous callbacks such as `forEach`. Locals read only by setup
+code or event handlers keep ordinary JavaScript semantics, and so do snapshots taken with
+`untrack(() => value)`.
 
 ```js
 let total = 0
 for (const item of items) total += item.price // FICT-R006 when {total} is rendered
 const total = items.reduce((sum, item) => sum + item.price, 0) // live derived value
+```
+
+### Setup Writes
+
+Setup runs once, but a derived value runs again when its inputs change. A strict build accepts a
+setup write only when both orders give the same result:
+
+- A derived declaration keeps the value that each plain local had when the declaration ran. A later
+  `offset = 10` does not change `const position = index + offset`.
+- Statements that only edit a derived array, object or collection run together with its derivation,
+  as long as nothing read it before. `const sorted = [...items]; sorted.sort()` sorts every new
+  copy.
+- Every other edit runs once. `FICT-R006` reports it when a reactive consumer reads the container
+  and the edit depends on reactive state, or when a derived value already read the container. It
+  also reports a derived value that changes a local declared outside it, because each run would
+  continue from the previous result.
+- An edit counts for every local that shares the container: another name for it, an object that
+  holds it, a part taken from it, or a function that reads it. Variables of the module and storage
+  that a factory function keeps for its methods follow the same rules when a component writes them
+  during setup.
+- Storage that only one local function uses is accepted when no later call can tell that an earlier
+  one ran. Caches keyed by their arguments, a remembered last argument and result, and scratch
+  buffers that every call empties qualify. A running total does not.
+- Replacing a component's props with a copy (`props = { size: 'md', ...props }`) reports
+  `FICT-R006`, because later reads use the copy. `props = mergeProps({ size: 'md' }, props)` and
+  `const merged = { size: 'md', ...props }` stay live.
+
+```js
+const sorted = [...items]
+sorted.sort((a, b) => a.price - b.price) // runs again for every new `items`
+
+const seen = new Set()
+seen.add(id) // FICT-R006 when `seen` is rendered
+const seen = new Set([id]) // live derived value
+```
+
+A `const` whose initializer is itself an assignment (`const result = (total = count)`) keeps the
+value of setup, because running it again would repeat the write. So does a `const` that calls code
+whose reads the compiler does not follow, such as a method of a class declared in the component, a
+generator, or a function that a hook returned. Both report `FICT-R006` when a reactive consumer
+reads them. The same call is live inside JSX, where it runs again after each change.
+
+### Hook Results
+
+A hook runs once for each caller. What its `return` hands over decides whether callers see later
+changes:
+
+- State, stores and derived `const` values that are returned unchanged stay live. They can be the
+  whole result or members of one returned object or array.
+- A value computed in the `return` itself is a one-time value. `return count * 2`,
+  `return { label: format(count) }` and `return items.map(render)` report `FICT-H002`. Assign the
+  value to a `const` first and return the `const`.
+- The hook selects its result once. `if (count > 9) return a; return b` and
+  `return ready ? a : b` report `FICT-H002` when the condition is reactive. Derive the selected
+  value in a `const` instead. A guard that throws, or branches that return the same local, are
+  accepted.
+- `return count()` asks for the current value on purpose and is a plain value.
+
+A caller keeps the accessors live by declaring the result, a destructured member, or one selected
+member: `const { total } = useCart()` and `const total = useCart().total` both work. An expression
+that calls the hook and reads the accessor in one step, such as `useCart().total + 1`, reads it only
+during setup and reports `FICT-R006`.
+
+A hook without state of its own that is only called in its own file, such as
+`const useDouble = value => value * 2`, runs again when its arguments change. These rules do not
+apply to it.
+
+```js
+function useCart() {
+  let items = $state([])
+  const total = items.reduce((sum, item) => sum + item.price, 0)
+  return { items, total } // live
+  // return { total: items.length } // FICT-H002
+}
 ```
 
 ### Example

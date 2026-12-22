@@ -5,12 +5,13 @@ use fict_diagnostics::{
 };
 use fict_emit::{EmitProgram, ReactiveExecutionCapability};
 use fict_hir::{
-    BindingId, BlockId, CallHost, DeleteTarget, FunctionKind, HirFile, HirFunction, HirInstruction,
-    HirInstructionKind, ImportedHookReturn, MutationEffect, PlaceBase, Projection, Purity,
-    TerminatorKind, ValueId,
+    BindingId, BlockId, CallHost, DeleteTarget, FictMacroKind, FunctionKind, HirFile, HirFunction,
+    HirInstruction, HirInstructionKind, ImportedHookReturn, MutationEffect, PlaceBase, Projection,
+    Purity, ReactiveCallKind, TerminatorKind, ValueId,
 };
 use fict_reactivity::{
-    DependencyBase, DependencyPath, DependencySegment, StructuredConstruct, StructuredConstructKind,
+    DependencyBase, DependencyPath, DependencySegment, StructuredConstruct,
+    StructuredConstructKind, consumed_values,
 };
 
 use crate::CorePassOutput;
@@ -22,6 +23,7 @@ pub(crate) fn reactive_control_flow_diagnostics(
 ) -> Vec<Diagnostic> {
     let mut diagnostics = hook_owner_region_diagnostics(emit);
     diagnostics.extend(component_root_diagnostics(emit));
+    diagnostics.extend(inline_hook_read_diagnostics(&core.hir, emit));
     for analysis in &core.functions {
         let function = &core.hir.functions[analysis.function.as_usize()];
         if function.kind != FunctionKind::Component {
@@ -236,6 +238,100 @@ fn component_root_diagnostics(emit: Option<&EmitProgram>) -> Vec<Diagnostic> {
             if let Some(span) = origin.primary_span { diagnostic = diagnostic.with_primary_span(span); }
             Some(diagnostic)
         }).collect()
+}
+
+/// Report expressions that call a hook and read the accessor it returns in one step. The call can
+/// only run during setup, so nothing reads the accessor again.
+fn inline_hook_read_diagnostics(file: &HirFile, emit: Option<&EmitProgram>) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+    for emitted in emit.into_iter().flat_map(|emit| &emit.functions) {
+        if !matches!(emitted.kind, FunctionKind::Component | FunctionKind::Hook) {
+            continue;
+        }
+        let function = &file.functions[emitted.source.as_usize()];
+        let call = |value: ValueId| match &function.instruction_for_result(value)?.kind {
+            HirInstructionKind::Call(call) => Some(call),
+            _ => None,
+        };
+        let reads: Vec<_> = emitted
+            .operations
+            .iter()
+            .filter_map(|operation| {
+                let fict_emit::EmitOperation::ReadReactive {
+                    source_result,
+                    origin,
+                    ..
+                } = operation
+                else {
+                    return None;
+                };
+                let result = match &function.instruction_for_result(*source_result)?.kind {
+                    HirInstructionKind::Read { place } => match place.base {
+                        PlaceBase::Value(value) => value,
+                        _ => return None,
+                    },
+                    _ => *source_result,
+                };
+                call(result)
+                    .filter(|call| call.macro_kind.is_none() && call.reactive_kind.is_none())?;
+                Some((*source_result, origin.primary_span?))
+            })
+            .collect();
+        if reads.is_empty() {
+            continue;
+        }
+        // `useCounter()()` asks for the current value, and a statement ignores it.
+        let mut ignored = BTreeSet::new();
+        // An initial value is read once by design. A component root has its own diagnostic.
+        let mut excluded: Vec<_> = emitted
+            .operations
+            .iter()
+            .filter_map(|operation| match operation {
+                fict_emit::EmitOperation::Return {
+                    component_root: Some(fict_emit::ComponentRoot::Snapshot(_)),
+                    origin,
+                    ..
+                } => origin.primary_span,
+                _ => None,
+            })
+            .collect();
+        for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+            let HirInstructionKind::Call(call) = &instruction.kind else {
+                continue;
+            };
+            if call.macro_kind == Some(FictMacroKind::State)
+                || call.reactive_kind == Some(ReactiveCallKind::Store)
+            {
+                excluded.extend(instruction.origin.primary_span);
+            } else if call.arguments.is_empty() {
+                ignored.insert(call.callee);
+            }
+        }
+        let consumed = consumed_values(file, function);
+        for (value, span) in reads {
+            if ignored.contains(&value)
+                || !consumed.contains(&value)
+                || excluded
+                    .iter()
+                    .any(|outer| outer.start() <= span.start() && span.end() <= outer.end())
+            {
+                continue;
+            }
+            diagnostics.push(
+                Diagnostic::new(
+                    DiagnosticCode::new("FICT-R006").expect("diagnostic literal"),
+                    DiagnosticSeverity::Warning,
+                    "This expression calls a hook and reads the accessor it returns in one step; the hook runs only during setup, so the result keeps a one-time snapshot.",
+                )
+                .with_primary_span(span)
+                .with_guarantee_class(GuaranteeClass::Fallback)
+                .with_help(
+                    "assign the hook result to a `const` first, then use that `const` in the expression",
+                ),
+            );
+        }
+    }
+    diagnostics
 }
 
 fn hook_owner_region_diagnostics(emit: Option<&EmitProgram>) -> Vec<Diagnostic> {

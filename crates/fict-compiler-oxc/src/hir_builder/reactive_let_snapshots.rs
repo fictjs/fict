@@ -6,13 +6,112 @@
 //! guaranteed, so the shape reports `FICT-R006` and fails closed under `strictGuarantee`.
 //! Writes that only read `untrack(...)` snapshots, and locals read only by setup code or event
 //! handlers, keep ordinary JavaScript semantics.
+mod aliases;
 mod fields;
+mod initializers;
+mod mutations;
+mod opaque_reads;
+mod private_storage;
 
 use super::*;
 use oxc::ast::ast::{JSXAttributeName, VariableDeclarationKind, VariableDeclarator};
 use oxc::syntax::node::NodeId;
+use std::rc::Rc;
 
 impl Builder<'_, '_> {
+    /// State of a component or hook that nothing can write after setup, and the values derived
+    /// from it alone: no nested function writes the state, and its accessor does not leave the
+    /// function.
+    pub(super) fn settled_state(
+        &self,
+        symbols: &ReactiveSymbolAnalysis,
+        aliases: &StaticHookAliases,
+    ) -> BTreeSet<SymbolId> {
+        let mut settled: BTreeSet<_> = symbols
+            .state
+            .iter()
+            .copied()
+            .filter(|symbol| {
+                let declaration = self.semantic.symbol_declaration(*symbol);
+                let owner = invocation::owner(self.semantic, declaration.id());
+                matches!(declaration.kind(), AstKind::VariableDeclarator(_))
+                    && owner.is_some()
+                    && self
+                        .semantic
+                        .symbol_references(*symbol)
+                        .all(|reference| !self.may_write_later(reference, owner))
+            })
+            .collect();
+        if settled.is_empty() {
+            return settled;
+        }
+        let roots = symbols.state.union(&symbols.reactive).copied().collect();
+        for node in self.semantic.nodes().iter() {
+            let AstKind::VariableDeclarator(declarator) = node.kind() else {
+                continue;
+            };
+            let (BindingPattern::BindingIdentifier(id), Some(init)) =
+                (&declarator.id, &declarator.init)
+            else {
+                continue;
+            };
+            let symbol = id.symbol_id();
+            if symbols.reactive.contains(&symbol)
+                && !self.semantic.scoping().symbol_is_mutated(symbol)
+            {
+                let reads =
+                    implicit_reads::lexical_reads(self.semantic, aliases, &roots, init, true);
+                if !reads.is_empty() && reads.is_subset(&settled) {
+                    settled.insert(symbol);
+                }
+            }
+        }
+        settled
+    }
+
+    /// Whether code that runs after setup may write state through `reference`.
+    fn may_write_later(
+        &self,
+        reference: &oxc::syntax::reference::Reference,
+        owner: Option<NodeId>,
+    ) -> bool {
+        let node = reference.node_id();
+        let (mut value, mut parent) = literal_members::outer(self.semantic, node);
+        if invocation::owner(self.semantic, node) != owner {
+            // Inside another function, `count` is the current value, and `count(2)` writes
+            // through the accessor.
+            return reference.is_write()
+                || matches!(parent, AstKind::CallExpression(call)
+                    if call.callee.node_id() == value && !call.arguments.is_empty());
+        }
+        loop {
+            let selected = match parent {
+                AstKind::ReturnStatement(_)
+                | AstKind::ObjectProperty(_)
+                | AstKind::ArrayExpression(_)
+                | AstKind::SpreadElement(_)
+                // `ref={element}` hands the accessor to the runtime.
+                | AstKind::JSXExpressionContainer(_) => return true,
+                AstKind::LogicalExpression(expression) => expression.node_id(),
+                AstKind::ConditionalExpression(expression)
+                    if expression.test.node_id() != value =>
+                {
+                    expression.node_id()
+                }
+                AstKind::SequenceExpression(sequence)
+                    if sequence
+                        .expressions
+                        .last()
+                        .is_some_and(|last| last.node_id() == value) =>
+                {
+                    sequence.node_id()
+                }
+                _ => return false,
+            };
+            (value, parent) = literal_members::outer(self.semantic, selected);
+        }
+    }
+
     pub(super) fn validate_reactive_let_snapshots(
         &mut self,
         calls: &[CallFact],
@@ -45,9 +144,23 @@ impl Builder<'_, '_> {
             .map(|call| (call.span.start(), call.span.end()))
             .collect();
         let mut analysis = LetSnapshots {
+            computed_returns: std::cell::Cell::new(false),
+            settled: &self.settled_state,
+            owners: &owners,
+            live_reads: std::cell::OnceCell::new(),
             overwrites: setup_writes::Overwrites::default(),
+            derived_edits: BTreeMap::new(),
+            holders: std::cell::OnceCell::new(),
+            last_edits: std::cell::OnceCell::new(),
             fields: std::cell::OnceCell::new(),
+            callers: std::cell::OnceCell::new(),
+            links: std::cell::OnceCell::new(),
+            answers: Answers::default(),
+            edits: std::cell::OnceCell::new(),
+            edit_inputs: std::cell::OnceCell::new(),
             receivers: std::cell::OnceCell::new(),
+            jumps: std::cell::OnceCell::new(),
+            ordered: std::cell::OnceCell::new(),
             semantic: self.semantic,
             owned_calls,
             roots: reactive_symbols.union(state_symbols).copied().collect(),
@@ -72,6 +185,8 @@ impl Builder<'_, '_> {
             &mut self.functions,
             |slot| analysis.captured(slot),
         );
+        // These answers did not know the overwrites yet.
+        analysis.answers = Answers::default();
         let mut diagnostics = Vec::new();
         for node in self.semantic.nodes().iter() {
             let AstKind::VariableDeclarator(declarator) = node.kind() else {
@@ -83,13 +198,7 @@ impl Builder<'_, '_> {
             ) {
                 continue;
             }
-            let Some(owner) = super::invocation::owner(self.semantic, node.id()) else {
-                continue;
-            };
-            let owner_span = self.semantic.nodes().get_node(owner).kind().span();
-            let Some(hook) = owners.get(&(owner_span.start, owner_span.end)).copied() else {
-                continue;
-            };
+            let owner = super::invocation::owner(self.semantic, node.id());
             for identifier in declarator.id.get_binding_identifiers() {
                 let symbol = identifier.symbol_id();
                 if state_symbols.contains(&symbol)
@@ -97,16 +206,50 @@ impl Builder<'_, '_> {
                 {
                     continue;
                 }
-                let Some(write) = analysis.reactive_write(identifier, declarator, owner, hook)
-                else {
+                let homes: BTreeSet<_> = self
+                    .semantic
+                    .symbol_references(symbol)
+                    .filter(|reference| reference.is_write())
+                    .flat_map(|write| analysis.homes(symbol, write.node_id()))
+                    .collect();
+                let written = homes.into_iter().find_map(|owner| {
+                    let span = self.semantic.nodes().get_node(owner).kind().span();
+                    let hook = *owners.get(&(span.start, span.end))?;
+                    analysis
+                        .reactive_write(identifier, declarator, owner, hook)
+                        .or_else(|| {
+                            // A hook also hands over a value that it computes from the local.
+                            // That value goes stale unless nothing ever changes the state
+                            // behind it.
+                            hook.then(|| {
+                                analysis.computed_returns.set(true);
+                                let write =
+                                    analysis.reactive_write(identifier, declarator, owner, hook);
+                                analysis.computed_returns.set(false);
+                                write
+                            })
+                            .flatten()
+                        })
+                });
+                let Some((write, stores)) = written else {
                     continue;
+                };
+                let cause = if stores {
+                    "stores a reactive read, but it is plain storage"
+                } else {
+                    "is written under a reactive condition, but setup runs the write once"
                 };
                 diagnostics.push(
                     Diagnostic::new(
                         DiagnosticCode::new("FICT-R006").expect("diagnostic literal"),
                         DiagnosticSeverity::Warning,
                         format!(
-                            "Mutable local `{}` stores a reactive read, but it is plain storage; reactive consumers that read it keep a one-time snapshot.",
+                            "{} `{}` {cause}; reactive consumers that read it keep a one-time snapshot.",
+                            if owner.is_some() {
+                                "Mutable local"
+                            } else {
+                                "Module variable"
+                            },
                             identifier.name
                         ),
                     )
@@ -118,7 +261,54 @@ impl Builder<'_, '_> {
                 );
             }
         }
+        for function in &self.function_facts {
+            if self.functions[function.id.as_usize()].kind != FunctionKind::Component {
+                continue;
+            }
+            let props = function.parameters.first().and_then(|p| p.direct_binding);
+            let Some(write) = props.and_then(|props| analysis.props_copy(props)) else {
+                continue;
+            };
+            diagnostics.push(
+                Diagnostic::new(
+                    DiagnosticCode::new("FICT-R006").expect("diagnostic literal"),
+                    DiagnosticSeverity::Warning,
+                    "This assignment replaces the component props with a copy of their current values; reactive consumers that read them later keep a one-time snapshot.",
+                )
+                .with_primary_span(source_span(write))
+                .with_guarantee_class(GuaranteeClass::Fallback)
+                .with_help(
+                    "use mergeProps(defaults, props), which stays reactive, or declare the copy as a derived `const`",
+                ),
+            );
+        }
+        let resource_inputs = self
+            .resource_input_snapshots
+            .values()
+            .filter_map(|plan| plan.initializer)
+            .collect();
+        analysis.validate_initializers(&mut diagnostics);
+        analysis.derived_edits = analysis.derived_edits(&owners, &resource_inputs);
+        analysis.answers = Answers::default();
         analysis.validate_fields(&owners, &mut diagnostics);
+        analysis.validate_mutations(&owners, &mut diagnostics);
+        let (kept_locals, stale) = analysis.later_writes(&owners);
+        analysis.validate_replays(&owners, &stale, &mut diagnostics);
+        let binding = |symbol: &SymbolId| self.symbol_to_binding.get(symbol).copied();
+        let mut derivations = BTreeMap::<_, fict_hir::DerivationPlan>::new();
+        for (symbol, locals) in &kept_locals {
+            if let Some(id) = binding(symbol) {
+                derivations.entry(id).or_default().kept_locals =
+                    locals.iter().filter_map(binding).collect();
+            }
+        }
+        for (symbol, edits) in &analysis.derived_edits {
+            if let Some(id) = binding(symbol) {
+                derivations.entry(id).or_default().edits =
+                    edits.iter().copied().map(source_span).collect();
+            }
+        }
+        self.derivations = derivations;
         self.diagnostics.extend(diagnostics);
     }
 }
@@ -127,14 +317,51 @@ impl Builder<'_, '_> {
 enum Storage {
     Local(SymbolId),
     Field(NodeId, fields::Property),
+    /// The container that a local holds, with the edited properties when they are known.
+    Contents(SymbolId, Option<Vec<String>>),
 }
 
 type Transfers = Vec<(Storage, u32, Option<Reader>)>;
 
+type Cache<K, V> = std::cell::RefCell<BTreeMap<K, V>>;
+
+/// Answers that the search for consumers needs many times. They do not change once the setup
+/// writes are known.
+#[derive(Default)]
+struct Answers {
+    sources: Cache<(SymbolId, bool), bool>,
+    consumers: Cache<(SymbolId, NodeId, u32, bool), bool>,
+    slots: Cache<NodeId, bool>,
+    replays: Cache<(NodeId, NodeId), Rc<[mutations::Replay]>>,
+    sites: Cache<(NodeId, NodeId, Option<NodeId>), BTreeSet<u32>>,
+    edited: Cache<NodeId, Rc<[(mutations::Container, aliases::Reach)]>>,
+    hidden: Cache<SymbolId, Option<NodeId>>,
+}
+
 struct LetSnapshots<'s, 'a> {
+    answers: Answers,
+    edits: std::cell::OnceCell<BTreeMap<NodeId, mutations::Edit<'a>>>,
+    /// Whether a value that a hook computes and returns counts as a consumer. State that nothing
+    /// writes is not a source then.
+    computed_returns: std::cell::Cell<bool>,
+    settled: &'s BTreeSet<SymbolId>,
+    /// Components and hooks by position, and whether each one is a hook.
+    owners: &'s BTreeMap<(u32, u32), bool>,
+    live_reads: std::cell::OnceCell<Vec<u32>>,
     overwrites: setup_writes::Overwrites,
+    /// Statements that run inside the derivation of the container they edit.
+    derived_edits: BTreeMap<SymbolId, Vec<Span>>,
+    holders: std::cell::OnceCell<BTreeMap<NodeId, Vec<SymbolId>>>,
+    last_edits: std::cell::OnceCell<BTreeMap<SymbolId, u32>>,
     fields: std::cell::OnceCell<fields::Index<'a>>,
+    callers: std::cell::OnceCell<BTreeMap<NodeId, Vec<&'a CallExpression<'a>>>>,
+    links: std::cell::OnceCell<aliases::Links>,
+    /// Edits of a container by the expressions whose values they store.
+    edit_inputs: std::cell::OnceCell<BTreeMap<NodeId, Vec<NodeId>>>,
     receivers: std::cell::OnceCell<fields::receivers::Receivers>,
+    jumps: std::cell::OnceCell<Vec<NodeId>>,
+    /// Declarations that keep setup order instead of becoming derived values.
+    ordered: std::cell::OnceCell<BTreeSet<NodeId>>,
     semantic: &'s Semantic<'a>,
     owned_calls: BTreeSet<(u32, u32)>,
     roots: BTreeSet<SymbolId>,
@@ -148,6 +375,8 @@ struct LetSnapshots<'s, 'a> {
 // through aliases until the getter or callback actually runs.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Reader {
+    /// How many calls it takes to run the read. A factory that returns a closure needs two.
+    depth: u8,
     property: Option<NodeId>,
     start: u32,
     end: u32,
@@ -170,8 +399,22 @@ impl<'a> LetSnapshots<'_, 'a> {
     /// flow-insensitive over-approximation, so a value binding is a source only when its own
     /// initializer reads one; reassigned locals and functions are never sources.
     fn is_source(&self, symbol: SymbolId, visiting: &mut BTreeSet<SymbolId>) -> bool {
+        if !visiting.is_empty() {
+            return self.finds_source(symbol, visiting);
+        }
+        let key = (symbol, self.computed_returns.get());
+        if let Some(&known) = self.answers.sources.borrow().get(&key) {
+            return known;
+        }
+        let source = self.finds_source(symbol, visiting);
+        self.answers.sources.borrow_mut().insert(key, source);
+        source
+    }
+
+    fn finds_source(&self, symbol: SymbolId, visiting: &mut BTreeSet<SymbolId>) -> bool {
         if self.state.contains(&symbol) {
-            return true;
+            return !visiting.contains(&symbol)
+                && (!self.computed_returns.get() || !self.settled.contains(&symbol));
         }
         if !self.roots.contains(&symbol) || !visiting.insert(symbol) {
             return false;
@@ -185,17 +428,37 @@ impl<'a> LetSnapshots<'_, 'a> {
                         Expression::CallExpression(call) => {
                             !self.is_untrack(call)
                                 && literal_members::callable(self.semantic, init).is_none()
+                                && (self.containers.contains(&source_span(call.span))
+                                    || !self.semantic.scoping().symbol_is_mutated(symbol)
+                                        && literal_members::callable(self.semantic, &call.callee)
+                                            .is_none()
+                                    || self.follows_source(init, visiting))
                         }
                         Expression::ArrowFunctionExpression(_)
                         | Expression::FunctionExpression(_) => false,
                         _ => {
                             (declarator.kind == VariableDeclarationKind::Const
                                 || !self.semantic.scoping().symbol_is_mutated(symbol))
-                                && self.reads_source(init, visiting)
+                                && self.follows_source(init, visiting)
                         }
                     }
                 }
                 (BindingPattern::BindingIdentifier(_), None) => false,
+                (pattern, Some(init)) => {
+                    // The names of an object that a hook or unknown code returned may be live.
+                    let source = literal_members::stored(self.semantic, init);
+                    let returned = matches!(source, Expression::CallExpression(call)
+                        if !self.is_untrack(call)
+                            && (self.containers.contains(&source_span(call.span))
+                                || literal_members::callable(self.semantic, &call.callee).is_none()));
+                    let names = pattern.get_binding_identifiers();
+                    let name = names.iter().find(|id| id.symbol_id() == symbol);
+                    returned
+                        || name.is_none_or(|id| {
+                            let (target, root) = (id.node_id.get(), declarator.node_id.get());
+                            self.pattern_reads_source(target, root, init, visiting)
+                        })
+                }
                 _ => true,
             },
             AstKind::Function(_) | AstKind::Class(_) => false,
@@ -205,68 +468,136 @@ impl<'a> LetSnapshots<'_, 'a> {
         source
     }
 
-    /// The first live write of `symbol` whose value reads reactive state.
+    /// The first live write of `symbol` that depends on reactive state, and whether its value
+    /// does. A constant can also be written under a reactive condition.
     fn reactive_write(
         &self,
         identifier: &BindingIdentifier<'_>,
         declarator: &VariableDeclarator<'a>,
         owner: NodeId,
         hook: bool,
-    ) -> Option<Span> {
+    ) -> Option<(Span, bool)> {
         let nodes = self.semantic.nodes();
         let symbol = identifier.symbol_id();
         let used = |start| self.has_consumer(symbol, owner, hook, start);
         if let Some(init) = &declarator.init
             && used(declarator.span.end)
-            && self.pattern_reads_source(identifier.node_id.get(), declarator.node_id.get(), init)
+            && self.pattern_reads_source(
+                identifier.node_id.get(),
+                declarator.node_id.get(),
+                init,
+                &mut BTreeSet::new(),
+            )
         {
-            return Some(declarator.span);
+            return Some((declarator.span, true));
         }
         self.semantic
             .symbol_references(symbol)
             .filter(|reference| reference.is_write())
             .filter_map(|reference| {
-                let (assignment_node, assignment) = nodes
-                    .ancestors(reference.node_id())
-                    .find_map(|ancestor| match ancestor.kind() {
+                let (assignment_node, assigned) = nodes.ancestors(reference.node_id()).find_map(
+                    |ancestor| match ancestor.kind() {
                         AstKind::AssignmentExpression(assignment) => {
-                            Some(Some((ancestor.id(), assignment)))
+                            Some(Some((ancestor.id(), Some(&assignment.right))))
                         }
-                        AstKind::UpdateExpression(_)
-                        | AstKind::ExpressionStatement(_)
+                        AstKind::UpdateExpression(_) => Some(Some((ancestor.id(), None))),
+                        AstKind::ExpressionStatement(_)
                         | AstKind::Function(_)
                         | AstKind::ArrowFunctionExpression(_) => Some(None),
                         _ => None,
-                    })??;
-                if self.in_region_control_flow(assignment_node, hook) {
+                    },
+                )??;
+                if self.leaves_no_trace(symbol, assignment_node, None)
+                    || !self.declared_by(symbol, owner)
+                        && !self.replays(assignment_node, owner).is_empty()
+                {
                     return None;
                 }
-                let direct = self.pattern_reads_source(
-                    reference.node_id(),
-                    assignment_node,
-                    &assignment.right,
-                );
+                if self.in_region_control_flow(assignment_node, hook)
+                    && (!hook || self.region_output(symbol, assignment_node, owner))
+                {
+                    return None;
+                }
+                let span = nodes.get_node(assignment_node).kind().span();
+                let direct = assigned.is_some_and(|value| {
+                    self.pattern_reads_source(
+                        reference.node_id(),
+                        assignment_node,
+                        value,
+                        &mut BTreeSet::new(),
+                    )
+                });
+                let varies = self.conditional_write(assignment_node, owner, symbol);
                 let function = invocation::owner(self.semantic, assignment_node)?;
                 let live = if function == owner {
-                    direct && used(assignment.span.end)
-                } else if !literal_members::local_calls(self.semantic, function).is_empty()
-                    || self.projected(function)
-                {
+                    (direct || varies) && used(span.end)
+                } else if !self.calls_of(function).is_empty() || self.projected(function) {
                     // A named helper can run after an overwrite, or receive a
                     // reactive argument on just one of several invocations.
-                    self.setup_sites(
-                        assignment_node,
-                        owner,
-                        (!direct).then_some(&assignment.right),
-                    )
-                    .into_iter()
-                    .any(used)
+                    (direct || varies || assigned.is_some())
+                        && self
+                            .setup_sites(
+                                assignment_node,
+                                owner,
+                                assigned.filter(|_| !direct && !varies),
+                            )
+                            .into_iter()
+                            .any(used)
                 } else {
                     direct && !self.skipped_callback(function) && used(0)
                 };
-                live.then_some(assignment.span)
+                live.then_some((span, direct || !varies))
             })
+            .min_by_key(|(span, _)| (span.start, span.end))
+    }
+
+    /// The first setup write that replaces the props of a component with copied values.
+    fn props_copy(&self, props: SymbolId) -> Option<Span> {
+        let owner = invocation::owner(self.semantic, self.semantic.symbol_declaration(props).id())?;
+        self.semantic
+            .symbol_references(props)
+            .filter(|reference| reference.is_write())
+            .filter_map(|reference| literal_members::assignment(self.semantic, reference.node_id()))
+            .filter(|assignment| {
+                !self.forwards_props(&assignment.right)
+                    && self
+                        .setup_sites(assignment.node_id(), owner, None)
+                        .into_iter()
+                        .any(|site| self.has_consumer(props, owner, false, site))
+            })
+            .map(|assignment| assignment.span)
             .min_by_key(|span| (span.start, span.end))
+    }
+
+    /// Whether `value` still reads props when a consumer runs, or never read them.
+    fn forwards_props(&self, value: &Expression<'a>) -> bool {
+        let stored = literal_members::stored(self.semantic, value);
+        match stored {
+            Expression::CallExpression(call)
+                if self.containers.contains(&source_span(call.span))
+                    || self
+                        .imports
+                        .host(self.semantic.scoping(), self.aliases, &call.callee)
+                        == Some(runtime_callbacks::RuntimeCallbackHost::Props) =>
+            {
+                return true;
+            }
+            Expression::Identifier(id) => {
+                let parameter = identifier_symbol(self.semantic.scoping(), id).is_some_and(|s| {
+                    let declaration = self.semantic.symbol_declaration(s);
+                    matches!(declaration.kind(), AstKind::FormalParameter(p)
+                        if matches!(p.pattern, BindingPattern::BindingIdentifier(_)))
+                });
+                if parameter {
+                    return true;
+                }
+            }
+            Expression::LogicalExpression(e) => {
+                return self.forwards_props(&e.left) && self.forwards_props(&e.right);
+            }
+            _ => {}
+        }
+        !self.reads_source(value, &mut BTreeSet::new())
     }
 
     /// A setup write kills this value only after earlier readers have consumed it.
@@ -303,9 +634,8 @@ impl<'a> LetSnapshots<'_, 'a> {
     }
 
     /// Writes under owner-level control flow belong to the control-flow region analysis, which
-    /// reports its own `FICT-R006`: in a component when the construct's test is reactive, and in
-    /// a hook for any structured construct (its outputs are live when read through returned
-    /// accessors).
+    /// reports its own `FICT-R006` in a component when the construct's test is reactive. A hook
+    /// instead recomputes the construct and returns live accessors for the locals it assigns.
     fn in_region_control_flow(&self, node: NodeId, hook: bool) -> bool {
         for ancestor in self.semantic.nodes().ancestors(node) {
             let control = match ancestor.kind() {
@@ -313,7 +643,6 @@ impl<'a> LetSnapshots<'_, 'a> {
                     return false;
                 }
                 AstKind::IfStatement(statement) => Some(&statement.test),
-                AstKind::ConditionalExpression(expression) => Some(&expression.test),
                 AstKind::SwitchStatement(statement) => Some(&statement.discriminant),
                 AstKind::WhileStatement(statement) => Some(&statement.test),
                 AstKind::DoWhileStatement(statement) => Some(&statement.test),
@@ -338,6 +667,48 @@ impl<'a> LetSnapshots<'_, 'a> {
         false
     }
 
+    /// Whether the outermost construct around `write` can own `symbol` as a recomputed output:
+    /// nothing outside the construct writes the local, and nothing reads it earlier.
+    fn region_output(&self, symbol: SymbolId, write: NodeId, owner: NodeId) -> bool {
+        let nodes = self.semantic.nodes();
+        let Some(region) = nodes
+            .ancestors(write)
+            .take_while(|n| n.id() != owner)
+            .filter(|n| {
+                matches!(
+                    n.kind(),
+                    AstKind::IfStatement(_)
+                        | AstKind::SwitchStatement(_)
+                        | AstKind::WhileStatement(_)
+                        | AstKind::DoWhileStatement(_)
+                        | AstKind::ForStatement(_)
+                        | AstKind::ForOfStatement(_)
+                        | AstKind::ForInStatement(_)
+                        | AstKind::TryStatement(_)
+                )
+            })
+            .last()
+            .map(|n| n.kind().span())
+        else {
+            return false;
+        };
+        let exits = nodes.iter().any(|n| {
+            matches!(
+                n.kind(),
+                AstKind::ReturnStatement(_) | AstKind::ThrowStatement(_)
+            ) && region.contains_inclusive(n.kind().span())
+                && invocation::owner(self.semantic, n.id()) == Some(owner)
+        });
+        !exits
+            && self.contains_reactive_control(region)
+            && self.semantic.symbol_references(symbol).all(|reference| {
+                let span = nodes.get_node(reference.node_id()).kind().span();
+                let local = invocation::owner(self.semantic, reference.node_id()) == Some(owner);
+                region.contains_inclusive(span) && (local || !reference.is_write())
+                    || !reference.is_write() && span.start >= region.end
+            })
+    }
+
     /// Whether a construct inside `span` has a reactive test, making the enclosing statement a
     /// control-flow region.
     fn contains_reactive_control(&self, span: Span) -> bool {
@@ -348,6 +719,13 @@ impl<'a> LetSnapshots<'_, 'a> {
                 AstKind::ConditionalExpression(expression) => &expression.test,
                 AstKind::WhileStatement(statement) => &statement.test,
                 AstKind::DoWhileStatement(statement) => &statement.test,
+                AstKind::ForStatement(statement) => match &statement.test {
+                    Some(test) => test,
+                    None => return false,
+                },
+                AstKind::ForOfStatement(statement) => &statement.right,
+                AstKind::ForInStatement(statement) => &statement.right,
+                AstKind::LogicalExpression(expression) => &expression.left,
                 _ => return false,
             };
             span.start <= test.span().start
@@ -356,16 +734,25 @@ impl<'a> LetSnapshots<'_, 'a> {
         })
     }
 
-    fn pattern_reads_source(&self, target: NodeId, root: NodeId, source: &Expression<'a>) -> bool {
+    fn pattern_reads_source(
+        &self,
+        target: NodeId,
+        root: NodeId,
+        source: &Expression<'a>,
+        visiting: &mut BTreeSet<SymbolId>,
+    ) -> bool {
         let input = literal_members::pattern_input(self.semantic, target, root, source);
-        let reads = |e: &Expression<'a>| self.reads_source(e, &mut BTreeSet::new());
-        input.evaluated.into_iter().any(reads)
+        input
+            .evaluated
+            .into_iter()
+            .any(|value| self.reads_source(value, visiting))
             || input.getters.into_iter().any(|getter| {
                 implicit_reads::getter_reads(self.semantic, self.aliases, &self.roots, getter)
                     .into_iter()
-                    .any(|symbol| self.is_source(symbol, &mut BTreeSet::new()))
+                    .any(|symbol| self.is_source(symbol, visiting))
             })
-            || (!self.is_container_reference(input.value) && reads(input.value))
+            || (!self.is_container_reference(input.value)
+                && self.reads_source(input.value, visiting))
     }
 
     fn skipped_callback(&self, callback: NodeId) -> bool {
@@ -447,7 +834,17 @@ impl<'a> LetSnapshots<'_, 'a> {
         )
     }
 
+    /// Whether evaluating `expr` reads reactive state, or runs code that may read it.
     fn reads_source(&self, expr: &Expression<'a>, visiting: &mut BTreeSet<SymbolId>) -> bool {
+        self.follows_source(expr, visiting) || self.opaque_read(expr)
+    }
+
+    /// Whether the read analysis proves a reactive read, which makes a declaration derived.
+    fn proven_read(&self, expr: &Expression<'a>) -> bool {
+        self.follows_source(expr, &mut BTreeSet::new())
+    }
+
+    fn follows_source(&self, expr: &Expression<'a>, visiting: &mut BTreeSet<SymbolId>) -> bool {
         let nodes = self.semantic.nodes();
         // Assignment defaults and zero-argument reads of a literal signal
         // cannot go stale if the handle has no writer or other escape.
@@ -507,12 +904,27 @@ impl<'a> LetSnapshots<'_, 'a> {
     /// Follow transfers in source order. An alias can outlive an overwrite of the
     /// original. Use a worklist so long chains and cycles cannot recurse indefinitely.
     fn has_consumer(&self, symbol: SymbolId, owner: NodeId, hook: bool, start: u32) -> bool {
-        self.follow_transfers(owner, hook, vec![(Storage::Local(symbol), start, None)])
+        let key = (symbol, owner, start, self.computed_returns.get());
+        if let Some(&known) = self.answers.consumers.borrow().get(&key) {
+            return known;
+        }
+        let pending = vec![(Storage::Local(symbol), start, None)];
+        let found = self.follow_transfers(owner, hook, pending);
+        self.answers.consumers.borrow_mut().insert(key, found);
+        found
     }
 
     fn follow_transfers(&self, owner: NodeId, hook: bool, mut pending: Transfers) -> bool {
         let mut visited = BTreeSet::new();
         while let Some((storage, start, reader)) = pending.pop() {
+            // Nothing ends the search for unknown keys, so it covers all later positions.
+            if matches!(storage, Storage::Contents(_, None))
+                && visited
+                    .range((storage.clone(), 0, None)..(storage.clone(), start, None))
+                    .any(|(_, _, earlier)| *earlier == reader)
+            {
+                continue;
+            }
             if !visited.insert((storage.clone(), start, reader)) {
                 continue;
             }
@@ -524,6 +936,19 @@ impl<'a> LetSnapshots<'_, 'a> {
                     }
                     continue;
                 }
+                Storage::Contents(symbol, keys) => {
+                    if self.contents_consumer(
+                        (symbol, keys),
+                        owner,
+                        hook,
+                        start,
+                        reader,
+                        &mut pending,
+                    ) {
+                        return true;
+                    }
+                    continue;
+                }
             };
             // A parameter receives this value only on this invocation.
             // A later call of the same helper has its own arguments.
@@ -531,7 +956,7 @@ impl<'a> LetSnapshots<'_, 'a> {
             let parameter = matches!(
                 decl.kind(),
                 AstKind::FormalParameter(_) | AstKind::FormalParameterRest(_)
-            );
+            ) && invocation::owner(self.semantic, decl.id()) != Some(owner);
             let replaced = parameter
                 .then(|| {
                     invocation::owner(self.semantic, decl.id())
@@ -576,11 +1001,13 @@ impl<'a> LetSnapshots<'_, 'a> {
     ) -> bool {
         let nodes = self.semantic.nodes();
         let read = nodes.get_node(node).kind().span();
-        // A hook returns its own values: only a local returned unchanged, or as a member of the
-        // returned object or array literal, becomes a returned accessor. A computed return is a
-        // setup value either way.
+        // A hook returns its own values: a local returned unchanged, or as a member of the
+        // returned object or array literal, looks like a returned accessor.
         let mut bare = true;
+        let mut value = node;
         for ancestor in nodes.ancestors(node) {
+            self.forward_edit(value, owner, reader, (start, end), pending);
+            value = ancestor.id();
             bare &= matches!(
                 ancestor.kind(),
                 AstKind::ParenthesizedExpression(_)
@@ -590,7 +1017,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                     | AstKind::ReturnStatement(_)
             );
             if reader.is_none()
-                && self.forward_field(ancestor.kind(), owner, read, start..end, pending)
+                && self.forward_field(ancestor.kind(), owner, read, &(start..end), pending)
             {
                 return false;
             }
@@ -615,10 +1042,13 @@ impl<'a> LetSnapshots<'_, 'a> {
                         return false;
                     }
                     let deferred = reader.get_or_insert(Reader {
+                        depth: 0,
                         property: None,
                         start,
                         end,
                     });
+                    // Recursive closures must not make the search endless.
+                    deferred.depth = (deferred.depth + 1).min(3);
                     deferred.property = Some(nodes.parent_id(ancestor.id()));
                     if let AstKind::Function(f) = ancestor.kind()
                         && f.is_declaration()
@@ -665,7 +1095,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                         for symbol in self.input_symbols(&call.callee, i) {
                             for site in self
                                 .setup_sites(ancestor.id(), owner, None)
-                                .range(start..end)
+                                .range(start..=end)
                             {
                                 pending.push((Storage::Local(symbol), *site, None));
                             }
@@ -677,6 +1107,13 @@ impl<'a> LetSnapshots<'_, 'a> {
                                 .and_then(|i| call.arguments.get(i))
                                 .is_some_and(|arg| arg.span().contains_inclusive(read)))
                     {
+                        if deferred.depth > 1 {
+                            reader = Some(Reader {
+                                depth: deferred.depth - 1,
+                                ..deferred
+                            });
+                            continue;
+                        }
                         if super::invocation::owner(self.semantic, ancestor.id()) == Some(owner)
                             && !deferred.live(call.span.start)
                         {
@@ -688,15 +1125,17 @@ impl<'a> LetSnapshots<'_, 'a> {
                 AstKind::ReturnStatement(_)
                     if super::invocation::owner(self.semantic, ancestor.id()) == Some(owner) =>
                 {
-                    return reader.is_none() && (!hook || bare);
+                    return reader.is_none() && (!hook || bare || self.computed_returns.get());
                 }
                 AstKind::AssignmentExpression(a) if a.right.span().contains_inclusive(read) => {
                     if let Some(id) = direct_assignment_target_identifier(&a.left)
                         && let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
                     {
+                        // The write that replaces this value can still read it:
+                        // `p = Math.min(p, 100)` ends exactly where the interval does.
                         for site in self
                             .setup_sites(ancestor.id(), owner, None)
-                            .range(start..end)
+                            .range(start..=end)
                         {
                             pending.push((Storage::Local(symbol), *site, reader));
                         }
@@ -705,7 +1144,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                 AstKind::VariableDeclarator(decl)
                     if reader.is_none()
                         || super::invocation::owner(self.semantic, ancestor.id())
-                            == Some(owner) =>
+                            .is_none_or(|declared| declared == owner) =>
                 {
                     for id in decl.id.get_binding_identifiers() {
                         if let Some(init) = &decl.init
@@ -721,7 +1160,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                             continue;
                         }
                         let mut selected = reader;
-                        if let Some(path) = literal_members::binding_path(&decl.id, id.symbol_id())
+                        if let Some(path) = literal_members::slot_path(&decl.id, id.symbol_id())
                             && let Some(key) = path.first()
                             && !self.select_reader(&mut selected, Some(key), decl.span.start)
                         {

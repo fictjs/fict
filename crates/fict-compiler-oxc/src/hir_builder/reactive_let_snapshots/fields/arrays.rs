@@ -5,7 +5,10 @@ use super::*;
 use literal_members::{array_index, array_writes, stored};
 
 impl<'a> LetSnapshots<'_, 'a> {
-    fn array_method_intact(&self, c: &CallExpression<'a>) -> bool {
+    pub(in crate::hir_builder::reactive_let_snapshots) fn array_method_intact(
+        &self,
+        c: &CallExpression<'a>,
+    ) -> bool {
         invocation::intact_array_prototypes(self.aliases)
             && c.callee.get_member_expr().is_some_and(|m| {
                 let Some(key) = m.static_property_name() else {

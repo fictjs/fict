@@ -1731,7 +1731,11 @@ struct Builder<'source, 'semantic> {
     reactive_bindings: BTreeMap<BindingId, RuntimeReactiveClassification>,
     runtime_bindings: Vec<fict_hir::RuntimeBindingFact>,
     resource_input_snapshots: BTreeMap<SourceSpan, fict_hir::ResourceInputPlan>,
+    derivations: BTreeMap<BindingId, fict_hir::DerivationPlan>,
+    replayed_hooks: BTreeSet<BindingId>,
     synchronous_reads: BTreeMap<SourceSpan, fict_hir::SynchronousReads>,
+    returned_reads: BTreeSet<SourceSpan>,
+    settled_state: BTreeSet<SymbolId>,
     stateful_hook_calls: BTreeSet<(u32, u32)>,
     reactive_namespace_sources: BTreeMap<BindingId, String>,
     unavailable_metadata_sources: BTreeSet<String>,
@@ -1966,7 +1970,11 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             reactive_bindings,
             runtime_bindings: Vec::new(),
             resource_input_snapshots: BTreeMap::new(),
+            derivations: BTreeMap::new(),
+            replayed_hooks: BTreeSet::new(),
             synchronous_reads: BTreeMap::new(),
+            returned_reads: BTreeSet::new(),
+            settled_state: BTreeSet::new(),
             stateful_hook_calls: BTreeSet::new(),
             reactive_namespace_sources,
             unavailable_metadata_sources,
@@ -2362,15 +2370,19 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             }
         }
         self.iteration_projections = std::mem::take(&mut mutations.iteration_projections);
-        self.synchronous_reads = implicit_reads::collect(
+        self.settled_state = self.settled_state(&reactive_symbols, &static_hook_aliases);
+        let setup_reads = implicit_reads::collect(
             self.semantic,
-            &reactive_symbols.state,
-            &reactive_symbols.reactive,
+            &reactive_symbols,
+            &self.settled_state,
             &self.function_facts,
             &self.functions,
             &static_hook_aliases,
             &self.symbol_to_binding,
         );
+        self.synchronous_reads = setup_reads.expressions;
+        self.returned_reads = setup_reads.returned;
+        self.capture_synchronous_reads();
         self.resource_input_snapshots = self.refine_resource_inputs(
             program,
             &mut calls.calls,
@@ -3957,6 +3969,22 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 }
             }
         }
+        let exported = exported_symbols(&self.frontend.module_exports);
+        self.replayed_hooks = replayable
+            .iter()
+            .copied()
+            .filter(|binding| {
+                let symbol = binding_symbols[binding];
+                !exported.contains(&symbol)
+                    && self.semantic.symbol_references(symbol).all(|reference| {
+                        let (node, parent) =
+                            literal_members::outer(self.semantic, reference.node_id());
+                        matches!(parent, AstKind::TSTypeQuery(_))
+                            || matches!(parent, AstKind::CallExpression(call)
+                                    if call.callee.node_id() == node)
+                    })
+            })
+            .collect();
         let existing: BTreeSet<_> = self
             .runtime_bindings
             .iter()
@@ -6440,7 +6468,15 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             authored_free_names,
             runtime_bindings: self.runtime_bindings,
             resource_input_snapshots: self.resource_input_snapshots,
+            derivations: self.derivations,
+            replayed_hooks: self.replayed_hooks,
             synchronous_reads: self.synchronous_reads,
+            returned_reads: self.returned_reads,
+            settled_state: self
+                .settled_state
+                .iter()
+                .filter_map(|symbol| self.symbol_to_binding.get(symbol).copied())
+                .collect(),
             local_getters: literal_members::getters(
                 self.semantic,
                 &self.symbol_to_binding,

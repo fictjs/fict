@@ -1558,7 +1558,8 @@ fn mark_control_dependencies(
     }
 }
 
-pub(crate) fn imported_reactive_dependency(
+/// Whether `path` reads an imported reactive binding, namespace member or hook result.
+pub fn imported_reactive_dependency(
     file: &HirFile,
     function: &HirFunction,
     path: &DependencyPath,

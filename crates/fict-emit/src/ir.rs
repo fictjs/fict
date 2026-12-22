@@ -320,6 +320,10 @@ pub enum EmitOperation {
         hook_source: Option<fict_hir::ImportedReactiveKind>,
         source_result: ValueId,
         helper: Option<RuntimeHelper>,
+        /// Names of plain locals whose value at the declaration the accessor keeps.
+        kept_locals: Vec<String>,
+        /// Expression statements that run inside the derivation instead of during setup.
+        edits: Vec<fict_hir::SourceSpan>,
         origin: Origin,
     },
     /// Associate a preserved runtime reactive call with a stable compiler slot without replacing

@@ -18,7 +18,7 @@ pub(super) enum Property {
     HiddenElement(NodeId, String),
 }
 
-struct Update<'a> {
+pub(super) struct Update<'a> {
     key: Property,
     value: &'a Expression<'a>,
     protected: bool,
@@ -47,13 +47,13 @@ pub(super) struct Index<'a> {
     reads: BTreeMap<Slot, Reads>,
     elements: BTreeMap<NodeId, Reads>,
     element_copies: BTreeMap<NodeId, Vec<(NodeId, String)>>,
-    overwrites: BTreeMap<Slot, Vec<u32>>,
+    pub(super) overwrites: BTreeMap<Slot, Vec<u32>>,
     copies: BTreeMap<NodeId, Vec<NodeId>>,
     copied_getters: BTreeMap<Slot, Vec<(NodeId, String)>>,
 }
 
 impl<'a> LetSnapshots<'_, 'a> {
-    fn literal_id(&self, source: &Expression<'a>) -> Option<NodeId> {
+    pub(super) fn literal_id(&self, source: &Expression<'a>) -> Option<NodeId> {
         let mut value = literal_members::stored(self.semantic, source);
         let mut seen = BTreeSet::new();
         while let Expression::CallExpression(c) = value
@@ -132,7 +132,10 @@ impl<'a> LetSnapshots<'_, 'a> {
             )
     }
 
-    fn updates(&self, kind: AstKind<'a>) -> Option<(&'a Expression<'a>, Vec<Update<'a>>)> {
+    pub(super) fn updates(
+        &self,
+        kind: AstKind<'a>,
+    ) -> Option<(&'a Expression<'a>, Vec<Update<'a>>)> {
         let mut values = Vec::new();
         let target = match kind {
             AstKind::AssignmentExpression(a) => {
@@ -268,6 +271,9 @@ impl<'a> LetSnapshots<'_, 'a> {
             let Some((target, values)) = self.updates(node.kind()) else {
                 continue;
             };
+            if self.derived_edit(node.id()) {
+                continue;
+            }
             let Some(root) = self.literal_id(target) else {
                 continue;
             };
@@ -286,7 +292,8 @@ impl<'a> LetSnapshots<'_, 'a> {
             let Some(&hook) = owners.get(&(span.start, span.end)) else {
                 continue;
             };
-            if self.in_region_control_flow(node.id(), hook) {
+            // A hook recomputes the locals a construct assigns, never the fields it edits.
+            if !hook && self.in_region_control_flow(node.id(), hook) {
                 continue;
             }
             let site = node.kind().span();
@@ -362,7 +369,7 @@ impl<'a> LetSnapshots<'_, 'a> {
     }
 
     // Share one lazy index for field transfers and projected invocations.
-    fn index(&self) -> Index<'a> {
+    pub(super) fn index(&self) -> Index<'a> {
         let nodes = self.semantic.nodes();
         let mut index = Index::default();
         let receivers = self.receivers();
@@ -457,7 +464,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                         && let Some(source) = &d.init =>
                 {
                     for id in d.id.get_binding_identifiers() {
-                        if let Some(path) = literal_members::binding_path(&d.id, id.symbol_id())
+                        if let Some(path) = literal_members::slot_path(&d.id, id.symbol_id())
                             && let Some(key) = path.first()
                         {
                             read(source, key.clone(), Some(id.symbol_id()));
@@ -658,7 +665,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         kind: AstKind<'a>,
         home: NodeId,
         read: Span,
-        interval: std::ops::Range<u32>,
+        interval: &std::ops::Range<u32>,
         pending: &mut Transfers,
     ) -> bool {
         match kind {
@@ -698,7 +705,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                 if update.value.span().contains_inclusive(read) {
                     for site in self
                         .setup_sites(kind.node_id(), home, None)
-                        .range(interval.clone())
+                        .range(interval.start..=interval.end)
                     {
                         pending.push((Storage::Field(root, update.key.clone()), *site, None));
                     }

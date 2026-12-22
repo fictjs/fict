@@ -28,6 +28,10 @@ fn empty_file() -> HirFile {
         authored_free_names: Vec::new(),
         runtime_bindings: Vec::new(),
         resource_input_snapshots: Default::default(),
+        derivations: Default::default(),
+        replayed_hooks: Default::default(),
+        returned_reads: Default::default(),
+        settled_state: Default::default(),
         synchronous_reads: Default::default(),
         local_getters: Default::default(),
         functions: vec![HirFunction {

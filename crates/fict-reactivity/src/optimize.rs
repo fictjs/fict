@@ -1337,6 +1337,28 @@ fn rewrite_terminator_values(
     }
 }
 
+/// Values that an instruction or terminator of `function` uses. The result of an expression
+/// statement is not one of them; only the summary of the whole body lists it.
+#[must_use]
+pub fn consumed_values(file: &HirFile, function: &HirFunction) -> BTreeSet<ValueId> {
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| {
+            block
+                .instructions
+                .iter()
+                .filter(|instruction| {
+                    !matches!(instruction.kind, HirInstructionKind::SyntaxFragment { fragment, .. }
+                        if file.syntax_fragments[fragment.as_usize()].kind
+                            == fict_hir::SyntaxFragmentKind::Statement)
+                })
+                .flat_map(|instruction| instruction_value_inputs(file, function.id, instruction))
+                .chain(terminator_value_inputs(&block.terminator.kind))
+        })
+        .collect()
+}
+
 fn instruction_value_inputs(
     file: &HirFile,
     function_id: FunctionId,

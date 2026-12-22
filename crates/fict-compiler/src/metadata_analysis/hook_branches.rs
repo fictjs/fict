@@ -39,6 +39,34 @@ pub(super) fn collect_hook_branch_shapes(
         visiting.remove(&value);
         return;
     };
+    // A computed result is a plain value, which stays correct while nothing writes its inputs.
+    let whole_result = || {
+        HookBranchShape::Direct(
+            match hook_slot_for_value(
+                file,
+                function,
+                analysis,
+                known_bindings,
+                known_hooks,
+                value,
+                &mut BTreeSet::new(),
+            ) {
+                HookSlotShape::Snapshot(_)
+                    if reads_settled_state(
+                        file,
+                        function,
+                        analysis,
+                        known_bindings,
+                        known_hooks,
+                        value,
+                    ) =>
+                {
+                    HookSlotShape::Plain
+                }
+                slot => slot,
+            },
+        )
+    };
     let spread = |value, visiting: &mut BTreeSet<ValueId>| {
         let layout = hook_layout::layout(file, function, value);
         let mut alternatives = Vec::new();
@@ -73,6 +101,29 @@ pub(super) fn collect_hook_branch_shapes(
         Some((layout, slots))
     };
     match &instruction.kind {
+        HirInstructionKind::Conditional { test, .. }
+            if !is_replayed(file, function)
+                && reads_reactive_state(
+                    file,
+                    function,
+                    analysis,
+                    known_bindings,
+                    known_hooks,
+                    *test,
+                )
+                && !reads_settled_state(
+                    file,
+                    function,
+                    analysis,
+                    known_bindings,
+                    known_hooks,
+                    *test,
+                ) =>
+        {
+            branches.push(HookBranchShape::Direct(HookSlotShape::Snapshot(
+                instruction.origin.primary_span,
+            )));
+        }
         HirInstructionKind::Conditional {
             consequent,
             alternate,
@@ -119,21 +170,22 @@ pub(super) fn collect_hook_branch_shapes(
             if let Some(info) = hook_info_for_call(file, function, call, known_hooks) {
                 branches.push(hook_branch_from_info(&info));
             } else {
-                branches.push(HookBranchShape::Direct(hook_slot_for_value(
-                    file,
-                    function,
-                    analysis,
-                    known_bindings,
-                    known_hooks,
-                    value,
-                    &mut BTreeSet::new(),
-                )));
+                branches.push(whole_result());
             }
         }
         HirInstructionKind::Object { entries } => {
             let mut properties = BTreeMap::new();
             for entry in entries {
                 if let ObjectEntry::Spread { value: input, .. } = entry {
+                    if !is_replayed(file, function)
+                        && runs_reactive_function(file, function, *input)
+                    {
+                        branches.push(HookBranchShape::Direct(HookSlotShape::Snapshot(
+                            function.values[input.as_usize()].origin.primary_span,
+                        )));
+                        visiting.remove(&value);
+                        return;
+                    }
                     match spread(*input, visiting) {
                         Some((Some(hook_layout::Layout::Object(keys)), mut slots)) => {
                             for key in keys {
@@ -169,23 +221,28 @@ pub(super) fn collect_hook_branch_shapes(
                 else {
                     continue;
                 };
-                let key = match key {
-                    PropertyKey::Static(key) => key.clone(),
-                    PropertyKey::Index(index) => index.to_string(),
-                    PropertyKey::Computed(_) => continue,
-                };
-                properties.insert(
-                    key,
-                    hook_field_for_value(
-                        file,
-                        function,
-                        analysis,
-                        known_bindings,
-                        known_hooks,
-                        *value,
-                        &mut BTreeSet::new(),
-                    ),
+                let slot = hook_slot_for_value(
+                    file,
+                    function,
+                    analysis,
+                    known_bindings,
+                    known_hooks,
+                    *value,
+                    &mut BTreeSet::new(),
                 );
+                let (key, slot) = match key {
+                    PropertyKey::Static(key) => (key.clone(), slot),
+                    PropertyKey::Index(index) => (index.to_string(), slot),
+                    // Callers cannot learn which member holds the accessor.
+                    PropertyKey::Computed(_) => match slot {
+                        HookSlotShape::Plain => continue,
+                        HookSlotShape::Accessor(_) => {
+                            ("[computed key]".to_owned(), HookSlotShape::Conflict)
+                        }
+                        slot => ("[computed key]".to_owned(), slot),
+                    },
+                };
+                properties.insert(key, slot);
             }
             branches.push(HookBranchShape::Object(properties));
         }
@@ -212,7 +269,7 @@ pub(super) fn collect_hook_branch_shapes(
                     ArrayElement::Value(item) => {
                         properties.insert(
                             index.to_string(),
-                            hook_field_for_value(
+                            hook_slot_for_value(
                                 file,
                                 function,
                                 analysis,
@@ -229,15 +286,7 @@ pub(super) fn collect_hook_branch_shapes(
             }
             branches.push(HookBranchShape::Array(properties));
         }
-        _ => branches.push(HookBranchShape::Direct(hook_slot_for_value(
-            file,
-            function,
-            analysis,
-            known_bindings,
-            known_hooks,
-            value,
-            &mut BTreeSet::new(),
-        ))),
+        _ => branches.push(whole_result()),
     }
     visiting.remove(&value);
 }

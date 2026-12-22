@@ -1,9 +1,11 @@
 mod hook_branches;
 mod hook_constants;
 mod hook_layout;
+mod hook_snapshots;
 use hook_branches::collect_hook_branch_shapes;
 mod reexports;
 use hook_constants::*;
+use hook_snapshots::*;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -99,10 +101,35 @@ pub(crate) fn run_core_with_hook_contracts(
                 if known.contains(&binding) || reassigned.contains(&binding) {
                     continue;
                 }
-                let Some(HirInstructionKind::Call(call)) = function
+                let mut source = function
                     .instruction_for_result(value)
-                    .map(|instruction| &instruction.kind)
-                else {
+                    .map(|instruction| &instruction.kind);
+                // `const count = useCounter().count` binds the accessor, as destructuring does.
+                let member = match source {
+                    Some(HirInstructionKind::Read { place }) => {
+                        match place.projections.as_slice() {
+                            [
+                                member @ (Projection::StaticProperty {
+                                    optional: false, ..
+                                }
+                                | Projection::Index {
+                                    optional: false, ..
+                                }),
+                            ] => {
+                                let PlaceBase::Value(result) = place.base else {
+                                    continue;
+                                };
+                                source = function
+                                    .instruction_for_result(result)
+                                    .map(|instruction| &instruction.kind);
+                                Some(member)
+                            }
+                            _ => continue,
+                        }
+                    }
+                    _ => None,
+                };
+                let Some(HirInstructionKind::Call(call)) = source else {
                     continue;
                 };
                 let Some(shape) = hook_info_for_call(&core.hir, function, call, &facts.hooks)
@@ -112,14 +139,20 @@ pub(crate) fn run_core_with_hook_contracts(
                 if hook_info_is_empty(&shape) {
                     continue;
                 }
-                added.push(fict_hir::RuntimeBindingFact {
-                    binding,
-                    kind: if shape.direct_accessor.is_some() {
-                        fict_hir::RuntimeBindingKind::Accessor
-                    } else {
-                        fict_hir::RuntimeBindingKind::Container
-                    },
-                });
+                let kind = match (member, shape.direct_accessor) {
+                    (None, Some(_)) => fict_hir::RuntimeBindingKind::Accessor,
+                    (None, None) => fict_hir::RuntimeBindingKind::Container,
+                    (Some(_), Some(_)) => continue,
+                    (Some(member), None) => {
+                        let Some(property) =
+                            ImportedHookReturn::from(&shape).resolve_property(member)
+                        else {
+                            continue;
+                        };
+                        fict_hir::RuntimeBindingKind::HookBinding(property.kind)
+                    }
+                };
+                added.push(fict_hir::RuntimeBindingFact { binding, kind });
             }
         }
         let (pattern_bindings, pattern_diagnostics) =
@@ -824,12 +857,14 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
         let Some(analysis) = function_analysis(core, function.id) else {
             continue;
         };
-        if let HookReturnInference::Conflict { slots, span, .. } =
+        if let HookReturnInference::Conflict { problems, .. } =
             infer_hook_return(&core.hir, function, analysis, &facts.exports, &facts.hooks)
         {
-            facts.diagnostics.push(hook_conflict_diagnostic(
-                &core.hir, function, binding, &slots, span,
-            ));
+            facts.diagnostics.extend(
+                problems
+                    .iter()
+                    .map(|problem| hook_return_diagnostic(&core.hir, function, binding, problem)),
+            );
         }
     }
     facts.namespaces = collect_local_namespaces(frontend, &facts.exports, &facts.hooks);
@@ -1065,6 +1100,8 @@ fn is_fict_runtime_source(source: &str) -> bool {
 enum HookSlotShape {
     Plain,
     Accessor(ReactiveExportKind),
+    /// Setup computes the slot from reactive state, in the expression at this position.
+    Snapshot(Option<SourceSpan>),
     Conflict,
 }
 
@@ -1081,9 +1118,25 @@ enum HookReturnInference {
     Consistent(HookReturnInfo),
     Conflict {
         safe: HookReturnInfo,
+        problems: Vec<HookReturnProblem>,
+    },
+}
+
+/// Why callers cannot rely on part of a hook result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum HookReturnProblem {
+    /// Branches disagree about a slot, or an accessor sits below the flat contract.
+    Shape {
         slots: Vec<String>,
         span: Option<SourceSpan>,
     },
+    /// Setup computes these slots once from reactive state.
+    Snapshot {
+        slots: Vec<String>,
+        span: Option<SourceSpan>,
+    },
+    /// Setup evaluates a reactive test once to select a `return` statement.
+    Selection(SourceSpan),
 }
 
 impl HookReturnInference {
@@ -1169,11 +1222,41 @@ fn infer_hook_return(
             None => branches.push(HookBranchShape::Direct(HookSlotShape::Plain)),
         }
     }
-    summarize_hook_branches(&branches, first_return_span)
+    let selection = selecting_test(file, function, analysis, known_bindings, known_hooks);
+    summarize_hook_branches(&branches, first_return_span, selection)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn hook_slot_for_value(
+    file: &HirFile,
+    function: &HirFunction,
+    analysis: &FunctionPassAnalysis,
+    known_bindings: &BTreeMap<BindingId, ReactiveExportKind>,
+    known_hooks: &BTreeMap<BindingId, HookReturnInfo>,
+    value: ValueId,
+    visiting: &mut BTreeSet<ValueId>,
+) -> HookSlotShape {
+    let shape = classify_hook_slot(
+        file,
+        function,
+        analysis,
+        known_bindings,
+        known_hooks,
+        value,
+        visiting,
+    );
+    if shape == HookSlotShape::Plain
+        && !is_replayed(file, function)
+        && is_setup_snapshot(file, function, analysis, known_bindings, known_hooks, value)
+    {
+        HookSlotShape::Snapshot(function.values[value.as_usize()].origin.primary_span)
+    } else {
+        shape
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn classify_hook_slot(
     file: &HirFile,
     function: &HirFunction,
     analysis: &FunctionPassAnalysis,
@@ -1193,6 +1276,7 @@ fn hook_slot_for_value(
         .instruction_for_result(value)
         .map(|instruction| &instruction.kind)
         && let [projection] = place.projections.as_slice()
+        && !reads_derived_container(function, known_bindings, place)
     {
         let initializer = match place.base {
             PlaceBase::Value(value) => Some(value),
@@ -1232,7 +1316,7 @@ fn hook_slot_for_value(
                 return match slot {
                     Ok(Some(kind)) => HookSlotShape::Accessor(kind),
                     Ok(None) => HookSlotShape::Plain,
-                    Err(()) => HookSlotShape::Conflict,
+                    Err(conflict) => conflict,
                 };
             }
         }
@@ -1260,7 +1344,7 @@ fn hook_slot_for_value(
             // An opaque ordinary spread nested in a plain field has no published offsets.
             // Inspect its values for known accessors instead of inferring a top-level layout.
             let mut nested = |value| {
-                hook_field_for_value(
+                hook_slot_for_value(
                     file,
                     function,
                     analysis,
@@ -1283,8 +1367,12 @@ fn hook_slot_for_value(
                         kind: ObjectPropertyKind::Init,
                         prototype_setter: false,
                         ..
+                    } => nested(*value),
+                    ObjectEntry::Spread { value, .. } => {
+                        nested(*value)
+                            || !is_replayed(file, function)
+                                && runs_reactive_function(file, function, *value)
                     }
-                    | ObjectEntry::Spread { value, .. } => nested(*value),
                     _ => false,
                 }),
                 _ => unreachable!(),
@@ -1294,6 +1382,19 @@ fn hook_slot_for_value(
             } else {
                 HookSlotShape::Plain
             }
+        }
+        Some(HirInstructionKind::Conditional { test, .. })
+            if !is_replayed(file, function)
+                && reads_reactive_state(
+                    file,
+                    function,
+                    analysis,
+                    known_bindings,
+                    known_hooks,
+                    *test,
+                ) =>
+        {
+            HookSlotShape::Snapshot(function.values[value.as_usize()].origin.primary_span)
         }
         Some(HirInstructionKind::Conditional {
             consequent,
@@ -1340,24 +1441,24 @@ fn hook_slot_for_value(
             left,
             right,
         }) => {
-            let left_slot = hook_slot_for_value(
-                file,
-                function,
-                analysis,
-                known_bindings,
-                known_hooks,
-                *left,
-                visiting,
-            );
-            let right_slot = hook_slot_for_value(
-                file,
-                function,
-                analysis,
-                known_bindings,
-                known_hooks,
-                *right,
-                visiting,
-            );
+            let mut operand = |operand| {
+                let slot = hook_slot_for_value(
+                    file,
+                    function,
+                    analysis,
+                    known_bindings,
+                    known_hooks,
+                    operand,
+                    visiting,
+                );
+                if !is_replayed(file, function) && is_value_read(file, function, operand, slot) {
+                    HookSlotShape::Snapshot(function.values[value.as_usize()].origin.primary_span)
+                } else {
+                    slot
+                }
+            };
+            let left_slot = operand(*left);
+            let right_slot = operand(*right);
             match operator {
                 BinaryOperator::LogicalAnd => match known_truthiness(function, *left, left_slot) {
                     Some(true) => right_slot,
@@ -1417,63 +1518,13 @@ fn hook_slot_for_value(
     shape
 }
 
-#[allow(clippy::too_many_arguments)]
-fn hook_field_for_value(
-    file: &HirFile,
-    function: &HirFunction,
-    analysis: &FunctionPassAnalysis,
-    known_bindings: &BTreeMap<BindingId, ReactiveExportKind>,
-    known_hooks: &BTreeMap<BindingId, HookReturnInfo>,
-    value: ValueId,
-    visiting: &mut BTreeSet<ValueId>,
-) -> HookSlotShape {
-    let shape = hook_slot_for_value(
-        file,
-        function,
-        analysis,
-        known_bindings,
-        known_hooks,
-        value,
-        visiting,
-    );
-    if shape == HookSlotShape::Plain
-        && function
-            .instruction_for_result(value)
-            .is_some_and(|instruction| {
-                matches!(
-                    instruction.kind,
-                    HirInstructionKind::Binary { .. }
-                        | HirInstructionKind::Unary { .. }
-                        | HirInstructionKind::TemplateLiteral { .. }
-                        | HirInstructionKind::Conditional { .. }
-                )
-            })
-        && analysis.dependencies.value_dependencies[value.as_usize()]
-            .iter()
-            .any(|path| {
-                path.local().is_some_and(|local| {
-                    function.locals[local.as_usize()]
-                        .binding
-                        .is_some_and(|binding| known_bindings.contains_key(&binding))
-                        || analysis
-                            .scopes
-                            .bindings
-                            .iter()
-                            .any(|fact| fact.name.local == local)
-                })
-            })
-    {
-        HookSlotShape::Conflict
-    } else {
-        shape
-    }
-}
-
 fn merge_hook_slots(left: HookSlotShape, right: HookSlotShape) -> HookSlotShape {
-    if left == right {
-        left
-    } else {
-        HookSlotShape::Conflict
+    match (left, right) {
+        _ if left == right => left,
+        (snapshot @ HookSlotShape::Snapshot(_), _) | (_, snapshot @ HookSlotShape::Snapshot(_)) => {
+            snapshot
+        }
+        _ => HookSlotShape::Conflict,
     }
 }
 
@@ -1503,127 +1554,140 @@ fn hook_branch_from_info(info: &HookReturnInfo) -> HookBranchShape {
 fn summarize_hook_branches(
     branches: &[HookBranchShape],
     span: Option<SourceSpan>,
+    selection: Option<SourceSpan>,
 ) -> HookReturnInference {
     if branches.is_empty() {
         return HookReturnInference::None;
     }
     let mut info = HookReturnInfo::default();
     let mut conflicts = Vec::new();
+    let mut snapshots = Vec::new();
+    let mut first_snapshot = None;
+    let mut record = |slot: String, conflict| match conflict {
+        HookSlotShape::Snapshot(position) => {
+            first_snapshot = first_snapshot.or(position);
+            snapshots.push(slot);
+        }
+        _ => conflicts.push(slot),
+    };
 
-    let direct_relevant = branches.iter().any(|branch| {
-        matches!(
-            branch,
-            HookBranchShape::Direct(HookSlotShape::Accessor(_) | HookSlotShape::Conflict)
-        )
-    });
-    if direct_relevant {
-        match consistent_hook_slot(branches.iter().map(|branch| match branch {
-            HookBranchShape::Direct(slot) => *slot,
-            HookBranchShape::Object(_) | HookBranchShape::Array(_) => HookSlotShape::Plain,
-        })) {
+    let direct = |branch: &HookBranchShape| match branch {
+        HookBranchShape::Direct(slot) => *slot,
+        HookBranchShape::Object(_) | HookBranchShape::Array(_) => HookSlotShape::Plain,
+    };
+    if branches
+        .iter()
+        .any(|branch| direct(branch) != HookSlotShape::Plain)
+    {
+        match consistent_hook_slot(branches.iter().map(direct)) {
             Ok(Some(kind)) => info.direct_accessor = Some(kind),
             Ok(None) => {}
-            Err(()) => conflicts.push("the return value".to_owned()),
+            Err(conflict) => record("the return value".to_owned(), conflict),
         }
     }
 
+    let object = |branch: &HookBranchShape, key: &str| match branch {
+        HookBranchShape::Object(properties) => {
+            properties.get(key).copied().unwrap_or(HookSlotShape::Plain)
+        }
+        HookBranchShape::Direct(_) | HookBranchShape::Array(_) => HookSlotShape::Plain,
+    };
     let object_keys: BTreeSet<_> = branches
         .iter()
         .filter_map(|branch| match branch {
             HookBranchShape::Object(properties) => Some(properties),
             HookBranchShape::Direct(_) | HookBranchShape::Array(_) => None,
         })
-        .flat_map(|properties| properties.iter())
-        .filter_map(|(key, slot)| {
-            matches!(slot, HookSlotShape::Accessor(_) | HookSlotShape::Conflict)
-                .then_some(key.clone())
-        })
+        .flatten()
+        .filter_map(|(key, slot)| (*slot != HookSlotShape::Plain).then_some(key.clone()))
         .collect();
     for key in object_keys {
-        match consistent_hook_slot(branches.iter().map(|branch| {
-            match branch {
-                HookBranchShape::Object(properties) => properties
-                    .get(&key)
-                    .copied()
-                    .unwrap_or(HookSlotShape::Plain),
-                HookBranchShape::Direct(_) | HookBranchShape::Array(_) => HookSlotShape::Plain,
-            }
-        })) {
+        match consistent_hook_slot(branches.iter().map(|branch| object(branch, &key))) {
             Ok(Some(kind)) => {
                 info.object_props.insert(key, kind);
             }
             Ok(None) => {}
-            Err(()) => conflicts.push(format!("{key:?}")),
+            Err(conflict) => record(format!("{key:?}"), conflict),
         }
     }
 
+    let array = |branch: &HookBranchShape, key: &str| match branch {
+        HookBranchShape::Array(properties) => {
+            properties.get(key).copied().unwrap_or(HookSlotShape::Plain)
+        }
+        HookBranchShape::Direct(_) | HookBranchShape::Object(_) => HookSlotShape::Plain,
+    };
     let array_keys: BTreeSet<_> = branches
         .iter()
         .filter_map(|branch| match branch {
             HookBranchShape::Array(properties) => Some(properties),
             HookBranchShape::Direct(_) | HookBranchShape::Object(_) => None,
         })
-        .flat_map(|properties| properties.iter())
-        .filter_map(|(key, slot)| {
-            matches!(slot, HookSlotShape::Accessor(_) | HookSlotShape::Conflict)
-                .then_some(key.clone())
-        })
+        .flatten()
+        .filter_map(|(key, slot)| (*slot != HookSlotShape::Plain).then_some(key.clone()))
         .collect();
     for key in array_keys {
-        match consistent_hook_slot(branches.iter().map(|branch| {
-            match branch {
-                HookBranchShape::Array(properties) => properties
-                    .get(&key)
-                    .copied()
-                    .unwrap_or(HookSlotShape::Plain),
-                HookBranchShape::Direct(_) | HookBranchShape::Object(_) => HookSlotShape::Plain,
-            }
-        })) {
+        match consistent_hook_slot(branches.iter().map(|branch| array(branch, &key))) {
             Ok(Some(kind)) => {
                 info.array_props.insert(key, kind);
             }
             Ok(None) => {}
-            Err(()) => conflicts.push(format!("[{key}]")),
+            Err(conflict) => record(format!("[{key}]"), conflict),
         }
     }
 
-    if conflicts.is_empty() {
-        if hook_info_is_empty(&info) {
-            HookReturnInference::None
-        } else {
-            HookReturnInference::Consistent(info)
-        }
-    } else {
-        HookReturnInference::Conflict {
-            safe: info,
+    let mut problems = Vec::new();
+    if !conflicts.is_empty() {
+        problems.push(HookReturnProblem::Shape {
             slots: conflicts,
             span,
+        });
+    }
+    if !snapshots.is_empty() {
+        problems.push(HookReturnProblem::Snapshot {
+            slots: snapshots,
+            span: first_snapshot.or(span),
+        });
+    }
+    problems.extend(selection.map(HookReturnProblem::Selection));
+    if !problems.is_empty() {
+        HookReturnInference::Conflict {
+            safe: info,
+            problems,
         }
+    } else if hook_info_is_empty(&info) {
+        HookReturnInference::None
+    } else {
+        HookReturnInference::Consistent(info)
     }
 }
 
+/// The accessor kind that every branch gives a slot, or the reason that they do not agree.
 fn consistent_hook_slot(
     slots: impl IntoIterator<Item = HookSlotShape>,
-) -> Result<Option<ReactiveExportKind>, ()> {
+) -> Result<Option<ReactiveExportKind>, HookSlotShape> {
     let mut accessor = None;
     let mut saw_plain = false;
+    let mut conflict = None;
     for slot in slots {
         match slot {
             HookSlotShape::Plain => saw_plain = true,
             HookSlotShape::Accessor(kind) => {
                 if accessor.is_some_and(|current| current != kind) {
-                    return Err(());
+                    conflict.get_or_insert(HookSlotShape::Conflict);
                 }
                 accessor = Some(kind);
             }
-            HookSlotShape::Conflict => return Err(()),
+            HookSlotShape::Snapshot(_) => return Err(slot),
+            HookSlotShape::Conflict => {
+                conflict.get_or_insert(HookSlotShape::Conflict);
+            }
         }
     }
     if accessor.is_some() && saw_plain {
-        Err(())
-    } else {
-        Ok(accessor)
+        conflict.get_or_insert(HookSlotShape::Conflict);
     }
+    conflict.map_or(Ok(accessor), Err)
 }
 
 fn hook_info_for_call(
@@ -1691,6 +1755,12 @@ fn classify_value(
             .bindings
             .iter()
             .find(|fact| fact.name == name)
+            .filter(|fact| {
+                !matches!(
+                    fact.kind,
+                    ReactiveBindingKind::Alias | ReactiveBindingKind::Derived
+                ) || !is_reassigned(file, function, name.local)
+            })
             .and_then(|fact| reactive_binding_kind(fact.kind))
     {
         return Some(kind);
@@ -1727,6 +1797,17 @@ fn classify_value(
     }
 }
 
+/// A reassigned local is plain storage. A hook returns its value, not an accessor, even if the
+/// last assignment read reactive state.
+fn is_reassigned(file: &HirFile, function: &HirFunction, local: fict_hir::LocalId) -> bool {
+    fict_reactivity::reassigned_locals(function).contains(&local)
+        || function.locals[local.as_usize()]
+            .binding
+            .is_some_and(|binding| {
+                fict_emit::collect_captured_write_bindings(file).contains(&binding)
+            })
+}
+
 fn reactive_binding_kind(kind: ReactiveBindingKind) -> Option<ReactiveExportKind> {
     match kind {
         ReactiveBindingKind::State => Some(ReactiveExportKind::Signal),
@@ -1759,28 +1840,47 @@ fn hook_annotation(frontend: &FrontendSummary, function: &HirFunction) -> Option
         .map(hook_info_from_annotation)
 }
 
-fn hook_conflict_diagnostic(
+fn hook_return_diagnostic(
     file: &HirFile,
     function: &HirFunction,
     binding: BindingId,
-    slots: &[String],
-    span: Option<SourceSpan>,
+    problem: &HookReturnProblem,
 ) -> Diagnostic {
     let hook_name = file
         .bindings
         .get(binding.as_usize())
         .map_or("<anonymous hook>", |binding| binding.display_name.as_str());
+    let (message, help, span) = match problem {
+        HookReturnProblem::Shape { slots, span } => (
+            format!(
+                "Hook {hook_name:?} returns {} with an unsupported or inconsistent accessor shape; slots must be flat and consistently be plain values or the same reactive accessor kind across branches",
+                slots.join(", ")
+            ),
+            "return a direct accessor or a flat object/tuple with the same signal, memo, or store shape from every branch; move nested accessors to top-level return members",
+            *span,
+        ),
+        HookReturnProblem::Snapshot { slots, span } => (
+            format!(
+                "Hook {hook_name:?} computes {} from reactive state while setup runs; callers keep that value and do not see later changes",
+                slots.join(", ")
+            ),
+            "assign the computed value to a `const` and return the `const`, which stays live, or return an intentional snapshot with untrack(() => ...)",
+            *span,
+        ),
+        HookReturnProblem::Selection(test) => (
+            format!(
+                "Hook {hook_name:?} chooses what it returns under a reactive condition, but setup makes the choice only once"
+            ),
+            "return one derived `const` that makes the choice, such as `const view = open ? full : compact`, or let the caller branch in JSX",
+            Some(*test),
+        ),
+    };
     let mut diagnostic = Diagnostic::new(
         DiagnosticCode::new("FICT-H002").expect("hook conflict diagnostic literal"),
         DiagnosticSeverity::Warning,
-        format!(
-            "Hook {hook_name:?} returns {} with an unsupported or inconsistent accessor shape; slots must be flat and consistently be plain values or the same reactive accessor kind across branches",
-            slots.join(", ")
-        ),
+        message,
     )
-    .with_help(
-        "return a direct accessor or a flat object/tuple with the same signal, memo, or store shape from every branch; move nested accessors to top-level return members",
-    )
+    .with_help(help)
     .with_guarantee_class(GuaranteeClass::Fallback);
     if let Some(primary) = span.or(function.origin.primary_span) {
         diagnostic = diagnostic.with_primary_span(primary);

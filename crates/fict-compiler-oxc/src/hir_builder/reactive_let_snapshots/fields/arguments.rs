@@ -172,7 +172,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                 if !seen.insert(symbol) {
                     continue;
                 }
-                let path = literal_members::binding_path(pattern, symbol).unwrap_or_default();
+                let path = literal_members::slot_path(pattern, symbol).unwrap_or_default();
                 for r in self
                     .semantic
                     .symbol_references(symbol)

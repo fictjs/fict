@@ -1538,6 +1538,18 @@ pub struct ResourceInputPlan {
 pub type LocalGetterMap =
     std::collections::BTreeMap<BindingId, std::collections::BTreeMap<Vec<String>, FunctionId>>;
 
+/// What a derived declaration needs from the setup code after it. The derivation runs when it is
+/// first read and again when its inputs change, but it must produce the value setup asked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DerivationPlan {
+    /// Plain locals that setup writes again later. The derivation keeps the value each local had
+    /// at the declaration.
+    pub kept_locals: Vec<BindingId>,
+    /// Expression statements that only edit the declared container. They run inside the
+    /// derivation, so every rebuilt container is edited before anything reads it.
+    pub edits: Vec<crate::SourceSpan>,
+}
+
 /// Complete OXC-independent HIR for one source file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HirFile {
@@ -1563,6 +1575,16 @@ pub struct HirFile {
     pub runtime_bindings: Vec<RuntimeBindingFact>,
     /// Object field positions that a mixed resource argument must capture at the call site.
     pub resource_input_snapshots: std::collections::BTreeMap<crate::SourceSpan, ResourceInputPlan>,
+    /// Setup code around a derived declaration that takes part when the derivation runs.
+    pub derivations: std::collections::BTreeMap<BindingId, DerivationPlan>,
+    /// Hooks without state of their own whose only uses are direct calls in this file. Each call
+    /// runs again when an input changes, so what these hooks return stays live.
+    pub replayed_hooks: std::collections::BTreeSet<BindingId>,
+    /// Values returned by hooks that read reactive state inside a function that setup runs for
+    /// them, as `total()` or `items.map(scale)` do. Callers get a one-time snapshot.
+    pub returned_reads: std::collections::BTreeSet<crate::SourceSpan>,
+    /// State that nothing can write after setup. A value computed from it cannot become stale.
+    pub settled_state: std::collections::BTreeSet<BindingId>,
     /// Lexical bindings read by proven synchronous calls and accessors inside an expression.
     pub synchronous_reads: std::collections::BTreeMap<crate::SourceSpan, SynchronousReads>,
     /// Reading these stable literal properties invokes the corresponding local getter.

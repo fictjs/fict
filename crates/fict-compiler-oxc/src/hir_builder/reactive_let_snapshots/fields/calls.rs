@@ -150,9 +150,64 @@ impl<'a> LetSnapshots<'_, 'a> {
             .contains_key(&function)
     }
 
+    /// Direct calls and synchronous callback sites of `function`, also when an object, a pattern
+    /// or the result of a local factory holds it.
+    pub(in crate::hir_builder::reactive_let_snapshots) fn calls_of(
+        &self,
+        function: NodeId,
+    ) -> Vec<(&'a CallExpression<'a>, Option<usize>)> {
+        let callers = self.callers.get_or_init(|| {
+            let mut callers = BTreeMap::<_, Vec<_>>::new();
+            for node in self.semantic.nodes().iter() {
+                if let AstKind::CallExpression(call) = node.kind()
+                    && let Some(target) =
+                        literal_members::possible_function(self.semantic, &call.callee)
+                {
+                    callers.entry(target.node_id()).or_default().push(call);
+                }
+            }
+            callers
+        });
+        let mut calls = literal_members::local_calls(self.semantic, function);
+        for &call in callers.get(&function).into_iter().flatten() {
+            if !calls.iter().any(|(known, _)| known.span == call.span) {
+                calls.push((call, None));
+            }
+        }
+        calls
+    }
+
+    /// The possible values of each argument, for the calls that name `function` statically.
+    pub(in crate::hir_builder::reactive_let_snapshots) fn projected_arguments(
+        &self,
+        function: NodeId,
+    ) -> Vec<(NodeId, &[Vec<&'a Expression<'a>>])> {
+        let fields = self.fields.get_or_init(|| self.index());
+        let calls = fields.calls.get(&function).into_iter().flatten();
+        calls
+            .map(|projected| (projected.call.node_id(), projected.args.as_slice()))
+            .collect()
+    }
+
     // A transfer from an already tracked binding starts with a known
     // source. Other writes must prove a reactive read at an actual site.
     pub(in crate::hir_builder::reactive_let_snapshots) fn setup_sites(
+        &self,
+        node: NodeId,
+        home: NodeId,
+        value: Option<&'a Expression<'a>>,
+    ) -> BTreeSet<u32> {
+        let key = (node, home, value.map(Expression::node_id));
+        if let Some(known) = self.answers.sites.borrow().get(&key) {
+            return known.clone();
+        }
+        let sites = self.find_setup_sites(node, home, value);
+        let mut answers = self.answers.sites.borrow_mut();
+        answers.insert(key, sites.clone());
+        sites
+    }
+
+    fn find_setup_sites(
         &self,
         node: NodeId,
         home: NodeId,
@@ -190,7 +245,8 @@ impl<'a> LetSnapshots<'_, 'a> {
             let fields = self.fields.get_or_init(|| self.index());
             let projected = fields.calls.get(&function).map_or(&[][..], Vec::as_slice);
             let resolved: BTreeSet<_> = projected.iter().map(|p| p.call.node_id()).collect();
-            let direct = literal_members::local_calls(self.semantic, function)
+            let direct = self
+                .calls_of(function)
                 .into_iter()
                 .filter(|(c, _)| !resolved.contains(&c.node_id()))
                 .map(|(c, callback)| (c, callback, None));
@@ -292,10 +348,14 @@ impl<'a> LetSnapshots<'_, 'a> {
                             }
                             if p.pattern.get_binding_identifier().is_some() {
                                 pending.push((site, Some(input)));
-                            } else if ids
-                                .iter()
-                                .any(|&id| self.pattern_reads_source(id, p.node_id.get(), input))
-                            {
+                            } else if ids.iter().any(|&id| {
+                                self.pattern_reads_source(
+                                    id,
+                                    p.node_id.get(),
+                                    input,
+                                    &mut BTreeSet::new(),
+                                )
+                            }) {
                                 pending.push((site, None));
                             }
                         }

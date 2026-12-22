@@ -539,9 +539,22 @@ also reported when such a local is read by JSX (other than event handlers and `r
 `$memo`/`$effect` callback, a component's returned value, or a value a hook returns unchanged.
 This covers bindings introduced by object or array destructuring, reads through local synchronous
 functions, loop accumulation (`total += item * count`) and callbacks such as `forEach`. An
-explicit snapshot uses the `untrack` export from Fict, including its import aliases. Writes inside control
-flow that already forms a reactive region are reported by the control-flow form of this diagnostic
-instead.
+explicit snapshot uses the `untrack` export from Fict, including its import aliases. A write whose
+value is constant but which runs only under a reactive condition (`active && (cls = 'on')`) is
+reported as well. Writes inside control flow that already forms a reactive region are reported by
+the control-flow form of this diagnostic instead.
+Arrays, objects and collections that setup edits follow the same rule. The diagnostic is reported
+when an edit depends on reactive state but the container is created only once
+(`const seen = new Set(); seen.add(id)`), when setup edits a derived container in a statement that
+cannot run with its derivation, when setup changes a local or container that a derived value
+already read, and when a derived value changes a local declared outside it. Replacing the props
+parameter of a component with a copy (`props = { size: 'md', ...props }`) is reported too.
+Some initializers cannot run again, so their `const` keeps the value of setup: an assignment or
+member update (`const result = (total = count)`), code whose reads the compiler does not follow
+(methods and fields of a class declared in the component, generators, functions that a hook or
+local factory returned), and an expression that calls a hook and reads the returned accessor in one
+step (`useCart().total + 1`). They are reported when a reactive consumer reads the result.
+`docs/reactivity-semantics.md` lists the setup writes and hook results that stay live.
 
 **Impact:** Opt-out builds permit this unsupported shape; they do not guarantee that it remains
 reactive. A predicate may be evaluated only during component setup. For example,
@@ -550,7 +563,11 @@ shapes can execute broader code paths or remount branch output, so DOM identity 
 guaranteed either. Use opt-out only to investigate a boundary, not as a reactivity fix.
 
 **Fix:** For a reassigned local, compute the value as a derived `const` (for example with
-`reduce`) or directly in JSX, or take an explicit `untrack(() => value)` snapshot. Otherwise use
+`reduce`) or directly in JSX, or take an explicit `untrack(() => value)` snapshot. For a container,
+build it from its reactive inputs in one derived `const`, and make later edits before anything
+reads it. For component props, use `mergeProps(defaults, props)`. For a hook result, declare it or
+one of its members first (`const { total } = useCart()`). For code the compiler does not follow,
+call it in JSX or replace it with a plain function. Otherwise use
 supported `if-return` / `switch-return` / equivalent `try` return shapes, or
 expression-only branching in JSX (`cond ? <A/> : <B/>`, logical expressions). In hooks, read a
 region output inside a returned closure/accessor or rewrite the branch as a derived expression;
@@ -842,6 +859,15 @@ The hook metadata contract supports a direct accessor or one flat object/tuple l
 An inline nested return such as `return { nested: { count } }` also reports H002 when
 `count` remains an accessor. Expose it as a top-level member, or return an explicit
 callback such as `return { nested: { read: () => count } }` and call it at the consumer.
+An accessor behind a computed key (`return { [name]: count }`) is reported as well, because
+callers cannot learn which member holds it.
+
+H002 also reports results that setup computes once. A hook body runs once for each caller, so a
+value computed in the `return` from reactive state, directly or through a function that setup runs
+for it, never changes for the caller. The same is true for a `return` that a reactive condition
+selects. Hooks that keep no state of their own and are only called in their own file run again when
+their arguments change, so they are not reported, and neither is an explicit `count()` read or a
+value that depends only on state that nothing can write after setup.
 
 Consumer destructuring must also preserve that contract. Flat object/tuple
 patterns support renaming and tuple holes. Defaults, rest, computed keys and
@@ -867,6 +893,16 @@ return flag ? { count: count() } : { count: 'off' }
 
 // Always the same accessor kind:
 return flag ? { count } : { count: () => 'off' }
+```
+
+Assign a computed or selected value to a `const` and return the `const`:
+
+```ts
+function useCart() {
+  let items = $state<Item[]>([])
+  const label = items.length > 9 ? '9+' : String(items.length)
+  return { label } // live; `return { label: String(items.length) }` reports FICT-H002
+}
 ```
 
 ### FICT-H003: Imported hook metadata unavailable

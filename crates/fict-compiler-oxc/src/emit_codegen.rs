@@ -259,6 +259,17 @@ pub fn emit_program_with_trace(
         allocator: &allocator,
         creations: &creations.expressions,
         derived_creations: &creations.derived_bindings,
+        derived_edits: creations
+            .derived_bindings
+            .iter()
+            .flat_map(|(&binding, creation)| {
+                creation
+                    .edits
+                    .iter()
+                    .map(move |span| ((span.start(), span.end()), binding))
+            })
+            .collect(),
+        moved_edits: BTreeMap::new(),
         semantic_identities: &identities,
         iteration_writes: identities.iteration_writes(&program, emit),
         jsx_getter_reads: &jsx_getter_reads,
@@ -296,6 +307,7 @@ pub fn emit_program_with_trace(
         matched_prop_reads: BTreeSet::new(),
         matched_reads: BTreeSet::new(),
         matched_mutations: BTreeSet::new(),
+        authored_mutations: BTreeSet::new(),
         matched_vnodes: BTreeSet::new(),
         matched_components: BTreeSet::new(),
         matched_component_roots: BTreeSet::new(),
@@ -355,6 +367,27 @@ pub fn emit_program_with_trace(
                 ),
             );
         }
+    }
+    for edit in
+        rewriter
+            .derived_edits
+            .keys()
+            .copied()
+            .chain(rewriter.moved_edits.values().flatten().map(|edit| {
+                let span = edit.span();
+                (span.start, span.end)
+            }))
+    {
+        diagnostics.push(
+            emit_error(
+                "FICT-OXC-EMIT-DERIVED-EDIT",
+                "an edit of a derived container has no derivation to run in",
+                GuaranteeClass::Internal,
+            )
+            .with_primary_span(
+                SourceSpan::new(edit.0, edit.1).expect("ordered derived edit location"),
+            ),
+        );
     }
     for location in creations.expressions.keys() {
         if !rewriter.matched_creations.contains(location) {
@@ -1021,6 +1054,10 @@ struct CreationRewrite {
 struct DerivedCreationRewrite {
     hook_source: Option<fict_hir::ImportedReactiveKind>,
     rewrite: CreationRewrite,
+    /// Names of plain locals whose value at the declaration the accessor keeps.
+    kept_locals: Vec<String>,
+    /// Expression statements that run inside the derivation.
+    edits: Vec<SourceSpan>,
     origin: SourceSpan,
     inline_compiler_names: bool,
     inline_user_names: bool,
@@ -1393,6 +1430,12 @@ fn creation_rewrites(
                 .then(|| devtools_source_label(source, filename, span.start())),
             };
             if let Some(slot) = derived_slot {
+                let (kept_locals, edits) = match operation {
+                    EmitOperation::CreateDerived {
+                        kept_locals, edits, ..
+                    } => (kept_locals.clone(), edits.clone()),
+                    _ => Default::default(),
+                };
                 let Some(binding) = function
                     .slots
                     .iter()
@@ -1409,6 +1452,12 @@ fn creation_rewrites(
                     );
                     continue;
                 };
+                // An inlined initializer would lose the locals and edits of its declaration.
+                let inline = emit.optimize
+                    && function.kind != FunctionKind::Hook
+                    && helper.is_some()
+                    && kept_locals.is_empty()
+                    && edits.is_empty();
                 if rewrites
                     .derived_bindings
                     .insert(
@@ -1420,13 +1469,10 @@ fn creation_rewrites(
                             },
                             rewrite,
                             origin: span,
-                            inline_compiler_names: emit.optimize
-                                && function.kind != FunctionKind::Hook
-                                && helper.is_some(),
-                            inline_user_names: emit.optimize
-                                && emit.inline_derived_memos
-                                && function.kind != FunctionKind::Hook
-                                && helper.is_some(),
+                            inline_compiler_names: inline,
+                            inline_user_names: inline && emit.inline_derived_memos,
+                            kept_locals,
+                            edits,
                         },
                     )
                     .is_some()
@@ -2777,6 +2823,9 @@ struct AstRewriter<'a, 'emit> {
     allocator: &'a Allocator,
     creations: &'emit BTreeMap<(u32, u32), CreationRewrite>,
     derived_creations: &'emit BTreeMap<BindingId, DerivedCreationRewrite>,
+    /// Statements that edit a derived container, and the container each of them runs with.
+    derived_edits: BTreeMap<(u32, u32), BindingId>,
+    moved_edits: BTreeMap<BindingId, Vec<Statement<'a>>>,
     semantic_identities: &'emit SemanticIdentities,
     iteration_writes: BTreeSet<(u32, u32)>,
     props: &'emit BTreeMap<(u32, u32), PropsRewrite>,
@@ -2808,6 +2857,8 @@ struct AstRewriter<'a, 'emit> {
     matched_prop_reads: BTreeSet<(u32, u32)>,
     matched_reads: BTreeSet<(u32, u32)>,
     matched_mutations: BTreeSet<(u32, u32)>,
+    /// Edits that run inside the derivation of their container, where it is a plain value.
+    authored_mutations: BTreeSet<(u32, u32)>,
     matched_vnodes: BTreeSet<(u32, u32)>,
     matched_components: BTreeSet<(u32, u32)>,
     matched_component_roots: BTreeSet<(u32, u32)>,
@@ -3131,6 +3182,13 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
             let authored = statements.take_in(&self.allocator);
             let mut rewritten = ArenaVec::with_capacity_in(authored.len(), &self.allocator);
             for statement in authored {
+                if let Statement::ExpressionStatement(edit) = &statement {
+                    let span = edit.expression.span();
+                    if let Some(binding) = self.derived_edits.remove(&(span.start, span.end)) {
+                        self.moved_edits.entry(binding).or_default().push(statement);
+                        continue;
+                    }
+                }
                 rewritten.push(self.rewrite_derived_class_declaration(statement));
             }
             *statements = rewritten;
@@ -3283,6 +3341,7 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
         let authored = declaration.declarations.take_in(&self.allocator);
         let mut rewritten = ArenaVec::new_in(&self.allocator);
         for declarator in authored {
+            let edits = self.edits_of(&declarator);
             rewritten.extend(semantic_identity::rewrite_derived_declarator(
                 self.allocator,
                 declarator,
@@ -3291,6 +3350,15 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
                 &mut self.matched_derived_creations,
                 &mut self.diagnostics,
                 |value, span| {
+                    if let Some((name, edits)) = edits {
+                        return semantic_identity::edited_getter_expression(
+                            self.allocator,
+                            &name,
+                            value,
+                            edits,
+                            span,
+                        );
+                    }
                     self.resources.initializer(
                         self.allocator,
                         self.vnode_prop_helper,
@@ -3419,7 +3487,8 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
             }
             return;
         }
-        if let Some(rewrite) = self.mutations.get(&location).cloned()
+        if !self.authored_mutations.contains(&location)
+            && let Some(rewrite) = self.mutations.get(&location).cloned()
             && self.rewrite_mutation(expression, rewrite)
         {
             self.matched_mutations.insert(location);
@@ -3597,6 +3666,35 @@ impl<'a> AstRewriter<'a, '_> {
             None,
             &AstBuilder::new(self.allocator),
         )
+    }
+
+    /// The statements that run with a derived declaration, after rewriting their own reads.
+    fn edits_of(
+        &mut self,
+        declarator: &VariableDeclarator<'a>,
+    ) -> Option<(String, Vec<Statement<'a>>)> {
+        let BindingPattern::BindingIdentifier(identifier) = &declarator.id else {
+            return None;
+        };
+        let binding = self
+            .semantic_identities
+            .binding_for_symbol(identifier.symbol_id.get()?)?;
+        let mut edits = self.moved_edits.remove(&binding)?;
+        for edit in &mut edits {
+            let span = edit.span();
+            let within = |location: &(u32, u32)| span.start <= location.0 && location.1 <= span.end;
+            // Inside the derivation the name is the container itself, not its accessor. The
+            // statement edits nothing else.
+            self.matched_reads
+                .extend(self.reads.iter().filter_map(|(location, read)| {
+                    (read.binding == Some(binding) && within(location)).then_some(*location)
+                }));
+            let edits = self.mutations.keys().copied().filter(within);
+            self.authored_mutations.extend(edits.clone());
+            self.matched_mutations.extend(edits);
+            self.visit_statement(edit);
+        }
+        Some((identifier.name.to_string(), edits))
     }
 
     fn rewrite_derived_class_declaration(&self, statement: Statement<'a>) -> Statement<'a> {

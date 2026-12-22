@@ -1915,9 +1915,20 @@ mod tests {
             fingerprint: "sha256:hooks-client".into(),
         };
         input.metadata.push(snapshot());
+        // `useCount() + 1` keeps the value of setup, so a strict build rejects it.
+        input.options.strict_guarantee = false;
 
         let result = compile(input);
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        assert_eq!(
+            result
+                .diagnostics
+                .iter()
+                .map(|diagnostic| (diagnostic.code.as_str(), diagnostic.severity))
+                .collect::<Vec<_>>(),
+            [("FICT-R006", DiagnosticSeverity::Warning)],
+            "{:?}",
+            result.diagnostics
+        );
         assert!(
             result.code.contains("const count = useCount()"),
             "{}",

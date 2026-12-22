@@ -169,7 +169,8 @@ test('object and array function entries remain lazy while eager entries run at c
       'fn-body',
       'array-arrow-body',
       'array-fn-body',
-      'reactive-iife:2',
+      // A derived value keeps the plain local that its declaration read, as setup would.
+      'reactive-iife:1',
       'setter-body',
     ],
     count: 3,

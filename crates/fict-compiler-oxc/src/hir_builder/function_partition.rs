@@ -237,6 +237,63 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         }
     }
 
+    /// `const total = readTotal()` depends on a module store that only the callee names.
+    /// Dependencies are versioned through function locals, so capture such bindings too.
+    pub(super) fn capture_synchronous_reads(&mut self) {
+        let mut captures = BTreeSet::new();
+        for (span, reads) in &self.synchronous_reads {
+            let owner = &self.functions[self.function_owner_for_span(*span).as_usize()];
+            if !matches!(owner.kind, FunctionKind::Component | FunctionKind::Hook) {
+                continue;
+            }
+            captures.extend(
+                reads
+                    .bindings
+                    .iter()
+                    .filter(|binding| !owner.locals.iter().any(|l| l.binding == Some(**binding)))
+                    .map(|binding| (owner.id, *binding)),
+            );
+        }
+        let scoping = self.semantic.scoping();
+        for (owner, binding) in captures {
+            let Some(source_binding) = self.frontend.bindings.iter().find(|candidate| {
+                self.old_to_new.get(&candidate.id.index()).copied() == Some(binding)
+            }) else {
+                continue;
+            };
+            // The state of a hook belongs to each call of the hook. Its callers see only what the
+            // hook returns.
+            let declared =
+                scoping.symbol_scope_id(SymbolId::from_usize(source_binding.id.as_usize()));
+            let scope =
+                OxcScopeId::from_usize(self.function_facts[owner.as_usize()].scope.as_usize());
+            if !scoping.scope_ancestors(scope).any(|s| s == declared) {
+                continue;
+            }
+            let function = &mut self.functions[owner.as_usize()];
+            let local = HirLocal {
+                id: LocalId::new(count_u32(function.locals.len())),
+                binding: Some(binding),
+                scope: function.scope,
+                kind: LocalKind::Capture,
+                declaration_kind: DeclarationKind::Generated,
+                debug_name: Some(source_binding.display_name.clone()),
+                origin: Origin::source(source_binding.declaration_span),
+            };
+            function.blocks[0].instructions.push(HirInstruction {
+                result: None,
+                kind: HirInstructionKind::Declare {
+                    local: local.id,
+                    declaration_kind: local.declaration_kind,
+                    initializer: None,
+                },
+                semantics: InstructionSemantics::PURE_EAGER,
+                origin: local.origin,
+            });
+            function.locals.push(local);
+        }
+    }
+
     pub(super) fn index_function_owners(&mut self) {
         self.function_children = vec![Vec::new(); self.function_facts.len()];
         for function in &self.function_facts {
