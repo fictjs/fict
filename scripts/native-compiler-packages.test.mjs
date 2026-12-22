@@ -199,17 +199,19 @@ function attachNativeAttestationFixtures({ target, bundleDirectory, sourceRevisi
 test('defines eight blocking native targets and two Node runtime lanes', () => {
   assert.equal(NATIVE_COMPILER_TARGETS.length, 8)
   assert.deepEqual(NATIVE_COMPILER_NODE_LANES, ['22.18.0', '24'])
-  assert.equal(nativeBuildMatrix().include.length, 8)
-  assert.equal(nativeRuntimeMatrix().include.length, 16)
-
-  const runtimePairs = new Set(
-    nativeRuntimeMatrix().include.map(entry => `${entry.target}:${entry.node}`),
+  const builds = nativeBuildMatrix().include
+  const runtimes = nativeRuntimeMatrix().include
+  assert.equal(builds.length, 8)
+  const onBuild = builds.filter(entry => entry.certifyOnBuild).map(entry => entry.target)
+  assert.deepEqual(onBuild, ['darwin-arm64'])
+  const scheduledPairs = [
+    ...onBuild.flatMap(target => NATIVE_COMPILER_NODE_LANES.map(node => `${target}:${node}`)),
+    ...runtimes.map(entry => `${entry.target}:${entry.node}`),
+  ]
+  const requiredPairs = NATIVE_COMPILER_TARGETS.flatMap(({ target }) =>
+    NATIVE_COMPILER_NODE_LANES.map(node => `${target}:${node}`),
   )
-  for (const target of NATIVE_COMPILER_TARGETS) {
-    for (const node of NATIVE_COMPILER_NODE_LANES) {
-      assert.ok(runtimePairs.has(`${target.target}:${node}`))
-    }
-  }
+  assert.deepEqual(scheduledPairs.sort(), requiredPairs.sort())
 
   assert.equal(nativeNodeVersionMatchesLane('v22.18.0', '22.18.0'), true)
   assert.equal(nativeNodeVersionMatchesLane('v22.18.1', '22.18.0'), false)

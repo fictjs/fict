@@ -49,6 +49,7 @@ const targetDefinitions = [
     libc: null,
     rustTarget: 'aarch64-apple-darwin',
     runner: 'macos-15',
+    certifyOnBuild: true,
     sourceBinary: 'libfict_compiler_napi.dylib',
   },
   {
@@ -179,6 +180,7 @@ export function nativeBuildMatrix() {
     include: NATIVE_COMPILER_TARGETS.map(definition => ({
       target: definition.target,
       runner: definition.runner,
+      certifyOnBuild: definition.certifyOnBuild ?? false,
       rustTarget: definition.rustTarget,
       binary: path.posix.join('target', definition.rustTarget, 'release', definition.sourceBinary),
       musl: definition.libc === 'musl',
@@ -188,15 +190,16 @@ export function nativeBuildMatrix() {
 
 export function nativeRuntimeMatrix() {
   return {
-    include: NATIVE_COMPILER_TARGETS.flatMap(definition =>
-      NATIVE_COMPILER_NODE_LANES.map(node => ({
+    include: NATIVE_COMPILER_TARGETS.flatMap(definition => {
+      if (definition.certifyOnBuild) return []
+      return NATIVE_COMPILER_NODE_LANES.map(node => ({
         target: definition.target,
         runner: definition.runner,
         node,
         musl: definition.libc === 'musl',
         dockerImage: definition.libc === 'musl' ? `node:${node}-alpine` : null,
-      })),
-    ),
+      }))
+    }),
   }
 }
 

@@ -471,6 +471,29 @@ test('compiler review ancestry fails before the native release fanout', () => {
   assert.match(rootPackage.scripts['release:preflight'], /pnpm test:release-publish-plan/)
 })
 
+test('the build runner certifies both Node lanes against the signed package before upload', () => {
+  const build = releaseWorkflow.slice(
+    releaseWorkflow.indexOf('\n  native-build:'),
+    releaseWorkflow.indexOf('\n  native-runtime:'),
+  )
+  const steps = build.split('\n      - ')
+  const onBuild = steps.filter(step => step.includes('if: matrix.certifyOnBuild'))
+  assert.equal(onBuild.length, 5)
+  assert.match(onBuild[0], /pnpm --filter @fictjs\/compiler build/)
+  assert.match(onBuild[1], /NODE_LANE: '24'\s+run: &native-smoke/)
+  assert.match(onBuild[1], /--node-lane \$\{\{ env\.NODE_LANE \}\}/)
+  assert.match(onBuild[1], /--attestations required/)
+  assert.match(onBuild[1], /-node-\$\{\{ env\.NODE_LANE \}\}\.json/)
+  assert.match(onBuild[2], /uses: actions\/setup-node@[\s\S]*?node-version: '22\.18\.0'/)
+  assert.match(onBuild[3], /NODE_LANE: '22\.18\.0'\s+run: \*native-smoke/)
+  assert.match(onBuild[4], /name: fict-native-evidence-\$\{\{ matrix\.target \}\}/)
+  assert.match(onBuild[4], /native-evidence\/\*\.json/)
+  const verify = build.indexOf('Verify signed native supply-chain bundle')
+  assert.ok(verify >= 0 && verify < build.indexOf(onBuild[0]))
+  assert.ok(build.indexOf(onBuild[4]) < build.indexOf('Upload native platform package'))
+  assert.match(releaseWorkflow, /NODE_LANE: \$\{\{ matrix\.node \}\}\s+run: \*native-smoke/)
+})
+
 test('release aggregates and certifies all revision-bound native runtime evidence', () => {
   assert.equal((releaseWorkflow.match(/--node-lane/g) ?? []).length, 2)
   assert.equal((releaseWorkflow.match(/--expected-revision/g) ?? []).length, 2)

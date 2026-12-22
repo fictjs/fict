@@ -246,6 +246,44 @@ jobs:
           --attestations required
           --sbom-closure true
 
+      # Reuse the allocated macOS arm64 runner. Each lane still gets a fresh consumer.
+      - name: Build JavaScript facade for runtime certification
+        if: matrix.certifyOnBuild
+        run: pnpm --filter @fictjs/compiler build
+
+      - name: Certify the signed package on Node 24
+        if: matrix.certifyOnBuild
+        env:
+          NODE_LANE: '24'
+        run: &native-smoke >-
+          node scripts/native-compiler-package-smoke.mjs
+          --target ${{ matrix.target }}
+          --bundle "${{ runner.temp }}/native-package"
+          --node-lane ${{ env.NODE_LANE }}
+          --expected-revision ${{ github.sha }}
+          --attestations required
+          --evidence "${{ runner.temp }}/native-evidence/${{ matrix.target }}-node-${{ env.NODE_LANE }}.json"
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        if: matrix.certifyOnBuild
+        with:
+          node-version: '22.18.0'
+
+      - name: Certify the signed package on Node 22.18.0
+        if: matrix.certifyOnBuild
+        env:
+          NODE_LANE: '22.18.0'
+        run: *native-smoke
+
+      - name: Upload both runtime evidence documents
+        if: matrix.certifyOnBuild
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: fict-native-evidence-${{ matrix.target }}
+          path: ${{ runner.temp }}/native-evidence/*.json
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Upload native platform package
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
@@ -291,14 +329,9 @@ jobs:
 
       - name: Clean-install and execute ESM/CJS on the native host
         if: ${{ !matrix.musl }}
-        run: >-
-          node scripts/native-compiler-package-smoke.mjs
-          --target ${{ matrix.target }}
-          --bundle "${{ runner.temp }}/native-package"
-          --node-lane ${{ matrix.node }}
-          --expected-revision ${{ github.sha }}
-          --attestations required
-          --evidence "${{ runner.temp }}/native-evidence/${{ matrix.target }}-node-${{ matrix.node }}.json"
+        env:
+          NODE_LANE: ${{ matrix.node }}
+        run: *native-smoke
 
       - name: Clean-install and execute ESM/CJS in musl
         if: matrix.musl

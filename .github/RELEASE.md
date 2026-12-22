@@ -324,6 +324,12 @@ are one release unit. Their versions must match exactly. The release workflow:
 7. publishes every pending tarball in dependency order, waiting for registry
    visibility after each package; all native packages precede `@fictjs/compiler`.
 
+The macOS arm64 build job keeps its runner for both Node versions to avoid
+two additional waits for scarce hosted runners. Each version installs the
+signed tarball in a fresh consumer project. The two JSON records share the
+`fict-native-evidence-darwin-arm64` artifact. The other seven targets run
+separate jobs for each Node version. Certification still requires all 16 records.
+
 An accepted `npm publish` does not mean the version is already installable.
 [npm's publish-time scanning](https://github.blog/changelog/2026-07-28-npm-publish-time-malware-scanning-and-dual-use-metadata/)
 can delay availability by 15 minutes or longer. The publisher waits up to
