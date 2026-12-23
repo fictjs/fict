@@ -7,7 +7,10 @@ import {
 import { createEffect, createPostEffect } from './effect'
 import { isDev } from './environment'
 import type { HookContext } from './hooks'
+import { claims } from './hydration'
 import { createMemo } from './memo'
+import { prepareChild } from './prepare-child'
+import { scopeHost } from './resume-context'
 import {
   createSignal,
   type SignalAccessor,
@@ -62,7 +65,8 @@ export function __fictUseMemo<T>(
   const resolvedSlot = typeof optionsOrSlot === 'number' ? optionsOrSlot : slot
   const index = resolvedSlot ?? ctx.cursor++
   if (!ctx.slots[index]) {
-    ctx.slots[index] = createMemo(fn, options)
+    // Whoever reads the value inserts its JSX, not the first reader.
+    ctx.slots[index] = createMemo(claims || scopeHost ? () => prepareChild(fn) : fn, options)
   }
   return ctx.slots[index] as ComputedAccessor<T>
 }

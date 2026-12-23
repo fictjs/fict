@@ -300,6 +300,20 @@ impl JsxNode {
     }
 }
 
+/// The time between the evaluation of a JSX value and its insertion.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum JsxInsertion {
+    /// The scope that evaluates the value inserts it.
+    #[default]
+    Direct,
+    /// Setup keeps the value for a later insertion.
+    Later,
+    /// Setup reads the value as a DOM element.
+    Element,
+    /// Only the caller of the function knows.
+    Caller,
+}
+
 /// JSX template owned by one function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JsxTemplate {
@@ -312,8 +326,8 @@ pub struct JsxTemplate {
     /// Whether the complete source expression contains short-fragment syntax, including inside
     /// embedded child/attribute expressions represented by adapter-owned values.
     pub contains_fragment: bool,
-    /// Defer eager children, materialize observed DOM, or inherit the caller's insertion mode.
-    pub before_insertion: Option<bool>,
+    /// When the consumer inserts the value.
+    pub insertion: JsxInsertion,
     /// Source provenance for the complete template.
     pub origin: Origin,
 }

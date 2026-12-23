@@ -171,12 +171,12 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
       let committed = false
       try {
         const ownerDocument = root.ownerDocument ?? document
-        const createValue = () => materializeChild(value, createElement, ownerDocument)
-
-        const newNode =
+        const newNode = untrack(() =>
           isHydratingActive() && initialHydrating
-            ? hydrateChildren(node, () => untrack(createValue))
-            : untrack(createValue)
+            ? // The array path of `createElement` keeps claimed nodes in their parent.
+              hydrateChildren(node, () => createElement(isReactive(value) ? [value] : value))
+            : materializeChild(value, createElement, ownerDocument),
+        )
 
         nodes = toNodeArray(newNode, ownerDocument)
         ownedNodes = nodes

@@ -105,9 +105,9 @@ import {
   type RootContext,
 } from './lifecycle'
 import { toNodeArray } from './node-ops'
-import { prepareChild, preparingOwner } from './prepare-child'
+import { prepareChild, preparingElement, preparingOwner } from './prepare-child'
 import { createPropsProxy, proxyProps, unwrapProps } from './props'
-import { runComponentRender } from './render-phase'
+import { isComponentRenderActive, runComponentRender } from './render-phase'
 import { tryRollback } from './rollback'
 import {
   scopeHost,
@@ -116,7 +116,13 @@ import {
 } from './resume-context'
 import { untrack } from './scheduler'
 import { syncSelectValue } from './select-value'
-import { computed, isAsyncRejection, registerAsyncRejection, withAsyncErrorScope } from './signal'
+import {
+  computed,
+  isAsyncRejection,
+  isTracking,
+  registerAsyncRejection,
+  withAsyncErrorScope,
+} from './signal'
 import { bindSSRRoot } from './ssr-current'
 import type { DOMElement, FictNode, FictVNode } from './types'
 import { vnodePropSource } from './vnode-reconcile'
@@ -452,15 +458,25 @@ export function createElementInParentNamespace(node: FictNode, parent: Node): DO
   return createElementWithContext(node, namespace, ownerDocument)
 }
 
-/** @internal Compiler/runtime namespace guard for polymorphic component roots. */
+/**
+ * @internal Compiler/runtime namespace guard for polymorphic component roots.
+ * `beforeInsertion` is `true` for a value that setup keeps for later, `false` for one that setup
+ * reads as an element, and `null` in a function that both setup and an insertion can call.
+ */
 function elementNamespaceMatches(
   tagName: string,
   expectedNamespace: ElementNamespaceContext,
-  beforeInsertion?: boolean,
+  beforeInsertion?: boolean | null,
 ): boolean {
-  // Early JSX values must claim their server DOM in the consumer's insertion scope.
   const owner = currentRoot
-  if ((beforeInsertion ?? owner === preparingOwner) && (scopeHost?.isSSR() || isHydratingActive()))
+  // Early JSX values must claim their server DOM in the consumer's insertion scope.
+  if (
+    (scopeHost?.isSSR() || isHydratingActive()) &&
+    (beforeInsertion ??
+      (owner === preparingOwner
+        ? !preparingElement
+        : beforeInsertion === null && isComponentRenderActive() && !isTracking()))
+  )
     return false
   const namespace = owner?.renderNamespace ?? null
   // A root with no inherited DOM context keeps the compiler's standalone

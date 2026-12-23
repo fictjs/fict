@@ -19,11 +19,11 @@ use fict_hir::{
     HirTerminator, HirValue, ImportPhase, ImportedHookMember, ImportedHookReturn,
     ImportedReactiveKind, ImportedReactiveMember, ImportedReactiveMemberMatch,
     InstructionSemantics, IterationKind, JavaScriptString, JsxAttribute, JsxAttributeValue,
-    JsxChild, JsxElement, JsxElementName, JsxExpressionKind, JsxListExpression, JsxListReceiver,
-    JsxNode, JsxTemplate, LiteralValue, LocalId, LocalKind, ModuleExport, ModuleLocalExport,
-    ModulePlan, MutationEffect, NumberLiteral, ObjectEntry, ObjectPropertyKind, Origin,
-    PatternSummary, PropertyKey, Purity, ReactiveCallKind, ReactiveScopeHost, ReactiveScopeKind,
-    RegionId, ScopeId, ScopeKind, StateMethodCallSemantics, StateReceiverKind,
+    JsxChild, JsxElement, JsxElementName, JsxExpressionKind, JsxInsertion, JsxListExpression,
+    JsxListReceiver, JsxNode, JsxTemplate, LiteralValue, LocalId, LocalKind, ModuleExport,
+    ModuleLocalExport, ModulePlan, MutationEffect, NumberLiteral, ObjectEntry, ObjectPropertyKind,
+    Origin, PatternSummary, PropertyKey, Purity, ReactiveCallKind, ReactiveScopeHost,
+    ReactiveScopeKind, RegionId, ScopeId, ScopeKind, StateMethodCallSemantics, StateReceiverKind,
     StructuredSourceHint, StructuredSourceKind, SyntaxFragment, SyntaxFragmentId,
     SyntaxFragmentKind, SyntaxSummary, TaggedTemplateQuasi, TemplateId, TerminatorKind,
     UnaryOperator, UpdateOperator, ValueId, ValueKind, assumed_read_method_message,
@@ -5031,7 +5031,15 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             owner,
             root,
             contains_fragment: jsx.contains_fragment,
-            before_insertion: jsx.before_insertion,
+            insertion: match jsx.insertion {
+                // The runtime calls a component where it inserts the output.
+                JsxInsertion::Caller
+                    if self.functions[owner.as_usize()].kind == FunctionKind::Component =>
+                {
+                    JsxInsertion::Direct
+                }
+                insertion => insertion,
+            },
             origin: Origin::source(jsx.span),
         });
         self.push_value(
@@ -6760,7 +6768,7 @@ fn authored_free_names(semantic: &Semantic<'_>) -> Vec<String> {
 
 #[derive(Debug, Clone)]
 struct JsxFact {
-    before_insertion: Option<bool>,
+    insertion: JsxInsertion,
     owner: FunctionId,
     span: SourceSpan,
     root: RawJsxNode,
@@ -7483,7 +7491,7 @@ impl<'a> Visit<'a> for JsxCollector<'_> {
         walk_jsx_element(&mut fragments, element);
         self.roots.push(JsxFact {
             owner,
-            before_insertion: eager_jsx::before_insertion(self.semantic, element.node_id.get()),
+            insertion: eager_jsx::insertion(self.semantic, element.node_id.get()),
             span: source_span(element.span),
             root: raw_jsx_element(self.scoping, self.known_arrays, self.aliases, element),
             contains_fragment: fragments.found,
@@ -7501,7 +7509,7 @@ impl<'a> Visit<'a> for JsxCollector<'_> {
         }
         self.roots.push(JsxFact {
             owner,
-            before_insertion: eager_jsx::before_insertion(self.semantic, fragment.node_id.get()),
+            insertion: eager_jsx::insertion(self.semantic, fragment.node_id.get()),
             span: source_span(fragment.span),
             root: raw_jsx_fragment(self.scoping, self.known_arrays, self.aliases, fragment),
             contains_fragment: true,

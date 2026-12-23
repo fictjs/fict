@@ -265,7 +265,8 @@ function mergePropsImpl<T extends Record<string, unknown>>(
   }
 
   const resolveSource = (src: MergeSource<T>): T | undefined => {
-    const value = isPropGetter(src) ? src() : src
+    // A lookup of any key evaluates the whole object, before its values are inserted.
+    const value = isPropGetter(src) ? prepareChild(src) : src
     if (value == null) return undefined
     return unwrapProps(Object(value) as T)
   }

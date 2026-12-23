@@ -16,7 +16,12 @@ struct RewriteMatchState {
     list_reads: BTreeSet<(u32, u32)>,
 }
 impl<'a> AstRewriter<'a, '_> {
-    pub(super) fn wrap_prepared_call(&self, expression: &mut Expression<'a>, helper: &str) {
+    pub(super) fn wrap_prepared_call(
+        &self,
+        expression: &mut Expression<'a>,
+        helper: &str,
+        element: bool,
+    ) {
         let span = expression.span();
         let builder = AstBuilder::new(self.allocator);
         let prepare = Expression::new_static_member_expression(
@@ -48,14 +53,13 @@ impl<'a> AstRewriter<'a, '_> {
             expression.take_in(&self.allocator),
             span,
         );
-        *expression = Expression::new_call_expression(
-            span,
-            callee,
-            NONE,
-            ArenaVec::from_array_in([Argument::from(callback)], &self.allocator),
-            false,
-            &builder,
-        );
+        let mut arguments = ArenaVec::from_array_in([Argument::from(callback)], &self.allocator);
+        if element {
+            let element = Expression::new_boolean_literal(span, true, &builder);
+            arguments.push(Argument::from(element));
+        }
+        *expression =
+            Expression::new_call_expression(span, callee, NONE, arguments, false, &builder);
     }
     pub(super) fn stage_vnode_key(
         &mut self,
@@ -283,7 +287,7 @@ impl<'a> AstRewriter<'a, '_> {
         self.context_declarations = context_snapshot;
         self.active_vnode_reactive_local
             .clone_from(&clone.reactive_helper);
-        let before_insertion = clone.before_insertion;
+        let insertion = clone.insertion;
         let optimized = self.lower_template_clone_optimized(clone, jsx, span);
         self.active_vnode_reactive_local = previous_reactive;
         self.merge_rewrite_match_state(fallback_matches);
@@ -308,11 +312,13 @@ impl<'a> AstRewriter<'a, '_> {
                 &builder,
             )),
         ]);
-        if let Some(prepared) = before_insertion {
-            arguments.push(Argument::from(Expression::new_boolean_literal(
-                span, prepared, &builder,
-            )));
-        }
+        let mode = match insertion {
+            JsxInsertion::Direct => None,
+            JsxInsertion::Later => Some(Expression::new_boolean_literal(span, true, &builder)),
+            JsxInsertion::Element => Some(Expression::new_boolean_literal(span, false, &builder)),
+            JsxInsertion::Caller => Some(Expression::new_null_literal(span, &builder)),
+        };
+        arguments.extend(mode.map(Argument::from));
         let condition =
             Expression::new_call_expression(span, callee, NONE, arguments, false, &builder);
         Expression::new_conditional_expression(span, condition, optimized, fallback, &builder)

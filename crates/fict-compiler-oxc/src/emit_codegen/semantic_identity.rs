@@ -29,7 +29,7 @@ pub(super) struct SemanticIdentities {
     references: BTreeMap<ReferenceId, BindingId>,
     writes: BTreeSet<ReferenceId>,
     pub(super) var_ranges: BTreeMap<SymbolId, Span>,
-    pub(super) prepared_calls: BTreeSet<(u32, u32)>,
+    pub(super) prepared_calls: BTreeMap<(u32, u32), bool>,
     reserved_names: BTreeSet<String>,
 }
 
@@ -60,7 +60,7 @@ impl SemanticIdentities {
             prepared_calls: if collect_prepared_calls {
                 crate::hir_builder::eager_jsx::prepared_calls(&built.semantic)
             } else {
-                BTreeSet::new()
+                BTreeMap::new()
             },
             var_ranges: reserved_names.var_ranges,
             reserved_names: reserved_names.names,

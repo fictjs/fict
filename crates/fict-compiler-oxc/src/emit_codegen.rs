@@ -16,8 +16,8 @@ use fict_emit::{
     EventOptions, PropsOperation, ReactiveSlotKind, RuntimeHelper,
 };
 use fict_hir::{
-    BindingId, CompoundAssignmentOperator, FunctionKind, JavaScriptString, LiteralValue,
-    TemplateId, UpdateOperator,
+    BindingId, CompoundAssignmentOperator, FunctionKind, JavaScriptString, JsxInsertion,
+    LiteralValue, TemplateId, UpdateOperator,
 };
 use oxc::{
     allocator::{Allocator, Box as ArenaBox, CloneIn, TakeIn, Vec as ArenaVec},
@@ -1977,7 +1977,7 @@ struct TemplateSource {
 }
 #[derive(Debug, Clone)]
 struct CloneRewrite {
-    before_insertion: Option<bool>,
+    insertion: JsxInsertion,
     factory: String,
     root: String,
     namespace: DomNamespace,
@@ -2184,7 +2184,7 @@ fn template_rewrites(emit: &EmitProgram, helper_names: &HelperNames<'_>) -> Temp
                 EmitOperation::CloneTemplate {
                     template,
                     target,
-                    before_insertion,
+                    insertion,
                     namespace_helper,
                     reactive_helper,
                     fragment_helper,
@@ -2248,7 +2248,7 @@ fn template_rewrites(emit: &EmitProgram, helper_names: &HelperNames<'_>) -> Temp
                         .insert(
                             location,
                             CloneRewrite {
-                                before_insertion: *before_insertion,
+                                insertion: *insertion,
                                 factory: factory.clone(),
                                 root: (*root).to_owned(),
                                 namespace: *namespace,
@@ -3538,7 +3538,7 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
         let Expression::Identifier(identifier) = expression else {
             walk_mut::walk_expression(self, expression);
             if let Some(helper) = self.namespace_helper
-                && self.semantic_identities.prepared_calls.contains(&location)
+                && let Some(&element) = self.semantic_identities.prepared_calls.get(&location)
                 && matches!(
                     expression,
                     Expression::CallExpression(_) | Expression::ArrayExpression(_)
@@ -3547,7 +3547,7 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
                 && !expression_contains_direct_await(expression)
                 && !expression_contains_direct_yield(expression)
             {
-                self.wrap_prepared_call(expression, helper);
+                self.wrap_prepared_call(expression, helper, element);
             }
             return;
         };

@@ -18,6 +18,8 @@ If no boundary handles the error (handler returns `false` or there is no boundar
   - handled errors keep streaming active and complete normally;
   - unhandled async errors (for example Suspense token rejection without a boundary) trigger `onError` and abort the stream.
 - `renderToStream` (`mode: 'all'`): unhandled errors reject readiness and abort output.
+- Hydration: a boundary that shows its fallback in the server HTML renders its content again in the
+  browser. The content replaces the fallback if it succeeds; otherwise the fallback stays.
 
 ## ErrorBoundary API
 

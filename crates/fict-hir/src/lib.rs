@@ -38,7 +38,7 @@ pub use ir::{
 };
 pub use jsx::{
     JsxAttribute, JsxAttributeValue, JsxChild, JsxElement, JsxElementName, JsxExpressionKind,
-    JsxListExpression, JsxListReceiver, JsxNode, JsxTemplate,
+    JsxInsertion, JsxListExpression, JsxListReceiver, JsxNode, JsxTemplate,
 };
 pub use module::{
     ModuleExport, ModuleLocalExport, ModulePlan, print_module_plan, verify_module_plan,

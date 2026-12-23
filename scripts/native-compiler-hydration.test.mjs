@@ -65,7 +65,7 @@ const uses = {
     expression: name => `view_${name}(n)`,
   },
 }
-const lib = `import {$state, Fragment, hydrate, render} from 'fict';
+const lib = `import {$state, Fragment, createContext, hydrate, render, useContext} from 'fict';
   import {renderToString} from '@fictjs/ssr';
   const items=[1,2,3];
   function Card(props){return <section>{props.head}{props.children}</section>}
@@ -99,6 +99,27 @@ const run = `
   });
 `
 
+async function expectHydration(code, modules, ignored = /^$/) {
+  const steps = [{ kind: 'record', label: 'hydrated' }]
+  for (const n of [2, 0, 3, 1])
+    steps.push(
+      { kind: 'call', exportName: 'update', arguments: [n] },
+      { kind: 'record', label: `n=${n}` },
+    )
+  const trace = await executeDomCommonJs(code, {
+    modules,
+    mountExport: 'mount',
+    observeExport: 'observe',
+    steps,
+  })
+  assert.deepEqual(
+    trace.flatMap(({ label, value }) =>
+      value.filter(failure => !ignored.test(failure)).map(failure => `${label} ${failure}`),
+    ),
+    [],
+  )
+}
+
 for (const [use, { declare, child, expression }] of Object.entries(uses)) {
   for (const imported of [false, true]) {
     for (const fineGrainedDom of [true, false]) {
@@ -122,23 +143,151 @@ for (const [use, { declare, child, expression }] of Object.entries(uses)) {
           ${run}`,
           { fineGrainedDom },
         )
-        const steps = [{ kind: 'record', label: 'hydrated' }]
-        for (const n of [2, 0, 3, 1])
-          steps.push(
-            { kind: 'call', exportName: 'update', arguments: [n] },
-            { kind: 'record', label: `n=${n}` },
-          )
-        const trace = await executeDomCommonJs(code, {
-          modules: { './views': compile(views, { fineGrainedDom }) },
-          mountExport: 'mount',
-          observeExport: 'observe',
-          steps,
-        })
-        assert.deepEqual(
-          trace.flatMap(({ label, value }) => value.map(failure => `${label} ${failure}`)),
-          [],
-        )
+        await expectHydration(code, { './views': compile(views, { fineGrainedDom }) })
       })
     }
   }
 }
+
+// JSX that setup gets from a function and inserts later. Only the caller of the function knows that.
+const functions = `const Tag=props=><b>{props.n}</b>;
+  export const icon=x=><b>{x}</b>;
+  export const text=x=><>{x}<i>{x}</i></>;
+  export const make=()=>x=><b>{x}</b>;
+  export const set={icon:x=><b>{x}</b>, tag:x=><Tag n={x}/>};
+  export const Icons=createContext(set);
+  export function useIcon(x){return <b>{x}</b>}
+`
+const sources = {
+  helper: 'icon',
+  fragment: 'text',
+  curried: 'make()',
+  member: 'set.icon',
+  component: 'set.tag',
+  prop: 'props.icon',
+  context: 'useContext(Icons).icon',
+  hook: 'useIcon',
+}
+const kept = {
+  constant: ['const v=@;', 'v'],
+  choice: ['const v=props.n>0?@:null;', 'v'],
+  object: ['const o={v:@,w:1};', 'o.v'],
+  array: ['const v=[@,<i>s</i>];', 'v'],
+  list: ['const v=[1,2].map(()=>@);', 'v'],
+  variable: ['let v=null;if(props.n>0)v=@;', 'v'],
+}
+const insertions = {
+  child: '<div>x{@}</div>',
+  guarded: '<div>{props.n}{@&&<p>{@}</p>}</div>',
+  prop: '<div>{props.n}<Card head={@}>x</Card></div>',
+  children: '<div><Card>{props.n}{@}</Card></div>',
+  rest: '<div><Rest head={@} title="t"/></div>',
+  forwarded: '<div><Pass><Card>{@}</Card></Pass></div>',
+  item: '<div>{[@, <i>z</i>]}</div>',
+}
+for (const [source, call] of Object.entries(sources)) {
+  for (const imported of [false, true]) {
+    test(`hydrates JSX that setup keeps for later (${source}, imported=${imported})`, async () => {
+      // Hooks take plain values here and cannot run in a branch or a callback.
+      const hook = source === 'hook'
+      const apps = Object.entries(kept)
+        .filter(([keep]) => !hook || ['constant', 'object', 'array'].includes(keep))
+        .flatMap(([keep, [setup, value]]) =>
+          Object.entries(insertions).flatMap(([place, jsx]) =>
+            (hook ? ['1'] : ['1', 'props.n']).map(argument => [
+              `${argument} ${keep} ${place}`,
+              setup.replaceAll('@', `${call}(${argument})`),
+              jsx.replaceAll('@', value),
+            ]),
+          ),
+        )
+      const views = `import {createContext} from 'fict'; ${functions}`
+      for (const fineGrainedDom of [true, false]) {
+        const code = compile(
+          `${lib}
+          function Rest(props){const {head, ...rest}=props;return <section {...rest}>{head&&<h1>{head}</h1>}</section>}
+          ${imported ? `import {icon,text,make,set,Icons,useIcon} from './views'` : functions}
+          ${apps.map(([, setup, jsx], i) => `function View${i}(props){${setup}return ${jsx}}`).join('\n')}
+          ${apps.map((_, i) => `function App${i}(){let n=$state(start);sets.push(v=>{n=v});return <Icons.Provider value={set}><View${i} n={n} icon={x=><b>{x}</b>}/></Icons.Provider>}`).join('\n')}
+          const apps={${apps.map(([name], i) => `${JSON.stringify(name)}:App${i}`).join(',')}};
+          ${run}`,
+          { fineGrainedDom },
+        )
+        await expectHydration(code, { './views': compile(views, { fineGrainedDom }) })
+      }
+    })
+  }
+}
+
+test('hydrates props that a component passes on as one object', async () => {
+  const apps = [
+    ['element', 'function W(props){return <section {...props}/>}'],
+    ['rest', 'function W({head, ...rest}){return <div><h1>{head}</h1><section {...rest}/></div>}'],
+    [
+      'component',
+      'function Inner(p){return <section>{p.head}{p.children}</section>} function W(props){return <Inner {...props}/>}',
+    ],
+  ]
+  for (const fineGrainedDom of [true, false]) {
+    for (const [name, wrapper] of apps) {
+      const head = name === 'element' ? '' : ' head={icon(n)}'
+      const code = compile(
+        `${lib} ${functions} ${wrapper}
+        function App(){let n=$state(start);sets.push(v=>{n=v});
+          return <main>{n}<W${head}>{items.slice(0, n).map(i => <i key={i}>{i}</i>)}{icon(n)}</W></main>}
+        const apps={App}; ${run}`,
+        { fineGrainedDom },
+      )
+      await expectHydration(code)
+    }
+  }
+})
+
+test('hydrates JSX in an object that is spread into a component', async () => {
+  const objects = {
+    property: '{head:icon(n)}',
+    choice: '{head:n>0&&icon(n)}',
+    children: '{children:text(n)}',
+    member: '{head:set.icon(n)}',
+  }
+  const apps = Object.entries(objects).flatMap(([name, object]) => [
+    [name, `<Card {...${object}}/>`],
+    [`${name} in a branch`, `{n<3&&<Card {...${object}}/>}`],
+  ])
+  for (const fineGrainedDom of [true, false]) {
+    const code = compile(
+      `${lib} ${functions}
+      ${apps.map(([, jsx], i) => `function App${i}(){let n=$state(start);sets.push(v=>{n=v});return <div>{n}${jsx}</div>}`).join('\n')}
+      const apps={${apps.map(([name], i) => `${JSON.stringify(name)}:App${i}`).join(',')}};
+      ${run}`,
+      { fineGrainedDom },
+    )
+    await expectHydration(code)
+  }
+})
+
+test('hydrates JSX that setup uses as an element', async () => {
+  const uses = {
+    method: 'badge.classList.add("new");',
+    property: 'badge.title="new";',
+    text: 'const text=badge.textContent; badge.title=text;',
+    helper: 'mark(badge);',
+  }
+  const sources = { imported: 'icon(1)', member: 'set.icon(1)', prop: 'props.icon(1)' }
+  const apps = Object.entries(sources).flatMap(([source, call]) =>
+    Object.entries(uses).map(([use, statement]) => [`${source} ${use}`, call, statement]),
+  )
+  const code = compile(
+    `${lib} import {icon,set} from './views'; const mark=el=>{el.title='marked'};
+    ${apps.map(([, call, statement], i) => `function View${i}(props){const badge=${call};${statement}return <div>{props.n}{badge}</div>}`).join('\n')}
+    ${apps.map((_, i) => `function App${i}(){let n=$state(start);sets.push(v=>{n=v});return <View${i} n={n} icon={icon}/>}`).join('\n')}
+    const apps={${apps.map(([name], i) => `${JSON.stringify(name)}:App${i}`).join(',')}};
+    ${run}`,
+  )
+  // Such an element exists before its place in the page, so it replaces the one from the server.
+  await expectHydration(
+    code,
+    { './views': compile(`import {createContext} from 'fict'; ${functions}`) },
+    /replaced server elements|\[fict\/hydration\]/,
+  )
+})

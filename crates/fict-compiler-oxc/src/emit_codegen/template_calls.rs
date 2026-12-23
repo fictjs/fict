@@ -55,8 +55,8 @@ fn html_template(
     };
     let location = (el.span.start, el.span.end);
     let clone = clones.get(&location)?;
-    (clone.namespace == DomNamespace::Html && clone.before_insertion != Some(true))
-        .then_some(location)
+    let direct = !matches!(clone.insertion, JsxInsertion::Later | JsxInsertion::Caller);
+    (clone.namespace == DomNamespace::Html && direct).then_some(location)
 }
 
 impl Plan {

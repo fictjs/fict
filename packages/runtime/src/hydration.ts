@@ -418,8 +418,8 @@ export function claimSuspenseRange(): { start: Comment; end: Comment } | null {
   return claimMarkerRange('fict:suspense-start', 'fict:suspense-end', 'Suspense', true)
 }
 
-export function claimChildRange(): { start: Comment; end: Comment } | null {
-  return claimMarkerRange('fict:child-start', 'fict:child', 'reactive child', false)
+export function claimChildRange(required: boolean): { start: Comment; end: Comment } | null {
+  return claimMarkerRange('fict:child-start', 'fict:child', 'reactive child', required)
 }
 
 export function claimVNodeRange(): { start: Comment; end: Comment } | null {

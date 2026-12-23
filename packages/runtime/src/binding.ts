@@ -1393,7 +1393,8 @@ export function createChildBinding(
   createElementFn: CreateElementFn,
 ): BindingHandle {
   const ownerDocument = parent.ownerDocument ?? document
-  let hydration = claimChildRange()
+  // The fragment of a hydrating array never reaches the page. Only a repair puts new nodes there.
+  let hydration = claimChildRange(parent.nodeType === 11)
   const hydrationRepair = hydration ? null : getPendingHydrationRepairToken()
   const repairFragment = hydrationRepair ? ownerDocument.createDocumentFragment() : undefined
   const start =

@@ -417,7 +417,7 @@ pub enum EmitOperation {
         template: TemplateId,
         source_result: ValueId,
         target: EmitTemporaryId,
-        before_insertion: Option<bool>,
+        insertion: fict_hir::JsxInsertion,
         namespace_helper: Option<RuntimeHelper>,
         reactive_helper: Option<RuntimeHelper>,
         fragment_helper: Option<RuntimeHelper>,

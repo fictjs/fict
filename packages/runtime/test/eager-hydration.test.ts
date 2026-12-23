@@ -26,6 +26,18 @@ const container = (html: string) => {
   return root
 }
 const view = (text: string): FictNode => ({ type: 'b', props: { children: text } })
+const serverHTML = (app: () => FictNode) => {
+  const root = document.createElement('div')
+  __fictEnableSSR(false)
+  try {
+    const stop = render(app, root)
+    const html = root.innerHTML
+    stop()
+    return html
+  } finally {
+    __fictDisableSSR()
+  }
+}
 
 describe('public eager hydration ownership', () => {
   it.each(['title', 'textarea', 'style', 'script'])(
@@ -213,6 +225,69 @@ describe('public eager hydration ownership', () => {
     flush()
     expect(root.firstElementChild?.textContent).toBe('updated')
   })
+
+  it('repairs a missing reactive child range in an array in place', () => {
+    const root = container('<p>tail</p>')
+    const issues: string[] = []
+    const value = createSignal('current')
+    disposers.push(
+      hydrate(() => [reactive(() => value()), { type: 'p', props: { children: 'tail' } }], root, {
+        onHydrationIssue: issue => issues.push(issue.code),
+      }),
+    )
+    expect(root.textContent).toBe('currenttail')
+    expect(issues[0]).toBe('node_type_mismatch')
+    value('updated')
+    flush()
+    expect(root.textContent).toBe('updatedtail')
+  })
+})
+
+describe('hydration of an ErrorBoundary whose content fails', () => {
+  let fails = false
+  const Content = () => {
+    if (fails) throw new Error('failed')
+    return view('content')
+  }
+  const app = (fallback: unknown) => () => [
+    { type: ErrorBoundary, props: { fallback, children: ['a', { type: Content, props: {} }] } },
+    { type: 'i', props: { children: 'tail' } },
+  ]
+
+  it.each([
+    ['the server', true, false, 'acontent'],
+    ['the client', false, true, 'fallback'],
+    ['the server and the client', true, true, 'fallback'],
+  ])('shows the result of the client when it fails on %s', (_, server, client, text) => {
+    for (const fallback of ['fallback', view('fallback'), () => view('fallback')]) {
+      const page = app(fallback) as () => FictNode
+      fails = server
+      const root = container(serverHTML(page))
+      const tail = root.querySelector('i')
+      const bold = root.querySelector('b')
+      fails = client
+      disposers.push(hydrate(page, root, { strictHydration: true }))
+      expect(root.textContent).toBe(`${text}tail`)
+      expect(root.querySelector('i')).toBe(tail)
+      if (server === client) expect(root.querySelector('b')).toBe(bold)
+    }
+  })
+
+  it('removes the hydrated fallback when the boundary resets', () => {
+    let reset!: () => void
+    const page = app((_: unknown, again: () => void) => {
+      reset = again
+      return view('fallback')
+    }) as () => FictNode
+    fails = true
+    const root = container(serverHTML(page))
+    disposers.push(hydrate(page, root, { strictHydration: true }))
+    fails = false
+    reset()
+    flush()
+    expect(root.textContent).toBe('acontenttail')
+    expect(root.innerHTML).not.toContain('fict:failed')
+  })
 })
 
 describe('hydration of compiled fragments', () => {
@@ -239,23 +314,14 @@ describe('hydration of compiled fragments', () => {
     return root
   }
   const app = () => createElement({ type: App, props: {} })
-  const serverHTML = () => {
-    const root = document.createElement('div')
+  const pageHTML = () => {
     n(1)
-    __fictEnableSSR(false)
-    try {
-      render(app, root)()
-      const stop = render(app, root)
-      const html = root.innerHTML
-      stop()
-      return html
-    } finally {
-      __fictDisableSSR()
-    }
+    return serverHTML(app)
   }
 
   it('claims the server nodes of a fragment as one range between its siblings', () => {
-    const html = serverHTML()
+    const html = pageHTML()
+    expect(pageHTML()).toBe(html)
     expect(html).toContain('<!--fict:slot:start-->1<!----><b>1<!----></b>c<!--fict:slot:end-->')
     const root = container(html)
     const [main, bold] = Array.from(root.querySelectorAll('*'))
@@ -273,7 +339,7 @@ describe('hydration of compiled fragments', () => {
     ['a missing element', (html: string) => html.replace(/<b>.*?<\/b>/, '')],
     ['an additional element', (html: string) => html.replace('</b>c', '</b><i>x</i>c')],
   ])('replaces only a fragment whose server nodes contain %s', (_, damage) => {
-    const html = damage(serverHTML())
+    const html = damage(pageHTML())
     const strict = container(html)
     expect(() => hydrate(app, strict, { strictHydration: true })).toThrow(
       'do not match the expected template fragment',

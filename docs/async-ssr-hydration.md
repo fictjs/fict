@@ -60,6 +60,15 @@ ErrorBoundary, reactive child ranges and JSX without a single root element claim
 their paired server markers.
 Fragments retain connected DOM, including focus, user edits and selection.
 
+JSX that setup keeps for later, such as `const badge = renderBadge(user)`, claims
+its server nodes when it is inserted. JSX that setup reads as an element
+(`badge.classList.add('new')`) has to exist before that: it is created anew and
+replaces the server's element, which counts as a repair.
+
+The server marks an ErrorBoundary that showed its fallback. The client then claims
+the fallback if its own content fails as well, and renders the content anew if not.
+Content that fails only on the client is replaced by the fallback.
+
 `strictHydration: true` throws on reported structural/text/range mismatches and
 releases attempted client ownership. ErrorBoundary does not convert that failure
 into an application fallback. With the default repair mode,
@@ -85,11 +94,12 @@ This explicit application-data handoff is independent of the Preview snapshot AB
   Chromium, independently minified distributed client modules, two overlapping
   requests, node identity, refresh, error, unmount and HTTP disconnect.
 - `scripts/native-compiler-hydration.test.mjs`: components and render helpers
-  without a root element between text, children, props, arrays and lists. Every
-  state of the hydrated page equals a client render that starts in that state.
+  without a root element between text, children, props, arrays and lists, and JSX
+  that setup keeps from local and imported functions, props, contexts and hooks.
+  Every state of the hydrated page equals a client render that starts in that state.
 - `packages/runtime/test/eager-hydration.test.ts`: fragment connection/focus,
-  cleanup reentrancy, independent root options, strict errors, empty ranges and
-  reactive updates after repair.
+  cleanup reentrancy, independent root options, strict errors, empty ranges,
+  reactive updates after repair and boundaries that fail on either side.
 - `packages/ssr/test/async-runtime-contract.mjs`: the same graph/readiness and
   cancellation contract in isolated Node ESM, edge ESM and CommonJS smoke tests.
 

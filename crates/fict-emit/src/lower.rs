@@ -2469,7 +2469,7 @@ fn lower_jsx_instruction(
         template: template_id,
         source_result: result,
         target: root,
-        before_insertion: template.before_insertion,
+        insertion: template.insertion,
         namespace_helper: Some(RuntimeHelper::ElementNamespaceMatches),
         reactive_helper: Some(RuntimeHelper::ReactiveGetter),
         fragment_helper: template
