@@ -278,6 +278,8 @@ fn lower_program(
     }
     let mut jsx_getters = list_live_bindings.clone();
     jsx_getters.extend(reactive_bindings.keys().copied());
+    // The memo of a control statement owns these locals, even if it assigns only constants.
+    jsx_getters.extend(hir.live_regions.values().flat_map(|live| &live.outputs));
     jsx_getters.extend(
         hir.functions
             .iter()

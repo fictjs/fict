@@ -898,6 +898,25 @@ test('a statement that only assigns locals runs again for JSX, closures and effe
   }
 })
 
+test('components update when such a statement assigns only constants', async () => {
+  const card = 'const Card=props=><b>{props.head}{props.children}</b>;'
+  const setups = [
+    "let v='one';if(n>1)v='many'",
+    "let v;if(n>1)v='many';else v='one'",
+    "let v;switch(n){case 1:v='one';break;default:v='many'}",
+    "let v='';for(let i=0;i<n;i++)v=i?'many':'one'",
+    "let v;try{v=n>1?'many':'one'}catch{v='none'}",
+  ]
+  const views = [
+    '<Card head={v}/>',
+    '<Card>{v}</Card>',
+    '<Card {...{head:v}}/>',
+    '<Card head={`${v}`}/>',
+  ]
+  for (const setup of setups)
+    for (const view of views) await assertLive([card, setup, view, 'one', 'many'])
+})
+
 test('cleanup code and listeners may read what such a statement assigned', async () => {
   const size = 'let size="one";if(n>1)size="many"'
   for (const use of [
