@@ -11,6 +11,8 @@ export interface ComponentMeta {
 // render observes its own session, even after a nested render throws.
 interface ScopeHost {
   create: typeof createResumableHost
+  /** Mark the nodes of a compiled fragment in server output. */
+  fragment(instance: Node): Node
   isSSR(): boolean
   isResumable(): boolean
 }

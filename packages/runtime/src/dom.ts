@@ -105,6 +105,7 @@ import {
   type RootContext,
 } from './lifecycle'
 import { toNodeArray } from './node-ops'
+import { prepareChild, preparingOwner } from './prepare-child'
 import { createPropsProxy, proxyProps, unwrapProps } from './props'
 import { runComponentRender } from './render-phase'
 import { tryRollback } from './rollback'
@@ -116,6 +117,7 @@ import {
 import { untrack } from './scheduler'
 import { syncSelectValue } from './select-value'
 import { computed, isAsyncRejection, registerAsyncRejection, withAsyncErrorScope } from './signal'
+import { bindSSRRoot } from './ssr-current'
 import type { DOMElement, FictNode, FictVNode } from './types'
 import { vnodePropSource } from './vnode-reconcile'
 
@@ -292,6 +294,7 @@ function renderView<T extends FictNode>(
   const mountBoundary = { shouldDefer: deferMount }
   root.mountBoundary = mountBoundary
   root.ownerDocument = container.ownerDocument ?? document
+  bindSSRRoot?.(root)
   const prev = pushRoot(root)
   let dom: DOMElement = undefined as unknown as DOMElement
   const teardown = createRenderTeardown(root, container)
@@ -465,21 +468,6 @@ function elementNamespaceMatches(
   return (
     namespace === null || resolveNamespace(tagName.toLowerCase(), namespace) === expectedNamespace
   )
-}
-
-let preparingOwner: typeof currentRoot | null = null
-
-// A render helper can live in another compiled module. Its caller knows when
-// the result is being prepared for a later JSX insertion. Keep that information
-// scoped to this synchronous evaluation and its current render owner.
-function prepareChild<T>(read: () => T): T {
-  const previousOwner = preparingOwner
-  preparingOwner = currentRoot
-  try {
-    return read()
-  } finally {
-    preparingOwner = previousOwner
-  }
 }
 
 export const __fictElementNamespaceMatches = /* @__PURE__ */ Object.assign(
@@ -980,6 +968,8 @@ function appendChildren(
         typeof child === 'bigint'
       ) {
         text = (text ?? '') + String(child)
+      } else if ((child as FictVNode | null)?.type === Fragment) {
+        append((child as FictVNode).props?.children as FictNode)
       } else if (child != null && typeof child !== 'boolean') {
         flushText()
         appendChildNode(parent, child, namespace, ownerDocument)

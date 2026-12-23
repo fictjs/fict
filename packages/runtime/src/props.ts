@@ -8,6 +8,7 @@ import {
   nonReactive,
 } from './function-markers'
 import { createMemo } from './memo'
+import { prepareChild } from './prepare-child'
 import {
   isAsyncRejection,
   SIGNAL_MARKER,
@@ -38,7 +39,8 @@ export const mergedPropsSources = new WeakMap<object, readonly unknown[]>()
  */
 export function __fictProp<T>(getter: () => T, initialize = false): () => T {
   if (initialize) {
-    getter = createMemo(getter)
+    const read = getter
+    getter = createMemo(() => prepareChild(read))
     const initialization = {}
     try {
       untrack(() => withAsyncErrorScope(initialization, getter))
@@ -407,7 +409,7 @@ export function prop<T>(getter: () => T, options?: PropOptions): PropGetter<T> {
   // Wrap in prop so component props proxy auto-unwraps when passed down.
   return __fictProp(
     createMemo(() => {
-      const value = fn()
+      const value = prepareChild(fn)
       if (unwrap && isPropGetter(value)) {
         return (value as () => T)()
       }

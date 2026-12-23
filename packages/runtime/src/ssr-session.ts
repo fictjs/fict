@@ -1,3 +1,4 @@
+import { currentRoot, type RootContext } from './lifecycle'
 import {
   installSessionReaders,
   runDirectly,
@@ -36,13 +37,30 @@ const carrierRegistrations: {
 let sessionCarrier: FictSSRSessionCarrier | null = null
 let activeSSRSessionCount = 0
 
+// Edge runtimes have no carrier. An effect that runs again for an async result
+// is then outside the session of its request, but not outside its render root.
+const rootSessions = new WeakMap<RootContext, FictSSRSession>()
+
 function installSessionSupport(): void {
-  installSessionReaders(readSession, captureSession)
+  installSessionReaders(readSession, captureSession, bindRoot)
   enableBoundaryStreams()
 }
 
-function readSession(): FictSSRSession | null {
+function explicitSession(): FictSSRSession | null {
   return sessionCarrier?.getStore() ?? currentSession
+}
+
+function readSession(): FictSSRSession | null {
+  const session = explicitSession()
+  if (session) return session
+  let root = currentRoot
+  while (root?.parent) root = root.parent
+  return (root && rootSessions.get(root)) ?? null
+}
+
+function bindRoot(root: RootContext): void {
+  const session = explicitSession()
+  if (session) rootSessions.set(root, session)
 }
 
 function captureSession(): SSRTaskRunner {

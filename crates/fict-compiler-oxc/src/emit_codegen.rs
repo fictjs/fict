@@ -3539,7 +3539,10 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
             walk_mut::walk_expression(self, expression);
             if let Some(helper) = self.namespace_helper
                 && self.semantic_identities.prepared_calls.contains(&location)
-                && matches!(expression, Expression::CallExpression(_))
+                && matches!(
+                    expression,
+                    Expression::CallExpression(_) | Expression::ArrayExpression(_)
+                )
                 && !self.creations.contains_key(&location)
                 && !expression_contains_direct_await(expression)
                 && !expression_contains_direct_yield(expression)

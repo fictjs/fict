@@ -2,6 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { hydrate, render, onCleanup, Suspense, ErrorBoundary, Fragment } from '../src/index'
 import { reactive, createSignal } from '../src/advanced'
+import {
+  __fictDisableSSR,
+  __fictEnableSSR,
+  createElement,
+  insert,
+  resolvePath,
+  template,
+} from '../src/internal'
 import { flush } from '../src/signal'
 import type { FictNode } from '../src/types'
 
@@ -204,5 +212,84 @@ describe('public eager hydration ownership', () => {
     value('updated')
     flush()
     expect(root.firstElementChild?.textContent).toBe('updated')
+  })
+})
+
+describe('hydration of compiled fragments', () => {
+  // <main>a<Part/>b{n}</main> with Part = <>{n}<b>{n}</b>c</>
+  const page = template('<main>a<!---->b<!----></main>')
+  const part = template('<!----><b><!----></b>c', undefined, undefined, undefined, true)
+  const n = createSignal(1)
+  const Part = () => {
+    const root = part() as ParentNode & Node
+    const first = resolvePath(root, [0], true)!
+    const parent = resolvePath(root, [1], true) as ParentNode & Node
+    const second = resolvePath(root, [1, 0], true)!
+    insert(root, () => n(), first, createElement)
+    insert(parent, () => n(), second, createElement)
+    return root
+  }
+  const App = () => {
+    const root = page() as ParentNode & Node
+    const main = root as ParentNode & Node
+    const first = resolvePath(root, [1], true)!
+    const second = resolvePath(root, [3], true)!
+    insert(main, () => ({ type: Part, props: {} }), first, createElement)
+    insert(main, () => n(), second, createElement)
+    return root
+  }
+  const app = () => createElement({ type: App, props: {} })
+  const serverHTML = () => {
+    const root = document.createElement('div')
+    n(1)
+    __fictEnableSSR(false)
+    try {
+      render(app, root)()
+      const stop = render(app, root)
+      const html = root.innerHTML
+      stop()
+      return html
+    } finally {
+      __fictDisableSSR()
+    }
+  }
+
+  it('claims the server nodes of a fragment as one range between its siblings', () => {
+    const html = serverHTML()
+    expect(html).toContain('<!--fict:slot:start-->1<!----><b>1<!----></b>c<!--fict:slot:end-->')
+    const root = container(html)
+    const [main, bold] = Array.from(root.querySelectorAll('*'))
+    disposers.push(hydrate(app, root, { strictHydration: true }))
+    for (const value of [2, 1]) {
+      n(value)
+      flush()
+      expect(main!.textContent).toBe(`a${value}${value}cb${value}`)
+      expect(Array.from(root.querySelectorAll('*'))).toEqual([main, bold])
+    }
+  })
+
+  it.each([
+    ['another element', (html: string) => html.replace(/<b>(.*?)<\/b>/, '<i>$1</i>')],
+    ['a missing element', (html: string) => html.replace(/<b>.*?<\/b>/, '')],
+    ['an additional element', (html: string) => html.replace('</b>c', '</b><i>x</i>c')],
+  ])('replaces only a fragment whose server nodes contain %s', (_, damage) => {
+    const html = damage(serverHTML())
+    const strict = container(html)
+    expect(() => hydrate(app, strict, { strictHydration: true })).toThrow(
+      'do not match the expected template fragment',
+    )
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const root = container(html)
+    const main = root.querySelector('main')!
+    const issues: string[] = []
+    disposers.push(hydrate(app, root, { onHydrationIssue: issue => issues.push(issue.code) }))
+    expect(issues).toEqual(['node_type_mismatch'])
+    for (const value of [1, 2]) {
+      n(value)
+      flush()
+      expect(main.textContent).toBe(`a${value}${value}cb${value}`)
+    }
+    expect(root.querySelector('main')).toBe(main)
+    expect(root.querySelector('i')).toBeNull()
   })
 })

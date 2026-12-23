@@ -39,6 +39,28 @@ export async function verifyAsyncRuntime(runtime, advanced, ssr) {
   assert.equal(cleaned, 2)
   assert.ok(signals.every(signal => signal.aborted))
 
+  // Nodes that an async result adds belong to the output of the same request.
+  // A client can only claim a reactive child between its two markers.
+  function Late(props) {
+    const value = advanced.createAsyncMemo(() => props.input)
+    return {
+      type: runtime.Suspense,
+      props: {
+        fallback: 'pending',
+        children: advanced.reactive(() =>
+          value() ? { type: 'b', props: { children: advanced.reactive(() => value()) } } : null,
+        ),
+      },
+    }
+  }
+  const late = await Promise.all(
+    ['first', 'second'].map(text =>
+      ssr.renderToStringAsync(() => ({ type: Late, props: { input: Promise.resolve(text) } })),
+    ),
+  )
+  assert.match(late[0], /<b><!--fict:child-start-->first<!--fict:child--><\/b>/)
+  assert.match(late[1], /<b><!--fict:child-start-->second<!--fict:child--><\/b>/)
+
   const reader = ssr
     .renderToStream(() => ({ type: App, props: { input: new Promise(() => {}) } }), {
       mode: 'shell',

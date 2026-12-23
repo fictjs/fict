@@ -1,6 +1,7 @@
 import { resolveOwnerDocument } from './dom'
 import { isDev } from './environment'
 import { claimNodes, isHydratingActive } from './hydration'
+import { scopeHost } from './resume-context'
 import { untrack } from './scheduler'
 
 // Share the parser across factories. Publish only completed bases so a
@@ -72,7 +73,8 @@ export function template(
       return claimNodes(base, () =>
         needsImport ? owner.importNode(base, true) : base.cloneNode(true),
       )
-    return needsImport ? owner.importNode(base, true) : base.cloneNode(true)
+    const instance = needsImport ? owner.importNode(base, true) : base.cloneNode(true)
+    return forceFragment && scopeHost ? scopeHost.fragment(instance) : instance
   }
   // Importing a custom element may run user code during its construction.
   const fn = needsImport ? () => untrack(clone) : clone

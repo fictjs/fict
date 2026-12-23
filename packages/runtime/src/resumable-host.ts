@@ -9,6 +9,7 @@ import {
   resolveNamespace,
 } from './dom-namespace'
 import type { HookContext } from './hooks'
+import { SLOT_END, SLOT_START } from './hydration'
 import { registerRootCleanup } from './lifecycle'
 import { scopeHost, setScopeHostFactory, type ComponentMeta } from './resume-context'
 import {
@@ -42,10 +43,22 @@ export function __fictIsSSR(): boolean {
   return (__fictGetCurrentSSRSession() ?? defaultSSRSession)?.ssrEnabled ?? false
 }
 
+// The markers of a fragment template have no names. Keep them apart from the
+// markers of the template around it, and its text apart from the text next to it.
+function markFragment(instance: Node): Node {
+  if (__fictIsSSR()) {
+    const owner = instance.ownerDocument!
+    instance.insertBefore(owner.createComment(SLOT_START), instance.firstChild)
+    instance.appendChild(owner.createComment(SLOT_END))
+  }
+  return instance
+}
+
 export function installScopeHost(): void {
   if (scopeHost?.create !== createResumableHost) {
     setScopeHostFactory({
       create: createResumableHost,
+      fragment: markFragment,
       isSSR: __fictIsSSR,
       isResumable: __fictIsResumable,
     })

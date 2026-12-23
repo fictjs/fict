@@ -63,6 +63,7 @@ import {
   type RootContext,
 } from './lifecycle'
 import { toNodeArray, removeNodes, insertNodesBefore } from './node-ops'
+import { prepareChild } from './prepare-child'
 import { runOutsideComponentRender } from './render-phase'
 import { tryRollback } from './rollback'
 import { scopeHost } from './resume-context'
@@ -1368,7 +1369,8 @@ export function resolveReactiveNode(node: FictNode, ancestors?: Set<() => unknow
       ? null
       : resolveReactiveNode(node() as FictNode, new Set(ancestors).add(node))
     : Array.isArray(node)
-      ? node.map(child => resolveReactiveNode(child, ancestors))
+      ? // Every item is evaluated before the first one is inserted.
+        prepareChild(() => node.map(child => resolveReactiveNode(child, ancestors)))
       : node
 }
 

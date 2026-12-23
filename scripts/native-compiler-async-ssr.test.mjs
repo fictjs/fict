@@ -306,6 +306,37 @@ for (const fineGrainedDom of [true, false]) {
   })
 }
 for (const fineGrainedDom of [true, false]) {
+  test(`async content without a root element hydrates in place (templates=${fineGrainedDom})`, async () => {
+    const fixture = await compile(
+      `import {$async,$state,Suspense} from 'fict'
+      function Name(props){return <>{props.value}<b>{props.value}</b></>}
+      export function App(props){
+        let input=$state(props.input)
+        const value=$async(()=>input)
+        return <section>a<Suspense fallback={<i>pending</i>}>
+          <Name value={value}/>{value ? <u>{value}</u> : null}
+        </Suspense><button onClick={()=>input=Promise.resolve('refreshed')}>b</button></section>
+      }`,
+      { fineGrainedDom },
+    )
+    const html = await ssr.renderToStringAsync(() => ({
+      type: fixture.App,
+      props: { input: Promise.resolve('resolved') },
+    }))
+    await withClientDom(html, async ({ container, hydrate }) => {
+      const elements = [...container.querySelectorAll('*')]
+      hydrate(fixture.App)
+      for (const text of ['resolved', 'refreshed']) {
+        assert.equal(container.textContent, `a${text.repeat(3)}b`)
+        assert.deepEqual([...container.querySelectorAll('*')], elements)
+        container.querySelector('button').click()
+        await tick()
+      }
+    })
+  })
+}
+
+for (const fineGrainedDom of [true, false]) {
   test(`eager hydration reuses nested server DOM across independent minification (templates=${fineGrainedDom})`, async () => {
     const profile = { fineGrainedDom, optimize: true, optimizeLevel: 'full' }
     const server = await compile(hydrationSource, profile)

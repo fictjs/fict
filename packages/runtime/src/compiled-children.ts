@@ -19,7 +19,6 @@ import { isNodeLike } from './dom-guards'
 import { createRenderTransaction, handleEffectFailure } from './effect'
 import { isDev } from './environment'
 import {
-  HYDRATED_TEMPLATE_NODE,
   claimConditionalRange,
   hydratedRangeFragment,
   hydrateFragment,
@@ -239,37 +238,6 @@ function insertDynamic(
   let initialHydrating = !!claims?.hydrating()
   let disposed = false
 
-  // Only a server marker can have its dynamic text merged into a static
-  // prefix. Avoid touching sibling getters on an ordinary client insert.
-  if (claims && initialHydrating && !ownsMarker) {
-    const expectedMarker = (marker as Node & { [HYDRATED_TEMPLATE_NODE]?: Node })[
-      HYDRATED_TEMPLATE_NODE
-    ]
-    const expectedPreviousSibling = expectedMarker?.previousSibling
-    const hydratedPreviousSibling = marker.previousSibling
-    if (expectedMarker?.nodeType === 8 && hydratedPreviousSibling?.nodeType === 3) {
-      const expectedStaticPrefix =
-        expectedPreviousSibling?.nodeType === 3 ? (expectedPreviousSibling as Text).data : ''
-      const hydratedText = hydratedPreviousSibling as Text
-      if (hydratedText.data.startsWith(expectedStaticPrefix)) {
-        if (expectedStaticPrefix.length === 0) {
-          currentText = hydratedText
-          currentNodes = [currentText]
-        } else {
-          const dynamicText = hydratedText.data.slice(expectedStaticPrefix.length)
-          // A nullish, boolean or empty value rendered no text on the server. Only
-          // split off a node when the server merged dynamic text into the prefix.
-          if (dynamicText.length > 0) {
-            hydratedText.data = expectedStaticPrefix
-            currentText = markerOwnerDocument.createTextNode(dynamicText)
-            marker.parentNode?.insertBefore(currentText, marker)
-            currentNodes = [currentText]
-          }
-        }
-      }
-    }
-  }
-
   const readValue = (): FictNode => {
     const value = getValue()
     return general && Array.isArray(value) ? resolveReactiveNode(value) : value
@@ -337,6 +305,12 @@ function insertDynamic(
     currentNodes = insertedNodes
   }
 
+  // Own the server content without a value for it, until the next value replaces it.
+  const adoptContent = (start: Node) => {
+    currentNodes = start === marker ? [] : [start, ...nodesBetween(start, marker)]
+    currentText = start.nodeType === 3 && currentNodes.length === 1 ? (start as Text) : null
+  }
+
   // A client insertion never enters initial hydration on a later update.
   // Guard the closure itself so a client-only bundle can drop the range
   // and fragment operations it captures.
@@ -378,6 +352,7 @@ function insertDynamic(
             if (primitive) destroyRoot(root)
             committed = !primitive
           } catch (error) {
+            adoptContent(start)
             rollbackRootAfterFailure(root)
             throw error
           } finally {
@@ -403,11 +378,13 @@ function insertDynamic(
         hydrateInitialContent &&
         claims.active() &&
         initialHydrating &&
-        hydrationStart &&
-        (createFn || !general)
+        hydrationStart
       ) {
-        hydrateInitialContent(currentText ?? hydrationStart, root)
-        return
+        if (createFn || !general) {
+          hydrateInitialContent(hydrationStart, root)
+          return
+        }
+        adoptContent(hydrationStart)
       }
       const evaluationRoot = pushRoot(root)
       let value: FictNode

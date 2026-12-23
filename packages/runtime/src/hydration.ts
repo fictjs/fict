@@ -89,6 +89,9 @@ let hydrationClaimSuppressionDepth = 0
 let hydrationFailures: WeakSet<object> | undefined
 const HYDRATED_FRAGMENT_NODES = /* @__PURE__ */ Symbol.for('fict:hydration-fragment-nodes')
 export const HYDRATED_TEMPLATE_NODE = /* @__PURE__ */ Symbol.for('fict:hydration-template-node')
+/** The server puts the nodes of each compiled fragment between these comments. */
+export const SLOT_START = 'fict:slot:start'
+export const SLOT_END = 'fict:slot:end'
 type HydratedFragment = DocumentFragment & { [HYDRATED_FRAGMENT_NODES]?: Node[] }
 type HydratedTemplateNode = Node & { [HYDRATED_TEMPLATE_NODE]?: Node }
 
@@ -167,6 +170,25 @@ export function claimNodes(templateRoot: Node, fallback: () => Node): Node {
 }
 
 function claimTemplate(ctx: HydrationContext, templateRoot: Node, fallback: () => Node): Node {
+  const isFragment = templateRoot.nodeType === 11
+  const range =
+    isFragment && !ctx.pendingRepair
+      ? claimMarkers(ctx, SLOT_START, SLOT_END, 'fragment', false)
+      : null
+  if (range) {
+    const fragment = hydratedRangeFragment(range.start, range.end) as HydratedFragment
+    const nodes = fragment[HYDRATED_FRAGMENT_NODES]!
+    if (matchesFragment(templateRoot, nodes)) return attachHydrationTemplate(fragment, templateRoot)
+    const repair = captureHydrationRepairPlan(ctx, range.start, nodes.length)
+    emitHydrationIssue(ctx, {
+      code: 'node_type_mismatch',
+      message: '[fict/hydration] Hydrated DOM nodes do not match the expected template fragment.',
+      expected: describeNode(templateRoot),
+      actual: describeNode(range.start),
+      node: range.start,
+    })
+    return mountFallback(ctx, fallback(), repair)
+  }
   if (ctx.pendingRepair) {
     const repair = ctx.pendingRepair
     const fallbackNode = fallback()
@@ -185,13 +207,13 @@ function claimTemplate(ctx: HydrationContext, templateRoot: Node, fallback: () =
     return mountFallback(ctx, fallback(), repair)
   }
 
-  const count = templateRoot.nodeType === 11 ? templateRoot.childNodes.length : 1
+  const count = isFragment ? templateRoot.childNodes.length : 1
   if (count === 0) return fallback()
 
   const claimed: Node[] = []
   let cursor: Node | null = ctx.cursor
   for (let i = 0; i < count; i++) {
-    const expected = templateRoot.nodeType === 11 ? templateRoot.childNodes.item(i) : templateRoot
+    const expected = isFragment ? templateRoot.childNodes.item(i) : templateRoot
     if (!cursor || cursor === ctx.boundary) {
       const repair = captureHydrationRepairPlan(ctx, claimed[0] ?? null, claimed.length)
       emitHydrationIssue(ctx, {
@@ -220,11 +242,26 @@ function claimTemplate(ctx: HydrationContext, templateRoot: Node, fallback: () =
 
   ctx.cursor = cursor
 
-  if (claimed.length === 1) {
-    return attachHydrationTemplate(claimed[0]!, templateRoot)
-  }
+  return attachHydrationTemplate(
+    isFragment ? createHydratedFragment(ctx.owner, claimed) : claimed[0]!,
+    templateRoot,
+  )
+}
 
-  return attachHydrationTemplate(createHydratedFragment(ctx.owner, claimed), templateRoot)
+/** Other nodes can only stand before an insertion marker or in a nested range. */
+function matchesFragment(templateRoot: Node, nodes: Node[]): boolean {
+  let expected: Node | null = templateRoot.firstChild
+  let depth = 0
+  for (const node of nodes.slice(1, -1)) {
+    const data = node.nodeType === 8 ? (node as Comment).data : undefined
+    if (data === SLOT_END) depth--
+    else if (!depth) {
+      if (expected && isCompatibleNode(expected, node)) expected = expected.nextSibling
+      else if (expected?.nodeType !== 8) return false
+    }
+    if (data === SLOT_START) depth++
+  }
+  return !expected
 }
 
 function attachHydrationTemplate<T extends Node>(node: T, templateRoot: Node): T {
@@ -690,7 +727,7 @@ function isCompatibleNode(expected: Node, actual: Node): boolean {
   if (expected.nodeType === 1 && actual.nodeType === 1) {
     return (expected as Element).tagName === (actual as Element).tagName
   }
-  return true
+  return expected.nodeType !== 8 || (expected as Comment).data === (actual as Comment).data
 }
 
 function describeNode(node: Node): string {

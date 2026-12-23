@@ -56,7 +56,8 @@ Ordinary SSR `<fict-host>` wrappers are transparent eager containers. They are
 matched by position and their contents are hydrated; function names need not
 survive independent server/client minification. Preview hosts with independent
 resume entries keep their separate stable identity contract. Suspense,
-ErrorBoundary and reactive child ranges claim their paired server markers.
+ErrorBoundary, reactive child ranges and JSX without a single root element claim
+their paired server markers.
 Fragments retain connected DOM, including focus, user edits and selection.
 
 `strictHydration: true` throws on reported structural/text/range mismatches and
@@ -83,6 +84,9 @@ This explicit application-data handoff is independent of the Preview snapshot AB
 - `scripts/native-compiler-async-browser.test.mjs`: a real HTTP shell stream and
   Chromium, independently minified distributed client modules, two overlapping
   requests, node identity, refresh, error, unmount and HTTP disconnect.
+- `scripts/native-compiler-hydration.test.mjs`: components and render helpers
+  without a root element between text, children, props, arrays and lists. Every
+  state of the hydrated page equals a client render that starts in that state.
 - `packages/runtime/test/eager-hydration.test.ts`: fragment connection/focus,
   cleanup reentrancy, independent root options, strict errors, empty ranges and
   reactive updates after repair.

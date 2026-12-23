@@ -1,3 +1,5 @@
+import type { RootContext } from './lifecycle'
+
 export interface FictSSRSession {
   ssrEnabled: boolean
   captureScopes: boolean
@@ -29,11 +31,17 @@ export function __fictGetCurrentSSRSession(): FictSSRSession | null {
 }
 
 export let captureSSRSession: () => SSRTaskRunner = () => runDirectly
+export let bindSSRRoot: ((root: RootContext) => void) | undefined
 
 // Install the operations, never a particular request or carrier. A captured
 // task must also work after its original carrier has been removed.
-export function installSessionReaders(read: ReadSession, capture: () => SSRTaskRunner): void {
+export function installSessionReaders(
+  read: ReadSession,
+  capture: () => SSRTaskRunner,
+  bind: (root: RootContext) => void,
+): void {
   if (reader) return
   reader = read
   captureSSRSession = capture
+  bindSSRRoot = bind
 }

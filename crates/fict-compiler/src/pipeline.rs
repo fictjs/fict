@@ -3201,6 +3201,25 @@ mod tests {
     }
 
     #[test]
+    fn prepares_calls_between_other_array_items() {
+        let view = |child: &str| {
+            compile(request(
+                &format!(
+                    "import {{ icon }} from './icon'; export function View(props) {{ const row = () => <li>{{props.label}}</li>; return <ul>{{{child}}}</ul>; }}"
+                ),
+                "array-children.tsx",
+            ))
+        };
+        for array in ["['a', icon()]", "[props.render(), 'a']", "[[row()], 'a']"] {
+            assert_emitted(&view(array), &["(read) => read()))(() => ["]);
+        }
+        // An insertion of one result, or of values without JSX, needs no preparation.
+        for direct in ["icon()", "row()", "['a', props.label]"] {
+            assert_omitted(&view(direct), &["prepareChild"]);
+        }
+    }
+
+    #[test]
     fn preserves_reactive_reads_inside_dynamic_children() {
         let result = compile(request(
             "import { $state } from 'fict'; export function Counter() { let count = $state(0); return <p>Count: {count}</p>; }",

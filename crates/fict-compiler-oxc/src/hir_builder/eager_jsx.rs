@@ -6,12 +6,12 @@ use oxc::{
     ast::{
         AstKind,
         ast::{
-            Argument, BindingPattern, CallExpression, Expression, MemberExpression, Statement,
-            VariableDeclarator,
+            Argument, ArrayExpression, BindingPattern, CallExpression, Expression, JSXElementName,
+            MemberExpression, Statement, VariableDeclarator,
         },
     },
     semantic::{Semantic, SymbolId},
-    span::GetSpan,
+    span::{GetSpan, Span},
     syntax::node::NodeId,
 };
 
@@ -19,18 +19,20 @@ use oxc::{
 /// Follow ordinary invocations of named local render helpers as well as inline callbacks.
 pub(super) fn before_insertion(semantic: &Semantic<'_>, jsx: NodeId) -> Option<bool> {
     let nodes = semantic.nodes();
-    let mut pending = vec![jsx];
+    let mut pending = vec![(jsx, false)];
     let mut seen = BTreeSet::new();
     let mut seen_functions = BTreeSet::new();
-    while let Some(site) = pending.pop() {
-        if !seen.insert(site) {
+    while let Some((site, mut mixed)) = pending.pop() {
+        if !seen.insert((site, mixed)) {
             continue;
         }
+        let calls = pending.len();
         let mut slots = Vec::new();
         for ancestor in nodes.ancestors(site) {
             let declared = match ancestor.kind() {
-                AstKind::ArrayExpression(_) => {
+                AstKind::ArrayExpression(array) => {
                     slots.push(Slot::Item);
+                    mixed |= !is_template_list(array);
                     continue;
                 }
                 AstKind::ObjectProperty(prop) => {
@@ -127,7 +129,7 @@ pub(super) fn before_insertion(semantic: &Semantic<'_>, jsx: NodeId) -> Option<b
             };
             let mut aliases: Vec<_> = binding.into_iter().collect();
             while let Some(binding) = aliases.pop() {
-                if !seen_functions.insert(binding) {
+                if !seen_functions.insert((binding, mixed)) {
                     continue;
                 }
                 for reference in semantic
@@ -136,7 +138,7 @@ pub(super) fn before_insertion(semantic: &Semantic<'_>, jsx: NodeId) -> Option<b
                 {
                     let site = reference.node_id();
                     match nodes.parent_kind(site) {
-                        AstKind::CallExpression(_) => pending.push(site),
+                        AstKind::CallExpression(_) => pending.push((site, mixed)),
                         AstKind::VariableDeclarator(var)
                             if let BindingPattern::BindingIdentifier(alias) = &var.id
                                 && let Some(alias) = alias.symbol_id.get()
@@ -150,8 +152,26 @@ pub(super) fn before_insertion(semantic: &Semantic<'_>, jsx: NodeId) -> Option<b
             }
             break;
         }
+        if mixed && pending.len() == calls {
+            return Some(true);
+        }
     }
     None
+}
+
+/// An array literal is evaluated before its items are inserted. Templates claim their SSR nodes in
+/// document order only when there is no text, component or call result between them.
+fn is_template_list(array: &ArrayExpression<'_>) -> bool {
+    array.elements.len() < 2
+        || array.elements.iter().all(|item| {
+            match item.as_expression().map(Expression::get_inner_expression) {
+                Some(Expression::JSXFragment(_)) => true,
+                Some(Expression::JSXElement(element)) => {
+                    matches!(element.opening_element.name, JSXElementName::Identifier(_))
+                }
+                _ => false,
+            }
+        })
 }
 
 fn array_insertion<'r, 'a>(
@@ -235,7 +255,37 @@ pub(crate) fn prepared_calls(semantic: &Semantic<'_>) -> BTreeSet<(u32, u32)> {
             _ => {}
         }
     }
+    let calls = semantic
+        .nodes()
+        .iter()
+        .filter(|node| matches!(node.kind(), AstKind::CallExpression(_)));
+    sites.extend(
+        calls
+            .filter_map(|node| child_array(semantic, node.id()))
+            .map(|span| (span.start, span.end)),
+    );
     sites
+}
+
+/// The outermost array literal around a call in a JSX child. The call can be a render prop.
+fn child_array(semantic: &Semantic<'_>, call: NodeId) -> Option<Span> {
+    let nodes = semantic.nodes();
+    let mut array = None;
+    for node in nodes.ancestors(call) {
+        match node.kind() {
+            AstKind::ArrayExpression(list) => array = Some(list.span),
+            AstKind::JSXExpressionContainer(_) => {
+                return array.filter(|_| {
+                    matches!(
+                        nodes.parent_kind(node.id()),
+                        AstKind::JSXElement(_) | AstKind::JSXFragment(_)
+                    )
+                });
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn module_callable(semantic: &Semantic<'_>, callee: &Expression<'_>) -> bool {

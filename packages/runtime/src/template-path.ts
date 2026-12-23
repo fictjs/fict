@@ -1,7 +1,8 @@
 // Only compiled DOM paths need logical slots and insertion markers.
 // Keep their state with the resolver, outside ordinary DOM operations.
-import { claims, HYDRATED_TEMPLATE_NODE } from './hydration'
+import { claims, HYDRATED_TEMPLATE_NODE, SLOT_END, SLOT_START } from './hydration'
 import { getHydratedFragmentNodes } from './node-ops'
+import { scopeHost } from './resume-context'
 
 const HYDRATED_INSERT_START = /* @__PURE__ */ Symbol('fict:hydration-insert-start')
 
@@ -20,15 +21,18 @@ function takeStart(marker: Node): Node | undefined {
   return start
 }
 
-const SLOT_START = 'fict:slot:start'
-const SLOT_END = 'fict:slot:end'
-
 function isSlotStart(node: Node | null): node is Comment {
   return !!(node && node.nodeType === 8 && (node as Comment).data === SLOT_START)
 }
 
 function isSlotEnd(node: Node | null): node is Comment {
   return !!(node && node.nodeType === 8 && (node as Comment).data === SLOT_END)
+}
+
+// The marker in front of a compiled fragment's own nodes, in server output and
+// in a fragment claimed from it. Its paths start after that marker.
+function startsWithSlot(parent: Node, first: Node | null): first is Comment {
+  return parent.nodeType === 11 && isSlotStart(first)
 }
 
 export function getSlotEnd(start: Comment): Comment {
@@ -88,6 +92,7 @@ function resolvePhysicalPath(root: Node, path: number[]): Node | null {
       'content' in current ? (getTemplateContentRoot(current) ?? current) : current
     if (index < 0 || !Number.isInteger(index)) return null
     current = childRoot.firstChild
+    if (scopeHost && startsWithSlot(childRoot, current)) current = current.nextSibling
     for (let offset = 0; current && offset < index; offset++) {
       current = current.nextSibling
     }
@@ -113,8 +118,11 @@ function resolveLogicalPath(root: Node, expected: Node | null, path: number[]): 
 function childCursor(parent: Node) {
   const root = 'content' in parent ? (getTemplateContentRoot(parent) ?? parent) : parent
   const nodes = getHydratedFragmentNodes(root)
-  const node: Node | null = nodes ? (nodes[0] ?? null) : root.firstChild
-  return { nodes, offset: 0, node }
+  const first: Node | null = nodes ? (nodes[0] ?? null) : root.firstChild
+  if ((nodes || scopeHost) && startsWithSlot(root, first)) {
+    return { nodes, offset: 1, node: first.nextSibling as Node | null }
+  }
+  return { nodes, offset: 0, node: first }
 }
 
 function advance(cursor: ReturnType<typeof childCursor>): void {
@@ -132,6 +140,16 @@ function advance(cursor: ReturnType<typeof childCursor>): void {
   }
 }
 
+function splitText({ node, nodes, offset }: ReturnType<typeof childCursor>, prefix: string): void {
+  const text = node as Text
+  const dynamic = text.data.startsWith(prefix) && text.data.slice(prefix.length)
+  if (!dynamic) return
+  text.data = prefix
+  const rest = text.ownerDocument.createTextNode(dynamic)
+  text.parentNode?.insertBefore(rest, text.nextSibling)
+  nodes?.splice(offset + 1, 0, rest)
+}
+
 function resolveLogicalChild(parent: Node, template: Node | null, index: number): Node | null {
   const actual = childCursor(parent)
   const expected = template && childCursor(template)
@@ -143,6 +161,10 @@ function resolveLogicalChild(parent: Node, template: Node | null, index: number)
       while (!isHydrationPathCompatible(target, actual.node)) {
         advance(actual)
         if (!actual.node) return null
+      }
+      // HTML parsing joins static text with the dynamic text inserted after it.
+      if (target.nodeType === 3 && target.nextSibling?.nodeType === 8) {
+        splitText(actual, (target as Text).data)
       }
     }
     if (i === index) {
