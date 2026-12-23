@@ -86,8 +86,21 @@ enum Source {
     Replaced(NodeId),
 }
 
-/// The slots that a query has followed. Reaching one of them again adds no other value.
-type Seen = BTreeSet<(Source, Vec<Key>)>;
+/// What a query has followed.
+#[derive(Default)]
+struct Seen {
+    /// Reaching one of these slots again adds no other value.
+    slots: BTreeSet<(Source, Vec<Key>)>,
+    /// One possible value is unknown, and with it the answer. A query that went on would visit
+    /// every function that calls lead to.
+    unknown: bool,
+}
+
+impl Seen {
+    fn insert(&mut self, slot: (Source, Vec<Key>)) -> bool {
+        self.slots.insert(slot)
+    }
+}
 
 /// The functions and parameters, each with the function during which it has to run, that a query
 /// has followed.
@@ -260,7 +273,7 @@ pub(super) struct ValueOrigins<'s, 'a> {
 
 impl<'a> ValueOrigins<'_, 'a> {
     pub(super) fn origin(&self, value: &Expression<'a>) -> Origin {
-        self.at(value, &[], &mut Seen::new())
+        self.at(value, &[], &mut Seen::default())
     }
 
     /// Whether the function that evaluates `value` creates every object that it can be.
@@ -270,14 +283,14 @@ impl<'a> ValueOrigins<'_, 'a> {
 
     /// The same for every object that a local can hold.
     pub(super) fn is_created(&self, symbol: SymbolId) -> bool {
-        self.local(symbol, &[], &mut Seen::new()).is_new()
+        self.local(symbol, &[], &mut Seen::default()).is_new()
     }
 
     /// The names of the methods of this file that can return an object which exists already.
     pub(super) fn custom_methods(&self) -> BTreeSet<String> {
         let is_custom = |functions: &Vec<NodeId>| {
             let mut functions = functions.iter();
-            functions.any(|&function| !self.returned(function, &[], &mut Seen::new()).is_new())
+            functions.any(|&function| !self.returned(function, &[], &mut Seen::default()).is_new())
         };
         self.own_methods
             .iter()
@@ -333,6 +346,15 @@ impl<'a> ValueOrigins<'_, 'a> {
 
     /// The origin of the object at `path` of `value`.
     fn at(&self, value: &Expression<'a>, path: &[Key], seen: &mut Seen) -> Origin {
+        if seen.unknown {
+            return Origin::Unknown;
+        }
+        let origin = self.follow(value, path, seen);
+        seen.unknown |= origin == Origin::Unknown;
+        origin
+    }
+
+    fn follow(&self, value: &Expression<'a>, path: &[Key], seen: &mut Seen) -> Origin {
         let itself = if path.is_empty() {
             Origin::New
         } else {
@@ -1048,6 +1070,9 @@ impl<'a> ValueOrigins<'_, 'a> {
         }
         // `this.rows = rows` in the constructor and in the methods.
         for node in self.semantic.nodes().iter() {
+            if origin == Origin::Unknown {
+                break;
+            }
             if let AstKind::ThisExpression(this) = node.kind()
                 && class.span.contains_inclusive(this.span)
                 && self

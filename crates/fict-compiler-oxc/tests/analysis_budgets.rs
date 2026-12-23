@@ -193,6 +193,36 @@ fn storage_origin_analysis_does_not_multiply_the_branches_of_a_component() {
 }
 
 #[test]
+fn origins_of_objects_do_not_visit_every_function_that_calls_lead_to() {
+    // The value in the `Map` is unknown, which already answers where each `next` comes from.
+    let functions: String = (0..60)
+        .map(|i| {
+            let (key, following) = (i % 4, (i + 1) % 60);
+            format!(
+                "function edit{i}(node) {{
+                    const next = find{i}(node.k{key});
+                    next.seen = true;
+                    edit{following}(next);
+                    edit{following}(node.k{key});
+                    return next;
+                }}
+                function find{i}(node) {{
+                    return nodes.get(node.id) ?? node.k{key} ?? edit{following}(node);
+                }}"
+            )
+        })
+        .collect();
+    let source =
+        format!("const nodes = new Map(); {functions} export const start = node => edit0(node);");
+    let started = std::time::Instant::now();
+    let output = build_hir(&source, options(), &HirBuildOptions::default());
+    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    // This takes a fraction of a second. It took 24 seconds when every query went on.
+    let elapsed = started.elapsed();
+    assert!(elapsed.as_secs() < 5, "took {elapsed:?}");
+}
+
+#[test]
 fn recursive_object_identities_preserve_ordinary_cursor_traversal() {
     let source = r#"
         export function visitParents(node, visit) {
