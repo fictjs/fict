@@ -362,7 +362,9 @@ describe('hydration of compiled fragments', () => {
 })
 
 describe('hydration of JSX from a function whose callers are not known', () => {
+  const page = template('<main>[<!---->]</main>')
   const part = template('<b><!----></b>')
+  const n = createSignal(1)
   // What the compiler emits for `export const mark = text => <b>{text}</b>`.
   const mark = (text: FictNode): FictNode => {
     if (!__fictElementNamespaceMatches('b', 'html', null)) return view(text as string)
@@ -370,6 +372,40 @@ describe('hydration of JSX from a function whose callers are not known', () => {
     insert(root, () => text, resolvePath(root, [0], true)!, createElement)
     return root
   }
+  const inPage = (read: () => FictNode) => () => {
+    const App = () => {
+      const root = page() as ParentNode & Node
+      insert(root, read, resolvePath(root, [1], true)!, createElement)
+      return root
+    }
+    return createElement({ type: App, props: {} })
+  }
+
+  it.each<[string, () => FictNode]>([
+    ['after text', () => ['a', mark('b'), 'c'].slice(0, n() + 2)],
+    ['in reverse order', () => [mark('a'), mark('b'), mark('c')].reverse().slice(0, n() + 2)],
+    [
+      'of another function',
+      () => (({ first, last }) => [last, first])({ first: mark('a'), last: mark(String(n())) }),
+    ],
+  ])('claims the nodes %s where they are inserted', (_, read) => {
+    n(1)
+    const app = inPage(read)
+    const root = container(serverHTML(app))
+    const server = Array.from(root.querySelectorAll('*'))
+    disposers.push(hydrate(app, root, { strictHydration: true }))
+    expect(Array.from(root.querySelectorAll('*'))).toEqual(server)
+    for (const value of [1, 0, 1]) {
+      n(value)
+      flush()
+      const fresh = document.createElement('div')
+      const stop = render(app, fresh)
+      expect(root.textContent).toBe(fresh.textContent)
+      expect(root.querySelectorAll('b')).toHaveLength(fresh.querySelectorAll('b').length)
+      stop()
+    }
+  })
+
   it('claims the root of a page at once, like the server renders it', () => {
     const app = () => mark('a')
     const root = container(serverHTML(app))

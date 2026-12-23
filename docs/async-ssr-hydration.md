@@ -61,7 +61,9 @@ their paired server markers.
 Fragments retain connected DOM, including focus, user edits and selection.
 
 JSX that setup keeps for later, such as `const badge = renderBadge(user)`, claims
-its server nodes when it is inserted. JSX that setup reads as an element
+its server nodes when it is inserted. So does JSX in a list with other content
+(`parts.map(p => p.hit ? <mark>{p.text}</mark> : p.text)`) and JSX that another
+function receives. JSX that setup reads as an element
 (`badge.classList.add('new')`) has to exist before that: it is created anew and
 replaces the server's element, which counts as a repair.
 
@@ -94,8 +96,9 @@ This explicit application-data handoff is independent of the Preview snapshot AB
   Chromium, independently minified distributed client modules, two overlapping
   requests, node identity, refresh, error, unmount and HTTP disconnect.
 - `scripts/native-compiler-hydration.test.mjs`: components and render helpers
-  without a root element between text, children, props, arrays and lists, and JSX
-  that setup keeps from local and imported functions, props, contexts and hooks.
+  without a root element between text, children, props, arrays and lists, lists that
+  mix text and JSX, and JSX that setup keeps from local and imported functions,
+  props, contexts and hooks.
   Every state of the hydrated page equals a client render that starts in that state.
 - `packages/runtime/test/eager-hydration.test.ts`: fragment connection/focus,
   cleanup reentrancy, independent root options, strict errors, empty ranges,

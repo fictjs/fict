@@ -228,6 +228,69 @@ for (const [source, call] of Object.entries(sources)) {
   }
 }
 
+// Lists whose items do not come from one JSX expression, and JSX that another function inserts.
+// A template of such JSX would claim its server nodes before the content in front of it.
+const listed = {
+  text: 'items.slice(n - 1).map(i => i === 2 ? <b>{i}</b> : i)',
+  elements: 'items.slice(n - 1).map(i => i === 2 ? <b>{i}</b> : <i>{i}</i>)',
+  component: 'items.slice(n - 1).map(i => i === 2 ? <b>{i}</b> : <Leaf n={i}/>)',
+  call: 'items.slice(n - 1).map(i => i === 2 ? mark(i) : <i>{i}</i>)',
+  pairs: 'items.slice(n - 1).flatMap(i => [i, <b>{i}</b>])',
+  separated: "items.slice(n - 1).flatMap((i, at) => at ? [', ', <b>{i}</b>] : [<b>{i}</b>])",
+  joined: "['-', ...items.slice(n - 1).map(i => <b>{i}</b>), '+']",
+  reversed: 'items.slice(n - 1).map(i => <b>{i}</b>).reverse()',
+  reduced: 'items.slice(n - 1).reduce((all, i) => [...all, i, <b>{i}</b>], [])',
+  swapped: '(o => [o.b, o.a])({a: <b>{n}</b>, b: <i>b</i>})',
+  recursive: 'tree(n)',
+  passed: 'wrap(<b>{n}</b>)',
+  returned: 'both(<b>{n}</b>, <i>i</i>)',
+  mapped: 'each(items.slice(n - 1), i => i === 2 ? <b>{i}</b> : i)',
+  loop: '(() => {const all=[]; for(const i of items.slice(n - 1)) all.push(i, <b>{i}</b>); return all})()',
+}
+const helpers = `const items=[1,2,3];
+  const Leaf=props=><u>{props.n}</u>;
+  const mark=x=><b>{x}</b>;
+  const tree=x=>[x, <b>{x}</b>, x > 0 && tree(x - 1)];
+  const wrap=child=><p>{child}</p>;
+  const both=(a, b)=>[b, a];
+  const each=(list, item)=><p>{list.map(x => item(x))}</p>;
+`
+const holders = {
+  child: ['', '<div>x{@}{n}</div>'],
+  constant: ['const v=@;', '<div>x{v}{n}</div>'],
+  prop: ['', '<div><Card head={@}>{@}</Card></div>'],
+  component: ['', '<div>x<Shown n={n}/>{n}</div>'],
+  inline: ['', '<div>x{#}{n}</div>'],
+}
+for (const imported of [false, true]) {
+  for (const fineGrainedDom of [true, false]) {
+    test(`hydrates lists that mix text and JSX (imported=${imported}, templates=${fineGrainedDom})`, async () => {
+      const names = Object.keys(listed)
+      const views = names.map(name => `export const list_${name}=n=>${listed[name]};`).join('\n')
+      const apps = names.flatMap(name =>
+        Object.entries(holders).map(([holder, [setup, jsx]]) => {
+          const fill = code =>
+            code
+              .replaceAll('@', `list_${name}(n)`)
+              .replaceAll('#', listed[name])
+              .replaceAll('Shown', `Shown_${name}`)
+          return [`${name} ${holder}`, fill(setup), fill(jsx)]
+        }),
+      )
+      const code = compile(
+        `${lib} ${helpers.slice(helpers.indexOf(';') + 1)}
+        ${imported ? `import {${names.map(name => `list_${name}`)}} from './views'` : views}
+        ${names.map(name => `function Shown_${name}({n}){return ${listed[name]}}`).join('\n')}
+        ${apps.map(([, setup, jsx], i) => `function View${i}({n}){${setup}return ${jsx}} function App${i}(){let n=$state(start);sets.push(v=>{n=v});return <View${i} n={n}/>}`).join('\n')}
+        const apps={${apps.map(([name], i) => `${JSON.stringify(name)}:App${i}`).join(',')}};
+        ${run}`,
+        { fineGrainedDom },
+      )
+      await expectHydration(code, { './views': compile(helpers + views, { fineGrainedDom }) })
+    })
+  }
+}
+
 // The server and the client have to evaluate the root of a page in the same way.
 const roots = {
   inline: ['', '()=>#'],

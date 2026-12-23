@@ -460,8 +460,9 @@ export function createElementInParentNamespace(node: FictNode, parent: Node): DO
 
 /**
  * @internal Compiler/runtime namespace guard for polymorphic component roots.
- * `beforeInsertion` is `true` for a value that setup keeps for later, `false` for one that setup
- * reads as an element, and `null` in a function that both setup and an insertion can call.
+ * `beforeInsertion` is `true` for a value that setup or a list keeps for later, `false` for one
+ * that setup reads as an element, and `null` in a function whose callers are not known: they can
+ * insert something in front of the value while a component or a child is evaluated.
  */
 function elementNamespaceMatches(
   tagName: string,
@@ -475,7 +476,7 @@ function elementNamespaceMatches(
     (beforeInsertion ??
       (owner === preparingOwner
         ? !preparingElement
-        : beforeInsertion === null && isComponentRenderActive() && !isTracking()))
+        : beforeInsertion === null && (isComponentRenderActive() || isTracking())))
   )
     return false
   const namespace = owner?.renderNamespace ?? null
