@@ -64,7 +64,7 @@ return, await, call a hook, have a visible effect or throw an error that it does
 itself runs once, so it may not read the locals afterwards: write `$memo(() => label + '!')` instead of
 `const text = label + '!'`, and let a hook return a getter (`get label() { return label }`) instead of
 `{ label }`. Event handlers, listeners and cleanup code may read the locals. They get the value of the
-moment they run.
+moment they run, and the cleanup of an effect gets the value that the effect read.
 
 Any other reassigned `let` or `var` is ordinary storage. When one of its writes reads reactive state,
 or runs only under a reactive condition, the stored value is a one-time snapshot. Reading that local
@@ -87,7 +87,7 @@ const price = Math.min(item.price * count, 100) // live derived value
 ### When A Derived Value Runs
 
 A derived value runs when something first reads it, and again when its inputs changed since the last
-read. A handler or cleanup code can be the first reader and gets the current value. The declaration
+read. A handler or `onDestroy` can be the first reader and gets the current value. The declaration
 alone does not run anything, so it must not be what starts a timer or a subscription:
 
 ```js

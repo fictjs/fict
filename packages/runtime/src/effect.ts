@@ -134,7 +134,7 @@ export const ManagedEffect = /* @__PURE__ */ (() => {
       const pending = this.cleanups
       if (pending) {
         this.cleanups = undefined
-        runCleanupList(pending, root)
+        runCleanupList(pending, root, this)
       }
     }
 

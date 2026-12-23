@@ -14,8 +14,8 @@ export default [
   {
     name: 'Fict package (ESM)',
     path: 'packages/fict/dist/index.js',
-    // Distributed ESM measured 32,084 B with reactive rows, forms and strict hydration.
-    limit: '32.1 KB',
+    // Distributed ESM measured 32,256 B with cleanups that read what their run saw.
+    limit: '32.3 KB',
     modifyEsbuildConfig: production,
   },
   {

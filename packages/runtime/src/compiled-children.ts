@@ -55,7 +55,7 @@ import {
 import { scopeHost } from './resume-context'
 import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
-import { computed, untrack, activeCleanupFlushId } from './signal'
+import { computed, untrack, cleanupView } from './signal'
 import { takeHydratedInsertStart } from './template-path'
 import type { Cleanup, FictNode, FictVNode } from './types'
 import { createVNodeReconciler } from './vnode-reconcile'
@@ -107,7 +107,7 @@ export function __fictInsertTemplate<T extends FictNode>(
     !marker ||
     marker.parentNode !== parent ||
     isRootDisposed(host) ||
-    activeCleanupFlushId !== 0
+    cleanupView
   ) {
     return insertDynamic(parent, read, marker, create as CreateElementFn | undefined)
   }

@@ -198,6 +198,46 @@ test('a cleanup can be the first code that reads a prop or a derived value', asy
   ])
 })
 
+test('a cleanup reads what its effect saw when the change removes the component', async () => {
+  const details = {
+    destructured: '{item}){const read=()=>item.id;',
+    props: 'props){const read=()=>props.item.id;',
+    derived: '{item}){const id=item.id;const read=()=>id;',
+  }
+  for (const [name, start] of Object.entries(details)) {
+    const module = `function Detail(${start}
+      $effect(()=>{log('open '+read());return()=>{log('close '+read()+' of '+left)}});
+      return <b>{read()}</b>}
+      let left=0`
+    const setup = `let item=$state({id:'a'});actions.select=value=>{left++;item=value};
+      return <div>{item?<Detail item={item}/>:<i>none</i>}</div>`
+    assert.deepEqual(
+      await run({ module, setup }, [
+        ['select', { id: 'b' }],
+        ['select', null],
+        ['select', { id: 'c' }],
+      ]),
+      ['open a [a]', 'close a of 1 open b [b]', 'close b of 2 [none]', 'open c [c]'],
+      name,
+    )
+  }
+})
+
+test('an effect that runs twice for one change ends what each run started', async () => {
+  const setup = `let filter=$state('a');let page=$state(1);
+    actions.search=value=>{filter=value;page=7};
+    $effect(()=>{log('sub '+filter+page);return()=>{log('unsub '+filter+page)}});
+    $effect(()=>{if(filter)page=1});
+    return <p>{filter}{page}</p>`
+  assert.deepEqual(
+    await run({ setup }, [
+      ['search', 'b'],
+      ['search', 'c'],
+    ]),
+    ['sub a1 [a1]', 'unsub a1 sub b7 unsub b7 sub b1 [b1]', 'unsub b1 sub c7 unsub c7 sub c1 [c1]'],
+  )
+})
+
 test('effects of suspended content start when it is shown', async () => {
   const module = `function Data({n}){const data=$async(()=>load(n));const ref=createRef();
       $effect(()=>{log('ref'+ref.current?.textContent+ref.current?.isConnected)});

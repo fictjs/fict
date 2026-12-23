@@ -159,18 +159,27 @@ export interface EffectOptions {
   devToolsSource?: string
 }
 
+/** A value that a change has replaced. Cleanups may still read it. */
+interface CleanupSnapshot<T> {
+  prevValue?: T | undefined
+  /** Cycle in which the value was replaced */
+  prevCycle?: number | undefined
+}
+
+/** The value from before the flush. Most flushes replace a value only once. */
+interface CleanupSnapshots<T> extends CleanupSnapshot<T> {
+  /** Values that were replaced after effects had run in the same flush */
+  later?: CleanupSnapshot<T>[] | undefined
+}
+
 /**
  * Signal node - mutable reactive value
  */
-export interface SignalNode<T = unknown> extends BaseNode {
+export interface SignalNode<T = unknown> extends BaseNode, CleanupSnapshots<T> {
   /** Current committed value */
   currentValue: T
   /** Pending value to be committed */
   pendingValue: T
-  /** Previous committed value (for cleanup reads) */
-  prevValue?: T | undefined
-  /** Flush id when prevValue was recorded */
-  prevFlushId?: number | undefined
   /** Signals don't have dependencies */
   deps?: undefined
   depsTail?: undefined
@@ -188,13 +197,9 @@ export interface SignalNode<T = unknown> extends BaseNode {
 /**
  * Computed node - derived reactive value
  */
-export interface ComputedNode<T = unknown> extends BaseNode {
+export interface ComputedNode<T = unknown> extends BaseNode, CleanupSnapshots<T> {
   /** Current computed value */
   value: T
-  /** Previous computed value (for cleanup reads) */
-  prevValue?: T | undefined
-  /** Flush id when prevValue was recorded */
-  prevFlushId?: number | undefined
   /** First dependency link */
   deps: Link | undefined
   /** Last dependency link */
@@ -364,15 +369,29 @@ enum Flags {
 
 // Global state
 let cycle = 0
+// The first cycle after the latest effect run: no effect can have seen a value
+// that was both set and replaced since then.
+let runCycle = 0
+// The last cycle of the previous flush. Snapshots up to it are out of date.
+let settledCycle = 0
 // These live bindings are read-only to lifecycle and DOM code. Keep writes
 // here so nested batches and cleanup scopes always restore the current state.
 export let batchDepth = 0
 export let activeSub: ReactiveNode | undefined
 let flushScheduled = false
 let isFlushing = false
-let currentFlushId = 0
-// Flush ids start at one. Zero means ordinary live, tracked reads.
-export let activeCleanupFlushId = 0
+/**
+ * What a cleanup reads as its effect saw it. Undefined means current values.
+ * The version of a dependency tells whether the effect ran before or after a
+ * change of the same flush.
+ */
+interface CleanupView {
+  effect?: EffectNode
+  /** Other values come from before the flush. Otherwise they are current. */
+  all?: boolean
+}
+const beforeFlush: CleanupView = { all: true }
+export let cleanupView: CleanupView | undefined
 // Installed only while selector work is queued. Regular updates have no
 // dependency walk or validation set, and standalone memos can omit the walk.
 let checkSelectors: ((node: ReactiveNode) => void) | undefined
@@ -1260,19 +1279,108 @@ function recordCleanupSnapshot<T>(node: SignalNode<T> | ComputedNode<T>, value: 
       (highPriorityQueue.length === 0 && (!transitions || !transitions.queue.length)))
   ) {
     // An imperative read with no pending effects needs no previous value.
-    node.prevValue = undefined
-    node.prevFlushId = undefined
+    node.prevCycle = undefined
+    if (node.later) node.later = undefined
     return
   }
-  // Eager reads and successive writers in the same flush share one committed
-  // snapshot. Queue its release once, even when intermediate values change.
-  const flushId = isFlushing ? currentFlushId : currentFlushId + 1
-  if (node.prevFlushId === flushId) return
-  node.prevValue = value
-  node.prevFlushId = flushId
-  if (needsRelease(value)) {
-    cleanupSnapshotNodes.push(node as SignalNode | ComputedNode)
+  const { later } = node
+  const last = later ? later[later.length - 1]! : node
+  if (last.prevCycle! > settledCycle) {
+    // Eager reads and successive writes between two runs share one snapshot.
+    if (last.prevCycle! >= runCycle) return
+    const snapshot = { prevValue: value, prevCycle: cycle }
+    if (later) {
+      later.push(snapshot)
+      return
+    }
+    node.later = [snapshot]
+  } else {
+    node.prevValue = value
+    node.prevCycle = cycle
+    if (!needsRelease(value)) return
   }
+  cleanupSnapshotNodes.push(node as SignalNode | ComputedNode)
+}
+
+/** Run the cleanups of an effect, or those of a root without one. */
+export function withCleanupView<A, T>(
+  effect: EffectNode | undefined,
+  run: (list: A) => T,
+  list: A,
+): T {
+  const previous = cleanupView
+  if (!previous?.all) {
+    // A flush can remove an effect before it has run for the change. State that
+    // the effect does not depend on, like a flag or a counter, stays current.
+    cleanupView =
+      isFlushing && effect && effect.flags & (Flags.Dirty | Flags.Pending) ? { effect } : undefined
+  } else if (effect && (effect.depsTail?.version ?? 0) > settledCycle && !effect.prepare) {
+    // Most effects run once per flush. Preparation has replaced the versions.
+    cleanupView = { effect, all: true }
+  }
+  try {
+    return run(list)
+  } finally {
+    cleanupView = previous
+  }
+}
+
+/**
+ * A cleanup undoes what its effect has not seen, starting from the committed
+ * value. Pending writes and updates of memos are not applied for this.
+ */
+function readInCleanup<T, N extends SignalNode<T> | ComputedNode<T>>(
+  node: N,
+  value: T,
+  readCurrent: (this: N) => T,
+): T {
+  const view = cleanupView!
+  // Follow the lists of both ends, because either of them can be long.
+  let link = view.effect?.deps
+  let subscription = node.subs
+  while (link && link.dep !== node) {
+    if (subscription?.sub === view.effect) link = subscription
+    else {
+      link = subscription && link.nextDep
+      subscription = subscription?.nextSub
+    }
+  }
+  if (!view.all && !(link && (!node.getter || node.hasValue))) {
+    // An update of a memo is for all readers and must not mix in earlier values.
+    cleanupView = undefined
+    try {
+      return readCurrent.call(node)
+    } finally {
+      cleanupView = view
+    }
+  }
+  const seen = link && link.version > settledCycle ? link.version : settledCycle
+  if (node.prevCycle! > seen) return node.prevValue as T
+  const { later } = node
+  if (later) {
+    // Find the first change that the effect has not seen.
+    let low = 0
+    let high = later.length
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (later[middle]!.prevCycle! > seen) high = middle
+      else low = middle + 1
+    }
+    if (later[low]) return later[low]!.prevValue as T
+  }
+  return value
+}
+
+function readMemoInCleanup<T>(node: ComputedNode<T>): T {
+  if (node.hasValue || node.disposed || !cleanupView!.all) {
+    return readInCleanup<T, ComputedNode<T>>(node, node.value, computedOper)
+  }
+  // The cleanup is the first reader. Its reads link nothing, so the result is
+  // only valid as the snapshot of this flush.
+  if (!(node.prevCycle! > settledCycle)) {
+    recordCleanupSnapshot(node, withRootContext(node.root, readComputed<T>, node, undefined))
+  }
+  return node.prevValue as T
 }
 
 // Objects, functions, strings, symbols, and bigints may retain significant memory.
@@ -1320,7 +1428,8 @@ function releaseCleanupSnapshots(): void {
   while (cleanupSnapshotNodes.length) {
     const node = cleanupSnapshotNodes.pop()!
     node.prevValue = undefined
-    node.prevFlushId = undefined
+    node.prevCycle = undefined
+    if (node.later) node.later = undefined
   }
   // Explicit truncation lets the engine release the old backing array.
   if (large) cleanupSnapshotNodes.length = 0
@@ -1473,7 +1582,7 @@ function runEffectInRoot(e: EffectNode): void {
   if (value === skipCommit) return
   if (e.runCleanup) {
     if (isDev) effectCleanupDevtools(e)
-    activeCleanupFlushId = currentFlushId
+    cleanupView = beforeFlush
     try {
       e.runCleanup()
     } catch (err) {
@@ -1481,7 +1590,7 @@ function runEffectInRoot(e: EffectNode): void {
       if (!e.disposed) e.flags = Flags.Watching
       throw err
     } finally {
-      activeCleanupFlushId = 0
+      cleanupView = undefined
     }
   }
   if (e.disposed) return
@@ -1558,12 +1667,12 @@ function flush(): void {
     flushScheduled = false
     if (highPriorityQueue.length === 0 && (!transitions || !transitions.queue.length)) return
 
-    currentFlushId++
     if (isDev) flushStartDevtools()
     try {
       drainQueue(highPriorityQueue, Priority.High)
       if (transitions && transitions.queue.length) drainQueue(transitions.queue, Priority.Low)
     } finally {
+      settledCycle = cycle++
       if (isDev) flushEndDevtools()
     }
   } finally {
@@ -1601,6 +1710,7 @@ function drainQueue(queue: EffectNode[], priority: 1 | 2): void {
       if (!checkCycleGuard(effect)) return
       next[rank]!++
       runScheduledEffect(effect)
+      runCycle = ++cycle
       // Bindings for the state that it wrote run before the next callback.
       rank = 0
     }
@@ -1719,19 +1829,12 @@ function signalOper<T>(this: SignalNode<T>, value?: T): T | void {
     return
   }
 
-  const flags = this.flags
-  // During cleanup, don't update signal - return currentValue as-is
-  if (flags & Flags.Dirty && !activeCleanupFlushId) {
-    if (updateSignal(this as any)) {
-      const subs = this.subs
-      if (subs !== undefined) shallowPropagate(subs)
-    }
+  if (cleanupView !== undefined) {
+    return readInCleanup<T, SignalNode<T>>(this, this.currentValue, signalOper as () => T)
   }
-  if (activeCleanupFlushId) {
-    if (this.prevFlushId === activeCleanupFlushId) {
-      return this.prevValue as T
-    }
-    return this.currentValue
+  if (this.flags & Flags.Dirty && updateSignal(this as any)) {
+    const subs = this.subs
+    if (subs !== undefined) shallowPropagate(subs)
   }
 
   const sub = getSignalSubscriber()
@@ -1899,19 +2002,7 @@ export function createAsyncGraphNode<T>(
   return registration
 }
 function computedOper<T>(this: ComputedNode<T>): T {
-  // fix: During cleanup, return previous value for this flush without triggering updates.
-  // This ensures cleanup functions observe the pre-commit state for this effect.
-  if (activeCleanupFlushId) {
-    if (this.prevFlushId === activeCleanupFlushId) {
-      return this.prevValue as T
-    }
-    if (this.hasValue || this.disposed) return this.value
-    // The cleanup is the first reader. Its reads link nothing, so the result is
-    // only valid as the snapshot of this flush.
-    const value = withRootContext(this.root, readComputed<T>, this, undefined)
-    recordCleanupSnapshot(this, value)
-    return value
-  }
+  if (cleanupView !== undefined) return readMemoInCleanup(this)
 
   if (isComputedDisposed(this)) return this.getter(undefined)
 
@@ -2090,7 +2181,7 @@ export function attachEffect(e: EffectNode, options?: EffectOptions, managed = f
     registerEffectDevtools(e)
     e.fn = wrapEffectFnWithDevtoolsTiming(e, e.fn, managed)
   }
-  if (activeSub !== undefined) link(e, activeSub, 0, true)
+  if (activeSub !== undefined) link(e, activeSub, cycle, true)
 }
 
 export function runInitialEffect(e: EffectNode, releaseUnobserved?: EffectCleanupScope): boolean {
@@ -2099,8 +2190,8 @@ export function runInitialEffect(e: EffectNode, releaseUnobserved?: EffectCleanu
   activeSub = e
   // A fresh subscriber inside teardown must read current values and link
   // them normally, even though its caller still needs the old snapshot.
-  const previousCleanup = activeCleanupFlushId
-  activeCleanupFlushId = 0
+  const previousView = cleanupView
+  cleanupView = undefined
 
   let didThrow = false
   let thrown: unknown
@@ -2115,7 +2206,8 @@ export function runInitialEffect(e: EffectNode, releaseUnobserved?: EffectCleanu
     thrown = err
   } finally {
     activeSub = prevSub
-    activeCleanupFlushId = previousCleanup
+    cleanupView = previousView
+    runCycle = ++cycle
     if (e.disposed === true) {
       e.depsTail = undefined
       if (didThrow) rollbackReactiveNode(e, purgeDeps)
@@ -2353,11 +2445,6 @@ export function getActiveSub(): ReactiveNode | undefined {
   return activeSub
 }
 
-/** Internal projections may read already-stored snapshots during cleanup. */
-export function isRunningCleanup(): boolean {
-  return activeCleanupFlushId !== 0
-}
-
 // Set these before publishing the first read or wait. Keep the flags set
 // across scheduler resets because a live graph can outlast its queue.
 // Synchronous consumers can omit both cleanup paths at bundle time.
@@ -2495,9 +2582,8 @@ export function __resetReactiveState(): void {
   flushScheduled = false
   isFlushing = false
   if (transitions) transitions.active = false
-  cycle = 0
-  currentFlushId = 0
-  activeCleanupFlushId = 0
+  cycle = runCycle = settledCycle = 0
+  cleanupView = undefined
   clearSelectorChecks()
   clearDevtoolsSignalSetters()
 }

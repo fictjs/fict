@@ -193,7 +193,7 @@ this as an error.
 **Notes:**
 
 - Cleanup runs before the next execution and when the component is destroyed.
-- Cleanup callbacks run in the same flush cycle as the invalidating update. If multiple effects update the same signal in one flush, cleanup reads observe the previous committed snapshot for that flush. Properties of a `$store` have no snapshot, so cleanup reads their current value.
+- Cleanup undoes what a run did, so state, props and derived values that the effect read still have the values that the run saw, even if one change runs the effect twice or removes the component. Everything else has the value from before the change when the effect runs again, and the current value when the component is destroyed. Properties of a `$store` always have their current value. Copy a value into a local of the effect if cleanup needs exactly that one.
 - Avoid `async/await` inside `$effect`; for async work, use `resource`.
 - Dependencies are tracked automatically; no dependency arrays needed.
 

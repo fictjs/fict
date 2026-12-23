@@ -12,7 +12,14 @@ import { getSafeDevtoolsHook as getDevtoolsHook } from './devtools'
 import type { RenderNamespaceContext } from './dom-namespace'
 import { runOutsideComponentRender } from './render-phase'
 import { tryRollback } from './rollback'
-import { activeSub, setActiveSub, untrack, type ReactiveNode } from './signal'
+import {
+  activeSub,
+  setActiveSub,
+  untrack,
+  withCleanupView,
+  type EffectNode,
+  type ReactiveNode,
+} from './signal'
 import type { Cleanup, ErrorInfo, SuspenseToken } from './types'
 
 // Create the whole inspector behind the compile-time flag. Production
@@ -502,7 +509,12 @@ function drainCleanups(list: CleanupList): { error: unknown } | undefined {
   }
 }
 
-export function runCleanupList(list: CleanupEntry[], root?: RootContext): void {
+/** The effect whose cleanups these are, if any, decides what they read. */
+export function runCleanupList(
+  list: CleanupEntry[],
+  root?: RootContext,
+  effect?: EffectNode,
+): void {
   if (list.length === 0) return
   const prevEffectCleanups = currentEffectCleanups
   const prevRoot = currentRoot
@@ -511,7 +523,7 @@ export function runCleanupList(list: CleanupEntry[], root?: RootContext): void {
   currentEffectCleanups = undefined
   currentRoot = root
   try {
-    const failure = runOutsideComponentRender(drainCleanups, list)
+    const failure = runOutsideComponentRender(withCleanupView, effect, drainCleanups, list)
     if (failure && !handleError(failure.error, { source: 'cleanup' }, root)) {
       throw failure.error
     }

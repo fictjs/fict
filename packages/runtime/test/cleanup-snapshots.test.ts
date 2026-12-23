@@ -3,7 +3,16 @@
 import { describe, expect, it } from 'vitest'
 
 import { createSignal } from '../src/advanced'
-import { batch, createEffect, createMemo, createRoot, onCleanup, untrack } from '../src/index'
+import {
+  batch,
+  createEffect,
+  createMemo,
+  createRoot,
+  onCleanup,
+  onDestroy,
+  untrack,
+} from '../src/index'
+import { endBatch, startBatch } from '../src/signal'
 
 describe('cleanup snapshots', () => {
   it.each(['signal', 'memo'])(
@@ -159,6 +168,411 @@ describe('cleanup snapshots', () => {
     }
   })
 
+  describe('of an effect that runs twice in one flush', () => {
+    it.each(['signal', 'memo'])('reads the %s that each run saw', kind => {
+      const filter = createSignal('a')
+      const page = createSignal(1)
+      const key = createMemo(() => filter() + page())
+      const read = kind === 'memo' ? key : () => filter() + page()
+      const events: string[] = []
+      const owner = createRoot(() => {
+        createEffect(() => {
+          events.push(`open ${read()}`)
+          onCleanup(() => {
+            events.push(`close ${read()}`)
+          })
+        })
+        // Another effect reacts to the same change and changes the state again.
+        createEffect(() => {
+          filter()
+          page(1)
+        })
+      })
+      try {
+        batch(() => page(3))
+        batch(() => filter('b'))
+        expect(events.splice(0)).toEqual([
+          'open a1',
+          'close a1',
+          'open a3',
+          'close a3',
+          'open b3',
+          'close b3',
+          'open b1',
+        ])
+        // The first run of this flush sees a value that is replaced before the second.
+        batch(() => {
+          filter('c')
+          page(7)
+        })
+        expect(events.splice(0)).toEqual(['close b1', 'open c7', 'close c7', 'open c1'])
+      } finally {
+        owner.dispose()
+      }
+      expect(events).toEqual(['close c1'])
+    })
+
+    it('reads the value that the run saw before it changed the value itself', () => {
+      const room = createSignal('hall')
+      const events: string[] = []
+      const owner = createRoot(() => {
+        createEffect(() => {
+          events.push(`join ${room()}`)
+          onCleanup(() => {
+            events.push(`leave ${room()}`)
+          })
+          if (room() === 'old') room('new')
+        })
+      })
+      try {
+        batch(() => room('old'))
+        expect(events).toEqual(['join hall', 'leave hall', 'join old', 'leave old', 'join new'])
+      } finally {
+        owner.dispose()
+      }
+    })
+
+    it('gives every effect the values of its own last run', () => {
+      const count = createSignal(0)
+      const events: string[] = []
+      const observe = (name: string) => {
+        createEffect(() => {
+          events.push(`${name}+${count()}`)
+          onCleanup(() => {
+            events.push(`${name}-${count()}`)
+          })
+        })
+      }
+      const owner = createRoot(() => {
+        observe('a')
+        createEffect(() => {
+          if (count() === 1) count(2)
+        })
+        observe('b')
+      })
+      events.length = 0
+      try {
+        batch(() => count(1))
+        expect(events).toEqual(['a-0', 'a+1', 'b-0', 'b+2', 'a-1', 'a+2'])
+      } finally {
+        owner.dispose()
+      }
+    })
+
+    it('finds the value of every run among many changes', () => {
+      const go = createSignal(0)
+      const step = createSignal(0)
+      const events: string[] = []
+      const owner = createRoot(() => {
+        // Every reader runs between two changes of the same flush, and again after the last.
+        for (let i = 0; i < 9; i++) {
+          createEffect(() => {
+            go()
+            const seen = step()
+            onCleanup(() => {
+              events.push(`${seen}=${step()}`)
+            })
+          })
+          createEffect(() => {
+            if (go()) step(untrack(step) + 1)
+          })
+        }
+      })
+      try {
+        batch(() => go(1))
+        expect(events.splice(0, 9)).toEqual(Array(9).fill('0=0'))
+        expect(events).toEqual(['0=0', '1=1', '2=2', '3=3', '4=4', '5=5', '6=6', '7=7', '8=8'])
+      } finally {
+        owner.dispose()
+      }
+    })
+
+    it('reads what a nested effect saw when the outer effect runs again', () => {
+      const version = createSignal(0)
+      const name = createSignal('x')
+      const events: string[] = []
+      const owner = createRoot(() => {
+        createEffect(() => {
+          version()
+          createEffect(() => {
+            events.push(`open ${name()}`)
+            onCleanup(() => {
+              events.push(`close ${name()}`)
+            })
+          })
+        })
+        createEffect(() => {
+          if (name() !== 'x') version(1)
+        })
+      })
+      try {
+        batch(() => name('y'))
+        expect(events).toEqual(['open x', 'close x', 'open y', 'close y', 'open y'])
+      } finally {
+        owner.dispose()
+      }
+    })
+
+    it('reads the value from before the change after many writes and reads', () => {
+      const count = createSignal(0)
+      const total = createSignal(0)
+      const events: number[][] = []
+      const owner = createRoot(() => {
+        createEffect(() => {
+          count()
+          total()
+          onCleanup(() => {
+            events.push([count(), total()])
+          })
+        })
+      })
+      try {
+        batch(() => {
+          for (let i = 1; i <= 100; i++) {
+            count(i)
+            total(total() + count())
+          }
+        })
+        expect(events).toEqual([[0, 0]])
+        expect(total()).toBe(5050)
+      } finally {
+        owner.dispose()
+      }
+      expect(events).toEqual([
+        [0, 0],
+        [100, 5050],
+      ])
+    })
+  })
+
+  describe('of an effect that a change removes', () => {
+    interface Item {
+      id: string
+    }
+
+    /** Content that a binding creates and disposes in its body, like a condition in JSX. */
+    const showWhile = (condition: () => unknown, content: () => void) => {
+      let shown: { dispose: () => void } | undefined
+      createEffect(() => {
+        if (condition()) {
+          shown ??= createRoot(content)
+        } else {
+          shown?.dispose()
+          shown = undefined
+        }
+      })
+    }
+
+    it.each(['signal', 'memo'])('reads the %s that the effect saw', kind => {
+      const selected = createSignal<Item | null>({ id: 'a' })
+      const events: string[] = []
+      const owner = createRoot(() => {
+        showWhile(selected, () => {
+          const item = kind === 'memo' ? createMemo(() => selected()) : selected
+          createEffect(() => {
+            events.push(`open ${item()!.id}`)
+            onCleanup(() => {
+              events.push(`close ${item()!.id}`)
+            })
+          })
+        })
+      })
+      try {
+        batch(() => selected({ id: 'b' }))
+        batch(() => selected(null))
+        expect(events.splice(0)).toEqual(['open a', 'close a', 'open b', 'close b'])
+        batch(() => selected({ id: 'c' }))
+        // A read before the flush commits the write, but the effect has not run since.
+        batch(() => {
+          selected(null)
+          expect(selected()).toBeNull()
+        })
+        expect(events).toEqual(['open c', 'close c'])
+      } finally {
+        owner.dispose()
+      }
+    })
+
+    it('reads the current value of everything else', () => {
+      const open = createSignal(true)
+      const draft = createSignal('')
+      const saved = createSignal(false)
+      const count = createSignal(0)
+      const unsaved = createMemo(() => !saved())
+      const add = (change: number) => untrack(() => count(count() + change))
+      const events: unknown[] = []
+      const owner = createRoot(() => {
+        createEffect(() => void unsaved())
+        showWhile(open, () => {
+          for (const name of ['a', 'b', 'c']) {
+            createEffect(() => {
+              draft()
+              add(1)
+              onCleanup(() => {
+                add(-1)
+                events.push([name, draft(), saved(), unsaved()])
+              })
+            })
+          }
+          onDestroy(() => {
+            events.push(['destroyed', draft(), saved(), unsaved()])
+          })
+        })
+      })
+      try {
+        expect(count()).toBe(3)
+        batch(() => {
+          open(false)
+          draft('text')
+          saved(true)
+        })
+        expect(events).toEqual([
+          ['c', '', true, false],
+          ['b', '', true, false],
+          ['a', '', true, false],
+          ['destroyed', 'text', true, false],
+        ])
+        expect(count()).toBe(0)
+        // Reading the memo in a cleanup must not leave a mixed result behind.
+        batch(() => saved(false))
+        expect(unsaved()).toBe(true)
+      } finally {
+        owner.dispose()
+      }
+    })
+
+    it('reads the values of a run in the same flush', () => {
+      const user = createSignal<Item | null>(null)
+      const room = createSignal('hall')
+      const allowed = createSignal(true)
+      const events: string[] = []
+      const owner = createRoot(() => {
+        showWhile(allowed, () => {
+          createEffect(() => {
+            const name = user()?.id
+            if (!name) return
+            events.push(`join ${name} ${room()}`)
+            onCleanup(() => {
+              events.push(`leave ${user()!.id}`)
+            })
+          })
+        })
+        // Runs after the effect above has seen the user.
+        createEffect(() => {
+          if (!user()) return
+          allowed(false)
+          room('exit')
+        })
+      })
+      try {
+        batch(() => user({ id: 'ada' }))
+        expect(events).toEqual(['join ada hall', 'leave ada'])
+      } finally {
+        owner.dispose()
+      }
+    })
+
+    it('evaluates a memo that the cleanup reads first from current values only', () => {
+      const count = createSignal(1)
+      const doubled = createMemo(() => untrack(count) * 2 + count())
+      const events: unknown[] = []
+      const owner = createRoot(() => {
+        showWhile(
+          () => count() < 3,
+          () => {
+            createEffect(() => {
+              count()
+              onCleanup(() => {
+                events.push([count(), doubled()])
+                createRoot(() => {
+                  createEffect(() => {
+                    events.push([count(), untrack(count)])
+                  })
+                }).dispose()
+                events.push(count())
+              })
+            })
+          },
+        )
+      })
+      try {
+        batch(() => count(3))
+        expect(events).toEqual([[1, 9], [3, 3], 1])
+        expect(doubled()).toBe(9)
+      } finally {
+        owner.dispose()
+      }
+    })
+
+    it('does not change what the content of a disposed binding reads', () => {
+      const visible = createSignal(true)
+      const events: unknown[] = []
+      const owner = createRoot(() => {
+        showWhile(visible, () => {
+          // This binding reads the condition too. Its cleanup disposes the content.
+          createEffect(() => {
+            visible()
+            const content = createRoot(() => {
+              onDestroy(() => {
+                events.push(visible())
+              })
+            })
+            onCleanup(content.dispose)
+          })
+        })
+      })
+      try {
+        batch(() => visible(false))
+        expect(events).toEqual([false])
+      } finally {
+        owner.dispose()
+      }
+    })
+
+    it('keeps reading current values when the caller disposes the effect', () => {
+      const count = createSignal(1)
+      const events: number[] = []
+      const owner = createRoot(() => {
+        createEffect(() => {
+          count()
+          onCleanup(() => {
+            events.push(count())
+          })
+        })
+      })
+      count(2)
+      owner.dispose()
+      expect(events).toEqual([2])
+    })
+
+    it('tracks an effect that a write in such a cleanup runs', () => {
+      const count = createSignal(1)
+      const other = createSignal(0)
+      const seen: number[] = []
+      const outside = createEffect(() => {
+        other()
+        seen.push(count())
+      })
+      const owner = createRoot(() => {
+        createEffect(() => {
+          count()
+          onCleanup(() => {
+            batch(() => other(1))
+          })
+        })
+      })
+      try {
+        // The dispose happens outside a flush, so the batch flushes in the cleanup.
+        count(2)
+        owner.dispose()
+        batch(() => count(3))
+        expect(seen).toEqual([1, 2, 3])
+      } finally {
+        outside()
+      }
+    })
+  })
+
   const collect = (globalThis as typeof globalThis & { gc?: () => void }).gc
 
   it.skipIf(!collect).each(['idle', 'batch', 'pending', 'same turn', 'detached'])(
@@ -206,6 +620,40 @@ describe('cleanup snapshots', () => {
       }
     },
   )
+
+  it.skipIf(!collect)('does not retain values that no effect has seen', async () => {
+    const source = createSignal<object>({})
+    const other = createSignal(0)
+    const owner = createRoot(() => {
+      createEffect(() => {
+        source()
+        other()
+      })
+    })
+    const replace = () => {
+      const value = { bytes: new Uint8Array(1024 * 1024) }
+      source(value)
+      source()
+      other(other() + 1)
+      return new WeakRef(value)
+    }
+    startBatch()
+    try {
+      const references = [replace(), replace(), replace()]
+      for (let i = 0; i < 4; i++) {
+        await new Promise(resolve => setTimeout(resolve, 0))
+        collect!()
+      }
+      expect(references.map(reference => reference.deref() === undefined)).toEqual([
+        true,
+        true,
+        false,
+      ])
+    } finally {
+      endBatch()
+      owner.dispose()
+    }
+  })
 
   it('still compares pending writes against the committed object on demand', () => {
     const original = { id: 1 }

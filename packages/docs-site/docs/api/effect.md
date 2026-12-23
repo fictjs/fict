@@ -71,6 +71,8 @@ Cleanup runs:
 1. before a dependency-triggered re-execution; and
 2. when the owning root is destroyed.
 
+Cleanup undoes what a run did. State, props and derived values that the effect read still have the values that the run saw, even if one change executes the effect twice or destroys its owner. Everything else has the value from before the change on re-execution, and the current value on destruction. Properties of a `$store` always have their current value.
+
 An `async` function returns a Promise and therefore does not satisfy the effect callback contract. Read dependencies synchronously, launch async work, and return synchronous cancellation cleanup.
 
 ## Placement contract

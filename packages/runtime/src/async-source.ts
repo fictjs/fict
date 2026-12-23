@@ -2,7 +2,7 @@ import { AsyncState, readAsyncSnapshot, type AsyncSnapshot } from './async-state
 import { cleanupIndex, disposeRegistration, unregisterCleanup } from './cleanup-list'
 import { registerEffectCleanup, withRootContext, type EffectCleanupScope } from './lifecycle'
 import { createMemo } from './memo'
-import { createAsyncGraphNode, isRunningCleanup, registerAsyncRead } from './signal'
+import { cleanupView, createAsyncGraphNode, registerAsyncRead } from './signal'
 import { withTransitionContext } from './transition-scope'
 
 /** Internal async graph source for cache/query policies that own their transport. */
@@ -103,7 +103,7 @@ export function __fictCreateAsyncSource<T>(): AsyncSource<T> {
       // These are pure snapshot projections. A first read during cleanup must
       // not return an uninitialized memo slot; node.read supplies that flush's
       // stored snapshot without running a producer or establishing new inputs.
-      return () => (isRunningCleanup() ? fn() : projection())
+      return () => (cleanupView?.all ? fn() : projection())
     },
     begin: retainValue => {
       const token = state.begin(retainValue)

@@ -76,6 +76,23 @@ function Clock() {
 }
 ```
 
+A cleanup reads what its effect read as that run saw it. In this example `leave` gets the room that was joined, also when the change that replaces `room` removes the component:
+
+```tsx
+import { join, leave } from './chat'
+
+function Presence({ room }: { room: string }) {
+  $effect(() => {
+    join(room)
+    return () => leave(room)
+  })
+
+  return <p>In {room}</p>
+}
+```
+
+A value that only the cleanup reads can be newer. Copy it into a local of the effect if the cleanup needs the value of that run.
+
 The runtime also supports `onCleanup(fn)` inside low-level `createEffect` utilities. Returning cleanup from `$effect` is usually clearer in components.
 
 ## Placement and tracking
