@@ -131,6 +131,68 @@ fn storage_origin_analysis_fails_closed_when_its_budget_is_exhausted() {
 }
 
 #[test]
+fn storage_origin_analysis_does_not_multiply_the_branches_of_a_component() {
+    // Every branch used to double the number of states.
+    let statements = |count: usize, statement: &dyn Fn(usize) -> String| {
+        (0..count).map(statement).collect::<Vec<_>>().join("\n")
+    };
+    // Nothing reads the labels again before the return.
+    let labels = statements(60, &|i| {
+        format!("let label{i} = ''; if (holder.on{i}) {{ label{i} = 'on'; holder.log(label{i}); }}")
+    });
+    // Later branches test all of these, which keeps the states apart until the block merges them.
+    let targets = statements(20, &|i| {
+        format!("let target{i} = null; if (holder.on{i}) target{i} = {{}};")
+    });
+    let writes = statements(20, &|i| {
+        format!("if (target{i}) target{i}.run = () => count;")
+    });
+    let source = format!(
+        r#"
+            import {{ $state }} from 'fict';
+            function App(holder) {{
+                const count = $state(0);
+                {labels}
+                {targets}
+                {writes}
+                let shared = {{}};
+                if (holder.shared) shared = holder.shared;
+                shared.run = () => count;
+                return count;
+            }}
+        "#
+    );
+    let output = build_hir(
+        &source,
+        options(),
+        &HirBuildOptions {
+            analysis_budgets: HirAnalysisBudgets {
+                max_storage_origin_block_visits: 20_000,
+                ..HirAnalysisBudgets::default()
+            },
+            ..HirBuildOptions::default()
+        },
+    );
+
+    assert!(
+        output
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code.as_str() != "FICT-PASS-BUDGET"),
+        "{:#?}",
+        output.diagnostics
+    );
+    let escapes: Vec<_> = output
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code.as_str() == "FICT-R005")
+        .filter_map(|diagnostic| diagnostic.primary_span)
+        .map(|span| &source[span.start() as usize..span.end() as usize])
+        .collect();
+    assert_eq!(escapes, ["() => count"], "{:#?}", output.diagnostics);
+}
+
+#[test]
 fn recursive_object_identities_preserve_ordinary_cursor_traversal() {
     let source = r#"
         export function visitParents(node, visit) {

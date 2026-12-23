@@ -1,3 +1,5 @@
+mod live_values;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use fict_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticSeverity, GuaranteeClass};
@@ -67,11 +69,47 @@ impl AbstractValue {
 
 type AbstractObject = BTreeMap<String, AbstractValue>;
 
+/// A block tells at most this many states apart. Every further state is merged with them.
+const MAX_BLOCK_STATES: usize = 128;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct FlowState {
     locals: Vec<AbstractValue>,
     values: Vec<AbstractValue>,
     objects: BTreeMap<ValueId, AbstractObject>,
+}
+
+/// The states in which a block can start.
+#[derive(Debug, Default)]
+struct BlockEntry {
+    states: BTreeSet<FlowState>,
+    /// What the block starts with once it stopped to tell the states apart.
+    merged: Option<FlowState>,
+}
+
+impl BlockEntry {
+    /// Add a state, and return the one with which the block has to be visited again.
+    fn add(&mut self, state: FlowState) -> Option<FlowState> {
+        if let Some(merged) = &self.merged {
+            let joined = state.join(merged);
+            if joined == *merged {
+                return None;
+            }
+            self.merged = Some(joined.clone());
+            return Some(joined);
+        }
+        if !self.states.insert(state.clone()) {
+            return None;
+        }
+        if self.states.len() <= MAX_BLOCK_STATES {
+            return Some(state);
+        }
+        let states = std::mem::take(&mut self.states);
+        self.merged = states
+            .into_iter()
+            .reduce(|merged, state| merged.join(&state));
+        self.merged.clone()
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -105,6 +143,56 @@ impl FlowState {
             state.locals[parameter.local.as_usize()] = AbstractValue::EXTERNAL_UNKNOWN;
         }
         state
+    }
+
+    /// Forget everything that no later instruction reads.
+    fn retain(&mut self, live: &live_values::Live) {
+        for (slot, live) in self.locals.iter_mut().zip(&live.locals) {
+            if !live {
+                *slot = AbstractValue::UNREACHABLE;
+            }
+        }
+        for (slot, live) in self.values.iter_mut().zip(&live.values) {
+            if !live {
+                *slot = AbstractValue::UNREACHABLE;
+            }
+        }
+        let kept = self.locals.iter().chain(&self.values);
+        let mut pending: Vec<_> = kept.filter_map(|value| value.object).collect();
+        let mut reachable = BTreeSet::new();
+        while let Some(object) = pending.pop() {
+            if reachable.insert(object)
+                && let Some(properties) = self.objects.get(&object)
+            {
+                pending.extend(properties.values().filter_map(|value| value.object));
+            }
+        }
+        self.objects.retain(|object, _| reachable.contains(object));
+    }
+
+    fn join(mut self, other: &Self) -> Self {
+        for (slot, value) in self.locals.iter_mut().zip(&other.locals) {
+            *slot = slot.join(*value);
+        }
+        for (slot, value) in self.values.iter_mut().zip(&other.values) {
+            *slot = slot.join(*value);
+        }
+        for (object, properties) in &other.objects {
+            match self.objects.get_mut(object) {
+                // A property that one state does not know is unknown.
+                Some(known) => known.retain(|key, value| {
+                    let other = properties.get(key);
+                    if let Some(other) = other {
+                        *value = value.join(*other);
+                    }
+                    other.is_some()
+                }),
+                None => {
+                    self.objects.insert(*object, properties.clone());
+                }
+            }
+        }
+        self
     }
 
     fn local(&self, local: fict_hir::LocalId) -> AbstractValue {
@@ -398,10 +486,15 @@ fn analyze_function(
     let finally_regions = finally_regions(function);
     let exception_regions = exception_regions(function);
     let optional_argument_writes = optional_argument_writes(function);
-    let mut entries = vec![BTreeSet::<FlowState>::new(); function.blocks.len()];
-    let entry = FlowState::entry(function);
-    entries[function.entry.as_usize()].insert(entry.clone());
-    let mut pending = VecDeque::from([(function.entry, entry)]);
+    let live = live_values::live_values(
+        function,
+        &finally_regions,
+        &exception_regions,
+        &optional_argument_writes,
+    );
+    let mut entries = Vec::new();
+    entries.resize_with(function.blocks.len(), BlockEntry::default);
+    let mut pending = VecDeque::from([(function.entry, FlowState::entry(function))]);
 
     while let Some((block_id, mut state)) = pending.pop_front() {
         *visits = visits.saturating_add(1);
@@ -456,10 +549,10 @@ fn analyze_function(
             if instruction.semantics.may_throw
                 && let Some(catch) = exception_target(function, &exception_regions, block_id)
             {
-                let states = &mut entries[catch.as_usize()];
-                if states.insert(state.clone()) {
-                    pending.push_back((catch, state.clone()));
-                }
+                let mut state = state.clone();
+                state.retain(&live[catch.as_usize()]);
+                let next = entries[catch.as_usize()].add(state);
+                pending.extend(next.map(|state| (catch, state)));
             }
         }
         for successor in successors(&block.terminator.kind, &state) {
@@ -478,11 +571,10 @@ fn analyze_function(
                             )
                         },
                     )?;
-            for state in transformed {
-                let states = &mut entries[successor.as_usize()];
-                if states.insert(state.clone()) {
-                    pending.push_back((successor, state));
-                }
+            for mut state in transformed {
+                state.retain(&live[successor.as_usize()]);
+                let next = entries[successor.as_usize()].add(state);
+                pending.extend(next.map(|state| (successor, state)));
             }
         }
     }
@@ -628,21 +720,33 @@ fn collect_argument_writes(
 }
 
 fn successors(terminator: &TerminatorKind, state: &FlowState) -> Vec<BlockId> {
+    let TerminatorKind::Branch {
+        test,
+        consequent,
+        alternate,
+    } = terminator
+    else {
+        return possible_successors(terminator);
+    };
+    match state.value(*test).truthiness {
+        Truthiness::Truthy => vec![*consequent],
+        Truthiness::Falsy => vec![*alternate],
+        Truthiness::Unreachable => Vec::new(),
+        Truthiness::Unknown => vec![*consequent, *alternate],
+    }
+}
+
+fn possible_successors(terminator: &TerminatorKind) -> Vec<BlockId> {
     match terminator {
         TerminatorKind::Return { .. }
         | TerminatorKind::Throw { .. }
         | TerminatorKind::Unreachable => Vec::new(),
         TerminatorKind::Goto { target } => vec![*target],
         TerminatorKind::Branch {
-            test,
             consequent,
             alternate,
-        } => match state.value(*test).truthiness {
-            Truthiness::Truthy => vec![*consequent],
-            Truthiness::Falsy => vec![*alternate],
-            Truthiness::Unreachable => Vec::new(),
-            Truthiness::Unknown => vec![*consequent, *alternate],
-        },
+            ..
+        } => vec![*consequent, *alternate],
         TerminatorKind::ForIn { body, exit, .. } | TerminatorKind::ForOf { body, exit, .. } => {
             vec![*body, *exit]
         }
