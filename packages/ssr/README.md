@@ -854,6 +854,10 @@ callback for client bootstrapping: returned promises are not awaited, and a clea
 promise is not registered. If data must load automatically on the client, use an explicit
 client-only/CSR bootstrap instead.
 
+`$effect` starts at the same time as `onMount`, on the server as well: after the tree is built. State
+that it writes in this first run is not part of synchronously rendered HTML. Compute values that the
+HTML needs during setup.
+
 ### Debugging Tips
 
 ```typescript

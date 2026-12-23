@@ -4,7 +4,7 @@ import {
   type AsyncMemo,
   type AsyncMemoOptions,
 } from './async-memo'
-import { createEffect } from './effect'
+import { createEffect, createPostEffect } from './effect'
 import { isDev } from './environment'
 import type { HookContext } from './hooks'
 import { createMemo } from './memo'
@@ -84,11 +84,33 @@ export function __fictUseAsyncMemo<T>(
   return ctx.slots[index] as AsyncMemo<T>
 }
 
+/** A setup statement that reads reactive state. It runs in its place and after every change. */
 export function __fictUseEffect(
   ctx: HookContext,
   fn: () => void,
   optionsOrSlot?: number | EffectOptions,
   slot?: number,
+): void {
+  useEffectSlot(createEffect, '__fictUseEffect', ctx, fn, optionsOrSlot, slot)
+}
+
+/** An effect that starts after the mount and runs again after the DOM bindings of a change. */
+export function __fictUsePostEffect(
+  ctx: HookContext,
+  fn: () => void,
+  optionsOrSlot?: number | EffectOptions,
+  slot?: number,
+): void {
+  useEffectSlot(createPostEffect, '__fictUsePostEffect', ctx, fn, optionsOrSlot, slot)
+}
+
+function useEffectSlot(
+  create: typeof createEffect,
+  hookName: string,
+  ctx: HookContext,
+  fn: () => void,
+  optionsOrSlot: number | EffectOptions | undefined,
+  slot: number | undefined,
 ): void {
   const options = typeof optionsOrSlot === 'number' ? undefined : optionsOrSlot
   const resolvedSlot = typeof optionsOrSlot === 'number' ? optionsOrSlot : slot
@@ -101,14 +123,14 @@ export function __fictUseEffect(
       return
     }
     // Create the effect even outside render context - the slot number proves validity
-    ctx.slots[resolvedSlot] = createEffect(fn, options)
+    ctx.slots[resolvedSlot] = create(fn, options)
     return
   }
 
   // For cursor-based allocation (no slot number), we need render context
-  assertRenderContext(ctx, '__fictUseEffect')
+  assertRenderContext(ctx, hookName)
   const index = ctx.cursor++
   if (!ctx.slots[index]) {
-    ctx.slots[index] = createEffect(fn, options)
+    ctx.slots[index] = create(fn, options)
   }
 }

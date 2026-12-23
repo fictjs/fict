@@ -888,6 +888,7 @@ fn is_scoped_helper(helper: RuntimeHelper) -> bool {
             | RuntimeHelper::UseMemo
             | RuntimeHelper::UseAsyncMemo
             | RuntimeHelper::UseEffect
+            | RuntimeHelper::UsePostEffect
     )
 }
 fn verify_operations(
@@ -1417,8 +1418,13 @@ fn verify_helper_semantics(
                     })
             })
         }
-        EmitOperation::RegisterEffect { helper, .. }
-        | EmitOperation::RegisterReactiveStatementEffect { helper, .. } => {
+        EmitOperation::RegisterEffect { helper, .. } => {
+            matches!(
+                helper,
+                RuntimeHelper::PostEffect | RuntimeHelper::UsePostEffect
+            )
+        }
+        EmitOperation::RegisterReactiveStatementEffect { helper, .. } => {
             matches!(helper, RuntimeHelper::Effect | RuntimeHelper::UseEffect)
         }
         EmitOperation::DeclareTemplate { helper, .. } => *helper == RuntimeHelper::Template,

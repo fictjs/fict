@@ -3692,6 +3692,20 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                     ),
                     "read the state before the callback and use that value in it, for example `const value = draft`; read it with untrack(() => draft) if a change must not run the effect again",
                 ),
+                reactive_let_snapshots::LatePlace::Element(element) => (
+                    format!(
+                        "the effect reads `{names}` only when `{}.current` is set, but this element is not always rendered; a run without it reads no state, and then no change runs the effect again",
+                        symbol_names[&element]
+                    ),
+                    "read the state that renders the element before the check, for example `if (!open || !panel.current) return`",
+                ),
+                reactive_let_snapshots::LatePlace::Unmounted(element) => (
+                    format!(
+                        "createEffect runs before the element of `{}` exists; it does not read `{names}` then, and no change runs it again",
+                        symbol_names[&element]
+                    ),
+                    "use $effect, which runs after the element is mounted",
+                ),
             };
             self.diagnostics.push(
                 Diagnostic::new(

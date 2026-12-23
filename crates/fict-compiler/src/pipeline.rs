@@ -1080,9 +1080,9 @@ mod tests {
     fn lowers_derived_values_and_preserves_fragment_roots() {
         #[rustfmt::skip]
         let cases = [
-            ("import { $effect, $state } from 'fict'; export function Counter() { let count = $state(2); const doubled = count * 2; $effect(() => doubled); return <div>{doubled}</div>; }", "__fictUseMemo(__fictCtx, () => count() * 2)|() => doubled()|__fictUseEffect(__fictCtx, () => doubled())", ""),
-            ("'use no memo'; import { $effect, $state } from 'fict'; export function Counter() { let count = $state(2); const doubled = count * 2; $effect(() => doubled); return <div>{doubled}</div>; }", "() => count() * 2|() => doubled()|__fictUseEffect(__fictCtx, () => doubled())", "__fictUseMemo(__fictCtx, () => count() * 2)"),
-            ("import { $effect, $state } from 'fict'; export function Counter() { 'use no memo'; let count = $state(2); const doubled = count * 2; $effect(() => doubled); return <div>{doubled}</div>; }", "() => count() * 2|() => doubled()|__fictUseEffect(__fictCtx, () => doubled())", ""),
+            ("import { $effect, $state } from 'fict'; export function Counter() { let count = $state(2); const doubled = count * 2; $effect(() => doubled); return <div>{doubled}</div>; }", "__fictUseMemo(__fictCtx, () => count() * 2)|() => doubled()|__fictUsePostEffect(__fictCtx, () => doubled())", ""),
+            ("'use no memo'; import { $effect, $state } from 'fict'; export function Counter() { let count = $state(2); const doubled = count * 2; $effect(() => doubled); return <div>{doubled}</div>; }", "() => count() * 2|() => doubled()|__fictUsePostEffect(__fictCtx, () => doubled())", "__fictUseMemo(__fictCtx, () => count() * 2)"),
+            ("import { $effect, $state } from 'fict'; export function Counter() { 'use no memo'; let count = $state(2); const doubled = count * 2; $effect(() => doubled); return <div>{doubled}</div>; }", "() => count() * 2|() => doubled()|__fictUsePostEffect(__fictCtx, () => doubled())", ""),
             ("export function Label(props) { const text = props.value + '!'; return <span>{text}</span>; }", "__fictUseMemo(__fictCtx, () => props.value + \"!\")|() => text()", ""),
             ("import { createEffect } from '@fictjs/runtime'; export function Routes(props) { const routes = props.routes ?? []; const compiled = routes.map(value => value); const branches = compiled.slice(); const match = branches.slice(0, 1)[0]; const route = match.route; const hasPreload = typeof route.preload === 'function'; createEffect(() => { for (const branch of branches) void branch; void hasPreload; }); return route; }", "() => match().route|const branch of branches()", "__fictUseMemo()("),
             ("import { reactive } from '@fictjs/runtime'; export function App() { const render = () => null; return <>{[reactive(render)]}</>; }", "template(\"<!---->\", void 0, void 0, void 0, true)|insert(__fict_jsx", ""),
@@ -1475,15 +1475,15 @@ mod tests {
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert!(!result.code.contains("$effect"));
-        assert!(result.code.contains("createEffect"));
+        assert!(result.code.contains("createPostEffect"));
         assert!(result.code.contains("fict/internal"));
         assert!(result.code.contains("import { batch } from \"fict\""));
         assert!(result.stats.is_some());
         let explain = result.explain.expect("native explanation");
-        assert_eq!(explain.helpers, ["effect"]);
+        assert_eq!(explain.helpers, ["postEffect"]);
         assert!(explain.events.iter().any(|event| {
             event.kind == CompilerExplainEventKind::RuntimeHelper
-                && event.name.as_deref() == Some("effect")
+                && event.name.as_deref() == Some("postEffect")
         }));
     }
 
@@ -3432,7 +3432,7 @@ mod tests {
             "parenthesized-direct-macros.tsx",
         ));
         assert!(!direct.has_errors(), "{:?}", direct.diagnostics);
-        assert_emitted(&direct, &["__fictUseSignal", "__fictUseEffect"]);
+        assert_emitted(&direct, &["__fictUseSignal", "__fictUsePostEffect"]);
 
         for (name, import, callee) in [
             ("named", "$memo", "$memo"),
@@ -6340,10 +6340,33 @@ mod tests {
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(result.code.contains("__fictUseEffect(__fictCtx"));
+        assert!(result.code.contains("__fictUsePostEffect(__fictCtx"));
         assert!(result.code.contains("seen.push(count())"));
         assert!(result.code.contains("count() + 1"));
         assert!(result.code.contains("return __fictReactive(() => count())"));
+    }
+
+    #[test]
+    fn effects_wait_for_the_mount_and_setup_statements_do_not() {
+        let result = compile(request(
+            "import { $effect, $state } from 'fict'; $effect(() => { document.title = 'module'; }); function useTitle(read) { $effect(() => { document.title = read(); }); } export function App() { let count = $state(0); useTitle(() => String(count)); console.log(count); $effect(() => { console.log(count + 1); }); return <p>{count}</p>; }",
+            "effect-timing.tsx",
+        ));
+
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        for expected in [
+            "createPostEffect(() => {\n\tdocument.title = \"module\";",
+            "__fictUsePostEffect(__fictCtx, () => {\n\t\tdocument.title = read();",
+            "__fictUseEffect(__fictCtx, () => console.log(count()));",
+            "__fictUsePostEffect(__fictCtx, () => {\n\t\tconsole.log(count() + 1);",
+        ] {
+            assert!(
+                result.code.contains(expected),
+                "{expected}\n{}",
+                result.code
+            );
+        }
+        assert_eq!(result.code.matches("__fictUseEffect(").count(), 1);
     }
 
     #[test]

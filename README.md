@@ -217,6 +217,9 @@ $effect(() => {
 })
 ```
 
+An effect first runs when the component's elements are in the DOM and refs are set. After a change of
+state that it reads, it runs again as soon as the DOM shows that change.
+
 ---
 
 ## Execution Model: Not React, Not Solid

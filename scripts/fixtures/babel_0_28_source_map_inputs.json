@@ -155,7 +155,7 @@
           "disposition": "exact-parity",
           "source": { "needle": "$effect", "occurrence": 1 },
           "babel": { "needle": "__fictUseEffect", "occurrence": 1 },
-          "rust": { "needle": "__fictUseEffect", "occurrence": 1 }
+          "rust": { "needle": "__fictUsePostEffect", "occurrence": 1 }
         },
         {
           "id": "effect-document-write",

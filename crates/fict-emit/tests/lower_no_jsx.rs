@@ -1,7 +1,7 @@
 use fict_emit::{
     CleanupOwner, DomNamespace, EmitOperation, NoJsxLoweringOptions, ReactiveSlotKind,
     RuntimeFamily, RuntimeHelper, lower_core as lower_core_with_scopes,
-    lower_no_jsx as lower_no_jsx_with_scopes,
+    lower_no_jsx as lower_no_jsx_with_scopes, verify_emit_program,
 };
 use fict_hir::{
     Binding, BindingId, BindingKind, BlockId, CallArgument, CallHost, CallInstruction,
@@ -281,7 +281,7 @@ fn lowers_module_state_reads_writes_updates_and_effects() {
         program
             .imports
             .iter()
-            .any(|intent| intent.helper == RuntimeHelper::Effect)
+            .any(|intent| intent.helper == RuntimeHelper::PostEffect)
     );
     assert!(
         program.functions[0]
@@ -420,7 +420,7 @@ fn selects_hook_context_helpers_inside_components() {
         program
             .imports
             .iter()
-            .any(|intent| intent.helper == RuntimeHelper::UseEffect)
+            .any(|intent| intent.helper == RuntimeHelper::UsePostEffect)
     );
     assert!(
         program
@@ -439,6 +439,30 @@ fn selects_hook_context_helpers_inside_components() {
             .imports
             .iter()
             .any(|intent| intent.helper == RuntimeHelper::Signal)
+    );
+}
+
+#[test]
+fn rejects_effects_that_start_before_the_mount() {
+    let hir = fixture(FunctionKind::Component);
+    let (regions, cycles) = analyses(&hir);
+    let mut program = lower_no_jsx!(&hir, &regions, &cycles, NoJsxLoweringOptions::default())
+        .expect("component lowering");
+    verify_emit_program(&hir, &regions, &program).expect("lowered program");
+    for operation in &mut program.functions[0].operations {
+        if let EmitOperation::RegisterEffect { helper, .. } = operation {
+            // This is the helper of a setup statement.
+            *helper = RuntimeHelper::UseEffect;
+        }
+    }
+    let diagnostics = verify_emit_program(&hir, &regions, &program).expect_err("early effect");
+    assert!(
+        diagnostics
+            .as_slice()
+            .iter()
+            .any(|diagnostic| diagnostic.code.as_str() == "FICT-EMIT-HELPER"),
+        "{:?}",
+        diagnostics.as_slice()
     );
 }
 

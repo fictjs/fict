@@ -90,13 +90,13 @@ fn effect_program(source: &str) -> EmitProgram {
         jsx_getter_members: Vec::new(),
         module: EmitModulePlan {
             source_fragment: None,
-            reserved_names: vec!["createEffect_1".into()],
+            reserved_names: vec!["createPostEffect_1".into()],
         },
         imports: vec![RuntimeImportIntent {
-            helper: RuntimeHelper::Effect,
+            helper: RuntimeHelper::PostEffect,
             module_request: "@fictjs/runtime/internal".into(),
-            imported: "createEffect".into(),
-            local: "createEffect_1".into(),
+            imported: "createPostEffect".into(),
+            local: "createPostEffect_1".into(),
         }],
         functions: vec![EmitFunction {
             source: FunctionId::new(0),
@@ -127,7 +127,7 @@ fn effect_program(source: &str) -> EmitProgram {
                 slot: EmitSlotId::new(0),
                 source_result: Some(ValueId::new(0)),
                 callback: EmitValueRef::Literal(LiteralValue::Undefined),
-                helper: RuntimeHelper::Effect,
+                helper: RuntimeHelper::PostEffect,
                 cleanup: CleanupOwner::Function,
                 origin,
             }],
@@ -145,8 +145,12 @@ fn rewrites_calls_in_oxc_ast_injects_imports_and_emits_maps() {
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     assert!(output.code.contains("@fictjs/runtime/internal"));
-    assert!(output.code.contains("createEffect as createEffect_1"));
-    assert!(output.code.contains("createEffect_1(() => 1)"));
+    assert!(
+        output
+            .code
+            .contains("createPostEffect as createPostEffect_1")
+    );
+    assert!(output.code.contains("createPostEffect_1(() => 1)"));
     assert!(!output.code.contains("$effect"));
     assert!(!output.code.contains(": number"));
     assert!(output.code.contains("export { value }"));
@@ -432,10 +436,10 @@ fn fails_closed_for_scoped_helpers_without_context_materialization() {
     else {
         unreachable!()
     };
-    *helper = RuntimeHelper::UseEffect;
-    scoped.imports[0].helper = RuntimeHelper::UseEffect;
-    scoped.imports[0].imported = "__fictUseEffect".into();
-    scoped.imports[0].local = "__fictUseEffect".into();
+    *helper = RuntimeHelper::UsePostEffect;
+    scoped.imports[0].helper = RuntimeHelper::UsePostEffect;
+    scoped.imports[0].imported = "__fictUsePostEffect".into();
+    scoped.imports[0].local = "__fictUsePostEffect".into();
     let output = emit_program(
         source,
         "scoped.js",
@@ -456,7 +460,7 @@ fn injects_scoped_contexts_and_prepends_helper_arguments() {
     else {
         unreachable!()
     };
-    *helper = RuntimeHelper::UseEffect;
+    *helper = RuntimeHelper::UsePostEffect;
     scoped.functions[0].context = Some(EmitContext {
         local: "__fictCtx".into(),
         helper: RuntimeHelper::UseContext,
@@ -470,10 +474,10 @@ fn injects_scoped_contexts_and_prepends_helper_arguments() {
             local: "__fictUseContext".into(),
         },
         RuntimeImportIntent {
-            helper: RuntimeHelper::UseEffect,
+            helper: RuntimeHelper::UsePostEffect,
             module_request: "@fictjs/runtime/internal".into(),
-            imported: "__fictUseEffect".into(),
-            local: "__fictUseEffect".into(),
+            imported: "__fictUsePostEffect".into(),
+            local: "__fictUsePostEffect".into(),
         },
     ];
     let output = emit_program(
@@ -484,5 +488,9 @@ fn injects_scoped_contexts_and_prepends_helper_arguments() {
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     assert!(output.code.contains("const __fictCtx = __fictUseContext()"));
-    assert!(output.code.contains("__fictUseEffect(__fictCtx, () => 1)"));
+    assert!(
+        output
+            .code
+            .contains("__fictUsePostEffect(__fictCtx, () => 1)")
+    );
 }

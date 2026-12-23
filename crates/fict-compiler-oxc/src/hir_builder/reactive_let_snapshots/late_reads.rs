@@ -37,6 +37,10 @@ pub(in super::super) enum LatePlace {
     Continuation,
     /// In the comparison function of `createSelector`.
     Comparison,
+    /// Behind a check for the element of this ref, which is not always rendered.
+    Element(SymbolId),
+    /// The same in an effect that setup runs before it creates the element.
+    Unmounted(SymbolId),
 }
 
 /// A piece of state: a symbol, and the member that is read when each member changes by itself.
@@ -120,14 +124,19 @@ impl<'a> LetSnapshots<'_, 'a> {
             .filter(|(_, (_, state))| !state.is_empty())
             .map(|((start, end), (place, state))| LateRead {
                 span: Span::new(start, end),
-                names: state
-                    .into_iter()
-                    .map(|(symbol, member)| {
-                        let name = self.semantic.scoping().symbol_name(symbol);
-                        member.map_or_else(|| name.to_owned(), |member| format!("{name}.{member}"))
-                    })
-                    .collect(),
+                names: self.state_names(state),
                 place,
+            })
+            .chain(self.missing_elements())
+            .collect()
+    }
+
+    pub(super) fn state_names(&self, state: BTreeSet<State>) -> Vec<String> {
+        state
+            .into_iter()
+            .map(|(symbol, member)| {
+                let name = self.semantic.scoping().symbol_name(symbol);
+                member.map_or_else(|| name.to_owned(), |member| format!("{name}.{member}"))
             })
             .collect()
     }
@@ -209,7 +218,11 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     /// The state that running `function` reads, or with `tracked` only what it reads before an
     /// `await` suspends it.
-    fn state_read_by(&self, function: &Expression<'a>, tracked: bool) -> BTreeSet<State> {
+    pub(super) fn state_read_by(
+        &self,
+        function: &Expression<'a>,
+        tracked: bool,
+    ) -> BTreeSet<State> {
         let nodes = self.semantic.nodes();
         let mut reads = BTreeSet::new();
         for body in self.functions_run_by(function) {

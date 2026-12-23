@@ -481,10 +481,12 @@ The compiler will:
 $count ──▶ effect(fn)
 ```
 
-When `$count` changes:
+The effect runs for the first time when the component's DOM is mounted and refs are set. When `$count`
+changes:
 
-1. First call the cleanup returned by the last run (if any)
-2. Then call the new effect function
+1. First update all DOM bindings that read `$count`
+2. Then call the cleanup returned by the last run (if any)
+3. Then call the effect function again
 
 ### 6.2 Async Effect and Cleanup
 
@@ -519,7 +521,9 @@ const handleClick = () => {
 }
 ```
 
-Implementation uses microtasks (`queueMicrotask`) to collect changes in the same tick.
+Implementation uses microtasks (`queueMicrotask`) to collect changes in the same tick. A flush updates
+the DOM bindings first and runs `$effect` callbacks afterwards. When a callback writes state, the DOM
+bindings of that write run before the next callback.
 
 ### 7.2 Scheduling Priority (fict)
 

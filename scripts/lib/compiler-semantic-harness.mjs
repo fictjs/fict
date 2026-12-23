@@ -153,6 +153,8 @@ function reactiveRuntime() {
     __fictUseSignal: signal,
     __fictUseMemo: memo,
     __fictUseEffect: effect,
+    // Nothing is mounted here, so a `$effect` starts at once, as it does outside a root.
+    __fictUsePostEffect: effect,
     __fictUseStore: store,
     __fictReactive: callback => {
       reactiveResults.add(callback)
@@ -161,6 +163,7 @@ function reactiveRuntime() {
     createSignal: signal,
     createMemo: memo,
     createEffect: effect,
+    createPostEffect: effect,
     createStore: store,
     $state: signal,
     $memo: memo,

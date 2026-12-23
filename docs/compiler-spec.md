@@ -488,10 +488,15 @@ $effect(() => {
    ```
 
 3. Runtime semantics:
-   - First mount: Execute `fn` once, record returned cleanup (if any).
-   - When any `deps` change:
+   - First run: Execute `fn` after the DOM of the owner is mounted and its refs are set, and record the
+     returned cleanup (if any). An effect without an owner, for example at module level, runs at once.
+   - When any `deps` change, after all DOM bindings of that change:
      1. Call previously recorded cleanup (if any)
      2. Execute `fn` again, record new cleanup
+
+The compiler emits `__fictUsePostEffect` in components and hooks, and `createPostEffect` elsewhere. A
+setup statement that reads state, such as `console.log(count)`, is not a `$effect`: it runs in its place
+during setup, and again together with the DOM bindings (`__fictUseEffect`).
 
 ### Async Effect
 
@@ -896,10 +901,12 @@ This section defines the "contract" for v1.0. These rules are enforced by the co
 
 ### 15.3 Effect Semantics
 
-1.  **Scope**: `$effect` registers a side effect that runs after render and tracks dependencies.
-2.  **Tracking**: Sync reads of `$state` / derived memos within the function are tracked.
-3.  **Untracked**: Reads after `await` or inside untracked scopes are not tracked.
-4.  **Placement**: `$effect` must be at module or component top level (similar to hooks). Conditional/looped `$effect`, or `$effect` inside nested functions/callbacks, is **illegal** (Compiler Error).
+1.  **Scope**: `$effect` registers a side effect that tracks dependencies.
+2.  **Timing**: The first run starts after the DOM of the component is mounted and its refs are set. It shares one order with `onMount` callbacks: those of child components first, then in source order. A change runs the effect again after all DOM bindings of that change, in the same flush. State that one effect writes reaches the DOM before the next effect runs. Effects of suspended content start when the content is shown. An effect without an owner starts at once. Setup has finished when an effect starts, so it reads the last value that setup gave to a plain local. `createEffect` runs its callback at once in every place.
+3.  **Tracking**: Sync reads of `$state` / derived memos within the function are tracked.
+4.  **Untracked**: Reads after `await` or inside untracked scopes are not tracked.
+5.  **Missing elements**: An effect that reads state only after it found the element of a `ref` does not subscribe to anything while that element is missing. This is an error (`FICT-R005`) when state decides whether the element is rendered, and for every element of the component in `createEffect` during setup.
+6.  **Placement**: `$effect` must be at module or component top level (similar to hooks). Conditional/looped `$effect`, or `$effect` inside nested functions/callbacks, is **illegal** (Compiler Error).
 
 ### 15.4 Loop Semantics
 

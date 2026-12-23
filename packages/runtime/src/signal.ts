@@ -259,6 +259,8 @@ export interface EffectNode extends BaseNode, EffectRunCounter {
   __id?: number | undefined
   /** Queue priority for a pending scheduler entry */
   queuedPriority?: 1 | 2 | undefined
+  /** Within a priority, work of a lower rank runs first. DOM bindings have rank 0. */
+  rank?: number
   /** Only selector effects can be pulled synchronously by cached readers. */
   selectorCheck?: (node: ReactiveNode) => void
   /** Whether the effect has been permanently detached */
@@ -1578,18 +1580,29 @@ function flush(): void {
 }
 
 function drainQueue(queue: EffectNode[], priority: 1 | 2): void {
-  let index = 0
+  // Each rank walks the queue with its own index, so equal ranks keep their
+  // order. Only a queue with post effects has more than one.
+  const next = [0]
+  let rank = 0
   try {
-    while (index < queue.length) {
+    for (;;) {
       if (transitions && priority === Priority.Low && highPriorityQueue.length > 0) return
-      const effect = queue[index]!
-      if (effect.queuedPriority !== priority) {
-        index++
+      const effect = queue[next[rank]!]
+      if (!effect) {
+        if (++rank === next.length) break
+        continue
+      }
+      const own = effect.rank || 0
+      if (own !== rank || effect.queuedPriority !== priority) {
+        while (own >= next.length) next.push(0)
+        next[rank]!++
         continue
       }
       if (!checkCycleGuard(effect)) return
-      index++
+      next[rank]!++
       runScheduledEffect(effect)
+      // Bindings for the state that it wrote run before the next callback.
+      rank = 0
     }
     // Only a complete drain can release the whole queue. Early returns
     // and exceptions still need the unprocessed suffix below.
@@ -1599,7 +1612,14 @@ function drainQueue(queue: EffectNode[], priority: 1 | 2): void {
     // A preemption or ordinary effect failure leaves the unprocessed suffix
     // pending. The throwing effect itself has already consumed its slot.
     if (queue.length > 0) {
-      if (index > 0 && index <= queue.length) {
+      const [index] = next as [number]
+      if (next.length > 1) {
+        let kept = 0
+        queue.forEach((effect, i) => {
+          if (i >= (next[effect.rank || 0] ?? 0)) queue[kept++] = effect
+        })
+        queue.length = kept
+      } else if (index > 0 && index <= queue.length) {
         queue.copyWithin(0, index)
         queue.length -= index
       }
@@ -2053,16 +2073,24 @@ export function startEffect(
   releaseUnobserved?: EffectCleanupScope,
   managed = false,
 ): boolean {
-  e.flags = Flags.WatchingRunning
+  attachEffect(e, options, managed)
+  return runInitialEffect(e, releaseUnobserved)
+}
+
+/** Give the effect its owner in the graph. It has no dependencies before its first run. */
+export function attachEffect(e: EffectNode, options?: EffectOptions, managed = false): void {
   if (options?.name !== undefined) e.name = options.name
   if (options?.devToolsSource !== undefined) e.devToolsSource = options.devToolsSource
   if (isDev) {
     registerEffectDevtools(e)
     e.fn = wrapEffectFnWithDevtoolsTiming(e, e.fn, managed)
   }
+  if (activeSub !== undefined) link(e, activeSub, 0, true)
+}
 
+export function runInitialEffect(e: EffectNode, releaseUnobserved?: EffectCleanupScope): boolean {
+  e.flags = Flags.WatchingRunning
   const prevSub = activeSub
-  if (prevSub !== undefined) link(e, prevSub, 0, true)
   activeSub = e
   // A fresh subscriber inside teardown must read current values and link
   // them normally, even though its caller still needs the old snapshot.

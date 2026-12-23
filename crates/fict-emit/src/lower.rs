@@ -1487,7 +1487,7 @@ fn lower_function(
                 .map(
                     |(origin, source_result)| EmitOperation::RegisterReactiveStatementEffect {
                         source_result,
-                        helper: effect_helper(function.kind),
+                        helper: statement_effect_helper(function.kind),
                         origin,
                     },
                 ),
@@ -1612,7 +1612,7 @@ fn lower_function(
                             slot: site.slot,
                             source_result: Some(result),
                             callback: lower_value(callback.value, &value_temporaries),
-                            helper: effect_helper(function.kind),
+                            helper: post_effect_helper(function.kind),
                             cleanup: CleanupOwner::Slot(site.slot),
                             origin: instruction.origin,
                         });
@@ -2295,6 +2295,7 @@ fn is_scoped_helper(helper: RuntimeHelper) -> bool {
             | RuntimeHelper::UseMemo
             | RuntimeHelper::UseAsyncMemo
             | RuntimeHelper::UseEffect
+            | RuntimeHelper::UsePostEffect
     )
 }
 #[derive(Debug)]
@@ -4558,14 +4559,26 @@ fn function_value(function: &HirFunction, value: ValueId) -> Option<FunctionId> 
         _ => None,
     }
 }
-fn effect_helper(kind: FunctionKind) -> RuntimeHelper {
-    if matches!(
+fn owns_hook_slots(kind: FunctionKind) -> bool {
+    matches!(
         kind,
         FunctionKind::Component | FunctionKind::Hook | FunctionKind::ReactiveScope
-    ) {
+    )
+}
+/// A setup statement that reads state runs in its place and again after every change.
+fn statement_effect_helper(kind: FunctionKind) -> RuntimeHelper {
+    if owns_hook_slots(kind) {
         RuntimeHelper::UseEffect
     } else {
         RuntimeHelper::Effect
+    }
+}
+/// `$effect` starts once the DOM is mounted, and runs again after the DOM bindings of a change.
+fn post_effect_helper(kind: FunctionKind) -> RuntimeHelper {
+    if owns_hook_slots(kind) {
+        RuntimeHelper::UsePostEffect
+    } else {
+        RuntimeHelper::PostEffect
     }
 }
 fn place_local(base: PlaceBase) -> Option<LocalId> {

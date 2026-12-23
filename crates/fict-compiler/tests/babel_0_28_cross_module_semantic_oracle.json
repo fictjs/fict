@@ -13,7 +13,7 @@
       "@babel/plugin-transform-typescript": "7.28.5"
     },
     "oracleInputsSha256": "7bc78b189623061ad89541a3d56c63f656222089e8b9430fa0963d2eca82ec5f",
-    "semanticHarnessSha256": "a6e6371775371991e1383a2dd66f0956e43db9ed53b63aca69c7b85a8831ee7f",
+    "semanticHarnessSha256": "23e5514d6c520bf10a62ae1ec4d86401c2966c6e53ac6b43326c6c978d05dbf5",
     "bundlerHarnessSha256": "a49fa804fc2c2f4c2eb52803bf76c0bc4399e2665d6150948e5330871e773cfa",
     "runtimeExecutionModel": "frozen-babel-and-live-rust-graphs-share-synthetic-runtime",
     "bundlerPackage": "webpack@5.105.2",

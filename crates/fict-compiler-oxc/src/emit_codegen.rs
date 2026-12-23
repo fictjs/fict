@@ -1042,6 +1042,7 @@ fn is_scoped_helper(helper: RuntimeHelper) -> bool {
             | RuntimeHelper::UseMemo
             | RuntimeHelper::UseAsyncMemo
             | RuntimeHelper::UseEffect
+            | RuntimeHelper::UsePostEffect
     )
 }
 #[derive(Debug, Clone)]

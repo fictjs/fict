@@ -9,7 +9,7 @@ tags: [api, effect, compiler]
 
 # `$effect`
 
-Registers a compiler-managed side effect that re-runs when a synchronously read reactive dependency changes.
+Registers a compiler-managed side effect that starts after the component mounts and re-runs when a synchronously read reactive dependency changes.
 
 ```ts
 function $effect(fn: () => void | (() => void)): void
@@ -29,6 +29,38 @@ function Title({ name }: { name: string }) {
   return <h1>{name}</h1>
 }
 ```
+
+## Timing contract
+
+- The first run starts after the DOM of the component is mounted and its refs are set. Effects and `onMount` callbacks run in source order, after those of child components.
+- A change re-runs the effect after all DOM bindings of that change, in the same flush.
+- State that an effect writes reaches the DOM before the next effect runs. It is not part of the first DOM when the first run writes it.
+- Effects of suspended content start when the content is shown.
+- An effect at module top level starts immediately.
+- Effects also run during server rendering, like `onMount`.
+
+```tsx
+import { $effect, createRef } from 'fict'
+
+function Log({ lines }: { lines: string[] }) {
+  const list = createRef<HTMLUListElement>()
+
+  $effect(() => {
+    // The row for the latest line is in the list already.
+    list.current!.scrollTop = lines.length * 20
+  })
+
+  return (
+    <ul ref={list}>
+      {lines.map(line => (
+        <li key={line}>{line}</li>
+      ))}
+    </ul>
+  )
+}
+```
+
+When state decides whether the element of a ref is rendered, read that state before the element: `if (!open || !panel.current) return`. A run that only finds no element reads no state, so nothing would re-run it when the element appears. The compiler reports this as `FICT-R005`.
 
 ## Callback contract
 
@@ -51,7 +83,7 @@ Errors and suspension tokens are routed to the nearest corresponding component b
 
 ## Lower-level alternative
 
-`createEffect` from the runtime is available to library code and returns an explicit disposer:
+`createEffect` from the runtime is available to library code and returns an explicit disposer. It calls its callback immediately, during setup and before the elements of the component exist, and re-runs it together with the DOM bindings:
 
 ```ts
 import { createEffect } from 'fict'
@@ -70,4 +102,5 @@ Application components should normally prefer the compiler macro.
 - Macro declaration: `packages/fict/src/index.ts`.
 - Managed runtime effect: `packages/runtime/src/effect.ts`.
 - Cleanup ownership: `packages/runtime/src/lifecycle.ts`.
+- Timing tests: `packages/runtime/test/post-effect.test.ts` and `scripts/native-compiler-effect-timing.test.mjs`.
 - Repository check: `pnpm --filter @fictjs/runtime test && pnpm --filter fict test`.

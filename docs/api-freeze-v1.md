@@ -84,6 +84,11 @@ export function $async<T, Previous = T>(
 ): T
 ```
 
+The timing of `$effect` is part of the contract. The first run starts after the DOM of the component is
+mounted and its refs are set, in one registration order with `onMount`. Every later run starts after the
+DOM bindings of the change. `createEffect` calls its callback at once, during setup. See the
+[`$effect` reference](./api-reference.md#effect).
+
 ```typescript
 // Source: @fictjs/runtime
 
@@ -335,12 +340,22 @@ export function __fictUseAsyncMemo<T>(
   optionsOrSlot?: number | AsyncMemoOptions,
   slot?: number,
 ): AsyncMemo<T>
+// A setup statement that reads reactive state. It runs in its place.
 export function __fictUseEffect(
   ctx: HookContext,
   fn: () => void,
   optionsOrSlot?: number | EffectOptions,
   slot?: number,
 ): void
+// `$effect` in a component or hook. It starts after the mount.
+export function __fictUsePostEffect(
+  ctx: HookContext,
+  fn: () => void,
+  optionsOrSlot?: number | EffectOptions,
+  slot?: number,
+): void
+// `$effect` anywhere else
+export function createPostEffect(fn: Effect, options?: EffectOptions): () => void
 
 // ============================================================================
 // Rendering helpers
@@ -934,6 +949,8 @@ export const $memo = createMemo
 | `__fictUseSignal`                    | Internal   | 2    | Yes                |
 | `__fictUseMemo`                      | Internal   | 2    | Yes                |
 | `__fictUseEffect`                    | Internal   | 2    | Yes                |
+| `__fictUsePostEffect`                | Internal   | 2    | Yes                |
+| `createPostEffect`                   | Internal   | 2    | Yes                |
 | `__fictRender`                       | Internal   | 2    | Yes                |
 | `__fictResetContext`                 | Internal   | 2    | Yes                |
 | `bindText`                           | Binding    | 2    | Yes                |

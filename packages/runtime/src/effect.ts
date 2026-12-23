@@ -4,6 +4,8 @@ import {
   currentRoot,
   handleError,
   handleSuspend,
+  inheritedRank,
+  onMount,
   registerManagedEffectCleanup,
   runCleanupList,
   withEffectCleanups,
@@ -11,6 +13,8 @@ import {
   type RootContext,
 } from './lifecycle'
 import {
+  attachEffect,
+  runInitialEffect,
   startEffect,
   skipCommit,
   disposeEffectNode,
@@ -85,6 +89,7 @@ export const ManagedEffect = /* @__PURE__ */ (() => {
     declare handle: StopHandle | undefined
     declare previous: unknown
     declare input: unknown
+    declare rank: number
 
     // A queued node can outlive its owner. Reserve null for a revoked
     // commit so the live binding needs no separate disposal flag.
@@ -109,7 +114,10 @@ export const ManagedEffect = /* @__PURE__ */ (() => {
       public body: Effect | S,
       public read: ((input?: unknown) => T) | undefined,
       public commit: Commit<T> | Write<T, S> | undefined | null,
-    ) {}
+    ) {
+      const rank = inheritedRank()
+      if (rank) this.rank = rank
+    }
 
     // A live reader never changes. Its presence already tells us whether
     // to prepare a value, so no effect needs a second function slot.
@@ -167,6 +175,7 @@ export const ManagedEffect = /* @__PURE__ */ (() => {
     previous: undefined,
     input: undefined,
     owner: undefined,
+    rank: 0,
   })
 
   return ManagedEffect
@@ -225,6 +234,10 @@ export function mountManagedEffect<T, S>(
   if (!startEffect(node, options, releaseUnobserved ? node : undefined, true) || node.disposed) {
     return noopCleanup
   }
+  return ownManagedEffect(node, ownerOnly)
+}
+
+function ownManagedEffect<T, S>(node: ManagedEffect<T, S>, ownerOnly: boolean): () => void {
   const owner = registerManagedEffectCleanup(node)
   // A terminal root can run the cleanup synchronously during registration.
   if (node.disposed) return noopCleanup
@@ -241,6 +254,7 @@ export function mountManagedEffect<T, S>(
 
 /**
  * Run a tracked callback, cleaning up the previous attempt before each rerun.
+ * The first run is part of the call: during setup, no element exists yet.
  * Local branches and catches own unavailable reads. Use createAsyncEffect when
  * committed work must survive until a complete preparation succeeds.
  */
@@ -250,6 +264,22 @@ export function createEffect(fn: Effect, options?: EffectOptions): () => void {
 
 export function createRenderEffect(fn: Effect, options?: EffectOptions): () => void {
   return createManagedEffect(fn, options, true)
+}
+
+/**
+ * The compiler emits this for the effect macro. The first run waits until the
+ * DOM of the current root is mounted and its refs are set. A change runs it
+ * again after the DOM bindings for that change.
+ */
+export function createPostEffect(fn: Effect, options?: EffectOptions): () => void {
+  const node = new ManagedEffect<void>(fn, undefined, undefined)
+  node.rank++
+  attachEffect(node, options, true)
+  const dispose = ownManagedEffect(node, false)
+  onMount(() => {
+    if (!node.disposed) runInitialEffect(node)
+  })
+  return dispose
 }
 
 /** Internal one-node binding: track the value before replacing committed work. */

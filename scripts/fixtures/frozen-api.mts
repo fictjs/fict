@@ -8,7 +8,9 @@ import {
   __fictRender,
   __fictUseEffect,
   __fictUseMemo,
+  __fictUsePostEffect,
   __fictUseSignal,
+  createPostEffect,
 } from 'fict/internal'
 
 const slimMacros: [typeof $async, typeof $effect, typeof $state] = [
@@ -31,6 +33,9 @@ __fictUseEffect(
   },
   2,
 )
+__fictUsePostEffect(ctx, () => void memo(), 3)
+const stop: () => void = createPostEffect(() => () => void memo())
+stop()
 const result: number = __fictRender(ctx, () => __fictProp(memo, true)())
 void __fictPropsRest({ result }, ['result'])
 __fictPopContext()

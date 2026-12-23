@@ -25,7 +25,7 @@ export { createAsyncMemo } from './async-memo'
 export { __fictCreateAsyncSource, type AsyncSource } from './async-source'
 export { __fictOwnSuspenseToken } from './suspense-lease'
 export { hasAsyncReadConsumer as __fictIsAsyncConsumer } from './signal'
-export { createEffect } from './effect'
+export { createEffect, createPostEffect } from './effect'
 export { Fragment } from './jsx'
 
 // ============================================================================
@@ -40,7 +40,13 @@ export {
   __fictResetContext,
   __fictPrepareContext,
 } from './hooks'
-export { __fictUseSignal, __fictUseMemo, __fictUseAsyncMemo, __fictUseEffect } from './hook-slots'
+export {
+  __fictUseSignal,
+  __fictUseMemo,
+  __fictUseAsyncMemo,
+  __fictUseEffect,
+  __fictUsePostEffect,
+} from './hook-slots'
 
 // ============================================================================
 // SSR / Resumability (Internal)

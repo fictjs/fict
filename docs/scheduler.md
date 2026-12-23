@@ -3,7 +3,7 @@
 > Implementation details for Fict's dual-priority scheduling system
 
 **Status**: Implemented in v0.x  
-**Last Updated**: 2025-12-08
+**Last Updated**: 2026-12-23
 
 ---
 
@@ -68,6 +68,18 @@ Signal Write ─┬─ isInTransition=false ──▶ highPriorityQueue
                                                     YES: scheduleFlush()            NO: continue
                                                          and return
 ```
+
+### Order Inside A Queue
+
+Each queue runs in two steps, so that a `$effect` callback always sees the finished DOM:
+
+1. DOM bindings, `createEffect` callbacks and setup statements that read state, in the order in which
+   they were notified
+2. `$effect` callbacks, in the order in which they were notified
+
+A `$effect` callback that writes state puts new work into step 1. That work runs before the next
+callback. Content that a `$effect` callback renders runs after the callback: a change runs the callback
+again, and its cleanup removes the old content before that content would update.
 
 ---
 

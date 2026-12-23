@@ -264,6 +264,11 @@ impl<'a> LetSnapshots<'_, 'a> {
         self.live_reads(span).next().is_some()
     }
 
+    /// Where the file reads reactive state, or mentions a local whose functions read it.
+    pub(super) fn read_positions(&self) -> impl Iterator<Item = u32> {
+        self.all_live_reads().reads.iter().map(|read| read.position)
+    }
+
     /// Whether `span` contains or names a function that reads reactive state when it runs.
     pub(super) fn holds_reader(&self, span: Span) -> bool {
         self.live_reads(span)

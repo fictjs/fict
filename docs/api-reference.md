@@ -157,10 +157,43 @@ The returned cleanup cancels the same timer on disposal. In a synchronous `$effe
 cleanup using the same target, literal event type, handler and capture flag. A custom event
 emitter requires its own lifetime contract.
 
+**Timing:**
+
+- The first run starts after the elements of the component are mounted and refs are set. Effects and
+  `onMount` callbacks run in source order, after those of child components. An effect at module level
+  starts at once.
+- A change runs the effect again after the DOM shows that change. This happens in the same flush, before
+  the browser paints.
+- State that an effect writes updates the DOM before the next effect runs. State that the first run
+  writes is not part of the first DOM. Compute a value that the first DOM needs during setup.
+- Effects of suspended content start when the content is shown.
+- Effects also run during server rendering, like `onMount`.
+
+```tsx
+import { $effect, createRef } from 'fict'
+
+function Swatch({ color }: { color: string }) {
+  const canvas = createRef<HTMLCanvasElement>()
+
+  $effect(() => {
+    const context = canvas.current!.getContext('2d')!
+    context.fillStyle = color
+    context.fillRect(0, 0, 100, 100)
+  })
+
+  return <canvas ref={canvas} width={100} height={100} />
+}
+```
+
+An effect subscribes to what it reads while it runs. If state decides whether the element of a ref is
+rendered, read that state before the element: `if (!open || !panel.current) return`. A run that only
+finds no element reads no state, so nothing runs it again when the element appears. `FICT-R005` reports
+this as an error.
+
 **Notes:**
 
 - Cleanup runs before the next execution and when the component is destroyed.
-- Cleanup callbacks run in the same flush cycle as the invalidating update. If multiple effects update the same signal in one flush, cleanup reads observe the previous committed snapshot for that flush.
+- Cleanup callbacks run in the same flush cycle as the invalidating update. If multiple effects update the same signal in one flush, cleanup reads observe the previous committed snapshot for that flush. Properties of a `$store` have no snapshot, so cleanup reads their current value.
 - Avoid `async/await` inside `$effect`; for async work, use `resource`.
 - Dependencies are tracked automatically; no dependency arrays needed.
 
@@ -344,6 +377,10 @@ Low-level API: create a reactive side effect.
 function createEffect(fn: () => void | (() => void)): () => void
 ```
 
+It calls `fn` at once. During setup, the elements of the component do not exist yet and refs are empty.
+A change runs `fn` again together with the DOM bindings, so it can see the DOM from before the change.
+Use `$effect` or `onMount` for work on elements.
+
 **Example:**
 
 ```tsx
@@ -419,7 +456,8 @@ function SelectableList() {
 
 ### onMount
 
-Run synchronously after the component's DOM is committed to its current host or container.
+Run once, synchronously after the component's DOM is committed to its current host or container and refs
+are set. `$effect` has the same start and runs again when state changes.
 
 ```typescript
 function onMount(fn: () => void | (() => void)): void

@@ -15,6 +15,7 @@ mod idle_declarations;
 mod initializers;
 mod late_reads;
 mod live_regions;
+mod missing_elements;
 mod mutations;
 mod opaque_reads;
 mod private_storage;

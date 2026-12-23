@@ -64,6 +64,13 @@
       "stability": "core"
     },
     {
+      "key": "postEffect",
+      "export": "createPostEffect",
+      "preferredLocal": "createPostEffect",
+      "module": "internal",
+      "stability": "core"
+    },
+    {
       "key": "asyncMemo",
       "export": "createAsyncMemo",
       "preferredLocal": "createAsyncMemo",
@@ -109,6 +116,13 @@
       "key": "useEffect",
       "export": "__fictUseEffect",
       "preferredLocal": "__fictUseEffect",
+      "module": "internal",
+      "stability": "core"
+    },
+    {
+      "key": "usePostEffect",
+      "export": "__fictUsePostEffect",
+      "preferredLocal": "__fictUsePostEffect",
       "module": "internal",
       "stability": "core"
     },

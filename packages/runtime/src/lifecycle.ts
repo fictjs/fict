@@ -36,6 +36,8 @@ export interface RootContext {
   ownerDocument?: Document | undefined
   renderNamespace?: RenderNamespaceContext | undefined
   onMountCallbacks?: LifecycleFn[]
+  /** The rank of the effects that belong to this root. */
+  rank?: number
   /** true until a deferred branch actually assigns a ref. */
   deferredRefAssignments?: true | LifecycleFn[] | undefined
   cleanups: CleanupEntry[]
@@ -84,6 +86,7 @@ type SuspenseHandler = (token: SuspenseToken | PromiseLike<unknown>) => boolean 
 export let currentRoot: RootContext | undefined
 export interface EffectCleanupScope {
   cleanups: CleanupEntry[] | undefined
+  rank?: number
 }
 
 let currentEffectCleanups: EffectCleanupScope | undefined
@@ -152,11 +155,21 @@ class BoundaryRoot extends LifecycleRoot {
 export function createRootContext(parent?: RootContext): RootContext {
   const ownerDocument = parent?.ownerDocument
   const renderNamespace = parent?.renderNamespace
-  const root = parent?.mountBoundary
+  const root: RootContext = parent?.mountBoundary
     ? new BoundaryRoot(parent, ownerDocument, renderNamespace, parent.mountBoundary)
     : new LifecycleRoot(parent, ownerDocument, renderNamespace)
+  const rank = inheritedRank(parent)
+  if (rank) root.rank = rank
   development?.register(root)
   return root
+}
+
+/**
+ * Content that a post effect creates runs in its rank and not with the other
+ * bindings. The effect can then dispose the content before that updates.
+ */
+export function inheritedRank(root = currentRoot): number {
+  return currentEffectCleanups?.rank || root?.rank || 0
 }
 
 export function pushRoot(root: RootContext): RootContext | undefined {

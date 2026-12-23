@@ -118,6 +118,10 @@ export function $state<T>(_initialValue: T): T {
  * Compiler macro for reactive effects.
  * This is transformed at compile time and should never be called at runtime.
  *
+ * The callback runs after the component's DOM is mounted and refs are set, and
+ * again after the DOM shows a change of state that it read. A returned function
+ * cleans up before the next run and when the component is destroyed.
+ *
  * @example
  * ```tsx
  * $effect(() => {

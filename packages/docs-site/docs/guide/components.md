@@ -102,7 +102,7 @@ Do not use an array index as a key when item order can change.
 
 ## Refs and lifecycle
 
-`createRef` exposes the mounted element through `.current`. Read it in `onMount`, after the DOM commit:
+`createRef` exposes the mounted element through `.current`. Read it in `onMount` or `$effect`, which run after the DOM commit:
 
 ```tsx
 import { createRef, onMount } from 'fict'

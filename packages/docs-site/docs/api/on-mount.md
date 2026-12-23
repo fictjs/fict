@@ -49,7 +49,7 @@ The callback is untracked, so reactive values read inside it do not turn mount h
 
 If the callback returns a function, the runtime registers it as root cleanup. It runs during unmount even when another cleanup reports an error.
 
-Use `$effect` when work must re-run with reactive dependencies. Use `onMount` when it should start once per mounted root.
+Use `$effect` when work must re-run with reactive dependencies. Its first run has the same timing. Use `onMount` when it should start once per mounted root.
 
 ## Verification
 

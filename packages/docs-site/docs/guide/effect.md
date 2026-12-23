@@ -9,7 +9,7 @@ tags: [guide, reactivity, lifecycle]
 
 # Reactive Effects
 
-`$effect` runs a synchronous callback, tracks reactive values read during that callback, and re-runs it when those dependencies change.
+`$effect` runs a synchronous callback, tracks reactive values read during that callback, and re-runs it when those dependencies change. It first runs when the component's DOM is mounted, and every re-run happens after the DOM shows the change.
 
 ```tsx
 function Page() {
@@ -24,6 +24,35 @@ function Page() {
 ```
 
 Use effects to synchronize with browser APIs, timers, subscriptions, logging, or imperative libraries. Compute display values with normal expressions instead.
+
+## Elements
+
+Refs are set when an effect runs, so it can measure or change elements:
+
+```tsx
+import { createRef } from 'fict'
+
+function Bar({ value }: { value: number }) {
+  const bar = createRef<HTMLDivElement>()
+
+  $effect(() => {
+    bar.current!.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: value * 10 })
+  })
+
+  return <div ref={bar} style={{ width: `${value}%` }} />
+}
+```
+
+If state decides whether the element is rendered, read that state first. An effect that returns before it reads any state is not run again:
+
+```tsx
+$effect(() => {
+  if (!open || !panel.current) return
+  panel.current.scrollTop = offset
+})
+
+return <div>{open && <div ref={panel} />}</div>
+```
 
 ## Cleanup
 
@@ -66,7 +95,7 @@ $effect(() => {
 })
 ```
 
-Use a derived expression, an event handler, `untrack`, or a guarded comparison depending on the intended data flow. Fict's cycle protection reports runaway reactive updates in development.
+Use a derived expression, an event handler, `untrack`, or a guarded comparison depending on the intended data flow. A value that JSX shows belongs in a derived expression: what an effect writes in its first run appears only after the mount. Fict's cycle protection reports runaway reactive updates in development.
 
 See the complete [`$effect` API contract](/api/effect).
 

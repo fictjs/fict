@@ -507,7 +507,7 @@ warningLevels: {
 **Severity:** Info for a closure that is passed to other code. Error (default) for a read that
 cannot be tracked.
 
-**Why:** There are two different reports.
+**Why:** There are three different reports.
 
 An `$effect` or `$memo` callback, and the callbacks of `$async`, `createEffect`, `createMemo`,
 `createAsyncMemo`, `prop`, `useDeferredValue` and `createSelector`, subscribe to what they read
@@ -532,6 +532,27 @@ Reads that are meant to happen later are accepted: event listeners, `setInterval
 handlers, a state that the callback also reads before, a state that nothing can write, and reads
 inside `untrack`.
 
+It is also an error when an `$effect` reads state only after it found the element of a `ref`, and state
+decides whether that element is rendered. A run without the element reads no state, so nothing runs the
+effect again when the element appears:
+
+```js
+$effect(() => {
+  if (!panel.current) return
+  panel.current.scrollTop = offset // FICT-R005: not read while the panel is closed
+})
+
+$effect(() => {
+  if (!open || !panel.current) return // `open` runs the effect again
+  panel.current.scrollTop = offset
+})
+
+return <div>{open && <div ref={panel} />}</div>
+```
+
+The callback of `createEffect` runs during setup, before any element of the component exists. There the
+error applies to every `ref` of the component.
+
 The hint names a closure that captures reactive values and goes to code the compiler cannot follow,
 such as `subscribe(() => count)`. The closure reads the current value whenever that code runs it.
 
@@ -543,11 +564,13 @@ inline synchronous getter passed to a same-module hook is not mentioned when the
 from a function or object getter it returns, or from a top-level `$memo` or `$effect` callback; see
 the hook rules in `compiler-spec.md`.
 
-**Impact:** After an untracked read the effect or memo keeps working with an old value. The hint does
-not affect the build.
+**Impact:** After an untracked read the effect or memo keeps working with an old value, or never starts
+to work. The hint does not affect the build.
 
 **Fix:** For the error, read the state into a local before the `await` or the callback, as above, or
-wrap the later read in `untrack(() => draft)` if a change must not run the effect again. Read request
+wrap the later read in `untrack(() => draft)` if a change must not run the effect again. For a missing
+element, read the state that renders it before the check, move the effect into the component that
+renders the element, or replace `createEffect` with `$effect`. Read request
 results that update the UI from a [`resource`](./api-reference.md#resource) or `$async` instead of
 writing state after the Promise settles. For the hint, usually nothing. If setup keeps the result of
 code that received a closure, `FICT-R006` reports it.

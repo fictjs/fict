@@ -8,6 +8,8 @@ const helperCapabilities = new Map(
     useContext: 'context',
     __fictUseEffect: 'effect',
     useEffect: 'effect',
+    __fictUsePostEffect: 'effect',
+    usePostEffect: 'effect',
     __fictUseMemo: 'memo',
     useMemo: 'memo',
     __fictUseSignal: 'signal',

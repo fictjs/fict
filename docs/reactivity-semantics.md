@@ -104,6 +104,52 @@ To start it once with the first `delay`, read the state with `untrack(() => dela
 setup uses, as in `const socket = new WebSocket(url); socket.onmessage = show`, does run, but a new
 `url` opens another socket and leaves the old one open. Use `$effect` for it as well.
 
+### When An Effect Runs
+
+`$effect` works on the finished DOM. It first runs when the component's elements are mounted and refs
+are set. After a change of state that it read, it runs again when the DOM shows that change:
+
+```js
+const list = createRef()
+
+$effect(() => {
+  // The new rows are in the list already.
+  list.current.scrollTop = rows.length * rowHeight
+})
+
+return (
+  <ul ref={list}>
+    {rows.map(row => (
+      <li key={row.id}>{row.text}</li>
+    ))}
+  </ul>
+)
+```
+
+- Effects and `onMount` callbacks run in source order, after those of child components.
+- Setup has finished when an effect starts, so the effect reads the last value that setup gave to a
+  plain local.
+- State that the first run writes is not part of the first DOM or of synchronous server HTML. Compute
+  what JSX shows in a derived `const` instead of writing it in an effect.
+- `createEffect` calls its callback at once, before the elements exist.
+
+An effect subscribes to what each run reads. A run that only finds no element reads no state, so nothing
+runs the effect again. That matters when state decides whether the element is rendered:
+
+```js
+$effect(() => {
+  if (!panel.current) return
+  panel.current.scrollTop = offset // FICT-R005: not read while the panel is closed
+})
+
+$effect(() => {
+  if (!open || !panel.current) return // `open` runs the effect again
+  panel.current.scrollTop = offset
+})
+
+return <div>{open && <div ref={panel} />}</div>
+```
+
 ### Setup Writes
 
 Setup runs once, but a derived value runs again when its inputs change. A strict build accepts a
@@ -311,6 +357,7 @@ const onClick = () => console.log(count()) // reads latest value each call
 - An `$effect` or `$memo` callback subscribes only to what it reads while it runs. A state that is
   read only after an `await`, or only in a function passed to `setTimeout` or `.then()`, does not run
   the callback again. `FICT-R005` reports this as an error; read the state into a local first
+- An `$effect` runs after the DOM update; see [When An Effect Runs](#when-an-effect-runs)
 
 ---
 

@@ -79,6 +79,30 @@ must not restart the work, read the state with `untrack(() => draft)`. Listeners
 intervals, `onMount` and event handlers read the current value each time and need no
 change.
 
+### Effects On Optional Elements
+
+`$effect` starts when refs are set. If state decides whether the element is rendered,
+a run that finds no element must still read that state. Strict builds report
+`FICT-R005` for the first form:
+
+```tsx
+// Before
+$effect(() => {
+  if (!panel.current) return
+  panel.current.scrollTop = offset
+})
+
+// After: opening the panel runs the effect.
+$effect(() => {
+  if (!open || !panel.current) return
+  panel.current.scrollTop = offset
+})
+
+return <div>{open && <div ref={panel} />}</div>
+```
+
+An effect inside the component that renders the element needs no such check.
+
 ### Resource Getters And Transition Handles
 
 `resource.read` distinguishes ordinary function data from reactive argument

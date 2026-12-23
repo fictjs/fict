@@ -350,11 +350,12 @@ request boundary and 0.31 recovery procedure.
 | React `useState`         | `let value = $state(initial)`                      |
 | React `useMemo`          | Plain derived `const value = expression`           |
 | React `useEffect`        | `$effect`, `onMount`, `onCleanup`, or `onDestroy`  |
+| React `useLayoutEffect`  | `$effect`                                          |
 | React context            | `createContext` / `useContext`                     |
 | Vue `ref`                | `$state` for local values                          |
 | Vue `reactive`           | `$store` for deep shared objects                   |
 | Vue `computed`           | Plain derived `const value = expression`           |
-| Vue `watchEffect`        | `$effect`                                          |
+| Vue `watchEffect`        | `$effect` (runs like `watchPostEffect`)            |
 | Svelte `$state`          | Fict `$state`                                      |
 | Svelte `$derived`        | Plain derived `const value = expression`           |
 | Svelte `{#if}`           | Native `if` / ternary in TSX                       |
@@ -388,6 +389,22 @@ function Counter() {
 
 Use `$effect` for reactive effects. Use `onMount` for one-time setup and
 `onCleanup` inside `$effect` when the cleanup must re-run with the effect.
+
+`$effect` starts when the component's elements are mounted and refs are set. After
+a change it runs again once the DOM is updated and before the browser paints, like
+`useLayoutEffect`. An effect that needs the element of a conditional ref reads the
+condition first, because only state that a run reads starts the next run:
+`if (!open || !panel.current) return`.
+
+Up to 0.38, the first run of `$effect` was part of setup: refs were empty, and
+later runs could see the DOM from before the change. When you upgrade such code:
+
+- Compute state that the first DOM or the server HTML needs during setup, not in
+  an effect. What the first run writes appears right after the mount.
+- Use `createEffect` for a callback that has to run during setup, before the
+  component returns its JSX.
+- Compile library packages again. Published output keeps the timing of the
+  compiler that built it.
 
 ```tsx
 // React
@@ -496,17 +513,18 @@ escape hatches. In application components, prefer `$state` and `$store`.
 
 ## Patterns That Need Rewrites
 
-| Pattern                                                         | Rewrite                                                       |
-| --------------------------------------------------------------- | ------------------------------------------------------------- |
-| Mutating nested `$state` objects                                | Reassign immutably, or use `$store` for direct deep writes    |
-| Writing a dynamic key of a `$state` object                      | `form = { ...form, [key]: value }`, or use `$store`           |
-| Reassigning a local step by step (`p = n * 2; p = p + 1`)       | One derived `const`                                           |
-| Reading state after an `await` or in a timeout inside `$effect` | Read it into a local before                                   |
-| Setup value from a helper that receives a closure over state    | `$memo(() => helper(() => value))`                            |
-| Passing a state value to a hook that keeps state                | Pass a getter, or `untrack(() => value)` for an initial value |
-| Passing a whole hook result to a component or function          | Pass the members that it needs, or return a `$store`          |
-| Component definitions inside render                             | Move components to module scope or a stable factory           |
-| List rendering without keys                                     | Add stable keys from data, not array indexes                  |
+| Pattern                                                         | Rewrite                                                         |
+| --------------------------------------------------------------- | --------------------------------------------------------------- |
+| Mutating nested `$state` objects                                | Reassign immutably, or use `$store` for direct deep writes      |
+| Writing a dynamic key of a `$state` object                      | `form = { ...form, [key]: value }`, or use `$store`             |
+| Reassigning a local step by step (`p = n * 2; p = p + 1`)       | One derived `const`                                             |
+| Reading state after an `await` or in a timeout inside `$effect` | Read it into a local before                                     |
+| `if (!ref.current) return` in an effect for optional elements   | Read the condition first: `if (!open \|\| !ref.current) return` |
+| Setup value from a helper that receives a closure over state    | `$memo(() => helper(() => value))`                              |
+| Passing a state value to a hook that keeps state                | Pass a getter, or `untrack(() => value)` for an initial value   |
+| Passing a whole hook result to a component or function          | Pass the members that it needs, or return a `$store`            |
+| Component definitions inside render                             | Move components to module scope or a stable factory             |
+| List rendering without keys                                     | Add stable keys from data, not array indexes                    |
 
 Passing state to helpers (`formatPrice(price)`), forwarding rest props to native elements and reading a
 dynamic key need no rewrite. The compiler may add a hint, which does not block the build.
