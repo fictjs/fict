@@ -237,7 +237,12 @@ pub(super) fn results<'a>(
     semantic: &Semantic<'a>,
     function: &Expression<'a>,
 ) -> Vec<&'a Expression<'a>> {
-    if let Some(value) = returned(semantic, function) {
+    local_function(semantic, function).map_or_else(Vec::new, results_of)
+}
+
+/// The expressions that the function `function` can return.
+pub(super) fn results_of(function: AstKind<'_>) -> Vec<&Expression<'_>> {
+    if let Some(value) = return_expression(function) {
         return vec![value];
     }
     struct Exits<'a>(Vec<&'a Expression<'a>>);
@@ -251,9 +256,7 @@ pub(super) fn results<'a>(
         fn visit_function(&mut self, _: &Function<'a>, _: oxc::syntax::scope::ScopeFlags) {}
     }
     let mut exits = Exits(Vec::new());
-    if let Some((_, body)) =
-        local_function(semantic, function).and_then(super::invocation::synchronous)
-    {
+    if let Some((_, body)) = super::invocation::synchronous(function) {
         exits.visit_function_body(body);
     }
     exits.0

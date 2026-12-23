@@ -1,8 +1,13 @@
 # Strict Guarantee Cookbook
 
-`strictGuarantee` is enabled by default. It turns non-guaranteed reactivity
-diagnostics into build errors so production code cannot silently fall back to
-less precise updates.
+`strictGuarantee` is enabled by default. It turns diagnostics about values that
+stop following state into build errors, so production code cannot silently show
+an old value.
+
+Code that stays live builds, even if the compiler cannot check all of it. It then
+adds a hint, a diagnostic with the severity `info`. Hints never fail a build. The
+Vite and Webpack plugins do not print them, and editors and `CompileResult.diagnostics`
+show them.
 
 Use this cookbook when a migrated component compiles in relaxed mode but fails
 under the default profile.
@@ -47,13 +52,32 @@ export function SelectionExample() {
 The equality callback must not capture additional reactive inputs. It runs when
 the source changes or a key is read, so those captures would not have an independent
 subscription. Include all changing inputs in the source and compare its arguments.
+`FICT-R005` reports a comparison that reads other state.
 
-Import identity does not grant ownership of an async continuation. A reactive
-capture in an `async` or generator callback remains a strict boundary, including
-callbacks passed to `untrack`, `batch`, `startTransition`, or `createEffect`. For
-detached work that needs only an initial primitive value, capture that value in a
-synchronous `untrack` before scheduling the callback. An unrelated package or a
-reassigned function with the same name does not inherit a Fict runtime contract.
+### Reads After `await` And In Timers
+
+An `$effect` or `$memo` subscribes to what it reads while it runs. A state that it
+reads only later does not run it again, so strict builds report `FICT-R005`:
+
+```tsx
+// Before
+$effect(() => {
+  const timer = setTimeout(() => save(draft), 500)
+  return () => clearTimeout(timer)
+})
+
+// After: the effect depends on `draft`.
+$effect(() => {
+  const value = draft
+  const timer = setTimeout(() => save(value), 500)
+  return () => clearTimeout(timer)
+})
+```
+
+The same rule applies to code after an `await` and to `.then()` callbacks. If a change
+must not restart the work, read the state with `untrack(() => draft)`. Listeners,
+intervals, `onMount` and event handlers read the current value each time and need no
+change.
 
 ### Resource Getters And Transition Handles
 
@@ -102,51 +126,65 @@ The transition callback executes synchronously in its owner's transition context
 registered downstream async work determines readiness. An `async` callback with
 live captures after `await` is still outside this synchronous callback contract.
 
-### Prop Rest Or Native Spread Fallback
+### Rest Props
 
-Native element rest spreads can hide which DOM props are reactive.
+Forwarding the remaining props to a native element works as in React and stays live:
+
+<!-- strict-example: native-rest -->
 
 ```tsx
-// Before
-function Input({ label, ...rest }) {
-  return <input aria-label={label} {...rest} />
+import { $state } from 'fict'
+
+function Field({ label, ...rest }) {
+  return (
+    <label>
+      {label}
+      <input {...rest} />
+    </label>
+  )
 }
 
-// After: keep the native prop surface explicit.
-function Input(props) {
-  return <input aria-label={props.label} value={props.value} disabled={props.disabled} />
+export function RestExample() {
+  let name = $state('Ada')
+  return <Field label="Name" value={name} onInput={event => (name = event.target.value)} />
 }
 ```
 
-When forwarding is intentional, isolate the forwarding boundary and use
-`mergeProps` so the review surface is explicit.
+<!-- /strict-example -->
+
+`FICT-J003` is a hint: one change updates every attribute of the spread, and unknown
+props can reach the element. Name the props when that matters.
 
 ### Dynamic Keys
 
-Dynamic object access cannot always be narrowed at compile time.
+Reading a dynamic key is live. The expression depends on the whole object:
+
+```tsx
+const value = settings[userInput]
+```
+
+Writing one does not call the setter of the state, so `FICT-H` rejects it:
 
 ```tsx
 // Before
-const value = settings[userInput]
+form[field] = event.target.value
 
-// After: select between static property reads.
-const value = userInput === 'compact' ? settings.compact : settings.theme
+// After: replace the object.
+form = { ...form, [field]: event.target.value }
 ```
 
-For truly dynamic maps, use `$store` so runtime path tracking owns the
-per-property subscription.
+For large maps that change often, use `$store`. It tracks each key and may be changed
+in place.
 
 ```tsx
 const settings = $store({ compact: false, theme: 'light' })
-const value = settings[userSelectedKey]
+settings[userSelectedKey] = nextValue
 ```
 
 ### Black-Box Function Escapes
 
-Passing a reactive value to an arbitrary function does not establish a reactive
-subscription inside that function. When the state is always a primitive, the
-function receives a copy and the compiler reruns the call when the state changes,
-so an imported formatter stays live:
+A function of another module may receive any reactive value. The compiler passes the
+current value and runs the call again when the state changes, so the result stays live:
 
 <!-- strict-example: live-helper -->
 
@@ -162,10 +200,28 @@ export function LiveExample() {
 
 <!-- /strict-example -->
 
-The compiler proves this from the component-local state and every assignment to
-it. A state that may hold an object reports `FICT-S002`, because the function
-could keep or mutate it: pass the primitive fields it needs, such as
-`externalFormat(String(user.name))`.
+When the value may be an object, `FICT-S002` or `FICT-R002` adds a hint, because the function
+could keep the object or change it in place. Pass the primitive fields it needs, such as
+`externalFormat(String(user.name))`, if that matters.
+
+A closure is different. It hides the state from the compiler, so a value that setup keeps would
+never be computed again. `FICT-R006` reports it when the UI shows the value:
+
+<!-- strict-example: closure-helper -->
+
+```tsx
+import { $memo, $state } from 'fict'
+import { externalFormat } from 'external'
+
+export function ClosureExample() {
+  let count = $state(1)
+  // `const label = externalFormat(() => count)` would keep the first result.
+  const label = $memo(() => externalFormat(() => count))
+  return <button onClick={() => count++}>{label}</button>
+}
+```
+
+<!-- /strict-example -->
 
 For an intentional one-time value, put the call inside the synchronous callback
 of Fict's `untrack`:
@@ -189,16 +245,51 @@ The formatter runs once and receives the initial number. Clicking the button
 changes `count`, while `result` keeps its snapshot value. You can also capture
 `const captured = untrack(() => count)` and pass that primitive to a helper later.
 
-The compiler must prove that the component-local state and its assignments keep
-the captured value primitive. Object references, unknown writes, and accessors
-whose writes belong to other modules retain their escape checks. `untrack` does
-not clone objects, make nested mutations reactive, or transfer callback ownership.
-For example, `untrack(() => externalHost(() => count))` still passes a live
-closure and is diagnosed. An async callback is not a synchronous snapshot scope.
+`untrack` does not clone objects and does not make nested mutations reactive. An async callback
+is not a synchronous snapshot scope: reads after its first `await` are ordinary later reads.
 
-If the helper must stay reactive, use a Fict-aware API that owns the callback's
-tracking and lifetime. Passing a getter to an unknown host can still produce
-`FICT-R002` / `FICT-R005`; a getter alone does not prove the host's contract.
+### Hook Inputs And Results
+
+A hook runs once. A hook with state of its own that receives `count` would keep the first
+value, so `FICT-S002` rejects `useDouble(count)`. Pass a getter, and read it in a function, a
+getter, `$memo` or `$effect` of the hook:
+
+<!-- strict-example: hook-getter -->
+
+```tsx
+import { $memo, $state } from 'fict'
+
+function useDouble(read) {
+  const double = $memo(() => read() * 2)
+  return { double }
+}
+
+export function HookExample() {
+  let count = $state(1)
+  const { double } = useDouble(() => count)
+  return <button onClick={() => count++}>{double}</button>
+}
+```
+
+<!-- /strict-example -->
+
+The result of a hook holds accessors, and only the compiler knows which members to call.
+`FICT-H002` therefore rejects code that hands on the whole object. Pass the members:
+
+```tsx
+// Before: `cart.total` is a function inside Summary.
+const cart = useCart()
+return <Summary cart={cart} />
+
+// After
+return <Summary total={cart.total} onClear={cart.clear} />
+```
+
+If a receiver needs everything, keep the data in a `$store` and return the store.
+
+A function that a hook returns, such as `total: () => sum(items)`, reads the current value each
+time it runs. Call it in JSX or in `$memo(() => total())`; `const sum = total()` in setup keeps the
+first result.
 
 ### Nested State Mutation
 
@@ -270,6 +361,9 @@ the branch into keyed child components with tests that assert preservation.
 
 - `fict-ignore` and warning-level downgrades are not accepted for strict
   guarantee diagnostics.
+- When a one-time value is what you want, say so with `untrack(() => ...)`. When the
+  compiler cannot follow code that should stay live, wrap it in `$memo(() => ...)`. Both
+  work for a single expression, so no build needs to opt out.
 - Use suppressions only in non-strict test fixtures that intentionally exercise
   fallback behavior.
 - Add an inline comment near every `strictGuarantee: false` test config that

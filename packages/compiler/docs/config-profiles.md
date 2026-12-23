@@ -25,6 +25,10 @@ fict({
 })
 ```
 
+`warningsAsErrors: true` covers every warning. Hints, which have the severity `info`, only become
+errors when a list or `warningLevels` names their code, for example
+`warningLevels: { 'FICT-S002': 'error' }`.
+
 Also set the integration-level override:
 
 ```bash

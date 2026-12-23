@@ -486,7 +486,7 @@ fn resolve_root(mut name: SsaName, parents: &BTreeMap<SsaName, SsaName>) -> SsaN
     name
 }
 
-fn place_local(base: PlaceBase) -> Option<LocalId> {
+pub(crate) fn place_local(base: PlaceBase) -> Option<LocalId> {
     match base {
         PlaceBase::Local(local) => Some(local),
         PlaceBase::Ssa(name) => Some(name.local),

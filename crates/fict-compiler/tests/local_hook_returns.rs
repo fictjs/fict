@@ -112,10 +112,17 @@ fn consumes_structured_member_metadata_from_same_module_hooks() {
         );
     }
 
-    let reassigned = compile(request(
+    let mut reassigned = request(
         "import { $memo } from 'fict'; function useThing() { const doubled = $memo(() => 2); return { doubled }; } export function App() { let thing = useThing(); thing = { doubled: 1 }; thing.doubled = 2; return thing.doubled; }",
         "local-hook-reassigned-root.jsx",
-    ));
+    );
+    // After the assignment, nothing tells a value from an accessor.
+    let strict = compile(reassigned.clone());
+    let mut codes = strict.diagnostics.iter().map(|d| d.code.as_str());
+    assert!(codes.any(|code| code == "FICT-H002"), "{strict:?}");
+    assert!(strict.code.is_empty());
+    reassigned.options.strict_guarantee = false;
+    let reassigned = compile(reassigned);
     assert!(!reassigned.has_errors(), "{:?}", reassigned.diagnostics);
     assert!(
         reassigned.code.contains("thing.doubled = 2"),

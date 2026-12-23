@@ -468,8 +468,11 @@ const doubled = store.items.filter(n => n > 2).map(n => n * 2) // auto-memoized
 // Dynamic property access works with runtime tracking
 const value = store[props.key] // reactive, updates when key or store changes
 
-// Escape hatch for black-box functions
-const result = untrack(() => externalLib.compute(count))
+// Any function can receive reactive values; the call runs again when they change
+const result = externalLib.compute(count)
+
+// `untrack` takes a one-time snapshot instead
+const initial = untrack(() => externalLib.compute(count))
 ```
 
 <details>
@@ -696,7 +699,7 @@ Key rules: nested component definitions (FICT-C003), missing list keys (FICT-J00
 
 - Recommended config mirrors compiler warnings so IDE diagnostics stay aligned with build output.
 - For strict CI gates, enable compiler `strictReactivity: true` to escalate the `FICT-R006` control-flow fallback diagnostic to a build error.
-- `strictGuarantee` is enabled by default for fail-closed guarantees.
+- `strictGuarantee` is enabled by default: code whose output would silently keep an old value fails the build. Diagnostics with the severity `info` are hints and never fail it.
 - Production compilation (`NODE_ENV=production`) force-enables `strictGuarantee` even when an integration opts out.
 - Use `strictGuarantee: false` only for non-production migration inventory. The maintained benchmark requires strict compilation.
 - CI can force strict mode with `FICT_STRICT_GUARANTEE=1` during build steps.

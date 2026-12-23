@@ -4,14 +4,22 @@ These normative examples specify the caller-owned TypeScript receiver contract
 in [compiler spec §15.5](./compiler-spec.md#155-ambiguity-resolution) and the
 [guarantee matrix](./reactivity-guarantee-matrix.md). The native compiler test
 reads these exact snippets under disabled, safe and full optimization with both
-DOM and VNode output. `guaranteed` means no diagnostics; the other labels name a
-required strict build error and compilation must emit no code.
+DOM and VNode output. `guaranteed` means no diagnostics. A `hint-` label names an
+`info` diagnostic: the compiler assumes something that it cannot prove, and the
+build succeeds. An `error-` label names a required strict build error, for which
+compilation must emit no code.
 
 A direct `T[]`, tuple, or unshadowed built-in family annotation proves that
 binding's receiver family. It does not add runtime validation, prove arbitrary
 nested properties, permit deep mutation, or establish purity for custom methods.
 Immutable aliases retain the established family. The `any` inputs below represent
 external values whose family the caller must validate or otherwise ensure.
+
+Without a proof, the name of the method decides. A name that only reads in every
+built-in family that has it, such as `map`, `trim` or `has`, is assumed to read,
+and the call is a hint. Any other name could change the receiver in place, which
+`$state` does not notice, so the call stays an error. A file that replaces a
+method, as in `rows.map = custom`, loses the assumption for that method.
 
 ## Type argument
 
@@ -56,7 +64,7 @@ export function Example(rows: number[]) {
 
 ## Rhs assertion
 
-<!-- receiver-proof: rhs-assertion FICT-M -->
+<!-- receiver-proof: rhs-assertion hint-FICT-M -->
 
 ```tsx
 import { $state } from 'fict'
@@ -70,7 +78,7 @@ export function Example() {
 
 ## Type alias
 
-<!-- receiver-proof: type-alias FICT-M -->
+<!-- receiver-proof: type-alias hint-FICT-M -->
 
 ```tsx
 import { $state } from 'fict'
@@ -85,7 +93,7 @@ export function Example() {
 
 ## Shadowed builtin
 
-<!-- receiver-proof: shadowed-builtin FICT-M -->
+<!-- receiver-proof: shadowed-builtin hint-FICT-M -->
 
 ```tsx
 import { $state } from 'fict'
@@ -98,12 +106,29 @@ export function Example() {
 }
 ```
 
+## Custom method
+
+`Rows.add` is not a method that only reads in the built-in families, so the
+compiler cannot tell that this class keeps its receiver unchanged.
+
+<!-- receiver-proof: custom-method error-FICT-M -->
+
+```tsx
+import { $state } from 'fict'
+import { Rows } from './rows'
+
+export function Example() {
+  let rows = $state(new Rows())
+  return <p>{rows.add(1).size}</p>
+}
+```
+
 ## Parameter through state
 
 The parameter proof applies to `seed` itself. Add a direct `$state<number[]>`
 or binding annotation to establish the new state receiver contract.
 
-<!-- receiver-proof: parameter-through-state FICT-M -->
+<!-- receiver-proof: parameter-through-state hint-FICT-M -->
 
 ```tsx
 import { $state } from 'fict'
@@ -117,9 +142,10 @@ export function Example(seed: number[]) {
 ## Unknown parameter
 
 An unknown `.map` method cannot certify that a callback capturing state runs
-synchronously; `FICT-R005` may accompany `FICT-R002`.
+synchronously; `FICT-R005` may accompany `FICT-R002`. JSX calls the method again
+when `count` changes.
 
-<!-- receiver-proof: unknown-parameter FICT-R002 -->
+<!-- receiver-proof: unknown-parameter hint-FICT-R002 -->
 
 ```tsx
 import { $state } from 'fict'
@@ -135,11 +161,15 @@ export function Example(rows: any) {
 The parameter's declared array property supplies the receiver contract, including
 when the callback captures a second prop through an alias. A Vite TypeScript
 project also resolves imported prop types and the element type of a resource
-result. In a JavaScript module, a JSDoc `@param` type is the parameter's
+result. The plugin passes on in the same way which expressions are strings, numbers,
+booleans or other primitives. A primitive cannot be kept or changed by the function that
+receives it, so `format(props.price)` and `props.title.trim()` compile without a hint.
+In a JavaScript module, a JSDoc `@param` type is the parameter's
 declaration, such as `/** @param {{ items: string[] }} props */`. TypeScript
 must load the module, so set `allowJs` in the `tsconfig.json` the plugin finds,
 or point the plugin's `tsconfigPath` at a `jsconfig.json` that sets `allowJs`.
-An untyped or custom method still needs its own lifetime contract.
+An untyped or custom method stays a hint, because the compiler does not know when
+it runs the callback.
 
 <!-- receiver-proof: prop-alias-callback guaranteed -->
 

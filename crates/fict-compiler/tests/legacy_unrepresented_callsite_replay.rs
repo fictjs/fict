@@ -375,7 +375,7 @@ fn replays_every_legacy_unrepresented_compiler_callsite_variant() {
     );
     assert_eq!(
         corpus.transition_counts,
-        BTreeMap::from([("error-to-ok".into(), 8), ("ok-to-error".into(), 7)])
+        BTreeMap::from([("error-to-ok".into(), 54), ("ok-to-error".into(), 5)])
     );
 
     assert_eq!(corpus.callsites.len(), EXPECTED_CALLSITES);
@@ -577,9 +577,10 @@ fn replays_every_legacy_unrepresented_compiler_callsite_variant() {
             ("hook-placement-fail-closed".into(), 2),
             ("html-tree-construction".into(), 1),
             ("intentional-runtime-error".into(), 1),
+            ("native-spread-hint".into(), 1),
             ("proven-primitive-argument".into(), 3),
-            ("strict-reactivity-fail-closed".into(), 2),
             ("structured-hook-return".into(), 2),
+            ("value-escape-hint".into(), 45),
         ])
     );
     if bless {

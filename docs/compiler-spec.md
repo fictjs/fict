@@ -20,8 +20,8 @@ This specification uses a set of "Rules A–L" to describe the entire process.
 ## Warning surface (new)
 
 - `FICT-C003` Nested component definition – defining components inside another component causes identity/perf issues. Keep component functions at module scope.
-- `FICT-M003` Memo contains side effects – `$memo` callbacks must be pure; assignments/updates/effects inside memo bodies are warned.
-- `FICT-S002` State escape – passing a `$state` value that is not proven primitive to an arbitrary function hands over an object the callee may retain or mutate; pass primitive fields or a getter instead.
+- `FICT-M003` Memo contains side effects – `$memo` callbacks must be pure; writes to outer values, logging, timers, requests and document writes inside memo bodies are errors.
+- `FICT-S002` State escape – a `$state` value that is not proven primitive goes to a function, which may retain or mutate the object. This is a hint, because the call runs again when the state changes. It is an error for stateful hooks and portal targets, which read their input once.
 - `FICT-J002` Missing key in list – mapping without `key` now warns.
 
 ## 0. Terminology
@@ -523,10 +523,8 @@ For the following cases where the compiler cannot safely perform fine-grained an
 
 Strategy:
 
-1. **Conservative Subscription**: Establish coarse-grained subscription to the entire object / larger scope state.
-2. **Compilation Warning**: Output explanation in dev mode:
-   - "Dependency scope widened due to dynamic path access here"
-   - "This function call is treated as a black box, may cause over-recomputation"
+1. **Conservative Subscription**: Establish coarse-grained subscription to the entire object / larger scope state. Reads through a dynamic key and calls of black-box functions stay live this way.
+2. **Diagnostic**: Explain what the compiler assumed. A diagnostic with the severity Info is a hint and never blocks a build. Code whose output would keep an old value is an error under `strictGuarantee`: a write to a dynamic key of shallow state, for example, does not notify its consumers.
 
 Developers can locally turn off Fict's smart behavior via escape hatches like `untrack` / `"use no memo"`.
 
@@ -546,9 +544,9 @@ Hook-style helpers named `useX` may create `$state`, but they must be invoked at
 
 Stateful hooks execute during setup. A reactive value argument such as
 `useCounter(count)` would supply a snapshot; it does not make the hook run again.
-The compiler reports `FICT-S002` for that argument. Use `useCounter(untrack(() => count))`
-for an intentional initial primitive value. For live input, define the hook to read
-a manual signal accessor:
+The compiler reports `FICT-S002` as an error for that argument. Use
+`useCounter(untrack(() => count))` for an intentional initial value. For live input, define the hook
+to call a function that it receives, such as a manual signal accessor:
 
 ```tsx
 import { $state } from 'fict'
@@ -567,17 +565,22 @@ function Counter() {
 }
 ```
 
-A same-module hook may also take an inline synchronous getter such as
-`useDouble(() => count)`. The compiler accepts it without `FICT-R005` when the hook
-only calls that parameter, with no arguments, from consumers it owns: a function it
-returns directly, a getter or method of the object literal it returns directly, or the
-callback of a top-level `$memo` or `$effect`. Forwarding the parameter unchanged to
-another hook in the same module that meets the same rule is also accepted. These
-reads are tracked by the consumer, so `$memo`/`$effect` callbacks that call the
-parameter do not report `FICT-M001`/`FICT-E001`. Any other use keeps `FICT-R005`,
-including storing the getter, calling it during hook setup, from a timer or other
-external callback, or from an object that is kept before it is returned. An async or
-generator getter and a hook imported from another module also keep `FICT-R005`.
+A hook may also take a getter such as `useDouble(() => count)`. Its reads stay live when the
+hook calls the getter from a consumer: a function that it returns, a getter or method of the
+object that it returns, or the callback of a `$memo` or `$effect`. `$memo`/`$effect` callbacks that
+call the parameter do not report `FICT-M001`/`FICT-E001`. A value that the hook computes from the
+getter during its setup, as in `const first = read()`, is a one-time value and reports `FICT-R006`
+when a reactive consumer shows it.
+
+The compiler follows hooks of the same module precisely. For a hook of another module it assumes
+that every function and getter of the result can read what the getter reads. Call them in JSX or in
+`$memo(() => ...)`. A setup value such as `const total = cart.total()` reports `FICT-R006`.
+
+The info diagnostic `FICT-R005` names getters that the compiler cannot follow completely. It is not
+reported when a same-module hook only calls the parameter, with no arguments, from a function it
+returns directly, a getter or method of the object literal it returns directly, or the callback of
+a top-level `$memo` or `$effect`, or forwards it unchanged to another hook of the module that meets
+the same rule.
 
 ```tsx
 function useDouble(read) {
@@ -699,6 +702,8 @@ performance/RSS and output-size evidence; the retired TypeScript optimizer
 benchmarks and HIR snapshot baselines are not 1.0 gates.
 Warning escalation: `warningsAsErrors` (boolean or list of diagnostic codes) and
 `warningLevels` let you turn warnings into errors or suppress specific codes.
+`warningsAsErrors: true` covers every warning. Diagnostics with the severity Info only become
+errors when the list or `warningLevels` names their code.
 Set `strictReactivity: true` to escalate the `FICT-R006` control-flow fallback diagnostic into a
 hard build error by default.
 R006 suppression for reactive return control flow is derived from the verified EmitIR
@@ -707,9 +712,12 @@ R006 suppression for reactive return control flow is derived from the verified E
 returns because no runtime re-execution capability is emitted.
 `strictGuarantee` is enabled by default for fail-closed compilation: non-guaranteed
 reactivity diagnostics are treated as hard errors and cannot be suppressed/downgraded.
-This includes unknown call boundaries (`FICT-R002`), reactive callback/closure escapes
-(`FICT-R005`), async callback hosts, props fallback shapes, native element spread fallbacks,
-and legacy non-guaranteed object mutation/dynamic access diagnostics.
+This includes setup values that stop following their state (`FICT-R006`), reads that an effect or
+memo cannot track (`FICT-R005`), reactive arguments that a hook or portal reads once (`FICT-S002`),
+hook results that lose their accessors (`FICT-H002`), props fallback shapes, and changes of shallow
+state that its setter does not see (`FICT-M`, `FICT-H`). Code that stays live is accepted: values
+and closures that go to functions the compiler does not follow, native element spreads and dynamic
+reads produce hints at most.
 Production compilation (`NODE_ENV=production`) forces `strictGuarantee` on even
 when an integration passes `strictGuarantee: false`; use non-production builds
 for migration experiments that intentionally exercise fallback behavior.
@@ -880,7 +888,7 @@ This section defines the "contract" for v1.0. These rules are enforced by the co
     - **Implementation**: The compiler ensures `count` inside the closure becomes `count()` (getter), not a captured variable.
     - To capture the setup value, use `const snap = untrack(() => count); const fn = () => snap`. A derived `const live = count()` continues to track the signal.
 4.  **Control Flow Branch Reactivity**: When a signal or derived value is **read at runtime** in supported control-flow return shapes (e.g. sequential `if-return`, `switch-return`, and equivalent `try` return branches), the compiler emits reactive branch bindings so branch output updates without full component re-execution. If the branch body itself must be re-executed because of active branch reads, the runtime remounts that branch output instead of performing a partial DOM patch. Note: simply defining a derived (`const x = signal * 2`) does not trigger this; runtime reads in control flow do.
-5.  **Control Flow Regions**: Eligible values assigned across `if`/`switch`/loop paths without authored exits can be grouped into a single region memo. Component statement-level regions remain a `FICT-R006` fallback and are rejected by default. Hook regions are guaranteed only when outward-facing reads occur inside returned closures/accessors; direct hook-owner reads would snapshot and report `FICT-R006`.
+5.  **Control Flow Regions**: A top-level `if`, `switch`, loop or `try` of a component or hook that does nothing except assign locals is lowered into one memo, so the locals stay live in JSX, closures, `$memo` and `$effect`. The locals must be declared with `let` in the same body before the statement and assigned by no other statement. The statement contains no `return`, `await`, hook call, visible effect or uncaught `throw`. Setup itself runs once: a statement after the region that reads a local, including `return { label }` in a hook, reports `FICT-R006`, while a returned getter or closure stays live. Statements that do not meet these conditions and depend on state report `FICT-R006`.
 6.  **DX Notes (control flow + closures)**:
     - Branch-local bindings stay branch-local: SSA + structurize restore `let`/assignments at merge points. In supported branch returns and accessor/callback consumers of a live region, reads observe the active path; direct hook-owner snapshots are diagnosed instead of being claimed as live.
     - Render memos are invoked (`__fictUseMemo(...)()`) to build DOM with the current branch values; slot ordering is stable as long as hooks stay top-level (compiler errors on conditional hooks).
@@ -909,14 +917,14 @@ This section defines the "contract" for v1.0. These rules are enforced by the co
   - Read: rewritten to a memoized getter (`count` reads `state().count`), so JSX/logic stays reactive.
   - Write: assignments/`++` to `count` are disallowed. Replace the original shallow signal value immutably (for example, `state = { ...state, count: state.count + 1 }`) or use `$store` when nested mutation is required.
   - Correct Usage: `const s = $state({ id: 1 }); const id = () => s.id;` or usage in JSX `{s.id}`.
-- **Read-only state aliases and derived declarations**: Direct aliases and compiler-managed `const` values declared from state are read views, not independent setters. `alias = ...`, `alias++`, `alias += ...`, pattern writes, and captured closure writes are compile errors. Projected mutations such as `alias[key]++` use the `FICT-M` policy: warning in explicit fallback mode and error under `strictGuarantee`. Method calls follow the same policy unless the compiler certifies both the built-in receiver family and its read-only operation. Property spelling alone is insufficient, so custom, shadowed, aliased, replaced-with-unproven-family, and otherwise unknown receivers fail closed even for names such as `get` or `map`; known collection/date/typed-array mutators also use `FICT-M`. A direct, syntactically recognized built-in `$state<T>` or binding annotation contract, or a same-family initializer and replacement chain, can retain receiver proof. `$store` remains the deep-reactive alternative. Reassign the original state root or introduce a new non-reactive local instead. An explicitly mutable `let` initialized from a computed state value is an ordinary snapshot; when a reactive consumer reads a reassigned local that stores a reactive read, the compiler reports `FICT-R006`. Binding identity, rather than identifier spelling, determines this rule, so shadowed parameters remain mutable locals.
-- **TypeScript receiver proof obligation**: Direct array, tuple, and unshadowed built-in family syntax in a `$state<T>` type argument or a binding/parameter annotation is an explicit caller-owned receiver contract. For example, `$state<number[]>(value)` and `let rows: number[] = $state(value)` both prove an array receiver; a parameter `rows: number[]` proves calls on that parameter. The compiler does not insert a runtime family check. Values violating the contract are outside `strictGuarantee`. This trust is syntactic and binding-specific: an RHS assertion such as `$state(value as number[])`, a local type alias such as `$state<Rows>(value)`, or a shadowed built-in name does not establish proof. Nor does a parameter annotation automatically transfer through an unannotated `$state(seed)` call. Such cases remain fail-closed unless runtime syntax or a same-family replacement chain independently proves the family. See the [executable receiver contract examples](./collection-receiver-contract.md).
+- **Read-only state aliases and derived declarations**: Direct aliases and compiler-managed `const` values declared from state are read views, not independent setters. `alias = ...`, `alias++`, `alias += ...`, pattern writes, and captured closure writes are compile errors. Projected mutations such as `alias[key]++` use the `FICT-M` policy: warning in explicit fallback mode and error under `strictGuarantee`. Method calls follow the same policy unless the method only reads its receiver. For a proven built-in receiver, the compiler knows this from its contract. For an unknown receiver, a name that only reads in every built-in family that has it, such as `get` or `map`, is assumed to read and reported as a hint, while known collection/date/typed-array mutators and names that no built-in family defines are errors. A direct, syntactically recognized built-in `$state<T>` or binding annotation contract, or a same-family initializer and replacement chain, can retain receiver proof. `$store` remains the deep-reactive alternative. Reassign the original state root or introduce a new non-reactive local instead. An explicitly mutable `let` initialized from a computed state value is an ordinary snapshot; when a reactive consumer reads a reassigned local that stores a reactive read, the compiler reports `FICT-R006`. Binding identity, rather than identifier spelling, determines this rule, so shadowed parameters remain mutable locals.
+- **TypeScript receiver proof obligation**: Direct array, tuple, and unshadowed built-in family syntax in a `$state<T>` type argument or a binding/parameter annotation is an explicit caller-owned receiver contract. For example, `$state<number[]>(value)` and `let rows: number[] = $state(value)` both prove an array receiver; a parameter `rows: number[]` proves calls on that parameter. The compiler does not insert a runtime family check. Values violating the contract are outside `strictGuarantee`. This trust is syntactic and binding-specific: an RHS assertion such as `$state(value as number[])`, a local type alias such as `$state<Rows>(value)`, or a shadowed built-in name does not establish proof. Nor does a parameter annotation automatically transfer through an unannotated `$state(seed)` call. Without a proof, the name of the method decides, as described above. See the [executable receiver contract examples](./collection-receiver-contract.md).
 - **Blackbox Functions**: Passing `$state` to a function `fn(state)` passes the _current value_. `fn` cannot subscribe to updates unless it receives a getter or signal object (`$store` from `fict`).
-- **Function arguments**: When you pass a `$state` accessor to an arbitrary function (e.g. `someFn(count)`), the compiler rewrites it to a snapshot (`someFn(count())`). A proven primitive argument is a copy: `fmt(count)`, `format(count + 1)` or `save(count)` in an event handler is accepted for any callee, because the callee cannot retain or mutate the state and the compiled call reruns in its memo or effect. Proof follows the component-local state and every assignment to it, so a state that may hold an object, or that another module may write, is not primitive. Unshadowed primitive coercions (`String`, `Number`, `Boolean`, `parseInt`, `parseFloat`, `isNaN`, `isFinite`), `Math` functions and `console` output methods accept any argument, and `JSON.stringify` (without a replacer function), `Object.keys`, `Object.getOwnPropertyNames` and `Array.isArray` read an object state without keeping it. Other non-primitive arguments emit `FICT-S002`, and stateful hook arguments keep their own check; under default `strictGuarantee: true`, it is treated as a build error. If the callee needs a stable reactive contract, use an explicit Fict primitive/API boundary or opt out of `strictGuarantee` only in a non-production integration build covered by tests.
-- **Callback escape**: Closures that capture reactive values are guaranteed for JSX event handlers and known synchronous iterator hosts. Unknown callback hosts, object-slot callback aliases, and async hosts such as `Promise.then` / `catch` / `finally` emit `FICT-R002` / `FICT-R005` and fail closed by default.
-- **Hook return members**: Same-module and metadata-backed imported hooks use the same structured return rules. Signal and memo members remain compiler-managed accessors: read them as values, call a signal member to use its setter contract, and never replace or delete the accessor property. Store members allow nested property writes/deletes, but replacing or deleting the store member itself is a compile error. Implicit derived memos use the same return metadata as explicit `$memo` values, including forwarded members and direct returns. A direct accessor or one flat object/tuple level is supported; nested raw accessors report `FICT-H002`. So do slots or whole results that the `return` computes from reactive state and results that a reactive condition selects, because setup evaluates them once; return a derived `const` instead. `const total = useCart().total` binds the accessor like destructuring does, while an expression that calls a hook and reads its accessor in one step reports `FICT-R006`.
+- **Function arguments**: When you pass a `$state` accessor to an arbitrary function (e.g. `someFn(count)`), the compiler rewrites it to a snapshot (`someFn(count())`). A proven primitive argument is a copy: `fmt(count)`, `format(count + 1)` or `save(count)` in an event handler is accepted for any callee, because the callee cannot retain or mutate the state and the compiled call reruns in its memo or effect. Proof follows the component-local state and every assignment to it, so a state that may hold an object, or that another module may write, is not primitive. Unshadowed primitive coercions (`String`, `Number`, `Boolean`, `parseInt`, `parseFloat`, `isNaN`, `isFinite`), `Math` functions and `console` output methods accept any argument, and `JSON.stringify` (without a replacer function), `Object.keys`, `Object.getOwnPropertyNames` and `Array.isArray` read an object state without keeping it. Other non-primitive arguments emit `FICT-S002` as a hint: the result stays live, but the compiler cannot check whether the callee keeps or changes the object. Reactive arguments of stateful hooks and portal targets from state are read once, so `FICT-S002` is an error for them.
+- **Callback escape**: Closures read the current value whenever code runs them. For unknown hosts and object slots, the compiler adds the hints `FICT-R002` / `FICT-R005`. Two uses are errors. An `$effect` or `$memo` that reads a state only after an `await`, or only in a callback of `setTimeout`, `queueMicrotask` or `Promise.then`, does not run again for it (`FICT-R005`). A value that setup keeps from code which received a closure is a one-time snapshot (`FICT-R006`), except when the callback returns nothing or the function is named `debounce` or `throttle`. `$memo(() => ...)` keeps such a value live. Functions of the same module are followed: a declaration that hands such a closure to a function which only computes its result is an ordinary derived value, and one whose function changes outer storage or passes the closure on to other code runs once, in setup order.
+- **Hook return members**: Same-module and metadata-backed imported hooks use the same structured return rules. Signal and memo members remain compiler-managed accessors: read them as values, call a signal member to use its setter contract, and never replace or delete the accessor property. Store members allow nested property writes/deletes, but replacing or deleting the store member itself is a compile error. Implicit derived memos use the same return metadata as explicit `$memo` values, including forwarded members and direct returns. A direct accessor or one flat object/tuple level is supported; nested raw accessors report `FICT-H002`. So do slots or whole results that the `return` computes from reactive state and results that a reactive condition selects, because setup evaluates them once; return a derived `const` instead. A result with accessors can get another name or be returned from another hook, but passing the whole object to a function, a component, a spread or a container reports `FICT-H002`, because only the compiler knows which members to call. `const total = useCart().total` binds the accessor like destructuring does, while an expression that calls a hook and reads its accessor in one step reports `FICT-R006`.
 - **Hook destructuring**: Flat object and tuple declarations preserve those contracts, including renamed bindings, tuple holes and immutable result aliases. For example, `const { count: n, doubled, increment } = useCounter()` reads `n` and `doubled` as values in expressions, effects and closures; `n(n + 1)` uses the returned signal setter. Plain callbacks retain their function identity, stores retain proxy identity, and destructured memos remain read-only. Defaults, rest, nested targets and computed keys report `FICT-H002`; retain the result object and use explicit member access for those cases.
-- **Package hook metadata**: Imported hooks from third-party packages are opaque unless the package publishes Fict metadata through `package.json#fict.metadata` or `package.json#fict.exports`. Without metadata, hook return reactivity is not recovered across the npm boundary.
+- **Package hook metadata**: Imported hooks from third-party packages are opaque unless the package publishes Fict metadata through `package.json#fict.metadata` or `package.json#fict.exports`. Without metadata, hook return reactivity is not recovered across the npm boundary. Metadata lists accessors and stores, not functions or getters: when a hook of another module returns a function that reads its own state, `const { total } = useCart(); const sum = total()` keeps the first result without a diagnostic. Call it in JSX or `$memo`.
 - **Arrays**: `$state` is a shallow signal. Array mutation (`push`, index writes, and `length` assignment) does not invoke its setter and therefore is not tracked as a signal write. It uses `FICT-M`: an error under `strictGuarantee` and a warning only in explicit fallback mode. Replace the array immutably (for example, `rows = [...rows, value]`, `rows = rows.map(...)`, or `rows = rows.slice(...)`) or use `$store` for deep mutation tracking.
 - **Refs**: Both ref callbacks (`ref={node => el = node}`) and ref objects (`ref={divRef}`) are supported. Choose callbacks for inline capture; use objects for reuse and cleanup semantics.
 

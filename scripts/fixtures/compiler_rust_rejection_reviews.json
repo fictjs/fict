@@ -26,11 +26,11 @@
       "removalCondition": "Remove only if native decorator lowering is implemented with an executable target-runtime oracle."
     },
     "strict-reactivity-fail-closed": {
-      "description": "Rust strictGuarantee rejects reactive control-flow region fallback instead of silently accepting output that requires R006 re-execution.",
+      "description": "Rust strictGuarantee rejects reactive control flow that it cannot run again instead of silently accepting output that keeps an old value.",
       "classification": "permanent-strict-fail-closed-contract",
       "releaseDisposition": "allow",
       "owner": "compiler-control-flow",
-      "migrationAction": "Refactor to a guaranteed expression branch, or explicitly opt into the reviewed non-strict R006 fallback outside production.",
+      "migrationAction": "Limit the statement to assignments of locals and move side effects into $effect, or explicitly opt into the reviewed non-strict R006 fallback outside production.",
       "removalCondition": "Remove only when the affected statement control flow gains a proven fine-grained lowering; strict mode must not silently adopt fallback semantics."
     },
     "html-tree-construction": {
@@ -46,7 +46,7 @@
     "narrow-component-role": 19,
     "structured-hook-return": 7,
     "standard-decorator-fail-closed": 3,
-    "strict-reactivity-fail-closed": 4,
+    "strict-reactivity-fail-closed": 0,
     "html-tree-construction": 1
   }
 }

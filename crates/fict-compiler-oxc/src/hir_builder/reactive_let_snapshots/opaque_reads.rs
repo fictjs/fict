@@ -6,8 +6,8 @@
 //! often it may run. The analysis only decides whether it *may* read reactive state.
 use super::*;
 use oxc::ast::ast::{
-    Class, ClassElement, IdentifierReference, MemberExpression, NewExpression, SpreadElement,
-    TaggedTemplateExpression,
+    Class, ClassElement, FunctionBody, IdentifierReference, JSXElement, JSXFragment,
+    MemberExpression, NewExpression, SpreadElement, TaggedTemplateExpression,
 };
 use oxc::ast_visit::walk;
 
@@ -19,8 +19,30 @@ enum Origin<'r, 'a> {
     Call(&'r CallExpression<'a>),
 }
 
+/// A read of reactive state, or a mention of a local whose functions read it.
+pub(super) struct LiveRead {
+    position: u32,
+    /// Where the function starts that contains the read, or the name of that local.
+    function: Option<u32>,
+}
+
+#[derive(Default)]
+pub(super) struct LiveReads {
+    /// Sorted by position.
+    reads: Vec<LiveRead>,
+    /// Locals that name a function reading reactive state, or a container that holds one.
+    pub(super) holders: BTreeSet<SymbolId>,
+}
+
 /// Built-in collections store functions but do not run them.
 const COLLECTIONS: [&str; 4] = ["Map", "Set", "WeakMap", "WeakSet"];
+/// Constructors that keep a callback for later. Their methods do not return what it answers.
+const OBSERVERS: [&str; 4] = [
+    "IntersectionObserver",
+    "MutationObserver",
+    "PerformanceObserver",
+    "ResizeObserver",
+];
 /// Methods that operators and templates call on an object.
 const COERCIONS: [&str; 3] = ["toString", "valueOf", "toJSON"];
 
@@ -28,11 +50,24 @@ impl<'a> LetSnapshots<'_, 'a> {
     /// Whether evaluating `expr` may run a function that reads reactive state without a call that
     /// the read analysis follows.
     pub(super) fn opaque_read(&self, expr: &Expression<'a>) -> bool {
+        if self.collecting_reads.get() {
+            return false;
+        }
         let mut visitor = OpaqueReads {
             analysis: self,
             found: false,
         };
         visitor.visit_expression(expr);
+        visitor.found
+    }
+
+    /// Whether running a function body evaluates such an expression.
+    pub(super) fn opaque_statements(&self, body: &FunctionBody<'a>) -> bool {
+        let mut visitor = OpaqueReads {
+            analysis: self,
+            found: false,
+        };
+        visitor.visit_function_body(body);
         visitor.found
     }
 
@@ -43,19 +78,25 @@ impl<'a> LetSnapshots<'_, 'a> {
         init: &Expression<'a>,
     ) -> bool {
         !matches!(declarator.id, BindingPattern::BindingIdentifier(_))
-            && declarator
-                .id
-                .get_binding_identifiers()
-                .into_iter()
-                .any(|id| {
-                    literal_members::slot_path(&declarator.id, id.symbol_id()).is_some_and(|path| {
-                        self.member_may_read(
-                            init,
-                            path.into_iter().rev().collect(),
-                            PropertyKind::Get,
+            && self.has_defined_reader(init)
+            || !matches!(declarator.id, BindingPattern::BindingIdentifier(_))
+                && declarator
+                    .id
+                    .get_binding_identifiers()
+                    .into_iter()
+                    // An accessor of a hook result stays live under its own name.
+                    .filter(|id| !self.names_accessor(id.symbol_id()))
+                    .any(|id| {
+                        literal_members::slot_path(&declarator.id, id.symbol_id()).is_some_and(
+                            |path| {
+                                self.member_may_read(
+                                    init,
+                                    path.into_iter().rev().collect(),
+                                    PropertyKind::Get,
+                                )
+                            },
                         )
                     })
-                })
     }
 
     /// Whether running the member `keys` of `source` may read reactive state. Keys are stored in
@@ -63,25 +104,34 @@ impl<'a> LetSnapshots<'_, 'a> {
     fn member_may_read(
         &self,
         source: &Expression<'a>,
-        mut keys: Vec<String>,
+        keys: Vec<String>,
         kind: PropertyKind,
     ) -> bool {
+        self.origin_may_read(source, keys, kind) == Some(true)
+    }
+
+    /// The same for a source that is an instance, a class or the result of a call.
+    pub(super) fn origin_may_read(
+        &self,
+        source: &Expression<'a>,
+        mut keys: Vec<String>,
+        kind: PropertyKind,
+    ) -> Option<bool> {
         let base = literal_members::base(self.semantic, source, &mut keys, &mut BTreeMap::new());
         let origin = match base {
             Some(Expression::NewExpression(new)) => Origin::Instance(new),
             Some(Expression::ClassExpression(class)) => Origin::Class(self.class(class.node_id())),
             Some(Expression::CallExpression(call)) => Origin::Call(call),
-            Some(Expression::Identifier(id)) => match self.local_class(id) {
-                Some(class) => Origin::Class(class),
-                None => return false,
-            },
-            _ => return false,
+            Some(Expression::Identifier(id)) => Origin::Class(self.local_class(id)?),
+            _ => return None,
         };
-        match origin {
+        Some(match origin {
             Origin::Instance(new) => match self.constructor(new) {
-                Some(class) => keys
-                    .last()
-                    .is_some_and(|key| self.class_member_may_read(class, key, false)),
+                Some(class) => keys.last().is_some_and(|key| {
+                    self.class_member_may_read(class, key, false)
+                        || (kind == PropertyKind::Init || has_getter(class, key))
+                            && self.receives_readers(self.arguments(new))
+                }),
                 None => {
                     !self.is_collection(new)
                         && !keys.is_empty()
@@ -92,19 +142,14 @@ impl<'a> LetSnapshots<'_, 'a> {
             Origin::Class(class) => keys
                 .last()
                 .is_some_and(|key| self.class_member_may_read(class, key, true)),
-            Origin::Call(call) => literal_members::results(self.semantic, &call.callee)
-                .into_iter()
-                .filter_map(|result| {
-                    if keys.is_empty() {
-                        return (kind == PropertyKind::Init).then_some(result);
-                    }
-                    literal_members::lookup(self.semantic, result, keys.clone(), kind, false)
-                })
-                .any(|function| {
-                    implicit_reads::getter_reads(self.semantic, self.aliases, &self.roots, function)
-                        .into_iter()
-                        .any(|symbol| self.can_change(symbol))
-                }),
+            Origin::Call(call) => self.result_may_read(call.node_id(), &keys, kind),
+        })
+    }
+
+    fn arguments(&self, new: &NewExpression<'a>) -> &'a [Argument<'a>] {
+        match self.semantic.nodes().get_node(new.node_id()).kind() {
+            AstKind::NewExpression(new) => &new.arguments,
+            _ => &[],
         }
     }
 
@@ -119,7 +164,17 @@ impl<'a> LetSnapshots<'_, 'a> {
             };
             if is_static == r#static && name.as_deref().is_none_or(|name| name == key) {
                 inherited = false;
-                if self.may_read(span) {
+                let method = match element {
+                    ClassElement::MethodDefinition(m) => {
+                        Some(self.semantic.nodes().get_node(m.value.node_id.get()).kind())
+                    }
+                    ClassElement::PropertyDefinition(p) => p
+                        .value
+                        .as_ref()
+                        .and_then(|value| literal_members::callable(self.semantic, value)),
+                    _ => None,
+                };
+                if self.may_read(span) || method.is_some_and(|method| self.opaque_body(method)) {
                     return true;
                 }
             }
@@ -156,8 +211,13 @@ impl<'a> LetSnapshots<'_, 'a> {
             .is_some_and(|parent| self.may_read(parent.span()))
     }
 
-    fn constructor(&self, new: &NewExpression<'a>) -> Option<&'a Class<'a>> {
-        match literal_members::stored(self.semantic, &new.callee) {
+    pub(super) fn constructor(&self, new: &NewExpression<'a>) -> Option<&'a Class<'a>> {
+        self.class_named_by(&new.callee)
+    }
+
+    /// The class of this file that `value` evaluates to.
+    pub(super) fn class_named_by(&self, value: &Expression<'a>) -> Option<&'a Class<'a>> {
+        match literal_members::stored(self.semantic, value) {
             Expression::ClassExpression(class) => Some(self.class(class.node_id())),
             Expression::Identifier(id) => self.local_class(id),
             _ => None,
@@ -187,21 +247,42 @@ impl<'a> LetSnapshots<'_, 'a> {
                 && identifier_symbol(self.semantic.scoping(), id).is_none())
     }
 
-    fn can_change(&self, symbol: SymbolId) -> bool {
+    pub(super) fn can_change(&self, symbol: SymbolId) -> bool {
         !self.settled.contains(&symbol) && self.is_source(symbol, &mut BTreeSet::new())
     }
 
-    /// Whether the code or closures inside `span` read reactive state when they run.
-    fn may_read(&self, span: Span) -> bool {
-        let reads = self.live_reads.get_or_init(|| self.collect_live_reads());
-        let first = reads.partition_point(|&position| position < span.start);
-        reads
-            .get(first)
-            .is_some_and(|&position| position < span.end)
+    /// The code and closures inside `span` that read reactive state when they run.
+    fn live_reads(&self, span: Span) -> impl Iterator<Item = &LiveRead> {
+        let reads = &self.all_live_reads().reads;
+        let first = reads.partition_point(|read| read.position < span.start);
+        reads[first..]
+            .iter()
+            .take_while(move |read| read.position < span.end)
     }
 
-    /// Positions of the reads of reactive sources, and of the locals whose functions read them.
-    fn collect_live_reads(&self) -> Vec<u32> {
+    pub(super) fn may_read(&self, span: Span) -> bool {
+        self.live_reads(span).next().is_some()
+    }
+
+    /// Whether `span` contains or names a function that reads reactive state when it runs.
+    pub(super) fn holds_reader(&self, span: Span) -> bool {
+        self.live_reads(span)
+            .any(|read| read.function.is_some_and(|start| start >= span.start))
+    }
+
+    pub(super) fn all_live_reads(&self) -> &LiveReads {
+        self.live_reads.get_or_init(|| {
+            self.collecting_reads.set(true);
+            let reads = self.collect_live_reads();
+            self.collecting_reads.set(false);
+            reads
+        })
+    }
+
+    /// The reads of reactive sources, and of the locals whose functions read them. A read that
+    /// only computes the next value of the same state is part of a write, and a function stored
+    /// as `onChange` runs when an event happens.
+    fn collect_live_reads(&self) -> LiveReads {
         let nodes = self.semantic.nodes();
         let sources = self
             .roots
@@ -210,14 +291,17 @@ impl<'a> LetSnapshots<'_, 'a> {
             .filter(|symbol| self.can_change(*symbol));
         let mut pending: Vec<_> = sources.map(|symbol| (symbol, false)).collect();
         let mut seen: BTreeSet<_> = pending.iter().map(|(symbol, _)| *symbol).collect();
-        let mut positions = Vec::new();
+        let mut live_reads = LiveReads::default();
         while let Some((symbol, function)) = pending.pop() {
             for reference in self.semantic.symbol_references(symbol) {
-                if !reference.is_read() {
+                if !reference.is_read()
+                    || !function && self.updates_itself(symbol, reference.node_id())
+                {
                     continue;
                 }
                 let read = nodes.get_node(reference.node_id()).kind().span();
                 let mut deferred = function;
+                let mut inner = function.then_some(read.start);
                 let mut holders = Vec::new();
                 let mut live = true;
                 for ancestor in nodes.ancestors(reference.node_id()) {
@@ -225,6 +309,11 @@ impl<'a> LetSnapshots<'_, 'a> {
                     let span = ancestor.kind().span();
                     if self.owners.contains_key(&(span.start, span.end)) {
                         break;
+                    }
+                    if ancestor.kind().is_function_like()
+                        || matches!(ancestor.kind(), AstKind::Class(_))
+                    {
+                        inner.get_or_insert(span.start);
                     }
                     match ancestor.kind() {
                         AstKind::Function(f) => {
@@ -251,27 +340,99 @@ impl<'a> LetSnapshots<'_, 'a> {
                                     .and_then(|id| identifier_symbol(self.semantic.scoping(), id)),
                             );
                         }
-                        AstKind::CallExpression(call) if self.is_untrack(call) => {
+                        AstKind::ObjectProperty(property)
+                            if deferred
+                                && property.key.static_name().is_some_and(|name| {
+                                    is_event_name(&name) && property.value.span() != span
+                                }) =>
+                        {
                             live = false;
                             break;
                         }
+                        AstKind::CallExpression(call) if self.is_untrack(call) => {
+                            // `untrack(() => () => count)` hands out a function that reads later.
+                            live = call
+                                .arguments
+                                .first()
+                                .and_then(Argument::as_expression)
+                                .and_then(|callback| {
+                                    literal_members::returned(self.semantic, callback)
+                                })
+                                .is_some_and(|value| {
+                                    value.is_function() && value.span().contains_inclusive(read)
+                                });
+                            if !live {
+                                break;
+                            }
+                        }
                         _ => {}
+                    }
+                    // `handlers.save = () => ...` and `readers.push(() => ...)`.
+                    if deferred
+                        && let Some(edit) = self.edit(ancestor.id())
+                        && self.changes_unknown(edit)
+                        && edit
+                            .inputs
+                            .iter()
+                            .any(|input| input.span().contains_inclusive(read))
+                        && let Some(symbol) = self.root_symbol(edit.receiver)
+                    {
+                        holders.extend(self.names_of(symbol));
                     }
                 }
                 if !live {
                     continue;
                 }
-                positions.push(read.start);
-                pending.extend(
-                    holders
-                        .into_iter()
-                        .filter(|holder| seen.insert(*holder))
-                        .map(|holder| (holder, true)),
-                );
+                live_reads.reads.push(LiveRead {
+                    position: read.start,
+                    function: inner,
+                });
+                for holder in holders {
+                    live_reads.holders.insert(holder);
+                    if seen.insert(holder) {
+                        pending.push((holder, true));
+                    }
+                }
             }
         }
-        positions.sort_unstable();
-        positions
+        live_reads.reads.sort_unstable_by_key(|read| read.position);
+        live_reads
+    }
+
+    /// Whether `id` is a local of a function that setup calls, and its value comes from an opaque
+    /// read: `const total = read(); totals.push(total)`. The locals of a component or hook have
+    /// their own analysis.
+    fn names_answer(&self, id: &IdentifierReference<'a>) -> bool {
+        let Some(symbol) = identifier_symbol(self.semantic.scoping(), id) else {
+            return false;
+        };
+        let declaration = self.semantic.symbol_declaration(symbol);
+        let AstKind::VariableDeclarator(declarator) = declaration.kind() else {
+            return false;
+        };
+        if invocation::owner(self.semantic, declaration.id())
+            .is_none_or(|home| self.owners.contains_key(&self.function_key(home)))
+        {
+            return false;
+        }
+        if let Some(&known) = self.answers().named_answers.borrow().get(&symbol) {
+            return known;
+        }
+        // `total = total + read()`
+        let answers = &self.answers().named_answers;
+        answers.borrow_mut().insert(symbol, false);
+        let answer = declarator
+            .init
+            .as_ref()
+            .is_some_and(|init| self.opaque_read(init))
+            || self
+                .semantic
+                .symbol_references(symbol)
+                .filter(|reference| reference.is_write())
+                .filter_map(|write| literal_members::assignment(self.semantic, write.node_id()))
+                .any(|write| self.opaque_read(&write.right));
+        answers.borrow_mut().insert(symbol, answer);
+        answer
     }
 
     /// Whether an operator or template runs a method of the object literal in `id`.
@@ -314,12 +475,46 @@ impl<'a> LetSnapshots<'_, 'a> {
     }
 }
 
+fn has_getter(class: &Class<'_>, key: &str) -> bool {
+    class.body.body.iter().any(|element| {
+        matches!(element, ClassElement::MethodDefinition(m)
+            if m.kind.is_get() && m.key.static_name().is_none_or(|name| name == key))
+    })
+}
+
+/// Whether a property holds an event handler by its name, such as `onChange`.
+fn is_event_name(name: &str) -> bool {
+    name.strip_prefix("on")
+        .is_some_and(|event| event.starts_with(|c: char| c.is_ascii_uppercase()))
+}
+
 struct OpaqueReads<'c, 's, 'a> {
     analysis: &'c LetSnapshots<'s, 'a>,
     found: bool,
 }
 
 impl<'a> OpaqueReads<'_, '_, 'a> {
+    /// Whether the result of the call can come from a function that it receives and that reads
+    /// reactive state, while nothing in this file shows when that function runs.
+    fn answers_with_reader(&self, call: &CallExpression<'a>) -> bool {
+        let analysis = self.analysis;
+        let arguments = || {
+            call.arguments.iter().filter(|argument| {
+                argument
+                    .as_expression()
+                    .is_none_or(|argument| !analysis.only_acts(argument))
+            })
+        };
+        let keeps = analysis.only_keeps_functions(call);
+        !keeps
+            && !analysis.follows_arguments(call)
+            && analysis.hands_over_reader(arguments().map(GetSpan::span))
+            || (!keeps && analysis.is_unknown_call(call) || analysis.returns_callback_result(call))
+                && arguments()
+                    .filter_map(Argument::as_expression)
+                    .any(|argument| analysis.may_hold_reader(self.alloc(argument)))
+    }
+
     /// Whether the call runs a generator, a function variable that is assigned later, or a
     /// function taken out of a collection.
     fn runs_reader(&self, call: &CallExpression<'a>) -> bool {
@@ -331,11 +526,20 @@ impl<'a> OpaqueReads<'_, '_, 'a> {
             let declaration = semantic.symbol_declaration(symbol).kind();
             if semantic.scoping().symbol_is_mutated(symbol) {
                 return analysis.may_read(id.span)
-                    && !matches!(declaration, AstKind::FormalParameter(_));
+                    && !matches!(declaration, AstKind::FormalParameter(_))
+                    || analysis.receives_reader(&call.callee, &mut BTreeSet::new());
+            }
+            if matches!(declaration, AstKind::FormalParameter(_)) {
+                return analysis.receives_reader(&call.callee, &mut BTreeSet::new());
             }
             if let AstKind::Function(function) = declaration {
                 return function.generator && analysis.may_read(function.span);
             }
+        }
+        if analysis.receives_reader(&call.callee, &mut BTreeSet::new())
+            || analysis.runs_stored_reader(self.alloc(&call.callee))
+        {
+            return true;
         }
         match literal_members::stored(semantic, &call.callee) {
             Expression::FunctionExpression(function) => {
@@ -366,24 +570,44 @@ impl<'a> OpaqueReads<'_, '_, 'a> {
 
 impl<'a> Visit<'a> for OpaqueReads<'_, '_, 'a> {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        if self.analysis.is_untrack(call) {
+        let analysis = self.analysis;
+        if analysis.is_untrack(call) {
             return;
         }
-        self.found |= self
-            .analysis
-            .member_may_read(&call.callee, Vec::new(), PropertyKind::Init)
-            || self.runs_reader(call);
+        self.found |= (analysis.member_may_read(&call.callee, Vec::new(), PropertyKind::Init)
+            || self.runs_reader(call)
+            || analysis.runs_opaque_body(self.alloc(call))
+            || self.answers_with_reader(call))
+            && !analysis.drops_answer(call);
         walk::walk_call_expression(self, call);
     }
 
     fn visit_new_expression(&mut self, new: &NewExpression<'a>) {
-        self.found |= self.analysis.construction_may_read(new);
+        // The handlers of a proxy run when code uses one of its members.
+        let keeps = self
+            .analysis
+            .global_constructor(new)
+            .is_some_and(|name| name == "Proxy" || OBSERVERS.contains(&name.as_str()));
+        self.found |= self.analysis.construction_may_read(new)
+            || !keeps
+                && new
+                    .arguments
+                    .iter()
+                    .filter_map(Argument::as_expression)
+                    .filter(|argument| !self.analysis.only_acts(argument))
+                    .any(|argument| {
+                        self.analysis.hands_over_reader([argument.span()])
+                            || !self.analysis.is_collection(new)
+                                && self.analysis.mentions_reader_parameter(argument.node_id())
+                    });
         walk::walk_new_expression(self, new);
     }
 
     fn visit_tagged_template_expression(&mut self, template: &TaggedTemplateExpression<'a>) {
-        self.found |= literal_members::callable(self.analysis.semantic, &template.tag)
-            .is_some_and(|tag| self.analysis.may_read(tag.span()));
+        let inputs = template.quasi.expressions.iter().map(GetSpan::span);
+        self.found |= self.analysis.hands_over_reader(inputs)
+            || literal_members::callable(self.analysis.semantic, &template.tag)
+                .is_some_and(|tag| self.analysis.may_read(tag.span()));
         walk::walk_tagged_template_expression(self, template);
     }
 
@@ -393,8 +617,14 @@ impl<'a> Visit<'a> for OpaqueReads<'_, '_, 'a> {
                 self.analysis
                     .member_may_read(member.object(), vec![key], PropertyKind::Get);
         }
+        self.found |= self.analysis.has_defined_reader(member.object())
+            || self.analysis.runs_opaque_getter(member);
         walk::walk_member_expression(self, member);
     }
+
+    // The values inside JSX are read again when they change.
+    fn visit_jsx_element(&mut self, _: &JSXElement<'a>) {}
+    fn visit_jsx_fragment(&mut self, _: &JSXFragment<'a>) {}
 
     fn visit_spread_element(&mut self, spread: &SpreadElement<'a>) {
         self.found |= self.analysis.member_may_read(
@@ -406,7 +636,7 @@ impl<'a> Visit<'a> for OpaqueReads<'_, '_, 'a> {
     }
 
     fn visit_identifier_reference(&mut self, id: &IdentifierReference<'a>) {
-        self.found |= self.analysis.coerces_reader(id);
+        self.found |= self.analysis.coerces_reader(id) || self.analysis.names_answer(id);
     }
 
     // A nested function reads state when it runs.

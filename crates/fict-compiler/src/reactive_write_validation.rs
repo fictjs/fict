@@ -14,11 +14,12 @@ use fict_diagnostics::{
 };
 use fict_hir::{
     ArrayElement, BindingId, BindingKind, BlockId, ContextValueKind, DeclarationKind, DeleteTarget,
-    FunctionId, HirFile, HirFunction, HirInstructionKind, HirParameter, LocalId, LocalKind,
-    ObjectEntry, Origin, Place, PlaceBase, Projection, SsaName, StateMethodCallSemantics,
-    StateReceiverKind, TerminatorKind, ValueId, ValueKind, classify_state_method_call,
-    classify_state_method_result, classify_state_property_result, state_method_name,
-    state_method_returns_scalar,
+    EditTarget, FunctionId, FunctionKind, HirFile, HirFunction, HirInstructionKind, HirParameter,
+    LocalId, LocalKind, ObjectEntry, Origin, Place, PlaceBase, Projection, SsaName,
+    StateMethodCallSemantics, StateReceiverKind, TerminatorKind, ValueId, ValueKind,
+    assumed_read_method_message, assumed_state_method_result, assumed_state_receiver,
+    classify_state_method_call, classify_state_method_result, classify_state_property_result,
+    state_method_name, state_method_returns_scalar,
 };
 use fict_reactivity::{
     DependencyBase, DependencySegment, EscapeKind, ReactiveBindingKind, SsaDefinition,
@@ -1830,9 +1831,22 @@ pub(crate) fn validate_reactive_writes(
                             instruction.origin,
                             &mut method_diagnostics,
                         );
+                        let assumed = state_method_name(function, place).filter(|name| {
+                            matches!(
+                                call.state_receiver_kind,
+                                StateReceiverKind::Unknown | StateReceiverKind::Custom
+                            ) && assumed_state_receiver(name) != StateReceiverKind::Unknown
+                        });
                         for mut diagnostic in method_diagnostics.into_sorted() {
-                            diagnostic.message = "method call on a state-derived value may mutate its receiver; the receiver family or method implementation is not proven read-only".to_owned();
-                            diagnostic.help = Some("use a compiler-certified read-only receiver and method, replace the whole source state value, or use $store for nested mutation".to_owned());
+                            if let Some(name) = &assumed {
+                                diagnostic.severity = DiagnosticSeverity::Info;
+                                diagnostic.guarantee_class = GuaranteeClass::Advisory;
+                                diagnostic.message = assumed_read_method_message(name);
+                                diagnostic.help = None;
+                            } else {
+                                diagnostic.message = "method call on a state-derived value may mutate its receiver; the receiver family or method implementation is not proven read-only".to_owned();
+                                diagnostic.help = Some("use a compiler-certified read-only receiver and method, replace the whole source state value, or use $store for nested mutation".to_owned());
+                            }
                             diagnostics.push(diagnostic);
                         }
                     }
@@ -1846,14 +1860,10 @@ pub(crate) fn validate_reactive_writes(
         &callback_provenance_names,
         &state_bindings,
         &state_callback_receiver_bindings,
-        strict_guarantee,
         &mut diagnostics,
     );
-    diagnose_unresolved_state_callbacks(
-        &unresolved_state_callbacks,
-        strict_guarantee,
-        &mut diagnostics,
-    );
+    diagnose_unresolved_state_callbacks(&unresolved_state_callbacks, &mut diagnostics);
+    diagnose_state_edits(hir, strict_guarantee, &mut diagnostics);
 
     if diagnostics.has_errors() {
         Err(diagnostics)
@@ -1876,6 +1886,11 @@ impl WriteValidationContext<'_> {
         write_origin: Origin,
         diagnostics: &mut DiagnosticBundle,
     ) {
+        if write_origin.primary_span.is_some_and(|span| {
+            self.identity.hir.known_edits.get(&span) == Some(&EditTarget::Private)
+        }) {
+            return;
+        }
         if let Some((getter, depth)) = getter_in_place(self.identity, function, place, true)
             && (depth > 1
                 || !returns_fresh_container(
@@ -1979,6 +1994,19 @@ impl WriteValidationContext<'_> {
         diagnostics.push(diagnostic);
     }
 
+    /// Whether a component, a hook or the module declares the local.
+    fn is_declared_in_setup(&self, binding: BindingId) -> bool {
+        self.identity.hir.functions.iter().any(|function| {
+            matches!(
+                function.kind,
+                FunctionKind::Module | FunctionKind::Component | FunctionKind::Hook
+            ) && function
+                .locals
+                .iter()
+                .any(|local| local.binding == Some(binding) && local.kind != LocalKind::Capture)
+        })
+    }
+
     fn validate_local_write(
         &self,
         function: &HirFunction,
@@ -2007,6 +2035,17 @@ impl WriteValidationContext<'_> {
         ) && projection_depth == 0
         {
             return;
+        }
+        // `let shown = rows; if (query) shown = rows.filter(match)` starts from the state value and
+        // assigns a local of the memo that runs the statement. In an event handler or a helper such
+        // a local is an ordinary variable.
+        if site.kind == ReadonlyKind::Alias && projection_depth == 0 {
+            let mut regions = self.identity.hir.live_regions.values();
+            if regions.any(|region| region.outputs.contains(&binding))
+                || !self.is_declared_in_setup(binding)
+            {
+                return;
+            }
         }
         if site.kind == ReadonlyKind::ScalarDerived && projection_depth > 0 {
             return;
@@ -2258,7 +2297,6 @@ fn validate_callback_provenance_escapes(
     callback_names: &[BTreeSet<SsaName>],
     state_bindings: &BTreeSet<BindingId>,
     callback_receiver_bindings: &BTreeMap<BindingId, StateReceiverKind>,
-    strict_guarantee: bool,
     diagnostics: &mut DiagnosticBundle,
 ) {
     let mut reported = BTreeSet::new();
@@ -2309,17 +2347,13 @@ fn validate_callback_provenance_escapes(
                 .unwrap_or(function.origin);
             let mut diagnostic = Diagnostic::new(
                 DiagnosticCode::new("FICT-R002").expect("reactive escape diagnostic literal"),
-                if strict_guarantee {
-                    DiagnosticSeverity::Error
-                } else {
-                    DiagnosticSeverity::Warning
-                },
+                DiagnosticSeverity::Info,
                 "state-derived callback value escapes to a boundary that may retain or mutate it",
             )
             .with_help(
                 "read the required fields inside the callback, or replace the whole source state value",
             )
-            .with_guarantee_class(GuaranteeClass::Fallback);
+            .with_guarantee_class(GuaranteeClass::Advisory);
             if let Some(span) = origin.primary_span {
                 diagnostic = diagnostic.with_primary_span(span);
             }
@@ -2928,7 +2962,7 @@ fn state_callback_signatures(
     place: &Place,
 ) -> Option<Vec<StateCallbackSignature>> {
     let name = state_method_name(function, place)?;
-    match (call.state_receiver_kind, name.as_str()) {
+    match (method_receiver(call, &name), name.as_str()) {
         (StateReceiverKind::Array, "sort" | "toSorted") => Some(vec![StateCallbackSignature {
             callback_argument_index: 0,
             parameter_provenance: vec![(0, None), (1, None)],
@@ -3647,23 +3681,46 @@ fn definition_instruction_location(location: SsaDefinitionLocation) -> Option<In
     Some(InstructionLocation { block, instruction })
 }
 
+/// Reports the edits of a `$state` value that no other check followed.
+fn diagnose_state_edits(hir: &HirFile, strict_guarantee: bool, diagnostics: &mut DiagnosticBundle) {
+    for (&span, &target) in &hir.known_edits {
+        let mut reported = diagnostics.as_slice().iter().filter(|diagnostic| {
+            diagnostic.primary_span == Some(span)
+                && diagnostic.code.as_str() == "FICT-M"
+                && diagnostic.severity != DiagnosticSeverity::Info
+        });
+        if target != EditTarget::State || reported.next().is_some() {
+            continue;
+        }
+        diagnostics.push(
+            Diagnostic::new(
+                DiagnosticCode::new("FICT-M").expect("diagnostic literal"),
+                if strict_guarantee {
+                    DiagnosticSeverity::Error
+                } else {
+                    DiagnosticSeverity::Warning
+                },
+                "this code changes an object that a $state value holds, which does not notify its reactive consumers",
+            )
+            .with_help("assign a changed copy to the $state, or use $store for nested mutation")
+            .with_primary_span(span)
+            .with_guarantee_class(GuaranteeClass::Fallback),
+        );
+    }
+}
+
 fn diagnose_unresolved_state_callbacks(
     callbacks: &BTreeMap<(FunctionId, BlockId, u32), Origin>,
-    strict_guarantee: bool,
     diagnostics: &mut DiagnosticBundle,
 ) {
     for origin in callbacks.values() {
         let mut diagnostic = Diagnostic::new(
             DiagnosticCode::new("FICT-R002").expect("reactive escape diagnostic literal"),
-            if strict_guarantee {
-                DiagnosticSeverity::Error
-            } else {
-                DiagnosticSeverity::Warning
-            },
+            DiagnosticSeverity::Info,
             "state collection callback cannot be proven not to retain or mutate state-derived values",
         )
         .with_help("use an analyzable local callback, or read scalar fields before the boundary")
-        .with_guarantee_class(GuaranteeClass::Fallback);
+        .with_guarantee_class(GuaranteeClass::Advisory);
         if let Some(span) = origin.primary_span {
             diagnostic = diagnostic.with_primary_span(span);
         }
@@ -3869,12 +3926,10 @@ fn value_preserves_state_identity_in(
                             visiting.values.remove(&visit_key);
                             return receiver_preserves;
                         };
-                        if state_method_returns_scalar(call.state_receiver_kind, &method) {
+                        let receiver = method_receiver(call, &method);
+                        if state_method_returns_scalar(receiver, &method) {
                             false
-                        } else if state_method_returns_fresh_container(
-                            call.state_receiver_kind,
-                            &method,
-                        ) {
+                        } else if state_method_returns_fresh_container(receiver, &method) {
                             receiver_preserves
                         } else {
                             receiver_preserves
@@ -4245,7 +4300,9 @@ fn definition_is_scalar_state_derivation(
             .callee_reference
             .as_ref()
             .and_then(|place| state_method_name(function, place))
-            .is_some_and(|method| state_method_returns_scalar(call.state_receiver_kind, &method)),
+            .is_some_and(|method| {
+                state_method_returns_scalar(method_receiver(call, &method), &method)
+            }),
         HirInstructionKind::Read { place } => state_property_read_returns_scalar(
             identity,
             function,
@@ -4374,10 +4431,12 @@ fn analyze_fresh_state_containers(identity: &StateIdentityAnalysis<'_>) -> Vec<B
             let mut name_memo = BTreeMap::new();
             let mut fresh = BTreeSet::new();
             for definition in &analysis.ssa.definitions {
-                let Some(value) = definition_source_value(
-                    &identity.hir.functions[function_index],
-                    definition.location,
-                ) else {
+                let function = &identity.hir.functions[function_index];
+                // A loop variable holds an element of the container, not the container.
+                if is_iteration(function, definition.location) {
+                    continue;
+                }
+                let Some(value) = definition_source_value(function, definition.location) else {
                     continue;
                 };
                 if value_is_fresh_state_container(
@@ -4556,7 +4615,10 @@ fn value_is_fresh_state_container(
                         {
                             return true;
                         }
-                        state_method_returns_fresh_container(call.state_receiver_kind, &method)
+                        state_method_returns_fresh_container(
+                            method_receiver(call, &method),
+                            &method,
+                        )
                     })
                 }
                 _ => false,
@@ -4588,6 +4650,7 @@ fn name_is_fresh_state_container(
     let function = &identity.hir.functions[function_index];
     let result = identity.definition_locations[function_index]
         .get(&name)
+        .filter(|location| !is_iteration(function, **location))
         .and_then(|location| definition_source_value(function, *location))
         .is_some_and(|source| {
             if let ValueKind::SyntaxFragment(fragment) = function.values[source.as_usize()].kind
@@ -4613,6 +4676,16 @@ fn name_is_fresh_state_container(
     visiting_names.remove(&key);
     name_memo.insert(key, result);
     result
+}
+
+fn is_iteration(function: &HirFunction, location: SsaDefinitionLocation) -> bool {
+    let SsaDefinitionLocation::Instruction { block, instruction } = location else {
+        return false;
+    };
+    let block = function.blocks.get(block.as_usize());
+    block
+        .and_then(|block| block.instructions.get(instruction as usize))
+        .is_some_and(|instruction| matches!(instruction.kind, HirInstructionKind::Iteration { .. }))
 }
 
 fn select_earlier_site(current: &mut ReadonlySite, candidate: ReadonlySite) {
@@ -4647,6 +4720,15 @@ fn state_method_call_may_mutate(function: &HirFunction, call: &fict_hir::CallIns
     })
 }
 
+/// The family whose contract the call follows. A receiver of unknown type gets the one that the
+/// name of a read method stands for, so that its callbacks and results keep their provenance.
+fn method_receiver(call: &fict_hir::CallInstruction, method: &str) -> StateReceiverKind {
+    match call.state_receiver_kind {
+        StateReceiverKind::Unknown => assumed_state_receiver(method),
+        receiver => receiver,
+    }
+}
+
 fn state_method_returns_fresh_container(receiver: StateReceiverKind, method: &str) -> bool {
     match receiver {
         StateReceiverKind::Array => matches!(
@@ -4677,6 +4759,8 @@ fn state_method_returns_fresh_container(receiver: StateReceiverKind, method: &st
         }
         StateReceiverKind::Number => method == "valueOf",
         StateReceiverKind::Unknown
+        | StateReceiverKind::Replaced
+        | StateReceiverKind::Custom
         | StateReceiverKind::DataView
         | StateReceiverKind::Date
         | StateReceiverKind::Map
@@ -4763,7 +4847,11 @@ fn state_derived_result_receiver_at(
     } else {
         call.state_receiver_kind
     };
-    classify_state_method_result(receiver, &name)
+    if receiver == StateReceiverKind::Unknown {
+        assumed_state_method_result(&name)
+    } else {
+        classify_state_method_result(receiver, &name)
+    }
 }
 
 fn validation_error(code: &'static str, message: impl Into<String>) -> Diagnostic {

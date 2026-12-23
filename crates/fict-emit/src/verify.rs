@@ -105,6 +105,7 @@ pub fn verify_emit_program(
             "generated runtime import locals must not collide with any authored identifier",
         ));
     }
+    let hooks = HookContracts::new(hir, &program.local_hook_returns);
     for function in &program.functions {
         let Some(hir_function) = hir.functions.get(function.source.as_usize()) else {
             continue;
@@ -506,7 +507,7 @@ pub fn verify_emit_program(
         }
         verify_operations(
             hir,
-            &program.local_hook_returns,
+            &hooks,
             hir_function,
             function,
             analysis,
@@ -891,7 +892,7 @@ fn is_scoped_helper(helper: RuntimeHelper) -> bool {
 }
 fn verify_operations(
     hir: &HirFile,
-    local_hook_returns: &BTreeMap<fict_hir::BindingId, fict_hir::ImportedHookReturn>,
+    hooks: &HookContracts<'_>,
     hir_function: &fict_hir::HirFunction,
     function: &crate::EmitFunction,
     analysis: Option<&RegionAnalysis>,
@@ -993,7 +994,7 @@ fn verify_operations(
                 ..
             } => verify_reactive_read(
                 hir,
-                local_hook_returns,
+                hooks,
                 hir_function,
                 function,
                 *slot,

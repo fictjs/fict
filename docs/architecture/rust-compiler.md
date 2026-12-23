@@ -228,8 +228,8 @@ class base/member/static storage, computed method names, local and conditional
 callback aliases, unresolved callback boundaries, receiver families, same- and
 cross-family reassignment, generics, annotations, and assertions.
 Known unsafe cases must fail closed with the expected fallback-class diagnostic
-in strict mode and emit the same diagnostic as a warning in fallback mode; safe
-reads and same-family replacements must remain accepted. Every successful
+in strict mode and emit the same diagnostic as a warning in fallback mode. Safe
+reads and same-family replacements must remain accepted, at most with a hint. Every successful
 result is deterministic and reparses as JavaScript. Scheduled and manually
 dispatched CI run all three fuzz targets for 600 seconds each.
 

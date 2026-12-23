@@ -56,7 +56,8 @@ pub enum JsxAttribute {
     Spread {
         /// Spread input value.
         value: ValueId,
-        /// Preserve this spread as a lazy component-prop source.
+        /// Preserve this spread as a lazy component-prop source. On a native element, the spread
+        /// is read again and can lose a property that an earlier attribute also sets.
         getter: bool,
         /// Source provenance.
         origin: Origin,

@@ -38,6 +38,8 @@ struct Setup<'s, 'a> {
 pub(super) struct Overwrites {
     pub(super) ends: BTreeMap<Slot, Vec<u32>>,
     pub(super) replayed: BTreeMap<u32, BTreeSet<String>>,
+    /// Statements that read reactive values but do not run again when these change.
+    pub(super) once: BTreeSet<SourceSpan>,
 }
 
 pub(super) fn retain_effects(
@@ -212,6 +214,7 @@ pub(super) fn retain_effects(
         f.effect_statements
             .retain(|o| o.primary_span.is_none_or(|span| !once.contains(&span)));
     }
+    later.once = once;
     later
 }
 

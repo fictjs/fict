@@ -527,7 +527,7 @@ test('callbacks that write state after a Promise boundary point to resource', ()
     'onMount(()=>{fetch("/rows").then(response=>response.json()).then(data=>{rows=data})})',
   ]) {
     const [diagnostic] = compile(body)
-    assert.equal(diagnostic?.severity, 'error', body)
+    assert.equal(diagnostic?.severity, 'info', body)
     assert.match(diagnostic.help, /use resource from fict\/plus/, body)
   }
   const [listener] = compile('onMount(()=>{window.addEventListener("resize",()=>{rows=[]})})')

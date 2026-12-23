@@ -11,6 +11,8 @@ use oxc::ast::ast::{AssignmentExpression, SimpleAssignmentTarget};
 enum Cause {
     Write,
     Opaque,
+    /// The initializer reads state, and also changes something that has to change once.
+    Ordered,
 }
 
 impl Cause {
@@ -22,7 +24,11 @@ impl Cause {
             ),
             Cause::Opaque => (
                 "takes the result of code that may read reactive state, but the compiler cannot follow which state it reads; setup runs the code once, so reactive consumers keep a one-time snapshot.",
-                "run the code in JSX, where the value is used, or compute the value with a plain function of this component or hook",
+                "declare the value as `const value = $memo(() => ...)`, which runs the code again when the state that it reads changes, run the code in JSX, or take an intentional snapshot with untrack(() => ...)",
+            ),
+            Cause::Ordered => (
+                "takes the result of a function that reads reactive state, but the function or a later statement also changes something else; setup runs the function once, so reactive consumers keep a one-time snapshot.",
+                "compute the value in a function that changes nothing outside of itself, or take an intentional snapshot with untrack(() => ...)",
             ),
         }
     }
@@ -49,26 +55,39 @@ impl<'a> LetSnapshots<'_, 'a> {
                 continue;
             };
             let Some(declarator) = declarator else {
-                if hook && !self.proven_read(init) && self.opaque_read(init) {
-                    let (message, help) = Cause::Opaque.describe();
-                    diagnostics.push(snapshot(
-                        format!("This hook result {message}"),
-                        help,
-                        init.span(),
-                    ));
+                for value in returned_values(init).into_iter().filter(|_| hook) {
+                    if !self.proven_read(value) && self.opaque_read(value) {
+                        let (message, help) = Cause::Opaque.describe();
+                        diagnostics.push(snapshot(
+                            format!("This hook result {message}"),
+                            help,
+                            value.span(),
+                        ));
+                    }
                 }
                 continue;
             };
-            let Some(cause) = self.single_run(declarator, init) else {
+            // A declaration inside a live region is evaluated again with the region.
+            let Some(cause) = self
+                .single_run(declarator, init)
+                .filter(|_| !self.in_live_region(declarator.span))
+            else {
                 continue;
             };
             for identifier in declarator.id.get_binding_identifiers() {
                 let symbol = identifier.symbol_id();
+                let start = declarator.span.end;
                 // A reassigned local is storage, which has its own diagnostic.
-                if self.state.contains(&symbol)
-                    || self.semantic.scoping().symbol_is_mutated(symbol)
-                    || !self.has_consumer(symbol, owner, hook, declarator.span.end)
+                if self.state.contains(&symbol) || self.semantic.scoping().symbol_is_mutated(symbol)
                 {
+                    continue;
+                }
+                let callable = self.takes_member_of_outside_hook(declarator, init);
+                let consumer = self.find_stale(hook, || {
+                    self.has_value_consumer(symbol, (owner, hook), start, callable)
+                        .then_some(())
+                });
+                if consumer.is_none() {
                     continue;
                 }
                 let (message, help) = cause.describe();
@@ -76,6 +95,30 @@ impl<'a> LetSnapshots<'_, 'a> {
                     format!("`{}` {message}", identifier.name),
                     help,
                     declarator.span,
+                ));
+            }
+        }
+    }
+
+    /// Report the branches of a component or hook that opaque code selects.
+    pub(super) fn validate_conditions(&self, diagnostics: &mut Vec<Diagnostic>) {
+        for node in self.semantic.nodes().iter() {
+            let Some(test) = condition(node.kind()) else {
+                continue;
+            };
+            let Some(owner) = invocation::owner(self.semantic, node.id()) else {
+                continue;
+            };
+            if self.owners.contains_key(&self.function_key(owner))
+                && !self.proven_read(test)
+                && self.opaque_read(test)
+                && self.leaves_owner(node.id(), owner)
+            {
+                let (message, help) = Cause::Opaque.describe();
+                diagnostics.push(snapshot(
+                    format!("This condition {message}"),
+                    help,
+                    test.span(),
                 ));
             }
         }
@@ -102,6 +145,11 @@ impl<'a> LetSnapshots<'_, 'a> {
                     .then_some(Cause::Write);
             }
             _ => {}
+        }
+        if self.ordered.contains(&declarator.node_id())
+            && self.evaluates_source(init, &mut BTreeSet::new())
+        {
+            return Some(Cause::Ordered);
         }
         if self.opaque_pattern(declarator, init) {
             return Some(Cause::Opaque);
@@ -160,6 +208,30 @@ impl<'a> LetSnapshots<'_, 'a> {
             }),
         }
     }
+}
+
+/// The values that a hook returns separately, as members of a literal.
+fn returned_values<'r, 'a>(result: &'r Expression<'a>) -> Vec<&'r Expression<'a>> {
+    let members: Option<Vec<_>> = match result.get_inner_expression() {
+        Expression::ObjectExpression(object) => object
+            .properties
+            .iter()
+            .map(|property| match property {
+                OxcObjectPropertyKind::ObjectProperty(property) => Some(&property.value),
+                OxcObjectPropertyKind::SpreadProperty(_) => None,
+            })
+            .collect(),
+        Expression::ArrayExpression(array) => array
+            .elements
+            .iter()
+            .map(|element| element.as_expression())
+            .collect(),
+        _ => None,
+    };
+    members.map_or_else(
+        || vec![result],
+        |members| members.into_iter().flat_map(returned_values).collect(),
+    )
 }
 
 fn snapshot(message: String, help: &'static str, span: Span) -> Diagnostic {

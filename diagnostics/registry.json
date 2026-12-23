@@ -132,11 +132,11 @@
       "allowOverrideOutsideStrict": true
     },
     "FICT-J003": {
-      "guaranteeClass": "fallback",
+      "guaranteeClass": "advisory",
       "allowOverrideOutsideStrict": true
     },
     "FICT-R002": {
-      "guaranteeClass": "fallback",
+      "guaranteeClass": "advisory",
       "allowOverrideOutsideStrict": true
     },
     "FICT-R004": {

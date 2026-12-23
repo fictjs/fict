@@ -1,13 +1,15 @@
 //! Dynamic property access (`FICT-H`) validation for reactive bindings.
 //!
+//! A read follows every property of the object, so it is only a hint: the result is correct, but
+//! it is computed again more often than a static property would need. A write cannot be tracked.
 //! Store proxies, proven arrays, read-only JSX child property reads and fresh
 //! plain containers created inside nested callbacks are exempt from `FICT-H`.
 use super::*;
 
-impl Builder<'_, '_> {
+impl<'a> Builder<'_, 'a> {
     pub(super) fn validate_dynamic_property_access(
         &mut self,
-        program: &Program<'_>,
+        program: &Program<'a>,
         reactive_symbols: &BTreeSet<SymbolId>,
         receivers: &BTreeMap<SymbolId, StateReceiverKind>,
         calls: &[CallFact],
@@ -62,26 +64,41 @@ impl Builder<'_, '_> {
             aliases,
             stores: &stores,
             fresh_locals: &fresh_locals.symbols,
-            spans: BTreeSet::new(),
+            types: prop_receivers::DeclaredTypes::new(self.semantic, &self.project_types),
+            origins: self.runtime_contracts.origins(self.semantic),
+            spans: BTreeMap::new(),
         };
         dynamic.visit_program(program);
-        for (start, end) in dynamic.spans {
+        for ((start, end), write) in dynamic.spans {
             let span = SourceSpan::new(start, end).expect("ordered OXC member span");
-            self.diagnostics.push(
-                Diagnostic::new(
-                    DiagnosticCode::new("FICT-H").expect("diagnostic literal"),
+            let (severity, class, message, help) = if !write {
+                (
+                    DiagnosticSeverity::Info,
+                    GuaranteeClass::Advisory,
+                    "dynamic property access follows every property of this reactive object",
+                    "use a static property when the key is known, or $store to follow single keys",
+                )
+            } else {
+                (
                     if self.strict_guarantee {
                         DiagnosticSeverity::Error
                     } else {
                         DiagnosticSeverity::Warning
                     },
-                    "dynamic property access widens dependency tracking",
+                    GuaranteeClass::Fallback,
+                    "a write to a dynamic property of a reactive object does not notify its consumers",
+                    "replace the whole object, for example `form = { ...form, [key]: value }`, or use $store",
+                )
+            };
+            self.diagnostics.push(
+                Diagnostic::new(
+                    DiagnosticCode::new("FICT-H").expect("diagnostic literal"),
+                    severity,
+                    message,
                 )
                 .with_primary_span(span)
-                .with_help(
-                    "use a static string or numeric property when the reactive shape is known",
-                )
-                .with_guarantee_class(GuaranteeClass::Fallback),
+                .with_help(help)
+                .with_guarantee_class(class),
             );
         }
     }
@@ -144,14 +161,17 @@ fn extend_store_aliases(
 }
 
 struct DynamicReactivePropertyCollector<'semantic, 'reactive> {
-    semantic: &'semantic Semantic<'semantic>,
-    scoping: &'semantic Scoping,
+    semantic: &'reactive Semantic<'semantic>,
+    scoping: &'reactive Scoping,
     reactive_symbols: &'reactive BTreeSet<SymbolId>,
     receivers: &'reactive BTreeMap<SymbolId, StateReceiverKind>,
     aliases: &'reactive StaticHookAliases,
     stores: &'reactive BTreeSet<StaticAliasPath>,
     fresh_locals: &'reactive BTreeSet<SymbolId>,
-    spans: BTreeSet<(u32, u32)>,
+    types: prop_receivers::DeclaredTypes<'semantic, 'reactive>,
+    origins: value_origins::ValueOrigins<'reactive, 'semantic>,
+    /// Dynamic members, and whether each is the target of a write.
+    spans: BTreeMap<(u32, u32), bool>,
 }
 
 /// Bindings that hold a plain object or array literal created inside a nested
@@ -205,6 +225,49 @@ impl<'a> Visit<'a> for FreshLocalContainerCollector<'_, '_> {
     }
 }
 
+/// Whether an assignment, an update or `delete` changes the member or something inside it.
+fn is_write_target(semantic: &Semantic<'_>, node: oxc::syntax::node::NodeId) -> bool {
+    let mut current = node;
+    loop {
+        let (inner, parent) = literal_members::outer(semantic, current);
+        let selected = match parent {
+            AstKind::StaticMemberExpression(member) => member.object.node_id(),
+            AstKind::ComputedMemberExpression(member) => member.object.node_id(),
+            AstKind::ChainExpression(_) => inner,
+            AstKind::AssignmentExpression(_) => {
+                return literal_members::assignment(semantic, current).is_some();
+            }
+            AstKind::UpdateExpression(_)
+            | AstKind::ArrayAssignmentTarget(_)
+            | AstKind::AssignmentTargetPropertyProperty(_)
+            | AstKind::AssignmentTargetRest(_)
+            | AstKind::AssignmentTargetWithDefault(_) => return true,
+            AstKind::UnaryExpression(unary) => return unary.operator == OxcUnaryOperator::Delete,
+            AstKind::ForOfStatement(statement) => {
+                return statement
+                    .left
+                    .span()
+                    .contains_inclusive(node_span(semantic, inner));
+            }
+            AstKind::ForInStatement(statement) => {
+                return statement
+                    .left
+                    .span()
+                    .contains_inclusive(node_span(semantic, inner));
+            }
+            _ => return false,
+        };
+        if selected != inner {
+            return false;
+        }
+        current = parent.node_id();
+    }
+}
+
+fn node_span(semantic: &Semantic<'_>, node: oxc::syntax::node::NodeId) -> oxc::span::Span {
+    semantic.nodes().get_node(node).kind().span()
+}
+
 /// A JSX child getter evaluates both the object and its computed key in the
 /// live consumer. Calls through the member and projected mutations need their
 /// own receiver/lifetime contract.
@@ -238,7 +301,7 @@ fn jsx_child_property_read(semantic: &Semantic<'_>, member: &ComputedMemberExpre
     false
 }
 
-impl<'a> Visit<'a> for DynamicReactivePropertyCollector<'_, '_> {
+impl<'a> Visit<'a> for DynamicReactivePropertyCollector<'a, '_> {
     fn visit_computed_member_expression(&mut self, member: &ComputedMemberExpression<'a>) {
         let mut property = &member.expression;
         while let Expression::ParenthesizedExpression(parenthesized) = property {
@@ -267,8 +330,14 @@ impl<'a> Visit<'a> for DynamicReactivePropertyCollector<'_, '_> {
                     .is_some_and(|symbol| self.fresh_locals.contains(&symbol)))
             && expression_root_symbol(self.scoping, &member.object)
                 .is_some_and(|symbol| self.reactive_symbols.contains(&symbol))
+            && !self.types.is_array(&member.object, self.aliases)
+            && !self.types.is_primitive(&member.object, self.aliases)
+            && !self.origins.creates(&member.object)
         {
-            self.spans.insert((member.span.start, member.span.end));
+            self.spans.insert(
+                (member.span.start, member.span.end),
+                is_write_target(self.semantic, member.node_id.get()),
+            );
         }
         oxc::ast_visit::walk::walk_computed_member_expression(self, member);
     }

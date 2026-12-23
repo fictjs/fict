@@ -127,55 +127,55 @@ function CounterSafe() {
 
 ### FICT-S002: State escapes current scope
 
-**Severity:** Error (default)
+**Severity:** Info for the arguments of an ordinary function. Error (default) for stateful hooks and
+portal targets, which read their input once.
 
-**Why:** A `$state` variable that may hold an object is passed to an arbitrary function, which
-can retain or mutate it outside the state's setter.
+**Why:** A `$state` variable that may hold an object is passed to a function. The value on the screen
+stays live, because the compiled call runs again when the state changes. The compiler only cannot
+check whether the function keeps the object or changes it in place, which no setter would notice.
+The hint does not affect the build.
 
 A proven primitive argument does not report it: when the component-local state and every
 assignment to it keep a primitive, `fmt(count)`, `fmt(count + 1)` or `save(count)` in an event
-handler passes a copy. The compiled call reruns in its memo or effect when `count` changes.
+handler passes a copy.
 
 `JSON.stringify` without a replacer function, `Object.keys`, `Object.getOwnPropertyNames` and
-`Array.isArray` read an object state without keeping it, so they do not report it either.
+`Array.isArray` read an object state without keeping it, so they do not report it either. The same
+is true for unshadowed globals that only read their arguments: `String`, `Number`, `Boolean`,
+`parseInt`, `parseFloat`, `isNaN`, `isFinite`, the `Math` functions and the `console` output methods
+(`log`, `info`, `warn`, `error`, `debug`, `trace`, `dir`, `table`).
 
-Unshadowed globals that only read their arguments do not report it: `String`, `Number`,
-`Boolean`, `parseInt`, `parseFloat`, `isNaN`, `isFinite`, the `Math` functions and the
-`console` output methods (`log`, `info`, `warn`, `error`, `debug`, `trace`, `dir`, `table`).
+Two calls are errors, because they keep the first value:
 
-This also applies to reactive value arguments of stateful hooks. Their state,
-effects and regions belong to setup and cannot be recreated by an inferred memo.
-Use `useCounter(untrack(() => count))` for an initial primitive snapshot, or define
-the hook to read an explicit manual signal accessor for live input. See the
-[hook input example](./compiler-spec.md#state--component-only).
+- A stateful hook that receives a reactive value. Its state, effects and regions belong to setup and
+  cannot be recreated by an inferred memo.
+- `createPortal(children, target)` and `createPortal(container, render, createElement)` with a target
+  or container that comes from state. The portal stays where it was created.
 
-**Impact:** Updates may not propagate correctly to consumers outside the current scope.
+**Impact:** A stateful hook or a portal ignores later changes. An ordinary function works as
+expected unless it changes the object.
 
 **Fix:**
 
-- Pass the primitive values the callee needs, for example `label(String(user.name))` or
-  `someFn(Number(count))` when an assignment may store something other than a number
-- For live reads, pass a getter through a known Fict-aware API with a tracking and
-  lifetime contract; an unknown host may still report `FICT-R002` / `FICT-R005`
-- Use `$store` from `fict` for shared global state
+- For live input of a hook, pass a getter, as in `useProfile(() => user)`, and read it in a
+  `$memo` or `$effect` of the hook, or in a function that the hook returns
+- For an intentional initial value, pass `untrack(() => user)`
+- For a portal, render it from a component that is keyed by the target
+- To make the hint go away, pass the primitive values that the function needs, for example
+  `label(String(user.name))`
+- Use `$store` from `fict` for state that several modules share or change in place
 
 ```js
-let count = $state(0)
-someFn(count) // accepted: count is always a number, someFn receives a copy
-
-// Risky — passes an object the callee may keep or mutate
 let user = $state({ name: 'Ada' })
-someFn(user) // FICT-S002
-someFn(String(user.name)) // accepted
 
-// Or use $store for shared global state
-import { $store } from 'fict'
-export const appState = $store({ count: 0 })
+save(user) // hint: `save` may keep or change the object
+save(String(user.name)) // no diagnostic
+
+const { initials } = useProfile(user) // FICT-S002 when `useProfile` has state of its own
+const { initials } = useProfile(() => user) // live
 ```
 
-The snapshot permission requires Fict's synchronous `untrack` callback and a
-provably primitive value. Retained closures, mutable objects, unknown assignments,
-and asynchronously resumed callbacks do not gain that permission. See the
+See the [hook input example](./compiler-spec.md#state--component-only) and the
 [complete strict snapshot example](./strict-guarantee-cookbook.md#black-box-function-escapes).
 
 ---
@@ -220,13 +220,16 @@ $effect(() => {
 
 **Severity:** Error
 
-**Why:** A memoized computation performs side effects (DOM manipulation, API calls, logging, etc.).
+**Why:** The file shows that a memoized computation has an effect besides its result: it writes a
+binding declared outside, changes an object that already existed, logs, starts a timer or a
+request, or writes to the document.
 
-**Impact:** Memos can be re-evaluated at any time when dependencies change. Side effects in memos lead to unpredictable behavior.
+**Impact:** Memos can be re-evaluated at any time when dependencies change. Side effects in memos
+lead to unpredictable behavior.
 
 Writes to bindings the memo declares itself are not side effects. A loop may update a local
-accumulator, and a `const` array or object literal created in the memo may be filled with
-`push`, `out[i] = value` or `acc.total = value`:
+accumulator, and an array, object or collection that the computation creates may be filled with
+`push`, `out[i] = value`, `acc.total = value` or `delete`:
 
 ```js
 const total = $memo(() => {
@@ -236,18 +239,27 @@ const total = $memo(() => {
 })
 ```
 
-The compiler also checks callbacks invoked during memo evaluation. A local array can use
-`sort` or `toSorted` with a pure comparator. An invoked comparator that writes an outer variable,
-or one whose implementation the compiler cannot resolve, triggers `FICT-M003`.
-When the compiler can prove that an intact array method skips a callback, the callback body
-does not contribute effects. For example, `[,].map(fn)` skips the hole while `[,].find(fn)`
-visits it. The receiver and arguments are still evaluated, including a reduction’s initial value.
+Copying a container does not copy its elements. `const out = [...rows]; out[0].done = true` changes
+an element of `rows` and is reported, while `rows.map(row => ({ ...row }))` creates elements that may
+be changed.
 
-Local object writes must target ordinary data properties. An invoked getter, setter or method
-can affect outer state, as can writing nested values such as `out[0].field`. A stable local
-method named `map` or `push` is checked using its own implementation and the callbacks it
-invokes. Pure local methods are allowed. Writes to an external object or array through
-`Object.assign`, `fill` or `copyWithin` are rejected.
+The compiler also checks the functions of the file that the computation runs, including
+comparators and the callbacks of array methods. When it can prove that an intact array method skips
+a callback, the callback body does not contribute effects. For example, `[,].map(fn)` skips the hole
+while `[,].find(fn)` visits it. The receiver and arguments are still evaluated, including a
+reduction’s initial value.
+
+Code that the compiler cannot see is not reported. `$memo(() => format(count))` with an imported
+`format` is accepted, and so are `throw`, `localStorage`, `Math.random()` and `Date.now()`.
+
+A `const` that reads state is a memo as well, and it runs when something first reads it. The code is
+also reported for a declaration that should start something, but that nothing reads in time: only
+cleanup code releases it, only an event handler uses the timer or connection, or nothing uses it.
+
+```js
+const stop = subscribe(id) // FICT-M003: never subscribes
+onDestroy(() => stop())
+```
 
 **Fix:** Move side effects to `$effect`:
 
@@ -398,20 +410,25 @@ items.map(item => <Li key={item.id}>{item.name}</Li>)
 
 ### FICT-J003: Native element spread may hide unsupported props
 
-**Severity:** Error (default)
+**Severity:** Info
 
-**Why:** Spreading props onto a native element (`<div {...props} />`) makes it harder to reason about which DOM attributes are being passed through.
+**Why:** Spreading props onto a native element (`<div {...props} />`) makes it harder to see which
+DOM attributes are passed through.
 
-**Impact:** Unknown or overly broad native props can slip through and may use a less explicit update path.
+**Impact:** The spread stays live. Unknown or overly broad props can reach the element, and one
+change updates every attribute of the spread. The hint does not affect the build.
 
-**Fix:** Prefer explicit native props when granularity or DOM safety matters:
+**Fix:** Take out the props that the component handles itself and spread the rest, or name the
+props when granularity or DOM safety matters:
 
 ```js
-// Less explicit for native DOM props
-<div {...props} />
+// Forwards every other prop to the input
+function Field({ label, ...rest }) {
+  return <input aria-label={label} {...rest} />
+}
 
-// More explicit
-<div id={props.id} title={props.title} />
+// Names each prop
+;<div id={props.id} title={props.title} />
 ```
 
 ### FICT-J004: `dangerouslySetInnerHTML` with JSX children
@@ -451,11 +468,18 @@ Browsers close a paragraph before block elements such as `div`. Move those eleme
 
 ### FICT-R002: Scope escape detected
 
-**Severity:** Error (default)
+**Severity:** Info
 
-**Why:** A reactive binding escapes its declaration scope.
+**Why:** A reactive value that may be an object, or a closure that reads state, is passed to a
+function that the compiler cannot follow.
 
-**Impact:** Similar to FICT-S002. Updates may not propagate correctly.
+**Impact:** The value on the screen stays live, because the compiled call runs again when its
+arguments change. The compiler only cannot check what the function does with an object it
+receives. The hint does not affect the build. Proven primitives do not report it.
+
+**Fix:** Usually nothing. Pass the primitive values that the function needs, or read an intentional
+snapshot with `untrack`, if the function may keep or change the object. When setup keeps the result
+of a function that received a closure, `FICT-R006` reports it.
 
 ### FICT-R004: Reactive primitive in control flow
 
@@ -480,101 +504,149 @@ warningLevels: {
 
 ### FICT-R005: Closure capture issue
 
-**Severity:** Error (default)
+**Severity:** Info for a closure that is passed to other code. Error (default) for a read that
+cannot be tracked.
 
-**Why:** A closure that captures reactive values escapes through an unknown or async callback boundary.
+**Why:** There are two different reports.
 
-**Impact:** Dependency boundaries may become implicit and harder to reason about.
-Non-escaping callbacks for common synchronous iterator patterns like `map`/`filter`/`forEach` are not flagged.
-A fresh local array can hold a simple inline reader in a pattern such as
-`const readers = []; readers.push(() => n * 2); const values = readers.map(f => f())`.
-All aliases must stay local and the array methods must be intact. Passing the array
-to another function or returning a reader from the callback still requires an ownership check.
-An isolated local object may supply its own receiver to a synchronous reader such as
-`box.read.call(box)` or `box.read.apply(box, [])`. The reader must return a simple
-value directly or through a getter on that object. A bound reader such as
-`box.read.bind(box)` must be called locally. Passing the bound function to another host,
-exposing the receiver or replacing the method still requires an ownership check.
-Async hosts such as `Promise.then` / `catch` / `finally` are treated as boundary crossings.
-An inline synchronous getter passed to a same-module hook is not flagged when the hook
-only calls it from a function or object getter it returns, or from a top-level `$memo` or
-`$effect` callback; see the hook rules in `compiler-spec.md`.
+An `$effect` or `$memo` callback, and the callbacks of `$async`, `createEffect`, `createMemo`,
+`createAsyncMemo`, `prop`, `useDeferredValue` and `createSelector`, subscribe to what they read
+while they run. It is an error when such a callback reads a state only later: after an `await`, or
+in a function passed to `setTimeout`, `queueMicrotask` or `.then()`. A change of that state never runs
+the callback again. The comparison function of `createSelector` does not subscribe either.
 
-**Fix:** Keep the closure within a known JSX/event/synchronous callback ownership
-contract, or capture a primitive snapshot before creating an external callback.
-When the callback is async or a `then`/`catch`/`finally` continuation, such as
-`onMount(async () => { rows = await load() })`, the help points to
-[`resource`](./api-reference.md#resource): read request results that update UI from a
-resource in the component instead of writing state after the Promise settles.
-Wrapping an unknown callback host in `untrack` does not make its retained closures
-safe. APIs that must observe live values need a Fict-aware tracking and lifetime
-contract; passing a getter or using a similarly named external helper is not that
-proof. Non-production opt-out remains available for testing an intentionally
-unsupported integration boundary.
+```js
+$effect(() => {
+  const timer = setTimeout(() => save(draft), 500) // FICT-R005: `draft` is not tracked
+  return () => clearTimeout(timer)
+})
+
+$effect(() => {
+  const value = draft // tracked
+  const timer = setTimeout(() => save(value), 500)
+  return () => clearTimeout(timer)
+})
+```
+
+Reads that are meant to happen later are accepted: event listeners, `setInterval`, `onMount`, event
+handlers, a state that the callback also reads before, a state that nothing can write, and reads
+inside `untrack`.
+
+The hint names a closure that captures reactive values and goes to code the compiler cannot follow,
+such as `subscribe(() => count)`. The closure reads the current value whenever that code runs it.
+
+Callbacks of common synchronous iterator methods such as `map`, `filter` and `forEach` are not
+mentioned. A fresh local array can hold a simple inline reader in a pattern such as
+`const readers = []; readers.push(() => n * 2); const values = readers.map(f => f())`. An isolated
+local object may supply its own receiver to a synchronous reader such as `box.read.call(box)`. An
+inline synchronous getter passed to a same-module hook is not mentioned when the hook only calls it
+from a function or object getter it returns, or from a top-level `$memo` or `$effect` callback; see
+the hook rules in `compiler-spec.md`.
+
+**Impact:** After an untracked read the effect or memo keeps working with an old value. The hint does
+not affect the build.
+
+**Fix:** For the error, read the state into a local before the `await` or the callback, as above, or
+wrap the later read in `untrack(() => draft)` if a change must not run the effect again. Read request
+results that update the UI from a [`resource`](./api-reference.md#resource) or `$async` instead of
+writing state after the Promise settles. For the hint, usually nothing. If setup keeps the result of
+code that received a closure, `FICT-R006` reports it.
 
 ### FICT-R006: Reactive control-flow re-execution
 
 **Severity:** Error (default)
 
-**Why:** Reactive values are read in a control-flow predicate that the compiler cannot place
-inside a guaranteed branch-return lowering or memoized control-flow region. Common examples are
-call-based predicates (`if (state > 0 && maybe())`) and loop/branch shapes that cannot be lowered
-as a supported branch binding. Same-module hook-return accessors inferred after core region
-planning also fail closed here when the surrounding control flow is not a supported branch return.
-Structured synchronous hook `if`/`switch`/loop forms that assign observable locals are instead
-lowered into one live memo region when their declarations can move atomically, the construct
-contains no authored `return` or `throw`, and the outputs are read inside returned
-closures/accessors. Reading a region output directly in the hook owner (for example,
-`return { heading }`) would materialize a one-time value snapshot, so that shape also reports
-`FICT-R006`.
-Non-JSX component roots are reactive consumers too. A root expression that mixes its value
-with hook/runtime setup, assignments, deletion, or suspension cannot move into a getter and
-reports `FICT-R006`. Move that work into statements before the return. Unsupported reactive
-statement branches around value-only returns also fail closed, even when the component has no
-JSX of its own. Opt-out output keeps those expressions as setup-time snapshots.
-The diagnostic is also required when `lazyConditional: false` disables the EmitIR
-`ConditionalReturn` capability for an otherwise supported reactive return.
-A reassigned `let` or `var` that stores a reactive read is ordinary storage, so the diagnostic is
-also reported when such a local is read by JSX (other than event handlers and `ref`), a
-`$memo`/`$effect` callback, a component's returned value, or a value a hook returns unchanged.
-This covers bindings introduced by object or array destructuring, reads through local synchronous
-functions, loop accumulation (`total += item * count`) and callbacks such as `forEach`. An
-explicit snapshot uses the `untrack` export from Fict, including its import aliases. A write whose
-value is constant but which runs only under a reactive condition (`active && (cls = 'on')`) is
-reported as well. Writes inside control flow that already forms a reactive region are reported by
-the control-flow form of this diagnostic instead.
-Arrays, objects and collections that setup edits follow the same rule. The diagnostic is reported
-when an edit depends on reactive state but the container is created only once
-(`const seen = new Set(); seen.add(id)`), when setup edits a derived container in a statement that
-cannot run with its derivation, when setup changes a local or container that a derived value
-already read, and when a derived value changes a local declared outside it. Replacing the props
-parameter of a component with a copy (`props = { size: 'md', ...props }`) is reported too.
-Some initializers cannot run again, so their `const` keeps the value of setup: an assignment or
-member update (`const result = (total = count)`), code whose reads the compiler does not follow
-(methods and fields of a class declared in the component, generators, functions that a hook or
-local factory returned), and an expression that calls a hook and reads the returned accessor in one
-step (`useCart().total + 1`). They are reported when a reactive consumer reads the result.
-`docs/reactivity-semantics.md` lists the setup writes and hook results that stay live.
+**Why:** Setup runs once, so a value that setup computes from reactive state has to be computed
+again when the state changes. The diagnostic reports code that the compiler cannot run again,
+when a reactive consumer shows the result. Reactive consumers are JSX children and attributes
+other than event handlers and `ref`, `$memo` and `$effect` callbacks, the value that a component
+returns, and a value that a hook returns unchanged. A snapshot taken with `untrack` from Fict is
+never reported.
 
-**Impact:** Opt-out builds permit this unsupported shape; they do not guarantee that it remains
+**Branches, loops and `try`.** A top-level statement of a component or hook that does nothing except
+assign locals runs again by itself:
+
+```js
+let label = 'Save'
+if (busy) label = 'Saving' // live
+
+let total = 0
+for (const item of items) total += item.price // live
+```
+
+The locals must be declared with `let` in the same body before the statement, and no other
+statement may assign them. The statement may not contain `return`, `await`, a hook call, a visible
+effect or an uncaught `throw`. JSX, closures, `$memo` and `$effect` may read the locals afterwards,
+but setup may not: `const text = label + '!'` and `return { label }` in a hook would read them once.
+Other statements that depend on state are reported.
+
+**Reactive returns.** `if (loading) return <Spinner />`, `switch` with returns and the equivalent `try`
+form stay live. A condition that combines state with a call the compiler cannot follow
+(`if (count > 0 && maybe()) return ...`) and a guard that throws (`if (props.fail) throw ...`) are
+reported. So are reactive statement branches around value-only returns that have no supported form,
+and every reactive return when `lazyConditional: false` disables the lowering. A component that
+returns a value instead of JSX is a consumer too: a returned expression that mixes its value with
+hook calls, assignments, deletion or suspension reports `FICT-R006`.
+
+**Reassigned locals.** A `let` or `var` that is assigned outside such a statement is ordinary
+storage. It is reported when an assignment reads reactive state (`p = Math.min(p, 100)`), or runs
+only under a reactive condition (`active && (cls = 'on')`). The same is true for assignments in
+callbacks (`rows.forEach(row => { total += row.price })`) and in local functions that setup calls,
+for destructuring, and for a local whose reactive initial value setup replaces.
+
+**Containers that setup edits.** An array, object or collection is reported when an edit depends on
+reactive state but the container is created only once (`const seen = new Set(); seen.add(id)`), when
+setup changes a container that a derived value already read, and when a callback writes state into
+the items it receives (`each(rows, row => { row.active = row.id === selected })`). Replacing the props
+parameter of a component with a copy (`props = { size: 'md', ...props }`) is reported too. Edits that
+the compiler can run together with the derivation are live; see
+[Setup Writes](./reactivity-semantics.md#setup-writes).
+
+**Statements that run again.** A setup statement that reads state, such as `track(count)`, runs again
+after every change. It is reported when each run builds on the previous one, as with `hits++` in
+`track`, or undoes what a later statement of setup stored.
+
+**Code that the compiler does not follow.** A closure can read state inside code that the compiler
+does not see. When setup keeps the result of such code, nothing computes it again:
+
+```js
+const label = format(() => count) // FICT-R006 when `label` is rendered
+const label = $memo(() => format(() => count)) // live
+```
+
+This covers functions that receive a closure over state, functions and getters taken from the result
+of a hook (`const { total } = useCart(); const sum = total()`), local factories that cache what a
+getter returned, methods and fields of classes declared in the component, and generators. A
+callback that returns nothing does not affect the result, and the wrappers of `debounce` and
+`throttle` run later, so those calls are accepted.
+
+The compiler does follow functions of the same file. A result is reported when such a function keeps
+what the closure answered (`const label = remember('label', () => count * 2)` with a module `Map`), or
+when setup runs a closure that the function stored. A closure that the function only registers or
+delays (`const stop = listen(() => save(count))`) is accepted. An initializer that is itself an assignment
+(`const result = (total = count)`) and an expression that calls a hook and reads the returned accessor
+in one step (`useCart().total + 1`) also keep the value of setup.
+
+**Impact:** Opt-out builds permit these shapes, but they do not guarantee that the result remains
 reactive. A predicate may be evaluated only during component setup. For example,
 `if (props.fail) throw new Error()` can ignore later changes to `props.fail`. Other fallback
 shapes can execute broader code paths or remount branch output, so DOM identity is not
 guaranteed either. Use opt-out only to investigate a boundary, not as a reactivity fix.
 
-**Fix:** For a reassigned local, compute the value as a derived `const` (for example with
-`reduce`) or directly in JSX, or take an explicit `untrack(() => value)` snapshot. For a container,
-build it from its reactive inputs in one derived `const`, and make later edits before anything
-reads it. For component props, use `mergeProps(defaults, props)`. For a hook result, declare it or
-one of its members first (`const { total } = useCart()`). For code the compiler does not follow,
-call it in JSX or replace it with a plain function. Otherwise use
-supported `if-return` / `switch-return` / equivalent `try` return shapes, or
-expression-only branching in JSX (`cond ? <A/> : <B/>`, logical expressions). In hooks, read a
-region output inside a returned closure/accessor or rewrite the branch as a derived expression;
-do not return the region output as an immediate object, array, or scalar value. Keep arbitrary
-calls out of control-flow predicates unless you intentionally compile that boundary with
-non-production `strictGuarantee: false`. Keep `lazyConditional` enabled when branch returns must
-update after mount.
+**Fix:**
+
+- Compute the value as a derived `const`, for example with `reduce` or a conditional expression, or
+  directly in JSX
+- For code that the compiler does not follow, write `const value = $memo(() => ...)` or call the code
+  in JSX
+- For an intentional one-time value, use `untrack(() => ...)`
+- For a container, build it from its reactive inputs in one derived `const`, and make later edits
+  before anything reads it
+- For component props, use `mergeProps(defaults, props)`
+- For a hook result, declare it or one of its members first (`const { total } = useCart()`), and let a
+  hook return a derived `const` or a getter such as `get label() { return label }`
+- For a condition, keep calls that the compiler cannot follow out of it, or move the branch into JSX
+  (`cond ? <A /> : <B />`). Keep `lazyConditional` enabled when branch returns must update after mount
 
 **Strict mode:** Set compiler `strictReactivity: true` to treat `FICT-R006` as a build error by
 default. You can still override it with `warningLevels`.
@@ -613,28 +685,20 @@ return <div>{count}</div>
 
 **Severity:** Error
 
-**Why:** A local declared from state, including a destructured or transitive alias, is a
-compiler-managed read view. A local that was declared with another value and later stores
-state (`let latest = 0` and then `latest = count` in an event handler) stays an ordinary local:
-that assignment and later replacements are allowed, while projected mutations of the stored
-state still use `FICT-M`. Replacing or updating that local would not update the original state
-and can otherwise leave rendered output stale or defer the failure to a runtime `TypeError`.
+**Why:** A local that a component, a hook or the module declares from state, including a
+destructured or transitive alias, is a compiler-managed read view. Replacing or updating it would
+not update the original state and can otherwise leave rendered output stale or defer the failure to
+a runtime `TypeError`.
+
+Locals of other functions are ordinary variables. In an event handler or helper, `let next = count`
+copies the current value, and `next++` changes the copy. A local that was declared with another
+value and later stores state (`let latest = 0` and then `latest = count` in an event handler) stays
+an ordinary local as well.
 
 **Impact:** Direct assignment, compound assignment, update, assignment-pattern, and captured
 closure writes to the alias fail compilation. Projected mutations such as `alias[key]++` and method
-calls that are not certified receiver-read-only use `FICT-M` because they mutate, or may mutate, the
-current nested value rather than replace the signal. Certification is receiver-aware, not based on
-the property name alone; an opaque alias with a method named `get` is still unproven. A direct,
-syntactically recognized built-in `$state<T>` receiver contract or same-family initializer and
-replacement chain can retain the proof, while an unproven or different-family replacement
-invalidates it. Concatenation keeps a string family: after `text += suffix` or
-`text = text + suffix`, `text.trim()` is still certified, whatever `suffix` holds. Arithmetic keeps
-a number family when the result is numeric, such as `count *= 2` or `count = count - step`;
-`count += value` keeps it only when `value` is also known to be a number. Assertions, binding annotations, local type aliases, and shadowed built-in names do
-not create this proof. A direct built-in `$state<T>` contract is caller-owned and is not checked at
-runtime; a value that violates it is outside `strictGuarantee`. Whole-value assignment to the
-original state binding remains supported; projected writes through that root use the same `FICT-M`
-policy.
+calls that may change the receiver use [`FICT-M`](#fict-m-direct-mutation-of-nested-state), because
+they mutate the current nested value rather than replace the signal.
 
 **Fix:** Update the original state binding or assign the replacement to a new ordinary local:
 
@@ -804,26 +868,48 @@ These warnings are emitted by the compiler but are not part of the numbered FICT
 
 ### FICT-M: Direct mutation of nested `$state`
 
-**Severity:** Error (default)
+**Severity:** Error (default). Info for a method that the compiler assumes to be read-only.
 
-**Why:** Mutating a nested property of a `$state` object, including through a reactive alias, is
-not tracked with setter semantics. Method calls on a `$state`-derived object follow the same rule:
-methods such as `Map#get`, `Set#has`, `Array#map`, and `Date#getTime` are allowed only when the
-compiler also proves that built-in receiver family. A method name alone is never proof: custom,
-shadowed, replaced with an unproven family, and otherwise unknown receivers fail closed even when
-their method is named `get`, `map`, or `toString`. `$store` methods are not subject to this
-shallow-signal policy.
+**Why:** Changing an object in place does not call the setter of the state that holds it, so no
+consumer updates. The error covers assignments to properties, `delete`, and method calls that may
+change their receiver, for:
 
-**Impact:** UI may not update. The diagnostic is an error under the default `strictGuarantee` and
-a warning only in explicit fallback mode. Use immutable updates or `$store`.
+- a `$state` object, any part of it, and aliases of it
+- the state that a hook returned
+- an argument of a local function that changes its parameter, as in
+  `const add = (list, item) => { list.push(item) }; add(items, item)`
+- a derived array, object or collection, and the result of a `$memo`, once setup is over. The next
+  computation throws the change away.
 
-**Fix:**
+Method calls are judged by the receiver and the name of the method:
+
+- For a proven built-in receiver, the compiler knows the method. `Map#get`, `Set#has`, `Array#map`
+  and `Date#getTime` are accepted, `Array#push` and `Map#set` are errors. Proofs are a
+  `$state<T>` type argument or binding annotation with a built-in type, the initial value and all
+  replacements of the state, and the type information that the Vite plugin provides. Concatenation
+  keeps a string (`text += suffix`), and numeric arithmetic keeps a number (`count *= 2`). A
+  replacement of a different or unproven family invalidates the proof. A type is owned by the
+  caller and not checked at runtime.
+- Methods of proven primitives cannot change anything and are accepted.
+- For a receiver of unknown type, a name that only reads in every built-in type that has it, such as
+  `map`, `trim`, `get` or `has`, is assumed to read. This is a hint, and the build succeeds.
+- Any other name, such as `push`, `set` or `format`, stays an error. So does a method that the file
+  replaces, as in `rows.map = custom`.
+
+`$store` objects may be changed in place. See the
+[collection receiver contract](./collection-receiver-contract.md) for tested examples.
+
+**Impact:** The UI does not update. The diagnostic is an error under the default `strictGuarantee`
+and a warning only in explicit fallback mode.
+
+**Fix:** Use immutable updates or `$store`. For an unknown receiver, declare its type:
+`$state<Item[]>([])`.
 
 ```js
 // Wrong
 state.user.name = 'Alice' // FICT-M
 state.values.set('key', 1) // FICT-M
-state.customMutator() // FICT-M unless the receiver operation is compiler-certified read-only
+state.customMutator() // FICT-M, the compiler cannot tell what the method does
 
 // Correct
 state = { ...state, user: { ...state.user, name: 'Alice' } }
@@ -831,15 +917,29 @@ state = { ...state, user: { ...state.user, name: 'Alice' } }
 
 ### FICT-H: Dynamic property access
 
-**Severity:** Error (default)
+**Severity:** Error (default) for a write. Info for a read or call.
 
-**Why:** Dynamic access to a shallow reactive object or component props cannot always be assigned a precise static dependency path.
+**Why:** A write to a computed key of a shallow reactive object does not call its setter, and the
+key does not name a static path that the compiler could report more precisely.
 
-**Impact:** Dependency tracking may be broader than the compiler can guarantee.
+Reads are live. `<td>{record[field.source]}</td>` and `const cell = record[field.source]` track both the
+current record and the selected key. The dependency is the whole object, so a change of another
+property computes the expression again. A hint can say so; it does not affect the build. A call
+such as `actions[name]()` on a `$state` object also reports `FICT-M`, because the compiler does not know
+which method runs.
 
-**Fix:** A read in a JSX child such as `<td>{record[field.source]}</td>` tracks
-both the current record and the selected key. A computed write to a shallow
-record requires replacing the record, or using `$store` for key-level mutation. Store proxies track the actual key at runtime, including nested objects and immutable property aliases. Certified array indexing is also supported. A container that a `$memo` or `$effect` callback, an event handler or another nested function creates as an object or array literal and never rebinds, such as `const acc = {}; for (const word of words) acc[word] = (acc[word] ?? 0) + 1`, is a plain local value rebuilt on each run, so computed keys on it are not reported; a computed key on a value read out of it, such as `local.record[key]`, still is. Merely narrowing a key with a conditional or TypeScript type does not establish a static property path.
+**Impact:** After a write, the UI does not update.
+
+**Fix:** Replace the record, for example `form = { ...form, [key]: value }`, or use `$store` for
+key-level mutation. Store proxies track the actual key at runtime, including nested objects and
+immutable property aliases. Certified array indexing is also supported.
+
+A container that a `$memo` or `$effect` callback, an event handler or another nested function creates
+as an object or array literal and never rebinds, such as
+`const acc = {}; for (const word of words) acc[word] = (acc[word] ?? 0) + 1`, is a plain local value
+rebuilt on each run, so computed keys on it are not reported. A write to a computed key of a value
+read out of it, such as `local.record[key] = value`, still is. Merely narrowing a key with a
+conditional or TypeScript type does not establish a static property path.
 
 ### FICT-H002: Unsupported or inconsistent hook return accessor shape
 
@@ -874,6 +974,22 @@ patterns support renaming and tuple holes. Defaults, rest, computed keys and
 nested targets report H002; keep the result object and use explicit members
 instead. Opt-out builds retain those unsupported authored patterns with a warning.
 
+A result that contains accessors only works where the compiler can see that it is the result of
+the hook. Read members by name, take them out with a pattern, give the result another name
+(`const same = cart`), or return it from another hook. H002 reports every place that passes on the
+whole object, because the receiver would get accessor functions instead of values: an argument of a
+function or hook, a component prop, a JSX spread, an element of an array or object, a result that a
+condition selects, a reassigned `let`, and a loop over the result. A computed key (`cart[key]`)
+reports it too, unless the expression is directly a child or attribute of a DOM element, which calls
+the accessor. Results that hold only functions, stores or plain values can be passed on.
+
+```tsx
+const cart = useCart() // { total, items, add }
+
+<Summary cart={cart} /> // FICT-H002: `cart.total` is a function inside Summary
+<Summary total={cart.total} onAdd={cart.add} /> // live
+```
+
 ```ts
 function useThing(flag) {
   let count = $state(0)
@@ -884,6 +1000,7 @@ function useThing(flag) {
 
 **Impact:** Under `strictGuarantee` the build fails closed. In opt-out builds
 the conflicting slot is not published as an accessor and a warning is emitted.
+A receiver of a whole result renders the text of a function or computes `NaN`.
 
 **Fix:** Return a consistent shape from every branch:
 
@@ -904,6 +1021,9 @@ function useCart() {
   return { label } // live; `return { label: String(items.length) }` reports FICT-H002
 }
 ```
+
+Pass the members that a receiver needs. If it needs all of them, keep the data in a `$store` and
+return the store, which can be passed on as a whole.
 
 ### FICT-H003: Imported hook metadata unavailable
 
@@ -1013,6 +1133,10 @@ tooling alias.
 - Keep lint and compiler versions in sync to ensure consistent warning surface in editor and build logs.
 - Diagnostics can be suppressed with `fict-ignore` / `fict-ignore-next-line` when strict guarantee mode is disabled.
 - `strictGuarantee` blocks suppression for covered guarantee diagnostics.
+- Diagnostics with the severity Info are hints. They name something that the compiler assumes but cannot
+  check. Neither `strictGuarantee` nor `warningsAsErrors: true` turns them into errors, and the Vite and
+  Webpack plugins do not print them. To enforce one, name its code: `warningsAsErrors: ['FICT-S002']` or
+  `warningLevels: { 'FICT-S002': 'error' }`.
 
 ## See Also
 

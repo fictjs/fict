@@ -152,6 +152,7 @@ fn compile_normalized_inner(request: NormalizedCompileRequest) -> CompileResult 
                 GuaranteeClass::Fallback,
             ),
             array_receiver_spans: request.options.array_receiver_spans.clone(),
+            primitive_value_spans: request.options.primitive_value_spans.clone(),
             resolved_metadata: request.metadata.clone(),
             analysis_budgets: request.limits.hir_analysis_budgets(),
         },
@@ -4862,46 +4863,51 @@ mod tests {
         ];
 
         for (name, source) in dynamic_sources {
-            let expected_codes: &[&str] = if name == "computed-member" {
-                &["FICT-H", "FICT-P005"]
-            } else {
-                &["FICT-P005"]
+            // Reading a dynamic property is a hint in every mode.
+            let expected = |severity| {
+                let mut expected = vec![("FICT-P005", severity, GuaranteeClass::Fallback)];
+                if name == "computed-member" {
+                    expected.push(("FICT-H", DiagnosticSeverity::Info, GuaranteeClass::Advisory));
+                }
+                expected
+            };
+            let findings = |result: &crate::CompileResult| {
+                let diagnostics = result.diagnostics.iter();
+                diagnostics
+                    .map(|diagnostic| {
+                        assert!(diagnostic.primary_span.is_some());
+                        let class = diagnostic.guarantee_class;
+                        (
+                            diagnostic.code.as_str().to_owned(),
+                            diagnostic.severity,
+                            class,
+                        )
+                    })
+                    .collect::<Vec<_>>()
             };
             let strict = compile(request(source, &format!("dynamic-spread-{name}.tsx")));
             assert!(strict.has_errors(), "{name}: {:?}", strict.diagnostics);
             assert!(strict.code.is_empty(), "{name}: {}", strict.code);
             assert_eq!(
-                strict
-                    .diagnostics
-                    .iter()
-                    .map(|diagnostic| diagnostic.code.as_str())
+                findings(&strict),
+                expected(DiagnosticSeverity::Error)
+                    .into_iter()
+                    .map(|(code, severity, class)| (code.to_owned(), severity, class))
                     .collect::<Vec<_>>(),
-                expected_codes,
-                "{name}: {:?}",
-                strict.diagnostics
+                "{name}"
             );
-            assert!(strict.diagnostics.iter().all(|diagnostic| {
-                diagnostic.severity == DiagnosticSeverity::Error
-                    && diagnostic.guarantee_class == GuaranteeClass::Fallback
-                    && diagnostic.primary_span.is_some()
-            }));
 
             let mut fallback_request = request(source, &format!("dynamic-spread-{name}.tsx"));
             fallback_request.options.strict_guarantee = false;
             let fallback = compile(fallback_request);
             assert!(!fallback.has_errors(), "{name}: {:?}", fallback.diagnostics);
             assert_eq!(
-                fallback
-                    .diagnostics
-                    .iter()
-                    .map(|diagnostic| (diagnostic.code.as_str(), diagnostic.severity))
+                findings(&fallback),
+                expected(DiagnosticSeverity::Warning)
+                    .into_iter()
+                    .map(|(code, severity, class)| (code.to_owned(), severity, class))
                     .collect::<Vec<_>>(),
-                expected_codes
-                    .iter()
-                    .map(|code| (*code, DiagnosticSeverity::Warning))
-                    .collect::<Vec<_>>(),
-                "{name}: {:?}",
-                fallback.diagnostics
+                "{name}"
             );
             assert!(!fallback.code.is_empty(), "{name}");
         }
@@ -5093,94 +5099,64 @@ mod tests {
     }
 
     #[test]
-    fn fails_closed_for_late_inferred_hook_accessors_in_setup_control_flow() {
-        let sources = [
-            (
-                "structured-hook-story.tsx",
-                r#"
-                    import { $state } from 'fict';
-                    function useBucket() {
-                        const count = $state(1);
-                        return { count };
-                    }
-                    export function App() {
-                        const bucket = useBucket();
-                        let label = 'off';
-                        if (bucket.count) label = 'on';
-                        return <span>{label}</span>;
-                    }
-                "#,
-            ),
-            (
-                "direct-hook-loop.tsx",
-                r#"
-                    import { $state } from 'fict';
-                    function useCount() {
-                        const count = $state(2);
-                        return count;
-                    }
-                    export function App() {
-                        const count = useCount();
-                        const seen = [];
-                        while (count && seen.length < 2) seen.push(count);
-                        return <span>{seen.length}</span>;
-                    }
-                "#,
-            ),
-        ];
-
-        for (filename, source) in sources {
-            let strict = compile(request(source, filename));
-            assert!(strict.has_errors(), "{filename}: {:?}", strict.diagnostics);
-            assert!(strict.code.is_empty(), "{filename}: {}", strict.code);
-            let finding = strict
+    fn follows_late_inferred_hook_accessors_in_setup_control_flow() {
+        // The array of the loop has no live output, so the count would stay at its first value.
+        let source = r#"
+            import { $state } from 'fict';
+            function useCount() {
+                const count = $state(2);
+                return count;
+            }
+            export function App() {
+                const count = useCount();
+                const seen = [];
+                while (count && seen.length < 2) seen.push(count);
+                return <span>{seen.length}</span>;
+            }
+        "#;
+        for (strict_guarantee, severity) in [
+            (true, DiagnosticSeverity::Error),
+            (false, DiagnosticSeverity::Warning),
+        ] {
+            let mut request = request(source, "direct-hook-loop.tsx");
+            request.options.strict_guarantee = strict_guarantee;
+            let result = compile(request);
+            assert_eq!(result.code.is_empty(), strict_guarantee);
+            let finding = result
                 .diagnostics
                 .iter()
                 .find(|diagnostic| diagnostic.code.as_str() == "FICT-R006")
-                .unwrap_or_else(|| {
-                    panic!(
-                        "{filename}: missing late hook control-flow diagnostic: {:?}",
-                        strict.diagnostics
-                    )
-                });
-            assert_eq!(finding.severity, DiagnosticSeverity::Error);
+                .unwrap_or_else(|| panic!("missing R006: {:?}", result.diagnostics));
+            assert_eq!(finding.severity, severity);
             assert_eq!(finding.guarantee_class, GuaranteeClass::Fallback);
             assert!(finding.primary_span.is_some());
         }
 
-        let mut fallback_request = request(sources[0].1, sources[0].0);
-        fallback_request.options.strict_guarantee = false;
-        let fallback = compile(fallback_request);
-        assert!(!fallback.has_errors(), "{:?}", fallback.diagnostics);
-        assert!(fallback.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code.as_str() == "FICT-R006"
-                && diagnostic.severity == DiagnosticSeverity::Warning
-        }));
-        assert_emitted(&fallback, &["if (bucket.count())"]);
-
-        let supported = compile(request(
-            r#"
-                import { $state } from 'fict';
-                function useBucket() {
-                    const count = $state(1);
-                    return { count };
-                }
-                export function App() {
-                    const bucket = useBucket();
-                    if (bucket.count) return <strong>on</strong>;
-                    return <span>off</span>;
-                }
-            "#,
-            "structured-hook-branch-return.tsx",
-        ));
-        assert!(!supported.has_errors(), "{:?}", supported.diagnostics);
-        assert!(
-            supported
-                .diagnostics
-                .iter()
-                .all(|diagnostic| { diagnostic.code.as_str() != "FICT-R006" })
-        );
-        assert_emitted(&supported, &["createConditional(() => bucket.count()"]);
+        for (filename, body, emitted) in [
+            (
+                "structured-hook-story.tsx",
+                "let label = 'off'; if (bucket.count) label = 'on'; return <span>{label}</span>;",
+                &["__fictUseMemo", "if (bucket.count())", "().label"][..],
+            ),
+            (
+                "structured-hook-branch-return.tsx",
+                "if (bucket.count) return <strong>on</strong>; return <span>off</span>;",
+                &["createConditional(() => bucket.count()"],
+            ),
+        ] {
+            let supported = compile(request(
+                &format!(
+                    "import {{ $state }} from 'fict'; function useBucket() {{ const count = $state(1); return {{ count }}; }} export function App() {{ const bucket = useBucket(); {body} }}"
+                ),
+                filename,
+            ));
+            assert!(
+                supported.diagnostics.is_empty(),
+                "{:?}",
+                supported.diagnostics
+            );
+            assert_emitted(&supported, emitted);
+        }
     }
 
     #[test]
@@ -5424,63 +5400,52 @@ mod tests {
     }
 
     #[test]
-    fn checks_the_whole_story_conditional_before_suppressing_r006() {
-        let safe_source = "import { $state } from 'fict'; export function App() { const count = $state(0); let heading = 'empty'; if (count > 0) heading = count + ' items'; return <h1>{heading}</h1>; }";
-        let safe_strict = compile(request(safe_source, "safe-story.tsx"));
-        assert!(safe_strict.has_errors(), "{:?}", safe_strict.diagnostics);
-        assert!(safe_strict.code.is_empty());
-        assert!(safe_strict.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code.as_str() == "FICT-R006"
-                && diagnostic.severity == DiagnosticSeverity::Error
-        }));
-
-        let mut safe_fallback_request = request(safe_source, "safe-story.tsx");
-        safe_fallback_request.options.strict_guarantee = false;
-        let safe_fallback = compile(safe_fallback_request);
-        assert!(
-            !safe_fallback.has_errors(),
-            "{:?}",
-            safe_fallback.diagnostics
-        );
-        assert_emitted(
-            &safe_fallback,
-            &["__fictUseMemo", "return { heading };", "().heading"],
-        );
-
-        let unsafe_source = "import { $state } from 'fict'; const external = { fmt() { return 'count:'; } }; export function App() { const count = $state(0); let heading = 'empty'; if (count > 0) heading = external.fmt() + count; return <h1>{heading}</h1>; }";
-        let strict = compile(request(unsafe_source, "unsafe-story.tsx"));
-        assert!(strict.has_errors());
-        assert!(strict.code.is_empty());
-        assert!(strict.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code.as_str() == "FICT-R006" && diagnostic.message.contains("count")
-        }));
-
-        let mut fallback_request = request(unsafe_source, "unsafe-story.tsx");
-        fallback_request.options.strict_guarantee = false;
-        let fallback = compile(fallback_request);
-        assert!(!fallback.has_errors(), "{:?}", fallback.diagnostics);
-        assert!(fallback.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code.as_str() == "FICT-R006"
-                && diagnostic.severity == DiagnosticSeverity::Warning
-        }));
+    fn runs_a_conditional_story_again_in_a_memo() {
+        for (name, setup, value, emitted) in [
+            (
+                "expression",
+                "",
+                "count + ' items'",
+                r#"heading = count() + " items""#,
+            ),
+            // A derived value calls the functions of its expression again as well.
+            (
+                "call",
+                "const external = { fmt() { return 'count:'; } };",
+                "external.fmt() + count",
+                "heading = external.fmt() + count()",
+            ),
+        ] {
+            let source = format!(
+                "import {{ $state }} from 'fict'; {setup} export function App() {{ const count = $state(0); let heading = 'empty'; if (count > 0) heading = {value}; return <h1>{{heading}}</h1>; }}"
+            );
+            for strict_guarantee in [true, false] {
+                let mut request = request(&source, &format!("{name}-story.tsx"));
+                request.options.strict_guarantee = strict_guarantee;
+                let result = compile(request);
+                assert!(
+                    result.diagnostics.is_empty(),
+                    "{name}: {:?}",
+                    result.diagnostics
+                );
+                assert_emitted(
+                    &result,
+                    &[
+                        "__fictUseMemo",
+                        emitted,
+                        "return { heading };",
+                        "().heading",
+                    ],
+                );
+            }
+        }
     }
 
     #[test]
     fn accepts_memoizable_switch_stories_and_total_switch_returns() {
         let story_source = "import { $state } from 'fict'; export function App() { const mode = $state(0); let label = 'zero'; switch (mode) { case 0: label = 'zero'; break; case 1: label = 'one'; break; default: label = 'many'; } return <span>{label}</span>; }";
-        let story_strict = compile(request(story_source, "switch-story.tsx"));
-        assert!(story_strict.has_errors(), "{:?}", story_strict.diagnostics);
-        assert!(story_strict.code.is_empty());
-        let mut story_request = request(story_source, "switch-story.tsx");
-        story_request.options.strict_guarantee = false;
-        let story = compile(story_request);
-        assert!(!story.has_errors(), "{:?}", story.diagnostics);
-        assert!(
-            story
-                .diagnostics
-                .iter()
-                .any(|diagnostic| { diagnostic.code.as_str() == "FICT-R006" })
-        );
+        let story = compile(request(story_source, "switch-story.tsx"));
+        assert!(story.diagnostics.is_empty(), "{:?}", story.diagnostics);
         assert_emitted(
             &story,
             &[
@@ -5508,19 +5473,9 @@ mod tests {
     fn lowers_multiple_control_region_outputs_and_captured_reads_in_arrow_components() {
         let source = "import { $state } from 'fict'; declare function consume(value: string): void; export const App = () => { const mode = $state(false); let label; let detail; if (mode) { label = 'on'; detail = 'ready'; } else { label = 'off'; detail = 'idle'; } return <button onClick={() => consume(label)}>{label}:{detail}</button>; };";
         let strict = compile(request(source, "arrow-control-region.tsx"));
-        assert!(strict.has_errors(), "{:?}", strict.diagnostics);
-        assert!(strict.code.is_empty());
-
-        let mut fallback_request = request(source, "arrow-control-region.tsx");
-        fallback_request.options.strict_guarantee = false;
-        let fallback = compile(fallback_request);
-        assert!(!fallback.has_errors(), "{:?}", fallback.diagnostics);
-        assert!(fallback.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code.as_str() == "FICT-R006"
-                && diagnostic.severity == DiagnosticSeverity::Warning
-        }));
+        assert!(strict.diagnostics.is_empty(), "{:?}", strict.diagnostics);
         assert_emitted(
-            &fallback,
+            &strict,
             &[
                 "__fictUseMemo",
                 "return {",
@@ -5536,17 +5491,11 @@ mod tests {
     #[test]
     fn keeps_function_scoped_branch_vars_inside_control_regions() {
         let source = "import { $state } from 'fict'; function side() { return 2; } export function App() { const count = $state(1); let retained = side(); let out = 0; let intermediate = 0; if (count) { intermediate = side(); const readIntermediate = () => intermediate; var branchVar = readIntermediate(); out = branchVar; } return <span>{retained}:{out}:{branchVar}:{count}</span>; }";
-        let mut fallback_request = request(source, "branch-var-control-region.tsx");
-        fallback_request.options.strict_guarantee = false;
-        let fallback = compile(fallback_request);
+        let result = compile(request(source, "branch-var-control-region.tsx"));
 
-        assert!(!fallback.has_errors(), "{:?}", fallback.diagnostics);
-        assert!(fallback.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code.as_str() == "FICT-R006"
-                && diagnostic.severity == DiagnosticSeverity::Warning
-        }));
+        assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
         assert_emitted(
-            &fallback,
+            &result,
             &[
                 "var branchVar = readIntermediate();",
                 "() => intermediate",
@@ -5556,51 +5505,48 @@ mod tests {
                 "().branchVar",
             ],
         );
-        let retained = fallback
+        let retained = result
             .code
             .find("let retained = side();")
-            .unwrap_or_else(|| panic!("{}", fallback.code));
-        let region = fallback
+            .unwrap_or_else(|| panic!("{}", result.code));
+        let region = result
             .code
             .find("const __fict_region")
-            .unwrap_or_else(|| panic!("{}", fallback.code));
-        let output = fallback
+            .unwrap_or_else(|| panic!("{}", result.code));
+        let output = result
             .code
             .find("let out = 0;")
-            .unwrap_or_else(|| panic!("{}", fallback.code));
-        assert!(retained < region && region < output, "{}", fallback.code);
+            .unwrap_or_else(|| panic!("{}", result.code));
+        assert!(retained < region && region < output, "{}", result.code);
     }
 
     #[test]
-    fn enforces_call_based_and_nested_reactive_switch_guarantees() {
-        let call_source = "import { $state } from 'fict'; export function App() { const mode = $state(0); let label = 'none'; switch (mode + choose?.()) { case 0: label = 'zero'; break; default: label = 'many'; } return <span>{label}</span>; }";
-        let strict = compile(request(call_source, "call-switch.tsx"));
-        assert!(strict.has_errors(), "{:?}", strict.diagnostics);
-        assert!(strict.code.is_empty());
-        let finding = strict
-            .diagnostics
-            .iter()
-            .find(|diagnostic| diagnostic.code.as_str() == "FICT-R006")
-            .unwrap_or_else(|| panic!("call-based switch diagnostic: {:?}", strict.diagnostics));
-        assert_eq!(finding.severity, DiagnosticSeverity::Error);
-        assert!(finding.message.contains("mode"));
-
-        let mut fallback_request = request(call_source, "call-switch.tsx");
-        fallback_request.options.strict_guarantee = false;
-        let fallback = compile(fallback_request);
-        assert!(!fallback.has_errors(), "{:?}", fallback.diagnostics);
-        assert!(fallback.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code.as_str() == "FICT-R006"
-                && diagnostic.severity == DiagnosticSeverity::Warning
-        }));
-
-        let nested_source = "import { $state } from 'fict'; export function App() { const mode = $state(0); let label = 'none'; switch (mode) { case 0: switch (mode) { case 0: label = 'zero'; break; } break; default: label = 'many'; } return <span>{label}</span>; }";
-        let nested = compile(request(nested_source, "nested-switch.tsx"));
-        assert!(nested.has_errors(), "{:?}", nested.diagnostics);
-        assert!(nested.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code.as_str() == "FICT-R006"
-                && diagnostic.severity == DiagnosticSeverity::Error
-        }));
+    fn runs_call_based_and_nested_reactive_switches_again_in_a_memo() {
+        for (name, switch, emitted) in [
+            (
+                "call",
+                "switch (mode + choose?.()) { case 0: label = 'zero'; break; default: label = 'many'; }",
+                "switch (mode() + choose?.())",
+            ),
+            (
+                "nested",
+                "switch (mode) { case 0: switch (mode) { case 0: label = 'zero'; break; } break; default: label = 'many'; }",
+                "switch (mode())",
+            ),
+        ] {
+            let result = compile(request(
+                &format!(
+                    "import {{ $state }} from 'fict'; export function App() {{ const mode = $state(0); let label = 'none'; {switch} return <span>{{label}}</span>; }}"
+                ),
+                &format!("{name}-switch.tsx"),
+            ));
+            assert!(
+                result.diagnostics.is_empty(),
+                "{name}: {:?}",
+                result.diagnostics
+            );
+            assert_emitted(&result, &["__fictUseMemo", emitted, "().label"]);
+        }
     }
 
     #[test]
@@ -5627,7 +5573,7 @@ mod tests {
     }
 
     #[test]
-    fn lowers_closed_reactive_try_stories_only_in_fallback_mode() {
+    fn lowers_closed_reactive_try_stories() {
         for (name, body) in [
             (
                 "caught-throw",
@@ -5641,33 +5587,17 @@ mod tests {
             let source = format!(
                 "import {{ $state }} from 'fict'; export function App() {{ let n = $state(0); let label = 'init'; try {{ {body} }} catch (error) {{ label = 'caught:' + error.message; }} return <span>{{label}}</span>; }}"
             );
-            let strict = compile(request(&source, &format!("try-{name}.tsx")));
-            assert!(strict.has_errors(), "{name}: {:?}", strict.diagnostics);
-            assert!(strict.code.is_empty());
-            assert!(strict.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R006"
-                    && diagnostic.severity == DiagnosticSeverity::Error
-            }));
-
-            let mut fallback_request = request(&source, &format!("try-{name}.tsx"));
-            fallback_request.options.strict_guarantee = false;
-            let result = compile(fallback_request);
-            assert!(!result.has_errors(), "{name}: {:?}", result.diagnostics);
-            assert!(result.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R006"
-                    && diagnostic.severity == DiagnosticSeverity::Warning
-            }));
-            assert!(
-                result.code.contains("__fictUseMemo"),
-                "{name}: {}",
-                result.code
-            );
-            assert!(result.code.contains("try {"), "{name}: {}", result.code);
-            assert!(
-                result.code.contains("catch (error)"),
-                "{name}: {}",
-                result.code
-            );
+            for strict_guarantee in [true, false] {
+                let mut input = request(&source, &format!("try-{name}.tsx"));
+                input.options.strict_guarantee = strict_guarantee;
+                let result = compile(input);
+                assert!(
+                    result.diagnostics.is_empty(),
+                    "{name}: {:?}",
+                    result.diagnostics
+                );
+                assert_emitted(&result, &["__fictUseMemo", "try {", "catch (error)"]);
+            }
         }
     }
 
@@ -5696,18 +5626,6 @@ mod tests {
     #[test]
     fn diagnoses_reactive_classic_and_enumeration_loop_controls() {
         let cases = [
-            (
-                "while",
-                "2",
-                "let index = 0; while (index < source) index += 1;",
-                false,
-            ),
-            (
-                "do-while",
-                "2",
-                "let index = 0; do { index += 1; } while (index < source);",
-                false,
-            ),
             (
                 "for",
                 "2",
@@ -5771,6 +5689,33 @@ mod tests {
                 fallback.diagnostics
             );
         }
+
+        // A loop that assigns a local of the component runs again as a memo.
+        for (name, loop_source, emitted) in [
+            (
+                "while",
+                "while (index < source) index += 1;",
+                "while (index < source())",
+            ),
+            (
+                "do-while",
+                "do { index += 1; } while (index < source);",
+                "while (index < source())",
+            ),
+        ] {
+            let result = compile(request(
+                &format!(
+                    "import {{ $state }} from 'fict'; export function App() {{ let source = $state(2); let index = 0; {loop_source} return <div>{{index}}</div>; }}"
+                ),
+                &format!("live-{name}.tsx"),
+            ));
+            assert!(
+                result.diagnostics.is_empty(),
+                "{name}: {:?}",
+                result.diagnostics
+            );
+            assert_emitted(&result, &["__fictUseMemo", emitted, "().index"]);
+        }
     }
 
     #[test]
@@ -5798,29 +5743,12 @@ mod tests {
     }
 
     #[test]
-    fn does_not_diagnose_reactive_reads_that_do_not_control_a_loop() {
+    fn repeats_a_loop_with_static_control_that_adds_up_a_reactive_value() {
         let source = "import { $state } from 'fict'; export function App() { let value = $state(1); let total = 0; for (let index = 0; index < 2; index += 1) total += value; return <div>{total}</div>; }";
         let result = compile(request(source, "loop-body-read.tsx"));
 
-        assert!(
-            result.diagnostics.iter().all(|diagnostic| {
-                !diagnostic
-                    .message
-                    .starts_with("Reactive control-flow reads")
-            }),
-            "{:?}",
-            result.diagnostics
-        );
-        // The loop control is static; the accumulated mutable local is the snapshot.
-        assert!(
-            result.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.as_str() == "FICT-R006"
-                    && diagnostic.severity == DiagnosticSeverity::Error
-                    && diagnostic.message.starts_with("Mutable local `total`")
-            }),
-            "{:?}",
-            result.diagnostics
-        );
+        assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+        assert_emitted(&result, &["__fictUseMemo", "total += value()", "().total"]);
     }
 
     #[test]
@@ -6309,18 +6237,12 @@ mod tests {
 
     #[test]
     fn wraps_control_flow_region_outputs_in_namespace_vnode_fallbacks() {
-        let mut input = request(
+        let result = compile(request(
             "import { $state } from 'fict'; function Child() { let count = $state(0); let heading = 'none'; if (count > 0) heading = 'many'; return <div>{heading}</div>; } export function App() { return <svg><Child /></svg>; }",
             "region-namespace-fallback.tsx",
-        );
-        input.options.strict_guarantee = false;
-        let result = compile(input);
+        ));
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code.as_str() == "FICT-R006"
-                && diagnostic.severity == DiagnosticSeverity::Warning
-        }));
+        assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
         assert!(
             result
                 .code
@@ -6670,7 +6592,7 @@ mod tests {
             (
                 "unknown-callback-boundary",
                 "import { $state } from 'fict'; export function useProbe(callback) { const state = $state([{ done: false }]); state.forEach(callback); return state[0].done; }",
-                "FICT-R002",
+                "hint",
             ),
             (
                 "callback-receiver",
@@ -6695,22 +6617,22 @@ mod tests {
             (
                 "callback-escape",
                 "import { $state } from 'fict'; function mutate(item) { item.done = true; } export function useProbe() { const state = $state([{ done: false }]); state.map(item => mutate(item)); return state[0].done; }",
-                "FICT-R002",
+                "FICT-M",
             ),
             (
                 "reduce-implicit-accumulator-escape",
                 "import { $state } from 'fict'; function consume(value) { return value; } export function useProbe() { const state = $state([{ done: false }]); return state.reduce(accumulator => consume(accumulator)); }",
-                "FICT-R002",
+                "hint",
             ),
             (
                 "reduce-state-derived-accumulator-escape",
                 "import { $state } from 'fict'; function consume(value) { return value; } export function useProbe() { const state = $state([{ done: false }]); return state.reduce(accumulator => consume(accumulator), state.at(0)); }",
-                "FICT-R002",
+                "hint",
             ),
             (
                 "state-derived-class-field",
                 "import { $state } from 'fict'; export function useProbe() { const state = $state([{ done: false }]); class Box { item = state.at(0); mutate() { this.item.done = true; } } const box = new Box(); box.mutate(); return state[0].done; }",
-                "FICT-R002",
+                "FICT-M",
             ),
             (
                 "rest-destructuring",
@@ -6725,7 +6647,7 @@ mod tests {
             (
                 "state-derived-class-base",
                 "import { $state } from 'fict'; export function useProbe() { const bases = $state([class Base {}]); class Child extends bases.at(0) {} return new Child(); }",
-                "FICT-R002",
+                "hint",
             ),
             (
                 "contained-array-item",
@@ -6740,6 +6662,23 @@ mod tests {
         ];
 
         for (name, source, expected_code) in unsafe_cases {
+            // The callee is unknown or only reads the value.
+            if expected_code == "hint" {
+                let result = compile(request(source, &format!("state-provenance-{name}.js")));
+                assert!(!result.has_errors(), "{name}: {:?}", result.diagnostics);
+                assert!(!result.code.is_empty(), "{name}");
+                let mut hints = result.diagnostics.iter();
+                assert!(
+                    hints.any(|diagnostic| {
+                        diagnostic.code.as_str() == "FICT-R002"
+                            && diagnostic.severity == DiagnosticSeverity::Info
+                            && diagnostic.guarantee_class == GuaranteeClass::Advisory
+                    }),
+                    "{name}: {:?}",
+                    result.diagnostics
+                );
+                continue;
+            }
             let strict = compile(request(source, &format!("state-provenance-{name}.js")));
             assert!(strict.has_errors(), "{name}: {:?}", strict.diagnostics);
             assert!(strict.code.is_empty(), "{name}");
@@ -6921,12 +6860,12 @@ mod tests {
     }
 
     #[test]
-    fn enforces_reactive_argument_escape_guarantees() {
+    fn reports_reactive_argument_escapes_as_hints() {
         let source = "import { $state, $memo } from 'fict'; function sink(...values) { return values; } class Box { constructor(value) { this.value = value; } } function tag(_parts, value) { return value; } export function App() { const state = $state({ value: 1 }); const doubled = $memo(() => state.value * 2); sink(state); sink([state]); sink(doubled); sink(state.value); sink?.({ value: state }); new Box(state); new Box([state]); tag`${state}`; return null; }";
         let strict = compile(request(source, "reactive-argument-escapes.js"));
 
-        assert!(strict.has_errors());
-        assert!(strict.code.is_empty());
+        assert!(!strict.has_errors());
+        assert!(!strict.code.is_empty());
         assert_eq!(
             strict
                 .diagnostics
@@ -6948,26 +6887,18 @@ mod tests {
             strict.diagnostics
         );
         assert!(strict.diagnostics.iter().all(|diagnostic| {
-            diagnostic.severity == DiagnosticSeverity::Error
-                && diagnostic.guarantee_class == GuaranteeClass::Fallback
+            diagnostic.severity == DiagnosticSeverity::Info
+                && diagnostic.guarantee_class == GuaranteeClass::Advisory
                 && diagnostic.primary_span.is_some()
         }));
 
         let mut fallback_request = request(source, "reactive-argument-escapes.js");
         fallback_request.options.strict_guarantee = false;
         let fallback = compile(fallback_request);
-        assert!(!fallback.has_errors(), "{:?}", fallback.diagnostics);
-        assert_eq!(fallback.diagnostics.len(), 8, "{:?}", fallback.diagnostics);
-        assert!(
-            fallback
-                .diagnostics
-                .iter()
-                .all(|diagnostic| diagnostic.severity == DiagnosticSeverity::Warning)
-        );
-        assert!(!fallback.code.is_empty());
+        assert_eq!(fallback.diagnostics, strict.diagnostics);
+        assert_eq!(fallback.code, strict.code);
 
         let mut muted_request = request(source, "reactive-argument-escapes-muted.js");
-        muted_request.options.strict_guarantee = false;
         muted_request
             .options
             .warning_levels
@@ -7002,6 +6933,10 @@ mod tests {
         let fallback = compile(fallback_request);
 
         assert!(!fallback.has_errors(), "{:?}", fallback.diagnostics);
+        let text = |diagnostic: &Diagnostic| {
+            let span = diagnostic.primary_span.expect("span");
+            &source[span.start() as usize..span.end() as usize]
+        };
         assert_eq!(
             fallback
                 .diagnostics
@@ -7022,24 +6957,31 @@ mod tests {
             "{:?}",
             fallback.diagnostics
         );
-        assert!(
-            fallback
-                .diagnostics
-                .iter()
-                .all(|diagnostic| diagnostic.severity == DiagnosticSeverity::Warning)
-        );
+        assert_eq!(fallback.diagnostics.len(), 9, "{:?}", fallback.diagnostics);
+        // `values` is filled once, with the first count.
+        for diagnostic in &fallback.diagnostics {
+            let expected = if diagnostic.code.as_str() == "FICT-R006" {
+                assert_eq!(text(diagnostic), "values.push(bucket.count)");
+                (DiagnosticSeverity::Warning, GuaranteeClass::Fallback)
+            } else {
+                (DiagnosticSeverity::Info, GuaranteeClass::Advisory)
+            };
+            assert_eq!((diagnostic.severity, diagnostic.guarantee_class), expected);
+        }
 
         let strict = compile(request(source, "local-hook-return-escapes.jsx"));
         assert!(strict.has_errors(), "{:?}", strict.diagnostics);
         assert!(strict.code.is_empty());
-        assert!(strict.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code.as_str() == "FICT-R002"
-                && diagnostic.severity == DiagnosticSeverity::Error
-        }));
-        assert!(strict.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code.as_str() == "FICT-R005"
-                && diagnostic.severity == DiagnosticSeverity::Error
-        }));
+        let errors = strict
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error);
+        assert_eq!(
+            errors
+                .map(|diagnostic| (diagnostic.code.as_str(), text(diagnostic)))
+                .collect::<Vec<_>>(),
+            [("FICT-R006", "values.push(bucket.count)")]
+        );
     }
 
     #[test]
@@ -7110,12 +7052,12 @@ mod tests {
     }
 
     #[test]
-    fn enforces_native_jsx_spread_guarantees() {
+    fn reports_native_jsx_spreads_as_hints() {
         let source = "function Widget(props) { return <span>{props.title}</span>; } export function App(props) { return <><div {...props} title='demo' {...props} /><Widget {...props} /></>; }";
         let strict = compile(request(source, "native-jsx-spread.tsx"));
 
-        assert!(strict.has_errors());
-        assert!(strict.code.is_empty());
+        assert!(!strict.has_errors());
+        assert!(!strict.code.is_empty());
         assert_eq!(
             strict
                 .diagnostics
@@ -7124,10 +7066,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["FICT-J003"]
         );
-        assert_eq!(strict.diagnostics[0].severity, DiagnosticSeverity::Error);
+        assert_eq!(strict.diagnostics[0].severity, DiagnosticSeverity::Info);
         assert_eq!(
             strict.diagnostics[0].guarantee_class,
-            GuaranteeClass::Fallback
+            GuaranteeClass::Advisory
         );
         let spread = strict.diagnostics[0]
             .primary_span
@@ -7140,13 +7082,7 @@ mod tests {
         let mut fallback_request = request(source, "native-jsx-spread.tsx");
         fallback_request.options.strict_guarantee = false;
         let fallback = compile(fallback_request);
-        assert!(!fallback.has_errors(), "{:?}", fallback.diagnostics);
-        assert_eq!(fallback.diagnostics.len(), 1, "{:?}", fallback.diagnostics);
-        assert_eq!(fallback.diagnostics[0].code.as_str(), "FICT-J003");
-        assert_eq!(
-            fallback.diagnostics[0].severity,
-            DiagnosticSeverity::Warning
-        );
+        assert_eq!(fallback.diagnostics, strict.diagnostics);
         assert!(
             fallback.code.contains("spread(__fict_node"),
             "{}",

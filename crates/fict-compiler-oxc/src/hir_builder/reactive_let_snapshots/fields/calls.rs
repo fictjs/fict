@@ -198,11 +198,11 @@ impl<'a> LetSnapshots<'_, 'a> {
         value: Option<&'a Expression<'a>>,
     ) -> BTreeSet<u32> {
         let key = (node, home, value.map(Expression::node_id));
-        if let Some(known) = self.answers.sites.borrow().get(&key) {
+        if let Some(known) = self.answers().sites.borrow().get(&key) {
             return known.clone();
         }
         let sites = self.find_setup_sites(node, home, value);
-        let mut answers = self.answers.sites.borrow_mut();
+        let mut answers = self.answers().sites.borrow_mut();
         answers.insert(key, sites.clone());
         sites
     }

@@ -220,6 +220,31 @@ fn native_compiler_produces_every_advisory_diagnostic_it_registers() {
 }
 
 #[test]
+fn calling_a_function_of_a_hook_result_counts_as_a_reactive_read() {
+    let result = compile_source(
+        r#"
+            import { $effect, $memo } from 'fict';
+            import { useCart } from './hooks';
+            export function Cart() {
+                const { total } = useCart();
+                const cart = useCart();
+                const { label } = cart;
+                const read = () => cart.total();
+                const direct = $memo(() => total());
+                const member = $memo(() => cart.total() + label());
+                const local = $memo(() => read());
+                $effect(() => { document.title = total(); });
+                return <p title={direct}>{member}{local}</p>;
+            }
+        "#,
+    );
+
+    let actual = codes(&result);
+    assert!(!actual.contains("FICT-M001"), "{:?}", result.diagnostics);
+    assert!(!actual.contains("FICT-E001"), "{:?}", result.diagnostics);
+}
+
+#[test]
 fn advisory_producers_do_not_flag_supported_shapes() {
     let result = compile_source(
         r#"

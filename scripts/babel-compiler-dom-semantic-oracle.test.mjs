@@ -57,6 +57,9 @@ const reviewedRustDiagnosticDeviations = new Map([
     'input-form-keyboard-focus-ref-portal',
     { babel: ['FICT-R002:warning', 'FICT-R005:warning'], rust: [] },
   ],
+  // Rust runs a statement that only assigns locals again, inside a live memo region.
+  ['r006-fallback-switch-assignment', { babel: ['FICT-R006:warning'], rust: [] }],
+  ['r006-fallback-derived-assignment', { babel: ['FICT-R006:warning'], rust: [] }],
 ])
 const expectedR006FallbackFixtureIds = [
   'packages/compiler/test/default-options.test.ts:170:transform',

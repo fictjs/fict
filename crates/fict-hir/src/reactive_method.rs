@@ -3,6 +3,11 @@
 pub enum StateReceiverKind {
     /// The compiler cannot prove the receiver's built-in identity.
     Unknown,
+    /// The file replaces the method that is called, so its name says nothing.
+    Replaced,
+    /// The file defines a method of the called name that returns an object which it keeps. The
+    /// receiver can be such an object, so the result is not known to be a copy.
+    Custom,
     /// Array instance.
     Array,
     /// DataView instance.
@@ -65,6 +70,63 @@ pub fn is_mutating_array_method(name: &str) -> bool {
     )
 }
 
+/// The family to assume for a receiver of unknown type when `name` is called on it.
+///
+/// No built-in type writes its receiver in `filter`, `get` or `trim`, so such a call only reads
+/// unless a class of the application gives the name another meaning. `set` and names that no
+/// built-in type defines stay [`StateReceiverKind::Unknown`]. Where several families share a
+/// name, the first one has the widest contract: an array can hold state, a string cannot.
+#[must_use]
+pub fn assumed_state_receiver(name: &str) -> StateReceiverKind {
+    const FAMILIES: [StateReceiverKind; 11] = [
+        StateReceiverKind::Array,
+        StateReceiverKind::Map,
+        StateReceiverKind::Set,
+        StateReceiverKind::String,
+        StateReceiverKind::Number,
+        StateReceiverKind::Date,
+        StateReceiverKind::Promise,
+        StateReceiverKind::TypedArray,
+        StateReceiverKind::DataView,
+        StateReceiverKind::WeakMap,
+        StateReceiverKind::WeakSet,
+    ];
+    FAMILIES
+        .into_iter()
+        .find(|&family| {
+            classify_state_method_call(family, name) == StateMethodCallSemantics::ReadOnlyReceiver
+        })
+        .unwrap_or(StateReceiverKind::Unknown)
+}
+
+/// Whether every built-in type that has a method of this name only reads its receiver in it.
+#[must_use]
+pub fn is_builtin_read_method(name: &str) -> bool {
+    assumed_state_receiver(name) != StateReceiverKind::Unknown
+}
+
+/// The hint for a call that is accepted because of [`assumed_state_receiver`].
+#[must_use]
+pub fn assumed_read_method_message(name: &str) -> String {
+    format!(
+        "`{name}` is assumed to only read this reactive value, as the built-in methods of that name do; the type of the receiver is not known"
+    )
+}
+
+/// The family of what `name` returns on a receiver of the assumed family. Methods that arrays
+/// and strings share return either of them.
+#[must_use]
+pub fn assumed_state_method_result(name: &str) -> StateReceiverKind {
+    if classify_state_method_call(StateReceiverKind::String, name)
+        == StateMethodCallSemantics::ReadOnlyReceiver
+        && classify_state_method_call(StateReceiverKind::Array, name)
+            == StateMethodCallSemantics::ReadOnlyReceiver
+    {
+        return StateReceiverKind::Unknown;
+    }
+    classify_state_method_result(assumed_state_receiver(name), name)
+}
+
 /// Receiver-mutation contract for a method called through a `$state`-derived value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum StateMethodCallSemantics {
@@ -95,7 +157,9 @@ pub fn classify_state_method_call(
             | "valueOf"
     );
     let receiver_read_only = match receiver {
-        StateReceiverKind::Unknown => false,
+        StateReceiverKind::Unknown | StateReceiverKind::Replaced | StateReceiverKind::Custom => {
+            false
+        }
         StateReceiverKind::Array => {
             shared_object_read
                 || matches!(
@@ -410,7 +474,9 @@ pub fn state_method_returns_scalar(receiver: StateReceiverKind, method: &str) ->
         return false;
     }
     match receiver {
-        StateReceiverKind::Unknown => false,
+        StateReceiverKind::Unknown | StateReceiverKind::Replaced | StateReceiverKind::Custom => {
+            false
+        }
         StateReceiverKind::Array => !matches!(
             method,
             "at" | "concat"

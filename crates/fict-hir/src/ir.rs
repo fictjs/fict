@@ -1516,6 +1516,25 @@ impl HirFunction {
     }
 }
 
+/// What code changes in place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditTarget {
+    /// An object that only the running function can see, or that another module returned, or a
+    /// primitive value. The edit cannot change what reactive state holds.
+    Private,
+    /// An object that a `$state` value holds, also if a new container holds it as well.
+    State,
+}
+
+/// A control statement that can run again as one memo.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LiveRegion {
+    /// The locals that the statement assigns.
+    pub outputs: std::collections::BTreeSet<BindingId>,
+    /// Whether the body of a hook also reads one of them, which happens only once.
+    pub read_by_setup: bool,
+}
+
 /// Reads performed through synchronous local code while evaluating one source expression.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SynchronousReads {
@@ -1585,6 +1604,11 @@ pub struct HirFile {
     pub returned_reads: std::collections::BTreeSet<crate::SourceSpan>,
     /// State that nothing can write after setup. A value computed from it cannot become stale.
     pub settled_state: std::collections::BTreeSet<BindingId>,
+    /// Calls and writes that change an object whose origin is known.
+    pub known_edits: std::collections::BTreeMap<crate::SourceSpan, EditTarget>,
+    /// Control statements of components and hooks that can run again as one memo. Everything that
+    /// reads one of their locals later is repeated as well.
+    pub live_regions: std::collections::BTreeMap<crate::SourceSpan, LiveRegion>,
     /// Lexical bindings read by proven synchronous calls and accessors inside an expression.
     pub synchronous_reads: std::collections::BTreeMap<crate::SourceSpan, SynchronousReads>,
     /// Reading these stable literal properties invokes the corresponding local getter.

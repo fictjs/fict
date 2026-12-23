@@ -33,7 +33,7 @@
     }
   },
   "policyCounts": {
-    "genuine-capability-expansion": 9,
+    "genuine-capability-expansion": 16,
     "intentional-runtime-error": 1,
     "validation-regression": 0,
     "fallback-only": 3,
@@ -114,6 +114,22 @@
       "removalCondition": "Remove only if the lowering is retired or Babel accepts the request."
     },
     {
+      "id": "packages/compiler/test/reactivity-guarantee-contract.test.ts:1114:transform:strictGuarantee=true",
+      "policy": "genuine-capability-expansion",
+      "owner": "compiler-control-flow",
+      "reason": "The branch only assigns a local, so it runs again inside a live memo region together with the method call in it.",
+      "finalPlan": "Execute the audited component and change the state in both directions.",
+      "removalCondition": "Remove only if live control-flow region lowering is retired or Babel accepts the request."
+    },
+    {
+      "id": "packages/compiler/test/reactivity-torture.test.ts:172:transformWithCompilerDefaults:strictGuarantee=true",
+      "policy": "genuine-capability-expansion",
+      "owner": "compiler-reactivity",
+      "reason": "The object holds a function that reads the current state whenever it is called. Strict builds explain this in an advisory hint.",
+      "finalPlan": "Change the state in the native acceptance suite and read again what the called function received.",
+      "removalCondition": "Review again if the diagnostic policy for escaping values or the frozen Babel baseline changes."
+    },
+    {
       "id": "packages/compiler/test/reactivity-torture.test.ts:191:transformWithCompilerDefaults:strictGuarantee=true",
       "policy": "genuine-capability-expansion",
       "owner": "compiler-reactivity",
@@ -138,6 +154,30 @@
       "removalCondition": "Review again if the supported consumer contract or the frozen Babel baseline changes."
     },
     {
+      "id": "packages/compiler/test/semantic-validation.test.ts:168:transform:strictGuarantee=true",
+      "policy": "genuine-capability-expansion",
+      "owner": "compiler-reactivity",
+      "reason": "The function that the hook callback hands over reads the current state whenever it is called. Strict builds explain this in an advisory hint.",
+      "finalPlan": "Change the state in the native acceptance suite and read again what the called function received.",
+      "removalCondition": "Review again if the diagnostic policy for escaping values or the frozen Babel baseline changes."
+    },
+    {
+      "id": "packages/compiler/test/semantic-validation.test.ts:777:transform:strictGuarantee=true",
+      "policy": "genuine-capability-expansion",
+      "owner": "compiler-reactivity",
+      "reason": "The event handler in the JSX value reads the current state whenever it is called. Strict builds explain this in an advisory hint.",
+      "finalPlan": "Change the state in the native acceptance suite and read again what the called function received.",
+      "removalCondition": "Review again if the diagnostic policy for escaping values or the frozen Babel baseline changes."
+    },
+    {
+      "id": "packages/compiler/test/semantic-validation.test.ts:809:transform:strictGuarantee=true",
+      "policy": "genuine-capability-expansion",
+      "owner": "compiler-reactivity",
+      "reason": "The functions read the current hook results whenever they are called, and the calls that receive values run again for each change. Strict builds explain this in advisory hints.",
+      "finalPlan": "Change the state in the native acceptance suite and read again what the called function received.",
+      "removalCondition": "Review again if the diagnostic policy for escaping values or the frozen Babel baseline changes."
+    },
+    {
       "id": "packages/compiler/test/warnings-as-errors.test.ts:156:transform",
       "policy": "intentional-breaking-policy",
       "owner": "compiler-diagnostics",
@@ -146,12 +186,28 @@
       "removalCondition": "Remove if FICT-R003 is restored or the legacy compatibility baseline is retired."
     },
     {
+      "id": "packages/compiler/test/warnings-as-errors.test.ts:203:transformWithCompilerDefaults:strictGuarantee=true",
+      "policy": "genuine-capability-expansion",
+      "owner": "compiler-dom",
+      "reason": "A native spread applies the attributes of the object. Strict builds explain in an advisory hint that it may add unknown attributes.",
+      "finalPlan": "Render the audited component and compare its attributes.",
+      "removalCondition": "Review again if the diagnostic policy for escaping values or the frozen Babel baseline changes."
+    },
+    {
       "id": "packages/compiler/test/warnings-as-errors.test.ts:224:transform:strictGuarantee=true",
       "policy": "genuine-capability-expansion",
       "owner": "compiler-reactivity",
       "reason": "A read-only computed field in a JSX child is evaluated by its live consumer.",
       "finalPlan": "Run the audited component and change the field prop in the native acceptance suite.",
       "removalCondition": "Review again if the supported consumer contract or the frozen Babel baseline changes."
+    },
+    {
+      "id": "packages/compiler/test/warnings-as-errors.test.ts:584:transformWithCompilerDefaults:strictGuarantee=true",
+      "policy": "genuine-capability-expansion",
+      "owner": "compiler-reactivity",
+      "reason": "The replaced object keeps a function that reads the current state whenever it is called. Strict builds explain this in advisory hints.",
+      "finalPlan": "Change the state in the native acceptance suite and read again what the called function received.",
+      "removalCondition": "Review again if the diagnostic policy for escaping values or the frozen Babel baseline changes."
     }
   ]
 }

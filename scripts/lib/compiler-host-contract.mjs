@@ -14,21 +14,20 @@ export function extractHostRecipe(document) {
 }
 
 const boundarySource = `import { $state } from 'fict'
-  import { external } from 'external'
   export function App() {
     let count = $state(0)
-    const doubled = { value: count * 2 }
-    const result = external(doubled)
-    return <p>{result}</p>
+    let label = 'none'
+    label = 'count ' + count
+    return <button onClick={() => count++}>{label}</button>
   }`
 
 function expectBoundary(result, strict) {
   assert.ok(
-    result.diagnostics.some(d => d.code === 'FICT-R002'),
+    result.diagnostics.some(d => d.code === 'FICT-R006'),
     JSON.stringify(result),
   )
   assert.equal(
-    result.diagnostics.find(d => d.code === 'FICT-R002').severity,
+    result.diagnostics.find(d => d.code === 'FICT-R006').severity,
     strict ? 'error' : 'warning',
   )
   if ('code' in result) assert.equal(result.code.length === 0, strict)

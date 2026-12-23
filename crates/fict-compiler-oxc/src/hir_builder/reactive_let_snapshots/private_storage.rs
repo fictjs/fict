@@ -14,7 +14,7 @@ use oxc::syntax::operator::AssignmentOperator;
 impl<'a> LetSnapshots<'_, 'a> {
     /// The function directly inside the scope of `symbol` that contains every use of it.
     fn hidden_in(&self, symbol: SymbolId) -> Option<NodeId> {
-        if let Some(&known) = self.answers.hidden.borrow().get(&symbol) {
+        if let Some(&known) = self.answers().hidden.borrow().get(&symbol) {
             return known;
         }
         let scope = owner(self.semantic, self.semantic.symbol_declaration(symbol).id());
@@ -31,7 +31,7 @@ impl<'a> LetSnapshots<'_, 'a> {
             !self.owners.contains_key(&self.function_key(first))
                 && users.all(|user| user == Some(first))
         });
-        self.answers.hidden.borrow_mut().insert(symbol, hidden);
+        self.answers().hidden.borrow_mut().insert(symbol, hidden);
         hidden
     }
 

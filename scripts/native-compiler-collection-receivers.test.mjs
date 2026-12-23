@@ -351,6 +351,7 @@ test('normative receiver proof examples match every compiler profile', async () 
       'rhs-assertion',
       'type-alias',
       'shadowed-builtin',
+      'custom-method',
       'parameter-through-state',
       'unknown-parameter',
       'prop-alias-callback',
@@ -362,21 +363,23 @@ test('normative receiver proof examples match every compiler profile', async () 
     for (const profile of profiles) {
       const result = compile(source, profile)
       const context = `${id} ${JSON.stringify(profile)} ${JSON.stringify(result.diagnostics)}`
-      if (expected === 'guaranteed') {
+      const [, severity, code] = expected.match(/^(?:(hint|error)-)?([\w-]+)$/)
+      if (code === 'guaranteed') {
         assert.deepEqual(result.diagnostics, [], context)
-        assert.ok(result.code.length > 0, context)
       } else {
+        const level = severity === 'hint' ? 'info' : 'error'
         assert.ok(
-          result.diagnostics.some(d => d.code === expected && d.severity === 'error'),
+          result.diagnostics.some(d => d.code === code && d.severity === level),
           context,
         )
-        assert.equal(result.code, '', context)
+        if (level === 'info') assert.ok(result.diagnostics.every(d => d.severity === 'info'))
       }
+      assert.equal(result.code === '', severity === 'error', context)
     }
   }
 })
 
-test('collection proofs retain nested mutation, unknown receiver and escape boundaries', () => {
+test('collection proofs retain nested mutation boundaries and hint at unknown code', () => {
   const cases = [
     [
       'let rows: {value: number}[] = $state([{value: 1}]); const copy = rows.slice(); copy[0].value++;',
@@ -387,10 +390,7 @@ test('collection proofs retain nested mutation, unknown receiver and escape boun
       'let rows = $state([{value: 1, slice() { return this }}]); const copy = rows[0].slice(); copy.value++;',
       'FICT-M',
     ],
-    [
-      'let rows = $state([1]); rows = props.unknown(); const alias = rows; alias.map(x => x);',
-      'FICT-M',
-    ],
+    ['let rows = $state([1]); rows = props.unknown(); const alias = rows; alias.sort();', 'FICT-M'],
     [
       'let rows: number[] = $state([1]); const alias = rows; alias.slice = function () { return this }; const copy = alias.slice(); copy[0] = 2;',
       'FICT-M',
@@ -401,6 +401,12 @@ test('collection proofs retain nested mutation, unknown receiver and escape boun
     ],
     [
       'let rows: number[] = $state([1]); const alias = rows; alias.constructor = props.constructor; const copy = alias.slice(); copy[0] = 2;',
+      'FICT-M',
+    ],
+  ]
+  const hints = [
+    [
+      'let rows = $state([1]); rows = props.unknown(); const alias = rows; alias.map(x => x);',
       'FICT-M',
     ],
     [
@@ -421,15 +427,20 @@ test('collection proofs retain nested mutation, unknown receiver and escape boun
     ],
     ['let index = $state(0); const rows = props.rows; const value = rows[index];', 'FICT-H'],
   ]
-  for (const [setup, code] of cases) {
-    const result = compile(
-      `import {$state} from 'fict'; export function Collection(props) { ${setup} return <div/> }`,
-    )
-    assert.ok(
-      result.diagnostics.some(d => d.code === code && d.severity === 'error'),
-      `${setup}\n${JSON.stringify(result.diagnostics)}`,
-    )
-    assert.equal(result.code, '')
+  for (const [severity, examples] of [
+    ['error', cases],
+    ['info', hints],
+  ]) {
+    for (const [setup, code] of examples) {
+      const result = compile(
+        `import {$state} from 'fict'; export function Collection(props) { ${setup} return <div/> }`,
+      )
+      assert.ok(
+        result.diagnostics.some(d => d.code === code && d.severity === severity),
+        `${setup}\n${JSON.stringify(result.diagnostics)}`,
+      )
+      assert.equal(result.code === '', severity === 'error', setup)
+    }
   }
 })
 

@@ -384,6 +384,7 @@ fn propagates_structured_imported_hook_members_into_scopes_and_regions() {
             sourcemap: false,
         },
         &HirBuildOptions {
+            strict_guarantee: false,
             resolved_metadata: vec![ResolvedMetadataInput {
                 request: "./hooks".into(),
                 resolved_id: Some("/src/hooks.ts".into()),
@@ -407,11 +408,12 @@ fn propagates_structured_imported_hook_members_into_scopes_and_regions() {
             ..HirBuildOptions::default()
         },
     );
-    assert!(
-        frontend.diagnostics.is_empty(),
-        "{:?}",
-        frontend.diagnostics
-    );
+    let codes: Vec<_> = frontend
+        .diagnostics
+        .iter()
+        .map(|d| d.code.as_str())
+        .collect();
+    assert_eq!(codes, ["FICT-H002", "FICT-H"], "the dynamic key");
     let output = run_core_passes(
         &frontend.hir.expect("verified structured hook HIR"),
         CorePassOptions {
@@ -456,13 +458,19 @@ fn propagates_structured_imported_hook_members_into_scopes_and_regions() {
                 optional: false,
             })
     }));
-    assert!(
-        analysis
-            .scopes
-            .bindings
-            .iter()
-            .all(|binding| binding.name.local != dynamic.id)
-    );
+    // The key can select any member, so the value depends on the whole result.
+    let dynamic_binding = analysis
+        .scopes
+        .bindings
+        .iter()
+        .find(|binding| binding.name.local == dynamic.id)
+        .expect("value behind a dynamic key");
+    assert_eq!(dynamic_binding.kind, ReactiveBindingKind::Derived);
+    assert!(!dynamic_binding.dependencies.iter().any(|path| {
+        path.segments.iter().any(
+            |segment| matches!(segment, DependencySegment::Static { name, .. } if name == "count"),
+        )
+    }));
     assert!(analysis.regions.regions.iter().any(|region| {
         region.inputs.iter().any(|path| {
             path.segments.first()

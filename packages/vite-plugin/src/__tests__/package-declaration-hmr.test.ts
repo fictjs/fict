@@ -16,7 +16,8 @@ it.each([false, true])('reloads generated package types (polling=%s)', async use
     root,
     configFile: false,
     logLevel: 'silent',
-    plugins: [fict()],
+    // The declared type only decides about a hint, so ask for an error.
+    plugins: [fict({ warningsAsErrors: ['FICT-R005'] })],
     // Exercise the non-recursive watcher used on Linux, including on a macOS host.
     server: { port: 0, host: '127.0.0.1', watch: { useFsEvents: false, usePolling } },
     optimizeDeps: { noDiscovery: true, include: [] },

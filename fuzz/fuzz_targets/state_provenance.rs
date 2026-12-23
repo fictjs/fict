@@ -15,6 +15,8 @@ const SCENARIO_COUNT: u8 = 40;
 #[derive(Clone, Copy)]
 enum Expectation {
     Diagnostic(&'static str),
+    /// Both modes compile the program and report the code as an advisory hint.
+    Hint(&'static str),
     Clean,
     PolicyOnly,
 }
@@ -76,6 +78,29 @@ fn check(data: &[u8]) {
                 generated.source
             );
             assert!(!fallback.code.is_empty(), "{}: fallback emitted no code", generated.label);
+        }
+        Expectation::Hint(code) => {
+            for result in [&strict, &fallback] {
+                assert!(
+                    !result.has_errors(),
+                    "{}: hinted program rejected: {:?}\n{}",
+                    generated.label,
+                    result.diagnostics,
+                    generated.source
+                );
+                assert!(!result.code.is_empty(), "{}: hinted program emitted no code", generated.label);
+                assert!(
+                    result.diagnostics.iter().any(|diagnostic| {
+                        diagnostic.code.as_str() == code
+                            && diagnostic.severity == DiagnosticSeverity::Info
+                            && diagnostic.guarantee_class == GuaranteeClass::Advisory
+                    }),
+                    "{}: lost expected {code} hint: {:?}\n{}",
+                    generated.label,
+                    result.diagnostics,
+                    generated.source
+                );
+            }
         }
         Expectation::Clean => {
             for result in [&strict, &fallback] {
@@ -221,7 +246,7 @@ fn generate_case(data: &[u8]) -> GeneratedCase {
         12 => {
             let method = ["map", "filter", "forEach", "find"][usize::from(variant % 4)];
             writeln!(body, "state.{method}(item => consume(item));").unwrap();
-            ("callback-escape", Expectation::Diagnostic("FICT-R002"))
+            ("callback-escape", Expectation::Hint("FICT-R002"))
         }
         13 => {
             match variant % 3 {
@@ -247,7 +272,7 @@ fn generate_case(data: &[u8]) -> GeneratedCase {
                     .unwrap();
                 }
             }
-            ("state-derived-class-field", Expectation::Diagnostic("FICT-R002"))
+            ("state-derived-class-field", Expectation::Diagnostic("FICT-M"))
         }
         14 => {
             body.push_str("return state.map(item => { const alias = item; return alias.done; }).join(',');\n");
@@ -306,11 +331,11 @@ fn generate_case(data: &[u8]) -> GeneratedCase {
         }
         26 => {
             body.push_str("return state.reduce(accumulator => consume(accumulator));\n");
-            ("reduce-implicit-accumulator", Expectation::Diagnostic("FICT-R002"))
+            ("reduce-implicit-accumulator", Expectation::Hint("FICT-R002"))
         }
         27 => {
             body.push_str("return state.reduce(accumulator => consume(accumulator), state.at(0));\n");
-            ("reduce-state-accumulator", Expectation::Diagnostic("FICT-R002"))
+            ("reduce-state-accumulator", Expectation::Hint("FICT-R002"))
         }
         28 => {
             body.push_str("return state.reduce(accumulator => { consume(accumulator); return accumulator; }, 0);\n");
@@ -330,7 +355,7 @@ fn generate_case(data: &[u8]) -> GeneratedCase {
         }
         32 => {
             body.push_str("state.forEach(callback);\n");
-            ("unknown-callback-boundary", Expectation::Diagnostic("FICT-R002"))
+            ("unknown-callback-boundary", Expectation::Hint("FICT-R002"))
         }
         33 => {
             body.push_str("const read = item => item.done; const alias = read; return state.map(alias).join(',');\n");
@@ -342,7 +367,7 @@ fn generate_case(data: &[u8]) -> GeneratedCase {
         }
         35 => {
             body.push_str("const bases = $state([class Base {}]); class Child extends bases.at(0) {} void Child;\n");
-            ("state-derived-class-base", Expectation::Diagnostic("FICT-R002"))
+            ("state-derived-class-base", Expectation::Hint("FICT-R002"))
         }
         36 => {
             body.push_str("const keys = $state(['run']); class Box { [keys.at(0)]() { return 1; } } return new Box().run();\n");

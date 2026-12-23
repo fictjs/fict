@@ -50,6 +50,32 @@ const primitiveArgumentFixtures = new Set([
   'destructuring-evaluation',
   'try-finally-order',
 ])
+// These scenarios return values that setup read once. Rust reports every place that keeps one.
+const setupSnapshots = new Map([
+  ['update-expression-order', 4],
+  ['derived-invalidation', 4],
+  ['destructuring-evaluation', 1],
+  ['structured-hook-return', 2],
+  ['try-finally-order', 2],
+  ['vnode-event-order', 1],
+  ['builtin-receiver-execution-order', 3],
+])
+// Rust explains a reactive value that is passed on in a hint, where Babel had a warning or nothing.
+const escapeHints = new Map([
+  ['explicit-memo-invalidation', 1],
+  ['optional-nullish-dependency', 1],
+  ['reactive-generator-deferred-order', 3],
+])
+// Rust repeats the edits of a derived array whenever it builds the array again. With Babel the
+// first `values.push(...)` was lost as soon as `count` changed.
+const reviewedOutputs = new Map([
+  ['reactive-generator-deferred-order', [5, 1, 5, false, 5, 5, false, 5, 5, true]],
+])
+function withoutReviewed(diagnostics, signature, count = 0) {
+  const rest = diagnostics.filter(diagnostic => diagnostic !== signature)
+  assert.equal(diagnostics.length - rest.length, count, `${signature}: ${diagnostics}`)
+  return rest
+}
 const withoutPrimitiveArgumentEscapes = diagnostics =>
   diagnostics.filter(
     diagnostic => diagnostic !== 'FICT-S002:warning' && diagnostic !== 'FICT-R002:warning',
@@ -80,8 +106,19 @@ for (const fixture of inputs.fixtures) {
       `${fixture.id}: ${JSON.stringify(result.diagnostics)}`,
     )
     const babelDiagnostics = diagnosticSignature(expected.babelDiagnostics)
-    const rustDiagnostics = diagnosticSignature(result.diagnostics)
-    if (fixture.diagnosticDeviation === undefined && primitiveArgumentFixtures.has(fixture.id)) {
+    let rustDiagnostics = withoutReviewed(
+      diagnosticSignature(result.diagnostics),
+      'FICT-R002:info',
+      escapeHints.get(fixture.id),
+    )
+    if (setupSnapshots.has(fixture.id)) {
+      const count = setupSnapshots.get(fixture.id)
+      rustDiagnostics = withoutReviewed(rustDiagnostics, 'FICT-R006:warning', count)
+    }
+    if (
+      fixture.diagnosticDeviation === undefined &&
+      (primitiveArgumentFixtures.has(fixture.id) || escapeHints.has(fixture.id))
+    ) {
       assert.notDeepEqual(babelDiagnostics, [], fixture.id)
       assert.deepEqual(
         rustDiagnostics,
@@ -129,7 +166,7 @@ for (const fixture of inputs.fixtures) {
     }
     assert.deepEqual(
       await executeCommonJsAsync(result.code, fixture.invocation),
-      expected.expected,
+      reviewedOutputs.get(fixture.id) ?? expected.expected,
       `${fixture.id} Rust output`,
     )
   })

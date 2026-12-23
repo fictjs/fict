@@ -6,10 +6,11 @@ use oxc::{
         AstKind,
         ast::{
             AccessorProperty, Argument, ArrayExpressionElement, ArrowFunctionExpression,
-            BindingIdentifier, BindingPattern, CallExpression, Class, ClassElement, Expression,
-            FormalParameters, Function, FunctionBody, MemberExpression, ObjectPropertyKind,
-            PropertyDefinition, PropertyKind, SimpleAssignmentTarget, VariableDeclarationKind,
-            VariableDeclarator,
+            AssignmentTargetPropertyIdentifier, BindingIdentifier, BindingPattern, CallExpression,
+            Class, ClassElement, Expression, ExpressionStatement, FormalParameters, Function,
+            FunctionBody, IdentifierReference, MemberExpression, MethodDefinitionKind,
+            NewExpression, ObjectPropertyKind, PropertyDefinition, PropertyKind,
+            SimpleAssignmentTarget, VariableDeclarationKind, VariableDeclarator,
         },
     },
     ast_visit::{Visit, walk::walk_member_expression},
@@ -20,8 +21,9 @@ use oxc::{
 
 use super::{
     identifier_symbol, invocation,
-    literal_members::{access, callable},
+    literal_members::{access, callable, stored},
     source_span,
+    value_origins::{OwnMethods, ValueOrigins, edits_receiver},
 };
 
 const PURE_CALLS: &[&str] = &[
@@ -78,6 +80,17 @@ const EFFECTFUL_CALLS: &[&str] = &[
     "cancelAnimationFrame",
 ];
 
+/// Built-in constructors that open a connection or start work.
+pub(super) const EFFECTFUL_CONSTRUCTORS: &[&str] = &[
+    "BroadcastChannel",
+    "EventSource",
+    "Notification",
+    "RTCPeerConnection",
+    "SharedWorker",
+    "WebSocket",
+    "Worker",
+];
+
 const MUTATING_MEMBER_PROPERTIES: &[&str] = &[
     "set",
     "add",
@@ -106,11 +119,32 @@ pub(super) struct RuntimeCallContracts {
     pub(super) intact_array_prototypes: bool,
     pub(super) replaced_array_prototypes: BTreeSet<String>,
     pub(super) intact_array_methods: BTreeSet<(u32, u32)>,
+    /// Calls of a method that this file replaces.
+    pub(super) replaced_methods: BTreeSet<(u32, u32)>,
+    pub(super) own_methods: OwnMethods,
+    /// Locals that hold a `$state` value.
+    pub(super) states: BTreeSet<SymbolId>,
+    /// The results of hooks that other modules export, by call.
+    pub(super) imported_results: BTreeMap<(u32, u32), fict_hir::ImportedHookReturn>,
+    /// Component and hook functions.
+    pub(super) owners: BTreeSet<(u32, u32)>,
     pub(super) writes: BTreeSet<(u32, u32)>,
     pub(super) writes_first: BTreeMap<(u32, u32), String>,
 }
 
 impl RuntimeCallContracts {
+    pub(super) fn origins<'s, 'a>(&'s self, semantic: &'s Semantic<'a>) -> ValueOrigins<'s, 'a> {
+        ValueOrigins {
+            semantic,
+            owners: &self.owners,
+            replaced: &self.replaced_methods,
+            own_methods: &self.own_methods,
+            states: &self.states,
+            imported_results: &self.imported_results,
+            repeated: None,
+        }
+    }
+
     fn copies(&self, call: &CallExpression<'_>) -> bool {
         self.writes_first
             .get(&(call.span.start, call.span.end))
@@ -162,23 +196,68 @@ fn first_side_effectful_callback<'a>(
                 AstKind::Function(f) => (&f.params, f.body.as_deref()?),
                 _ => return None,
             };
-            let mut analyzer = MemoSideEffectAnalyzer {
-                semantic,
-                runtime_calls,
-                locals: MemoLocals::default(),
-                found: false,
-                visited: BTreeSet::new(),
-                pending: Vec::new(),
-                arguments: invocation::Callbacks::with_writes(&runtime_calls.member_writes),
-            };
+            let mut analyzer = MemoSideEffectAnalyzer::new(semantic, runtime_calls);
             analyzer.inspect_body(params, body, site);
-            while !analyzer.found
-                && let Some((params, body, site)) = analyzer.pending.pop()
-            {
-                analyzer.inspect_body(params, body, site);
-            }
-            analyzer.found.then(|| source_span(function.span()))
+            analyzer
+                .finds_effect()
+                .then(|| source_span(function.span()))
         })
+}
+
+/// Whether evaluating `value` has an effect besides its result.
+pub(super) fn has_effects<'a>(
+    value: &Expression<'a>,
+    semantic: &Semantic<'a>,
+    runtime_calls: &RuntimeCallContracts,
+) -> bool {
+    let mut analyzer = MemoSideEffectAnalyzer::new(semantic, runtime_calls);
+    analyzer.visit_expression(value);
+    analyzer.finds_effect()
+}
+
+/// A control statement of a component or hook that runs again, together with the initial values
+/// of the locals that it assigns.
+pub(super) struct Repeated<'r, 'a> {
+    pub(super) statement: NodeId,
+    pub(super) initials: &'r [&'r Expression<'a>],
+    pub(super) outputs: &'r BTreeSet<SymbolId>,
+    /// Whether a call counts as an effect when nobody uses its result.
+    pub(super) unused_calls: bool,
+}
+
+impl<'a> Repeated<'_, 'a> {
+    /// Whether the code only assigns its locals again.
+    pub(super) fn has_no_effects(
+        &self,
+        semantic: &Semantic<'a>,
+        runtime_calls: &RuntimeCallContracts,
+    ) -> bool {
+        fn visit<'a>(visitor: &mut impl Visit<'a>, statement: AstKind<'a>) {
+            match statement {
+                AstKind::IfStatement(s) => visitor.visit_if_statement(s),
+                AstKind::SwitchStatement(s) => visitor.visit_switch_statement(s),
+                AstKind::ForStatement(s) => visitor.visit_for_statement(s),
+                AstKind::ForOfStatement(s) => visitor.visit_for_of_statement(s),
+                AstKind::ForInStatement(s) => visitor.visit_for_in_statement(s),
+                AstKind::WhileStatement(s) => visitor.visit_while_statement(s),
+                AstKind::DoWhileStatement(s) => visitor.visit_do_while_statement(s),
+                AstKind::TryStatement(s) => visitor.visit_try_statement(s),
+                _ => {}
+            }
+        }
+        let statement = semantic.nodes().get_node(self.statement).kind();
+        let mut analyzer = MemoSideEffectAnalyzer::new(semantic, runtime_calls);
+        analyzer.origins.repeated = Some(statement.span());
+        analyzer.locals.0.extend(self.outputs);
+        visit(&mut analyzer.locals, statement);
+        for initial in self.initials {
+            analyzer.visit_expression(initial);
+        }
+        analyzer.unused_calls = self.unused_calls;
+        visit(&mut analyzer, statement);
+        analyzer.unused_calls = false;
+        !analyzer.finds_effect()
+    }
 }
 
 #[derive(Default)]
@@ -193,6 +272,7 @@ impl<'a> Visit<'a> for MemoLocals {
 struct MemoSideEffectAnalyzer<'s, 'a> {
     semantic: &'s Semantic<'a>,
     runtime_calls: &'s RuntimeCallContracts,
+    origins: ValueOrigins<'s, 'a>,
     locals: MemoLocals,
     visited: BTreeSet<(NodeId, invocation::Site)>,
     pending: Vec<(
@@ -201,10 +281,68 @@ struct MemoSideEffectAnalyzer<'s, 'a> {
         invocation::Site,
     )>,
     found: bool,
+    /// Whether a call as a statement counts as an effect.
+    unused_calls: bool,
     arguments: invocation::Callbacks<'a>,
 }
 
-impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
+impl<'s, 'a> MemoSideEffectAnalyzer<'s, 'a> {
+    fn new(semantic: &'s Semantic<'a>, runtime_calls: &'s RuntimeCallContracts) -> Self {
+        Self {
+            semantic,
+            runtime_calls,
+            origins: runtime_calls.origins(semantic),
+            locals: MemoLocals::default(),
+            found: false,
+            unused_calls: false,
+            visited: BTreeSet::new(),
+            pending: Vec::new(),
+            arguments: invocation::Callbacks::with_writes(&runtime_calls.member_writes),
+        }
+    }
+
+    /// Inspects the functions that the visited code runs.
+    fn finds_effect(&mut self) -> bool {
+        while !self.found
+            && let Some((params, body, site)) = self.pending.pop()
+        {
+            self.inspect_body(params, body, site);
+        }
+        self.found
+    }
+
+    fn is_unused_call(&self, value: &Expression<'a>) -> bool {
+        match value.get_inner_expression() {
+            Expression::CallExpression(call) => {
+                let member = call.callee.get_member_expr();
+                // The callback of `forEach` is inspected on its own.
+                !member.is_some_and(|member| {
+                    member.static_property_name().is_some_and(|name| {
+                        name == "forEach" || self.edits_created_value(call, member.object(), name)
+                    })
+                })
+            }
+            Expression::ChainExpression(_)
+            | Expression::NewExpression(_)
+            | Expression::TaggedTemplateExpression(_)
+            | Expression::ImportExpression(_) => true,
+            Expression::LogicalExpression(e) => self.is_unused_call(&e.right),
+            Expression::ConditionalExpression(e) => {
+                self.is_unused_call(&e.consequent) || self.is_unused_call(&e.alternate)
+            }
+            Expression::SequenceExpression(e) => {
+                e.expressions.iter().any(|value| self.is_unused_call(value))
+            }
+            Expression::UnaryExpression(e) => self.is_unused_call(&e.argument),
+            _ => false,
+        }
+    }
+
+    fn is_memo_local(&self, id: &IdentifierReference<'_>) -> bool {
+        identifier_symbol(self.semantic.scoping(), id)
+            .is_some_and(|symbol| self.locals.0.contains(&symbol))
+    }
+
     fn inspect_body(
         &mut self,
         params: &'a FormalParameters<'a>,
@@ -421,7 +559,8 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
             {
                 return true;
             }
-        } else if fict_hir::is_mutating_array_method(method)
+        } else if (fict_hir::is_mutating_array_method(method)
+            && !self.edits_created_value(call, receiver, method))
             || matches!(
                 self.local_literal(receiver),
                 Some(Expression::ObjectExpression(_))
@@ -445,11 +584,27 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         {
             return false;
         }
-        !callback
-            .and_then(Argument::as_expression)
-            .is_some_and(|callback| {
-                self.enqueue_call(callback, invocation::Site::callback(call, 0))
-            })
+        // What an imported comparator or predicate does is not visible here. It is treated like
+        // any other imported function that the memo calls.
+        if let Some(callback) = callback.and_then(Argument::as_expression) {
+            self.enqueue_call(callback, invocation::Site::callback(call, 0));
+        }
+        false
+    }
+
+    /// Whether the call only changes a container that this evaluation created.
+    fn edits_created_value(
+        &self,
+        call: &CallExpression<'a>,
+        receiver: &Expression<'a>,
+        method: &str,
+    ) -> bool {
+        edits_receiver(method)
+            && !self
+                .runtime_calls
+                .replaced_methods
+                .contains(&(call.span.start, call.span.end))
+            && self.origins.creates(receiver)
     }
 
     fn is_local_data_member(&self, object: &Expression<'a>, key: Option<&str>) -> bool {
@@ -473,17 +628,14 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
                 }
                 p.computed || p.method || p.shorthand || name.as_deref() != Some("__proto__")
             }),
-            _ => false,
+            _ => self.origins.creates(object),
         }
     }
 
     /// Visits what a local write evaluates and reports whether its target is memo-local.
     fn visit_local_target(&mut self, target: &SimpleAssignmentTarget<'a>) -> bool {
         match target {
-            SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
-                identifier_symbol(self.semantic.scoping(), id)
-                    .is_some_and(|s| self.locals.0.contains(&s))
-            }
+            SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => self.is_memo_local(id),
             SimpleAssignmentTarget::StaticMemberExpression(m) => {
                 self.is_local_data_member(&m.object, Some(m.property.name.as_str()))
             }
@@ -646,9 +798,13 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         }
     }
 
-    fn is_effectful_call(&self, call: &CallExpression<'_>) -> bool {
+    fn is_effectful_call(&self, call: &CallExpression<'a>) -> bool {
         let span = (call.span.start, call.span.end);
-        if self.runtime_calls.writes.contains(&span) {
+        // A method that this file replaces on a result or a nested object can be any function.
+        if self.runtime_calls.writes.contains(&span)
+            || self.runtime_calls.replaced_methods.contains(&span)
+                && self.call_name(&call.callee).is_none()
+        {
             return true;
         }
         if let Some(method) = self.runtime_calls.writes_first.get(&span) {
@@ -697,16 +853,12 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
         if self.runtime_calls.readonly_methods.contains(&span) {
             return false;
         }
-        let Some(name) = self.call_name(&call.callee) else {
-            return true;
-        };
+        // A function that this file does not define is not known to have effects.
+        let name = self.call_name(&call.callee).unwrap_or_default();
         if PURE_CALLS.contains(&name.as_str())
             && let Expression::Identifier(id) = call.callee.get_inner_expression()
             && identifier_symbol(self.semantic.scoping(), id).is_some()
         {
-            return true;
-        }
-        if self.is_user_code_invoking_builtin(&name, call) {
             return true;
         }
         if PURE_CALLS.contains(&name.as_str()) {
@@ -720,34 +872,145 @@ impl<'a> MemoSideEffectAnalyzer<'_, 'a> {
             return true;
         }
         call.callee.get_member_expr().is_some_and(|member| {
-            member
-                .static_property_name()
-                .is_some_and(|name| MUTATING_MEMBER_PROPERTIES.contains(&name))
-                || matches!(member.object().get_inner_expression(),
-                    Expression::Identifier(id) if matches!(id.name.as_str(), "document" | "window"))
+            member.static_property_name().is_some_and(|name| {
+                MUTATING_MEMBER_PROPERTIES.contains(&name)
+                    && !self.edits_created_value(call, member.object(), name)
+            }) || matches!(global_root(member.object()), Some("document" | "window"))
         })
     }
 
-    fn is_user_code_invoking_builtin(&self, name: &str, call: &CallExpression<'_>) -> bool {
-        let mut values = call.arguments.iter().filter_map(Argument::as_expression);
-        let can_invoke = match name {
-            "JSON.parse" => call.arguments.len() > 1,
-            "JSON.stringify" => !values.all(is_plain_memo_data_value),
-            "Object.values" | "Object.entries" => values
-                .next()
-                .is_some_and(|source| !is_plain_memo_data_value(source)),
-            "Array.from" => {
-                call.arguments.len() > 1
-                    || values
-                        .next()
-                        .is_some_and(|source| !is_plain_array_from_source(source))
+    /// `String(value)` runs `toString`, `JSON.stringify(value)` runs `toJSON` and getters. Inspect
+    /// the functions of the values that this file defines.
+    fn inspect_conversions(&mut self, call: &CallExpression<'a>) {
+        let converts = self.call_name(&call.callee).is_some_and(|name| {
+            matches!(
+                name.as_str(),
+                "JSON.parse"
+                    | "JSON.stringify"
+                    | "Object.values"
+                    | "Object.entries"
+                    | "Array.from"
+                    | "String"
+                    | "Number"
+                    | "parseInt"
+                    | "parseFloat"
+                    | "isNaN"
+                    | "isFinite"
+            )
+        });
+        if !converts {
+            return;
+        }
+        for argument in &call.arguments {
+            match argument {
+                Argument::SpreadElement(spread) => self.inspect_functions(&spread.argument),
+                argument => {
+                    if let Some(value) = argument.as_expression() {
+                        self.inspect_functions(value);
+                    }
+                }
             }
-            "String" | "Number" | "parseInt" | "parseFloat" | "isNaN" | "isFinite" => {
-                !values.all(is_plain_primitive_memo_value)
+        }
+    }
+
+    fn inspect_functions(&mut self, value: &Expression<'a>) {
+        let mut pending = vec![value];
+        let mut seen = BTreeSet::new();
+        while let Some(value) = pending.pop() {
+            let value = stored(self.semantic, value);
+            if !seen.insert(value.node_id()) {
+                continue;
             }
-            _ => return false,
+            match value {
+                Expression::ArrayExpression(array) => {
+                    pending.extend(array.elements.iter().filter_map(|element| match element {
+                        ArrayExpressionElement::SpreadElement(spread) => Some(&spread.argument),
+                        element => element.as_expression(),
+                    }));
+                }
+                Expression::ObjectExpression(object) => {
+                    pending.extend(object.properties.iter().map(|property| match property {
+                        ObjectPropertyKind::ObjectProperty(property) => &property.value,
+                        ObjectPropertyKind::SpreadProperty(spread) => &spread.argument,
+                    }));
+                }
+                Expression::NewExpression(new) => {
+                    if let Some(class) = self.origins.local_class(&new.callee) {
+                        for element in &class.body.body {
+                            if let ClassElement::MethodDefinition(method) = element
+                                && method.kind != MethodDefinitionKind::Constructor
+                                && let Some(body) = &method.value.body
+                            {
+                                self.enqueue_body(
+                                    &method.value.params,
+                                    body,
+                                    method.value.node_id(),
+                                );
+                            }
+                        }
+                    }
+                }
+                value => {
+                    self.enqueue_callback(value);
+                }
+            }
+        }
+    }
+
+    fn enqueue_body(
+        &mut self,
+        params: &'a FormalParameters<'a>,
+        body: &'a FunctionBody<'a>,
+        node: NodeId,
+    ) {
+        let site = invocation::Site::default();
+        if self.visited.insert((node, site.clone())) {
+            self.pending.push((params, body, site));
+        }
+    }
+
+    /// Construction runs the constructor and the field initializers of a class in this file.
+    fn inspect_construction(&mut self, new: &NewExpression<'a>) {
+        if let Expression::Identifier(id) = new.callee.get_inner_expression()
+            && identifier_symbol(self.semantic.scoping(), id).is_none()
+        {
+            self.found |= EFFECTFUL_CONSTRUCTORS.contains(&id.name.as_str());
+            if id.name == "Promise"
+                && let Some(executor) = new.arguments.first().and_then(Argument::as_expression)
+            {
+                self.enqueue_callback(executor);
+            }
+            return;
+        }
+        let Some(mut class) = self.origins.local_class(&new.callee) else {
+            self.enqueue_callback(&new.callee);
+            return;
         };
-        can_invoke || call.arguments.iter().any(Argument::is_spread)
+        let mut seen = BTreeSet::new();
+        while seen.insert(class.node_id()) {
+            for element in &class.body.body {
+                match element {
+                    ClassElement::MethodDefinition(method)
+                        if method.kind == MethodDefinitionKind::Constructor =>
+                    {
+                        if let Some(body) = &method.value.body {
+                            self.enqueue_body(&method.value.params, body, method.value.node_id());
+                        }
+                    }
+                    ClassElement::PropertyDefinition(property) if !property.r#static => {
+                        if let Some(value) = &property.value {
+                            self.visit_expression(value);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let base = class.super_class.as_ref();
+            let Some(base) = base.and_then(|base| self.origins.local_class(base)) else {
+                break;
+            };
+            class = base;
+        }
     }
 
     fn visit_class_property(&mut self, property: &PropertyDefinition<'a>) {
@@ -815,40 +1078,63 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
         &mut self,
         expression: &oxc::ast::ast::AssignmentExpression<'a>,
     ) {
-        let local = expression
-            .left
-            .as_simple_assignment_target()
-            .is_some_and(|target| self.visit_local_target(target));
-        if !local {
+        self.visit_assignment_target(&expression.left);
+        if !self.found {
+            self.visit_expression(&expression.right);
+        }
+    }
+
+    // Updates, patterns and loop heads assign through these targets too.
+    fn visit_simple_assignment_target(&mut self, target: &SimpleAssignmentTarget<'a>) {
+        if !self.visit_local_target(target) {
+            self.found = true;
+        }
+    }
+
+    fn visit_assignment_target_property_identifier(
+        &mut self,
+        property: &AssignmentTargetPropertyIdentifier<'a>,
+    ) {
+        if !self.is_memo_local(&property.binding) {
+            self.found = true;
+        }
+        if let Some(default) = &property.init {
+            self.visit_expression(default);
+        }
+    }
+
+    fn visit_expression_statement(&mut self, statement: &ExpressionStatement<'a>) {
+        if self.unused_calls && self.is_unused_call(&statement.expression) {
             self.found = true;
             return;
         }
-        self.visit_expression(&expression.right);
-    }
-
-    fn visit_update_expression(&mut self, expression: &oxc::ast::ast::UpdateExpression<'a>) {
-        if !self.visit_local_target(&expression.argument) {
-            self.found = true;
-        }
+        self.visit_expression(&statement.expression);
     }
 
     fn visit_await_expression(&mut self, _expression: &oxc::ast::ast::AwaitExpression<'a>) {
         self.found = true;
     }
 
-    fn visit_new_expression(&mut self, _expression: &oxc::ast::ast::NewExpression<'a>) {
-        self.found = true;
-    }
-
-    fn visit_throw_statement(&mut self, _statement: &oxc::ast::ast::ThrowStatement<'a>) {
-        self.found = true;
+    fn visit_new_expression(&mut self, expression: &NewExpression<'a>) {
+        self.visit_expression(&expression.callee);
+        for argument in &expression.arguments {
+            self.visit_argument(argument);
+        }
+        if !self.found {
+            self.inspect_construction(expression);
+        }
     }
 
     fn visit_unary_expression(&mut self, expression: &oxc::ast::ast::UnaryExpression<'a>) {
-        if expression.operator == UnaryOperator::Delete {
+        self.visit_expression(&expression.argument);
+        if expression.operator == UnaryOperator::Delete
+            && !expression
+                .argument
+                .get_inner_expression()
+                .get_member_expr()
+                .is_some_and(|member| self.origins.creates(member.object()))
+        {
             self.found = true;
-        } else {
-            self.visit_expression(&expression.argument);
         }
     }
 
@@ -904,6 +1190,18 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
             return;
         }
         if let Some(member) = callee.get_member_expr() {
+            // `x.f.bind = custom` makes this call run `custom`.
+            if matches!(
+                member.static_property_name(),
+                Some("call" | "apply" | "bind")
+            ) && self
+                .runtime_calls
+                .replaced_methods
+                .contains(&(call.span.start, call.span.end))
+            {
+                self.found = true;
+                return;
+            }
             if let Some(method) = access(self.semantic, member, PropertyKind::Init) {
                 self.enqueue_call(method, invocation::Site::new(call.node_id.get()));
             } else if matches!(member.static_property_name(), Some("call" | "apply"))
@@ -918,6 +1216,7 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
                 return;
             }
         }
+        self.inspect_conversions(call);
         self.found = self.is_effectful_call(call);
     }
 
@@ -980,32 +1279,12 @@ fn is_plain_primitive_memo_value(expression: &Expression<'_>) -> bool {
     }
 }
 
-fn is_plain_memo_data_value(expression: &Expression<'_>) -> bool {
-    let expression = expression.get_inner_expression();
-    if is_plain_primitive_memo_value(expression) {
-        return true;
+/// The global that a member chain starts from.
+fn global_root<'r>(mut object: &'r Expression<'_>) -> Option<&'r str> {
+    loop {
+        match object.get_inner_expression() {
+            Expression::Identifier(id) => return Some(id.name.as_str()),
+            value => object = value.get_member_expr()?.object(),
+        }
     }
-    match expression {
-        Expression::ArrayExpression(array) => array.elements.iter().all(|element| match element {
-            ArrayExpressionElement::Elision(_) => true,
-            ArrayExpressionElement::SpreadElement(_) => false,
-            _ => element
-                .as_expression()
-                .is_some_and(is_plain_memo_data_value),
-        }),
-        Expression::ObjectExpression(object) => object.properties.iter().all(|property| {
-            let ObjectPropertyKind::ObjectProperty(property) = property else {
-                return false;
-            };
-            !property.computed && is_plain_memo_data_value(&property.value)
-        }),
-        _ => false,
-    }
-}
-
-fn is_plain_array_from_source(expression: &Expression<'_>) -> bool {
-    matches!(
-        expression.get_inner_expression(),
-        Expression::StringLiteral(_) | Expression::ArrayExpression(_)
-    ) && is_plain_memo_data_value(expression)
 }

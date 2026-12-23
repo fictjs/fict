@@ -61,7 +61,102 @@ after(() => {
   dom.window.close()
 })
 
+// These programs keep their state private and ignore what a called function receives. The adapted
+// ones expose a setter and collect those values, so that a probe can read them after an update.
+const strictAcceptance = ({
+  id,
+  app = '<App />',
+  observe = '',
+  rewrite: [from, to] = ['', ''],
+  ...probe
+}) => ({
+  ...probe,
+  id: `${id}:strictGuarantee=true`,
+  prefix: 'let setCount; const received = [];',
+  adapt: source =>
+    source
+      .replace(from, to)
+      .replace(
+        /(?:let|const) count = \$state\((\d)\)/,
+        'let count = $state($1); setCount = next => { count = next }',
+      )
+      .replace(/return (value|fn|callbacks\.read)\n/, 'received.push($1); return $1\n'),
+  suffix: `export function probe() { return ${app} }
+    export function update(next) { setCount(next) }
+    export function observe() { return [${observe}] }`,
+  renderToDom: true,
+})
+
 const probes = [
+  ...[
+    {
+      id: 'packages/compiler/test/reactivity-guarantee-contract.test.ts:1114:transform',
+      updates: [2, 0],
+      expected: [
+        ['h1', 'empty'],
+        ['h1', 'count:2'],
+        ['h1', 'empty'],
+      ],
+    },
+    {
+      id: 'packages/compiler/test/reactivity-torture.test.ts:172:transformWithCompilerDefaults',
+      diagnosticCodes: ['FICT-R002', 'FICT-R005'],
+      observe: 'received[0]()',
+      updates: [2],
+      expected: [
+        ['div', '0', 0],
+        ['div', '2', 2],
+      ],
+    },
+    {
+      id: 'packages/compiler/test/semantic-validation.test.ts:168:transform',
+      diagnosticCodes: ['FICT-R002', 'FICT-R005'],
+      app: '<output>{received[0]()}</output>',
+      updates: [2],
+      expected: [
+        ['output', '1'],
+        ['output', '2'],
+      ],
+    },
+    {
+      id: 'packages/compiler/test/semantic-validation.test.ts:777:transform',
+      diagnosticCodes: ['FICT-R005'],
+      // A compiled event handler has no result, so it shows what it reads in another way.
+      rewrite: ['() => count', '() => { received[1] = count * 1 }'],
+      observe: 'received[0].type, (received[0].props.onClick(), received[1])',
+      updates: [2],
+      expected: [
+        ['div', '', 'button', 0],
+        ['div', '', 'button', 2],
+      ],
+    },
+    {
+      id: 'packages/compiler/test/semantic-validation.test.ts:809:transform',
+      diagnosticCodes: Array(4).fill(['FICT-R002', 'FICT-R005']).flat(),
+      observe:
+        'received[0](), received[1](), received.findLast(value => value.value !== undefined)',
+      updates: [2],
+      expected: [
+        ['div', '0', 0, 1, { value: 0 }],
+        ['div', '2', 2, 1, { value: 2 }],
+      ],
+    },
+    {
+      id: 'packages/compiler/test/warnings-as-errors.test.ts:203:transformWithCompilerDefaults',
+      diagnosticCodes: ['FICT-J003'],
+      expected: ['div', 'Hello', { id: 'demo', title: 'Demo' }],
+    },
+    {
+      id: 'packages/compiler/test/warnings-as-errors.test.ts:584:transformWithCompilerDefaults',
+      diagnosticCodes: ['FICT-M', 'FICT-R002', 'FICT-R005'],
+      observe: 'globalThis.saved()',
+      updates: [2],
+      expected: [
+        ['div', '0', 0],
+        ['div', '2', 2],
+      ],
+    },
+  ].map(strictAcceptance),
   ...[1623, 1638].map(line => ({
     id: `packages/compiler/test/semantic-validation.test.ts:${line}:transform:strictGuarantee=true`,
     suffix: 'export function probe() { return <App /> }',
@@ -203,7 +298,7 @@ const fixturesById = new Map(acceptanceFixtures.map(fixture => [fixture.id, fixt
 const reviewsById = new Map(acceptanceReview.reviews.map(review => [review.id, review]))
 
 test('runtime probes cover every explicitly classified Rust acceptance exactly once', () => {
-  assert.equal(probes.length, 14)
+  assert.equal(probes.length, 21)
   assert.deepEqual(
     probes.map(probe => probe.id).sort(),
     acceptanceFixtures.map(fixture => fixture.id).sort(),
@@ -216,7 +311,7 @@ test('runtime probes cover every explicitly classified Rust acceptance exactly o
     acceptanceReview.reviews.filter(
       review => acceptanceReview.policies[review.policy].capabilityClaim,
     ).length,
-    9,
+    16,
   )
 })
 
@@ -224,7 +319,7 @@ function compileProbe(probe) {
   const fixture = fixturesById.get(probe.id)
   assert.ok(fixture, probe.id)
   const result = binding.transformSync({
-    code: `${fixture.source}\n${probe.suffix}`,
+    code: `${probe.prefix ?? ''}${(probe.adapt ?? String)(fixture.source)}\n${probe.suffix}`,
     filename: `/fixtures/capability-expansion-${probes.indexOf(probe)}.tsx`,
     language: 'tsx',
     moduleKind: 'commonjs',
@@ -242,6 +337,11 @@ function compileProbe(probe) {
 function loadProbe(code) {
   const module = { exports: {} }
   const requireRuntime = request => {
+    if (request === '@fictjs/testing-library') {
+      return {
+        renderHook: hook => runtime.__fictRender({ slots: [], cursor: 0 }, hook),
+      }
+    }
     if (request === 'fict/advanced')
       return require(path.join(root, 'packages/runtime/dist/advanced.cjs'))
     if (request === 'fict/internal' || request === '@fictjs/runtime/internal') return runtime
@@ -267,19 +367,28 @@ for (const probe of probes) {
             () => runtime.__fictRender({ slots: [], cursor: 0 }, () => entry()),
             container,
           )
+          const snapshot = () => {
+            const element = container.firstElementChild
+            const attributes = [...(element?.attributes ?? [])].map(({ name, value }) => [
+              name,
+              value,
+            ])
+            return [
+              element?.tagName.toLowerCase(),
+              container.textContent,
+              ...(attributes.length > 0 ? [Object.fromEntries(attributes)] : []),
+              ...(compiled.observe?.() ?? []),
+            ]
+          }
           if (probe.updates === undefined) {
             try {
-              return [container.firstElementChild?.tagName.toLowerCase(), container.textContent]
+              return snapshot()
             } finally {
               dispose()
             }
           }
           return (async () => {
             try {
-              const snapshot = () => [
-                container.firstElementChild?.tagName.toLowerCase(),
-                container.textContent,
-              ]
               const snapshots = [snapshot()]
               const update = compiled.update
               assert.equal(typeof update, 'function', `${probe.id}: update export`)

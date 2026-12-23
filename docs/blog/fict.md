@@ -552,15 +552,15 @@ This solves a common pain point in Solid: Destructuring props breaks reactivity.
 
 ### DX Protection Mechanisms
 
-The Fict compiler detects common error patterns and issues warnings:
+The Fict compiler detects common error patterns and reports them:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │ Code       │ Issue                   │ Severity             │
 ├─────────────────────────────────────────────────────────────┤
 │ FICT-C003  │ Nested Component Def    │ Warning              │
-│ FICT-M003  │ Memo with Side Effects  │ Warning              │
-│ FICT-S002  │ State passed as arg     │ Warning              │
+│ FICT-M003  │ Memo with Side Effects  │ Error                │
+│ FICT-S002  │ State passed as arg     │ Hint                 │
 │ FICT-J002  │ List missing key        │ Warning              │
 │ FICT-E001  │ Effect no deps          │ Warning              │
 │ FICT-C004  │ Component no return     │ Warning              │
@@ -600,7 +600,7 @@ const result = someExternalLib.compute(() => count)
 // Compiler cannot see inside compute callback, dependency tracking might be incomplete
 ```
 
-Solution: The compiler issues a warning (FICT-S002); use explicit getters or `untrack`/manual memo boundaries.
+Solution: The compiler reports the one-time value (FICT-R006) when the UI shows it. Write `$memo(() => someExternalLib.compute(() => count))`, call it in JSX, or use `untrack` for an intentional snapshot.
 
 **2. Dynamic property access is limited**
 

@@ -111,6 +111,34 @@ test('a derived value keeps the plain locals it read when setup changes them lat
     await assertLive(setup, output)
 })
 
+test('strict builds follow a one-time value through the locals of the functions that read it', async () => {
+  const once = 'let p=n*2;p=Math.min(p,5);'
+  for (const [setup, output] of [
+    // Inline callbacks run before the position of their own declarations.
+    [once + 'const r=list.map(v=>{const q=p;return v*q})', 'r'],
+    [once + 'const r=list.reduce((s,v)=>{const q=v*p;return s+q},0)', 'r'],
+    [once + 'const r=list.map(row);function row(v){const q=v*p;return q}', 'r'],
+    [once + 'const r=(()=>{const {q}={q:p};return q})()', 'r'],
+    [once + 'const r=(()=>{const f=()=>{const q=p;return q};const v=f();return v+1})()', 'r'],
+    [once, 'list.map(v=>{const q=p;return v*q})'],
+    ['const s=new Set();s.add(n);const r=list.map(v=>{const has=s.has(v);return has})', 'r'],
+    ['const o={};o.f=n;const r=list.map(v=>{const {f}=o;return v+f})', 'r'],
+    // The value enters a container that a consumer takes as a whole.
+    [once + 'const a=[];a.push(p)', 'a'],
+    [once + 'const a=[];list.slice(0,1).forEach(v=>{const q=v*p;a.push(q)})', 'a'],
+    [once + 'const o={};o.f=p', 'JSON.stringify(o)'],
+    // The control flow of a callback has no report of its own.
+    ['const o={};try{check((()=>{if(n>2)return 1;return 0})())}catch{o.f=n}', 'o.f'],
+  ])
+    assertRejected(setup, output)
+  for (const [setup, output] of [
+    ['let p=n*2;p=5;const r=(()=>{const q=p;return q})()', 'r+n'],
+    ['let p=n*2;const r=list.map(v=>{const q=p;return v*q})', 'r'],
+    ['const a=[n];a.push(2);const r=list.map(v=>{const [q]=a;return v*q})', 'r'],
+  ])
+    await assertLive(setup, output)
+})
+
 test('statements that edit a derived container run whenever it is rebuilt', async () => {
   for (const [setup, output] of [
     ['const a=[...list];a.sort()', 'a'],
@@ -148,7 +176,7 @@ test('strict builds reject setup writes that cannot follow reactive state', () =
     ['let c="btn";on&&(c="btn on")', 'c'],
     ['let c="";on?(c="on"):(c="off")', 'c'],
     ['let t=0;[1,2].forEach(v=>{t+=v*n})', 't'],
-    ['let k=1;try{k=n}catch{k=0}', 'k'],
+    ['let k=1;try{k=n}catch{k=0}const d=k+1', 'd'],
     // Containers that setup edits only once.
     ['const s=new Set();s.add(n)', 's.size+[...s].join()'],
     ['const m=new Map();m.set("k",n)', 'm.get("k")'],

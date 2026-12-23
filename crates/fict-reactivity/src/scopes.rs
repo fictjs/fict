@@ -8,6 +8,7 @@ use fict_hir::{
     ImportedReactiveKind, MutationEffect, ReactiveCallKind, SsaName,
 };
 
+use crate::alias::place_local;
 use crate::effects::imported_reactive_dependency;
 use crate::{
     AliasAnalysis, DependencyAnalysis, DependencyBase, DependencyPath, ShapeAnalysis, ShapeKind,
@@ -157,6 +158,11 @@ pub fn analyze_reactive_scopes(
             continue;
         };
         let kind = match shape.source {
+            ShapeSource::ImportedReactive(kind)
+                if copies_imported_value(file, function, definition.location, kind) =>
+            {
+                None
+            }
             ShapeSource::ReactiveMacro(FictMacroKind::State) => Some(ReactiveBindingKind::State),
             ShapeSource::ReactiveMacro(FictMacroKind::Memo | FictMacroKind::Async) => {
                 Some(ReactiveBindingKind::Memo)
@@ -563,6 +569,47 @@ struct BindingCandidate {
     dependencies: Vec<DependencyPath>,
     phi_sources: Vec<SsaName>,
     eligible_for_derivation: bool,
+}
+
+/// `const value = hook.member` and `const value = module.member` keep the value they read, so
+/// the declaration is derived like any other expression over the accessor. A copied store or
+/// manual async accessor is still that store or accessor.
+fn copies_imported_value(
+    file: &HirFile,
+    function: &fict_hir::HirFunction,
+    location: SsaDefinitionLocation,
+    kind: ImportedReactiveKind,
+) -> bool {
+    let SsaDefinitionLocation::Instruction { block, instruction } = location else {
+        return false;
+    };
+    let value = match function.blocks[block.as_usize()].instructions[instruction as usize].kind {
+        HirInstructionKind::Declare {
+            initializer: Some(value),
+            ..
+        }
+        | HirInstructionKind::Write { value, .. } => value,
+        _ => return false,
+    };
+    let Some(HirInstructionKind::Read { place }) = function
+        .instruction_for_result(value)
+        .map(|instruction| &instruction.kind)
+    else {
+        return false;
+    };
+    match kind {
+        ImportedReactiveKind::Signal | ImportedReactiveKind::Memo | ImportedReactiveKind::Async => {
+            !place.projections.is_empty()
+        }
+        ImportedReactiveKind::Store => {
+            let member = place_local(place.base)
+                .and_then(|local| function.locals.get(local.as_usize())?.binding)
+                .and_then(|binding| file.bindings.get(binding.as_usize())?.import.as_ref())
+                .and_then(|import| import.resolve_reactive_member(&place.projections));
+            place.projections.len() > member.map_or(1, |member| member.accessor_depth)
+        }
+        ImportedReactiveKind::Resource | ImportedReactiveKind::AsyncAccessor => false,
+    }
 }
 
 fn binding_candidates(

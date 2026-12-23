@@ -39,7 +39,7 @@ pnpm add -D @fictjs/eslint-plugin
 - `require-list-key` only checks elements returned directly from `.map(...)`.
 - `no-empty-effect` looks for identifiers captured from outer scope; empty effects or purely local work are flagged.
 - `no-memo-side-effects` warns on assignments/updates or `$effect` calls inside `$memo`.
-- `FICT-S002` is the compiler warning for state value escape (for example passing `$state` directly as a function argument), not declaration placement.
+- `FICT-S002` is the compiler hint for a state object that goes to a function, and the compiler error for a stateful hook or portal that would read it once. It does not concern declaration placement.
 - Keep compiler and ESLint diagnostics aligned for the best DX; see `docs/diagnostic-codes.md` for the full code list.
 
 ## Rule Options

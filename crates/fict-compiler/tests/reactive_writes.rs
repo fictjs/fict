@@ -57,6 +57,50 @@ fn assert_rejected(source: &str, code: &str) {
     }
 }
 
+/// The compiler cannot see what an unknown function does. That is a hint in every build, and the
+/// program compiles.
+fn assert_hint(source: &str, code: &str) {
+    for strict_guarantee in [false, true] {
+        let result =
+            compile_source_with_strict(source, CompilerOptions::default(), strict_guarantee);
+        let hint = find_error(&result, code);
+        assert_eq!(hint.severity, DiagnosticSeverity::Info, "{source}");
+        assert_eq!(hint.guarantee_class, GuaranteeClass::Advisory, "{source}");
+        assert!(!result.has_errors(), "{source}\n{:#?}", result.diagnostics);
+        assert!(!result.code.is_empty(), "{source}");
+    }
+}
+
+/// A function of this file changes an object that state holds, which strict builds reject.
+fn assert_state_edit(source: &str, edit: &str) {
+    let start = source.rfind(edit).expect("edit");
+    let span = SourceSpan::new(
+        u32::try_from(start).expect("source offset"),
+        u32::try_from(start + edit.len()).expect("source offset"),
+    );
+    for strict_guarantee in [false, true] {
+        let result =
+            compile_source_with_strict(source, CompilerOptions::default(), strict_guarantee);
+        let finding = find_error(&result, "FICT-M");
+        assert_eq!(finding.primary_span, span, "{source}\n{finding:#?}");
+        assert_eq!(
+            finding.guarantee_class,
+            GuaranteeClass::Fallback,
+            "{source}"
+        );
+        assert_eq!(
+            finding.severity,
+            if strict_guarantee {
+                DiagnosticSeverity::Error
+            } else {
+                DiagnosticSeverity::Warning
+            },
+            "{source}"
+        );
+        assert_eq!(result.code.is_empty(), strict_guarantee, "{source}");
+    }
+}
+
 #[test]
 fn rejects_alias_assignment_update_compound_capture_and_multihop_writes() {
     for source in [
@@ -326,7 +370,7 @@ fn projected_alias_mutations_follow_the_fict_m_policy() {
 }
 
 #[test]
-fn state_derived_method_calls_fail_closed_unless_the_receiver_operation_is_readonly() {
+fn state_derived_method_calls_fail_closed_unless_their_name_belongs_to_a_reading_builtin() {
     let source = r#"
         import { $state } from 'fict'
         function App() {
@@ -339,32 +383,39 @@ fn state_derived_method_calls_fail_closed_unless_the_receiver_operation_is_reado
             return current
         }
     "#;
-    let fallback = compile_source(source, CompilerOptions::default());
-    let findings = fallback
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| diagnostic.code.as_str() == "FICT-M")
-        .collect::<Vec<_>>();
-    assert_eq!(findings.len(), 3, "{:#?}", fallback.diagnostics);
-    assert!(findings.iter().all(|diagnostic| {
-        diagnostic.severity == DiagnosticSeverity::Warning
-            && diagnostic.guarantee_class == GuaranteeClass::Fallback
-    }));
-    assert!(!fallback.code.is_empty(), "{:#?}", fallback.diagnostics);
-
-    let strict = compile_source_with_strict(source, CompilerOptions::default(), true);
-    let findings = strict
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| diagnostic.code.as_str() == "FICT-M")
-        .collect::<Vec<_>>();
-    assert_eq!(findings.len(), 3, "{:#?}", strict.diagnostics);
-    assert!(
-        findings
+    for (strict_guarantee, severity) in [
+        (false, DiagnosticSeverity::Warning),
+        (true, DiagnosticSeverity::Error),
+    ] {
+        let result =
+            compile_source_with_strict(source, CompilerOptions::default(), strict_guarantee);
+        let findings = result
+            .diagnostics
             .iter()
-            .all(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
-    );
-    assert!(strict.code.is_empty());
+            .filter(|diagnostic| diagnostic.code.as_str() == "FICT-M")
+            .map(|diagnostic| {
+                let span = diagnostic.primary_span.expect("span");
+                (
+                    &source[span.start() as usize..span.end() as usize],
+                    diagnostic.severity,
+                    diagnostic.guarantee_class,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            findings,
+            [
+                ("values.set('x', 1)", severity, GuaranteeClass::Fallback),
+                (
+                    "values.get('x')",
+                    DiagnosticSeverity::Info,
+                    GuaranteeClass::Advisory
+                ),
+                ("custom.touch()", severity, GuaranteeClass::Fallback),
+            ]
+        );
+        assert_eq!(result.code.is_empty(), strict_guarantee);
+    }
 }
 
 #[test]
@@ -600,18 +651,20 @@ fn treats_direct_builtin_state_annotations_as_caller_owned_receiver_proofs() {
                 }
             "#,
         ] {
-            let rejected = compile_source_with_strict(
-                source,
+            // The receiver is not proven, but only the methods that edit an array can harm it.
+            assert_hint(source, "FICT-M");
+            let edit = compile_source_with_strict(
+                &source.replace("rows.map(row => row + 1)", "rows.reverse()"),
                 CompilerOptions {
                     optimize,
                     ..CompilerOptions::default()
                 },
                 true,
             );
-            let diagnostic = find_error(&rejected, "FICT-M");
+            let diagnostic = find_error(&edit, "FICT-M");
             assert_eq!(diagnostic.severity, DiagnosticSeverity::Error);
             assert_eq!(diagnostic.guarantee_class, GuaranteeClass::Fallback);
-            assert!(rejected.code.is_empty());
+            assert!(edit.code.is_empty());
         }
     }
 }
@@ -1705,7 +1758,7 @@ fn accepts_definitely_undefined_array_sort_comparators() {
 }
 
 #[test]
-fn rejects_reassigned_known_safe_callback_globals() {
+fn does_not_trust_reassigned_known_safe_callback_globals() {
     let accepted = compile_source_with_strict(
         r#"
             import { $state } from 'fict'
@@ -1821,15 +1874,7 @@ fn rejects_reassigned_known_safe_callback_globals() {
             }
         "#,
     ] {
-        let fallback = compile_source(source, CompilerOptions::default());
-        let diagnostic = find_error(&fallback, "FICT-R002");
-        assert_eq!(diagnostic.severity, DiagnosticSeverity::Warning);
-        assert!(!fallback.code.is_empty());
-
-        let strict = compile_source_with_strict(source, CompilerOptions::default(), true);
-        let diagnostic = find_error(&strict, "FICT-R002");
-        assert_eq!(diagnostic.severity, DiagnosticSeverity::Error);
-        assert!(strict.code.is_empty());
+        assert_hint(source, "FICT-R002");
     }
 }
 
@@ -1921,7 +1966,7 @@ fn accepts_unmodified_safe_callback_globals_through_global_objects() {
 }
 
 #[test]
-fn rejects_callback_coercions_that_can_execute_user_code() {
+fn does_not_trust_callback_coercions_that_can_execute_user_code() {
     for coercion in [
         "String",
         "Number",
@@ -1946,17 +1991,10 @@ fn rejects_callback_coercions_that_can_execute_user_code() {
                 }}
             "#
         );
-        let fallback = compile_source(&source, CompilerOptions::default());
-        let diagnostic = find_error(&fallback, "FICT-R002");
-        assert_eq!(diagnostic.severity, DiagnosticSeverity::Warning);
-
-        let strict = compile_source_with_strict(&source, CompilerOptions::default(), true);
-        let diagnostic = find_error(&strict, "FICT-R002");
-        assert_eq!(diagnostic.severity, DiagnosticSeverity::Error);
-        assert!(strict.code.is_empty());
+        assert_hint(&source, "FICT-R002");
     }
 
-    let spread = compile_source_with_strict(
+    assert_hint(
         r#"
             import { $state } from 'fict'
             function App() {
@@ -1967,12 +2005,8 @@ fn rejects_callback_coercions_that_can_execute_user_code() {
                 return rows
             }
         "#,
-        CompilerOptions::default(),
-        true,
+        "FICT-R002",
     );
-    let diagnostic = find_error(&spread, "FICT-R002");
-    assert_eq!(diagnostic.severity, DiagnosticSeverity::Error);
-    assert!(spread.code.is_empty());
 
     for coercion in [
         "String",
@@ -2000,10 +2034,7 @@ fn rejects_callback_coercions_that_can_execute_user_code() {
                 }}
             "#
         );
-        let strict = compile_source_with_strict(&source, CompilerOptions::default(), true);
-        let diagnostic = find_error(&strict, "FICT-R002");
-        assert_eq!(diagnostic.severity, DiagnosticSeverity::Error);
-        assert!(strict.code.is_empty());
+        assert_hint(&source, "FICT-R002");
     }
 
     let boolean = compile_source_with_strict(
@@ -2023,7 +2054,7 @@ fn rejects_callback_coercions_that_can_execute_user_code() {
 
 #[test]
 fn keeps_shadowed_undefined_array_sort_comparators_unresolved() {
-    let result = compile_source(
+    assert_hint(
         r#"
             import { $state } from 'fict'
             function App(undefined) {
@@ -2031,15 +2062,13 @@ fn keeps_shadowed_undefined_array_sort_comparators_unresolved() {
                 return rows.toSorted(undefined)
             }
         "#,
-        CompilerOptions::default(),
+        "FICT-R002",
     );
-    let diagnostic = find_error(&result, "FICT-R002");
-    assert_eq!(diagnostic.severity, DiagnosticSeverity::Warning);
 }
 
 #[test]
 fn keeps_capture_written_array_sort_comparators_unresolved() {
-    let result = compile_source(
+    assert_hint(
         r#"
             import { $state } from 'fict'
             function App() {
@@ -2052,10 +2081,8 @@ fn keeps_capture_written_array_sort_comparators_unresolved() {
                 return rows.toSorted(comparator)
             }
         "#,
-        CompilerOptions::default(),
+        "FICT-R002",
     );
-    let diagnostic = find_error(&result, "FICT-R002");
-    assert_eq!(diagnostic.severity, DiagnosticSeverity::Warning);
 }
 
 #[test]
@@ -2143,8 +2170,8 @@ fn resolves_reassigned_array_sort_callback_producers_at_call_sites() {
 }
 
 #[test]
-fn keeps_cross_function_array_sort_callback_writes_unresolved() {
-    for source in [
+fn follows_comparators_that_another_function_assigns() {
+    assert_state_edit(
         r#"
             import { $state } from 'fict'
             function App() {
@@ -2160,6 +2187,10 @@ fn keeps_cross_function_array_sort_callback_writes_unresolved() {
                 return rows.toSorted(comparator)
             }
         "#,
+        "left.done = true",
+    );
+    // The compiler does not find the function that the call runs.
+    for source in [
         r#"
             import { $state } from 'fict'
             function App() {
@@ -2188,14 +2219,7 @@ fn keeps_cross_function_array_sort_callback_writes_unresolved() {
             }
         "#,
     ] {
-        let fallback = compile_source(source, CompilerOptions::default());
-        let diagnostic = find_error(&fallback, "FICT-R002");
-        assert_eq!(diagnostic.severity, DiagnosticSeverity::Warning);
-
-        let strict = compile_source_with_strict(source, CompilerOptions::default(), true);
-        let diagnostic = find_error(&strict, "FICT-R002");
-        assert_eq!(diagnostic.severity, DiagnosticSeverity::Error);
-        assert!(strict.code.is_empty());
+        assert_hint(source, "FICT-R002");
     }
 }
 
@@ -2255,20 +2279,13 @@ fn keeps_extracted_array_sort_callbacks_unresolved() {
             }
         "#,
     ] {
-        let fallback = compile_source(source, CompilerOptions::default());
-        let diagnostic = find_error(&fallback, "FICT-R002");
-        assert_eq!(diagnostic.severity, DiagnosticSeverity::Warning);
-
-        let strict = compile_source_with_strict(source, CompilerOptions::default(), true);
-        let diagnostic = find_error(&strict, "FICT-R002");
-        assert_eq!(diagnostic.severity, DiagnosticSeverity::Error);
-        assert!(strict.code.is_empty());
+        assert_hint(source, "FICT-R002");
     }
 }
 
 #[test]
-fn keeps_ambiguous_array_sort_callback_bindings_unresolved() {
-    for source in [
+fn follows_every_declaration_of_an_array_sort_callback() {
+    assert_state_edit(
         r#"
             import { $state } from 'fict'
             function App() {
@@ -2283,6 +2300,10 @@ fn keeps_ambiguous_array_sort_callback_bindings_unresolved() {
                 return rows.toSorted(comparator)
             }
         "#,
+        "left.done = true",
+    );
+    // The compiler does not find the function that the call runs.
+    for source in [
         r#"
             import { $state } from 'fict'
             function App() {
@@ -2317,20 +2338,13 @@ fn keeps_ambiguous_array_sort_callback_bindings_unresolved() {
             }
         "#,
     ] {
-        let fallback = compile_source(source, CompilerOptions::default());
-        let diagnostic = find_error(&fallback, "FICT-R002");
-        assert_eq!(diagnostic.severity, DiagnosticSeverity::Warning);
-
-        let strict = compile_source_with_strict(source, CompilerOptions::default(), true);
-        let diagnostic = find_error(&strict, "FICT-R002");
-        assert_eq!(diagnostic.severity, DiagnosticSeverity::Error);
-        assert!(strict.code.is_empty());
+        assert_hint(source, "FICT-R002");
     }
 }
 
 #[test]
-fn keeps_ambiguous_callback_helper_bindings_unresolved() {
-    for source in [
+fn follows_every_declaration_of_a_callback_helper() {
+    assert_state_edit(
         r#"
             import { $state } from 'fict'
             function App() {
@@ -2347,6 +2361,10 @@ fn keeps_ambiguous_callback_helper_bindings_unresolved() {
                 return rows
             }
         "#,
+        "item",
+    );
+    // The compiler does not find the function that the call runs.
+    assert_hint(
         r#"
             import { $state } from 'fict'
             let retained
@@ -2364,23 +2382,15 @@ fn keeps_ambiguous_callback_helper_bindings_unresolved() {
                 return rows
             }
         "#,
-    ] {
-        let fallback = compile_source(source, CompilerOptions::default());
-        let diagnostic = find_error(&fallback, "FICT-R002");
-        assert_eq!(diagnostic.severity, DiagnosticSeverity::Warning);
-        assert!(!fallback.code.is_empty());
-
-        let strict = compile_source_with_strict(source, CompilerOptions::default(), true);
-        let diagnostic = find_error(&strict, "FICT-R002");
-        assert_eq!(diagnostic.severity, DiagnosticSeverity::Error);
-        assert!(strict.code.is_empty());
-    }
+        "FICT-R002",
+    );
 }
 
 #[test]
-fn keeps_reassigned_callback_helpers_unresolved() {
-    for source in [
-        r#"
+fn follows_reassigned_callback_helpers() {
+    for (source, edit) in [
+        (
+            r#"
             import { $state } from 'fict'
             function App() {
                 const rows = $state([{ done: false }])
@@ -2392,6 +2402,29 @@ fn keeps_reassigned_callback_helpers_unresolved() {
                 return rows
             }
         "#,
+            "value.done = true",
+        ),
+        (
+            r#"
+            import { $state } from 'fict'
+            function App() {
+                const rows = $state([{ done: false }])
+                rows.forEach(item => {
+                    let select = value => ({ done: false })
+                    select = value => value
+                    const alias = select(item)
+                    alias.done = true
+                })
+                return rows
+            }
+        "#,
+            "alias.done = true",
+        ),
+    ] {
+        assert_state_edit(source, edit);
+    }
+    // The compiler does not find the function that the call runs.
+    assert_hint(
         r#"
             import { $state } from 'fict'
             let retained
@@ -2405,30 +2438,8 @@ fn keeps_reassigned_callback_helpers_unresolved() {
                 return rows
             }
         "#,
-        r#"
-            import { $state } from 'fict'
-            function App() {
-                const rows = $state([{ done: false }])
-                rows.forEach(item => {
-                    let select = value => ({ done: false })
-                    select = value => value
-                    const alias = select(item)
-                    alias.done = true
-                })
-                return rows
-            }
-        "#,
-    ] {
-        let fallback = compile_source(source, CompilerOptions::default());
-        let diagnostic = find_error(&fallback, "FICT-R002");
-        assert_eq!(diagnostic.severity, DiagnosticSeverity::Warning);
-        assert!(!fallback.code.is_empty());
-
-        let strict = compile_source_with_strict(source, CompilerOptions::default(), true);
-        let diagnostic = find_error(&strict, "FICT-R002");
-        assert_eq!(diagnostic.severity, DiagnosticSeverity::Error);
-        assert!(strict.code.is_empty());
-    }
+        "FICT-R002",
+    );
 
     let write_after_call = compile_source_with_strict(
         r#"

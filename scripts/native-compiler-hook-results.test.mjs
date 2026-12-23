@@ -15,40 +15,76 @@ const native = require(
 
 const state = 'let n=$state(1);let list=$state([1,2]);bump=()=>{n++;list=[...list,n]};'
 
+const app = ({ caller, output }) => `function App(){${caller};return <p>{String(${output})}</p>}
+    export function mount(host){root=host;return render(()=><App/>,host)}
+    export function observe(){return root.textContent}`
+
 /** `hook` is the body of `useValue`, `caller` the setup of the component that renders `output`. */
-function program({ module = '', hook = '', caller, output }) {
+function program({ module = '', hook = '', ...component }) {
   return `import {$state,$store,$memo,untrack,render} from 'fict';
     let root;let bump=()=>{};export const update=()=>bump();${module}
     function useValue(){${hook}}
-    function App(){${caller};return <p>{String(${output})}</p>}
-    export function mount(host){root=host;return render(()=><App/>,host)}
-    export function observe(){return root.textContent}`
+    ${app(component)}`
 }
 
-function transform(source, strictGuarantee = true) {
+function transform(source, strictGuarantee = true, metadata = undefined) {
   const code = typeof source === 'string' ? source : program(source)
   return native.transformSync({
     filename: '/hook-results.tsx',
     moduleKind: 'commonjs',
     code,
+    ...(metadata && { metadata }),
     options: { dev: false, strictGuarantee },
   })
 }
 
 const errors = result => result.diagnostics.filter(d => d.severity === 'error')
 
-async function assertLive(source, expected) {
-  const result = transform(source)
-  const label = JSON.stringify(source)
-  assert.deepEqual(errors(result), [], label)
+async function observe(code) {
   const steps = [
     { kind: 'record', label: 'first' },
     { kind: 'call', exportName: 'update', arguments: [] },
     { kind: 'record', label: 'next' },
   ]
   const scenario = { mountExport: 'mount', observeExport: 'observe', steps }
-  const seen = (await executeDomCommonJs(result.code, scenario)).map(row => row.value)
-  assert.deepEqual(seen, expected, label)
+  return (await executeDomCommonJs(code, scenario)).map(row => row.value)
+}
+
+async function assertLive(source, expected) {
+  const result = transform(source)
+  const label = JSON.stringify(source)
+  assert.deepEqual(errors(result), [], label)
+  assert.deepEqual(await observe(result.code), expected, label)
+}
+
+/** Compiles the hook as a module of its own. The caller only knows the metadata of that module. */
+function transformModules({ hook, ...component }) {
+  const dependency = transform(`import {$state,$store,$memo} from 'fict';
+    export let bump=()=>{};export function useValue(){${hook}}`)
+  const metadata = {
+    request: './hook',
+    resolvedId: '/hook.ts',
+    status: 'resolved',
+    metadata: dependency.moduleMetadata,
+    fingerprint: 'sha256:hook',
+  }
+  const caller = transform(
+    `import {$memo,render} from 'fict';import {useValue,bump} from './hook';
+    let root;export const update=()=>bump();${app(component)}`,
+    true,
+    [metadata],
+  )
+  return [dependency, caller]
+}
+
+async function assertLiveAcrossModules(source, expected) {
+  const label = `imported: ${JSON.stringify(source)}`
+  const [dependency, caller] = transformModules(source)
+  assert.deepEqual([...errors(dependency), ...errors(caller)], [], label)
+  const code = `const hook={exports:{}};
+    (function(module,exports){${dependency.code}\n})(hook,hook.exports);
+    (function(require){${caller.code}\n})(name=>name==='./hook'?hook.exports:require(name));`
+  assert.deepEqual(await observe(code), expected, label)
 }
 
 function assertReported(source, code) {
@@ -85,6 +121,33 @@ test('state and derived values that a hook returns stay live for every kind of c
       [`[0,${value}]`, 'const value=useValue()[1]', 'value'],
     ])
       await assertLive({ hook: `${hook}return ${returned}`, caller, output }, expected)
+  }
+})
+
+test('other names of a hook result and copies of its members stay live', async () => {
+  for (const [value, expected] of [
+    ['n', ['2', '3']],
+    ['twice', ['3', '5']],
+  ]) {
+    const hook = `${state}const twice=n*2;`
+    for (const [returned, caller, output] of [
+      [`{value:${value}}`, 'const result=useValue();const same=result', 'same.value+1'],
+      [`{value:${value}}`, 'const result=useValue();let same=result', 'same.value+1'],
+      [`{value:${value}}`, 'const a=useValue();const b=a;const c=b;const {value}=c', 'value+1'],
+      [`{value:${value}}`, 'const a=useValue();const b=a;const read=()=>b.value+1', 'read()'],
+      [`{value:${value}}`, 'const a=useValue();const b=a;const next=b.value+1', 'next'],
+      [`{value:${value}}`, 'const result=useValue();const copy=result.value', 'copy+1'],
+      [`{value:${value}}`, 'const result=useValue();const copy=result.value;const c=copy', 'c+1'],
+      [`{value:${value}}`, 'const {value}=useValue();const copy=value', 'copy+1'],
+      [`[0,${value}]`, 'const result=useValue();const same=result', 'same[1]+1'],
+      [`[0,${value}]`, 'const result=useValue();const copy=result[1]', 'copy+1'],
+      [value, 'const value=useValue();const copy=value', 'copy+1'],
+      [value, 'const value=useValue();const copy=value;const read=()=>copy+1', 'read()'],
+    ]) {
+      const source = { hook: `${hook}return ${returned}`, caller, output }
+      await assertLive(source, expected)
+      await assertLiveAcrossModules(source, expected)
+    }
   }
 })
 
@@ -277,4 +340,132 @@ test('setup cannot keep the result of code that the compiler does not follow', a
     '1',
     '2',
   ])
+})
+
+const children = `const Child=props=><b>{props.result.value+1}</b>;const Copy=props=><b>{props.value+1}</b>;
+  const Call=props=><b>{props.result.twice()}</b>;const next=result=>result.value+1;
+  const useAll=()=>{const inner=useValue();return inner};const usePair=()=>({...useValue()});`
+
+/** Like `program`, with a view that can be JSX. */
+const rendered = (hook, caller, view) => `import {$state,$store,render} from 'fict';
+  let root;let bump=()=>{};export const update=()=>bump();${children}function useValue(){${hook}}
+  function App(){${caller};return <p>{${view}}</p>}
+  export function mount(host){root=host;return render(()=><App/>,host)}
+  export function observe(){return root.textContent}`
+
+test('code that receives a whole hook result cannot read its accessors', async () => {
+  const hook = `${state}return {value:n,twice:()=>n*2}`
+  for (const [caller, view] of [
+    ['const result=useValue()', '<Child result={result}/>'],
+    ['', '<Child result={useValue()}/>'],
+    ['const result=useValue()', '<Copy {...result}/>'],
+    ['const result=useValue()', 'next(result)'],
+    ['const result=useValue();const all=[result]', 'all[0].value+1'],
+    ['const result=useValue();const box={result}', 'box.result.value+1'],
+    ['const result=useValue();const box={...result}', 'box.value+1'],
+    ['const result=useValue();const same=result||{}', 'same.value+1'],
+    ['let result;result=useValue()', 'result.value+1'],
+    ['const result=useValue();const read=()=>result', 'read().value+1'],
+    // The compiler calls an accessor only where it sees the name of the member.
+    ['const result=useValue();const key="value"', 'result[key]+1'],
+  ]) {
+    const source = rendered(hook, caller, view)
+    assertReported(source, 'FICT-H002')
+    const shown = await observe(transform(source, false).code)
+    assert.notDeepEqual(shown, ['2', '3'], `${caller} => ${view}`)
+  }
+  // Every derived value is an accessor, however it reads the state.
+  for (const derived of [
+    'n',
+    'n*2',
+    'row.at',
+    'row.at*2',
+    'row["at"]',
+    '`${row.at}`',
+    'next(row.at)',
+  ])
+    assertReported(
+      rendered(
+        `${state}let row=$state({at:1});const value=${derived};return {value}`,
+        'const result=useValue()',
+        '<Child result={result}/>',
+      ),
+      'FICT-H002',
+    )
+  for (const [caller, view, expected] of [
+    ['const result=useValue()', '<Copy value={result.value}/>', ['2', '3']],
+    ['const result=useValue()', '<Child result={{value:result.value}}/>', ['2', '3']],
+    ['const {value}=useValue()', 'next({value})', ['2', '3']],
+    ['const result=useAll()', 'result.value+1', ['2', '3']],
+    ['const result=usePair()', 'result.value+1', ['2', '3']],
+    ['const result=useValue()', 'Object.keys(result).length+result.value', ['3', '4']],
+    // The DOM calls the accessor that it receives.
+    ['const result=useValue();const key="value"', 'result[key]', ['1', '2']],
+  ])
+    await assertLive(rendered(hook, caller, view), expected)
+})
+
+test('a hook result that holds only functions or stores can be passed on', async () => {
+  const caller = 'const result=useValue()'
+  for (const [returned, view, expected] of [
+    ['return {twice:()=>n*2}', '<Call result={result}/>', ['2', '4']],
+    ['const twice=()=>n*2;return {twice}', '<Call result={result}/>', ['2', '4']],
+    ['function twice(){return n*2}return {twice}', '<Call result={result}/>', ['2', '4']],
+    ['const read=()=>n*2;const twice=read;return {twice}', '<Call result={result}/>', ['2', '4']],
+    [
+      'const value=$store({at:1});bump=()=>{value.at++};return {value}',
+      '<b>{(box=>box.value.at)(result)}</b>',
+      ['1', '2'],
+    ],
+  ])
+    await assertLive(rendered(`${state}${returned}`, caller, view), expected)
+})
+
+test('setup reads a function of a hook result once', async () => {
+  for (const returned of [
+    '{total:()=>n*2,inc:()=>{n++}}',
+    '{total,inc:()=>{n++}};function total(){return n*2}',
+  ]) {
+    const hook = `${state}return ${returned}`
+    const caller = 'const {total,inc}=useValue()'
+    assertReported({ hook, caller: `${caller};const shown=total()`, output: 'shown' }, 'FICT-R006')
+    for (const [setup, output] of [
+      ['', 'total()'],
+      ['const shown=$memo(()=>total())', 'shown'],
+      ['const shown=()=>total()', 'shown()'],
+    ])
+      await assertLive({ hook, caller: `${caller};${setup}`, output }, ['2', '4'])
+  }
+})
+
+test('callers may not change the state of a hook in place', () => {
+  const hook = 'let row=$state({v:1,list:[1]});'
+  for (const [returned, setup] of [
+    ['row', 'const value=useValue()'],
+    ['row', 'const result=useValue();const value=result'],
+    ['{row}', 'const {row:value}=useValue()'],
+    ['{row}', 'const result=useValue();const value=result.row'],
+    ['[row]', 'const [value]=useValue()'],
+  ])
+    for (const [write, accepted] of [
+      ['value.v=2', 'const next={...value,v:2}'],
+      ['delete value.v', 'const {v,...rest}=value'],
+      ['value.list.push(2)', 'const next=[...value.list,2]'],
+      ['value.list.sort()', 'const next=value.list.toSorted()'],
+      ['const list=value.list;list.push(2)', 'const list=[...value.list];list.push(2)'],
+    ]) {
+      const source = code => ({
+        hook: `${hook}return ${returned}`,
+        caller: `${setup};const change=()=>{${code}}`,
+        output: 'value.v,change',
+      })
+      const label = `${returned} ${setup} ${write}`
+      const compiled = code => [transform(source(code)), transformModules(source(code))[1]]
+      for (const result of compiled(write))
+        assert.ok(
+          errors(result).some(d => d.code === 'FICT-M'),
+          `${label} ${JSON.stringify(result.diagnostics)}`,
+        )
+      for (const result of compiled(accepted)) assert.deepEqual(errors(result), [], label)
+    }
 })

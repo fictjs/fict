@@ -310,7 +310,7 @@ test('binding identities exclude authored helper-name collisions and shadowed ca
 })
 
 test('errors omit a successful-emission graph and preserve diagnostics', () => {
-  const code = `import {$state} from 'fict'; import {opaque} from 'external'; export function App(){let count=$state({n:1}); const result=opaque(count);return <span>{result}</span>}`
+  const code = `import {$state} from 'fict'; import {opaque} from 'external'; export function App(){let count=$state({n:1}); count.n=2; const result=opaque(count);return <span>{result}</span>}`
   const explained = compile(code),
     plain = compile(code, {}, false)
   assert.equal(explained.code, '')

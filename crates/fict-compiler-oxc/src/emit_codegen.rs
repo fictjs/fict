@@ -548,8 +548,9 @@ pub fn emit_program_with_trace(
             );
         }
     }
-    for binding in templates.control_flow_outputs.keys() {
-        if !rewriter.matched_control_flow_outputs.contains(binding) {
+    for (binding, (_, output)) in &templates.control_flow_outputs {
+        if !output.references.is_empty() && !rewriter.matched_control_flow_outputs.contains(binding)
+        {
             diagnostics.push(emit_error(
                 "FICT-OXC-EMIT-CONTROL-REGION",
                 "control-flow region output has no escaping source reference",
@@ -2371,34 +2372,32 @@ fn template_rewrites(emit: &EmitProgram, helper_names: &HelperNames<'_>) -> Temp
                                 output_rewrites.clone(),
                             )
                         });
-                    let duplicate_output = outputs
-                        .iter()
-                        .filter(|output| !output.references.is_empty())
-                        .any(|output| {
-                            control_flow_outputs
-                                .insert(
-                                    output.binding,
-                                    (
-                                        location,
-                                        control_flow_region::ControlFlowRegionOutputRewrite {
-                                            binding: output.binding,
-                                            name: output.name.clone(),
-                                            declaration: output
-                                                .declaration
-                                                .primary_span
-                                                .map(|span| (span.start(), span.end()))
-                                                .expect("verified control-flow output declaration"),
-                                            references: output
-                                                .references
-                                                .iter()
-                                                .filter_map(|origin| origin.primary_span)
-                                                .map(|span| (span.start(), span.end()))
-                                                .collect(),
-                                        },
-                                    ),
-                                )
-                                .is_some()
-                        });
+                    // Constant folding drops reads from the plan that the source still contains.
+                    let duplicate_output = outputs.iter().any(|output| {
+                        control_flow_outputs
+                            .insert(
+                                output.binding,
+                                (
+                                    location,
+                                    control_flow_region::ControlFlowRegionOutputRewrite {
+                                        binding: output.binding,
+                                        name: output.name.clone(),
+                                        declaration: output
+                                            .declaration
+                                            .primary_span
+                                            .map(|span| (span.start(), span.end()))
+                                            .expect("verified control-flow output declaration"),
+                                        references: output
+                                            .references
+                                            .iter()
+                                            .filter_map(|origin| origin.primary_span)
+                                            .map(|span| (span.start(), span.end()))
+                                            .collect(),
+                                    },
+                                ),
+                            )
+                            .is_some()
+                    });
                     if plan.is_none()
                         || duplicate_output
                         || control_flow_regions

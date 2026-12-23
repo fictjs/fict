@@ -4,13 +4,11 @@ This document defines the semantic contract between Fict developers and the comp
 
 For fail-closed CI boundaries and unsupported/fallback classifications, see `docs/reactivity-guarantee-matrix.md`.
 
-Note: examples that pass reactive values directly to arbitrary function arguments (for example
-`someFn(count)`) illustrate lowering semantics. With default `strictGuarantee: true`, those
-patterns surface `FICT-S002`/`FICT-R002` as build errors unless you pass explicit getters/snapshots
-or intentionally opt out in a non-production build (`strictGuarantee: false`). Unshadowed globals
-that only read their arguments are exempt, and so are proven primitive arguments: `String`, `Number`, `Boolean`, `parseInt`,
-`parseFloat`, `isNaN`, `isFinite`, the `Math` functions and `console` output methods. Production
-compilation (`NODE_ENV=production`) force-enables `strictGuarantee`.
+Note: `strictGuarantee` is on by default, and production compilation (`NODE_ENV=production`)
+force-enables it. A strict build fails when a value on the screen would silently stop following
+state. Code that stays live builds, even if the compiler cannot see all of it. Passing a reactive
+value or closure to a function of another module is such code: the compiler adds a hint
+(`FICT-S002`, `FICT-R002` or `FICT-R005` with the severity Info) and the build succeeds.
 
 ## Core Principle: Getter-Based Reactivity
 
@@ -42,24 +40,69 @@ Any binding that depends on reactive state becomes a memo accessor by default, w
 
 A `var` that can be read before initialization (including through a hoisted function), is redeclared or reassigned, or has a conditional initializer retains ordinary hoisted storage. Declare a derived value with `const` or `let` before its uses when you need reactive behavior in these cases.
 
-A reassigned `let` or `var` is ordinary storage. When one of its writes reads reactive state, or
-runs only under a reactive condition, the stored value is a one-time snapshot. Reading that local
+A top-level statement that does nothing except assign locals runs again when the state changes. The
+locals stay live wherever JSX, closures, `$memo` or `$effect` read them:
+
+```js
+let label = 'Save'
+if (busy) label = 'Saving' // live
+
+let total = 0
+for (const item of items) total += item.price // live
+
+let config = {}
+try {
+  config = JSON.parse(text) // live
+} catch {
+  config = { invalid: true }
+}
+```
+
+This works for `if`, `switch`, loops and `try` when each assigned local is declared with `let` in the
+same component or hook before the statement, and no other statement assigns it. The statement may not
+return, await, call a hook, have a visible effect or throw an error that it does not catch. Setup
+itself runs once, so it may not read the locals afterwards: write `$memo(() => label + '!')` instead of
+`const text = label + '!'`, and let a hook return a getter (`get label() { return label }`) instead of
+`{ label }`. Event handlers, listeners and cleanup code may read the locals. They get the value of the
+moment they run.
+
+Any other reassigned `let` or `var` is ordinary storage. When one of its writes reads reactive state,
+or runs only under a reactive condition, the stored value is a one-time snapshot. Reading that local
 from a reactive consumer reports `FICT-R006` under the default `strictGuarantee`, because the
 consumer would never see a new value.
 Reactive consumers are JSX children and attributes other than event handlers and `ref`,
 `$memo`/`$effect` callbacks, a component's returned value, a value a hook returns unchanged
 (directly or in a returned object or array literal), and derived `const` values those consumers
 read. The rule covers straight-line assignments, assignments that read the local itself
-(`p = Math.min(p, 100)`), short-circuit and ternary assignments (`active && (cls = 'on')`), loop
-accumulation and writes from synchronous callbacks such as `forEach`. Locals read only by setup
-code or event handlers keep ordinary JavaScript semantics, and so do snapshots taken with
-`untrack(() => value)`.
+(`p = Math.min(p, 100)`), short-circuit and ternary assignments (`active && (cls = 'on')`), and writes
+from synchronous callbacks such as `forEach`. Locals read only by setup code or event handlers keep
+ordinary JavaScript semantics, and so do snapshots taken with `untrack(() => value)`.
 
 ```js
-let total = 0
-for (const item of items) total += item.price // FICT-R006 when {total} is rendered
-const total = items.reduce((sum, item) => sum + item.price, 0) // live derived value
+let price = item.price * count
+price = Math.min(price, 100) // FICT-R006 when {price} is rendered
+const price = Math.min(item.price * count, 100) // live derived value
 ```
+
+### When A Derived Value Runs
+
+A derived value runs when something first reads it, and again when its inputs changed since the last
+read. A handler or cleanup code can be the first reader and gets the current value. The declaration
+alone does not run anything, so it must not be what starts a timer or a subscription:
+
+```js
+const timer = setInterval(tick, delay) // FICT-M003: never starts
+onDestroy(() => clearInterval(timer))
+
+$effect(() => {
+  const timer = setInterval(tick, delay) // starts again for every `delay`
+  return () => clearInterval(timer)
+})
+```
+
+To start it once with the first `delay`, read the state with `untrack(() => delay)`. A declaration that
+setup uses, as in `const socket = new WebSocket(url); socket.onmessage = show`, does run, but a new
+`url` opens another socket and leaves the old one open. Use `$effect` for it as well.
 
 ### Setup Writes
 
@@ -79,6 +122,12 @@ setup write only when both orders give the same result:
   holds it, a part taken from it, or a function that reads it. Variables of the module and storage
   that a factory function keeps for its methods follow the same rules when a component writes them
   during setup.
+- A callback counts as an edit when it writes state into the items it receives, as in
+  `each(rows, row => { row.active = row.id === selected })`. Compute new items instead:
+  `const shown = rows.map(row => ({ ...row, active: row.id === selected }))`.
+- A setup statement that reads state, such as `track(count)`, runs again after every change. It is
+  reported when each run builds on the previous one or undoes what a later statement stored, and a
+  consumer shows the result.
 - Storage that only one local function uses is accepted when no later call can tell that an earlier
   one ran. Caches keyed by their arguments, a remembered last argument and result, and scratch
   buffers that every call empties qualify. A running total does not.
@@ -96,10 +145,67 @@ const seen = new Set([id]) // live derived value
 ```
 
 A `const` whose initializer is itself an assignment (`const result = (total = count)`) keeps the
-value of setup, because running it again would repeat the write. So does a `const` that calls code
-whose reads the compiler does not follow, such as a method of a class declared in the component, a
-generator, or a function that a hook returned. Both report `FICT-R006` when a reactive consumer
-reads them. The same call is live inside JSX, where it runs again after each change.
+value of setup, because running it again would repeat the write. It reports `FICT-R006` when a
+reactive consumer reads it.
+
+### Code The Compiler Does Not Follow
+
+A call in setup becomes live through the state that its arguments read. `const label = format(count)`
+runs again for every `count`, whatever `format` does. A closure hides the state:
+
+```js
+const label = format(() => count) // FICT-R006 when {label} is rendered
+```
+
+Setup runs this once, and the compiler cannot see what `format` reads. The same is true for methods
+and fields of a class declared in the component, generators, functions and getters taken from the
+result of a hook, and local factories that cache what a getter returned. Say explicitly what you
+want:
+
+```js
+const label = $memo(() => format(() => count)) // live
+return <p>{format(() => count)}</p> // live
+const first = untrack(() => format(() => count)) // the value of setup
+```
+
+Some calls need nothing of this, because their result does not depend on what the closure reads:
+callbacks that return nothing (`const stop = poll(() => { save(count) })`), the wrappers of functions
+named `debounce` and `throttle`, and local functions that only call the closure later
+(`const make = get => () => get() * 2`).
+
+The compiler follows functions of the same file. A function that only computes its result gives you
+a derived value. A function that also changes something outside of itself runs once, where setup
+calls it:
+
+```js
+const sum = (list, f) => list.reduce((total, item) => total + f(item), 0)
+const total = sum(rows, row => row.price * rate) // live derived value
+
+const listeners = new Set()
+function listen(f) {
+  listeners.add(f)
+  return () => listeners.delete(f)
+}
+const stop = listen(() => save(count)) // runs once; `save` receives the current value
+
+const cache = new Map()
+function remember(key, f) {
+  if (!cache.has(key)) cache.set(key, f())
+  return cache.get(key)
+}
+const label = remember('label', () => count * 2) // FICT-R006 when {label} is rendered
+```
+
+The same holds for a closure that an object or a class of the file keeps: `bus.on(() => count)` is
+accepted, but `const first = bus.emit()` in setup reports `FICT-R006` when `emit` returns what the
+closure answered.
+
+Two cases look live and are not reported:
+
+- An object of another module that received the closure in an earlier call, as in
+  `queue.add(() => count); const first = queue.run()`. The hint at the closure is the only sign.
+- A variable of the module that a derived value changes, or that setup changes after a derived value
+  has read it. Keep such values in the component, where the compiler checks them.
 
 ### Hook Results
 
@@ -121,6 +227,17 @@ A caller keeps the accessors live by declaring the result, a destructured member
 member: `const { total } = useCart()` and `const total = useCart().total` both work. An expression
 that calls the hook and reads the accessor in one step, such as `useCart().total + 1`, reads it only
 during setup and reports `FICT-R006`.
+
+Functions and getters are different from accessors. `const { total } = useCart()` with
+`total: () => sum(items)` gives you a function that reads the current value each time it runs, so
+`{total()}` in JSX is live and `const sum = total()` in setup keeps the first result (`FICT-R006`).
+Module metadata does not describe such functions, so for a hook of another module the compiler
+only reports this when the hook received a closure. Use JSX or `$memo(() => total())` there.
+
+The result itself can have other names (`const same = cart`) and can be returned from another hook.
+It cannot be passed on as a whole, because the receiver would get accessor functions instead of
+values. `<Summary cart={cart} />`, `format(cart)` and `{ ...cart }` report `FICT-H002` when `cart`
+contains accessors. Pass the members, or let the hook return a `$store`.
 
 A hook without state of its own that is only called in its own file, such as
 `const useDouble = value => value * 2`, runs again when its arguments change. These rules do not
@@ -189,9 +306,11 @@ const onClick = () => console.log(count()) // reads latest value each call
 - Event handlers are stable references
 - No need for `useCallback` or `stableCallback`
 - Each handler invocation reads the current value
-- Unknown callback hosts and async boundaries are not part of this guarantee. Passing a reactive
-  closure to an arbitrary function, object callback slot, or `Promise.then` / `catch` / `finally`
-  surfaces `FICT-R002` / `FICT-R005` under default `strictGuarantee: true`.
+- A closure that goes to other code, such as `subscribe(() => count)`, reads the current value
+  whenever that code runs it
+- An `$effect` or `$memo` callback subscribes only to what it reads while it runs. A state that is
+  read only after an `await`, or only in a function passed to `setTimeout` or `.then()`, does not run
+  the callback again. `FICT-R005` reports this as an error; read the state into a local first
 
 ---
 
@@ -218,17 +337,18 @@ const result = compute(count()) // getter called at call site
 
 The callee receives a plain value. Reactivity is handled by the caller expanding the getter. This is simpler and more predictable than trying to infer purity across function boundaries.
 
-With default `strictGuarantee: true`, arbitrary call-site expansion is fail-closed when the compiler
-cannot prove the boundary is safe. Passing reactive state or derived values to an unknown function
-can surface `FICT-S002` or `FICT-R002`. To pass a one-time value, use `untrack(() => count)`.
-For live updates, keep the call inside a supported Fict or iterator callback. A proven primitive value is a
-copy the callee cannot keep or mutate, so `fmt(count)` and `fmt(count + 1)` are accepted for any
-callee. Primitive coercions, `Math` functions and `console` output methods read their arguments
-without keeping them, so `String(count)` or `console.log(count)` is accepted for any value.
+The call runs again when an argument changes, so its result stays live for every callee. What the
+compiler cannot check is whether the callee keeps an object it receives or changes it in place. When
+the argument is not a proven primitive, a hint (`FICT-S002` or `FICT-R002`) says so. The build
+succeeds. To pass a one-time value, use `untrack(() => count)`.
+
+Two kinds of calls read their argument only once, and `FICT-S002` reports them as errors: a hook with
+state of its own that receives a reactive value, and `createPortal` with a target from state.
 
 To give a hook in the same module a live value, pass a getter: `useDouble(() => count)`.
-This is accepted when the hook only calls the getter from a function or object getter it
-returns, or from a top-level `$memo` or `$effect` callback, so every read stays tracked.
+The hook should read it in a function or object getter that it returns, or in a `$memo` or `$effect`
+callback, so every read stays tracked. A value that the hook computes from the getter once, as in
+`const first = get()`, reports `FICT-R006` when a reactive consumer shows it.
 
 ---
 
@@ -295,6 +415,10 @@ return (
 )
 ```
 
+A `try` statement that only assigns locals runs again and handles later errors as well. Around JSX or
+a derived `const`, `try`/`catch` only handles the errors of the first run. An error after a later
+change goes to the nearest `ErrorBoundary`.
+
 Control flow conditions that read reactive values automatically trigger re-evaluation when those values change. This is done by wrapping reactive tests in effects/scopes so updates are scheduled through the reactive system (not by re-running the function ad hoc).
 
 ---
@@ -359,6 +483,7 @@ return items.map(item => <Li key={item.id}>{item.name}</Li>)
 | Pattern                | Support | Notes                               |
 | ---------------------- | ------- | ----------------------------------- |
 | `const x = count`      | ✅      | Memo accessor (`x()`)               |
+| `if (a) label = 'b'`   | ✅      | Live when it only assigns locals    |
 | `const { x } = props`  | ✅      | Auto-converted to prop getter       |
 | `obj.a.b.c`            | ⚠️      | Coarse tracking for `$state` object |
 | `obj[dynamicKey]`      | ⚠️      | Coarse tracking (whole object)      |
@@ -415,13 +540,15 @@ Dynamic property access tracks the whole object. If this causes too many updates
 
 ### Q: Can I use async/await in effects?
 
-Yes, but be aware that only synchronous reads in the first tick establish dependencies:
+Yes, but only reads before the first `await` establish dependencies. `FICT-R005` reports a state that
+the effect reads only after it:
 
 ```js
 $effect(async () => {
-  console.log(count)  // tracked
+  const query = text // tracked
   await fetch(...)
-  console.log(other)  // NOT tracked (after await)
+  console.log(query) // the value that started this run
+  console.log(other) // FICT-R005: `other` is not tracked
 })
 ```
 

@@ -53,9 +53,10 @@ producer: recreating a pending child on every replay would prevent it from ever
 becoming available. Direct nested construction reports `FICT-ASYNC-NESTED`.
 Read an existing async dependency or return composed Promises instead.
 The compiler rejects an async/generator producer instead of implying that reads
-after suspension will restart it. Capturing a reactive closure for an unknown
-host still triggers the existing escape diagnostics. Passing a mutable state
-object to an opaque fetch helper still needs a separate boundary proof.
+after suspension will restart it. A state that the producer reads only in a
+callback which runs later, such as `load().then(() => page)`, reports `FICT-R005`
+for the same reason: read it into a local first. Passing a state object to a
+fetch helper is accepted, with a hint, because the helper could change it.
 
 The producer's synchronous argument boundary accepts proven primitive
 component-local inputs. It does not make mutable object identities or retained

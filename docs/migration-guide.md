@@ -164,28 +164,28 @@ does not graduate it or make it a Core default.
 ### Audited Babel 0.28 behavior differences
 
 The Rust compiler is not a byte-for-byte Babel emitter. The reviewed 1,950-case
-compile corpus currently has 48 reviewed success/error status differences:
-34 inputs accepted by Babel are rejected by Rust, and 14 inputs rejected by
-Babel are accepted by Rust. The 14 Rust acceptances are individually reviewed:
-9 are capability claims, and no release-blocking regression remains. A
+compile corpus currently has 51 reviewed success/error status differences:
+30 inputs accepted by Babel are rejected by Rust, and 21 inputs rejected by
+Babel are accepted by Rust. The 21 Rust acceptances are individually reviewed:
+16 are capability claims, and no release-blocking regression remains. A
 successful code emission is never by itself evidence of compatible runtime
 behavior.
 
-| Compatibility policy             | Count | Native behavior and migration action                                                                                                                                                                       |
-| -------------------------------- | ----: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `narrow-component-role`          |    19 | Component-context macros require a recognized component or hook owner. Anonymous default components and statically resolved JSX member components qualify.                                                 |
-| `html-tree-construction`         |     1 | Move block elements outside paragraphs and provide explicit sections for dynamic table rows and columns.                                                                                                   |
-| `structured-hook-return`         |     7 | Structured same-module hook results enforce readonly and setter rules. Keep mutation inside the hook, or expose an explicit supported setter instead of writing through a returned readonly accessor.      |
-| `standard-decorator-fail-closed` |     3 | Standard decorators must be lowered by a target-compatible transform before native Fict compilation, or removed; raw decorator syntax is never emitted as successful JavaScript.                           |
-| `strict-reactivity-fail-closed`  |     4 | `strictGuarantee` rejects statement control flow that needs an R006 region fallback. Refactor the branch into guaranteed JSX expressions, or explicitly use non-strict compilation and review the warning. |
-| `genuine-capability-expansion`   |     9 | Executable runtime oracles prove the supported enum and control-flow behavior, local primitive consumers and live computed field reads.                                                                    |
-| `intentional-runtime-error`      |     1 | Rust preserves ordinary JavaScript TDZ failure. This is runtime-semantics evidence, not a compiler capability claim.                                                                                       |
-| `validation-regression`          |     0 | Rust again rejects writes through reactive aliases and compiler-managed derived values; no reviewed validation regression remains.                                                                         |
-| `fallback-only`                  |     3 | Rust emits a structured `FICT-R006` fallback diagnostic. Do not rely on this as guaranteed fine-grained lowering.                                                                                          |
-| `reactive-equivalence-required`  |     0 | Reactive hook loop outputs now execute inside one live memo region; the audited result updates from `01` to `0123` after its state bound changes from 2 to 4.                                              |
-| `intentional-breaking-policy`    |     1 | Rust intentionally removes the audited Babel warning behavior. Treat this as a diagnostic-policy migration, not a capability.                                                                              |
+| Compatibility policy             | Count | Native behavior and migration action                                                                                                                                                                                    |
+| -------------------------------- | ----: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `narrow-component-role`          |    19 | Component-context macros require a recognized component or hook owner. Anonymous default components and statically resolved JSX member components qualify.                                                              |
+| `html-tree-construction`         |     1 | Move block elements outside paragraphs and provide explicit sections for dynamic table rows and columns.                                                                                                                |
+| `structured-hook-return`         |     7 | Structured same-module hook results enforce readonly and setter rules. Keep mutation inside the hook, or expose an explicit supported setter instead of writing through a returned readonly accessor.                   |
+| `standard-decorator-fail-closed` |     3 | Standard decorators must be lowered by a target-compatible transform before native Fict compilation, or removed; raw decorator syntax is never emitted as successful JavaScript.                                        |
+| `strict-reactivity-fail-closed`  |     0 | `strictGuarantee` rejects statement control flow that does more than assign locals or whose result setup code reads. Move side effects into `$effect`, or explicitly use non-strict compilation and review the warning. |
+| `genuine-capability-expansion`   |    16 | Executable runtime oracles prove the supported enum and control-flow behavior, local primitive consumers, live computed field reads, native spreads, and reactive values and closures passed to other code.             |
+| `intentional-runtime-error`      |     1 | Rust preserves ordinary JavaScript TDZ failure. This is runtime-semantics evidence, not a compiler capability claim.                                                                                                    |
+| `validation-regression`          |     0 | Rust again rejects writes through reactive aliases and compiler-managed derived values; no reviewed validation regression remains.                                                                                      |
+| `fallback-only`                  |     3 | Rust emits a structured `FICT-R006` fallback diagnostic. Do not rely on this as guaranteed fine-grained lowering.                                                                                                       |
+| `reactive-equivalence-required`  |     0 | Reactive hook loop outputs now execute inside one live memo region; the audited result updates from `01` to `0123` after its state bound changes from 2 to 4.                                                           |
+| `intentional-breaking-policy`    |     1 | Rust intentionally removes the audited Babel warning behavior. Treat this as a diagnostic-policy migration, not a capability.                                                                                           |
 
-All 34 Babel-success/Rust-error inputs have final decisions; they are not an
+All 30 Babel-success/Rust-error inputs have final decisions; they are not an
 unclassified parity backlog:
 
 - The 19 `narrow-component-role` and 7 `structured-hook-return` inputs are a
@@ -195,10 +195,10 @@ unclassified parity backlog:
 - The 3 `standard-decorator-fail-closed` inputs
   `requires-upstream-transform`. Feed the native compiler decorator-free output;
   raw standard-decorator support is not part of the stable input contract.
-- The 4 `strict-reactivity-fail-closed` inputs are a
-  `permanent-strict-fail-closed-contract`. Refactor the source for guaranteed
-  lowering, or deliberately opt into the non-strict R006 fallback outside
-  production.
+- `strict-reactivity-fail-closed` stays a
+  `permanent-strict-fail-closed-contract` for control flow that the compiler
+  cannot run again. The 4 inputs that it used to cover only assign locals and
+  now run in a live memo region.
 - The `html-tree-construction` input nests a block element inside a paragraph.
   Move the block outside the paragraph so server rendering and hydration use
   the same DOM tree.
@@ -208,9 +208,9 @@ condition are explicit—not because Rust reproduces Babel acceptance. The
 machine-readable source of truth is
 `scripts/fixtures/compiler_rust_rejection_reviews.json`; generation and CI map
 every Babel-success/Rust-error corpus row to one of these five decisions and
-enforce the 19/7/3/4/1 counts.
+enforce the 19/7/3/0/1 counts.
 
-The source of truth for all 14 Rust acceptance reviews is
+The source of truth for all 21 Rust acceptance reviews is
 `scripts/fixtures/compiler_rust_acceptance_reviews.json`. Every row records its
 owner, rationale, final plan, removal condition, and release disposition. The
 compiler release verifier rejects any remaining `validation-regression` or
@@ -222,9 +222,10 @@ all 29 affected Babel 0.28 test files unchanged (147 suites, 1,917 tests),
 associates 1,444 executions with 212 callsites, and records explicit reasons for
 the two sites that cannot enter the compiler. Their 1,222 deduplicated native
 requests are replayed in CI with status, diagnostic, output-hash, and
-determinism checks. Of the twelve reviewed status transitions, seven are Rust
+determinism checks. Of the 59 reviewed status transitions, 5 are Rust
 rejections covering macro placement, hook returns and HTML nesting. The other
-five are `genuine-capability-expansion` and `intentional-runtime-error` acceptances.
+54 are acceptances: 46 pass a reactive value or closure to other code or spread
+an object into a native element, which strict builds explain with a hint.
 
 This closes the compiler-invocation regression gap without overstating the
 claim: the replay executes the old assertions during generation, but it does
@@ -256,9 +257,10 @@ counter.count(1) // counter.setCount(1) also updates the signal
 // Before native compilation, run your target decorator transform or remove @sealed.
 class Service {}
 
-// strict-reactivity-fail-closed: prefer a guaranteed expression branch.
-const heading = count > 0 ? `${count} items` : 'empty'
-// A statement branch assigning `heading` requires the non-strict R006 region fallback.
+// strict-reactivity-fail-closed: a branch that only assigns locals runs again.
+let heading = 'empty'
+if (count > 0) heading = `${count} items`
+// Adding `track(heading)` to the branch is an R006 error. Side effects belong in `$effect`.
 
 // html-tree-construction: give dynamic rows an explicit table section.
 const table = (
@@ -494,19 +496,20 @@ escape hatches. In application components, prefer `$state` and `$store`.
 
 ## Patterns That Need Rewrites
 
-| Pattern                              | Rewrite                                                     |
-| ------------------------------------ | ----------------------------------------------------------- |
-| Mutating nested `$state` objects     | Reassign immutably, or use `$store` for direct deep writes  |
-| Dynamic object keys from user input  | Narrow keys, use `$store`, or isolate in an explicit helper |
-| Passing state into black-box helpers | Use `untrack` for snapshots or a Fict-aware callback API    |
-| Native element rest spreads          | Prefer explicit props or `mergeProps`                       |
-| Component definitions inside render  | Move components to module scope or a stable factory         |
-| List rendering without keys          | Add stable keys from data, not array indexes                |
+| Pattern                                                         | Rewrite                                                       |
+| --------------------------------------------------------------- | ------------------------------------------------------------- |
+| Mutating nested `$state` objects                                | Reassign immutably, or use `$store` for direct deep writes    |
+| Writing a dynamic key of a `$state` object                      | `form = { ...form, [key]: value }`, or use `$store`           |
+| Reassigning a local step by step (`p = n * 2; p = p + 1`)       | One derived `const`                                           |
+| Reading state after an `await` or in a timeout inside `$effect` | Read it into a local before                                   |
+| Setup value from a helper that receives a closure over state    | `$memo(() => helper(() => value))`                            |
+| Passing a state value to a hook that keeps state                | Pass a getter, or `untrack(() => value)` for an initial value |
+| Passing a whole hook result to a component or function          | Pass the members that it needs, or return a `$store`          |
+| Component definitions inside render                             | Move components to module scope or a stable factory           |
+| List rendering without keys                                     | Add stable keys from data, not array indexes                  |
 
-If `FICT-R005` flags a list callback that reads another prop, bind the source
-array to a local with a direct `readonly Item[]` annotation and call `map` on
-that binding. The [collection receiver examples](./collection-receiver-contract.md#prop-aliases-in-callbacks)
-show both the diagnostic and the supported rewrite.
+Passing state to helpers (`formatPrice(price)`), forwarding rest props to native elements and reading a
+dynamic key need no rewrite. The compiler may add a hint, which does not block the build.
 
 ## Migration Exit Criteria
 

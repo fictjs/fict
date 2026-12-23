@@ -293,7 +293,9 @@ impl<'a> LetSnapshots<'_, 'a> {
                 continue;
             };
             // A hook recomputes the locals a construct assigns, never the fields it edits.
-            if !hook && self.in_region_control_flow(node.id(), hook) {
+            if !hook && self.in_region_control_flow(node.id(), home)
+                || self.in_live_region(nodes.get_node(root).kind().span())
+            {
                 continue;
             }
             let site = node.kind().span();
@@ -323,19 +325,19 @@ impl<'a> LetSnapshots<'_, 'a> {
                 }
                 // Repeating a protected definition can throw without a reader.
                 let restored = matches!(&key, Property::Data(k) | Property::Hidden(k) if replayed.is_some_and(|keys| keys.contains(k)));
-                let sites = self.setup_sites(node.id(), home, (!restored).then_some(value));
-                if !sites.is_empty()
-                    && (protected
-                        || self.follow_transfers(
-                            home,
-                            hook,
-                            sites
-                                .into_iter()
-                                .map(|start| (Storage::Field(root, key.clone()), start, None))
-                                .collect(),
-                        ))
-                    && emitted.insert(node.id())
-                {
+                let stale = self.find_stale(hook, || {
+                    let sites = self.setup_sites(node.id(), home, (!restored).then_some(value));
+                    let start = |site| (Storage::Field(root, key.clone()), site, None);
+                    let read = !sites.is_empty()
+                        && (protected
+                            || self.follow_transfers(
+                                home,
+                                hook,
+                                sites.into_iter().map(start).collect(),
+                            ));
+                    read.then_some(())
+                });
+                if stale.is_some() && emitted.insert(node.id()) {
                     diagnostics.push(snapshot_diagnostic(site, protected));
                 }
             }
@@ -480,7 +482,7 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     // A spread takes its own snapshot. Later edits of the original cannot
     // update the copy. Object spread enumerates keys, array spread uses indices.
-    fn copied_slot(&self, id: NodeId, key: &str, enumerable: bool) -> Option<String> {
+    pub(super) fn copied_slot(&self, id: NodeId, key: &str, enumerable: bool) -> Option<String> {
         use literal_members::{array_writes, stored};
         let nodes = self.semantic.nodes();
         let AstKind::SpreadElement(s) = nodes.get_node(id).kind() else {
@@ -638,7 +640,11 @@ impl<'a> LetSnapshots<'_, 'a> {
                 continue;
             }
             match usage {
-                Use::Binding(symbol) => pending.push((Storage::Local(symbol), span.end, reader)),
+                Use::Binding(symbol) => {
+                    for position in self.filled_at(id, home, start..=end) {
+                        pending.push((Storage::Local(symbol), position, reader));
+                    }
+                }
                 Use::Argument(access) => {
                     // Only transfers out of the helper matter on this path.
                     self.is_consumer_read(

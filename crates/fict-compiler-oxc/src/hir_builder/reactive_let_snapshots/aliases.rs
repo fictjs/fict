@@ -37,8 +37,9 @@ impl Relation {
     fn then(self, next: Self) -> Self {
         match (self, next) {
             (Self::Same, relation) | (relation, Self::Same) => relation,
-            (Self::Part, Self::Part | Self::Copy) => Self::Part,
-            (Self::Holder | Self::Copy, Self::Holder) => Self::Holder,
+            // Code that receives `store.rows` can return anything inside it, but not `store`.
+            (Self::Part, Self::Part | Self::Copy) | (Self::Any, Self::Part) => Self::Part,
+            (Self::Holder | Self::Copy, Self::Holder) | (Self::Holder, Self::Any) => Self::Holder,
             (Self::Holder | Self::Copy, Self::Part | Self::Copy) => Self::Copy,
             (Self::Any, _) | (_, Self::Any) | (Self::Part, Self::Holder) => Self::Any,
         }
@@ -58,13 +59,18 @@ impl Relation {
 
 /// A local that shares objects with a value.
 #[derive(Clone)]
-struct Source {
-    symbol: SymbolId,
+pub(super) struct Source {
+    pub(super) symbol: SymbolId,
     relation: Relation,
     /// The first property on the way from the local to the shared object, when it is known.
     key: Option<String>,
     /// The same for the way from the value.
     slot: Option<String>,
+    /// The calls whose results lead from the value to the local, the outermost first.
+    calls: Vec<NodeId>,
+    /// How many of the calls around it do not count, because the local is outside of them and
+    /// `this` names it.
+    outside: usize,
 }
 
 impl Source {
@@ -74,6 +80,8 @@ impl Source {
             relation: Relation::Same,
             key: None,
             slot: None,
+            calls: Vec::new(),
+            outside: 0,
         }
     }
 
@@ -100,10 +108,93 @@ pub(super) struct Reach {
     pub(super) keys: Option<Vec<String>>,
 }
 
-/// For each local, the locals that share objects with it. The keys are the first property on the
-/// way to the shared object, from the other local and from this one.
-pub(super) type Links =
-    BTreeMap<SymbolId, Vec<(SymbolId, Relation, Option<String>, Option<String>)>>;
+impl Reach {
+    /// Where the edited object is in the local at the other end of `link`.
+    fn through(&self, link: &Link) -> impl Iterator<Item = Self> {
+        let other = matches!((&self.keys, &link.slot), (Some(keys), Some(slot))
+            if self.inside && !keys.contains(slot));
+        let positions = if other {
+            &[]
+        } else {
+            link.relation.positions(self.inside)
+        };
+        positions.iter().map(|&inside| Self {
+            symbol: link.symbol,
+            inside,
+            keys: match link.relation {
+                Relation::Same => self.keys.clone(),
+                _ if inside => link.key.clone().map(|key| vec![key]),
+                _ => None,
+            },
+        })
+    }
+}
+
+/// Another local that shares objects with a local.
+#[derive(Clone)]
+pub(super) struct Link {
+    pub(super) symbol: SymbolId,
+    relation: Relation,
+    /// The first property on the way to the shared object, from the other local.
+    key: Option<String>,
+    /// The same from this local.
+    slot: Option<String>,
+    /// Whether the object goes from this local to the other one.
+    forward: bool,
+    /// Whether an edit put it into the value of the other local.
+    stored: bool,
+    /// The calls that the object leaves on the way to the other local, the outermost first.
+    leaves: Vec<NodeId>,
+    /// Whether it leaves them as their result. Otherwise an argument provided it.
+    returned: bool,
+    /// The calls that it then enters.
+    enters: Vec<NodeId>,
+}
+
+pub(super) type Links = BTreeMap<SymbolId, Vec<Link>>;
+
+/// The calls that a search has entered.
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Calls {
+    entered: Vec<NodeId>,
+    /// Whether nothing tells which run of the function below these calls it is. Otherwise the
+    /// edit belongs to that run.
+    unknown: bool,
+}
+
+impl Calls {
+    /// Longer chains belong to recursive functions.
+    const MAX_DEPTH: usize = 4;
+
+    fn unknown() -> Self {
+        Self {
+            entered: Vec::new(),
+            unknown: true,
+        }
+    }
+
+    fn enter(mut self, calls: &[NodeId]) -> Self {
+        self.entered.extend(calls);
+        if self.entered.len() > Self::MAX_DEPTH {
+            return Self::unknown();
+        }
+        self
+    }
+
+    /// Follow an object to the other end of `link`. One that a call returned can only be found
+    /// where that call stands, and the run that edited it has finished before anything else
+    /// receives it.
+    fn follow(mut self, link: &Link) -> Option<Self> {
+        for call in link.leaves.iter().rev() {
+            match self.entered.pop() {
+                Some(entered) if entered != *call => return None,
+                None if !self.unknown && link.returned => return None,
+                _ => {}
+            }
+        }
+        Some(self.enter(&link.enters))
+    }
+}
 
 /// Methods whose result is a primitive or nothing, and that do not keep their arguments.
 fn returns_no_object(method: &str) -> bool {
@@ -167,7 +258,11 @@ impl<'a> Sources<'_, '_, 'a> {
             }
             Expression::ThisExpression(this) => {
                 if let Some(receiver) = self.receivers.pop() {
+                    let first = self.found.len();
                     self.same(receiver);
+                    for source in &mut self.found[first..] {
+                        source.outside += 1;
+                    }
                     self.receivers.push(receiver);
                 } else {
                     let names = self.analysis.literal_of_method(this.node_id.get());
@@ -214,7 +309,10 @@ impl<'a> Sources<'_, '_, 'a> {
             }
             Expression::AssignmentExpression(e) => {
                 self.same(&e.right);
-                if let Some(member) = assignment_target_member(&e.left) {
+                if let AssignmentTarget::AssignmentTargetIdentifier(id) = &e.left {
+                    let symbol = identifier_symbol(semantic.scoping(), id);
+                    self.found.extend(symbol.map(Source::named));
+                } else if let Some(member) = assignment_target_member(&e.left) {
                     self.member(member);
                 }
             }
@@ -252,7 +350,7 @@ impl<'a> Sources<'_, '_, 'a> {
             literal_members::access(self.analysis.semantic, member, PropertyKind::Get)
         {
             self.receivers.push(member.object());
-            self.returned(getter, Relation::Same);
+            self.returned(getter, Relation::Same, member.node_id());
             self.receivers.pop();
         }
         let first = self.found.len();
@@ -306,7 +404,7 @@ impl<'a> Sources<'_, '_, 'a> {
             return;
         }
         // The parameters of a local function are linked to the arguments of each call.
-        if self.returned(&call.callee, Relation::Same) {
+        if self.returned(&call.callee, Relation::Same, call.node_id()) {
             return;
         }
         let Some(member) = call.callee.get_member_expr() else {
@@ -336,13 +434,13 @@ impl<'a> Sources<'_, '_, 'a> {
         self.arguments(call, 0, arguments);
         if matches!(method, "map" | "flatMap") {
             for callback in call.arguments.iter().filter_map(Argument::as_expression) {
-                self.returned(callback, Relation::Holder);
+                self.returned(callback, Relation::Holder, call.node_id());
             }
         }
     }
 
-    /// Add what a local function returns, if `callee` is one.
-    fn returned(&mut self, callee: &'a Expression<'a>, relation: Relation) -> bool {
+    /// Add what a local function returns to `call`, if `callee` is one.
+    fn returned(&mut self, callee: &'a Expression<'a>, relation: Relation, call: NodeId) -> bool {
         let semantic = self.analysis.semantic;
         let Some(function) = literal_members::callable(semantic, callee) else {
             return false;
@@ -356,8 +454,20 @@ impl<'a> Sources<'_, '_, 'a> {
         };
         let receiver = callee.get_member_expr().map(MemberExpression::object);
         self.receivers.extend(receiver);
+        let first = self.found.len();
         for value in results {
             self.add(value, relation, None);
+        }
+        for source in &mut self.found[first..] {
+            if source.outside > 0 {
+                source.outside -= 1;
+                continue;
+            }
+            // The function can also return a local that is declared around it.
+            let declaration = semantic.symbol_declaration(source.symbol).kind().span();
+            if !source.calls.is_empty() || function.span().contains_inclusive(declaration) {
+                source.calls.insert(0, call);
+            }
         }
         if receiver.is_some() {
             self.receivers.pop();
@@ -368,7 +478,7 @@ impl<'a> Sources<'_, '_, 'a> {
 
 impl<'a> LetSnapshots<'_, 'a> {
     /// The locals that share objects with `value`.
-    fn sources(&self, value: &'a Expression<'a>) -> Vec<Source> {
+    pub(super) fn sources(&self, value: &'a Expression<'a>) -> Vec<Source> {
         let mut sources = Sources {
             analysis: self,
             functions: BTreeSet::new(),
@@ -380,17 +490,20 @@ impl<'a> LetSnapshots<'_, 'a> {
     }
 
     /// The locals that hold the object literal whose method uses `this`.
-    fn literal_of_method(&self, this: NodeId) -> &[SymbolId] {
+    pub(super) fn literal_of_method(&self, this: NodeId) -> &[SymbolId] {
+        self.literal_around(this)
+            .and_then(|literal| self.holders().get(&literal))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The object literal whose method uses `this`.
+    pub(super) fn literal_around(&self, this: NodeId) -> Option<NodeId> {
         let nodes = self.semantic.nodes();
         nodes
             .ancestors(this)
             .find(|n| matches!(n.kind(), AstKind::Function(_)))
             .filter(|method| matches!(nodes.parent_kind(method.id()), AstKind::ObjectProperty(_)))
-            .and_then(|method| {
-                let literal = nodes.parent_id(nodes.parent_id(method.id()));
-                self.holders().get(&literal)
-            })
-            .map_or(&[], Vec::as_slice)
+            .map(|method| nodes.parent_id(nodes.parent_id(method.id())))
     }
 
     /// Whether the methods of `receiver` are functions of this file, or those of a function.
@@ -402,27 +515,47 @@ impl<'a> LetSnapshots<'_, 'a> {
     }
 
     /// Every pair of locals that can share objects.
-    fn links(&self) -> &Links {
+    pub(super) fn links(&self) -> &Links {
         self.links.get_or_init(|| {
             let mut links = Links::new();
-            let mut link = |local: SymbolId, source: Source| {
+            // `outer` are the calls between the local and the place that names the source.
+            let mut link = |local: SymbolId, outer: Outer, source: Source, stored: bool| {
                 if local != source.symbol {
                     let Source {
                         symbol,
                         relation,
                         key,
                         slot,
+                        calls,
+                        ..
                     } = source;
-                    links.entry(local).or_default().push((
+                    let (outer, returned) = match outer {
+                        Outer::None => (Vec::new(), false),
+                        Outer::Argument(call) => (vec![call], false),
+                        Outer::Results(calls) => (calls, true),
+                    };
+                    links.entry(local).or_default().push(Link {
                         symbol,
                         relation,
-                        key.clone(),
-                        slot.clone(),
-                    ));
-                    links
-                        .entry(symbol)
-                        .or_default()
-                        .push((local, relation.inverse(), slot, key));
+                        key: key.clone(),
+                        slot: slot.clone(),
+                        forward: false,
+                        stored,
+                        leaves: outer.clone(),
+                        returned,
+                        enters: calls.clone(),
+                    });
+                    links.entry(symbol).or_default().push(Link {
+                        symbol: local,
+                        relation: relation.inverse(),
+                        key: slot,
+                        slot: key,
+                        forward: true,
+                        stored,
+                        leaves: calls,
+                        returned: true,
+                        enters: outer,
+                    });
                 }
             };
             for node in self.semantic.nodes().iter() {
@@ -430,11 +563,11 @@ impl<'a> LetSnapshots<'_, 'a> {
                     AstKind::VariableDeclarator(d) => {
                         if let Some(init) = &d.init {
                             for (symbol, source) in self.pattern_sources(&d.id, init) {
-                                link(symbol, source);
+                                link(symbol, Outer::None, source, false);
                             }
                         }
                     }
-                    AstKind::AssignmentExpression(a) => {
+                    AstKind::AssignmentExpression(a) if !is_computed(node.kind()) => {
                         for (id, part) in assigned_locals(&a.left) {
                             if let Some(symbol) = identifier_symbol(self.semantic.scoping(), id) {
                                 for source in self.sources(&a.right) {
@@ -443,7 +576,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                                     } else {
                                         source
                                     };
-                                    link(symbol, source);
+                                    link(symbol, Outer::None, source, false);
                                 }
                             }
                         }
@@ -456,20 +589,22 @@ impl<'a> LetSnapshots<'_, 'a> {
                                 .flat_map(|d| d.id.get_binding_identifiers())
                             {
                                 for source in self.sources(&s.right) {
-                                    link(id.symbol_id(), source.after(Relation::Part, None));
+                                    let source = source.after(Relation::Part, None);
+                                    link(id.symbol_id(), Outer::None, source, false);
                                 }
                             }
                         }
                     }
                     AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => {
-                        for (symbol, source) in self.parameter_sources(node.id()) {
-                            link(symbol, source);
+                        for (symbol, call, source) in self.parameter_sources(node.id()) {
+                            let outer = call.map_or(Outer::None, Outer::Argument);
+                            link(symbol, outer, source, false);
                         }
                     }
                     _ => {}
                 }
                 // An edit puts its inputs into the receiver.
-                let Some(edit) = self.edit(node.id()) else {
+                let Some(edit) = self.edit(node.id()).filter(|_| !is_computed(node.kind())) else {
                     continue;
                 };
                 let relations: &[_] = match &edit.method {
@@ -502,7 +637,8 @@ impl<'a> LetSnapshots<'_, 'a> {
                             let mut source = source.clone().after(relation, None);
                             source.relation = receiver.relation.inverse().then(source.relation);
                             source.slot.clone_from(&slot);
-                            link(receiver.symbol, source);
+                            let outer = Outer::Results(receiver.calls.clone());
+                            link(receiver.symbol, outer, source, true);
                         }
                     }
                 }
@@ -540,8 +676,8 @@ impl<'a> LetSnapshots<'_, 'a> {
             .collect()
     }
 
-    /// What the parameters of a local function receive from its calls.
-    fn parameter_sources(&self, function: NodeId) -> Vec<(SymbolId, Source)> {
+    /// What the parameters of a local function receive, and the call that provides it.
+    fn parameter_sources(&self, function: NodeId) -> Vec<(SymbolId, Option<NodeId>, Source)> {
         let Some((parameters, _)) =
             invocation::synchronous(self.semantic.nodes().get_node(function).kind())
         else {
@@ -551,19 +687,19 @@ impl<'a> LetSnapshots<'_, 'a> {
         if parameters.items.is_empty() && parameters.rest.is_none() {
             return found;
         }
-        let mut receive = |pattern: &BindingPattern<'a>, value, relation: Relation| {
+        let mut receive = |pattern: &BindingPattern<'a>, value, relation: Relation, call| {
             for (symbol, source) in self.pattern_sources(pattern, value) {
-                found.push((symbol, source.after(relation, None)));
+                found.push((symbol, call, source.after(relation, None)));
             }
         };
         for parameter in &parameters.items {
             if let Some(default) = &parameter.initializer {
-                receive(&parameter.pattern, default, Relation::Same);
+                receive(&parameter.pattern, default, Relation::Same, None);
             }
         }
         // `f(a)`, `f.call(null, a)` and `f.apply(null, [a])`.
         let projected = self.projected_arguments(function);
-        for (_, arguments) in &projected {
+        for (site, arguments) in &projected {
             for (index, values) in arguments.iter().enumerate() {
                 let pattern = match parameters.items.get(index) {
                     Some(parameter) => Some((&parameter.pattern, Relation::Same)),
@@ -574,19 +710,20 @@ impl<'a> LetSnapshots<'_, 'a> {
                 };
                 if let Some((pattern, relation)) = pattern {
                     for value in values {
-                        receive(pattern, value, relation);
+                        receive(pattern, value, relation, Some(*site));
                     }
                 }
             }
         }
         for (call, callback) in self.calls_of(function) {
+            let site = Some(call.node_id());
             let Some(position) = callback else {
                 if projected.iter().any(|(site, _)| *site == call.node_id()) {
                     continue;
                 }
                 for (parameter, argument) in parameters.items.iter().zip(&call.arguments) {
                     if let Some(value) = argument.as_expression() {
-                        receive(&parameter.pattern, value, Relation::Same);
+                        receive(&parameter.pattern, value, Relation::Same, site);
                     }
                 }
                 continue;
@@ -604,15 +741,37 @@ impl<'a> LetSnapshots<'_, 'a> {
                     } else {
                         Relation::Any
                     };
-                    receive(&parameter.pattern, iterated, relation);
+                    receive(&parameter.pattern, iterated, relation, site);
                 }
                 // `list.reduce((result, element) => ..., initial)`
                 if index == 0
                     && position == 0
                     && let Some(initial) = call.arguments.get(1).and_then(Argument::as_expression)
                 {
-                    receive(&parameter.pattern, initial, Relation::Any);
+                    receive(&parameter.pattern, initial, Relation::Any, site);
                 }
+            }
+        }
+        found
+    }
+
+    /// The locals that name the edited object, or a container around it, where the edit stands,
+    /// and the calls whose results lead to them.
+    fn edit_positions(&self, edit: &Edit<'a>) -> Vec<(Reach, Vec<NodeId>)> {
+        let mut found = Vec::new();
+        for source in self.sources(edit.receiver) {
+            for &inside in source.relation.positions(false) {
+                let keys = match (inside, source.relation) {
+                    (false, Relation::Same) => edit.keys.clone(),
+                    (true, _) => source.key.clone().map(|key| vec![key]),
+                    _ => None,
+                };
+                let reach = Reach {
+                    symbol: source.symbol,
+                    inside,
+                    keys,
+                };
+                found.push((reach, source.calls.clone()));
             }
         }
         found
@@ -620,55 +779,118 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     /// Every local through which `edit` can be observed.
     pub(super) fn reached(&self, edit: &Edit<'a>) -> BTreeSet<Reach> {
-        let mut pending = Vec::new();
-        // `validate_fields` follows `this.total = value` from each call to its receiver.
-        if matches!(
-            edit.receiver.get_inner_expression(),
-            Expression::ThisExpression(_)
-        ) {
-            return BTreeSet::new();
-        }
-        for source in self.sources(edit.receiver) {
-            for &inside in source.relation.positions(false) {
-                pending.push(Reach {
-                    symbol: source.symbol,
-                    inside,
-                    keys: match (inside, source.relation) {
-                        (false, Relation::Same) => edit.keys.clone(),
-                        (true, _) => source.key.clone().map(|key| vec![key]),
-                        _ => None,
-                    },
-                });
-            }
-        }
+        let mut pending: Vec<_> = self
+            .edit_positions(edit)
+            .into_iter()
+            .map(|(reach, _)| reach)
+            .collect();
         let links = self.links();
         let mut reached = BTreeSet::new();
         while let Some(reach) = pending.pop() {
             if !reached.insert(reach.clone()) {
                 continue;
             }
-            for (symbol, relation, key, slot) in links.get(&reach.symbol).into_iter().flatten() {
-                if reach.inside
-                    && let (Some(keys), Some(slot)) = (&reach.keys, slot)
-                    && !keys.contains(slot)
-                {
-                    continue;
-                }
-                for &inside in relation.positions(reach.inside) {
-                    pending.push(Reach {
-                        symbol: *symbol,
-                        inside,
-                        keys: match relation {
-                            Relation::Same => reach.keys.clone(),
-                            _ if inside => key.clone().map(|key| vec![key]),
-                            _ => None,
-                        },
-                    });
-                }
+            for link in links.get(&reach.symbol).into_iter().flatten() {
+                pending.extend(reach.through(link));
             }
         }
         reached
     }
+
+    /// The part of `reached` that can observe `edit` after it was made. Each call of
+    /// `items => { const list = []; list.push(...items); return list }` fills its own list, so
+    /// nothing outside sees an unfinished one, and a later call changes another list. `None` is
+    /// all of `reached`.
+    pub(super) fn observing(&self, edit: &Edit<'a>) -> Option<BTreeSet<Reach>> {
+        const MAX_STEPS: usize = 4096;
+        let new = self.origins.creates(edit.receiver);
+        // The flag tells whether the values that the local gets from elsewhere can hold the object.
+        let mut pending: Vec<_> = self
+            .edit_positions(edit)
+            .into_iter()
+            .map(|(reach, calls)| (reach, Calls::default().enter(&calls), true))
+            .collect();
+        let links = self.links();
+        let mut seen = BTreeSet::new();
+        while let Some((reach, mut calls, open)) = pending.pop() {
+            if !self.belongs_to_run(reach.symbol) {
+                calls = Calls::unknown();
+            }
+            if !seen.insert((reach.clone(), calls.clone(), open)) {
+                continue;
+            }
+            if seen.len() > MAX_STEPS {
+                return None;
+            }
+            for link in links.get(&reach.symbol).into_iter().flatten() {
+                if new && !link.forward && !(open && self.can_hold_new(reach.symbol, link)) {
+                    continue;
+                }
+                // A local that receives the object has it from this link alone, but storage that
+                // it is put into can have other names.
+                let open = !new || !link.forward || link.stored || link.relation == Relation::Part;
+                if let Some(calls) = calls.clone().follow(link) {
+                    let next = reach.through(link);
+                    pending.extend(next.map(|reach| (reach, calls.clone(), open)));
+                }
+            }
+        }
+        Some(seen.into_iter().map(|(reach, ..)| reach).collect())
+    }
+
+    /// Whether an object that a run creates, and that is in `local`, can come from the other local
+    /// of `link`, which provides a value for `local`.
+    fn can_hold_new(&self, local: SymbolId, link: &Link) -> bool {
+        match link.relation {
+            // Another name of the object, or of a container around it.
+            Relation::Same | Relation::Part => true,
+            // One of the other objects that a container holds.
+            Relation::Holder | Relation::Copy => self.is_created(link.symbol),
+            Relation::Any => !self.is_created(local) || self.is_created(link.symbol),
+        }
+    }
+
+    /// Whether the function that declares `symbol` creates every object that it can hold.
+    fn is_created(&self, symbol: SymbolId) -> bool {
+        if let Some(&known) = self.answers().created_locals.borrow().get(&symbol) {
+            return known;
+        }
+        let created = self.origins.is_created(symbol);
+        let mut answers = self.answers().created_locals.borrow_mut();
+        answers.insert(symbol, created);
+        created
+    }
+
+    /// Whether each run of a function, other than a component or hook, has its own `symbol`, and
+    /// nothing uses it after the run.
+    fn belongs_to_run(&self, symbol: SymbolId) -> bool {
+        if let Some(&known) = self.answers().run_locals.borrow().get(&symbol) {
+            return known;
+        }
+        let mut references = self.semantic.symbol_references(symbol);
+        let belongs =
+            references.all(|reference| self.origins.is_visible_here(symbol, reference.node_id()));
+        self.answers()
+            .run_locals
+            .borrow_mut()
+            .insert(symbol, belongs);
+        belongs
+    }
+}
+
+/// The calls between a local and the place that gives it a value.
+enum Outer {
+    None,
+    /// The call that passes the value to a parameter.
+    Argument(NodeId),
+    /// The calls that returned the container which receives the value.
+    Results(Vec<NodeId>),
+}
+
+/// Whether an assignment stores the result of an operator like `+=`, which is never an object.
+fn is_computed(node: AstKind<'_>) -> bool {
+    matches!(node, AstKind::AssignmentExpression(a)
+        if !a.operator.is_assign() && !a.operator.is_logical())
 }
 
 /// The locals that an assignment writes, and whether each one receives only a part of the value.

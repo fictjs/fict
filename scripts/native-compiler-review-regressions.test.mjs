@@ -797,18 +797,21 @@ test('unproven store fields and memo results dispatch to the receiver map', asyn
     function collection(v){return {value:v,map(fn){return [fn(this.value)]}}}`
   const strict = transform(`import {$state} from 'fict';${declarations};
     function App(){let items=$state(collection(7));return <div>{items.map(x=><i key={x}>{x}</i>)}</div>}`)
-  assert.ok(strict.diagnostics.some(d => d.code === 'FICT-M' && d.severity === 'error'))
-  for (const [setup, receiver, options] of [
+  // The name is read-only in every built-in type, so an unknown receiver only gets a hint.
+  assert.deepEqual(
+    strict.diagnostics.map(d => [d.code, d.severity]),
+    [['FICT-M', 'info']],
+  )
+  for (const [setup, receiver] of [
     ['const state=$store({items:collection(7)})', 'state.items'],
     ['const items=$memo(()=>collection(7))', 'items'],
-    ['let items=$state(collection(7))', 'items', { strictGuarantee: false }],
+    ['let items=$state(collection(7))', 'items'],
   ]) {
     for (const fine of [true, false]) {
       assert.deepEqual(
         await renderCase(
           {
             declarations,
-            options,
             body: setup + ';return <div>{' + receiver + '.map(x=><i key={x}>{x}</i>)}</div>',
           },
           fine,
@@ -1148,7 +1151,11 @@ test('portals render reactive content from the component that creates them', asy
   const deferred = transform(
     "import {$state,createPortal} from 'fict';function App(){let n=$state(1);createPortal(async()=>{await 0;return <i>{n}</i>},document.body);return <p/>}",
   )
-  assert.ok(!deferred.code, JSON.stringify(deferred.diagnostics))
+  // TypeScript rejects an async render callback. The compiler points at the callback.
+  assert.deepEqual([...new Set(deferred.diagnostics.map(d => d.code + ':' + d.severity))].sort(), [
+    'FICT-R002:info',
+    'FICT-R005:info',
+  ])
 })
 
 test('primitive coercions, Math and console read state without a snapshot escape', async () => {
@@ -1179,12 +1186,14 @@ test('primitive coercions, Math and console read state without a snapshot escape
       'const log=console.log;function App(){let n=$state({v:1});log(n);return <p/>}',
     ],
   ]) {
-    // An object state is not a copy: only the intact read-only globals may receive it.
+    // An object state is not a copy: every function except the intact read-only globals gets a hint.
     const result = transform(`import {$state} from 'fict';${code}`)
-    assert.ok(
-      result.diagnostics.some(d => d.code === 'FICT-S002' && d.severity === 'error'),
-      `${label}: ${JSON.stringify(result.diagnostics)}`,
+    assert.deepEqual(
+      result.diagnostics.map(d => [d.code, d.severity]),
+      [['FICT-S002', 'info']],
+      label,
     )
+    assert.ok(result.code, label)
   }
 })
 
@@ -1216,7 +1225,7 @@ test('same-module hooks read state getters through owned accessors', async () =>
       [],
     )
   }
-  for (const [label, hook, argument] of [
+  for (const [label, hook, argument, expected = 'FICT-R005:info'] of [
     [
       'module storage',
       'let saved;function useHook(get){saved=get;return {get v(){return get()}}}',
@@ -1227,7 +1236,12 @@ test('same-module hooks read state getters through owned accessors', async () =>
       'function useHook(get){setTimeout(()=>get(),0);return {get v(){return get()}}}',
       '()=>n',
     ],
-    ['setup snapshot', 'function useHook(get){const v=get();return {get v(){return v}}}', '()=>n'],
+    [
+      'setup snapshot',
+      'function useHook(get){const v=get();return {get v(){return v}}}',
+      '()=>n',
+      'FICT-R006:error',
+    ],
     ['async getter', 'function useHook(get){return {get v(){return get()}}}', 'async()=>n'],
     [
       'unknown forward',
@@ -1241,19 +1255,23 @@ test('same-module hooks read state getters through owned accessors', async () =>
     ],
   ]) {
     const result = transform(
-      `import {$state} from 'fict';${hook};function App(){let n=$state(1);const d=useHook(${argument});return <p>{d.v}</p>}`,
+      `import {$state} from 'fict';${hook};function App(){let n=$state(1);const d=useHook(${argument});return <p onClick={()=>n++}>{d.v}</p>}`,
     )
     assert.ok(
-      result.diagnostics.some(d => d.code === 'FICT-R005' && d.severity === 'error'),
+      result.diagnostics.some(d => d.code + ':' + d.severity === expected),
       `${label}: ${JSON.stringify(result.diagnostics)}`,
     )
+    assert.equal(Boolean(result.code), expected.endsWith('info'), label)
   }
 })
 
 test('mutable locals that store reactive reads fail closed when reactive consumers read them', async () => {
   const rejected = [
     ['assignment', 'let n=$state(1);let t=0;t=n*2;return <p>{t}</p>'],
-    ['loop accumulation', 'let n=$state(1);let t=0;for(const x of [1,2])t+=x*n;return <p>{t}</p>'],
+    [
+      'loop accumulation that setup reads',
+      'let n=$state(1);let t=0;for(const x of [1,2])t+=x*n;const d=t+1;return <p>{d}</p>',
+    ],
     [
       'forEach accumulation',
       'let xs=$state([1,2]);let t=0;xs.forEach(x=>{t+=x});return <p>{t}</p>',
@@ -1291,8 +1309,9 @@ test('mutable locals that store reactive reads fail closed when reactive consume
       `${label}: ${JSON.stringify(result.diagnostics)}`,
     )
   }
+  // The branch runs again for JSX, but not for a declaration that reads the local after it.
   const branch = transform(
-    `import {$state} from 'fict';function App(){let n=$state(1);let t='a';if(n>1)t='b'+n;return <p>{t}</p>}`,
+    `import {$state} from 'fict';function App(){let n=$state(1);let t='a';if(n>1)t='b'+n;const u=t+'!';return <p>{u}</p>}`,
   )
   assert.equal(
     branch.diagnostics.filter(d => d.code === 'FICT-R006').length,
@@ -1316,15 +1335,16 @@ test('mutable locals that store reactive reads fail closed when reactive consume
             'let seen=0;seen=n;Math.max(seen,0);' +
             'let counter=useCounter(10);const other=useCounter(20);counter=other;' +
             'let y=n*2;y=5;' +
+            "let t='a';if(n>1)t='b'+n;" +
             'const cache=useCache();const text=useText();' +
-            'return <button onClick={()=>{n++;counter.inc();cache.inc();seen}}>{snap}:{sum+n}:{counter.n}:{y}:{cache.v}:{text}</button>',
+            'return <button onClick={()=>{n++;counter.inc();cache.inc();seen}}>{snap}:{sum+n}:{counter.n}:{y}:{t}:{cache.v}:{text}</button>',
           observe: 'root.textContent',
           steps: [record, click, record],
           options: {},
         },
         fine,
       ),
-      ['2:4:20:5:2:2', '2:5:21:5:4:2'],
+      ['2:4:20:5:a:2:2', '2:5:21:5:b2:4:2'],
     )
 })
 
@@ -1483,8 +1503,6 @@ test('memo array methods inspect eager callbacks and local writes require data p
     'const xs=[2,1]; const alias=compare; xs.toSorted(alias)',
     'const xs=[2,1]; xs.sort((a,b)=>bump(a-b))',
     'const xs=[2,1]; xs.sort((a,b,c=hits++)=>a-b)',
-    'const xs=[2,1]; xs.toSorted(unknownComparator)',
-    'const xs=[2,1]; xs.sort(...comparators)',
     'const xs=[2,1]; xs.forEach(()=>{hits++})',
     'const xs=[2,1]; xs.sort=compare; xs.sort()',
     'const xs=[2,1]; const run=()=>xs.sort(compare); run()',
@@ -1506,6 +1524,16 @@ test('memo array methods inspect eager callbacks and local writes require data p
         assert.equal(Boolean(result.code), !strictGuarantee, setup)
       }
     }
+  }
+  // Nothing shows that a comparator from another file has a side effect.
+  for (const setup of [
+    'const xs=[2,1]; xs.toSorted(unknownComparator)',
+    'const xs=[2,1]; xs.sort(...comparators)',
+  ]) {
+    const result =
+      transform(`import {$state,$memo} from 'fict';import {unknownComparator,comparators} from './ordinary';
+      function App(){let n=$state(1);const total=$memo(()=>{${setup};return n});return <p>{total}</p>}`)
+    assert.deepEqual(result.diagnostics, [], setup)
   }
   for (const fine of [true, false]) {
     const named = transform(
@@ -1580,9 +1608,10 @@ test('string concatenation and numeric arithmetic keep the state receiver family
       `import {$state} from 'fict';import {next} from 'external';function App(){${code}}`,
     )
     assert.ok(
-      result.diagnostics.some(d => d.code === 'FICT-M' && d.severity === 'error'),
+      result.diagnostics.some(d => d.code === 'FICT-M' && d.severity === 'info'),
       `${label}: ${JSON.stringify(result.diagnostics)}`,
     )
+    assert.ok(result.code, label)
   }
 })
 
@@ -1605,16 +1634,18 @@ test('dynamic keys on a container a callback creates are not FICT-H', async () =
       '{"a":2,"b":2}|2,2,2,2|{"a":2,"b":1}',
     ])
   }
-  for (const [label, code] of [
-    // A local alias of state is the state value, not a fresh container.
+  for (const [label, code, severity = 'error'] of [
+    // A local alias of state is the state value, not a fresh container. Reading it stays live.
     [
       'alias of state',
       "let o=$state({a:1});let k=$state('a');const t=$memo(()=>{const m=o;return m[k]});return <p>{t}</p>",
+      'info',
     ],
     // A computed key on a value read out of the container is still checked.
     [
       'state inside the container',
       "let o=$state({a:{b:1}});let k=$state('a');let j=$state('b');const t=$memo(()=>{const m={o};return m.o[k][j]});return <p>{t}</p>",
+      'info',
     ],
     // A rebound binding may hold state after the loop.
     [
@@ -1629,18 +1660,19 @@ test('dynamic keys on a container a callback creates are not FICT-H', async () =
   ]) {
     const result = transform(`import {$state,$memo} from 'fict';function App(){${code}}`)
     assert.ok(
-      result.diagnostics.some(d => d.code === 'FICT-H' && d.severity === 'error'),
+      result.diagnostics.some(d => d.code === 'FICT-H' && d.severity === severity),
       `${label}: ${JSON.stringify(result.diagnostics)}`,
     )
+    assert.equal(Boolean(result.code), severity === 'info', label)
   }
 })
 
-async function assertLiveDouble(setup) {
+async function assertLiveDouble(setup, declarations = '') {
   for (const fine of [true, false]) {
     const body =
       'let n=$state(1);' + setup + ';return <button onClick={()=>n++}>{n}:{total}</button>'
     assert.deepEqual(
-      await renderCase({ body, steps: [record, click, record, click, record] }, fine),
+      await renderCase({ body, declarations, steps: [record, click, record, click, record] }, fine),
       ['1:2', '2:4', '3:6'],
       setup,
     )
@@ -1683,6 +1715,22 @@ function assertStrictDiagnostic(body, code, declarations = '') {
       assert.equal(diagnostic?.severity, strictGuarantee ? 'error' : 'warning', body)
       assert.equal(Boolean(result.code), !strictGuarantee, body)
     }
+  }
+}
+
+// Strict builds keep the program and explain the code in a hint.
+function assertStrictHint(body, code, declarations = '') {
+  const source = `import {$state,$memo,$effect,untrack} from 'fict';${declarations}
+    function App(){let n=$state(1);${body};return <button onClick={()=>n++}>{n}:{total}</button>}`
+  for (const fineGrainedDom of [true, false]) {
+    const result = transform(source, { fineGrainedDom })
+    const reported = result.diagnostics.filter(d => d.code === code)
+    assert.ok(reported.length > 0, body)
+    assert.ok(
+      reported.every(d => d.severity === 'info' && d.guaranteeClass === 'advisory'),
+      JSON.stringify(reported),
+    )
+    assert.ok(result.code, body)
   }
 }
 
@@ -3454,9 +3502,19 @@ test('a local receiver written after an invocation preserves setup evaluation or
       ';' +
       write +
       ';const before=[first,box.last];n=5;return before}'
+    // Only a write that the call could observe turns its result into a one-time value.
+    const codes = expected[0] === 5 ? [] : ['FICT-R006']
     for (const strictGuarantee of [false, true]) {
       const result = transform(code, { strictGuarantee })
-      assert.deepEqual(result.diagnostics, [], code)
+      assert.deepEqual(
+        result.diagnostics.map(d => d.code),
+        codes,
+        code,
+      )
+      if (strictGuarantee && codes.length) {
+        assert.ok(!result.code, code)
+        continue
+      }
       assert.deepEqual(
         await executeCommonJsAsync(result.code, { exportName: 'Scenario', arguments: [] }),
         expected,
@@ -3722,30 +3780,42 @@ test('isolated local arrays can collect and synchronously call readers', async (
   }
 })
 
-test('local reader arrays retain escape checks for other consumers and replaced methods', () => {
+test('local reader arrays retain escape checks for other consumers and replaced methods', async () => {
+  // Other code may keep the reader. The local reads around it still update.
   for (const body of [
     'const xs=[];xs.push(()=>n*2);consume(xs);const total=xs.map(f=>f())[0]',
     'const xs=[];const a=xs;xs.push(()=>n*2);consume(a);const total=xs.map(f=>f())[0]',
-    'const xs=[];xs.push(()=>n*2);const total=xs.map(f=>consume(f))[0]',
-    'const xs=[];xs.push(()=>n*2);const total=xs.map(f=>f)[0]()',
-    'const xs=[];xs.push(()=>n*2);const total=xs.map(async f=>f())[0]',
-    'const xs=[];xs.push(async ()=>n*2);const total=xs.map(f=>f())[0]',
     'const xs=[];xs.push(()=>n*2);xs.map((f,i,a)=>consume(a));const total=n*2',
     'const xs=[];xs.push(()=>n*2);const total=xs.filter(f=>f())[0]()',
     'const xs=[];xs.push(()=>n*2);const total=(()=>xs.map(f=>f())[0])()',
-    'const xs=[];xs.push=consume;xs.push(()=>n*2);const total=xs.map(f=>f())[0]',
-    'const xs=[];xs.map=consume;xs.push(()=>n*2);const total=xs.map(f=>f())[0]',
-    'const xs=[];Array.prototype.push=consume;xs.push(()=>n*2);const total=xs.map(f=>f())[0]',
-    'const xs=[];Array.prototype.map=consume;xs.push(()=>n*2);const total=xs.map(f=>f())[0]',
-    'const xs=[];consume(xs.fill(()=>n*2));const total=xs.map(f=>f())[0]',
     'const xs=[];xs.push(()=>n*2);const total=xs.map(f=>{consume(f);return f()})[0]',
     'const xs=[];xs.push(()=>n*2);const cb=xs[0];const total=xs.map(f=>f())[0]',
     'const xs=[];xs.push(()=>n*2);const ext={xs};const total=xs.map(f=>f())[0]',
     'const xs=[];xs.push(()=>n*2);const total=xs.map(function(f){save(arguments);return f()})[0]',
   ]) {
-    assertStrictDiagnostic(body, 'FICT-R002')
-    assertStrictDiagnostic(body, 'FICT-R005')
+    assertStrictHint(body, 'FICT-R002')
+    assertStrictHint(body, 'FICT-R005')
+    await assertLiveDouble(body, 'globalThis.consume=()=>{};globalThis.save=()=>{};')
   }
+  // The compiler cannot follow which functions run, so it only explains the escape.
+  for (const body of [
+    'const xs=[];xs.push=consume;xs.push(()=>n*2);const total=xs.map(f=>f())[0]',
+    'const xs=[];xs.map=consume;xs.push(()=>n*2);const total=xs.map(f=>f())[0]',
+    'const xs=[];Array.prototype.push=consume;xs.push(()=>n*2);const total=xs.map(f=>f())[0]',
+    'const xs=[];Array.prototype.map=consume;xs.push(()=>n*2);const total=xs.map(f=>f())[0]',
+  ]) {
+    assertStrictHint(body, 'FICT-R002')
+    assertStrictHint(body, 'FICT-R005')
+  }
+  // Setup runs the reader once and keeps its result.
+  for (const body of [
+    'const xs=[];xs.push(()=>n*2);const total=xs.map(f=>consume(f))[0]',
+    'const xs=[];xs.push(()=>n*2);const total=xs.map(f=>f)[0]()',
+    'const xs=[];xs.push(()=>n*2);const total=xs.map(async f=>f())[0]',
+    'const xs=[];xs.push(async ()=>n*2);const total=xs.map(f=>f())[0]',
+    'const xs=[];consume(xs.fill(()=>n*2));const total=xs.map(f=>f())[0]',
+  ])
+    assertStrictDiagnostic(body, 'FICT-R006')
 })
 
 test('reduction inputs include reads from the previous result', async () => {
@@ -3921,7 +3991,7 @@ test('JSON analysis skips unoccupied slots without dropping indexed getters or t
     'const a=[];Object.defineProperty(a,"0",{get(){values.forEach=null;return 1}});a.length=5000;JSON.stringify(a)',
     'const a=[];Object.defineProperty(a,"0",{get(){values.forEach=null;return "key"}});a.length=5000;JSON.stringify({key:1},a)',
   ]) {
-    assertStrictDiagnostic(
+    assertStrictHint(
       'const values=[];' + body + ';values.forEach(()=>n);const total=n*2',
       'FICT-R005',
     )
@@ -4410,13 +4480,14 @@ test('copied reader arrays retain the values available at copy time', async () =
   }
 })
 
-test('spreading an array does not transfer ownership to a retaining function', () => {
+test('spreading an array does not transfer ownership to a retaining function', async () => {
   for (const body of [
     'const a=[];a[0]={f:()=>n*2};consume(...a);const total=n*2',
     'const a=[()=>n*2];const b=[...a];consume(...b);const total=n*2',
   ]) {
-    assertStrictDiagnostic(body, 'FICT-R002')
-    assertStrictDiagnostic(body, 'FICT-R005')
+    assertStrictHint(body, 'FICT-R002')
+    assertStrictHint(body, 'FICT-R005')
+    await assertLiveDouble(body, 'globalThis.consume=()=>{};')
   }
 })
 
@@ -4875,7 +4946,7 @@ test('local descriptor and prototype callbacks retain the reactive escape check'
     'const a=[1];Object.defineProperty(a,0,{get(){return n*2}});const total=a[0]',
     'const a={};Object.defineProperty(a,"x",{value:{get f(){return n*2}}});const total=a.x.f',
   ]) {
-    assertStrictDiagnostic(setup, 'FICT-R005')
+    assertStrictDiagnostic(setup, 'FICT-R006')
   }
   for (const setup of [
     'const a={};Object.defineProperty(a,"x",{get:()=>1});const total=n*2',
@@ -4988,7 +5059,7 @@ test('descriptor values accept explicit primitive snapshots without hiding live 
     'const a={};Reflect.defineProperty(a,"x",{get:()=>n*2});const total=a.x',
     'const a=Object.create({read:()=>n*2,s:untrack(()=>n)});const total=a.read()',
   ]) {
-    assertStrictDiagnostic(setup, 'FICT-R005')
+    assertStrictDiagnostic(setup, 'FICT-R006')
   }
   for (const setup of [
     'const a={};Object.defineProperty(a,"x",{value:untrack(()=>n*2)});const total=a.x*n',
@@ -5068,8 +5139,10 @@ test('reactive property definitions must tolerate repeated setup effects', async
   for (const setup of [
     'const a={};a.x=0;Object.defineProperty(a,"x",{value:n*2});const total=n*2',
     'const a=[];Object.defineProperty(a,"length",{value:n*2});const total=n*2',
-  ])
-    assertStrictDiagnostic(setup, 'FICT-R002')
+  ]) {
+    assertStrictHint(setup, 'FICT-R002')
+    await assertLiveDouble(setup)
+  }
 })
 
 test('reactive snapshots follow transfers across bindings and plain fields in order', async () => {
@@ -5208,14 +5281,18 @@ test('snapshot analysis follows a getter or invoked method through its actual re
 })
 
 test('synchronous local accessors keep setup order without escaping their captures', async () => {
-  for (const setup of [
+  assertStrictDiagnostic(
     'const a={};Object.defineProperty(a,"x",{get(){return n*2},set(v){n=v}});const total=a.x',
+    'FICT-R006',
+  )
+  for (const setup of [
     'const a={};let local=$state(2);Object.defineProperty(a,"x",{get(){return local},set(v){local=v}});const later=()=>{a.x=3};const total=a.x*n',
     'const a={};let local=$state(2);Object.defineProperty(a,"x",{get(){return local}});const d=Object.getOwnPropertyDescriptor(a,"x");const total=d.get()*n',
     'const a={};let local=$state(2);Object.defineProperty(a,"x",{get(){return ()=>local}});const total=a.x()*n',
     'const a={};let local=$state(2);Object.defineProperty(a,"x",{get(){return local}});const later=()=>{local++};const total=a.x*n',
   ]) {
-    assertStrictDiagnostic(setup, 'FICT-R005')
+    assertStrictHint(setup, 'FICT-R005')
+    await assertLiveDouble(setup)
   }
   for (const setup of [
     'const a={};let local=$state(2);Object.defineProperty(a,"x",{get(){return local}});const v=a.x;const total=v*n',
@@ -6165,13 +6242,15 @@ test('distinguish intact Object descriptor targets from retained callback values
     'const a={};a.x=n*2;const Object={defineProperty(t){globalThis.saved=t}};Object.defineProperty(a,"x",{value:2});const total=n*2',
     'const a={};a.x=n*2;const Object={defineProperties(t){globalThis.saved=t}};Object.defineProperties(a,{x:{value:2}});const total=n*2',
   ]) {
-    assertStrictDiagnostic(setup, 'FICT-R002')
+    assertStrictHint(setup, 'FICT-R002')
+    await assertLiveDouble(setup)
   }
   for (const setup of [
     'const a={};a.x=n*2;Object.defineProperty(a,"p",{value:()=>n});const total=n*2',
     'const a={};a.x=n*2;Object.defineProperties(a,{p:{value:()=>n}});const total=n*2',
   ]) {
-    assertStrictDiagnostic(setup, 'FICT-R005')
+    assertStrictHint(setup, 'FICT-R005')
+    await assertLiveDouble(setup)
   }
   for (const setup of [
     'const a={};a.x=n*2;Object.defineProperty(a,"y",{value:2});const total=a.y*n',

@@ -46,7 +46,8 @@ pub fn reassigned_bindings(file: &HirFile) -> BTreeSet<BindingId> {
         .collect()
 }
 
-/// Collect direct const copies of an unchanged binding in one pass over each function's values.
+/// Collect direct copies of an unchanged binding in one pass over each function's values. The copy
+/// must be a `const`, or a `let` that nothing assigns again.
 pub fn immutable_binding_aliases(
     file: &HirFile,
     reassigned: &BTreeSet<BindingId>,
@@ -69,7 +70,7 @@ pub fn immutable_binding_aliases(
         for instruction in instructions() {
             if let HirInstructionKind::Declare {
                 local,
-                declaration_kind: DeclarationKind::Const,
+                declaration_kind: DeclarationKind::Const | DeclarationKind::Let,
                 initializer: Some(value),
             } = instruction.kind
                 && let Some(&source) = reads.get(&value)

@@ -39,8 +39,11 @@ test('incomplete callable reachability does not hide an escaping reactive closur
         return count
       }`,
   })
-  assert.ok(!result.code)
-  assert.ok(result.diagnostics.some(d => d.code === 'FICT-R002' && d.severity === 'error'))
+  assert.ok(result.code)
+  assert.deepEqual(
+    result.diagnostics.map(d => [d.code, d.severity]),
+    [['FICT-R002', 'info']],
+  )
 })
 
 test('returned callback diagnostics survive an unrelated immutable history', () => {
@@ -61,11 +64,52 @@ test('returned callback diagnostics survive an unrelated immutable history', () 
           return count
         }`,
     })
-    assert.ok(!result.code)
-    const errors = result.diagnostics.filter(d => d.severity === 'error').map(d => d.code)
-    assert.ok(errors.includes('FICT-R002'))
-    assert.ok(errors.includes('FICT-R005'))
+    assert.ok(result.code)
+    const hints = result.diagnostics.filter(d => d.severity === 'info').map(d => d.code)
+    assert.ok(hints.includes('FICT-R002'))
+    assert.ok(hints.includes('FICT-R005'))
   }
+})
+
+test('a hook result with accessors keeps plain writes only when strict checks are off', async () => {
+  const code = `
+      import { $state, render } from 'fict'
+      let root
+      function usePair() { const count = $state(0); return [count] }
+      function useCounter() { const count = $state(0); return { count } }
+      function App() {
+        let pair = usePair()
+        const counter = useCounter()
+        const alias = (0, counter)
+        pair = [1]
+        alias.count = 3
+        alias.count++
+        return <span>{pair[0]}:{alias.count}</span>
+      }
+      export function mount(host) { root = host; return render(() => <App />, host) }
+      export function observe() { return root.textContent }
+    `
+  assert.deepEqual(
+    await executeDomCommonJs(compile(code, { strictGuarantee: false }, ['FICT-H002']), {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [{ kind: 'record', label: 'mounted' }],
+    }),
+    [{ label: 'mounted', value: '1:4' }],
+  )
+  const strict = native.transformSync({
+    code,
+    filename: '/bug-regressions.tsx',
+    options: { strictGuarantee: true },
+  })
+  assert.ok(!strict.code)
+  assert.deepEqual(
+    strict.diagnostics.map(d => [d.code, d.severity]),
+    [
+      ['FICT-H002', 'error'],
+      ['FICT-H002', 'error'],
+    ],
+  )
 })
 
 for (const strictGuarantee of [false, true]) {
@@ -74,9 +118,7 @@ for (const strictGuarantee of [false, true]) {
       `
       import { $state, render } from 'fict'
       let root
-      function usePair() { const count = $state(0); return [count] }
       function useCount() { const count = $state(1); return count }
-      function useCounter() { const count = $state(0); return { count } }
       function useWrapped() {
         const count = $state(2)
         const read = () => count
@@ -84,17 +126,11 @@ for (const strictGuarantee of [false, true]) {
         return wrap()
       }
       function App() {
-        let pair = usePair()
         let count = useCount()
         let wrapped = useWrapped()
-        const counter = useCounter()
-        const alias = (0, counter)
-        pair = [1]
         count = 2
         wrapped = 3
-        alias.count = 3
-        alias.count++
-        return <span>{pair[0]}:{count}:{wrapped}:{alias.count}</span>
+        return <span>{count}:{wrapped}</span>
       }
       export function mount(host) { root = host; return render(() => <App />, host) }
       export function observe() { return root.textContent }
@@ -107,7 +143,7 @@ for (const strictGuarantee of [false, true]) {
         observeExport: 'observe',
         steps: [{ kind: 'record', label: 'mounted' }],
       }),
-      [{ label: 'mounted', value: '1:2:3:4' }],
+      [{ label: 'mounted', value: '2:3' }],
     )
   })
 
@@ -522,8 +558,11 @@ for (const fineGrainedDom of [true, false]) {
 
 for (const [label, statement] of [
   ['side effect', `if (props.verbose) console.log('render')`],
-  ['assignment', `if (n > 2) { tone = 'loud' }`],
-  ['switch assignment', `switch (n) { case 3: tone = 'loud'; break; default: tone = 'quiet' }`],
+  ['assignment and side effect', `if (n > 2) { tone = 'loud'; console.log('render') }`],
+  [
+    'switch assignment and side effect',
+    `switch (n) { case 3: tone = 'loud'; break; default: console.log('render') }`,
+  ],
 ]) {
   for (const strictGuarantee of [true, false]) {
     test(`reactive ${label} branches before returns report their own fallback (strict=${strictGuarantee})`, () => {
@@ -554,47 +593,46 @@ for (const [label, statement] of [
 }
 
 for (const fineGrainedDom of [true, false]) {
-  test(`opt-out regions before returns stay live inside each branch (fineGrainedDom=${fineGrainedDom})`, async () => {
-    const result = native.transformSync({
-      filename: '/leading-region.tsx',
-      moduleKind: 'commonjs',
-      options: { dev: false, strictGuarantee: false, fineGrainedDom },
-      code: `
+  for (const [label, statement] of [
+    ['if', `if (n > 1) { tone = 'loud' }`],
+    ['switch', `switch (n) { case 0: case 1: tone = 'quiet'; break; default: tone = 'loud' }`],
+  ]) {
+    test(`${label} regions before returns stay live inside each branch (fineGrainedDom=${fineGrainedDom})`, async () => {
+      const code = compile(
+        `
         import { $state, render } from 'fict'
         let root
         function App() {
           let n = $state(0)
           let tone = 'quiet'
-          if (n > 1) { tone = 'loud' }
+          ${statement}
           if (n > 2) return <b onClick={() => n++}>{tone}:{n}</b>
           return <button onClick={() => n++}>{tone}:{n}</button>
         }
         export function mount(host) { root = host; return render(() => <App />, host) }
         export function observe() { return root.textContent }
       `,
+        { fineGrainedDom },
+      )
+      const observations = await executeDomCommonJs(code, {
+        mountExport: 'mount',
+        observeExport: 'observe',
+        steps: [
+          { kind: 'record', label: 'initial' },
+          { kind: 'click', selector: 'button' },
+          { kind: 'click', selector: 'button' },
+          { kind: 'record', label: 'region' },
+          { kind: 'click', selector: 'button' },
+          { kind: 'record', label: 'branch' },
+        ],
+      })
+      assert.deepEqual(observations, [
+        { label: 'initial', value: 'quiet:0' },
+        { label: 'region', value: 'loud:2' },
+        { label: 'branch', value: 'loud:3' },
+      ])
     })
-    assert.deepEqual(
-      result.diagnostics.map(diagnostic => diagnostic.code),
-      ['FICT-R006'],
-    )
-    const observations = await executeDomCommonJs(result.code, {
-      mountExport: 'mount',
-      observeExport: 'observe',
-      steps: [
-        { kind: 'record', label: 'initial' },
-        { kind: 'click', selector: 'button' },
-        { kind: 'click', selector: 'button' },
-        { kind: 'record', label: 'region' },
-        { kind: 'click', selector: 'button' },
-        { kind: 'record', label: 'branch' },
-      ],
-    })
-    assert.deepEqual(observations, [
-      { label: 'initial', value: 'quiet:0' },
-      { label: 'region', value: 'loud:2' },
-      { label: 'branch', value: 'loud:3' },
-    ])
-  })
+  }
 }
 
 for (const fineGrainedDom of [true, false]) {
@@ -1619,10 +1657,8 @@ for (const [setup, value] of [
       })
       assert.ok(result.diagnostics.some(d => d.code === 'FICT-R005'))
       assert.ok(result.diagnostics.every(d => ['FICT-R002', 'FICT-R005'].includes(d.code)))
-      assert.ok(
-        result.diagnostics.every(d => d.severity === (strictGuarantee ? 'error' : 'warning')),
-      )
-      assert.equal(Boolean(result.code), !strictGuarantee)
+      assert.ok(result.diagnostics.every(d => d.severity === 'info'))
+      assert.ok(result.code)
     }
   })
 }
@@ -1681,26 +1717,28 @@ for (const fineGrainedDom of [true, false]) {
   }
 }
 
-for (const update of [
-  "values.set('b', { n: 2 })",
-  "const copy = values; copy.set('b', { n: 2 })",
-  "new Map(values).get('a').n++",
-  "const copy = new Map(values); copy.get('a').n++",
-  "Map = external; const copy = new Map(values); copy.set('b', { n: 2 })",
-  'Map.prototype.set = external; const copy = new Map(values)',
-  'const Map = external; const copy = new Map(values)',
+for (const [update, severity] of [
+  ["values.set('b', { n: 2 })", 'error'],
+  ["const copy = values; copy.set('b', { n: 2 })", 'error'],
+  ["new Map(values).get('a').n++", 'error'],
+  ["const copy = new Map(values); copy.get('a').n++", 'error'],
+  ["Map = external; const copy = new Map(values); copy.set('b', { n: 2 })", 'info'],
+  ['Map.prototype.set = external; const copy = new Map(values)', 'info'],
+  ['const Map = external; const copy = new Map(values)', 'info'],
 ]) {
-  test(`bug 24: collection copies do not permit shared writes or uncertified constructors (${update})`, () => {
+  test(`bug 24: collection copies do not permit shared writes or certify unknown constructors (${update})`, () => {
     const result = native.transformSync({
       code: `import { $state } from 'fict'; declare const external: any; function App() { let values = $state(new Map([['a', {n:1}]])); return <button onClick={() => {${update}}}>{values.size}</button> }`,
       filename: '/map-negative.tsx',
       options: { dev: false, strictGuarantee: true },
     })
     assert.ok(
-      result.diagnostics.some(d => ['FICT-M', 'FICT-S002', 'FICT-R002'].includes(d.code)),
+      result.diagnostics.some(
+        d => ['FICT-M', 'FICT-S002', 'FICT-R002'].includes(d.code) && d.severity === severity,
+      ),
       JSON.stringify(result.diagnostics),
     )
-    assert.ok(!result.code)
+    assert.equal(Boolean(result.code), severity === 'info')
   })
 }
 
@@ -1755,11 +1793,27 @@ for (const fineGrainedDom of [true, false]) {
   }
 }
 
-for (const source of [
-  "import { mergeProps } from 'external'; function App(props) { const result = mergeProps({}, props); return <p>{result.title}</p> }",
-  "import { prop } from 'external'; function App(props) { const value = prop(() => props.title); return <p>{value}</p> }",
-  "import { prop } from 'fict'; function App(props) { const value = prop(async () => { await Promise.resolve(); return props.title }); return <p>{value}</p> }",
-  "import { prop as source } from 'fict'; declare const replace: any; function App(props) { let prop = source; prop = replace; const value = prop(() => props.title); return <p>{value}</p> }",
+for (const [source, code, severity] of [
+  [
+    "import { mergeProps } from 'external'; function App(props) { const result = mergeProps({}, props); return <p>{result.title}</p> }",
+    'FICT-R002',
+    'info',
+  ],
+  [
+    "import { prop } from 'external'; function App(props) { const value = prop(() => props.title); return <p>{value}</p> }",
+    'FICT-R006',
+    'error',
+  ],
+  [
+    "import { prop } from 'fict'; function App(props) { const value = prop(async () => { await Promise.resolve(); return props.title }); return <p>{value}</p> }",
+    'FICT-R005',
+    'error',
+  ],
+  [
+    "import { prop as source } from 'fict'; declare const replace: any; function App(props) { let prop = source; prop = replace; const value = prop(() => props.title); return <p>{value}</p> }",
+    'FICT-R006',
+    'error',
+  ],
 ]) {
   test(`bug 20: external, replaced and async prop factories remain escape boundaries (${source})`, () => {
     const result = native.transformSync({
@@ -1767,8 +1821,8 @@ for (const source of [
       filename: '/prop-factory.tsx',
       options: { dev: false, strictGuarantee: true },
     })
-    assert.ok(result.diagnostics.some(d => ['FICT-R002', 'FICT-R005'].includes(d.code)))
-    assert.ok(!result.code)
+    assert.ok(result.diagnostics.some(d => d.code === code && d.severity === severity))
+    assert.equal(Boolean(result.code), severity === 'info')
   })
 }
 
@@ -1999,15 +2053,8 @@ for (const [setup, expression] of [
   ['const items=createSignal([1,2,3]);', 'items([4,5])'],
   ['const items=createSignal([1,2,3]);', 'items().sort()'],
   ['const items=createSignal([1,2,3]);Array.prototype.filter=external;', 'items().filter(n=>n>1)'],
-  ['const items=createSignal([1,2,3]);items(external);', 'items().filter(n=>n>1)'],
-  ['const items=createSignal([1,2,3]);items().filter=external;', 'items().filter(n=>n>1)'],
-  [
-    'const items=createSignal([1,2,3]);const alias=items();alias.filter=external;',
-    'items().filter(n=>n>1)',
-  ],
-  ['const items=createSignal([1,2,3]);external(items());', 'items().filter(n=>n>1)'],
 ]) {
-  test(`bug 21: manual memo contracts reject mutations and uncertified receivers (${setup} ${expression})`, () => {
+  test(`bug 21: manual memo contracts reject visible mutations (${setup} ${expression})`, () => {
     const result = native.transformSync({
       code: `import{createSignal}from'fict/advanced';import{createMemo}from'fict';declare const external:any;function App(){${setup}const value=createMemo(()=>${expression});return <p>{value()}</p>}`,
       filename: '/memo-contract.tsx',
@@ -2021,10 +2068,36 @@ for (const [setup, expression] of [
   })
 }
 
-for (const source of [
-  "import{$state}from'fict';import{onMount}from'external';function App(){let n=$state(0);onMount(()=>n++);return <p>{n}</p>}",
-  "import{$state,onMount}from'fict';function App(){let n=$state(0);onMount(async()=>{await Promise.resolve();n++});return <p>{n}</p>}",
-  "import{$state,useDeferredValue}from'fict';function App(){let n=$state(0);const value=useDeferredValue(async()=>{await Promise.resolve();return n});return <p>{value()}</p>}",
+for (const setup of [
+  'items(external);',
+  'items().filter=external;',
+  'const alias=items();alias.filter=external;',
+  'external(items());',
+]) {
+  test(`bug 21: manual memos may call methods that this file does not define (${setup})`, () => {
+    compile(
+      `import{createSignal}from'fict/advanced';import{createMemo}from'fict';declare const external:any;function App(){const items=createSignal([1,2,3]);${setup}const value=createMemo(()=>items().filter(n=>n>1));return <p>{value()}</p>}`,
+    )
+  })
+}
+
+for (const [source, severity] of [
+  [
+    "import{$state}from'fict';import{onMount}from'external';function App(){let n=$state(0);onMount(()=>n++);return <p>{n}</p>}",
+    'info',
+  ],
+  [
+    "import{$state,onMount}from'fict';function App(){let n=$state(0);onMount(async()=>{await Promise.resolve();n++});return <p>{n}</p>}",
+    'info',
+  ],
+  [
+    "import{$state,useDeferredValue}from'fict';function App(){let n=$state(0);const value=useDeferredValue(async()=>{await Promise.resolve();return n});return <p onClick={()=>n++}>{value()}</p>}",
+    'error',
+  ],
+  [
+    "import{$state}from'fict';import{createSelector}from'fict/advanced';function App(){let n=$state(0);const is=createSelector(async()=>{await Promise.resolve();return n});return <p onClick={()=>n++}>{is(1)}</p>}",
+    'error',
+  ],
 ]) {
   test(`bug 21: runtime host contracts exclude foreign and asynchronous callbacks (${source})`, () => {
     const result = native.transformSync({
@@ -2032,8 +2105,8 @@ for (const source of [
       filename: '/runtime-host.tsx',
       options: { dev: false, strictGuarantee: true },
     })
-    assert.ok(result.diagnostics.some(d => ['FICT-R002', 'FICT-R005'].includes(d.code)))
-    assert.ok(!result.code)
+    assert.ok(result.diagnostics.some(d => d.code === 'FICT-R005' && d.severity === severity))
+    assert.equal(Boolean(result.code), severity === 'info')
   })
 }
 
@@ -2047,9 +2120,14 @@ test('bug 21: useContext placement exemption follows the runtime import identity
   assert.ok(!result.code)
 })
 
-for (const [expression, expected] of [
+for (const [expression, expected, severity = 'error'] of [
   ['state.label()', /method call.*not proven read-only/],
-  ['state.items.map(item => item.name.includes(query))', /method call.*not proven read-only/],
+  [
+    'state.items.map(item => item.name.includes(query))',
+    /`map` is assumed to only read this reactive value/,
+    'info',
+  ],
+  ['state.items.sort()', /method call.*not proven read-only/],
   ["state.name = 'next'", /nested mutation/],
 ]) {
   test(`bug 14: mutation diagnostics distinguish calls from writes (${expression})`, () => {
@@ -2060,7 +2138,7 @@ for (const [expression, expected] of [
     })
     const finding = result.diagnostics.find(d => d.code === 'FICT-M' && expected.test(d.message))
     assert.ok(finding, JSON.stringify(result.diagnostics))
-    assert.equal(finding.severity, 'error')
+    assert.equal(finding.severity, severity)
     assert.ok(finding.primarySpan)
   })
 }
@@ -2664,10 +2742,10 @@ for (const pattern of ['{n=0}', '{...rest}', '{n:{value}}', '{[key]:n}']) {
 }
 
 test('bug 3: destructured memos reject writes and captured accessors retain escape diagnostics', () => {
-  for (const [statement, expected] of [
-    ['let {d}=useCounter();const change=()=>d++;', 'FICT-METADATA-READONLY'],
-    ['const {n}=useCounter();external(()=>n);', 'FICT-R005'],
-    ['const {d}=useCounter();external(()=>d);', 'FICT-R005'],
+  for (const [statement, expected, severity] of [
+    ['let {d}=useCounter();const change=()=>d++;', 'FICT-METADATA-READONLY', 'error'],
+    ['const {n}=useCounter();external(()=>n);', 'FICT-R005', 'info'],
+    ['const {d}=useCounter();external(()=>d);', 'FICT-R005', 'info'],
   ]) {
     const result = native.transformSync({
       code: `import{$state}from'fict';function useCounter(){let n=$state(1);const d=n*2;return{n,d}}function App(){${statement}return <p/>}`,
@@ -2675,10 +2753,10 @@ test('bug 3: destructured memos reject writes and captured accessors retain esca
       options: { dev: false, strictGuarantee: true },
     })
     assert.ok(
-      result.diagnostics.some(d => d.code === expected && d.severity === 'error'),
+      result.diagnostics.some(d => d.code === expected && d.severity === severity),
       JSON.stringify(result.diagnostics),
     )
-    assert.ok(!result.code)
+    assert.equal(Boolean(result.code), severity === 'info')
   }
 })
 

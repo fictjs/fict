@@ -1,4 +1,5 @@
 use fict_compiler::{COMPILER_PROTOCOL_VERSION, CompileRequest, CompilerOptions, compile};
+use fict_diagnostics::DiagnosticSeverity;
 
 fn request(imports: &str, setup: &str, expression: &str) -> CompileRequest {
     CompileRequest {
@@ -79,54 +80,81 @@ fn selector_sources_follow_intact_runtime_imports_and_aliases() {
 
 #[test]
 fn selector_contract_does_not_cover_unknown_or_deferred_callbacks() {
-    for (imports, setup, expression) in [
+    for (imports, setup, expression, error) in [
+        // Setup calls an unknown function once and uses its result.
         (
             "import {createSelector} from 'external'",
             "",
             "createSelector(() => count)",
+            Some("FICT-R006"),
         ),
+        // `props.select` makes the declaration a derived value, which follows `count` as well.
         (
             "import {createSelector} from 'fict'",
             "const select = props.select;",
             "select(() => count)",
+            None,
         ),
         (
             "import {createSelector} from 'fict'",
             "let select = createSelector; select = props.select;",
             "select(() => count)",
+            Some("FICT-R006"),
         ),
         (
             "import {createSelector} from 'fict'",
             "const api = {createSelector}; api.createSelector = props.select;",
             "api.createSelector(() => count)",
+            Some("FICT-R006"),
         ),
+        // The selector does not follow what its source reads after an `await`.
         (
             "import {createSelector} from 'fict'",
             "",
             "createSelector(async () => { await Promise.resolve(); return count })",
+            Some("FICT-R005"),
         ),
         (
             "import {createSelector} from 'fict'",
             "",
             "createSelector(function* () { yield count })",
+            None,
         ),
         (
             "import {createSelector} from 'fict'",
             "",
             "createSelector(() => { setTimeout(() => count); return count })",
+            None,
         ),
+        // It does not follow what only the comparison reads either.
         (
             "import {createSelector} from 'fict'",
             "",
             "createSelector(() => count, (key, value) => key === value + count)",
+            None,
+        ),
+        (
+            "import {createSelector} from 'fict'",
+            "let limit = $state(1); props.reset(() => limit++);",
+            "createSelector(() => count, (key, value) => key === value + limit)",
+            Some("FICT-R005"),
         ),
     ] {
         let result = compile(request(imports, setup, expression));
-        assert!(
-            result.has_errors(),
-            "{imports} {setup} {expression}: {}",
-            result.code
+        let errors: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
+            .map(|diagnostic| diagnostic.code.as_str())
+            .collect();
+        assert_eq!(
+            errors.first().copied(),
+            error,
+            "{imports} {setup} {expression}: {:?}",
+            result.diagnostics
         );
+        assert!(errors.iter().all(|&code| Some(code) == error));
+        assert_eq!(result.code.is_empty(), error.is_some());
         assert!(
             result
                 .diagnostics
@@ -139,23 +167,24 @@ fn selector_contract_does_not_cover_unknown_or_deferred_callbacks() {
 }
 
 #[test]
-fn external_runtime_names_do_not_allow_implicit_state_snapshots() {
-    // A proven primitive is a copy for any callee; an object state needs a real runtime host.
+fn external_runtime_names_do_not_prove_implicit_state_snapshots() {
+    // A proven primitive is a copy for any callee. Any callee but a real runtime host may keep an
+    // object, which is worth a hint.
     for host in ["createSelector", "createMemo", "createEffect", "render"] {
         let result = compile(request(
             &format!("import {{{host}}} from 'external'"),
             "let record = $state({ count });",
             &format!("{host}(record)"),
         ));
+        assert!(!result.has_errors(), "{host}: {:?}", result.diagnostics);
         assert!(
-            result
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.code.as_str() == "FICT-S002"),
+            result.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code.as_str() == "FICT-S002"
+                    && diagnostic.severity == DiagnosticSeverity::Info
+            }),
             "{host}: {:?}",
             result.diagnostics
         );
-        assert!(result.code.is_empty());
     }
 }
 
@@ -190,7 +219,14 @@ fn snapshot_aliases_preserve_the_explicit_boundary_contract() {
 
 #[test]
 fn synchronous_runtime_hosts_do_not_own_reactive_async_continuations() {
-    for host in ["untrack", "batch", "startTransition", "createEffect"] {
+    for (host, error) in [
+        ("untrack", None),
+        ("startTransition", None),
+        // Setup keeps the first promise.
+        ("batch", Some("FICT-R006")),
+        // The effect does not run again when `count` changes.
+        ("createEffect", Some("FICT-R005")),
+    ] {
         let result = compile(request(
             &format!("import {{{host}}} from 'fict'"),
             "",
@@ -204,7 +240,10 @@ fn synchronous_runtime_hosts_do_not_own_reactive_async_continuations() {
             "{host}: {:?}",
             result.diagnostics
         );
-        assert!(result.code.is_empty());
+        let mut errors = result.diagnostics.iter();
+        let found = errors.find(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error);
+        assert_eq!(found.map(|found| found.code.as_str()), error, "{host}");
+        assert_eq!(result.code.is_empty(), error.is_some());
     }
     let result = compile(request(
         "import {untrack} from 'fict'",
@@ -213,15 +252,26 @@ fn synchronous_runtime_hosts_do_not_own_reactive_async_continuations() {
     ));
     assert!(!result.has_errors(), "{:?}", result.diagnostics);
 
-    for expression in [
-        "Promise.resolve().then(() => [captured, count])",
-        "createSelector(() => count, record)",
+    for (expression, error) in [
+        (
+            "Promise.resolve().then(() => [captured, count])",
+            Some("FICT-R006"),
+        ),
+        ("createSelector(() => count, record)", None),
     ] {
         let result = compile(request(
             "import {untrack, createSelector} from 'fict'",
             "const captured = untrack(() => count); let record = $state({ count });",
             expression,
         ));
-        assert!(result.has_errors(), "{expression}: {}", result.code);
+        let mut errors = result.diagnostics.iter();
+        let found = errors.find(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error);
+        assert_eq!(
+            found.map(|found| found.code.as_str()),
+            error,
+            "{expression}: {:?}",
+            result.diagnostics
+        );
+        assert!(!result.diagnostics.is_empty(), "{expression}");
     }
 }

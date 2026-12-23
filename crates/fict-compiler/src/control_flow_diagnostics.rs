@@ -5,9 +5,9 @@ use fict_diagnostics::{
 };
 use fict_emit::{EmitProgram, ReactiveExecutionCapability};
 use fict_hir::{
-    BindingId, BlockId, CallHost, DeleteTarget, FictMacroKind, FunctionKind, HirFile, HirFunction,
-    HirInstruction, HirInstructionKind, ImportedHookReturn, MutationEffect, PlaceBase, Projection,
-    Purity, ReactiveCallKind, TerminatorKind, ValueId,
+    BindingId, BlockId, CallHost, DeleteTarget, FictMacroKind, FunctionId, FunctionKind, HirFile,
+    HirFunction, HirInstruction, HirInstructionKind, ImportedHookReturn, LiveRegion,
+    MutationEffect, PlaceBase, Projection, Purity, ReactiveCallKind, TerminatorKind, ValueId,
 };
 use fict_reactivity::{
     DependencyBase, DependencyPath, DependencySegment, StructuredConstruct,
@@ -21,7 +21,8 @@ pub(crate) fn reactive_control_flow_diagnostics(
     local_hook_returns: &BTreeMap<BindingId, ImportedHookReturn>,
     emit: Option<&EmitProgram>,
 ) -> Vec<Diagnostic> {
-    let mut diagnostics = hook_owner_region_diagnostics(emit);
+    let mut diagnostics = hook_owner_region_diagnostics(&core.hir, emit);
+    let mut missing_regions = missing_region_diagnostics(&core.hir, emit);
     diagnostics.extend(component_root_diagnostics(emit));
     diagnostics.extend(inline_hook_read_diagnostics(&core.hir, emit));
     for analysis in &core.functions {
@@ -46,6 +47,9 @@ pub(crate) fn reactive_control_flow_diagnostics(
         let mut unsupported = BTreeSet::new();
         let mut primary_span: Option<SourceSpan> = None;
         for construct in &analysis.structurize.constructs {
+            if runs_in_live_region(&core.hir, emit, function, construct) {
+                continue;
+            }
             match &construct.kind {
                 StructuredConstructKind::Conditional { join, .. } => {
                     let Some(block) = function.blocks.get(construct.header.as_usize()) else {
@@ -186,6 +190,8 @@ pub(crate) fn reactive_control_flow_diagnostics(
         if unsupported.is_empty() {
             continue;
         }
+        // One report covers all control flow of a component.
+        missing_regions.retain(|(owner, _)| *owner != function.id);
 
         let names = display_names(function, &unsupported);
         let displayed = if names.is_empty() {
@@ -207,13 +213,18 @@ pub(crate) fn reactive_control_flow_diagnostics(
         )
         .with_guarantee_class(GuaranteeClass::Fallback)
         .with_help(
-            "keep calls out of control-flow predicates, keep loop controls static, use a supported branch-return shape, or move reactive branching/iteration into JSX",
+            "move the branch or loop into JSX, or compute the value as a derived `const`; a top-level statement runs again by itself only when it does nothing except assign locals that setup code does not read afterwards",
         );
         if let Some(span) = primary_span {
             diagnostic = diagnostic.with_primary_span(span);
         }
         diagnostics.push(diagnostic);
     }
+    diagnostics.extend(
+        missing_regions
+            .into_iter()
+            .map(|(_, diagnostic)| diagnostic),
+    );
     diagnostics
 }
 
@@ -334,7 +345,7 @@ fn inline_hook_read_diagnostics(file: &HirFile, emit: Option<&EmitProgram>) -> V
     diagnostics
 }
 
-fn hook_owner_region_diagnostics(emit: Option<&EmitProgram>) -> Vec<Diagnostic> {
+fn hook_owner_region_diagnostics(file: &HirFile, emit: Option<&EmitProgram>) -> Vec<Diagnostic> {
     let Some(emit) = emit else {
         return Vec::new();
     };
@@ -354,7 +365,11 @@ fn hook_owner_region_diagnostics(emit: Option<&EmitProgram>) -> Vec<Diagnostic> 
                 .iter()
                 .filter(|output| !output.owner_references.is_empty())
                 .collect();
-            if eager_outputs.is_empty() {
+            // JSX in the body of a hook reads the output again.
+            let region = origin
+                .primary_span
+                .and_then(|span| file.live_regions.get(&span));
+            if eager_outputs.is_empty() || region.is_some_and(|region| !region.read_by_setup) {
                 continue;
             }
             let displayed = eager_outputs
@@ -392,6 +407,77 @@ fn hook_owner_region_diagnostics(emit: Option<&EmitProgram>) -> Vec<Diagnostic> 
         }
     }
     diagnostics
+}
+
+/// Report control flow of a component or hook that was expected to run again but got no memo.
+fn missing_region_diagnostics(
+    file: &HirFile,
+    emit: Option<&EmitProgram>,
+) -> Vec<(FunctionId, Diagnostic)> {
+    let mut diagnostics = Vec::new();
+    for emitted in emit.into_iter().flat_map(|emit| &emit.functions) {
+        let owner = emitted.origin.primary_span;
+        let Some(owner) =
+            owner.filter(|_| matches!(emitted.kind, FunctionKind::Component | FunctionKind::Hook))
+        else {
+            continue;
+        };
+        for (region, live) in &file.live_regions {
+            let inner = |function: &HirFunction| {
+                function.id != emitted.source
+                    && matches!(function.kind, FunctionKind::Component | FunctionKind::Hook)
+                    && function
+                        .origin
+                        .primary_span
+                        .is_some_and(|span| encloses(span, *region))
+                    && function
+                        .origin
+                        .primary_span
+                        .is_some_and(|span| encloses(owner, span))
+            };
+            // After an early `return`, the rest of a component runs again as one branch.
+            let in_branch = emitted.operations.iter().any(|operation| {
+                matches!(operation, fict_emit::EmitOperation::ConditionalReturn {
+                    covered_control_flow, ..
+                } if covered_control_flow.contains(region))
+            });
+            if !encloses(owner, *region)
+                || in_branch
+                || file.functions.iter().any(inner)
+                || has_region(emitted, *region, live)
+            {
+                continue;
+            }
+            diagnostics.push((
+                emitted.source,
+                Diagnostic::new(
+                    DiagnosticCode::new("FICT-R006").expect("diagnostic literal"),
+                    DiagnosticSeverity::Warning,
+                    "The compiler cannot run this control flow again when its reactive inputs change; the locals that it assigns keep one-time snapshots.",
+                )
+                .with_primary_span(*region)
+                .with_guarantee_class(GuaranteeClass::Fallback)
+                .with_help("compute each assigned local as a derived `const` instead"),
+            ));
+        }
+    }
+    diagnostics
+}
+
+fn encloses(outer: SourceSpan, inner: SourceSpan) -> bool {
+    outer.start() <= inner.start() && inner.end() <= outer.end()
+}
+
+/// Whether a memo runs the control flow at `region` and owns every local that it assigns.
+fn has_region(emitted: &fict_emit::EmitFunction, region: SourceSpan, live: &LiveRegion) -> bool {
+    emitted.operations.iter().any(|operation| {
+        matches!(operation, fict_emit::EmitOperation::ControlFlowRegion { outputs, origin, .. }
+            if origin.primary_span == Some(region)
+                && live
+                    .outputs
+                    .iter()
+                    .all(|binding| outputs.iter().any(|output| output.binding == *binding)))
+    })
 }
 
 fn include_synchronous_control(
@@ -618,6 +704,28 @@ fn construct_has_emit_capability(
     emit.zip(span).is_some_and(|(emit, span)| {
         emit.has_reactive_execution_capability(function.id, span, capability)
     })
+}
+
+/// Whether the construct runs again in a memo that owns every local it assigns, and nothing
+/// reads these locals only once.
+fn runs_in_live_region(
+    file: &HirFile,
+    emit: Option<&EmitProgram>,
+    function: &HirFunction,
+    construct: &StructuredConstruct,
+) -> bool {
+    let header = function.blocks.get(construct.header.as_usize());
+    let hint = header.and_then(|block| block.source_hint.as_ref());
+    let Some((emit, span)) = emit.zip(hint.and_then(|hint| hint.origin.primary_span)) else {
+        return false;
+    };
+    let mut regions = file.live_regions.iter();
+    let Some((region, live)) = regions.find(|(region, _)| encloses(**region, span)) else {
+        return false;
+    };
+    emit.functions
+        .iter()
+        .any(|emitted| emitted.source == function.id && has_region(emitted, *region, live))
 }
 
 fn display_names(function: &HirFunction, paths: &BTreeSet<DependencyPath>) -> Vec<String> {

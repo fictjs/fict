@@ -677,6 +677,7 @@ test('tracks deep external storage through loop CFG backedges', () => {
         callbacks = { nested: {} }
       }
       callbacks.nested.run = run`,
+      ['FICT-R002', 'FICT-R005'],
     ],
     [
       'while-backedge',
@@ -685,9 +686,10 @@ test('tracks deep external storage through loop CFG backedges', () => {
         callbacks.nested.run = run
         callbacks = next
       }`,
+      ['FICT-R006', 'FICT-R002', 'FICT-R005'],
     ],
   ]
-  for (const [name, loop] of cases) {
+  for (const [name, loop, diagnosticCodes] of cases) {
     const result = binding.transformSync({
       code: `import { $state } from 'fict'
         export function App(holder) {
@@ -701,7 +703,7 @@ test('tracks deep external storage through loop CFG backedges', () => {
     })
     assert.deepEqual(
       result.diagnostics.map(({ code }) => code),
-      ['FICT-R002', 'FICT-R005'],
+      diagnosticCodes,
       name,
     )
   }
@@ -754,7 +756,7 @@ test('tracks deep external storage across abrupt CFG edges', () => {
         case 0: callbacks = holder.callbacks
         case 1: callbacks.nested.run = run
       }`,
-      ['FICT-R002', 'FICT-R005'],
+      ['FICT-R006', 'FICT-R002', 'FICT-R005'],
     ],
     [
       'finally-transforms-break-origin',
@@ -1310,6 +1312,8 @@ test('state accessors materialize at exact object and array container boundaries
       }
     `,
     'state-accessor-container-boundaries',
+    // The first hook has a setter, so the values that it returns can go stale.
+    { options: { strictGuarantee: false }, diagnosticCodes: ['FICT-H002'] },
   )
   const container = document.createElement('div')
   document.body.append(container)
@@ -1844,7 +1848,7 @@ test('reactive conditional returns preserve branch statements and local scope', 
   container.remove()
 })
 
-test('reactive switch assignments re-execute as one fallback region', async () => {
+test('reactive switch assignments re-execute as one live region in strict builds', async () => {
   const source = `
     import { $state, render } from 'fict'
 
@@ -1878,20 +1882,7 @@ test('reactive switch assignments re-execute as one fallback region', async () =
     }
   `
 
-  const strict = binding.transformSync({
-    code: source,
-    filename: '/fixtures/control-flow-region-strict.tsx',
-  })
-  assert.equal(strict.code, '')
-  assert.deepEqual(
-    strict.diagnostics.map(({ code, severity }) => [code, severity]),
-    [['FICT-R006', 'error']],
-  )
-
-  const compiled = await compileAndImport(source, 'control-flow-region-fallback', {
-    options: { strictGuarantee: false },
-    diagnosticCodes: ['FICT-R006'],
-  })
+  const compiled = await compileAndImport(source, 'control-flow-region')
   const container = document.createElement('div')
   document.body.append(container)
   const dispose = compiled.mount(container)
@@ -1938,12 +1929,8 @@ test('namespace VNode fallbacks keep control-flow region children live', async (
   const transformed = binding.transformSync({
     code: source,
     filename: '/fixtures/region-namespace-fallback.tsx',
-    options: { strictGuarantee: false },
   })
-  assert.deepEqual(
-    transformed.diagnostics.map(({ code, severity }) => [code, severity]),
-    [['FICT-R006', 'warning']],
-  )
+  assert.deepEqual(transformed.diagnostics, [])
   assert.match(transformed.code, /children: __fictReactive\(\(\) => __fict_region\(\)\.heading\)/)
 
   const compiled = await importCompiledModule(transformed.code, 'region-namespace-fallback')
@@ -2343,9 +2330,10 @@ test('state method calls fail closed unless receiver mutation is ruled out', () 
     options: {},
   })
   assert.equal(strict.code, '')
-  const strictFindings = strict.diagnostics.filter(({ code }) => code === 'FICT-M')
-  assert.equal(strictFindings.length, 6, JSON.stringify(strict.diagnostics, null, 2))
-  assert.ok(strictFindings.every(({ severity }) => severity === 'error'))
+  // `custom.get()` has the name of a built-in method that only reads, which is a hint.
+  const severities = ({ diagnostics }) =>
+    diagnostics.filter(({ code }) => code === 'FICT-M').map(({ severity }) => severity)
+  assert.deepEqual(severities(strict), [...Array(5).fill('error'), 'info'])
 
   const fallback = binding.transformSync({
     code: source,
@@ -2353,9 +2341,7 @@ test('state method calls fail closed unless receiver mutation is ruled out', () 
     options: { strictGuarantee: false },
   })
   assert.notEqual(fallback.code, '')
-  const fallbackFindings = fallback.diagnostics.filter(({ code }) => code === 'FICT-M')
-  assert.equal(fallbackFindings.length, 6, JSON.stringify(fallback.diagnostics, null, 2))
-  assert.ok(fallbackFindings.every(({ severity }) => severity === 'warning'))
+  assert.deepEqual(severities(fallback), [...Array(5).fill('warning'), 'info'])
 })
 
 test('state provenance failures execute only through explicit fallback mode', async () => {
@@ -2451,7 +2437,7 @@ test('state provenance failures execute only through explicit fallback mode', as
   assert.ok(
     strict.diagnostics.some(
       ({ code, guaranteeClass, severity }) =>
-        code === 'FICT-R002' && guaranteeClass === 'fallback' && severity === 'error',
+        code === 'FICT-M' && guaranteeClass === 'fallback' && severity === 'error',
     ),
     JSON.stringify(strict.diagnostics, null, 2),
   )
@@ -2463,24 +2449,15 @@ test('state provenance failures execute only through explicit fallback mode', as
     options: { strictGuarantee: false },
   })
   assert.notEqual(fallback.code, '')
-  const provenanceDiagnostics = fallback.diagnostics.filter(({ code }) =>
-    ['FICT-M', 'FICT-R002'].includes(code),
-  )
-  assert.equal(
-    provenanceDiagnostics.filter(({ code }) => code === 'FICT-M').length,
-    8,
-    JSON.stringify(fallback.diagnostics, null, 2),
-  )
-  assert.equal(
-    provenanceDiagnostics.filter(({ code }) => code === 'FICT-R002').length,
-    2,
-    JSON.stringify(fallback.diagnostics, null, 2),
-  )
-  assert.ok(
-    provenanceDiagnostics.every(
-      ({ guaranteeClass, severity }) => guaranteeClass === 'fallback' && severity === 'warning',
-    ),
-  )
+  // Every write is a finding of its own. Reads by a built-in name and escapes are hints.
+  const provenanceDiagnostics = fallback.diagnostics
+    .filter(({ code }) => ['FICT-M', 'FICT-R002'].includes(code))
+    .map(({ code, guaranteeClass, severity }) => `${code} ${guaranteeClass} ${severity}`)
+  assert.deepEqual(provenanceDiagnostics.sort(), [
+    ...Array(2).fill('FICT-M advisory info'),
+    ...Array(7).fill('FICT-M fallback warning'),
+    ...Array(2).fill('FICT-R002 advisory info'),
+  ])
 
   const compiled = await importCompiledModule(fallback.code, 'state-provenance-runtime')
   const container = document.createElement('div')
@@ -4337,11 +4314,10 @@ test('getterCache isolates class evaluation and deferred instance fields', async
     `,
     filename: '/fixtures/getter-cache-class-heritage.tsx',
     moduleId: '/fixtures/getter-cache-class-heritage.tsx',
-    options: { strictGuarantee: false },
   })
   assert.deepEqual(
     heritageResult.diagnostics.map(diagnostic => [diagnostic.code, diagnostic.severity]),
-    [['FICT-R002', 'warning']],
+    [['FICT-R002', 'info']],
   )
   assert.doesNotMatch(heritageResult.code, /(?:value|snapshot) = __cached_count_/)
 

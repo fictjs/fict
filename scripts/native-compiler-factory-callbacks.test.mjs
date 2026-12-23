@@ -167,7 +167,7 @@ test('resource metadata travels through re-exports and keeps replaced methods ca
   assert.deepEqual(previous.readOnce('users'), [true, false, { name: 'users' }])
 })
 
-test('unknown, overwritten, escaped and asynchronous factory contracts remain boundaries', () => {
+test('unknown, overwritten, escaped and asynchronous factory contracts are not certified', () => {
   const cases = [
     `${imports} const api = resource(async (_, id) => id); export function App() { let id=$state(0); api.read(() => id); return <p>{id}</p> }`,
     `import { $state } from 'fict'; import { resource } from 'external'; import { reactive } from 'fict/advanced'; const api=resource(); export function App(){let id=$state(0);api.read(reactive(()=>id));return <p>{id}</p>}`,
@@ -211,13 +211,9 @@ test('unknown, overwritten, escaped and asynchronous factory contracts remain bo
   for (const source of cases) {
     for (const profile of profiles) {
       const result = compile(source, profile)
-      assert.equal(result.code, '', source)
-      assert.ok(
-        result.diagnostics.some(
-          d => ['FICT-R002', 'FICT-R005'].includes(d.code) && d.severity === 'error',
-        ),
-        JSON.stringify(result.diagnostics),
-      )
+      assert.ok(result.code, source)
+      const codes = result.diagnostics.map(d => `${d.severity} ${d.code}`)
+      assert.deepEqual([...new Set(codes)].sort(), ['info FICT-R002', 'info FICT-R005'], source)
     }
   }
   const ordinary = compile(

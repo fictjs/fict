@@ -1,5 +1,5 @@
 use fict_compiler_oxc::{
-    HirBuildOptions, OxcCompileOptions, OxcModuleKind, OxcSourceLanguage, build_hir,
+    HirBuildOptions, HirBuildOutput, OxcCompileOptions, OxcModuleKind, OxcSourceLanguage, build_hir,
 };
 use fict_hir::{
     ArrayElement, BinaryOperator, CallHost, CompoundAssignmentOperator, ContextValueKind,
@@ -25,6 +25,20 @@ fn options(language: OxcSourceLanguage) -> OxcCompileOptions {
         typescript: Default::default(),
         sourcemap: false,
     }
+}
+
+/// Whether a hint says that a reactive value or callback reaches code outside the module.
+fn reports_escape(output: &HirBuildOutput) -> bool {
+    output.diagnostics.iter().any(|diagnostic| {
+        matches!(
+            diagnostic.code.as_str(),
+            "FICT-R002" | "FICT-R005" | "FICT-S002"
+        )
+    })
+}
+
+fn compiles_without_escape(output: &HirBuildOutput) -> bool {
+    output.hir.is_some() && !reports_escape(output)
 }
 
 #[test]
@@ -3701,7 +3715,7 @@ fn external_property_assignments_reject_reactive_escapes() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
+        assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
                 diagnostic.code.as_str() == expected_code
@@ -3803,7 +3817,7 @@ fn external_property_assignments_allow_definitely_primitive_results() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
             !matches!(
@@ -3836,7 +3850,7 @@ fn mixed_external_assignment_patterns_ignore_values_stored_only_locally() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -3864,7 +3878,7 @@ fn imported_property_assignments_reject_reactive_callbacks() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_none(), "expected a hard diagnostic");
+    assert!(reports_escape(&output), "expected an escape");
     assert!(
         output.diagnostics.iter().any(|diagnostic| {
             diagnostic.code.as_str() == "FICT-R005"
@@ -3894,7 +3908,7 @@ fn exported_object_property_assignments_reject_reactive_callbacks() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_none(), "expected a hard diagnostic");
+    assert!(reports_escape(&output), "expected an escape");
     assert!(
         output.diagnostics.iter().any(|diagnostic| {
             diagnostic.code.as_str() == "FICT-R005"
@@ -4119,7 +4133,7 @@ fn local_property_assignments_do_not_escape_reactive_values() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
             !matches!(
@@ -4168,7 +4182,7 @@ fn returned_structured_parameter_storage_is_instance_specific() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
             !matches!(
@@ -4229,7 +4243,7 @@ fn fresh_array_results_preserve_precise_local_element_provenance() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
             !matches!(
@@ -4264,7 +4278,7 @@ fn large_array_results_bound_provenance_expansion() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
             !matches!(
@@ -4332,7 +4346,7 @@ fn in_place_array_mutations_preserve_local_storage() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
             !matches!(
@@ -4910,7 +4924,7 @@ fn array_mutator_results_preserve_local_storage_shapes() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
             !matches!(
@@ -4994,7 +5008,7 @@ fn wrapped_local_array_results_preserve_local_elements() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
             !matches!(
@@ -5036,7 +5050,7 @@ fn fresh_array_mapper_results_preserve_local_storage() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -5192,7 +5206,11 @@ fn unconstructed_class_initializers_do_not_emit_escape_diagnostics() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output
                 .diagnostics
@@ -8757,7 +8775,7 @@ fn callback_property_captures_follow_assignment_timing() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        if output.hir.is_none() != expected_escape {
+        if reports_escape(&output) != expected_escape {
             mismatches.push(format!(
                 "{name}: unexpected HIR result: {:?}",
                 output.diagnostics
@@ -8885,7 +8903,7 @@ fn platform_resource_instances_are_local_callback_storage() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
             !matches!(
@@ -8915,7 +8933,7 @@ fn reassigned_component_parameters_do_not_remain_external_storage() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -8943,7 +8961,7 @@ fn exported_binding_replacements_do_not_count_as_object_slots() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -8998,7 +9016,7 @@ fn intact_builtin_targets_do_not_escape_reactive_values() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -9079,7 +9097,7 @@ fn builtin_target_escape_exemptions_fail_closed() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
+        assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
                 diagnostic.code.as_str() == "FICT-R005"
@@ -9136,7 +9154,7 @@ fn identity_lookup_arguments_do_not_escape_proven_builtin_receivers() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -9231,7 +9249,7 @@ fn identity_lookup_escape_exemptions_fail_closed() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
+        assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
                 diagnostic.code.as_str() == expected_code
@@ -9402,7 +9420,7 @@ fn builtin_escape_exemptions_reject_overridden_methods() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
+        assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
                 diagnostic.code.as_str() == expected_code
@@ -9432,7 +9450,7 @@ fn builtin_escape_exemptions_reject_overridden_methods() {
         &HirBuildOptions::default(),
     );
     assert!(
-        receiver_output.hir.is_some(),
+        compiles_without_escape(&receiver_output),
         "a Reflect.set receiver override must leave the target builtin intact: {:?}",
         receiver_output.diagnostics
     );
@@ -9454,7 +9472,7 @@ fn builtin_escape_exemptions_reject_overridden_methods() {
         &HirBuildOptions::default(),
     );
     assert!(
-        setter_receiver_output.hir.is_some(),
+        compiles_without_escape(&setter_receiver_output),
         "an intercepted Reflect.set must leave its receiver builtin intact: {:?}",
         setter_receiver_output.diagnostics
     );
@@ -9467,7 +9485,7 @@ fn assert_rejected_array_callback(name: &str, source: &str) {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
+    assert!(reports_escape(&output), "{name}: expected an escape");
     assert!(
         output.diagnostics.iter().any(|diagnostic| {
             diagnostic.code.as_str() == "FICT-R005"
@@ -9612,7 +9630,7 @@ fn shared_prototype_mutations_preserve_unrelated_builtin_methods() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -9640,7 +9658,7 @@ fn own_constructor_property_does_not_invalidate_builtin_methods() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -9752,7 +9770,7 @@ fn external_calls_preserve_unexposed_builtin_receivers() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -9841,7 +9859,7 @@ fn builtin_constructors_preserve_source_receiver_methods() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -9951,7 +9969,7 @@ fn external_calls_preserve_receivers_hidden_by_factories() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -9999,7 +10017,11 @@ fn function_declaration_factories_preserve_hidden_receivers() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -10079,7 +10101,11 @@ fn unreferenced_deferred_factory_replacements_preserve_receivers() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -11629,7 +11655,7 @@ fn pure_local_calls_preserve_receiver_methods() {
             .map(|span| &source[span.start() as usize..span.end() as usize])
             .collect::<Vec<_>>();
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: labels={labels:?}, diagnostics={:?}",
             output.diagnostics
         );
@@ -11741,7 +11767,7 @@ fn direct_generator_results_in_non_consuming_arguments_remain_unadvanced() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected receiver integrity to be preserved, got {:?}",
             output.diagnostics
         );
@@ -11877,7 +11903,7 @@ fn direct_generator_results_in_discarded_containers_remain_unadvanced() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected receiver integrity to be preserved, got {:?}",
             output.diagnostics
         );
@@ -11998,7 +12024,7 @@ fn immediate_iterator_containers_remain_unadvanced_when_discarded() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected receiver integrity to be preserved, got {:?}",
             output.diagnostics
         );
@@ -12164,7 +12190,7 @@ fn unobserved_inline_generator_values_remain_unexecuted() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected generator body to remain unexecuted, got {:?}",
             output.diagnostics
         );
@@ -12229,7 +12255,7 @@ fn discarded_generator_callback_results_remain_unexecuted() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected generator body to remain unexecuted, got {:?}",
             output.diagnostics
         );
@@ -12426,7 +12452,7 @@ fn unadvanced_object_generator_methods_remain_unexecuted() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected generator body to remain unexecuted, got {:?}",
             output.diagnostics
         );
@@ -12950,7 +12976,7 @@ fn unadvanced_destructured_generator_values_remain_unexecuted() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected generator body to remain unexecuted, got {:?}",
             output.diagnostics
         );
@@ -13051,7 +13077,7 @@ fn unselected_destructuring_default_calls_remain_unexecuted() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected default call to remain unexecuted, got {:?}",
             output.diagnostics
         );
@@ -13160,7 +13186,7 @@ fn selected_or_referenced_destructuring_default_calls_propagate_effects() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected default call effects to propagate"
         );
     }
@@ -13220,7 +13246,7 @@ fn deleted_own_getters_remain_unexecuted() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected the deleted own getter to remain unexecuted, got {:?}",
             output.diagnostics
         );
@@ -13253,7 +13279,7 @@ fn deleting_an_inherited_getter_preserves_its_effects() {
         &HirBuildOptions::default(),
     );
     assert!(
-        output.hir.is_none(),
+        reports_escape(&output),
         "expected inherited getter effects to survive an own-property deletion"
     );
 }
@@ -13285,7 +13311,7 @@ fn conditionally_deleting_an_own_getter_preserves_its_effects() {
         &HirBuildOptions::default(),
     );
     assert!(
-        output.hir.is_none(),
+        reports_escape(&output),
         "expected conditionally retained getter effects to propagate"
     );
 }
@@ -13350,7 +13376,7 @@ fn reflect_delete_property_forgets_unconditionally_deleted_own_accessors() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected the deleted own accessor to remain unexecuted, got {:?}",
             output.diagnostics
         );
@@ -13382,7 +13408,7 @@ fn reflect_delete_property_selects_a_deleted_data_property_default() {
         &HirBuildOptions::default(),
     );
     assert!(
-        output.hir.is_none(),
+        reports_escape(&output),
         "expected a deleted data property to select its destructuring default"
     );
 }
@@ -13446,7 +13472,7 @@ fn reflect_delete_property_preserves_accessors_when_deletion_is_uncertain() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected potentially retained accessor effects to propagate"
         );
     }
@@ -13510,7 +13536,7 @@ fn define_property_attribute_only_data_descriptors_preserve_values_and_flags() {
             &HirBuildOptions::default(),
         );
         assert_eq!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             expected_hir,
             "{name}: {:?}",
             output.diagnostics
@@ -14034,7 +14060,7 @@ fn define_property_replaces_accessors_with_data_properties() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected replaced accessor effects to remain unexecuted, got {:?}",
             output.diagnostics
         );
@@ -14209,7 +14235,7 @@ fn define_property_accessors_propagate_read_and_write_effects() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected defined accessor effects to propagate"
         );
     }
@@ -14317,7 +14343,7 @@ fn unread_define_property_accessors_remain_unexecuted() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected an unused accessor body to remain unexecuted, got {:?}",
             output.diagnostics
         );
@@ -14355,7 +14381,7 @@ fn define_property_data_values_control_destructuring_defaults() {
             &HirBuildOptions::default(),
         );
         assert_eq!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             expected_hir,
             "{name}: unexpected defineProperty data descriptor outcome: {:?}",
             output.diagnostics
@@ -14438,7 +14464,7 @@ fn uncertain_define_property_calls_preserve_existing_getter_effects() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected a potentially retained getter to propagate effects"
         );
     }
@@ -14469,7 +14495,7 @@ fn define_property_reads_accessor_fields_from_its_descriptor() {
         &HirBuildOptions::default(),
     );
     assert!(
-        output.hir.is_none(),
+        reports_escape(&output),
         "expected ToPropertyDescriptor to execute the descriptor's get accessor"
     );
 }
@@ -14646,7 +14672,7 @@ fn define_properties_installs_local_accessors() {
             &HirBuildOptions::default(),
         );
         assert_eq!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             expected_hir,
             "{name}: unexpected defineProperties accessor timing: {:?}",
             output.diagnostics
@@ -14979,7 +15005,7 @@ fn object_create_preserves_descriptor_accessor_timing() {
             &HirBuildOptions::default(),
         );
         assert_eq!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             expected_hir,
             "{name}: unexpected Object.create accessor timing: {:?}",
             output.diagnostics
@@ -15263,7 +15289,7 @@ fn set_prototype_of_updates_local_accessor_lookup() {
             &HirBuildOptions::default(),
         );
         assert_eq!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             expected_hir,
             "{name}: unexpected setPrototypeOf accessor timing: {:?}",
             output.diagnostics
@@ -15582,7 +15608,7 @@ fn stored_define_property_descriptors_preserve_accessor_timing() {
             &HirBuildOptions::default(),
         );
         assert_eq!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             expected_hir,
             "{name}: unexpected stored descriptor outcome: {:?}",
             output.diagnostics
@@ -15775,7 +15801,7 @@ fn stored_callable_initializers_snapshot_reassigned_source_bindings() {
             &HirBuildOptions::default(),
         );
         assert_eq!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             expected_hir,
             "{name}: unexpected stored callable outcome: {:?}",
             output.diagnostics
@@ -15940,7 +15966,7 @@ fn stored_class_initializers_snapshot_reassigned_source_bindings() {
             &HirBuildOptions::default(),
         );
         assert_eq!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             expected_hir,
             "{name}: unexpected stored class outcome: {:?}",
             output.diagnostics
@@ -16098,7 +16124,7 @@ fn accessor_assignments_propagate_setter_and_retained_getter_effects() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected accessor assignment effects to propagate"
         );
     }
@@ -16176,7 +16202,7 @@ fn replaced_or_unread_setters_remain_unexecuted() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected stale setter effects to remain unexecuted, got {:?}",
             output.diagnostics
         );
@@ -16246,7 +16272,7 @@ fn later_static_properties_shadow_dynamic_accessors() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected the shadowed dynamic accessor to remain unexecuted, got {:?}",
             output.diagnostics
         );
@@ -16296,7 +16322,7 @@ fn later_dynamic_accessors_can_replace_static_properties() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected potentially active dynamic accessor effects to propagate"
         );
     }
@@ -18320,7 +18346,7 @@ fn getter_returned_structured_callables_preserve_effects() {
             &HirBuildOptions::default(),
         );
         assert_eq!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             expected_hir,
             "{name}: unexpected getter result outcome: {:?}",
             output.diagnostics
@@ -18361,7 +18387,7 @@ fn typescript_wrapped_immediate_structured_setters_preserve_effects() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected the wrapped setter effect, got {:?}",
             output.diagnostics
         );
@@ -18536,7 +18562,7 @@ fn reflect_property_access_invokes_local_accessors() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected the accessor effect, got {:?}",
             output.diagnostics
         );
@@ -18565,7 +18591,7 @@ fn reflect_property_access_invokes_local_accessors() {
         &HirBuildOptions::default(),
     );
     assert!(
-        detached_output.hir.is_some(),
+        compiles_without_escape(&detached_output),
         "Reflect.get must not bind the returned callable to its receiver: {:?}",
         detached_output.diagnostics
     );
@@ -18719,7 +18745,7 @@ fn object_assign_invokes_local_accessors() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected the accessor effect, got {:?}",
             output.diagnostics
         );
@@ -18746,7 +18772,7 @@ fn object_assign_invokes_local_accessors() {
         &HirBuildOptions::default(),
     );
     assert!(
-        non_enumerable_output.hir.is_some(),
+        compiles_without_escape(&non_enumerable_output),
         "Object.assign must not invoke a non-enumerable getter: {:?}",
         non_enumerable_output.diagnostics
     );
@@ -18772,7 +18798,7 @@ fn object_assign_invokes_local_accessors() {
         &HirBuildOptions::default(),
     );
     assert!(
-        non_enumerable_setter_output.hir.is_some(),
+        compiles_without_escape(&non_enumerable_setter_output),
         "Object.assign must not copy a non-enumerable setter-only property: {:?}",
         non_enumerable_setter_output.diagnostics
     );
@@ -18797,7 +18823,7 @@ fn object_assign_invokes_local_accessors() {
         &HirBuildOptions::default(),
     );
     assert!(
-        non_enumerable_value_output.hir.is_some(),
+        compiles_without_escape(&non_enumerable_value_output),
         "Object.assign must not copy a non-enumerable data property: {:?}",
         non_enumerable_value_output.diagnostics
     );
@@ -18861,7 +18887,7 @@ fn object_value_enumeration_invokes_local_getters() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected the enumerable getter effect, got {:?}",
             output.diagnostics
         );
@@ -18903,7 +18929,7 @@ fn object_value_enumeration_invokes_local_getters() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: must not invoke the getter: {:?}",
             output.diagnostics
         );
@@ -19024,7 +19050,7 @@ fn object_value_enumeration_preserves_callable_results() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected the enumerated callable effect, got {:?}",
             output.diagnostics
         );
@@ -19069,7 +19095,7 @@ fn object_value_enumeration_binds_callable_receiver_to_result() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected the callable to use the enumeration result as its receiver, got {:?}",
             output.diagnostics
         );
@@ -19102,7 +19128,7 @@ fn object_value_enumeration_binds_callable_receiver_to_result() {
         &HirBuildOptions::default(),
     );
     assert!(
-        output.hir.is_some(),
+        compiles_without_escape(&output),
         "enumerated callables must not retain their source object as the receiver: {:?}",
         output.diagnostics
     );
@@ -19134,7 +19160,7 @@ fn object_value_enumeration_binds_callable_receiver_to_result() {
         &HirBuildOptions::default(),
     );
     assert!(
-        output.hir.is_some(),
+        compiles_without_escape(&output),
         "enumerated getter arrows must retain their getter receiver: {:?}",
         output.diagnostics
     );
@@ -19207,7 +19233,11 @@ fn object_value_enumeration_does_not_invoke_data_values() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
     }
 
     for (name, setup, enumeration) in [
@@ -19241,7 +19271,7 @@ fn object_value_enumeration_does_not_invoke_data_values() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected the callable effect, got {:?}",
             output.diagnostics
         );
@@ -19346,7 +19376,7 @@ fn json_stringify_invokes_local_serialization_hooks() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected the serialization hook effect, got {:?}",
             output.diagnostics
         );
@@ -19605,7 +19635,11 @@ fn json_stringify_does_not_invoke_data_callables() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
     }
 
     for (name, setup, serialization) in [
@@ -19839,7 +19873,7 @@ fn json_stringify_does_not_invoke_data_callables() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected the callable effect, got {:?}",
             output.diagnostics
         );
@@ -20019,7 +20053,7 @@ fn own_property_descriptor_results_preserve_local_callable_identities() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected the descriptor callable effect, got {:?}",
             output.diagnostics
         );
@@ -20071,7 +20105,7 @@ fn own_property_descriptor_results_preserve_local_callable_identities() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected the executed hook effect, got {:?}",
             output.diagnostics
         );
@@ -20250,7 +20284,11 @@ fn own_property_descriptor_inspection_does_not_invoke_local_callables() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
     }
 }
 
@@ -20442,7 +20480,7 @@ fn object_from_entries_preserves_local_value_identities() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected the retained value effect, got {:?}",
             output.diagnostics
         );
@@ -20596,7 +20634,11 @@ fn object_from_entries_does_not_invoke_unselected_data_values() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
     }
 }
 
@@ -20693,7 +20735,7 @@ fn object_from_entries_executes_iteration_and_key_hooks() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: expected the iteration effect, got {:?}",
             output.diagnostics
         );
@@ -20758,7 +20800,7 @@ fn immediate_callable_assignments_preserve_unadvanced_iterator_arguments() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected receiver integrity to be preserved, got {:?}",
             output.diagnostics
         );
@@ -20875,7 +20917,7 @@ fn composite_local_callables_preserve_unadvanced_iterator_arguments() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected receiver integrity to be preserved, got {:?}",
             output.diagnostics
         );
@@ -21033,7 +21075,7 @@ fn immediate_bound_callables_preserve_unadvanced_iterator_arguments() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected receiver integrity to be preserved, got {:?}",
             output.diagnostics
         );
@@ -21236,7 +21278,7 @@ fn reflect_construct_preserves_unadvanced_iterator_arguments() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected receiver integrity to be preserved, got {:?}",
             output.diagnostics
         );
@@ -21394,7 +21436,7 @@ fn discarded_generator_result_member_reads_remain_unadvanced() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             "{name}: expected iterator to remain unadvanced, got {:?}",
             output.diagnostics
         );
@@ -22370,7 +22412,7 @@ fn mixed_generator_and_eager_callables_preserve_eager_effects() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_none(), "expected a hard diagnostic");
+    assert!(reports_escape(&output), "expected an escape");
     assert!(
         output.diagnostics.iter().any(|diagnostic| {
             diagnostic.code.as_str() == "FICT-R005"
@@ -22451,7 +22493,7 @@ fn class_method_invocations_propagate_local_effects() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: diagnostics={:?}",
             output.diagnostics
         );
@@ -22611,7 +22653,7 @@ fn class_instance_method_invocations_propagate_local_effects() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: diagnostics={:?}",
             output.diagnostics
         );
@@ -22686,7 +22728,7 @@ fn class_instance_field_invocations_propagate_local_effects() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: diagnostics={:?}",
             output.diagnostics
         );
@@ -22781,7 +22823,7 @@ fn invoked_callable_replacements_propagate_local_effects() {
             &HirBuildOptions::default(),
         );
         assert!(
-            output.hir.is_none(),
+            reports_escape(&output),
             "{name}: diagnostics={:?}",
             output.diagnostics
         );
@@ -22834,7 +22876,11 @@ fn alias_slot_replacements_preserve_previous_receiver_methods() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -23010,7 +23056,11 @@ fn inline_structured_invocations_preserve_detached_and_sibling_values() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -23144,7 +23194,11 @@ fn later_object_properties_and_fresh_spread_slots_preserve_values() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -23266,7 +23320,11 @@ fn spread_array_positions_and_fresh_slots_preserve_values() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -23406,7 +23464,11 @@ fn local_wrapper_mutations_preserve_unexposed_nested_values() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -23497,7 +23559,11 @@ fn detached_and_sibling_destructured_parameters_preserve_receiver_methods() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -23601,7 +23667,11 @@ fn formal_rest_container_mutations_preserve_arguments() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -23707,7 +23777,11 @@ fn nested_rest_container_mutations_preserve_source_values() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -23811,7 +23885,7 @@ fn iife_initializers_resolve_nested_invocation_results() {
         &HirBuildOptions::default(),
     );
     assert!(
-        output.hir.is_some(),
+        compiles_without_escape(&output),
         "unexpected diagnostics: {:?}",
         output.diagnostics
     );
@@ -23845,7 +23919,7 @@ fn iife_initializers_preserve_nested_callable_result_effects() {
             &HirBuildOptions::default(),
         );
         assert_eq!(
-            output.hir.is_some(),
+            compiles_without_escape(&output),
             expected_hir,
             "{name}: unexpected nested callable result outcome: {:?}",
             output.diagnostics
@@ -23891,7 +23965,11 @@ fn pure_immediately_invoked_functions_preserve_receiver_methods() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -24110,7 +24188,11 @@ fn pure_local_constructors_preserve_receiver_methods() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -24164,7 +24246,11 @@ fn pure_default_derived_constructors_preserve_receiver_methods() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -24193,7 +24279,7 @@ fn external_default_derived_constructors_expose_forwarded_arguments() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_none(), "expected a hard diagnostic");
+    assert!(reports_escape(&output), "expected an escape");
     assert!(
         output.diagnostics.iter().any(|diagnostic| {
             diagnostic.code.as_str() == "FICT-R005"
@@ -24339,7 +24425,11 @@ fn pure_local_template_tags_preserve_receiver_methods() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -24573,7 +24663,11 @@ fn pure_and_overridden_function_call_indirections_preserve_receivers() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -24746,7 +24840,11 @@ fn pure_and_overridden_function_apply_indirections_preserve_receivers() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -24963,7 +25061,11 @@ fn pure_reflect_apply_invocations_preserve_receivers() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -25135,7 +25237,11 @@ fn pure_reflect_construct_invocations_preserve_receivers() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -27009,7 +27115,11 @@ fn pure_bound_local_invocations_preserve_receivers() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -27128,7 +27238,11 @@ fn hidden_bound_callable_exposures_preserve_values() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -27250,7 +27364,11 @@ fn local_spread_invocation_positions_preserve_unmodified_receivers() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -27280,7 +27398,7 @@ fn local_spread_element_mutations_preserve_container_methods() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -27405,7 +27523,7 @@ fn nested_local_spread_invocations_preserve_container_methods() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -27436,7 +27554,7 @@ fn nested_local_spread_invocations_preserve_unselected_elements() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -27558,7 +27676,11 @@ fn stored_ambiguous_structured_arguments_preserve_unmodified_values() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -27646,7 +27768,7 @@ fn ambiguous_callable_initializers_preserve_unmodified_arguments() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -27810,7 +27932,11 @@ fn stored_spread_initializers_preserve_unmodified_values() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -27969,7 +28095,11 @@ fn stored_callable_spread_initializers_preserve_unmodified_values() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -28088,7 +28218,11 @@ fn stored_callable_spread_initializers_preserve_hidden_exposures() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_some(), "{name}: {:?}", output.diagnostics);
+        assert!(
+            compiles_without_escape(&output),
+            "{name}: {:?}",
+            output.diagnostics
+        );
         assert!(
             output.diagnostics.iter().all(|diagnostic| {
                 !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -28212,7 +28346,7 @@ fn assigned_builtin_aliases_invalidate_escape_exemptions() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
+        assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
                 diagnostic.code.as_str() == "FICT-R005"
@@ -28245,7 +28379,7 @@ fn reassigned_builtin_aliases_do_not_invalidate_previous_targets() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -28320,7 +28454,7 @@ fn deferred_builtin_alias_mutations_invalidate_escape_exemptions() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
+        assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
                 diagnostic.code.as_str() == "FICT-R005"
@@ -28382,7 +28516,7 @@ fn safe_global_escape_exemptions_reject_overridden_calls() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
+        assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
                 diagnostic.code.as_str() == expected_code
@@ -28484,7 +28618,7 @@ fn global_this_overrides_invalidate_safe_global_calls() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
+        assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
                 diagnostic.code.as_str() == expected_code
@@ -28514,7 +28648,7 @@ fn shadowed_global_this_does_not_invalidate_safe_global_calls() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -28540,7 +28674,7 @@ fn reassigned_global_this_binding_does_not_invalidate_other_globals() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -28577,7 +28711,7 @@ fn synchronous_safe_global_callbacks_do_not_escape_reactive_captures() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -28648,7 +28782,7 @@ fn safe_global_callback_proof_rejects_deferred_execution() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
+        assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
                 diagnostic.code.as_str() == "FICT-R005"
@@ -28713,7 +28847,7 @@ fn safe_global_callbacks_reject_reactive_protocol_inputs() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
+        assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
                 diagnostic.code.as_str() == "FICT-R002"
@@ -28834,7 +28968,7 @@ fn synchronous_builtin_callback_hosts_do_not_escape_reactive_captures() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -28867,7 +29001,7 @@ fn synchronous_string_replacers_do_not_escape_reactive_captures() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+    assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
             .diagnostics
@@ -28976,7 +29110,7 @@ fn string_replacer_proof_rejects_async_and_unknown_boundaries() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
+        assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
                 diagnostic.code.as_str() == expected_code
@@ -29033,7 +29167,7 @@ fn synchronous_callback_host_proof_rejects_unknown_and_async_boundaries() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
+        assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
                 matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -29148,7 +29282,7 @@ fn suspending_callbacks_cross_otherwise_synchronous_hosts() {
             options(OxcSourceLanguage::JavaScript),
             &HirBuildOptions::default(),
         );
-        assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
+        assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
                 diagnostic.code.as_str() == "FICT-R005"
@@ -29231,7 +29365,7 @@ fn propagates_reactive_dependencies_through_pattern_defaults() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(escaped.hir.is_none());
+    assert!(reports_escape(&escaped));
     assert!(escaped.diagnostics.iter().any(|diagnostic| {
         diagnostic.code.as_str() == "FICT-R002"
             && diagnostic.primary_span.is_some_and(|span| {
@@ -29251,7 +29385,7 @@ fn propagates_reactive_dependencies_through_pattern_defaults() {
         options(OxcSourceLanguage::JavaScript),
         &HirBuildOptions::default(),
     );
-    assert!(callback_default.hir.is_none());
+    assert!(reports_escape(&callback_default));
     assert!(callback_default.diagnostics.iter().any(|diagnostic| {
         diagnostic.code.as_str() == "FICT-R005" && diagnostic.message.contains("state")
     }));
@@ -29273,7 +29407,11 @@ fn escape_diagnostics_keep_direct_props_roots_without_propagating_props_locals()
         options(OxcSourceLanguage::TypeScriptJsx),
         &HirBuildOptions::default(),
     );
-    assert!(accepted.hir.is_some(), "{:?}", accepted.diagnostics);
+    assert!(
+        compiles_without_escape(&accepted),
+        "{:?}",
+        accepted.diagnostics
+    );
     assert!(
         accepted
             .diagnostics
@@ -29290,7 +29428,7 @@ fn escape_diagnostics_keep_direct_props_roots_without_propagating_props_locals()
         options(OxcSourceLanguage::TypeScriptJsx),
         &HirBuildOptions::default(),
     );
-    assert!(direct_props.hir.is_none());
+    assert!(reports_escape(&direct_props));
     assert!(
         direct_props
             .diagnostics
@@ -33267,7 +33405,24 @@ fn fails_closed_for_unproven_state_method_calls_across_builtin_receivers() {
         .filter(|diagnostic| diagnostic.code.as_str() == "FICT-M")
         .collect::<Vec<_>>();
     assert_eq!(findings.len(), 20, "{:?}", strict.diagnostics);
-    assert!(findings.iter().all(|diagnostic| {
+    // The names of read-only built-in methods are hints when the receiver is another object.
+    let (hints, errors) = findings.into_iter().partition::<Vec<_>, _>(|diagnostic| {
+        diagnostic.severity == fict_diagnostics::DiagnosticSeverity::Info
+    });
+    assert_eq!(
+        hints
+            .iter()
+            .map(|diagnostic| {
+                let span = diagnostic.primary_span.expect("method call span");
+                &source[span.start() as usize..span.end() as usize]
+            })
+            .collect::<Vec<_>>(),
+        ["custom.get()", "custom.map()", "custom.toString()"]
+    );
+    assert!(hints.iter().all(|diagnostic| {
+        diagnostic.guarantee_class == fict_diagnostics::GuaranteeClass::Advisory
+    }));
+    assert!(errors.iter().all(|diagnostic| {
         diagnostic.severity == fict_diagnostics::DiagnosticSeverity::Error
             && diagnostic.guarantee_class == fict_diagnostics::GuaranteeClass::Fallback
     }));
@@ -33287,9 +33442,15 @@ fn fails_closed_for_unproven_state_method_calls_across_builtin_receivers() {
         .filter(|diagnostic| diagnostic.code.as_str() == "FICT-M")
         .collect::<Vec<_>>();
     assert_eq!(findings.len(), 20, "{:?}", fallback.diagnostics);
-    assert!(findings.iter().all(|diagnostic| {
-        diagnostic.severity == fict_diagnostics::DiagnosticSeverity::Warning
-    }));
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|diagnostic| {
+                diagnostic.severity == fict_diagnostics::DiagnosticSeverity::Warning
+            })
+            .count(),
+        errors.len()
+    );
 }
 
 #[test]
@@ -35040,7 +35201,12 @@ fn enforces_binding_aware_runtime_reactive_control_flow_placement() {
         7
     );
     assert!(fallback.diagnostics.iter().all(|diagnostic| {
-        diagnostic.severity == fict_diagnostics::DiagnosticSeverity::Warning
+        diagnostic.severity
+            == if diagnostic.code.as_str() == "FICT-R004" {
+                fict_diagnostics::DiagnosticSeverity::Warning
+            } else {
+                fict_diagnostics::DiagnosticSeverity::Info
+            }
     }));
 }
 
@@ -35251,47 +35417,34 @@ fn diagnoses_only_intrinsic_jsx_spreads_once_per_element() {
             </>;
         }
     "#;
-    let strict = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScriptJsx),
-        &HirBuildOptions::default(),
-    );
-    assert!(strict.hir.is_none());
-    let findings = strict
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| diagnostic.code.as_str() == "FICT-J003")
-        .collect::<Vec<_>>();
-    assert_eq!(findings.len(), 2, "{:?}", strict.diagnostics);
-    assert!(findings.iter().all(|diagnostic| {
-        diagnostic.severity == fict_diagnostics::DiagnosticSeverity::Error
-            && diagnostic.guarantee_class == fict_diagnostics::GuaranteeClass::Fallback
-    }));
-    let finding_sources = findings
-        .iter()
-        .map(|diagnostic| {
-            let span = diagnostic.primary_span.expect("native spread span");
-            &source[span.start() as usize..span.end() as usize]
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(finding_sources, ["{...domProps}", "{...svgProps}"]);
-    let fallback = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScriptJsx),
-        &HirBuildOptions {
-            strict_guarantee: false,
-            ..HirBuildOptions::default()
-        },
-    );
-    assert!(fallback.hir.is_some(), "{:?}", fallback.diagnostics);
-    assert_eq!(
-        fallback
+    for strict_guarantee in [true, false] {
+        let output = build_hir(
+            source,
+            options(OxcSourceLanguage::JavaScriptJsx),
+            &HirBuildOptions {
+                strict_guarantee,
+                ..HirBuildOptions::default()
+            },
+        );
+        assert!(output.hir.is_some(), "{:?}", output.diagnostics);
+        let findings = output
             .diagnostics
             .iter()
             .filter(|diagnostic| diagnostic.code.as_str() == "FICT-J003")
-            .count(),
-        2
-    );
+            .collect::<Vec<_>>();
+        assert!(findings.iter().all(|diagnostic| {
+            diagnostic.severity == fict_diagnostics::DiagnosticSeverity::Info
+                && diagnostic.guarantee_class == fict_diagnostics::GuaranteeClass::Advisory
+        }));
+        let finding_sources = findings
+            .iter()
+            .map(|diagnostic| {
+                let span = diagnostic.primary_span.expect("native spread span");
+                &source[span.start() as usize..span.end() as usize]
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(finding_sources, ["{...domProps}", "{...svgProps}"]);
+    }
 }
 #[test]
 fn diagnoses_shallow_inline_non_event_jsx_function_props() {
@@ -35564,9 +35717,6 @@ fn diagnoses_eager_memo_side_effect_evaluation_shapes() {
         "() => fetch?.('/api')",
         "() => console.log?.('side')",
         "() => items.push?.(1)",
-        "() => JSON.stringify({ get value() { return 1; } })",
-        "() => Array.from([1], value => value)",
-        "() => String({ toString() { return 'x'; } })",
         "() => [fetch('/api')]",
         "() => [...fetch('/api')]",
         "() => ({ value: fetch('/api') })",
@@ -35580,7 +35730,6 @@ fn diagnoses_eager_memo_side_effect_evaluation_shapes() {
         "() => tag`${fetch('/api')}`",
         "() => obj[fetch('/api')]",
         "() => obj?.[fetch('/api')]",
-        "() => obj['method']()",
         "() => Math.max(fetch('/api'), 1)",
         "() => wrap(...[fetch('/api')])",
         "() => class { static value = fetch('/api'); }",
@@ -35599,9 +35748,7 @@ fn diagnoses_eager_memo_side_effect_evaluation_shapes() {
         "() => { if (ok) fetch('/api'); return 1; }",
         "() => { for (const item of [1]) fetch('/api'); return 1; }",
         "() => { try { fetch('/api'); } catch {} return 1; }",
-        "() => { throw error; }",
         "() => { delete obj.value; return 1; }",
-        "() => new Date()",
         "(0, () => { fetch('/api'); return 1; })",
         "ok ? () => fetch('/api') : () => 1",
         "ok && (() => fetch('/api'))",
@@ -35655,6 +35802,14 @@ fn accepts_pure_and_lazy_memo_evaluation_shapes() {
         "() => { if (ok) { const value = 1; } for (const item of [1]) { const copy = item; } return 1; }",
         "() => (() => 1)()",
         "() => wrap(1)",
+        // The file shows no side effect of these.
+        "() => obj['method']()",
+        "() => JSON.stringify({ get value() { return 1; } })",
+        "() => Array.from([1], value => value)",
+        "() => String({ toString() { return 'x'; } })",
+        "() => new Date()",
+        "() => { throw error; }",
+        "() => { const copy = { ...obj }; copy.seen = true; delete copy.value; return copy; }",
     ];
     for callback in callbacks {
         let source =

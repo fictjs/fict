@@ -39,16 +39,14 @@ fn remaps_optimized_values_inside_embedded_jsx() {
 }
 
 #[test]
-fn keeps_reactive_control_diagnostics_for_local_writes() {
+fn runs_local_writes_under_reactive_control_again_in_a_memo() {
     let source = "export function App(props) { let label = 'off'; if (props.ok) label = 'on'; return <div>{label}</div>; }";
     let result = compile(request(source, "reactive-local-write.tsx"));
 
-    assert!(result.has_errors(), "{:?}", result.diagnostics);
-    assert!(result.diagnostics.iter().any(|diagnostic| {
-        diagnostic.code.as_str() == "FICT-R006"
-            && diagnostic.severity == fict_diagnostics::DiagnosticSeverity::Error
-    }));
-    assert!(result.code.is_empty());
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    for emitted in ["__fictUseMemo", "if (props.ok)", "().label"] {
+        assert!(result.code.contains(emitted), "{emitted}: {}", result.code);
+    }
 }
 
 #[test]

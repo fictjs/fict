@@ -124,7 +124,9 @@ The native options include:
 - `strictGuarantee` (default in official integrations): fail closed when
   reactivity cannot be guaranteed;
 - `strictReactivity`, `warningsAsErrors`, and `warningLevels`: diagnostic
-  policy;
+  policy; `warningsAsErrors: true` covers warnings, while diagnostics with the
+  severity `info` are hints that only become errors when a list or
+  `warningLevels` names their code;
 - `dev`: attach authored source labels to signal, memo, and effect DevTools
   registrations;
 - `lazyConditional`: lower supported reactive control-flow returns through

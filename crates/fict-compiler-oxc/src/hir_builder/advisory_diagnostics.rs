@@ -5,6 +5,7 @@ use fict_diagnostics::{
 };
 use fict_hir::{FictMacroKind, FunctionId, FunctionKind};
 use oxc::{
+    ast::AstKind,
     ast::ast::{
         Argument, ArrayExpressionElement, ArrowFunctionExpression, CallExpression, ChainElement,
         Expression, Function, JSXAttributeItem, JSXAttributeName,
@@ -82,6 +83,7 @@ impl Builder<'_, '_> {
             .map(|call| (call.span.start(), call.span.end()))
             .collect();
         let accessor_parameters = self.hook_accessors(calls).parameter_symbols();
+        let hook_results = self.hook_result_symbols(calls);
         let side_effectful_memos =
             memo_side_effects::collect(self.semantic, &memo_calls, runtime_calls);
 
@@ -96,6 +98,7 @@ impl Builder<'_, '_> {
             };
             if self.callback_has_reactive_read(callback, reactive_symbols)
                 || self.callback_has_reactive_read(callback, &accessor_parameters)
+                || self.callback_calls(callback, &hook_results)
             {
                 continue;
             }
@@ -129,6 +132,47 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// Removes the advisories about the calls that received one of `callbacks`. These read a local
+    /// that a statement assigns again when state changes, which only a later analysis finds out.
+    pub(super) fn withdraw_dependency_advisories(&mut self, callbacks: &[SourceSpan]) {
+        self.diagnostics.retain(|advice| {
+            let receives = |call| callbacks.iter().any(|&body| span_contains(call, body));
+            !matches!(advice.code.as_str(), "FICT-E001" | "FICT-M001")
+                || !advice.primary_span.is_some_and(receives)
+        });
+    }
+
+    /// The locals that hold something from the result of a hook, and the local functions that use
+    /// them. A function that a hook returns may read the state of the hook.
+    fn hook_result_symbols(&self, calls: &[CallFact]) -> BTreeSet<SymbolId> {
+        let nodes = self.semantic.nodes();
+        let mut pending: Vec<_> = calls
+            .iter()
+            .filter(|call| call.hook.is_some())
+            .map(|call| (call.node, self.function_facts[call.owner.as_usize()].span))
+            .collect();
+        let mut symbols = BTreeSet::new();
+        while let Some((node, home)) = pending.pop() {
+            let holder = nodes
+                .ancestor_kinds(node)
+                .take_while(|kind| !span_contains(source_span(kind.span()), home))
+                .find_map(|kind| match kind {
+                    AstKind::VariableDeclarator(declarator) => {
+                        Some(declarator.id.get_binding_identifiers())
+                    }
+                    AstKind::Function(function) => function.id.as_ref().map(|id| vec![id]),
+                    _ => None,
+                });
+            for symbol in holder.into_iter().flatten().map(|id| id.symbol_id()) {
+                if symbols.insert(symbol) {
+                    let references = self.semantic.symbol_references(symbol);
+                    pending.extend(references.map(|reference| (reference.node_id(), home)));
+                }
+            }
+        }
+        symbols
+    }
+
     pub(super) fn reactive_callback_kind(&self, call: &CallFact) -> Option<FictMacroKind> {
         call.binding
             .and_then(|binding| self.macro_bindings.get(&binding).copied())
@@ -139,6 +183,24 @@ impl Builder<'_, '_> {
                 super::RuntimeReactiveCreationKind::AsyncMemo => Some(FictMacroKind::Async),
                 super::RuntimeReactiveCreationKind::Selector => None,
             })
+    }
+
+    /// Whether `callback` calls one of the `symbols` or a method of it.
+    fn callback_calls(&self, callback: FunctionId, symbols: &BTreeSet<SymbolId>) -> bool {
+        let nodes = self.semantic.nodes();
+        let body = self.function_facts[callback.as_usize()].body_span;
+        symbols.iter().any(|symbol| {
+            self.semantic.symbol_references(*symbol).any(|reference| {
+                let read = source_span(nodes.get_node(reference.node_id()).kind().span());
+                let call = nodes.ancestor_kinds(reference.node_id()).find_map(|kind| {
+                    let AstKind::CallExpression(call) = kind else {
+                        return None;
+                    };
+                    Some(source_span(call.callee.span()))
+                });
+                span_contains(body, read) && call.is_some_and(|callee| span_contains(callee, read))
+            })
+        })
     }
 
     fn callback_has_reactive_read(

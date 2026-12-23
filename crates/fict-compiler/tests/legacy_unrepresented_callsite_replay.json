@@ -33,8 +33,8 @@
     "reviewedCompilerBuildId": "fict-rust-p1-oxc0.139.0-m2-290f833c365531687401a0f9c95167c4c175e5037214dfe2cce51a590163a631"
   },
   "transitionCounts": {
-    "ok-to-error": 7,
-    "error-to-ok": 8
+    "ok-to-error": 5,
+    "error-to-ok": 54
   },
   "selectedFiles": [
     "packages/compiler/test/babel-typescript-integration.test.ts",
@@ -8409,19 +8409,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "6362298a196fc9c6e274cd95851c710b53fc54091ae23f11cbb5f9e01b725684"
+        "codeSha256": "31deba98291206580447c0e597ea2de042bac30dfaa058ead9d2975c0e6772e3",
+        "deterministicResultSha256": "31260cf88dcf5f3e91616766c0db2a5b17717766f0f712784f08b48a85add130"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-019d11082511991b8420",
@@ -8560,22 +8565,22 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "16ff1c36b7409ccee1bc2354c1c2a0eb747102ab1d7cbbff32f6517f102bc27f",
-        "deterministicResultSha256": "e8795e2840662977d8cd0e8a5716e83943cf164c0b72bbb123e57f397922b11e"
+        "deterministicResultSha256": "43744bb58ee5e0acaaeb5eb81f80b7b7b926404b080e4312bc7fbb85fe9173d0"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -8648,8 +8653,8 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-X003",
@@ -8658,7 +8663,7 @@
           }
         ],
         "codeSha256": "57cfc99031bf6a006e7282d9c860176470f5162efacdc18103c927c9f653dd6d",
-        "deterministicResultSha256": "08a1e638d9dc0a52bd327cce4d2ba313fba30209d7bdf174c93877e448b8eae9"
+        "deterministicResultSha256": "a6711a83c41e2c669402e1bb5814650c7a756176f1b86468ee39529777242593"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -8758,12 +8763,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "3ccbd4c7f096c9b9cbd2ce6416df6ebdd93995c09a537406906c832cb0030c8a",
-        "deterministicResultSha256": "59b342ebdd617fd12d242ca4609cda843edff26d6f7fe519025bb92e75aed679"
+        "deterministicResultSha256": "1685ed43bad16a5534cfaadf9e998f8aa333b8f21f065ea7e380b881b212d1e6"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -8983,17 +8988,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "2851bd576aa2f779fbfbd15b0223b3d23330924d7d01a1a709e9fe270e04c7f6",
-        "deterministicResultSha256": "51cc5bc18555284bd60302a3558cced4f77eee552ea50cc8ea7803e679471356"
+        "deterministicResultSha256": "eafe8be386fc519a5bc3d57a1704100a78c4d16aea7a9d2729ab10ea6c74daa2"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -9027,12 +9032,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "1c1024ad05375c025df2e6fe8beacc766a86b4c4f7600756dcfcada65c72abea",
-        "deterministicResultSha256": "6728d0daa41758642961a8e613e6091462d80eb4188fa83acdaf4eea116f47a1"
+        "deterministicResultSha256": "6c6a2413d3a0871d360a421ad9568249dbf5d219b651d34e24c05df24656558c"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -9095,19 +9100,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "0ec676c1ebd9874b644d78f801fdc81f572da225f2a7c85e5e28afd80833bbd7"
+        "codeSha256": "ee997658fe6cd164d410c3954ff053c09003c89befa998d5c405e8e44591376a",
+        "deterministicResultSha256": "57c460b3802e347669e58401450ab4ee2776098424ef2e3618643ec3088edee4"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-06fd2797bca917b8a20a",
@@ -9748,29 +9758,34 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "0185b0a10771651ee54322b5f99e8e72a72abfceb11bdf18dea734db0b220684"
+        "codeSha256": "fae68ed4ff6b86a6b7a8e22da245de7ba65634f3f2b311e7ba020141f7f4ce23",
+        "deterministicResultSha256": "90fb805aa78fc78031f6cbda6bb95cd1f6182b589c19bc1bf1696419840df1f3"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-0a13c71c12c9b27128d4",
@@ -9956,12 +9971,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "303b6d9247e528f426436305d6fb3ac7b08900baffc88d25c9c6f408104e8548",
-        "deterministicResultSha256": "c9409e0312f623ab98713d0421bc531f51a570692f89df9c7b1198d6d810bcbd"
+        "deterministicResultSha256": "388cb03ecd4c2e0a711fec007ee45ef135bfb10660c8c9d4c6afa2ed7dd6e211"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -9995,17 +10010,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "9c6db226f642cf2c39397ce9bc56ed503614d363189c38869a32b15645bcde88",
-        "deterministicResultSha256": "46fff25e58f53179cf3ab51e1186128ddb4b1c437724530d931747978a87ad0b"
+        "deterministicResultSha256": "25366b809f905a155a655fa1a83c4d03fec88af44467a763ecf5c9a2f1e0c841"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -10187,19 +10202,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "3f67cfa46ee8f214619a4d65bf22dbc280722335506dc6912ba10336a84ac44c"
+        "codeSha256": "8a16f963914ac690b2ee9c2fca53447d88b4825e6b15fb76a39b9163608a0644",
+        "deterministicResultSha256": "3dc857ef3fd5608f97b22cf2cfcab9b7132614df54edca08e00e1e4ff2ad19cd"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-0cf86d287a7c4e581367",
@@ -10227,15 +10247,9 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-R006",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "8a54e3192bd25c47e1cce1565e480c701c63424a02309b34ff69312afa0c075d",
-        "deterministicResultSha256": "7b1fdda5c56608cf083d668c480de7eadd26e429e745121210a227664c826a99"
+        "deterministicResultSha256": "cee9f3360cdd42bea9fecc31c83b824d61e883475af69a150b434c501c8aa5f6"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -10311,12 +10325,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "6ec890aa4581278c80f107fc9e5d3cbcb8d66671c68f2f07a1656db5a311297e",
-        "deterministicResultSha256": "f244717e951f27de03d0d6ff451216501e5cf31b98b91113b3f2da60c34187e4"
+        "deterministicResultSha256": "06b1530ef5492b798169bd6c562afdd62c26279c95aabb7af6e739d7895e3195"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -10385,10 +10399,15 @@
             "code": "FICT-R006",
             "severity": "warning",
             "guaranteeClass": "fallback"
+          },
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
           }
         ],
         "codeSha256": "21c38e1c20f3ab74601af4b5ffe973753ca3125d3839f1b09fd3f3b610d3f594",
-        "deterministicResultSha256": "9505aa815c58b2263f4b87582447579274942cdd8877463b790ddd179721a737"
+        "deterministicResultSha256": "dca9d04de8e4bd3ce515a21f90940236feadd1d5bf1d283ee172bd7f5b621ea8"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -10592,13 +10611,18 @@
             "guaranteeClass": "fallback"
           },
           {
-            "code": "FICT-R002",
+            "code": "FICT-R006",
             "severity": "warning",
             "guaranteeClass": "fallback"
+          },
+          {
+            "code": "FICT-R002",
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "ab972c32bb594767a18b14980ef6cc7e2d72dfdcc2a24c2677ef7945e94b8046",
-        "deterministicResultSha256": "9b00b8c1e64686caaaedab7425c46dfa10fdc48c8421beccd8ecf5b5bbfa066c"
+        "codeSha256": "30168e87675da1ea3d8cee55b04506a9149eda3891c5c634ece44eaae094ef1b",
+        "deterministicResultSha256": "44525fff08c08968363f96a2b5096d5b7df494573e3c6599f696df63666be19b"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -11059,12 +11083,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "45471367bf18b35db85095257375f1fd8ef66345345e7b0325837370816dca72",
-        "deterministicResultSha256": "50e0f4efafd596765421269ca343a9a9ee5f88a234fd790afd187f3b78396453"
+        "deterministicResultSha256": "4d7e7edb7db82d3fc4e5bbe9f195034922bb514d81c7e75f1cf9135ae7147340"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -11346,19 +11370,29 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
+            "code": "FICT-R002",
+            "severity": "info",
+            "guaranteeClass": "advisory"
+          },
+          {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "98eb5bb9047051254b55c297ab60fa75ab3ba6a3fbe083308203c4baecb0e048"
+        "codeSha256": "4ca76a7af9582636e9087b875113d6ec162995c485301bee61bb7919bee85bca",
+        "deterministicResultSha256": "67a52bba0be193f82824197eadf17d2736204107b4c6127992d07ec7481c8adf"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-1231b9c5699e477da692",
@@ -11434,12 +11468,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "956ca4e6daca7199f76b0afe7c05ab7079229a3a03e7e6f8b6c15b7507f882e6",
-        "deterministicResultSha256": "48b70cd36e454521ab9771c0750ee636e7cdf93ee39f5a2485232404995d3366"
+        "deterministicResultSha256": "96f093c0c97c259c6b8f96709d80e90b276bcb26d90938b892df0be07bf7b70d"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -11752,24 +11786,13 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
-        "diagnostics": [
-          {
-            "code": "FICT-R006",
-            "severity": "error",
-            "guaranteeClass": "fallback"
-          }
-        ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "d5bbfb3dff5d152ffcbecbacc9ab8f0b67f4d3c730033d1865ebdb8f6f816658"
+        "status": "ok",
+        "diagnostics": [],
+        "codeSha256": "528fbeccdbbcdd1ffd501a3cc0f8aa37788ae88519466d73c9f91728776b940d",
+        "deterministicResultSha256": "9b0e2f375c17518922a797448cf4de4eb7d30abd355cc552349406d3b3e5fc79"
       },
-      "statusTransition": "ok-to-error",
-      "transitionPolicy": {
-        "policy": "strict-reactivity-fail-closed",
-        "releaseDisposition": "allow",
-        "evidence": "Strict guarantee mode intentionally rejects reactive try/catch lowering with FICT-R006 instead of silently accepting a fallback.",
-        "reviewReference": "packages/compiler/test/template-integration.test.ts:1318:compileAndLoad:strictGuarantee=true"
-      }
+      "statusTransition": null,
+      "transitionPolicy": null
     },
     {
       "id": "legacy-unrepresented-141c26d78710d4723267",
@@ -12045,12 +12068,27 @@
         "status": "ok",
         "diagnostics": [
           {
-            "code": "FICT-H",
+            "code": "FICT-H002",
             "severity": "warning",
             "guaranteeClass": "fallback"
           },
           {
             "code": "FICT-H",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          },
+          {
+            "code": "FICT-H002",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          },
+          {
+            "code": "FICT-H",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          },
+          {
+            "code": "FICT-H002",
             "severity": "warning",
             "guaranteeClass": "fallback"
           },
@@ -12061,7 +12099,7 @@
           }
         ],
         "codeSha256": "582c2766f6623e383bac962461a68108248edc9666e71535194ae661cf3adb96",
-        "deterministicResultSha256": "a13bd3435f307f62827a853a21ef53c4f6362aeed04878dde5eed707a9f1f0e8"
+        "deterministicResultSha256": "5ff0a3c8fe4e183ed7aeac91b4d19b98ba244efa61d80f966136adb837ed44e1"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -12098,12 +12136,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "f379760edf08fea12192dcb01fc1168804299fcd570ed13cc95c90baa3dc506c",
-        "deterministicResultSha256": "c9b59e02d22c4d177771c97008f70d839404912910a5503b6f28992acecea423"
+        "deterministicResultSha256": "1644438b4356ac07ff4be9480b03c89af4fec2b0b5c11512d4fab229a9b64f4f"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -12133,19 +12171,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "5e0ffee13583f57246f3782e389175b1c98c8f8daee21fbab4f1d1e8ead14724"
+        "codeSha256": "3bf63231220d91b16422b1c255e157f771fc0263772e6d99437512bcf5bdeb8a",
+        "deterministicResultSha256": "212a10f09013a8570adb66d217d98ebf17c5e5f778007af1d7d097a3a71aa235"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-16f5a658253e35be372a",
@@ -12384,7 +12427,7 @@
           }
         ],
         "codeSha256": "ff40ffbe57dad2e11feb42041aabda8ed34f164fba7c8af7a92e7fb45cf14a85",
-        "deterministicResultSha256": "d8aa40e40d48f13edddb3d4712ce9245d97f6dc03220b37e30aeab1d7dd0e67f"
+        "deterministicResultSha256": "6c3bbea68e2cde627e81b4c9bb2b16a73afd6b327b684a0b6f50dec185241ba6"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -12605,12 +12648,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "330952a7d7330bc6bd8135379defa87e13cc23fef1526c77a0743fa6044dded4",
-        "deterministicResultSha256": "059832e390af26504a52c28600ef6e04f7cbfff9f69d0396d8694c3435ee27a0"
+        "deterministicResultSha256": "993130f8dc88681332f2082a630e1be2743e33daf0ecb5463c84d1aa9b82b65d"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -12819,15 +12862,9 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-M001",
-            "severity": "info",
-            "guaranteeClass": "advisory"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "40d9fe8f623255de62b95d3408e590d868c19681e456b4e764ec5358e9e9aad1",
-        "deterministicResultSha256": "c47261afe60e4a444dedb414636c1a49fcddd9748d1233b973223215bf540cb6"
+        "deterministicResultSha256": "f0feda2455c431a8ebdccedd97309418bcce26becc98bc4b4c60242adfc89487"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -13109,12 +13146,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "6c80427c22d8f047774d20b53e1e49a6bf9b73ea4c6c3f01e1c5808163fc4fe2",
-        "deterministicResultSha256": "ac60c79fd86ede8d846f0b87e2fc9575bbbd115ebc9bfb616a16de1700664b3d"
+        "deterministicResultSha256": "e13c1296a339d6578b3fa132ac8185f9fce3914fef0e98c9b3e49124cbc5ff0d"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -13181,12 +13218,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "d008b6edfa411d2351af5713f30cff326a0893ff19c513e3f79991a495a0b8dd",
-        "deterministicResultSha256": "52bf852fbb931586fe6e5a4198229ae4a48062c1aac224d593fcdb23e48efd6f"
+        "deterministicResultSha256": "c0f682c5b63871a81f834b662b58091101b493255bba06d75aa026e6e03861d3"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -13577,22 +13614,22 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "d44079b60acd1ee9356f41f8f8a93bc06cfeabe96dff620348cba49cdeb8fa73",
-        "deterministicResultSha256": "12c61c02129dbdb0c0cc0b2aae621789262658d25812a3d2005cb842fca56e15"
+        "deterministicResultSha256": "24ac5c8f21b6aa7e8cecac7fd6e0c800c8a5e952ff4bc40e51fa3290f3cfb601"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -13742,19 +13779,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "57de96d8b0426c6452b4a81e4e786f720aabb387d44a794e38981e91ba591908"
+        "codeSha256": "a303088563a887b2db506130e3f1170d358539b98f20b206f06732896ef30601",
+        "deterministicResultSha256": "86236c10bb79f2617ee3c5300b780ab716c7303b48248f27838aa4e920cb42af"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-1efd0bb29fe3e8088837",
@@ -13781,19 +13823,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "d641a9949bf6210c1fffabbd09d3c6e017dc3cc2d0065278e7bccb9f31878f12"
+        "codeSha256": "6ef5cc344114615bab0b7ffffdf9198d2acaeb2b9cf6cbdd4c5e02d85b955714",
+        "deterministicResultSha256": "7c1faf3cb6f23a9d4ae0d21a908a95258998b4ac24c7454cc9409e840e0eb480"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-1f35b724a8e05572056c",
@@ -13857,12 +13904,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "083ea972388cf8d7cd7860131f2929d7915c3b9585e8588b53cf20cfb0bd1cfa",
-        "deterministicResultSha256": "c5fdff0bb8eed296ac57b696c8ba5a729635762a8c6a1adb8e0b4295b9496c39"
+        "deterministicResultSha256": "103f5f76d2d70ccee2db6b2449ff1c72bd9de19c53de95fee430e7a0d41a1f4a"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -13964,19 +14011,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "55419d3d5d057b32fa2796e0fb093d5221efabee08ceaf10579061b85f98d107"
+        "codeSha256": "20f7a82a2ea88edd4f70618a95f4e84627bcdca000bdc2777b3f130163168578",
+        "deterministicResultSha256": "0012f80d7dd9277c69aa848383e0e7e4cea7f37924639fd0a8c62410621892bd"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-219ae79900f5974ce79c",
@@ -14303,12 +14355,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "58581726fca3e1b6ecf10647d46c49f828f0e02d6901b35a6e5df702fc57006d",
-        "deterministicResultSha256": "79b2a207186731b7d1242d873778f8bc0de12e4e9c797827ba8af6478d7b33ba"
+        "deterministicResultSha256": "c56ea31b9833f0c950e29d19d8ce8a14196eba1a51196d35c076030a7ab28c62"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -14413,19 +14465,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "d8b03ec0c42ff0a0858d4b08ff4ae2558078b6a7fbb76b10052ce1e1b4397c28"
+        "codeSha256": "0a5e5baedb9ee6f3613ee36ce9d394a0683cbc4902953a8db8e1d6591f23750a",
+        "deterministicResultSha256": "897047c46f68ed5aae43bdef8274afc2d5ace8f74ccf5ba6fcc7d3cc91162225"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-23903268b493225d6666",
@@ -14452,19 +14509,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "339ddf89876bc181a97c4ab918aa97d0408134559a7c96448f91f1c5d380e7cf"
+        "codeSha256": "639eedf8da7d205df998465980f4a3bc98b2dab1f6413f084e54a66093b51732",
+        "deterministicResultSha256": "8e163c2b7d7c6c1a50f085e400390aa3bba90fd2f05107844320b4fbec4d78da"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-23a912bd2399140bc327",
@@ -14491,19 +14553,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "2c3146d3f1f9158c20ae71a8e11df31f5f7ae63f67cd8ac3ba9fedb102c923c6"
+        "codeSha256": "0772e1db9ebba59899f2af021baf8ddffd9df1e12e463e6993456a33e0cff3c1",
+        "deterministicResultSha256": "4ad355df52a91b99df7f63573cf44f085dd55e62c71f4f55d1b8930bb3e7f4b3"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-23c037b6b49c9dd8b0ae",
@@ -14749,12 +14816,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "6b28a7f6d80e0d7cf77162755998f34a85744ccc10b175bc828f2421f4d22d3d",
-        "deterministicResultSha256": "3fb8f82ed7d2abc4e9039a6d25d41dfc7c7129347b7713aa4ed65c5a3faada54"
+        "deterministicResultSha256": "ce039a72df62fd1afc31c13067c11e508d22364fc4d8de8540100276d1b9abb2"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -14866,12 +14933,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "c8be3ac57cfc8f69c48bc347b931f9c46b6b3a57ca1581fc3bae4b8ef042bf2d",
-        "deterministicResultSha256": "42dfc2d8f45d39f1ed8c918e651ad0c9283ec33a02286519768f8af3e2f71a25"
+        "deterministicResultSha256": "0301ee7033ca2cbc97d11e1e44c50e4b39a0e057c99a383d8735ce80ed52fef2"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -15021,22 +15088,22 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "3edb2136421a9a6ac931d8dee5427e0d84c9eb543184ec909f99f82861facc5c",
-        "deterministicResultSha256": "61398c0a80e63482d1f306b7c14db3e6dff6384f31c44e5ff8110f0f2ea31733"
+        "deterministicResultSha256": "be393f8314bc9bc6a2b193b7d6cdbefcc6aa31c24d52ac1f7ece266ddba586c8"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -15555,7 +15622,7 @@
           }
         ],
         "codeSha256": "99cb7964e331db5b4e1d0e0c27b9d23e7100b5f0502d2519b04d8d4b42832499",
-        "deterministicResultSha256": "8973bac2e1770d8b7a8dd65db6d8514aebc94fddf6f71195a65ab10625ff3dd6"
+        "deterministicResultSha256": "4c84c19dad2e4a9e988b99fd662eded31645e539405d055b9a9fdfc397f36a07"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -15983,17 +16050,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "80dfbbca3b94c64b00b0b3188f49fc3e37be82d27cc3909a9e7c0a45aeb78084",
-        "deterministicResultSha256": "374d043874784b588afd0f2e51751469a362ec2dfd3b8a8c41c157eee5faef1c"
+        "deterministicResultSha256": "8ed04c8f97a1f19f8aa8b1c1cbec573746624edc342ed1315bbef41a7bd16aa4"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -16204,19 +16271,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "f0f720ceead13c2a162acab2524d1d7944a406531c8d8ab042d6e2d2a90afbe7"
+        "codeSha256": "a2457a8f22956e78c79825fb3e46d926c136883c9e02277bb9c0664272b68bed",
+        "deterministicResultSha256": "0898795e587ffccdc2948d87f273bfe3299cc1f8b1434d2e6f1d39e5728ec3c8"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-2bbd5052a434625a66e5",
@@ -16319,8 +16391,8 @@
         "diagnostics": [
           {
             "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R006",
@@ -16329,7 +16401,7 @@
           }
         ],
         "codeSha256": "cc2a77653b921cfd7e9a41ed0c83985a3d9792623a208b41e3d6375193f1bcf2",
-        "deterministicResultSha256": "efe61022717f4d68ad15a17217b519a49865575c5f99dc546b69013a5743a6de"
+        "deterministicResultSha256": "227a27c412394a09f3d75ca175d43e1f39a7c2220a45befce412c33f3c6314c2"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -16400,14 +16472,9 @@
             "guaranteeClass": "fallback"
           },
           {
-            "code": "FICT-R006",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          },
-          {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R006",
@@ -16421,7 +16488,7 @@
           }
         ],
         "codeSha256": "c527fdc6adf2ba255105e5e0d2f6e4ba0cd7b94face8e7d56bea0822998ffa03",
-        "deterministicResultSha256": "5240d17561c5bcfc9de8096ba034099096be57a61403f05603a92519a0c57c2b"
+        "deterministicResultSha256": "615adf5b1694c6ac7d7d927e91876c1307b430e8938e5da2cfd16c209477ebbe"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -16493,24 +16560,29 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "a9f10a93f0a07b19714ca0d71e72924db54a4fb9cb2af1f6da7588c55e1270dc"
+        "codeSha256": "4d855eda628075a314c8cab0306d27c5ff959f73393bf4212c078b09eb58f390",
+        "deterministicResultSha256": "546e91ac76f5bb1eadf43f2f5b3d852c38c6db9e31e902fa13dd9e72163bbc40"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-2e41457dedb5dd55e9f4",
@@ -16657,12 +16729,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "4af306cfd1a50ac6648cf74e076ca33bd485d91b5f64664f3578b6bfa86f8187",
-        "deterministicResultSha256": "080ac49984f9be1545e96b3207da2005604280f12f86ad17c3f4fe5df4598c81"
+        "deterministicResultSha256": "317b8559bf2d671c1a32d4347bc8ef86be95071124285ffeb3c58f76e8e08477"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -16909,24 +16981,13 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
-        "diagnostics": [
-          {
-            "code": "FICT-R006",
-            "severity": "error",
-            "guaranteeClass": "fallback"
-          }
-        ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "d5bbfb3dff5d152ffcbecbacc9ab8f0b67f4d3c730033d1865ebdb8f6f816658"
+        "status": "ok",
+        "diagnostics": [],
+        "codeSha256": "d6df12eb7fa6bf828e14d19f3e0325bdbe32efdefc105995110a66ce959b3bfc",
+        "deterministicResultSha256": "32bd3f069f533b9258d89d2e76477e0aff4c2e701d0d8f0b5658f9b6599770dd"
       },
-      "statusTransition": "ok-to-error",
-      "transitionPolicy": {
-        "policy": "strict-reactivity-fail-closed",
-        "releaseDisposition": "allow",
-        "evidence": "Strict guarantee mode intentionally rejects reactive try/catch branch lowering with FICT-R006 instead of silently accepting a fallback.",
-        "reviewReference": "packages/compiler/test/template-integration.test.ts:1359:compileAndLoad:strictGuarantee=true"
-      }
+      "statusTransition": null,
+      "transitionPolicy": null
     },
     {
       "id": "legacy-unrepresented-2fd465f71b66567bbdc6",
@@ -17063,10 +17124,15 @@
             "code": "FICT-R006",
             "severity": "warning",
             "guaranteeClass": "fallback"
+          },
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
           }
         ],
         "codeSha256": "164f475a316b9e9f2bad68c84d650222ffaa13c91de9f87d7e2dc7e90a7d49d8",
-        "deterministicResultSha256": "0cb624b7ced168515699487c9dbcba098964639d326e92021578108b8fd70fad"
+        "deterministicResultSha256": "18f8602c361784f3731f7e57dcf037a813098753512c317a598619442776e2af"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -17185,12 +17251,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "68bef894495e3ba557c523ae9b494fe5cefa50754a6451f974da368b1eec0d76",
-        "deterministicResultSha256": "37748bc612a3e8be39fddab6753c43801cb0eaa4e999dbdc65616c3c3af07d52"
+        "deterministicResultSha256": "6e7210b7491e09a8570fa305995b8cf1ef0810036531634b8d5f31d655939451"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -17224,12 +17290,12 @@
         "diagnostics": [
           {
             "code": "FICT-H",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "9bfc0bfc8c7f55276ac9bfeb376a8c4a551e83e72b0685789923c795781d3f53",
-        "deterministicResultSha256": "f9e73cd3d6fe66cb0d7b5f040e11412d709eebf027deafe6bedb25326baf4582"
+        "deterministicResultSha256": "28ba722e7d64868b2040517d838ba8c636e0f816fbe37be787eaeaf20e3993ed"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -17550,12 +17616,12 @@
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "9e46a7967814e3b1a09799bd285eaa1239928a0a1ff5ddb05e24c87b7e60fec1",
-        "deterministicResultSha256": "a9c21f880791fa39ec7a87f6dce9fb726c0400e1a8a3d54ea6d38f5e165af977"
+        "deterministicResultSha256": "c2abb2e1e0b02b6e7d9738ad928b1c16861f67ec58693a789f949d20bc975875"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -17840,7 +17906,7 @@
           }
         ],
         "codeSha256": "30346b3c1d56eca4a314b9678f059fede2f29ec887264a9eaea51d0245fe4169",
-        "deterministicResultSha256": "822e390e7080ecf5b64eba6f58c94711cc1ba27fb63c33833d500c909bed451a"
+        "deterministicResultSha256": "5ece32ce33e6f8b3f3e44cea92a141b25e86b738ce1c148afc35198e191970e8"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -17874,12 +17940,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "d09a43f3aff616a4975e6fa65249fadca93aefcf3432020d0932cd60d9a1f2c7",
-        "deterministicResultSha256": "95e4f25ee16623b9e85a890f8fe43528d98b2b625fdce915ad3af616ce36e811"
+        "deterministicResultSha256": "8d0f7d747fec97ecbc86d0b1a01ce3022a5e8d991f92d91bae3d615e3bc81cb1"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -17910,15 +17976,9 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-R006",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "8d1b97e3eb6e3fbedfb950a1c58e859c5260c09d866b0bb7ab68c6aac4c689c9",
-        "deterministicResultSha256": "46c2591f0ad1396c349e4bd59f891b573847f8daef65d87ef8701af60d325241"
+        "deterministicResultSha256": "cdc55dbf8a66ae13dc4240accd150301494bbbd2c3374777842967fbc1664c47"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -18364,19 +18424,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "606f427883271b8a248bf2daca247a4a3cb71dfa2a401b0f7faf99cc2391f8a1"
+        "codeSha256": "d51bed8bcee4187b735e1ffdd44386c49e75d7268414b4da59a92f6bcb7cfbbd",
+        "deterministicResultSha256": "b5e28b025b04955a0d071815a87dd1e9d8048b684d20e38c9b12bb373cba6c9c"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-366e5ce6d15ebcfce712",
@@ -18757,15 +18822,10 @@
             "code": "FICT-R006",
             "severity": "warning",
             "guaranteeClass": "fallback"
-          },
-          {
-            "code": "FICT-R006",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
           }
         ],
         "codeSha256": "79dcf4bc114b22bd34f000a0a2bdcbfecb2599d144c30aa1658e7bb5102362cb",
-        "deterministicResultSha256": "e07128913a7b91e6b21b5f6a1c7d8d83f44a1652373cf3b5fff4110c44a47abc"
+        "deterministicResultSha256": "d0e99753e210c238152bd73f362b7c54796aecd6f1518b8efa8e8d8147b0f194"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -18871,12 +18931,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "e3c362ae76389cd396bc96cf13315dd0f450e01e9fc28738356f76197f2c9497",
-        "deterministicResultSha256": "c61303631a439c6780e684f66dd9d3e794061b2e9ff46edefc4406817b6c7892"
+        "deterministicResultSha256": "7866092fd8a7676a560d74679203c17a3db789a4a92c3b810dae90b82556da33"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -19331,12 +19391,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "50b50deb8ba6928f35a18449c128d01fee4c3fffb26727da5a4e3f2253e84d64",
-        "deterministicResultSha256": "e02f9a4df544de4ba95790434cf067e172eb9fa78f240fcbce44f15b87bed908"
+        "deterministicResultSha256": "da641556ae15894acb1e55a86079f4519fe7bf37e87e1242d85162168270a30f"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -19399,19 +19459,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "81ed682c54dc014b87b09bbc57fc56279a9186fda1518e0f59d772f53c46730e"
+        "codeSha256": "ce5eea4251225d73d9c0b1ca5e3d0571443f3382b6bfa6cf2c1fdbf8d4deab28",
+        "deterministicResultSha256": "f2031d2dbf572b70c21b763a9463e43838a4207030735fd3103ed9aaf8e1eea6"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-3d21aaa20a7159a4c299",
@@ -19573,17 +19638,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "76f71425ffa56a910421cb0c6895610701cd8c19aaa0d840aaadd3df918ec760",
-        "deterministicResultSha256": "738696e61b39e7864449c1e6eb39e3381b3bbc1fa0a5d6552a910890613ffdb2"
+        "deterministicResultSha256": "6af049e7bf17bd9e0dea584ded7d322fe9fe9e4c586482d7451070f3c0ad1d29"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -19646,24 +19711,29 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "f639d85daef56110458f52648edcd3189520bcb13fce8295fbc3503a3114187a"
+        "codeSha256": "d4a484da97b5825a8610a59ef3c6fcb5ff8cffdd9746e58f69f05e614b1cf8ae",
+        "deterministicResultSha256": "5e959049dc9315b9a51b2181108629fcfe2b9be27b7a2e3ed4bf4beb8b0e9bd0"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-3f1a69b87162652cdf85",
@@ -20074,7 +20144,7 @@
           }
         ],
         "codeSha256": "ca48684bbecc6cb52d7858aaf376b1c643d77a83faea3e744276f0885ee3fa2d",
-        "deterministicResultSha256": "6ad05ea96ff3c7e49f3c30cc53b0c88aff6b0f4ab822590ca14ba3b7c102bc24"
+        "deterministicResultSha256": "1e6f76ccc76a54ce1e05809c5ddbecc7b4ce803d051f54ed1784721a104946be"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -20108,22 +20178,22 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "8dffddcf821c31fe31aaab59e34eda57723cc13f15ca754107ada4efc9960bbf",
-        "deterministicResultSha256": "7d29126ac685a71fd070cb672df9bbfbcabc468e0272e418deca15985661283e"
+        "deterministicResultSha256": "14b5e59b02e79e5c79a17c8b243a612e34492a8e0bc5b35a58153501042f13a2"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -20265,27 +20335,27 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "4cb4839d35ace0c4df508cb1cea4f5f364f2757630fa7b96925c8ef3e164d03a",
-        "deterministicResultSha256": "82d21c8b560558e37b6c471c14e728e64f6546e0efe52c45de630d1f99ce4ac6"
+        "deterministicResultSha256": "70c11f204a7b3b2f360977570cd6fdd49487657f0a3f3b8c8ea157f1ac3d4a2b"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -20385,17 +20455,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "6fc3480dd7a5af45bffacdc0e9069ac9e294021c5b14667bfb4de246d161f5b6",
-        "deterministicResultSha256": "c73c569096114cb61f6e834ec8165d2574bd2db9be5418d244e993f6f7ea3081"
+        "deterministicResultSha256": "916311edeb0f458e0ece44be0d0fbcb2a881a06abd975fe692e38b3a15e3f344"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -20501,12 +20571,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "60f37a9f46ca4a2f63d4ab1b60e45bb04d209a290d724a492cb5fa3667475f9a",
-        "deterministicResultSha256": "2d75f5b7fd53a3bca6437d66b921ae220db338a9957cb197b1fab2da9e0a491d"
+        "deterministicResultSha256": "c7aa7c7818733f65aca1bb284e1feb88fa6d76421ae3bda44fd1a9080151d066"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -20573,42 +20643,42 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "3d145f0d053f34a7936bf85cb2b0eca278fe86832e6c7c7a75cc5c05345c8a43",
-        "deterministicResultSha256": "fd975f3b9768ec2a95849f1188efd764043ab5f509e9737b7b38b2a10cb8fa60"
+        "deterministicResultSha256": "489ff65904981d33162b64819f62ed07b60663f43bf0667bc8f994e70c80b8ce"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -20832,7 +20902,7 @@
           }
         ],
         "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "fdb909e189c15bfcbf2adedc8027e650db4e6d89de84893259a57a91b4f56003"
+        "deterministicResultSha256": "f87c2a47ab388723320aeb92b1b3499119b9ff64ee30bb449fb205bd3d9877d8"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -21192,29 +21262,34 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "c9d720bb4f50296dbb9f03f298afb79647d347a3f587f76808532027faa6c8ef"
+        "codeSha256": "a6319234ca139928d82fd4ea5c757d113c39d73b08cc9fa4bc807e803accdca8",
+        "deterministicResultSha256": "dd15e33a5b955b30a1b6642499efa4d60931bf3d84c30b97a2017fbaa62d8b0d"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-479aa1b181150703727c",
@@ -21413,24 +21488,29 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "46739c28fcae45bcdd0c7aac7a2e1327b71fe6ab6c333c0784bc775627c83ae4"
+        "codeSha256": "59c416258fede43561c24e100e574c369e2be0a77437d2c09791c9fdeb497d96",
+        "deterministicResultSha256": "3f7dc3b18b7aa1443adf2d6b13f520f0b9e2b5aaec40c0ac4d4508ae2c540481"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-48fef5177f98c9bb5960",
@@ -21461,12 +21541,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "f57fffa2ce5b0ff7086eac500d46a0a317c89ad86b698ae47facaabc7b65071b",
-        "deterministicResultSha256": "02163a9821be65d788857f8262e4e39ce51eb76e524e5845b4fca57710afe275"
+        "deterministicResultSha256": "d67dd5be92b4e4404e6d4d5a66ba453346570234801d1f90554bf23eb08982d6"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -21638,12 +21718,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "f9f20bc33ab9c2ab9faaf6a0814a5cc209cfd5a7af469c2eafa26717fc085d56",
-        "deterministicResultSha256": "dc566d317379d7fd126f2341eeee5d86b7407fb523f83b3d8184712663013f00"
+        "deterministicResultSha256": "20359ec07a9b8cfc916cb9b5364f5ab29f23da3310d02fbab4fc1ac244de0b49"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -21944,7 +22024,7 @@
           }
         ],
         "codeSha256": "01582bf61baaba633182df4d77b9bf4630037d87cbb59767e6d73f63dcab226c",
-        "deterministicResultSha256": "efd72eae1fb754e4addffe0d8ae4ffadc4ecb248f6df4691f876ee33c4a0f129"
+        "deterministicResultSha256": "4216f64346dc9d4a0c63ed88e565b3503b06ca60a27752b888f4dca94e4b9d46"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -22528,12 +22608,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "d539bd373bb24252a76554171bd87fb88dd52f57578b488934dff6d79bf120cf",
-        "deterministicResultSha256": "88a11d0e8bf3ca482b42d503d703888ca7869add9e1674853b45f7ba7383cb7a"
+        "deterministicResultSha256": "61fe78eee8c480d7c7b75b81b80512aeb957f56694caa6ac28cbbe97cb1b0f3e"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -22609,12 +22689,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "4f516220d6524d787f150b39fb9622357c457df9c4ad6a028b5f2fd01b633052",
-        "deterministicResultSha256": "d23b87959a28dbd7a9adc4edd5909a573c502e1c96221e4decd1ac6c6d27611d"
+        "deterministicResultSha256": "baf1f702e494bad040e93a58a4d37e65c0beac7239a86d0b157026a2e315cee2"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -23208,19 +23288,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "2b5a652f6ecbbddccea1cbb1eebb1a3cf73b0cd30c82781f8f154359d5c6fd2a"
+        "codeSha256": "3b20b607787019d903b2c88d1d3b6757502230753a7a12236dde05040cdae560",
+        "deterministicResultSha256": "bb03a548f0958c735e66f57ca1578d332a4cf110e7c763bb84c2b1104d034245"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-54a0bed3a8520b7423ac",
@@ -23250,13 +23335,18 @@
         "status": "ok",
         "diagnostics": [
           {
-            "code": "FICT-S002",
+            "code": "FICT-M",
             "severity": "warning",
             "guaranteeClass": "fallback"
+          },
+          {
+            "code": "FICT-S002",
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "9de28286008adbdcb7eeea427c18ddf73a25f0154e3a9d2319a441f3881fc8b9",
-        "deterministicResultSha256": "938edffa35dd1b4f402e9aa1ba4db2c5f9b499841721449f87c983372f3628b2"
+        "deterministicResultSha256": "08c2eeb371576dd2b04370eee80388499a02797848bc08db6697404c49da9ab9"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -23370,17 +23460,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "3d2cc0a2227eec0a80190b2cb635bb4233f807d4d78cd88f745e25862ee31c9e",
-        "deterministicResultSha256": "10fbb6bcbd9d99035e6e55423e7b45d1a21795914e9edf702f173d5a930d957d"
+        "deterministicResultSha256": "916eb0b79e931264619139bddf4cc342e79fdd026097ea4f5f84d0ad2840e0f6"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -23519,22 +23609,22 @@
         "diagnostics": [
           {
             "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "b854d34bca74e67f8764a5e274fea0e0cf71fd822829f17ba7187b116da8bbe3",
-        "deterministicResultSha256": "645b64eab93171a25293c36d7678dfcb9499a7baea418bab15a6a843f5cf1500"
+        "deterministicResultSha256": "3a528b811c6762363511ff955a92a65476bdc6b3a0464d05b885955a8544b7b2"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -23564,29 +23654,34 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "e2f3b5e7471d02d7bbd4714ff973c2f0ff3cbfe163d33817c888f254695e5099"
+        "codeSha256": "4bd51ae19c8f0d8dbd2c6a3178940288a9134a74cdc51113bd9b7723522dba63",
+        "deterministicResultSha256": "3bf92e7b5c39cfc1d54f25ec0045ab05246a69fe7f23dda96a3be1734b54d161"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-564cdb06e339b4ad2436",
@@ -23923,19 +24018,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "d53b2cf23a9ec8259a0f869e91a0ae3cf0e9bf47db5f673139d8fb4949ceb9f6"
+        "codeSha256": "b005022908c7547dc7fc3001b73e84d7b6ab760c3858d8061e81d52a42d445f6",
+        "deterministicResultSha256": "bf8e63cc5b8c5ddc74e1447f058e24f76b638aff8919944f650c330d620c33ab"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-57d5dc51b2182de33a04",
@@ -24093,7 +24193,7 @@
           }
         ],
         "codeSha256": "91950c526ebd4e562828fc8062efe52ab5b2b3e56b0eeb88422d4ad574632b4b",
-        "deterministicResultSha256": "046f3de9930e095a09c2b6457d443c2bf6b27f0c4c5a38bd5c5df327621ab4fc"
+        "deterministicResultSha256": "d624de70fbbeae9fdaee8b0d9d7e344bf6d71d47edcac828d5b51fc68e7c36a9"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -24156,19 +24256,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "c2d39f8e5871ddcb250f9c64cd6a1147530a96a8b6c0ee7405217e03c888b102"
+        "codeSha256": "1b866864033980117b3871ecb0c775119d776301efc95663bf7c64ac0883e140",
+        "deterministicResultSha256": "cc5b76938ef6a96ceaa7481024c1130a58654501f92ac0eb2f171f294a7a3e05"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-59314eb63dd4148e37fb",
@@ -24830,12 +24935,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "50ad4eef65522679242aada8d3d9396b33430a0dd9210c566d1e8710557d5633",
-        "deterministicResultSha256": "615941386bfc07686490e36bb9ad966ca98dd71d93a52a9eba482f8d8f228531"
+        "deterministicResultSha256": "d6b4874cdfcc4a26ff6a72a63b7f7c362c71472885449cef55853812846692ff"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -24906,8 +25011,8 @@
             "guaranteeClass": "fallback"
           }
         ],
-        "codeSha256": "43b8c5f4d70adc90ec7e7fe8ea4737dc2ed34a02b18af2304e7b0ce5e6d909f2",
-        "deterministicResultSha256": "9e7188b5573dd04fbaf13e0ff608b370639bdc83bc9ac64df6be4da8460902c1"
+        "codeSha256": "4fdfe3949837b072c5e75960b5c65a78372fb451933151e8883bb44e869b7aff",
+        "deterministicResultSha256": "34eab979775963fdd9cccb2055ffcf49ed5a6874f861d10bf0c1d2d6acdf2f8d"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -24974,27 +25079,27 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "f726ff8ad25ce13b27add51357cde86ee423ab1522e1c394aac2705cdc9e076e",
-        "deterministicResultSha256": "92f2c72dab9945c670b7a15eba3c5b985871b24336fde6bac02b852946bb67c7"
+        "codeSha256": "194dd0bb633646cf1436773556945be347e218832f7f80cb8326de0759e40e46",
+        "deterministicResultSha256": "1694710590055be53747d2c8fcc77066c3145ebd6ef45c05424e9398d4a12302"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -25036,7 +25141,7 @@
           }
         ],
         "codeSha256": "c7d627df91246fb245d506f78048edfc4e06a3bdbf8ee0d85fedfd32db07b238",
-        "deterministicResultSha256": "6fd0bf161f5243fdfffbab0826b80d21a8bd7a42638f6c5141cbda50733c6626"
+        "deterministicResultSha256": "ac723e0a3e09ebf046290435059ccc80f6bc16253ac7151dfe009afaf19a2b77"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -25437,8 +25542,8 @@
             "guaranteeClass": "fallback"
           }
         ],
-        "codeSha256": "84171ad37fadef637540b4a7cffafd42f07270a555581d5ed2b48c58af94be90",
-        "deterministicResultSha256": "07e1cb9c3d8a3b5865bf9fb09592580e197cf4c7e2e440d981569810fe2d0d0d"
+        "codeSha256": "c7ffd686dc5898840b7a20d59c05de6e343b4d4615beb0a91af30babd563163a",
+        "deterministicResultSha256": "418846bcaa9c3e5d2d2c9dc4a2b453cd9c2c4bc1d44aa445f42379ab43070331"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -25570,12 +25675,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "ac93854fc077058a4a60216999921fe95fb129f8082a1c5bca987284c11e36f8",
-        "deterministicResultSha256": "1f373b29db68b8cbc648ed9e6d0b21ba64e593c77fd9855605ac8bd44e3823f8"
+        "deterministicResultSha256": "6ffd80f41ae840ddbe5cbd5c55cde661e751b1884dd6d83432dd8acb4e7d9468"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -25805,18 +25910,13 @@
         "status": "ok",
         "diagnostics": [
           {
-            "code": "FICT-R006",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          },
-          {
             "code": "FICT-H002",
             "severity": "warning",
             "guaranteeClass": "fallback"
           }
         ],
         "codeSha256": "de1f171350d33f0596f59b1b2e0f60d84273d7e66da79c4f34bc4190b560186e",
-        "deterministicResultSha256": "3c609bee9a1afc27f74c1cfedb74ebe305062078ab0b64421c5d15a063fa0fdc"
+        "deterministicResultSha256": "2bb732a9dba69daf02a0ed4eadeb3c096da362a8eb259c351b6cb462b9c01aed"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -25850,12 +25950,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "2961ee924a1d59c49f5a7fd492e52fe432e8a751240bf41b8a287f54fb61bab7",
-        "deterministicResultSha256": "6f7e72c7a3c42fcaaf50fc70adc5eff64696e69c0839f4a93f1c83adc578d3cd"
+        "deterministicResultSha256": "90e2a7901466131294b36d2b50d846aaa5a23752b67735483b3cae5c94a2f3c6"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -26046,22 +26146,22 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "cb1a79ea1aef1d60bd09f7913d3e748d7d647a04d018384d360298b451750177",
-        "deterministicResultSha256": "2ee769a7bd748a791ec41bef3675734019939bca8fb3fd3cf8b08e1397cb1b35"
+        "deterministicResultSha256": "7c0790e4c30fd9ffa116a613c2bcffb128bdd76fa8e78fff2db657345b90cbfd"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -26128,12 +26228,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "9ca610e8445fc081e48104ccbfab66781f901a6ba5df2e91ecc6295df32068e4",
-        "deterministicResultSha256": "236a1755e5680e0b2ef27c67d27fdd2971ced8e6ddebe8b3ea28b50bf5de860c"
+        "deterministicResultSha256": "8538432996afe3993fc68292beb6ca643dc2a33014aae6a501cd4e7a5bd97baa"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -26206,9 +26306,15 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [],
+        "diagnostics": [
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          }
+        ],
         "codeSha256": "2882c9eaee505ed053e532fe618d70b12af2c98483200b93e5311876ead1b385",
-        "deterministicResultSha256": "a3526c21b1579fe93155c63031a26f8a815e19134630bf2e4ed21c8a96148bcf"
+        "deterministicResultSha256": "ebd27bcd1dfe8052baf9a453dae3a8e6a8e836ce29b376a46af70e442d3253ae"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -26275,17 +26381,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "b2fed82a33c9f9c7a9e1a01dacbe5d829c95a27856096a73f3fb014b8c7660b1",
-        "deterministicResultSha256": "c11f45f20553c7089ad18bc6c1b84c43eca922837854e9b0bf5382222815f452"
+        "codeSha256": "de2ae3ea0aa0771f09ab3683b393eaae2f070f2f2e6e2968d4fe61385fcb49c6",
+        "deterministicResultSha256": "1629d149b6c8bafd0fdaea9a866e00262d23d85a6593bb44804a7f28a84e513c"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -26470,7 +26576,7 @@
           }
         ],
         "codeSha256": "4f880b32fee251277356e4f5b8d23815cce753834d912512af4c49afd23fe2c7",
-        "deterministicResultSha256": "86c6f8bdba44b0196e84ad92ca04fa52b7c3a7557d313042a9886dfe8bb191ab"
+        "deterministicResultSha256": "5d4129e1846dbc0028a1c9bdd0c3de8edc0054bf69622a2ce9dda37a4c1144a4"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -26606,12 +26712,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "f9b87997cfeae879e40233faac36782934a5039917cd48573fe73fd0cb619fa4",
-        "deterministicResultSha256": "7a9ce2d9678ce658b7c2d0672675085bf62a4b207c958beb4496592ea71157e8"
+        "deterministicResultSha256": "d0095fb10ac80fd433c56655ff6c3aff4e69709c29a0a2bb8de08b8317001533"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -26711,17 +26817,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "55874c037c6a23e4e0e5235bf964bf40ac43325bf30d81e12fa5e5a7e0b4a632",
-        "deterministicResultSha256": "46c5943aab2780a9eb520ac0196e68dd5b023230378da4188b699787356d01dc"
+        "deterministicResultSha256": "4cb7abf6426348b4bf7d74dd2447228e66ba3001b53a805010e074708b8c5ea3"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -26755,22 +26861,22 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "8dffddcf821c31fe31aaab59e34eda57723cc13f15ca754107ada4efc9960bbf",
-        "deterministicResultSha256": "7d29126ac685a71fd070cb672df9bbfbcabc468e0272e418deca15985661283e"
+        "deterministicResultSha256": "14b5e59b02e79e5c79a17c8b243a612e34492a8e0bc5b35a58153501042f13a2"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -26817,7 +26923,7 @@
           }
         ],
         "codeSha256": "695cc12d330027d5317a94742d1c17134b23202aee16a8cdc44ccd9c626d442a",
-        "deterministicResultSha256": "0e229bf681b4042f36c8d7001ca79c5b676c315d1503f86e0b92e726cfc4a5a7"
+        "deterministicResultSha256": "afd9144de1fbfaa85683bd075f7f4c328d0f01a1957162a689437484abec436d"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -27096,42 +27202,42 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "3d145f0d053f34a7936bf85cb2b0eca278fe86832e6c7c7a75cc5c05345c8a43",
-        "deterministicResultSha256": "fd975f3b9768ec2a95849f1188efd764043ab5f509e9737b7b38b2a10cb8fa60"
+        "deterministicResultSha256": "489ff65904981d33162b64819f62ed07b60663f43bf0667bc8f994e70c80b8ce"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -27388,19 +27494,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "a3f946388183f80e8edea33fff1d82ff90b27cb5b319674e0d9b2f348272bb0b"
+        "codeSha256": "60d69b3668f2eb6b11a129be56bbb1bd9a8aca62a3d8a62e969db69a518ccdda",
+        "deterministicResultSha256": "fe41a6cb5a2df41decd2f88f1ff02f44a3db4835eea9a4b26ee18cabfaea6f63"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-6af31ce4ae598f93afbf",
@@ -27864,12 +27975,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "aca4e6579b57c4f41e373fe17525c59cf25a131194afa9c6081791459116cf50",
-        "deterministicResultSha256": "d42dfd672e9919b512031c6c2c54fd6acac0b281c799c63ecccb392eae4e7d72"
+        "deterministicResultSha256": "70792c59ee51045431232585bb635572fdb59a3bd2de0c93da8aee6f0f816455"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -28229,12 +28340,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "cd7243685e010884c7815b2691703e1b98e590dbac06ded177304253a158335b",
-        "deterministicResultSha256": "828d82cab08470d5fb2e68f4a9cf30b4273fc182f1f2c7d0c4f31efe5d3d9992"
+        "deterministicResultSha256": "850b9dd00389161c683fb9ca3ff38dab849d9f976d162b03f10841dbbd9fe682"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -28817,12 +28928,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "3145e151033b02548d723a9f7c72841e0a40f4158e49a3513551bedbb382ea4a",
-        "deterministicResultSha256": "79caa670d1999bacbf10a5607d7b1be697e90a19bee92dac5ae3d8e67dcca503"
+        "deterministicResultSha256": "65c3e06b59574729b366b27d05e9f42283bbf1a1aed18a3468569f0ba17e9873"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -28955,9 +29066,30 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [],
+        "diagnostics": [
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          },
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          },
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          },
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          }
+        ],
         "codeSha256": "1ba962aaa78497a804673dd75760402ac7da4cc65af2444bc55955b2f46c69ae",
-        "deterministicResultSha256": "b5625f253035618c06a328eebd3686710ef56fd3d892659880839b3d732745d4"
+        "deterministicResultSha256": "78c957daaf1a6f5918526edaf72d04a5ee7ec772d8d324459afccb8d64b5b45d"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -29148,19 +29280,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "0bc6eb03c185c475361d76bfe40a5514a50db984fd9aa9ad03507974812045d0"
+        "codeSha256": "f9fd0ab8b2c9e768808c85e5804a5eff77467d2d1d8a4408f7618391dbfc5822",
+        "deterministicResultSha256": "6bf714af6b4e7c3f19ae6df6cb8c8aa26fec8fcc1da418a3b9c8e000a2e48895"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-756dc62929624648baae",
@@ -30147,12 +30284,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "914fda36ed7826f4f4dd367b4926316c6ff98a8d861bc1f894413d87164ae6c9",
-        "deterministicResultSha256": "543beb514a87619b5821cebecb61a9801816268f1b4f8aeed12660f2938bc370"
+        "deterministicResultSha256": "449333559d276a0e0dd720c57bc4e97c66bc326179fa8bef7603fdd98812b572"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -30564,8 +30701,8 @@
             "guaranteeClass": "fallback"
           }
         ],
-        "codeSha256": "77975e4706061a7709303aef592e3374605b1101e37823851b337f61fb7267c9",
-        "deterministicResultSha256": "0095db5eb031518b03e2ed707e097c65f6104e8708f86db6dbd4a8d52bd8bedd"
+        "codeSha256": "be14dbae6c3b590915770ca51c142bfd1dc5e380e289c7074d2f329a3fc801c1",
+        "deterministicResultSha256": "04e657cdde96ad113296c89f38825df944399fd0fc0f4088b78647ffcc2502bf"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -30778,7 +30915,7 @@
           }
         ],
         "codeSha256": "224f9b56fa20a1da94f766c3ab0ae50dcb28af8167a26a570b8643b86fd60dfd",
-        "deterministicResultSha256": "05d4ed604d29dc6d001a42cc524420d66023fc0481cb0cd8d54765b95d6963bd"
+        "deterministicResultSha256": "33c88e3951b390f4836a9aeea1b7c44d0427bdfacb7a43fa0b70fe495d627c63"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -30884,9 +31021,15 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [],
+        "diagnostics": [
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          }
+        ],
         "codeSha256": "428f429a67b99bc98213ad45aa00547b234f12354663aab577099360a27b7388",
-        "deterministicResultSha256": "b3e5af6dfd91b165c43254b447833095525f2a43db4c4276f443bee578ce49de"
+        "deterministicResultSha256": "55b1755d723b0c170e308a54960084295faf10f8bcc05fdeaa7699b0493928d3"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -31241,13 +31384,13 @@
         "status": "ok",
         "diagnostics": [
           {
-            "code": "FICT-M003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "code": "FICT-M001",
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "1afa48f48b06f66d25c6a9f7817beb61ad1efa833d4839f97f737e6f804b8999",
-        "deterministicResultSha256": "538240a2fa0cb4f021762138e85cbd774671af07df784c1f482765c9b3071213"
+        "deterministicResultSha256": "d0218d8db03c6cc7ac42d6875bfeb5ca05681ace21a9035ffe5aca804c883ead"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -31358,12 +31501,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "46d583de259b6af445a93774863f9e2e0b751e0daa09929c6687a909dd03d549",
-        "deterministicResultSha256": "f57d7b7d9b284366ed9733ee38b2024e02f8cd68f152dfa280ff42586cb9464e"
+        "deterministicResultSha256": "c780e0446b3d590b70478fb8fc00a7cd986c6b6dbcd804f255e991c9734ef6b4"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -31397,12 +31540,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "15828224d24cc0bcefeae92b3635be662e3ef48b16f1b8423954000087aff930",
-        "deterministicResultSha256": "413b17ef868da19a602b01eb905fabe346c4712b9bc2414860eacd6f703d3ce9"
+        "deterministicResultSha256": "7b371cfcfac716d10e5106c28bc0ae832937774e54cf55204080931095eeacf7"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -31752,12 +31895,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "52e53ee113c948210915c9737e521b36dd54caf2ac667e10dd23356fefc0d479",
-        "deterministicResultSha256": "5d1d762cf55429b84035f5863211b9db128d732c8975faa6995b787fa30ab56f"
+        "deterministicResultSha256": "7d42c59b41b29b8ca9d403276e50f7a67dd4bda4bb5b93594d57d45531be5841"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -31893,12 +32036,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "0385c5c0115e920e9cad2ddd669d0181d578cc85318e12c20a558fa553007ff1",
-        "deterministicResultSha256": "23537fbbf30fab702663ffd033960505b4bfef0e356378ed2a90359bc4f6fbf3"
+        "deterministicResultSha256": "d3b85f3df4ab27f0d5cced2b65141c18b2a0895f4b27c5ac729800dd1489180d"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -32012,9 +32155,14 @@
         "status": "ok",
         "diagnostics": [
           {
-            "code": "FICT-R002",
+            "code": "FICT-M003",
             "severity": "warning",
             "guaranteeClass": "fallback"
+          },
+          {
+            "code": "FICT-R002",
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R006",
@@ -32023,12 +32171,12 @@
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "6a2ed4af9ec13482110348f08c22496d27e816e9b5cd3b3268d64f4b54856fd8",
-        "deterministicResultSha256": "a8bfd0e9b452021464810947490c633fa112d8ebfe511c026c1a42c050d2b6e5"
+        "deterministicResultSha256": "dabbc32dca1692395e13a65fb6d7f8a69722a98f26310571b9849d8f619225db"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -32128,12 +32276,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "de884186b02df638e67693ec264d1d0117cb85a9c2c8e5c5368f5134376ebb28",
-        "deterministicResultSha256": "8f2e73fc6c734165aba50533a4658294344233bf12425246c31193668bd172aa"
+        "deterministicResultSha256": "62c2dda793b9604c5b7082e160dcdc77a736e94dec26542d277587c3796fcf17"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -32200,17 +32348,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "8de66a3eb63b9857f2bc8c66851ba6fde399596237d4470b509a3dd2ee51ef17",
-        "deterministicResultSha256": "fd366b07c5f64c4ec6701267a0ee8b6c5c85d633e059c1bbba6b2ebc56ebdef8"
+        "deterministicResultSha256": "ebed6a83c03a8decbe0c33c2d901b14284ad3ece75ecd828a1fe28e864ee7ace"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -32252,12 +32400,12 @@
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "3e4d7fb51807ffd99fbf5d5587952c5becee1bbac1b0c4081817cf0519bb0fe1",
-        "deterministicResultSha256": "8d82683b6056833d70737a9a0b5af0069219f81e1aa03bcf060eea79d9e3f32d"
+        "deterministicResultSha256": "a6b7da62bf9eb5a9b42a2ca53d84af44a39069d225f5b0c409f1e1f4bd005647"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -32523,24 +32671,29 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "4f1d005501eed06542b8b5510fa50fc2903ff83854c0ff8d9b2ad38d0f0eb45e"
+        "codeSha256": "27a519dc9d3fd017caf91868865055edb8a52c26a7ee9595f0dea2464fed3d0b",
+        "deterministicResultSha256": "d17a070e0b4359b3fd3dcb3c5be9822163af8a7ef59c6f52abc0355d37172582"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-899f05f4b1abd04b1e39",
@@ -32883,12 +33036,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "fa214d9a7e4a238d9b70b89974508be05192cb57c568b23f4f6a35ab835da849",
-        "deterministicResultSha256": "9bd3e099b0266e4c727d066025320d14fe1a220101b639c79d4584241ce1fde9"
+        "deterministicResultSha256": "26751239c8f5cb439c953613279a0ef5bf3401cd640e10423395c4d090894edb"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -32922,17 +33075,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "41646085b2af0f9ad07a77c191fd69ad6335ddf68ad0b9487cc53cd912030ec8",
-        "deterministicResultSha256": "ccca1715b93da513ca0a14017cac1ab3b9873303de18e903706ed7cf3ea6b006"
+        "deterministicResultSha256": "7b4fb922eaab2f50d5e2cc98541f577c2901eefd4fe79417a277f1a8ee99c98b"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -33378,9 +33531,15 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [],
+        "diagnostics": [
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          }
+        ],
         "codeSha256": "013f78bd32fb47286f859d0392138fe96fcb7e35921d2434e7bafe1dea78ce94",
-        "deterministicResultSha256": "d392f110c865753ed1139d029bd66278ca472a828c5e28e9a93ad92b6953c796"
+        "deterministicResultSha256": "5649cc3c3ae94c1963d5d5af6cc58141e41c2c6a86e887fde0a6a9ea5a488ed1"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -33414,42 +33573,42 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "26ab4eba1d3299530bb40d286837b711babe69f2b34d3aae1fca0f95c2947b07",
-        "deterministicResultSha256": "0375fa587d3e5589488efcf782ffbf6de89971052468ef2cd9d28a9360c6cf0d"
+        "deterministicResultSha256": "8b4eb1adf10179e0bb67cbd121aa74c486c9b3aa231c6aa6a83466daeb4d87a5"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -33741,12 +33900,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "d7304568e9d75929a3e6a151d3c5036e5de504d1c29324fb1cf8aad101a92b81",
-        "deterministicResultSha256": "6eb1d062e6ad4e25f33bab9f5c5d7d429534e778e37db4c5271ec77cbf3e408c"
+        "deterministicResultSha256": "59b5efa8b7b77767776f463ed24bb8fec2876b06b461890346127fa4b5c5184b"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -33780,12 +33939,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "6b07b96c7106ba6d8ec7fff96593672f16af96adf429abfc80ef427036d1560e",
-        "deterministicResultSha256": "174c4ce3808d4a2e894bb0ab7799a053ef520bbc0dee17ebd4fc41c168aa8021"
+        "deterministicResultSha256": "fea177362b569189957de06572bad08cc5379756cfaf6bcc7a5e71097eb0c477"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -33819,12 +33978,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "e8553011dee5228d41f41dc8069cd80995d41e3f949fc7aa31d068ee5488b505",
-        "deterministicResultSha256": "af459c79120b3d2cc35f9f7fe4e360446a10e303d77b04bcaee1712d0b881e7f"
+        "deterministicResultSha256": "afae00df4ac1c9c06ee31bb1d851b538e6b5590199222e07c038b297ca449e07"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -33935,10 +34094,15 @@
             "code": "FICT-R006",
             "severity": "warning",
             "guaranteeClass": "fallback"
+          },
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
           }
         ],
         "codeSha256": "5f439ce09c2d9389ee7316b53eb03db79cd71e2dc1e1b800c781be5121b1867a",
-        "deterministicResultSha256": "ea56957a4e9de0e5444db13d34a6e09be3cf448eb7dd0f5e0065bcd921597e56"
+        "deterministicResultSha256": "e86a06106d8bfa5317842baed3b171787edc8f9e0f167ddbc4b50fe1b368c118"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -34017,12 +34181,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "9fca392faa81d8768423353af1b9509b0016967039b9fa6d7003202127c24180",
-        "deterministicResultSha256": "31b4b430f8d732d6640037e9b3fb731aad27eabf4095a07d17b1bb53470ee84f"
+        "deterministicResultSha256": "5eafaf0bfc38957287d7cad50558ce44f26ba7be7debad3f4c3ffb3dfd8663db"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -34238,7 +34402,7 @@
           }
         ],
         "codeSha256": "6083f5315fac742d389868ef4922c8df0894570d23cbd2dfb902d10298881686",
-        "deterministicResultSha256": "95552e803c2fc51aec95f79361da3c767e2f6f353104752ecb964af679ff11f1"
+        "deterministicResultSha256": "50c15e8b18425235b86c53aa2ba597670a4545f28d6b0407fcc9623535f3ef81"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -34844,19 +35008,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "38f71cc508efdf7c7b51ad55ae78e6f0dbfc790bfca6e054fd8120b118ec49be"
+        "codeSha256": "3e8e4e79ed0808b2d69b8b2713668ab23452a24f96c401316b6d666453e2565c",
+        "deterministicResultSha256": "3cd9f1dc92b7657f5575c61ccf28a187f268e1e22543e0c480e58cffcb94c866"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-92c9f5048a32a8ec9f4d",
@@ -34953,12 +35122,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "f9f80a3e6c2b736a11e83b91c7071e01cbb53e1459d560471d4cf97b45aa771c",
-        "deterministicResultSha256": "0249eee5ec5e6384077e9bc307cddb1ea1ff0a871aecb4238173a1aeb7cfd19c"
+        "deterministicResultSha256": "3c6e154acf1b2455d31383575b41fe52d1ce0e74f138d0190227ff21bd58b539"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -35025,12 +35194,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "c48ca7e8d0758ba0ff4d1bb97caebc68dd23ddcc6fb16b0b89a7b57f3df87db2",
-        "deterministicResultSha256": "ebb17c0f0cecf5715552b8ddbd84a8091a814baf582c3e5f0ce514b9d5458ba0"
+        "deterministicResultSha256": "09167b445f1cbd14fd99f9b86cd4c75f775fcc401044aed30a5b4f6c113c5664"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -35364,7 +35533,7 @@
           }
         ],
         "codeSha256": "fa89c878e948893c350a18b4ba166686a400a858773894de6c74e397cc6c60da",
-        "deterministicResultSha256": "54707c59f68c9e1323add4eb80d64636d2c24b1afefd480667694b2241c44533"
+        "deterministicResultSha256": "b6b89be286116a9c6c7196e7720f2bb23bc37fc031236da66361bdf1ae0daea5"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -35427,24 +35596,29 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "d259436794e922050dd3503f570903cf4b4859ad1be5a66e083d0b46f7bef508"
+        "codeSha256": "2c1760de7caf7b64bac272a4aaf76472fd9ff613fd709377f84535263e5ad9f0",
+        "deterministicResultSha256": "385783529a1249ac92321fd0fa053f937677d1d87e41148612999e0a3283c99d"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-9607316d2b66f5c80355",
@@ -35595,12 +35769,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "0526ea247bfa85ec89a3bcb476f7dd3ea7dc0d9f88036462eededcf2cd22b586",
-        "deterministicResultSha256": "c582d58e9efa74601482be5ed06ec49eea7a864ea8a8d06c0299d743eb2e2e95"
+        "deterministicResultSha256": "4af494b3efcc88ec1d97dbfe074adc15d256facd855386bdec7e887cd01f8633"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -36059,12 +36233,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "3a6bf8042181822138c688e94b4bde18048b9a7070cc11bf45aa735f770eefdf",
-        "deterministicResultSha256": "4d25c716a0c2527bb123bac767d79c8ae1486b40cb2867616409a8ddee2a7a15"
+        "deterministicResultSha256": "27c902ff989cd2e2402d611cb3290bd5d7b5b639e6d04933b8fb11d436299209"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -36407,12 +36581,12 @@
         "diagnostics": [
           {
             "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "531589703594ee04177e2be1e372607c843e34b7d066db5c1c78335b5b248f44",
-        "deterministicResultSha256": "1ec69fa55a3e69fe63b780e84fb52968906195a5b98bf3d46bb3bd4c5183b97a"
+        "deterministicResultSha256": "5f72d3f1adccefedebff009bc37220716d0b8b033ca940db7696b6357ffae341"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -36454,7 +36628,7 @@
           }
         ],
         "codeSha256": "896bd604fb765291e85594defc2cd79f555c853caa4c6acaef5e79f45345ccb5",
-        "deterministicResultSha256": "496dc019b772af6c418466bb83a904af4dff49d75cc0ac58d0adb5543ecdea27"
+        "deterministicResultSha256": "6b33d153315ee783c8edd1a161ea2a693b64b9b9e4854e8d99e70375a997255b"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -37422,15 +37596,9 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-R006",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "591bb578995a8e75606a725b170faab17810e5782f1eb6d43fac181088ee51c2",
-        "deterministicResultSha256": "f731dae1739713fcb0b49c53551afc1c65522a576ad994bb34bceb471dfd25e8"
+        "deterministicResultSha256": "cf39ce5f3c8a72effc3168f955154bd3171bc3353d3b4d7fbbefc17031b28d6c"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -37464,12 +37632,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "f25d7931fdbe737bc30126390cf621af448b5111c7bf4ac93cf058b41903cc58",
-        "deterministicResultSha256": "0e69e142c35bae335101cb250e896b92ab46afcfd411253f65b86a678d592f14"
+        "deterministicResultSha256": "e9dbcde6e5d26dd577625be0c423fdfe9bc1ad993ab4afd7e87ed28e22d259ba"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -37536,12 +37704,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "63eb800e8668dfc997dda728ed7db2454a6d709439f5652d8b5fcd8dc3a2618b",
-        "deterministicResultSha256": "c39e87d56a43f864916c295893cd4438fe904e7e5a75050b85fefe88b16de867"
+        "deterministicResultSha256": "36b8a1635bede974082033314473999536abda92522e83688cf3b0e11d8102aa"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -37604,24 +37772,29 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "fc0efe3547084aae3575abda4cd6a07abec1b83bee45f2f49c92838c716a71ec"
+        "codeSha256": "82a0bcb81b9aaa819d648816f13e6410a4090176748726880c75fa2d371290ce",
+        "deterministicResultSha256": "9dfc6267be757dacfc904cadf66f30e30789afbd9f1e8575c9e3b0a28b064c58"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-a21be13d8b831eaf2545",
@@ -37723,19 +37896,29 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
+            "code": "FICT-R002",
+            "severity": "info",
+            "guaranteeClass": "advisory"
+          },
+          {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "bed1fcc48f7e51efd95bcd456385c51d79837f397ab23c975765def8ca7cad03"
+        "codeSha256": "90e87e2c05efd6d7827efd098a85428c023198c6975d44de819e3f5661de98c0",
+        "deterministicResultSha256": "72f832b4b899ee67b83258d6aa97b66629b82d4b12293ee95b0e69174d13cc96"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-a2c11d5d76823c9b5bfa",
@@ -37984,17 +38167,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "ea5b21eb64cedc82c5419299114b5daa96fdc935addfbbf1f4ce7c5c7a07b45d",
-        "deterministicResultSha256": "247075240ee62b9fa35c37f79cbf25f8be9d122621a0122853c20e5754098253"
+        "deterministicResultSha256": "3d6e6719ee5d6a396d30578008f90013e5c3a48643b6f5590f1e77a76d8ddd01"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -38028,12 +38211,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "7536259c63127675a55aece908752a7e174910129485b856aa751d913f73d299",
-        "deterministicResultSha256": "a8bfb0bf5f0819628bba2caab9c0458cdb23ae41a0fba2a4e015de5bc990a197"
+        "deterministicResultSha256": "d96c8b5dc4135e4f7cfd6e9bdfffd07743c4a19348aba50bd203c5aad08624aa"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -38350,13 +38533,18 @@
         "status": "ok",
         "diagnostics": [
           {
+            "code": "FICT-R002",
+            "severity": "info",
+            "guaranteeClass": "advisory"
+          },
+          {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "2bfaccf8b1cfdc4c30f6fe6c4e92825056fd6dc42ab10906b0c8b5af583a1479",
-        "deterministicResultSha256": "c0dd22f1a6150cb55e9922d237d50bcd0e582e20e7002981246ecd08fa291b8b"
+        "deterministicResultSha256": "beebc94ce6838dacce9238f49ac46e061e77886d43deb300c3d830af46676bcc"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -38697,7 +38885,7 @@
           }
         ],
         "codeSha256": "a3bc6f9e508cc395e6510c5fc6be68032f066208278b166b554bf82b17de33f8",
-        "deterministicResultSha256": "2ce10d81bdcdcfd5997d1f779d9c7d855d5d73ad0b80a72ff00912c26686cea1"
+        "deterministicResultSha256": "d6533c9d51409f311955cab93c9509b64ff3dfafd54c98d77ba0d20f59160a12"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -38727,24 +38915,29 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "0da772da29f69b0fc02fea0cb3a5927e855964b74f0239c92352c527212ea268"
+        "codeSha256": "19c18422b2afe67c0af996384e4e35ade57ad60f202ff774290d46f45e8bb392",
+        "deterministicResultSha256": "46161d55a5c10576ab113da89d5bd9274602ad30284ca563774f3e2608daa462"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-a807005125178de96a2d",
@@ -38854,7 +39047,7 @@
           }
         ],
         "codeSha256": "e9f95f1304ab9e124f46114e9ebd77e4a8b0ede918e09ecdcb9b319b837bdf05",
-        "deterministicResultSha256": "eef77f054a02585e5ac39aad632e305d5c0c7a2013d766eec1b087a8713d2016"
+        "deterministicResultSha256": "8d6b3ef0f509c9b6ee058b25715b7487196b978a137d73e996355c4df7585cdd"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -39167,7 +39360,7 @@
           }
         ],
         "codeSha256": "58c2403674e94c539719bc139e0963f47b56a504c1eafa0ded2a383069a11155",
-        "deterministicResultSha256": "db46d443637a210447fcffc5b17685f38ea632a6eb1288262ecdf51481b768a3"
+        "deterministicResultSha256": "ae6ffcde301df19fdc4d8f0b06804cc562ac32747c121a67012587194c8ee190"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -39201,12 +39394,12 @@
         "diagnostics": [
           {
             "code": "FICT-M",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "312ae209ddee18f17a9ad12106e12dc4d82410c16b6bceb532582632c3af0749",
-        "deterministicResultSha256": "411b3599bf25534edf7143730c65a505e20685143576ba5d6b0a5e8418d3f69c"
+        "deterministicResultSha256": "b4b76e9cff77afed0b7b418a0e44ae9e5c7ec43e29278f1b7d8f7e278934c28f"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -39317,12 +39510,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "ceec300e9155310a971b30403f1f1908fb03298770dd1fa06e700744584532c5",
-        "deterministicResultSha256": "b749d7db88bb3ea17a0188ccd4dd4b96ea5e80b90a4a7dce7b2cf41c41608ae1"
+        "codeSha256": "08038ea1e61616025afac4de315e2b134d888950a3c4131ac7c6b4d8c6df4951",
+        "deterministicResultSha256": "2125fc9cfa7cdc9334146ba2f69d9749360480fd4b3924404279bf2e7f5c3afb"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -39389,32 +39582,32 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "732b89ceca76c8027350cff773548f310cbb85df45849be1a0b426ff80578501",
-        "deterministicResultSha256": "b772a328b19d846016adfedc44df238590e4226384cdf7d0b8d6820b870dcb31"
+        "codeSha256": "2d474434b3c396151f32861345da98a5e409de3a7c5870e0db3ed7b5a69e857c",
+        "deterministicResultSha256": "231be2ef119fe957d780d68e16b8d06bfa5739a3708c39530f3ce66474042530"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -39904,19 +40097,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "0b76deb54377a9ddc14a7a375848a8ae38eb2ed5181599964cd9b2dcede07a1d"
+        "codeSha256": "77ab714824182eae94a3e568011ce7aa8cfc0e95b64cd295af59f72626658e85",
+        "deterministicResultSha256": "2b716da1407289626039eb1f16b3390b70e10b60fee2be5070cd9cbc7691a659"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-ae230cf6a96e90bf84d2",
@@ -40134,17 +40332,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "8c106e2131c65287d1fc98805e7bf4cff746ff33fc279b5e2090cfba5535efc9",
-        "deterministicResultSha256": "399b1cbe379d6de3b51d361943f2370455a2e94dd680d84289c9a331841b9ad5"
+        "deterministicResultSha256": "ef56f283862dfe8f7e654c8a898119279be21774df7368195f0546c262799555"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -40317,24 +40515,29 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "adbc2a08408c82cbda5722444c7ef02dcfb459b623d3261f6583dd3d02585dc9"
+        "codeSha256": "26c0e2348d80cb57a8ca45d7082c8b338c61685a750d90e1ccfdabb9c24fc7da",
+        "deterministicResultSha256": "61f442a890ec2125d5055a4f2364511fe3b2b50cac29583ecd3d74843cf3f15e"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-b0b424c45adf36fef596",
@@ -40365,12 +40568,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "9010d1db3c87b41c9f29cf56e8b591f2aab393e47f43362cdafeb4091f4c6d5c",
-        "deterministicResultSha256": "ae01c5ac7e86cfab42653875680931ed76b90c680b4858f5316f6c8d7a8cd6aa"
+        "deterministicResultSha256": "3fdf11e2de07034e3d8f1b5546b5dac9f605d63dc9644ccb636d71e4a50cbbfc"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -40814,17 +41017,17 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "afa1d214f2c8e8b5f8ebc76e87d98d3bd4d0846e9e5f6cac5677867b06bce13d",
-        "deterministicResultSha256": "5c4673227d33c1191593c4170a62385ee9967ec52afdd75075b19299828c64e4"
+        "deterministicResultSha256": "10d636d6eff4ae8036dd3a1f7bf3a33f445a0fe9381848f3aec75b2eac372176"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -40858,12 +41061,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "dcefddfb29487754eeb3afb8f299a1d4ac9511a7abf06c26bdfa02bf098af3b8",
-        "deterministicResultSha256": "d78d1a1da158f9d404c610966864fdcf66aa6b67986c3107acf4f2ef9123e6a0"
+        "deterministicResultSha256": "026fd5bcb55adf7611963fa9a27d39a8b4927f15c768ee66240eb83120bb42a2"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -40974,9 +41177,15 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [],
+        "diagnostics": [
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          }
+        ],
         "codeSha256": "2628e6db3f1533697c248320d38fa300dc7d721522661830106c3dc3b70af519",
-        "deterministicResultSha256": "e9bc25db3befe519d563ade0a0d806b2b6c149071aa0b74cd2db39778d914e58"
+        "deterministicResultSha256": "c2b7b1c4cc349f7084a076c63d7909aec6ade51fd4db109c3169bf2cdcf98f74"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -41090,7 +41299,7 @@
           }
         ],
         "codeSha256": "99977d3375ebd5418e4e725c78bb36d9d03d5d74e224ac4effe3f261c66d6bfb",
-        "deterministicResultSha256": "bc3a9b45eb439a5ac86cf540f8c2310b3465a636df775f7c2260e4b01db88f16"
+        "deterministicResultSha256": "16070dcbf1a273403a87c15d9c7fd31b9aff43b2d458a543f71496bb3d207f85"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -41293,24 +41502,29 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "e8c2218b1fe709d8d11aabce3beddca2cc20a3f6a0f02c2f1331e8aace2f44a7"
+        "codeSha256": "05559dc2ef07e34d65935f2873b03470be0d3889c8c48568f5edcfaf903af360",
+        "deterministicResultSha256": "e82efed164775a08896cdf883d12086c685edade27b8bbde267300beb7e6f09c"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-b75ec3eda8026b896946",
@@ -41374,12 +41588,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "d1431a932b2249cffa2bc5751d2633934f802571a203cc2785a9c02004be0fc6",
-        "deterministicResultSha256": "d0bea620ea094cc7b1e568293d69651c687d269d8139836bf4cda7b4be2006c4"
+        "deterministicResultSha256": "49db9ed7f7d48856f81a8105dea2e9eb1fd660e86becfccf924e204a4c0323d5"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -41413,17 +41627,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "d99c48bb7a38c78f971e621296918ee75fe1f923a11a12b0bc4f739e1acd32e1",
-        "deterministicResultSha256": "a29c2a761abb74f64256f47963a82d2db6ccf2722cfa55467e9daa74136bd715"
+        "deterministicResultSha256": "8625e5294dc621788ecfc4ce219e62459f1c04582278a2b7f45cd9ea57172f56"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -41798,8 +42012,8 @@
             "guaranteeClass": "fallback"
           }
         ],
-        "codeSha256": "3ee6182ef97eba8e5abe5f5afcdde75285b42cd596dcb779d2c42794bae5fcef",
-        "deterministicResultSha256": "a2260cea5d4dc2c4048b88a1277fbfcfbc0da7df1081b4b7f5c28582a8674b19"
+        "codeSha256": "1943a42e294791edc2b3cef014d308f64d366f7aa34ba3f040de6f9463ea44cc",
+        "deterministicResultSha256": "6d64133c32899c73569b865e7e70a58031ccc489a94e59737361d9f4aef9d461"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -42181,12 +42395,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "4616bdfb53d28ca7bc5f6052b665bdaaa4456fb1849f77a9cbd0ba0232f983ea",
-        "deterministicResultSha256": "600a1495eb781fc9b5003d0dce3578159eda76b15749cfd2cce1bce8082b6aa1"
+        "deterministicResultSha256": "156e25744038ad80bda05eb430086cb3e384879da04be3d2852ec6e033f62d19"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -42328,24 +42542,29 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "72116c805bd826c9e3ea3f77a0bfb1516429be6ef79d63cf7af3d83ba7795128"
+        "codeSha256": "bebfcf367e0c7d7309132fa46275bb0d59aaad66fe5ff54c361790b491884798",
+        "deterministicResultSha256": "50b6377c1f5d77896463e79d740962d59fdbee3c0c8bcdf4e668da35ca0c93b8"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-be89f2aca4f52cff60c7",
@@ -43308,9 +43527,15 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [],
+        "diagnostics": [
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          }
+        ],
         "codeSha256": "bcb90762b6c704412fa9ea36c2e3283ab35ba54bc44c6845f62772f5c83b0bd0",
-        "deterministicResultSha256": "9e23e20fc9d4ec8ae52e923762438449843b11d370720622a2ce03f73d4c7d43"
+        "deterministicResultSha256": "b6c3471aa76e3d4907b41cdfb4c54833dfde8e4f918965be95b1ef83d43751b4"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -43462,7 +43687,7 @@
           }
         ],
         "codeSha256": "d8425fe71accb1b5352f279005747a344fc3d006fc59aeeaa7a3cae422bde6e9",
-        "deterministicResultSha256": "ef0da165486be1515332d9dccac4fa9555b57434e1f09d58023b23a462c58aa5"
+        "deterministicResultSha256": "2a3c728770500c84d0cc9ffa02a777d97bacb139c87db55bd31be9384f291fe6"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -43529,17 +43754,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "ba608f03bbcb68534664c6b709021871a40fdef013b677252b646b006a163b5e",
-        "deterministicResultSha256": "5f441c592d3525ba7b1b72c742509bc10f961ec987f45ae8c2557a896e714c5c"
+        "deterministicResultSha256": "f9120aa570d0527b7316bbd107b931858d296d7841ed9c03a2ebc5b40a054bb4"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -43578,12 +43803,12 @@
           },
           {
             "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "8f334b00f1cb201f51600acec22d34c0fa3d4a6b56d57f1841eb4ede68b8acae",
-        "deterministicResultSha256": "4dca995a9d847d5b76a6a40aa980dcc752e1399e9d253c0dbb34842ecc262369"
+        "deterministicResultSha256": "d4530a68a181c71d012fbb81ee546f125307e340e6d4ff59776c4aa3b11df379"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -43649,13 +43874,18 @@
         "status": "ok",
         "diagnostics": [
           {
+            "code": "FICT-R002",
+            "severity": "info",
+            "guaranteeClass": "advisory"
+          },
+          {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "03e7a7ea57b5544c238c5c53a95f0e2771c58ebcd730e9d8dd6b375e5cd911e8",
-        "deterministicResultSha256": "d02e5ca69972809d7adcfd2b195c7cfb10a0596d461d86d8ce6bd79866c250c4"
+        "deterministicResultSha256": "1d08754b27e4a64d6cff19c5543ec44cfff6c32dcbd9d7fa3ca747ef665eb745"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -43689,12 +43919,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "34f9a1d81a720e7aaacfd68c41ddc9688d745f851a08e954bd2d50d8e29670af",
-        "deterministicResultSha256": "9016c7f796bbccb900c5597c011970fdcefd9413867af40de1268f071e29c742"
+        "deterministicResultSha256": "67b8b134e1fe128c172d8190bc28edd54c508ea6f80346d4317a95be97e986bd"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -43728,17 +43958,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "b41f0856e9ce14980dcd2615854d9089dbb2da2328657b33e14c2813c09d7a79",
-        "deterministicResultSha256": "a8255b6fa0ba2493c473f1b95092ec8a72dd5602a25033bdd2406046dccd6a2b"
+        "deterministicResultSha256": "6b9014384b2bcdd3b724be563bbde6d95d5cbf18b108c2060a831f3ffaca8db0"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -44178,9 +44408,15 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [],
+        "diagnostics": [
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          }
+        ],
         "codeSha256": "c692bff3d9fa39c23438218ed776aca10a50ab82d4b011b77a87e5f6fe47c878",
-        "deterministicResultSha256": "5fd40657dd3cac0c1ec476c05d642e92b5a1ff6032a6ac399dfc9b6147985053"
+        "deterministicResultSha256": "496b729411c758ef1b44393b5650629b03bef2eac6a9daf873cfe5373aa4ae2a"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -44252,19 +44488,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "23c4482cf2b27af624e06f9b266a422c8ea03e501b3d48f22f8e6dbd0d65a13e"
+        "codeSha256": "363d7f7406bbad519724c8096b78c50f277311887bb801510cc1f620b14b4c8d",
+        "deterministicResultSha256": "a7b221bf3f0cfff393fd18d70b32007bc15cb98ca7f82b5d8f21d4a989fc773d"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-c84b14ff9b9997bff57f",
@@ -44295,12 +44536,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "3ac456165d7f12b3e392cfe6bd15f8bc25ee10fa56d309217f0492e4f855cb64",
-        "deterministicResultSha256": "7851ebac2156a142dfdc24708b2b1a69308ebeb5dd32c70c943d7904d23a36a2"
+        "codeSha256": "3341d9c75637141d995e07bdfef133dc6c2daeec300c70dfbc805a5321849d89",
+        "deterministicResultSha256": "7b2b9ec3cbf1d2d3afbd71ddc1159e6e00d509827d5e0427f4aa4494c287bdc3"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -44798,17 +45039,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "2054f83ef932ce5e943104906beb195aba2f77968d5c708d3ae8d514dc00b2a4",
-        "deterministicResultSha256": "16532d56c30ed023ec9737771bdf716f4f0fb92826b475a5e407a92cc8b00cdc"
+        "deterministicResultSha256": "a3195f0d9989afec5e206ebb5cdfaac11fd63e5325490b528d78f8a43bb045d8"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -44880,7 +45121,7 @@
           }
         ],
         "codeSha256": "f0761a8db10dc1b0153201764bd433a4b921a6ae174ab7a55bd67dd9b9d04ed9",
-        "deterministicResultSha256": "bdc7cfaf42bde904150e3b9b1feb0664e66fe1dc0cc960a585e2dbb4b8126702"
+        "deterministicResultSha256": "d2c47b09d32da4a39622a661e5eb596cd5b382b2fbfd11c75a145e580192ffb2"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -44978,19 +45219,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "c947c647e2bd979a0e89ed7b9020ba524405a80e93e613dd05115bcb84705d1d"
+        "codeSha256": "d584e18409ea2c931e16a9f91d95a5f8f9d0d20ca600fdf9749838d30e9fa930",
+        "deterministicResultSha256": "22174dc379212d6db92123f54077424438d62605f8d35d23d6a2a81902274c35"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "native-spread-hint",
+        "releaseDisposition": "allow",
+        "evidence": "A native spread is applied again for every new value. Strict builds explain in a hint that it may add unknown attributes; the acceptance test renders one for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-cc9ce3a0d3d2a61256d0",
@@ -45168,15 +45414,9 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-R006",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
-          }
-        ],
-        "codeSha256": "1f69ad6622f657ba0417d48b86a2d94c9ec0f950e99775aad42979545930ee5f",
-        "deterministicResultSha256": "b30ebc031b9acef731e576f92a9acb1e9829e01b079a7a58a4994b6530ce95d8"
+        "diagnostics": [],
+        "codeSha256": "d7cc06d7a7a0c69c90302b8486f89530b25822015a9bf4a8d498185499a56ee7",
+        "deterministicResultSha256": "eb39a3c176afcb00b7f90fb149774134407d2355ea4c6125288ed8d3a416e74c"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -45246,12 +45486,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "469aeb930ddc0bc4f4b3d0c3241b5e4f1d130324489229fbcc37be1a9efe85c5",
-        "deterministicResultSha256": "70aa3ba920c24876121255c0ce3effa83823f922a5f88b6da43c5e16e52deca8"
+        "deterministicResultSha256": "65feeeed896e8adf7775afef00da77fdf71db673ab2affcaefeb3073c0e228ae"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -45660,12 +45900,12 @@
         "diagnostics": [
           {
             "code": "FICT-H",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "a6991497676ae11bea2b87c7978d4b4b4e795361f6ab0175626bf78ac3bd8b59",
-        "deterministicResultSha256": "0a4a520a71b9e9f511b7d62fb0fabf1acf27b48013ab650bcb439994527ce1ca"
+        "deterministicResultSha256": "d30a4841006ca1b0e4107905bf6b6c746a3d95ae361201bc5e29c86723899457"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -45815,19 +46055,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "16457a1852a88d3e18bbd431eb3a573987ae4ad064e2d9424a399138f3045d75"
+        "codeSha256": "c208a54a56add316ed2532e9d11ffbb6b5135c222d96bfb67c9ebf65c03d0502",
+        "deterministicResultSha256": "cde3519bfeff2afd7c8b1b0a1e677b558bbd714bfb244154fcb07da2bf22e234"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-d0dd6a7187b94f283cff",
@@ -45961,8 +46206,8 @@
             "guaranteeClass": "fallback"
           }
         ],
-        "codeSha256": "b7246196abce454b64fb5ffded042be6d76c6d038f47d2bdbf83b658e9b4c2e6",
-        "deterministicResultSha256": "375c38c8e137a6c37f32fad4fb05fb4d65aafb3d4c33e08a8417d54f7e0f5d01"
+        "codeSha256": "32cbbbe312a69c0dc38407f1a30dc1d85f412561d5d47391ca2c3f19367ee2e1",
+        "deterministicResultSha256": "f09cf6a696b28dae9341087d506ce07dcd552be4d7406bb1276e416952c4f086"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -46181,22 +46426,22 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "8b7fe18a12208c74c08fa8b089a5db3e099a3118fd1152b539302f159d1ac19a",
-        "deterministicResultSha256": "a4747148a97bfeda786e7c98caf57f2f99c0622f404d2baed2d7226c1dbb6fdf"
+        "deterministicResultSha256": "a5b363a140c586c2a98d990ed99b9f2838c4765245d4d2ebcea8959d78adbd7a"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -46268,7 +46513,7 @@
           }
         ],
         "codeSha256": "5d43b7f1f44ec585be0fd884001fa4d4ae88ae068b0453dc1ea745d0cdd7f308",
-        "deterministicResultSha256": "0bb7ca2aef19941cce434732abdc6e58194a4dea8553ab28781ee818a9abb58f"
+        "deterministicResultSha256": "0762d8d1b29767ce3bf578b99ae3a2ffa3786cc414776fcf26ca2b0a13352a14"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -46770,12 +47015,12 @@
           },
           {
             "code": "FICT-S002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "d9a91125ba5e14125e4085518fd10e8b7b812c92dd07090309d6700292a213d0",
-        "deterministicResultSha256": "71c18f353af59c6c772b2a61b04779a0e931ece74c271e6d11d1f7a11f402dbe"
+        "deterministicResultSha256": "fad51fdd9f962b8b86fbfbf4632c684498734cbf28271be50d3ebdd5b51e79f0"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -46894,7 +47139,7 @@
           }
         ],
         "codeSha256": "745ab977529c6e20d9c3664382ef1014b6142c7f90ba36dc0512cbea39100147",
-        "deterministicResultSha256": "0b683826d672aaeedd97cebf60d193fad818d787a8692a527063f969d39a9a39"
+        "deterministicResultSha256": "c80738dc219afcc3f1e6d548e95e0d115d8540ccf1786ad88840898921707c3f"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -46933,7 +47178,7 @@
           }
         ],
         "codeSha256": "ea55df00639daebe44a1aac2a471d4e9f86d13adc420c01172ac2210bee12429",
-        "deterministicResultSha256": "0e8050c78bafe7106f338a249f16209b1647aeedc6e08d51915290db5fe78c2e"
+        "deterministicResultSha256": "950ca1ef920308949baaa24f2119c794bd36f03c02a18db8872e17f425f7560e"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -47551,17 +47796,22 @@
         "diagnostics": [
           {
             "code": "FICT-H",
+            "severity": "info",
+            "guaranteeClass": "advisory"
+          },
+          {
+            "code": "FICT-H002",
             "severity": "warning",
             "guaranteeClass": "fallback"
           },
           {
             "code": "FICT-H",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "ffeaf2dc1d785ef4febdb89c855e00fac1da631ea87b52f5ea413b432735aee8",
-        "deterministicResultSha256": "fc1d2e27cd62e13ab6bd2960ba777f916c4a4cce81614d13837dc617b1a2af9d"
+        "deterministicResultSha256": "6d98805ca971ad0ce1db9d1758d170b03a8e968d543a5976a7ed202ef8ffd394"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -47808,12 +48058,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "666fa0a0a1159d3fd181ca5f4b193dfd3bf31d0645689043c02cb84911c7e493",
-        "deterministicResultSha256": "06a0b7e7ed465ec9bf6d52ba10e3dfeb11434b6f7088987bc16d21d8d1762ab2"
+        "deterministicResultSha256": "5ba2b77df1bd8a5465cf5e1e0fbe5564c23e4154d37cef4ef3cabf3b33caf7b4"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -48410,19 +48660,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "2c3146d3f1f9158c20ae71a8e11df31f5f7ae63f67cd8ac3ba9fedb102c923c6"
+        "codeSha256": "6955481843e4f349490e294660c2e6003939844035b38b5d95590e9f44b0ee56",
+        "deterministicResultSha256": "cc129398f5611f7c0cf45c748a75ef7263cb2ef5ee24711b1c7282cb9bce8388"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-dc726f62a2a5732c673a",
@@ -48548,19 +48803,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "47c1d0659e439770af5341c91e3523d1922c58f3543f7dbac6c691981710d8f4"
+        "codeSha256": "4230054853f1d6b293f85d817003182db125012dabefee11a0685fd29da8373d",
+        "deterministicResultSha256": "5bcefa85900fff9b72f717a3dc35688d587da70ca25ebc88d2f8f51ec51ff330"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-dd634832eef2b82a5db7",
@@ -48693,9 +48953,15 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [],
+        "diagnostics": [
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          }
+        ],
         "codeSha256": "4afdffa4c668238677ec71c5b08188872874169f6ab7461fda807677c2e0713a",
-        "deterministicResultSha256": "7d665ff62fda815d2540c864d408d6698c5641d69dcbb1b32cbdc6be03bae696"
+        "deterministicResultSha256": "c8a3901c2d216920cf39452a2dd41b7db9d20f06366aa27a7cc4f7f9c67322ea"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -48758,24 +49024,29 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "45588a6136eb3f60c43e421e70620d59841db8777ab23235a18c44bb16c337f8"
+        "codeSha256": "8a6be37131ef188f1f13fd7f6f58d963bff43660ff32c45b7250a2936ef5750d",
+        "deterministicResultSha256": "0290ceb9c88db6104ddacbcd0bc880222f5aacc1f07058d301e6b79c50952dce"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-de43f139d397c969b653",
@@ -49234,10 +49505,15 @@
             "code": "FICT-M",
             "severity": "warning",
             "guaranteeClass": "fallback"
+          },
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
           }
         ],
         "codeSha256": "be87df464dc01a4e15c27398454118de539057079c4c634ffb649b8c9e2998e5",
-        "deterministicResultSha256": "f749237d72eecbd1af1ddeca0c6f55c464f12fe161abcd2360cbec725c610a50"
+        "deterministicResultSha256": "e5350c93b55a41affa7af86dba9d72ce60faffee8bd1fa98dbfa232928b03431"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -49677,24 +49953,29 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "c6ea784231063e6b126846cf429a65c6aaaf4eabd6fcdd21c0c2cf688e28497f"
+        "codeSha256": "007e007bd2d2700d1aa1b2e4222de685b27b7ffa4dd32fb0f3ed920125052b29",
+        "deterministicResultSha256": "ed33e5a8f2eccd7f9309803c2e41f5dd79f43a9ccc8719c77356504ad4bdfe10"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-e35390e5b5d8e4b81ca4",
@@ -49754,19 +50035,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "173ce952c8071cee614766f534bdf003dc0e6f36fb82848cafd643351e335a41"
+        "codeSha256": "55194c008e680aae05569220fd4460d2c4b488f1d2c55b0642b41f61aede6c66",
+        "deterministicResultSha256": "8502a3891d6e38f8c61850418580759e68a9f3f2afdbbb8bf91a1cd622e42e95"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-e3e39de673c192fe48b3",
@@ -50241,19 +50527,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "ed748ece79ea572e3fdae0e212e549042f84e37a3e1cda164c6b927c2e1dc0ab"
+        "codeSha256": "8e2369aede0827d3aaa1045610d7e83fff5de596fc30ff9e994fd758c8562d0d",
+        "deterministicResultSha256": "b000e1d61fdf8dfc712e7933aa3b729ab99af63a328c7fb2c91836e995fc07cf"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-e6c0756a803f5f700a19",
@@ -50313,19 +50604,24 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "66bc81084b41910363a9021fa7f90844f6d30db5ec94124f786c5dd83734af10"
+        "codeSha256": "e85bfef406bd0ad8d82435cb27618c15503317d7e722565215bc44c521ada9ca",
+        "deterministicResultSha256": "409cbe8b1e2712d5061d552640898ab3ffa59c2ab7c5f48dcbb3900aeba193e2"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-e6dc7644c9c7451c9164",
@@ -50425,12 +50721,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "e5ca9cd91943d18fd218aa0c5fc978f75d3712ddb24fba63ab6954a7111f4ec1",
-        "deterministicResultSha256": "eda5e5847690fac6ab66e9f63e3d22ded78ee59d68cbf4dfce9ad76ca34d56bd"
+        "deterministicResultSha256": "99c61a7af764b702f0defdae65d4e75a19c7cd18cdc719a8e6efa906fb04a82f"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -50815,7 +51111,7 @@
           }
         ],
         "codeSha256": "ae7c61a0a68e41f34eb50df6dd50c25f243271c9d459e504dbe3c2894803a812",
-        "deterministicResultSha256": "34f46508ce13a5fd4cbe84dce53cc05b8e753c236b03ae3a0b76fbc94c6979ac"
+        "deterministicResultSha256": "c482e41ab0b684339d9b79e612d5e41f9d113c6c84244856b27d090fa5b67ca5"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -51384,12 +51680,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "601e534e87060d8a1927f96b3e2e23bbbed933c9eb9ae92cf2da340d82cc97c6",
-        "deterministicResultSha256": "e399fee7b19b786503996cd4647d60c875d3003e3302d98b529d6f9e1f2ad4cb"
+        "deterministicResultSha256": "adef9812063d83c4f47cf2bc1c20694fd7041e81f3e30365a2d75c77de5006d7"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -51494,7 +51790,7 @@
           }
         ],
         "codeSha256": "de9003c084f755006e4f728ba0b2d6a8ad759e2029a7911e7cfa3d8a41fc0421",
-        "deterministicResultSha256": "46f8f956ded7ec509980569b0edde89adf3c0f76a1f96d5f4b16450292bbfdb5"
+        "deterministicResultSha256": "0ff5ae8b788d920c4b98cff76237d0f532678701ec9f1b269b61cfa075ad9b1d"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -51952,7 +52248,7 @@
           }
         ],
         "codeSha256": "ebde574bc4a415d15234005f478cb7883638badcc7d718ecd50a69cd36c585c1",
-        "deterministicResultSha256": "4813d64921106c0631ed98af72be95c6a8794b99e18f4c38f13a72907464ef3e"
+        "deterministicResultSha256": "8939ff7ba4cd159394a213ee3286a215d9b2e0ec1b0895e3ca578b0d540f6469"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -52289,12 +52585,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "8b86551a86d437f2ad0d68cefbfbbea938057c877927faaea6b9899ce9397f8a",
-        "deterministicResultSha256": "3b8fcf452e896ba48a8fc55f74371821ecef4607f2170fdf4622e7b70e8f8ffb"
+        "deterministicResultSha256": "3665085da42fde23070f255480b6e3b13b970c20f0ec00a65fd8c3c7e044038e"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -52361,12 +52657,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "f9ec487c3a0eae3787ca43315e5cab2a4186b09726da1dd95402d6cbb5eccf97",
-        "deterministicResultSha256": "02b6c59cde102917ae6847dbb9c47020515a7033498f8a742b4712180412d081"
+        "codeSha256": "44020d2fafbd74e90cef40cab516a4df8ffece0a984fd5284a466325a32b1e75",
+        "deterministicResultSha256": "50fbe0b2ab95c5499064ffa52b1d5bc8033bdcd078bdc13d903ab3db0e01ab6c"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -52471,24 +52767,29 @@
         "warningCodes": []
       },
       "expected": {
-        "status": "error",
+        "status": "ok",
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "error",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
-        "codeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "deterministicResultSha256": "a88b6d34a1e969887a1dff2c69f403c99a121cc89b3da53b83268c715bac4ad2"
+        "codeSha256": "15c722c46d9e2f8eb7ed01662bf50c6f8be0f83002cdfd6a4420776b41a7d77e",
+        "deterministicResultSha256": "bd36a7926d3a3f649d292c7ef52660dd1ff1889bd55ef807b6d1a25d85ce824b"
       },
-      "statusTransition": null,
-      "transitionPolicy": null
+      "statusTransition": "error-to-ok",
+      "transitionPolicy": {
+        "policy": "value-escape-hint",
+        "releaseDisposition": "allow",
+        "evidence": "Legacy 0.28 rejected code that hands a reactive value or closure to other code. The output stays live, so strict builds explain the escape in a hint; the acceptance test renders such calls for several states.",
+        "reviewReference": "scripts/native-compiler-strict-acceptance.test.mjs#passing reactive values to other code never blocks the build"
+      }
     },
     {
       "id": "legacy-unrepresented-f42ee5c1fbb864a05025",
@@ -52519,12 +52820,12 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "8ec75934a49cbf7713c9e7e7349e8eb5a8ad702cf47b7a7c5a35e2a8c71df046",
-        "deterministicResultSha256": "d739fb8878e3c5ca390aa039c04dfd50ec61c6bb99338a9078c8c1a2c02695ee"
+        "deterministicResultSha256": "ab51b51192395246a23f85aabdab9ab2152cc942f4eecf8fc7d2ca0b6aa976ca"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -52591,27 +52892,27 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "94b2ef3757f0f37ff3d94183d4f5be491ee00d28aca77990c25724f5981177d1",
-        "deterministicResultSha256": "5b4e0521a848aa9f063e89b6018ff8305b47692af2a2eb6eb2dd6f1c6ebbc148"
+        "deterministicResultSha256": "c9b5e46f55faad2cf63b05a4eb15ad4c09023bfd72be7ad3659679e17e541d4a"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -52822,27 +53123,27 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "d55f7fe91d5a227068a2aa114cc3a2a78ca66d591a1ce3eab5eae84b456c1cd9",
-        "deterministicResultSha256": "81fd07b3407fa739107dec97bac587106e8290f505b55580c9546e7483bf5e15"
+        "deterministicResultSha256": "80ed9591761719a631fa5e18a99b0a8bb8f77f63da9eaab8b44b8be5347ebfa1"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -53389,12 +53690,12 @@
         "diagnostics": [
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "42375f7fc7b0a6fe58422993f2118a914a1d3cf2444d019023c58914e860a0b0",
-        "deterministicResultSha256": "cc68ad00ba9c370d2fe6034b340a7042ec9e9f211098e0e655c6584debb5a492"
+        "deterministicResultSha256": "ff1abbc0bdf35062c8b0f1ad414098c29f1675c39c177df5d133f9e7a8fe1f39"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -53508,7 +53809,7 @@
           }
         ],
         "codeSha256": "43c8b9084ce08eb29309abcf628ee62b6515d54f5224617b6aa02cd0d7c04723",
-        "deterministicResultSha256": "ea51972aad888405df03203bef3eeb3a7a862da6754dba04f194e0be3514d6a8"
+        "deterministicResultSha256": "e097704a54b06d8f1925335cfa7f8b673f0d3f4e2daf6f04eeeff47a0d4f668d"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -53871,17 +54172,17 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "f5dabddda9317de779e8c1730f0c0caa1e04a74457d0351821639d0c761afd23",
-        "deterministicResultSha256": "632b758d87ad544f38c5ee5475da77900fe859f04837faa8bcc1f0d04e927b95"
+        "deterministicResultSha256": "3a3e05cbcf8ee3214d5830e09ba3e09a3c5089c1544e9161e01666de106f265f"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -54226,17 +54527,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "062043346b96944a9195c07b69d71c3db1087ecf254ac0ad55351cae5b3c5137",
-        "deterministicResultSha256": "0a1b9a6fb5c89c27abbf5ad666a616a455f9b243b4ba476a6c129ddfd6d1a88d"
+        "deterministicResultSha256": "fc44c4fe3d03f1af3b49d64c24d3caabbadceb7ce8c16f954e6ed7f6c58aea7a"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -54390,12 +54691,12 @@
         "diagnostics": [
           {
             "code": "FICT-J003",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "281837ad479ca4e30d33650835ec36623bfa191c22a0d832aa371db6b400834f",
-        "deterministicResultSha256": "e731f5e3a256e7418489c73a88e812cd289a2cfe203fecf0bf14f4506d0b957a"
+        "deterministicResultSha256": "8c3d4895c8e49614841844bd8de602dfcf748d1adcb6db1659581fc1bfc828b2"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -54530,9 +54831,15 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [],
+        "diagnostics": [
+          {
+            "code": "FICT-R006",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          }
+        ],
         "codeSha256": "1c947be837fa50ee8bdaaaeb82db9aed3b1ff1d58026c2e1e6646d6535ad6f6f",
-        "deterministicResultSha256": "f7b609984088ae59588735f5613126762d939fa7082f5a1e12f30283fe58e4c2"
+        "deterministicResultSha256": "edd1661b27b403346ba507b824cd518cccc59b5de5ef48eb0751004e2e0f49e2"
       },
       "statusTransition": null,
       "transitionPolicy": null
@@ -54647,17 +54954,17 @@
         "diagnostics": [
           {
             "code": "FICT-R002",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           },
           {
             "code": "FICT-R005",
-            "severity": "warning",
-            "guaranteeClass": "fallback"
+            "severity": "info",
+            "guaranteeClass": "advisory"
           }
         ],
         "codeSha256": "50632758221a773162e4021be8a354e2231aab1dafd6c5788ca38dd9ddac2b6d",
-        "deterministicResultSha256": "60bb9acc33e726f6702351092dc5b29992b36c82cae65e60809412b02340ddd1"
+        "deterministicResultSha256": "a7ab7827ef86744ebfcc974f93701307a75fd8e1473ffa8e8d6a813f3094de69"
       },
       "statusTransition": null,
       "transitionPolicy": null

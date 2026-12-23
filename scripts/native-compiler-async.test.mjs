@@ -295,20 +295,12 @@ test('async macro and runtime producers retain strict continuation, identity and
     ["import {$async} from 'fict';const alias=$async;const v=alias(()=>1)", 'FICT-HIR-MACRO-VALUE'],
     ["import {$async} from 'fict';const v=()=>{$async(()=>1)}", 'FICT-PLACEMENT-ASYNC-OWNER'],
     [
-      "import {$async,$state} from 'fict';function App(){let n=$state(1);const v=$async(()=>external(()=>n));return <b>{v}</b>}",
+      "import {$state} from 'fict';import {createAsyncMemo} from 'fict/advanced';function App(){let n=$state(1);const v=createAsyncMemo(async()=>{await 0;return n});return <b onClick={()=>n++}>{v()}</b>}",
       'FICT-R005',
     ],
     [
-      "import {$async,$state} from 'fict';function App(){let n=$state({x:1});const v=$async(()=>external(n));return <b>{v}</b>}",
-      'FICT-S002',
-    ],
-    [
-      "import {$state} from 'fict';import {createAsyncMemo} from 'fict/advanced';function App(){let n=$state(1);const v=createAsyncMemo(async()=>{await 0;return n});return <b>{v()}</b>}",
-      'FICT-R005',
-    ],
-    [
-      "import {$state} from 'fict';import {createAsyncMemo} from 'foreign';function App(){let n=$state(1);const v=createAsyncMemo(()=>n);return <b>{v()}</b>}",
-      'FICT-R005',
+      "import {$state} from 'fict';import {createAsyncMemo} from 'foreign';function App(){let n=$state(1);const v=createAsyncMemo(()=>n);return <b onClick={()=>n++}>{v()}</b>}",
+      'FICT-R006',
     ],
   ]
   for (const [code, expected] of cases) {
@@ -322,6 +314,26 @@ test('async macro and runtime producers retain strict continuation, identity and
       result.diagnostics.some(d => d.code === expected && d.severity === 'error'),
       JSON.stringify(result.diagnostics),
     )
+  }
+  // The producer runs again when the state that `external` reads or receives changes.
+  for (const [code, expected] of [
+    [
+      "import {$async,$state} from 'fict';function App(){let n=$state(1);const v=$async(()=>external(()=>n));return <b onClick={()=>n++}>{v}</b>}",
+      'FICT-R005',
+    ],
+    [
+      "import {$async,$state} from 'fict';function App(){let n=$state({x:1});const v=$async(()=>external(n));return <b onClick={()=>{n={x:2}}}>{v}</b>}",
+      'FICT-S002',
+    ],
+  ]) {
+    const result = binding.transformSync({
+      code,
+      filename: '/async-boundary.tsx',
+      options: { strictGuarantee: true, dev: false },
+    })
+    assert.ok(result.code, code)
+    assert.ok(result.diagnostics.some(d => d.code === expected))
+    assert.ok(result.diagnostics.every(d => d.severity === 'info'))
   }
 })
 

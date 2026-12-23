@@ -9,11 +9,15 @@
 //! that only edits such a derived container becomes a part of the derivation. Any other edit of
 //! it is not repeated, and is reported.
 
+mod edits;
+mod repeated_effects;
+mod whole_reads;
+
 use super::aliases::Reach;
 use super::*;
 use invocation::owner;
 use literal_members::{global_method, outer, stored};
-use oxc::ast::ast::{BreakStatement, ContinueStatement, NewExpression};
+use oxc::ast::ast::{BreakStatement, ClassElement, ContinueStatement, NewExpression};
 
 /// How a setup container is edited and read.
 #[derive(Clone, Copy)]
@@ -25,6 +29,8 @@ enum Contents {
     Collection(fn(&str) -> bool),
     /// An instance or call result with unknown methods.
     Opaque,
+    /// An instance of a class of this file that extends nothing.
+    Instance,
     /// A value taken from a container, or a parameter.
     Unknown,
 }
@@ -58,9 +64,9 @@ pub(super) struct Container {
 /// A part of setup that runs again when a reactive value it reads changes.
 #[derive(Clone, Copy)]
 pub(super) struct Replay {
-    span: Span,
-    /// The derived local that holds the result. JSX has no other consumer.
-    derived: Option<SymbolId>,
+    pub(super) span: Span,
+    /// The derived local that holds the result. JSX and live regions have no other consumer.
+    pub(super) derived: Option<SymbolId>,
 }
 
 /// Whether a method of this name edits some standard container.
@@ -72,310 +78,7 @@ pub(super) fn may_edit(method: &str) -> bool {
         || method.starts_with("set")
 }
 
-fn constructed(name: &str) -> Contents {
-    Contents::Collection(match name {
-        "Set" | "WeakSet" => |m| matches!(m, "add" | "delete" | "clear"),
-        "Map" | "WeakMap" => |m| matches!(m, "set" | "delete" | "clear"),
-        "Date" | "DataView" => |m| m.starts_with("set"),
-        "FormData" | "Headers" | "URL" | "URLSearchParams" => {
-            |m| matches!(m, "append" | "delete" | "set" | "sort")
-        }
-        "Array" => return Contents::Array,
-        "BigInt64Array" | "BigUint64Array" | "Float16Array" | "Float32Array" | "Float64Array"
-        | "Int8Array" | "Int16Array" | "Int32Array" | "Uint8Array" | "Uint8ClampedArray"
-        | "Uint16Array" | "Uint32Array" => {
-            |m| matches!(m, "copyWithin" | "fill" | "reverse" | "set" | "sort")
-        }
-        _ => return Contents::Opaque,
-    })
-}
-
 impl<'a> LetSnapshots<'_, 'a> {
-    pub(super) fn global_constructor(&self, new: &NewExpression<'a>) -> Option<String> {
-        let path = static_alias_source_path(self.semantic.scoping(), &new.callee)?;
-        let resolved = self.aliases.resolve(&path);
-        match resolved.root {
-            StaticAliasRoot::UnresolvedGlobal(name) if resolved.properties.is_empty() => Some(name),
-            _ => None,
-        }
-    }
-
-    /// The container kind of an expression that creates new storage each time it runs.
-    fn contents(&self, value: &Expression<'a>) -> Option<Contents> {
-        match stored(self.semantic, value) {
-            Expression::ObjectExpression(_) => Some(Contents::Object),
-            Expression::ArrayExpression(_) => Some(Contents::Array),
-            Expression::NewExpression(new) => Some(
-                self.global_constructor(new)
-                    .map_or(Contents::Opaque, |name| constructed(&name)),
-            ),
-            Expression::CallExpression(call) => {
-                if let Some((global, method)) = global_method(self.semantic, self.aliases, call) {
-                    return match (global.as_str(), method.as_str()) {
-                        ("Array", "from" | "of") | ("Object", "keys" | "values" | "entries") => {
-                            Some(Contents::Array)
-                        }
-                        ("Object", "create" | "fromEntries") => Some(Contents::Object),
-                        ("Object", "assign") => {
-                            self.contents(call.arguments.first()?.as_expression()?)
-                        }
-                        _ => Some(Contents::Opaque),
-                    };
-                }
-                // What a hook or a reactive API returns is not plain storage.
-                if self.containers.contains(&source_span(call.span)) {
-                    return None;
-                }
-                if let Some(result) = literal_members::returned(self.semantic, &call.callee) {
-                    let functions = matches!(stored(self.semantic, result), Expression::ObjectExpression(o)
-                        if o.properties.iter().any(|p| matches!(p, OxcObjectPropertyKind::ObjectProperty(p)
-                            if p.kind != PropertyKind::Init || p.value.is_function())));
-                    // The methods of the object keep the locals of the call that created it.
-                    return if functions {
-                        Some(Contents::Opaque)
-                    } else {
-                        self.contents(result)
-                    };
-                }
-                let Some(member) = call.callee.get_member_expr() else {
-                    return Some(Contents::Opaque);
-                };
-                let method = member.static_property_name()?;
-                Some(
-                    if array_method_returns_fresh_container(method) || method == "split" {
-                        Contents::Array
-                    } else {
-                        Contents::Opaque
-                    },
-                )
-            }
-            _ => None,
-        }
-    }
-
-    /// The local a member chain starts from, and the first property it selects.
-    fn receiver_root(&self, mut value: &'a Expression<'a>) -> Option<(SymbolId, Option<String>)> {
-        let mut key = None;
-        loop {
-            value = value.get_inner_expression();
-            if let Expression::Identifier(id) = value {
-                return Some((identifier_symbol(self.semantic.scoping(), id)?, key));
-            }
-            let member = value.get_member_expr()?;
-            key = literal_members::member_key(self.semantic, member);
-            value = member.object();
-        }
-    }
-
-    /// The container edit performed directly by `node`.
-    pub(super) fn edit(&self, node: NodeId) -> Option<&Edit<'a>> {
-        self.edits().get(&node)
-    }
-
-    pub(super) fn edits(&self) -> &BTreeMap<NodeId, Edit<'a>> {
-        self.edits.get_or_init(|| {
-            let nodes = self.semantic.nodes().iter();
-            nodes
-                .filter_map(|node| Some((node.id(), self.find_edit(node.id())?)))
-                .collect()
-        })
-    }
-
-    fn find_edit(&self, node: NodeId) -> Option<Edit<'a>> {
-        let nodes = self.semantic.nodes();
-        let written =
-            |object, key: Option<String>, computed: Option<&'a Expression<'a>>, value| Edit {
-                site: node,
-                receiver: object,
-                // A shorter `length` also removes elements.
-                keys: key
-                    .filter(|key| key != "length" || self.has_no_elements(object))
-                    .map(|key| vec![key]),
-                inputs: computed.into_iter().chain(value).collect(),
-                method: None,
-            };
-        let member = |m: &'a MemberExpression<'a>, value: Option<&'a Expression<'a>>| {
-            let computed = match m {
-                MemberExpression::ComputedMemberExpression(m) => Some(&m.expression),
-                _ => None,
-            };
-            let key = literal_members::member_key(self.semantic, m);
-            written(m.object(), key, computed, value)
-        };
-        match nodes.get_node(node).kind() {
-            AstKind::AssignmentExpression(a) => assignment_target_member(&a.left)
-                // A setter runs code instead of replacing a stored value.
-                .filter(|m| literal_members::access(self.semantic, m, PropertyKind::Set).is_none())
-                .map(|m| member(m, Some(&a.right))),
-            AstKind::UpdateExpression(u) => {
-                simple_target_member(&u.argument).map(|m| member(m, None))
-            }
-            AstKind::UnaryExpression(u) if u.operator == OxcUnaryOperator::Delete => u
-                .argument
-                .get_inner_expression()
-                .get_member_expr()
-                .map(|m| member(m, None)),
-            // `[o.value] = [n]` and `for (o.value of list)` write through a pattern.
-            kind @ (AstKind::StaticMemberExpression(_) | AstKind::ComputedMemberExpression(_)) => {
-                let source = self.pattern_source(node)?;
-                let (object, key, computed) = match kind {
-                    AstKind::StaticMemberExpression(m) => {
-                        (&m.object, Some(m.property.name.to_string()), None)
-                    }
-                    AstKind::ComputedMemberExpression(m) => (
-                        &m.object,
-                        static_from_entries_key_name(stored(self.semantic, &m.expression)),
-                        Some(&m.expression),
-                    ),
-                    _ => return None,
-                };
-                Some(written(object, key, computed, Some(source)))
-            }
-            AstKind::CallExpression(c) => {
-                let inputs = |skip| {
-                    c.arguments
-                        .iter()
-                        .skip(skip)
-                        .filter_map(Argument::as_expression)
-                        .collect::<Vec<_>>()
-                };
-                if let Some((global, method)) = global_method(self.semantic, self.aliases, c)
-                    && matches!(
-                        (global.as_str(), method.as_str()),
-                        (
-                            "Object",
-                            "assign" | "defineProperty" | "defineProperties" | "setPrototypeOf"
-                        ) | ("Reflect", "set" | "defineProperty" | "deleteProperty")
-                    )
-                {
-                    return Some(Edit {
-                        site: node,
-                        receiver: c.arguments.first()?.as_expression()?,
-                        keys: self.written_keys(c, &method),
-                        inputs: inputs(1),
-                        method: Some(Method::Global),
-                    });
-                }
-                // `const push = list.push.bind(list); push(n)`
-                if let Expression::CallExpression(bound) = stored(self.semantic, &c.callee)
-                    && let Some(bind) = bound.callee.get_member_expr()
-                    && bind.static_property_name() == Some("bind")
-                    && let Some(method) = bind.object().get_member_expr()
-                    && let Some(name) = method.static_property_name()
-                    && may_edit(name)
-                {
-                    return Some(Edit {
-                        site: node,
-                        receiver: bound.arguments.first()?.as_expression()?,
-                        keys: None,
-                        inputs: inputs(0),
-                        method: Some(Method::Own(name.to_owned())),
-                    });
-                }
-                let member = c.callee.get_member_expr()?;
-                let method = literal_members::member_key(self.semantic, member).unwrap_or_default();
-                // `Array.prototype.push.call(list, n)`
-                if matches!(method.as_str(), "call" | "apply")
-                    && let Some(borrowed) = member.object().get_member_expr()
-                    && let Some(name) = borrowed.static_property_name()
-                    && may_edit(name)
-                {
-                    return Some(Edit {
-                        site: node,
-                        receiver: c.arguments.first()?.as_expression()?,
-                        keys: None,
-                        inputs: inputs(1),
-                        method: Some(Method::Own(name.to_owned())),
-                    });
-                }
-                Some(Edit {
-                    site: node,
-                    receiver: member.object(),
-                    keys: None,
-                    inputs: inputs(0),
-                    method: Some(Method::Own(method)),
-                })
-            }
-            _ => None,
-        }
-    }
-
-    /// Whether `array` names an empty literal that only its own `length` can change.
-    fn has_no_elements(&self, array: &Expression<'a>) -> bool {
-        let Expression::ArrayExpression(literal) = stored(self.semantic, array) else {
-            return false;
-        };
-        let symbol = array
-            .get_identifier_reference()
-            .and_then(|id| identifier_symbol(self.semantic.scoping(), id));
-        literal.elements.is_empty()
-            && symbol.is_some_and(|symbol| {
-                self.semantic.symbol_references(symbol).all(|reference| {
-                    let (value, parent) = outer(self.semantic, reference.node_id());
-                    match parent {
-                        AstKind::StaticMemberExpression(member) => {
-                            member.object.node_id() == value && member.property.name == "length"
-                        }
-                        AstKind::SpreadElement(_) => true,
-                        _ => false,
-                    }
-                })
-            })
-    }
-
-    /// The properties that a standard writer such as `Object.assign` or `Reflect.set` changes.
-    fn written_keys(&self, call: &'a CallExpression<'a>, method: &str) -> Option<Vec<String>> {
-        let argument = |i: usize| call.arguments.get(i).and_then(Argument::as_expression);
-        if matches!(method, "set" | "deleteProperty" | "defineProperty") {
-            let key = stored(self.semantic, argument(1)?);
-            return static_from_entries_key_name(key).map(|key| vec![key]);
-        }
-        let mut keys = Vec::new();
-        for source in call.arguments.iter().skip(1) {
-            let Expression::ObjectExpression(o) = stored(self.semantic, source.as_expression()?)
-            else {
-                return None;
-            };
-            for property in &o.properties {
-                let OxcObjectPropertyKind::ObjectProperty(property) = property else {
-                    return None;
-                };
-                keys.push(property.key.static_name()?.into_owned());
-            }
-        }
-        Some(keys)
-    }
-
-    /// The value destructured into `target` when it is a member inside an assignment pattern.
-    fn pattern_source(&self, target: NodeId) -> Option<&'a Expression<'a>> {
-        let nodes = self.semantic.nodes();
-        let mut current = target;
-        let mut nested = false;
-        loop {
-            let parent = nodes.parent_node(current);
-            let within = |span: Span| span.contains_inclusive(nodes.get_node(target).kind().span());
-            match parent.kind() {
-                kind if literal_members::transparent(kind) => {}
-                AstKind::ArrayAssignmentTarget(_)
-                | AstKind::ObjectAssignmentTarget(_)
-                | AstKind::AssignmentTargetRest(_) => nested = true,
-                AstKind::AssignmentTargetPropertyProperty(p) if within(p.binding.span()) => {
-                    nested = true
-                }
-                AstKind::AssignmentTargetWithDefault(d) if within(d.binding.span()) => {
-                    nested = true
-                }
-                AstKind::AssignmentExpression(a) => {
-                    return (nested && within(a.left.span())).then_some(&a.right);
-                }
-                AstKind::ForOfStatement(s) => return within(s.left.span()).then_some(&s.right),
-                AstKind::ForInStatement(s) => return within(s.left.span()).then_some(&s.right),
-                _ => return None,
-            }
-            current = parent.id();
-        }
-    }
-
     /// Whether reactive state decides if, or how often, setup evaluates `node`. Storage declared
     /// at `declaration` is created again with any construct that also encloses it.
     fn varies(
@@ -419,6 +122,16 @@ impl<'a> LetSnapshots<'_, 'a> {
                 AstKind::ForStatement(s) => s.test.as_ref().is_some_and(decides),
                 AstKind::ForOfStatement(s) => decides(&s.right),
                 AstKind::ForInStatement(s) => decides(&s.right),
+                AstKind::TryStatement(s) => {
+                    self.selected_by_error(s, span).into_iter().any(|step| {
+                        match nodes.get_node(step).kind() {
+                            AstKind::ThrowStatement(_) => {
+                                seen.insert(step) && self.varies(step, home, declaration, seen)
+                            }
+                            kind => live_regions::evaluated(kind).is_some_and(decides),
+                        }
+                    })
+                }
                 _ => false,
             };
             if varies {
@@ -443,8 +156,9 @@ impl<'a> LetSnapshots<'_, 'a> {
         })
     }
 
-    /// Whether an earlier `break`, `continue` or `throw` under reactive control can skip `node`.
-    /// An early `return` instead makes the rest of a component a replayed branch.
+    /// Whether an earlier `break`, `continue`, `throw` or `return` under reactive control can skip
+    /// `node`. An early `return` of the component itself instead makes the rest of it a replayed
+    /// branch.
     fn skipped_by_jump(
         &self,
         node: NodeId,
@@ -465,6 +179,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                             AstKind::BreakStatement(_)
                                 | AstKind::ContinueStatement(_)
                                 | AstKind::ThrowStatement(_)
+                                | AstKind::ReturnStatement(_)
                         )
                     })
                     .map(|n| n.id())
@@ -489,6 +204,9 @@ impl<'a> LetSnapshots<'_, 'a> {
                     (AstKind::BreakStatement(b), AstKind::SwitchStatement(_)) => b.label.is_none(),
                     (AstKind::ThrowStatement(_), AstKind::TryStatement(_)) => true,
                     (AstKind::ThrowStatement(_), _) => false,
+                    (AstKind::ReturnStatement(_), _) => {
+                        function != Some(home) && Some(n.id()) == function
+                    }
                     (
                         AstKind::BreakStatement(BreakStatement { label, .. })
                         | AstKind::ContinueStatement(ContinueStatement { label, .. }),
@@ -523,7 +241,7 @@ impl<'a> LetSnapshots<'_, 'a> {
     }
 
     /// The part of setup that runs again with `node`, if any.
-    fn replay(&self, node: NodeId, home: NodeId) -> Option<Replay> {
+    pub(super) fn replay(&self, node: NodeId, home: NodeId) -> Option<Replay> {
         let nodes = self.semantic.nodes();
         let mut replay = None;
         for ancestor in nodes.ancestors(node) {
@@ -581,17 +299,21 @@ impl<'a> LetSnapshots<'_, 'a> {
                                 !self.semantic.scoping().symbol_is_mutated(symbol)
                                     && self.is_source(symbol, &mut BTreeSet::new())
                             });
-                    let ordered = self
-                        .ordered
-                        .get_or_init(|| implicit_reads::ordered_receiver_reads(self.semantic));
-                    if derived.is_some() && !ordered.contains(&ancestor.id()) {
+                    if derived.is_some() && !self.ordered.contains(&ancestor.id()) {
                         replay = Some(Replay {
                             span: d.span,
                             derived,
                         });
                     }
                 }
-                _ => {}
+                kind => {
+                    if let Some(region) = self.region_of(kind) {
+                        replay = Some(Replay {
+                            span: region.span,
+                            derived: None,
+                        });
+                    }
+                }
             }
         }
         replay
@@ -599,11 +321,11 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     /// Every part of setup that runs `node` again, directly or through a local function.
     pub(super) fn replays(&self, node: NodeId, home: NodeId) -> Rc<[Replay]> {
-        if let Some(known) = self.answers.replays.borrow().get(&(node, home)) {
+        if let Some(known) = self.answers().replays.borrow().get(&(node, home)) {
             return known.clone();
         }
         let replays: Rc<[Replay]> = self.find_replays(node, home).into();
-        let mut answers = self.answers.replays.borrow_mut();
+        let mut answers = self.answers().replays.borrow_mut();
         answers.insert((node, home), replays.clone());
         replays
     }
@@ -651,14 +373,33 @@ impl<'a> LetSnapshots<'_, 'a> {
                                     || self.array_method_intact(c)))
             }
             Contents::Collection(mutates) => mutates(method),
-            Contents::Opaque | Contents::Unknown => {
-                self.discarded(edit.site)
+            Contents::Opaque | Contents::Instance | Contents::Unknown => {
+                self.only_acts_on_receiver(edit)
                     || fict_hir::is_mutating_array_method(method)
                     || matches!(
                         method.as_str(),
                         "" | "add" | "append" | "clear" | "delete" | "set"
                     )
             }
+        }
+    }
+
+    /// Whether `edit` calls a method of an array or a standard collection of this file that
+    /// changes it.
+    pub(super) fn is_standard_edit(&self, edit: &Edit<'a>) -> bool {
+        self.contents(edit.receiver).is_some_and(|contents| {
+            matches!(contents, Contents::Array | Contents::Collection(_))
+                && self.changes(edit, contents, false)
+        })
+    }
+
+    /// Whether `edit` changes its receiver, when nothing tells what the receiver is.
+    pub(super) fn changes_unknown(&self, edit: &Edit<'a>) -> bool {
+        match &edit.method {
+            Some(Method::Own(method)) => {
+                may_edit(method) && self.changes(edit, Contents::Unknown, false)
+            }
+            _ => true,
         }
     }
 
@@ -700,10 +441,25 @@ impl<'a> LetSnapshots<'_, 'a> {
                 parent,
                 AstKind::SpreadElement(_) | AstKind::CallExpression(_) | AstKind::ForOfStatement(_)
             ),
-            (Contents::Opaque, Some(Some(name))) => {
-                called || keys.is_none_or(|keys| keys.contains(&name))
+            (Contents::Opaque | Contents::Instance, Some(Some(name))) => {
+                called
+                    || keys.is_none_or(|keys| keys.contains(&name))
+                    || self.is_instance_getter(node, &name)
             }
-            (Contents::Object, Some(Some(name))) => keys.is_none_or(|keys| keys.contains(&name)),
+            (Contents::Object, Some(Some(name))) => keys.is_none_or(|keys| {
+                let object = match parent {
+                    AstKind::StaticMemberExpression(m) => &m.object,
+                    AstKind::ComputedMemberExpression(m) => &m.object,
+                    _ => return false,
+                };
+                keys.contains(&name)
+                    || self.literal_id(object).is_some_and(|literal| {
+                        self.reads_through_this(literal, &name, keys, &mut BTreeSet::new())
+                    })
+            }),
+            (Contents::Array, Some(Some(name))) if keys.is_some_and(|keys| keys == ["length"]) => {
+                name.parse::<u32>().is_err()
+            }
             // `{ ...list }` copies the elements, not the length.
             (Contents::Array, None) if keys.is_some_and(|keys| keys == ["length"]) => {
                 !matches!(parent, AstKind::SpreadElement(_))
@@ -714,6 +470,77 @@ impl<'a> LetSnapshots<'_, 'a> {
             }
             _ => true,
         }
+    }
+
+    /// Whether the method or getter `name` of an object literal reads one of `keys` of `this`.
+    fn reads_through_this(
+        &self,
+        literal: NodeId,
+        name: &str,
+        keys: &[String],
+        seen: &mut BTreeSet<String>,
+    ) -> bool {
+        let nodes = self.semantic.nodes();
+        let AstKind::ObjectExpression(object) = nodes.get_node(literal).kind() else {
+            return false;
+        };
+        let member = object
+            .properties
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                OxcObjectPropertyKind::ObjectProperty(property)
+                    if property.key.static_name().as_deref() == Some(name) =>
+                {
+                    Some(property.value.node_id())
+                }
+                _ => None,
+            });
+        let Some(member) = member.filter(|_| seen.insert(name.to_owned())) else {
+            return false;
+        };
+        self.inside(member).any(|node| {
+            if !matches!(node.kind(), AstKind::ThisExpression(_))
+                || self.literal_around(node.id()) != Some(literal)
+            {
+                return false;
+            }
+            let (value, parent) = outer(self.semantic, node.id());
+            match parent {
+                AstKind::StaticMemberExpression(m) if m.object.node_id() == value => {
+                    let name = m.property.name.as_str();
+                    let written = literal_members::assignment(self.semantic, m.node_id())
+                        .is_some_and(|write| write.operator.is_assign());
+                    let shown = !written && !self.only_edits(m.node_id());
+                    shown && keys.iter().any(|key| key == name)
+                        || self.reads_through_this(literal, name, keys, seen)
+                }
+                _ => true,
+            }
+        })
+    }
+
+    /// Whether the local at `node` holds an instance of a class of this file with this getter.
+    fn is_instance_getter(&self, node: NodeId, name: &str) -> bool {
+        let AstKind::IdentifierReference(id) = self.semantic.nodes().get_node(node).kind() else {
+            return false;
+        };
+        let declared = identifier_symbol(self.semantic.scoping(), id)
+            .map(|symbol| self.semantic.symbol_declaration(symbol).kind());
+        let Some(AstKind::VariableDeclarator(declarator)) = declared else {
+            return false;
+        };
+        let instance = declarator
+            .init
+            .as_ref()
+            .map(|init| stored(self.semantic, init));
+        matches!(instance, Some(Expression::NewExpression(new))
+        if self.constructor(new).is_some_and(|class| {
+            class.body.body.iter().any(|element| {
+                matches!(element, ClassElement::MethodDefinition(method)
+                    if method.kind.is_get() && method.key.static_name().as_deref() == Some(name))
+            })
+        }))
     }
 
     /// Whether a reactive consumer reads the edited contents through any of their local names.
@@ -794,23 +621,21 @@ impl<'a> LetSnapshots<'_, 'a> {
             };
             let sites = self.setup_sites(site, home, None);
             for (container, reach) in self.edited(edit).iter() {
-                // `forward_field` follows a value into one known slot, and any edit of a derived
-                // container is reported on its own.
-                if container.home != home
-                    || reader.is_none() && self.writes_slot(edit, container)
-                    || self.rebuilt(reach.symbol, home, site)
-                {
+                // Any edit of a derived container is reported on its own.
+                if container.home != home || self.rebuilt(reach.symbol, home, site) {
                     continue;
                 }
+                // `forward_field` follows a value into one known slot.
+                let storage = if reader.is_none() && self.writes_slot(edit, container) {
+                    Storage::Whole
+                } else {
+                    Storage::Contents
+                };
                 // Without a known key nothing ends the search, so the first position covers the
                 // later ones.
                 let positions = if reach.keys.is_none() { 1 } else { usize::MAX };
                 for &position in sites.range(start..=end).take(positions) {
-                    pending.push((
-                        Storage::Contents(reach.symbol, reach.keys.clone()),
-                        position,
-                        reader,
-                    ));
+                    pending.push((storage(reach.symbol, reach.keys.clone()), position, reader));
                 }
             }
         }
@@ -823,22 +648,39 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     /// Whether `edit` writes one known slot of the literal that `container` names.
     fn writes_slot(&self, edit: &Edit<'a>, container: &Container) -> bool {
-        (edit.keys.is_some() || edit.method.is_some())
-            && container.literal.is_some()
-            && container
+        if (edit.keys.is_none() && edit.method.is_none())
+            || container.literal.is_none()
+            || !container
                 .names
                 .iter()
                 .all(|&name| self.declared_by(name, container.home))
-            && container.literal == self.literal_id(edit.receiver)
-            && {
-                let known = self.answers.slots.borrow().get(&edit.site).copied();
+        {
+            return false;
+        }
+        self.method_assignment(edit)
+            || container.literal == self.literal_id(edit.receiver) && {
+                let known = self.answers().slots.borrow().get(&edit.site).copied();
                 known.unwrap_or_else(|| {
                     let kind = self.semantic.nodes().get_node(edit.site).kind();
                     let slot = self.updates(kind).is_some();
-                    self.answers.slots.borrow_mut().insert(edit.site, slot);
+                    self.answers().slots.borrow_mut().insert(edit.site, slot);
                     slot
                 })
             }
+    }
+
+    /// Whether `edit` is `this.total = value` in a method of an object literal. `validate_fields`
+    /// follows it from each call to the receiver.
+    fn method_assignment(&self, edit: &Edit<'a>) -> bool {
+        let nodes = self.semantic.nodes();
+        matches!(
+            edit.receiver.get_inner_expression(),
+            Expression::ThisExpression(_)
+        ) && matches!(nodes.get_node(edit.site).kind(), AstKind::AssignmentExpression(a)
+                if a.operator == OxcAssignmentOperator::Assign)
+            && owner(self.semantic, edit.site).is_some_and(|method| {
+                matches!(nodes.parent_kind(method), AstKind::ObjectProperty(_))
+            })
     }
 
     /// The locals declared with each stored expression, under every immutable alias.
@@ -909,6 +751,8 @@ impl<'a> LetSnapshots<'_, 'a> {
                 pending.extend(calls.into_iter().map(|(call, _)| call.node_id()));
                 let projected = self.projected_arguments(function);
                 pending.extend(projected.into_iter().map(|(site, _)| site));
+                let hosts = self.handed_functions().get(&function);
+                pending.extend(hosts.into_iter().flatten());
             }
         }
         found
@@ -916,6 +760,16 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     /// The container a local holds, following immutable aliases.
     fn container(&self, symbol: SymbolId) -> Option<Container> {
+        if let Some(known) = self.answers().containers.borrow().get(&symbol) {
+            return known.clone();
+        }
+        let container = self.find_container(symbol);
+        let mut answers = self.answers().containers.borrow_mut();
+        answers.insert(symbol, container.clone());
+        container
+    }
+
+    fn find_container(&self, symbol: SymbolId) -> Option<Container> {
         let declaration = self.semantic.symbol_declaration(symbol);
         let home = owner(self.semantic, declaration.id()).unwrap_or(NodeId::ROOT);
         let d = match declaration.kind() {
@@ -970,6 +824,55 @@ impl<'a> LetSnapshots<'_, 'a> {
         })
     }
 
+    /// Every immutable local that names the container of `symbol`.
+    pub(super) fn names_of(&self, symbol: SymbolId) -> BTreeSet<SymbolId> {
+        self.container(symbol)
+            .map_or_else(|| BTreeSet::from([symbol]), |container| container.names)
+    }
+
+    /// A container that a component or hook creates, with that function and whether it is a
+    /// hook. Unless `filled` is set, the container has no contents at first.
+    pub(super) fn setup_container(
+        &self,
+        symbol: SymbolId,
+        filled: bool,
+    ) -> Option<(SymbolId, NodeId, bool)> {
+        let container = self.container(symbol)?;
+        let &hook = self.owners.get(&self.function_key(container.home))?;
+        if filled {
+            return Some((symbol, container.home, hook));
+        }
+        let AstKind::VariableDeclarator(declarator) =
+            self.semantic.symbol_declaration(symbol).kind()
+        else {
+            return None;
+        };
+        let empty = match stored(self.semantic, declarator.init.as_ref()?) {
+            Expression::ArrayExpression(array) => array.elements.is_empty(),
+            Expression::ObjectExpression(object) => object.properties.is_empty(),
+            Expression::NewExpression(new) => {
+                matches!(
+                    container.contents,
+                    Contents::Collection(_) | Contents::Array
+                ) && new.arguments.is_empty()
+            }
+            _ => false,
+        };
+        empty.then_some((symbol, container.home, hook))
+    }
+
+    /// The component or hook that builds the container of `symbol` again when its reactive
+    /// inputs change, and whether it is a hook.
+    pub(super) fn derived_container(&self, symbol: SymbolId) -> Option<(NodeId, bool)> {
+        let container = self.container(symbol)?;
+        let &hook = self.owners.get(&self.function_key(container.home))?;
+        let derived = !matches!(container.contents, Contents::Opaque | Contents::Instance)
+            && (self.recomputed(symbol).is_some()
+                || !self.semantic.scoping().symbol_is_mutated(symbol)
+                    && self.is_source(symbol, &mut BTreeSet::new()));
+        derived.then_some((container.home, hook))
+    }
+
     /// Whether the container that `symbol` holds at `site` is built again when its reactive
     /// inputs change. A reassigned local is plain storage, unless it still holds a live value
     /// that a hook returned.
@@ -998,7 +901,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         self.last_edits.get_or_init(|| {
             let mut last = BTreeMap::new();
             for edit in self.edits().values() {
-                for (container, _) in self.edited(edit).iter() {
+                for (container, _) in self.observed(edit).iter() {
                     if let Some(&site) = self.setup_sites(edit.site, container.home, None).last() {
                         for &name in &container.names {
                             let end = last.entry(name).or_insert(site);
@@ -1033,7 +936,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                 continue;
             };
             // `const one = items.find(isFirst); one.done = true` changes an item that others hold.
-            if matches!(container.contents, Contents::Opaque)
+            if matches!(container.contents, Contents::Opaque | Contents::Instance)
                 && !matches!(stored(self.semantic, init), Expression::NewExpression(_))
             {
                 continue;
@@ -1220,19 +1123,41 @@ impl<'a> LetSnapshots<'_, 'a> {
     }
 
     /// The containers that `edit` changes, under every local that can observe it.
-    fn edited(&self, edit: &Edit<'a>) -> Rc<[(Container, Reach)]> {
-        if let Some(known) = self.answers.edited.borrow().get(&edit.site) {
+    pub(super) fn edited(&self, edit: &Edit<'a>) -> Rc<[(Container, Reach)]> {
+        if let Some(known) = self.answers().edited.borrow().get(&edit.site) {
             return known.clone();
         }
         let edited: Rc<[_]> = self.find_edited(edit).into();
-        let mut answers = self.answers.edited.borrow_mut();
+        let mut answers = self.answers().edited.borrow_mut();
         answers.insert(edit.site, edited.clone());
         edited
     }
 
+    /// The containers through which setup sees `edit` after it was made. A value that a function
+    /// fills before it returns is complete for its receiver.
+    pub(super) fn observed(&self, edit: &Edit<'a>) -> Rc<[(Container, Reach)]> {
+        if let Some(known) = self.answers().observed.borrow().get(&edit.site) {
+            return known.clone();
+        }
+        let edited = self.edited(edit);
+        let observed: Rc<[_]> = if edited.is_empty() {
+            edited
+        } else {
+            let observing = self.observing(edit);
+            let edited = edited.iter();
+            edited
+                .filter(|(_, reach)| observing.as_ref().is_none_or(|seen| seen.contains(reach)))
+                .cloned()
+                .collect()
+        };
+        let mut answers = self.answers().observed.borrow_mut();
+        answers.insert(edit.site, observed.clone());
+        observed
+    }
+
     fn find_edited(&self, edit: &Edit<'a>) -> Vec<(Container, Reach)> {
         if matches!(&edit.method, Some(Method::Own(method)) if !may_edit(method))
-            && !self.discarded(edit.site)
+            && !self.only_acts_on_receiver(edit)
         {
             return Vec::new();
         }
@@ -1266,7 +1191,7 @@ impl<'a> LetSnapshots<'_, 'a> {
     }
 
     /// Whether a call is made only for its effects.
-    fn discarded(&self, call: NodeId) -> bool {
+    pub(super) fn discarded(&self, call: NodeId) -> bool {
         let AstKind::ExpressionStatement(statement) = outer(self.semantic, call).1 else {
             return false;
         };
@@ -1277,6 +1202,15 @@ impl<'a> LetSnapshots<'_, 'a> {
                     if c.callee.get_member_expr().is_some_and(|m| m.static_property_name() == Some("forEach"))
                         && nodes.parent_id(callback) == c.node_id.get())
             })
+    }
+
+    /// Whether the call has no other purpose than to change its receiver, as `queue.start(job)`.
+    /// No built-in type changes in `forEach` or `map`.
+    pub(super) fn only_acts_on_receiver(&self, edit: &Edit<'a>) -> bool {
+        self.discarded(edit.site)
+            && !matches!(&edit.method, Some(Method::Own(method))
+                if fict_hir::is_builtin_read_method(method)
+                    && !self.origins.own_methods.contains_key(method))
     }
 
     /// Whether `reference` only names the receiver of an edit whose result nothing uses, as in
@@ -1327,21 +1261,24 @@ impl<'a> LetSnapshots<'_, 'a> {
         }
         let mut reported: BTreeSet<_> = diagnostics.iter().filter_map(|d| d.primary_span).collect();
         for edit in self.edits().values() {
-            if self.derived_edit(edit.site) {
+            if self.derived_edit(edit.site) || self.edits_state(edit) {
                 continue;
             }
             let site = source_span(self.edit_span(edit.site));
-            for (container, reach) in self.edited(edit).iter() {
+            for (container, reach) in self.observed(edit).iter() {
                 let Some(&hook) = owners.get(&self.function_key(container.home)) else {
                     continue;
                 };
-                if reported.contains(&site) || !hook && self.in_region_control_flow(edit.site, hook)
+                if reported.contains(&site)
+                    || !hook && self.in_region_control_flow(edit.site, container.home)
+                    || self.rebuilt_around(reach.symbol, edit.site)
                 {
                     continue;
                 }
-                if let Some(diagnostic) =
-                    self.stale_edit(edit, reach.symbol, container, reach.keys.as_deref(), hook)
-                {
+                let keys = reach.keys.as_deref();
+                if let Some(diagnostic) = self.find_stale(hook, || {
+                    self.stale_edit(edit, reach.symbol, container, keys, hook)
+                }) {
                     reported.insert(site);
                     diagnostics.push(diagnostic);
                 }
@@ -1388,7 +1325,10 @@ impl<'a> LetSnapshots<'_, 'a> {
             {
                 let later = last.is_some_and(|last| replay.span.end <= last)
                     || self.repeats_together(site, replay.span);
-                if !later || self.declared_in(&replay, &BTreeSet::from([symbol])) {
+                if !later
+                    || self.declared_in(&replay, &BTreeSet::from([symbol]))
+                    || self.copied_before(site, symbol, read)
+                {
                     continue;
                 }
                 if replay.span.contains_inclusive(read) && self.keeps(&replay, symbol, home) {
@@ -1404,6 +1344,23 @@ impl<'a> LetSnapshots<'_, 'a> {
             }
         }
         (kept, stale)
+    }
+
+    /// Whether the write at `site` changes a new copy of the local that `read` captured, as `i++`
+    /// does in `for (let i = 0; i < count; i++)`.
+    fn copied_before(&self, site: NodeId, symbol: SymbolId, read: Span) -> bool {
+        let nodes = self.semantic.nodes();
+        let declaration = nodes.parent_id(self.semantic.symbol_declaration(symbol).id());
+        let AstKind::ForStatement(statement) = nodes.parent_kind(declaration) else {
+            return false;
+        };
+        matches!(nodes.get_node(declaration).kind(), AstKind::VariableDeclaration(declaration)
+            if declaration.kind == VariableDeclarationKind::Let)
+            && statement.body.span().contains_inclusive(read)
+            && statement.update.as_ref().is_some_and(|update| {
+                let written = nodes.get_node(site).kind().span();
+                update.span().contains_inclusive(written)
+            })
     }
 
     /// Whether a derived declaration reads `symbol` itself, and only while it runs. A function
@@ -1481,7 +1438,7 @@ impl<'a> LetSnapshots<'_, 'a> {
             } else if let Some(edit) = self.edit(node.id())
                 && !self.derived_edit(node.id())
             {
-                for (container, reach) in self.edited(edit).iter() {
+                for (container, reach) in self.observed(edit).iter() {
                     let (symbol, keys) = (reach.symbol, &reach.keys);
                     // Setup has no order to keep for storage outside of it.
                     if self.declared_by(symbol, container.home)
@@ -1563,14 +1520,19 @@ impl<'a> LetSnapshots<'_, 'a> {
     }
 
     fn declared_in(&self, replay: &Replay, names: &BTreeSet<SymbolId>) -> bool {
+        let region = self
+            .regions
+            .iter()
+            .find(|region| region.span == replay.span);
         names.iter().any(|&symbol| {
             let declaration = self.semantic.symbol_declaration(symbol).kind().span();
             replay.span.contains_inclusive(declaration)
+                || region.is_some_and(|region| region.outputs.contains(&symbol))
         })
     }
 
     /// The body of `x => expression` is a statement whose value is the result.
-    fn returned_by_arrow(&self, statement: NodeId) -> bool {
+    pub(super) fn returned_by_arrow(&self, statement: NodeId) -> bool {
         let nodes = self.semantic.nodes();
         matches!(nodes.parent_kind(statement), AstKind::FunctionBody(body)
             if matches!(nodes.parent_kind(body.node_id.get()),
@@ -1645,7 +1607,6 @@ impl<'a> LetSnapshots<'_, 'a> {
         self.replays(site, home).iter().any(|replay| {
             let mut pending = Vec::new();
             !self.declared_in(replay, &container.names)
-                && self.consumed(replay, home, hook)
                 && (self.reads_contents(container, keys, hook, replay.span.end, None, &mut pending)
                     || self.follow_transfers(home, hook, pending))
         })
@@ -1690,21 +1651,34 @@ impl<'a> LetSnapshots<'_, 'a> {
         let home = container.home;
         // `const rows = build(items)` edits the rows while it builds them, and does so again.
         let declaration = self.semantic.symbol_declaration(symbol).kind().span();
+        let handed = self.handed_sites(edit.site, home);
         let mut sites = self.setup_sites(edit.site, home, None);
+        sites.extend(handed.iter().map(|site| site.position));
         sites.retain(|&site| !(declaration.start..=declaration.end).contains(&site));
         if sites.is_empty() {
             return None;
         }
         let span = self.edit_span(edit.site);
         let derived = self.rebuilt(symbol, home, edit.site);
-        // A value written to a known slot was already followed by `validate_fields`.
-        let reactive = !self.writes_slot(edit, container)
-            && edit
-                .inputs
-                .iter()
-                .any(|value| !self.setup_sites(edit.site, home, Some(value)).is_empty());
-        if !(derived || reactive || self.conditional_write(edit.site, home, symbol)) {
-            return None;
+        let slot = self.writes_slot(edit, container);
+        let reads = edit
+            .inputs
+            .iter()
+            .any(|value| !self.setup_sites(edit.site, home, Some(value)).is_empty());
+        let reactive = !slot && reads
+            || !handed.is_empty()
+                && (handed.iter().any(|site| site.varies)
+                    || edit
+                        .inputs
+                        .iter()
+                        .any(|value| self.reads_source(value, &mut BTreeSet::new())));
+        if !derived && !reactive && !self.conditional_write(edit.site, home, symbol) {
+            // `validate_fields` already followed the reads of the slot that the edit writes.
+            return (slot
+                && reads
+                && (self.growth_is_read(edit, container, hook, &sites)
+                    || self.whole_is_read(container, keys, hook, &sites)))
+            .then(|| edit_diagnostic(span, false));
         }
         let keys = keys.map(<[String]>::to_vec);
         let first = if keys.is_none() { 1 } else { usize::MAX };
@@ -1718,7 +1692,7 @@ impl<'a> LetSnapshots<'_, 'a> {
     }
 }
 
-fn edit_diagnostic(site: Span, derived: bool) -> Diagnostic {
+pub(super) fn edit_diagnostic(site: Span, derived: bool) -> Diagnostic {
     let message = if derived {
         "This edit changes a derived container during setup. The container is rebuilt when its reactive inputs change, and the edit is not repeated."
     } else {

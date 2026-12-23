@@ -26,8 +26,9 @@ use fict_hir::{
     RegionId, ScopeId, ScopeKind, StateMethodCallSemantics, StateReceiverKind,
     StructuredSourceHint, StructuredSourceKind, SyntaxFragment, SyntaxFragmentId,
     SyntaxFragmentKind, SyntaxSummary, TaggedTemplateQuasi, TemplateId, TerminatorKind,
-    UnaryOperator, UpdateOperator, ValueId, ValueKind, classify_state_method_call,
-    classify_state_method_result, is_mutating_array_method, verify_hir, verify_module_plan,
+    UnaryOperator, UpdateOperator, ValueId, ValueKind, assumed_read_method_message,
+    classify_state_method_call, classify_state_method_result, is_builtin_read_method,
+    is_mutating_array_method, verify_hir, verify_module_plan,
 };
 use fict_metadata::{MetadataResolutionStatus, ModuleReactiveMetadata, ResolvedMetadataInput};
 use oxc::{
@@ -110,6 +111,7 @@ mod function_abi;
 mod function_partition;
 mod historical_aliases;
 mod hook_accessors;
+mod hook_result_uses;
 mod projection_budget;
 mod prop_receivers;
 use projection_budget::{
@@ -132,12 +134,14 @@ mod namespace_aliases;
 mod native_jsx_spreads;
 mod reactive_jsx_writes;
 mod reactive_let_snapshots;
+mod registrations;
 mod resource_declarations;
 mod runtime_callbacks;
 mod setup_writes;
 use collection_receivers::collect_proven_receiver_kinds;
 mod storage_origin;
 mod structured_control_flow;
+mod value_origins;
 
 use class_components::ClassBindingCollector;
 use execution_state::{ExecutionStateFacts, analyze_execution_state};
@@ -157,6 +161,8 @@ pub struct HirBuildOptions {
     pub reactive_creation_control_flow_severity: DiagnosticSeverity,
     /// UTF-8 spans of receivers verified against the host TypeScript project.
     pub array_receiver_spans: Vec<[u32; 2]>,
+    /// UTF-8 spans of values that are primitives according to the host TypeScript project.
+    pub primitive_value_spans: Vec<[u32; 2]>,
     /// Bundler-authoritative metadata snapshot used to annotate imported runtime bindings.
     pub resolved_metadata: Vec<ResolvedMetadataInput>,
     /// Hard resource limits for request-local frontend analyses.
@@ -170,6 +176,7 @@ impl Default for HirBuildOptions {
             strict_guarantee: true,
             reactive_creation_control_flow_severity: DiagnosticSeverity::Error,
             array_receiver_spans: Vec::new(),
+            primitive_value_spans: Vec::new(),
             resolved_metadata: Vec::new(),
             analysis_budgets: HirAnalysisBudgets::default(),
         }
@@ -1735,6 +1742,8 @@ struct Builder<'source, 'semantic> {
     replayed_hooks: BTreeSet<BindingId>,
     synchronous_reads: BTreeMap<SourceSpan, fict_hir::SynchronousReads>,
     returned_reads: BTreeSet<SourceSpan>,
+    /// Declarations that run once and in setup order although they read reactive state.
+    ordered_declarations: BTreeSet<oxc::syntax::node::NodeId>,
     settled_state: BTreeSet<SymbolId>,
     stateful_hook_calls: BTreeSet<(u32, u32)>,
     reactive_namespace_sources: BTreeMap<BindingId, String>,
@@ -1745,8 +1754,14 @@ struct Builder<'source, 'semantic> {
     class_self_reference_spans: BTreeSet<(u32, u32)>,
     reactive_functions: BTreeMap<FunctionId, ReactiveScopeKind>,
     state_receivers: BTreeMap<SymbolId, StateReceiverKind>,
-    array_receiver_spans: BTreeSet<[u32; 2]>,
+    project_types: prop_receivers::ProjectTypes,
     alias_receiver_calls: BTreeMap<(u32, u32), StateReceiverKind>,
+    replaced_method_calls: BTreeSet<(u32, u32)>,
+    /// Methods of this file that can return an object which exists already.
+    custom_methods: BTreeSet<String>,
+    known_edits: BTreeMap<SourceSpan, fict_hir::EditTarget>,
+    runtime_contracts: memo_side_effects::RuntimeCallContracts,
+    live_regions: BTreeMap<SourceSpan, fict_hir::LiveRegion>,
     reflect_apply_intact: bool,
     transformed_list_calls: BTreeSet<(u32, u32)>,
     control_flow_plans: BTreeMap<FunctionId, structured_control_flow::FunctionControlFlowPlan>,
@@ -1974,6 +1989,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             replayed_hooks: BTreeSet::new(),
             synchronous_reads: BTreeMap::new(),
             returned_reads: BTreeSet::new(),
+            ordered_declarations: BTreeSet::new(),
             settled_state: BTreeSet::new(),
             stateful_hook_calls: BTreeSet::new(),
             reactive_namespace_sources,
@@ -1984,8 +2000,16 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             class_self_reference_spans: BTreeSet::new(),
             reactive_functions: BTreeMap::new(),
             state_receivers: BTreeMap::new(),
-            array_receiver_spans: options.array_receiver_spans.iter().copied().collect(),
+            project_types: prop_receivers::ProjectTypes {
+                arrays: options.array_receiver_spans.iter().copied().collect(),
+                primitives: options.primitive_value_spans.iter().copied().collect(),
+            },
             alias_receiver_calls: BTreeMap::new(),
+            replaced_method_calls: BTreeSet::new(),
+            custom_methods: BTreeSet::new(),
+            known_edits: BTreeMap::new(),
+            runtime_contracts: memo_side_effects::RuntimeCallContracts::default(),
+            live_regions: BTreeMap::new(),
             reflect_apply_intact: false,
             transformed_list_calls: BTreeSet::new(),
             control_flow_plans: BTreeMap::new(),
@@ -1997,7 +2021,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         }
     }
 
-    fn build(&mut self, program: &Program<'_>) {
+    fn build(&mut self, program: &Program<'semantic>) {
         self.diagnostics
             .extend(resource_declarations::diagnostics(program));
         self.diagnostics.extend(dangerous_html::diagnostics(
@@ -2371,8 +2395,36 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         }
         self.iteration_projections = std::mem::take(&mut mutations.iteration_projections);
         self.settled_state = self.settled_state(&reactive_symbols, &static_hook_aliases);
+        self.replaced_method_calls =
+            collection_receivers::replaced_method_calls(&calls.calls, &static_hook_aliases);
+        let mut memo_contracts = factory_callbacks.memo_contracts(
+            program,
+            self.semantic.scoping(),
+            &static_hook_aliases,
+        );
+        memo_contracts
+            .replaced_methods
+            .clone_from(&self.replaced_method_calls);
+        memo_contracts.own_methods = value_origins::own_methods(self.semantic);
+        memo_contracts.states.clone_from(&reactive_symbols.state);
+        memo_contracts.imported_results = reactive_symbols
+            .accessor_calls
+            .iter()
+            .filter_map(|(&call, shape)| Some((call, shape.imported.clone()?)))
+            .collect();
+        memo_contracts.owners = self
+            .function_facts
+            .iter()
+            .filter(|fact| {
+                matches!(
+                    self.functions[fact.id.as_usize()].kind,
+                    FunctionKind::Component | FunctionKind::Hook
+                )
+            })
+            .map(|fact| (fact.span.start(), fact.span.end()))
+            .collect();
         let setup_reads = implicit_reads::collect(
-            self.semantic,
+            &memo_contracts.origins(self.semantic),
             &reactive_symbols,
             &self.settled_state,
             &self.function_facts,
@@ -2382,6 +2434,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         );
         self.synchronous_reads = setup_reads.expressions;
         self.returned_reads = setup_reads.returned;
+        self.ordered_declarations = setup_reads.ordered;
         self.capture_synchronous_reads();
         self.resource_input_snapshots = self.refine_resource_inputs(
             program,
@@ -2394,7 +2447,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         // Seed the core dependency graph with their existing runtime representation
         // before derived declarations and effect advisories are planned.
         for (&symbol, shape) in &reactive_symbols.hook_return_shapes {
-            if shape.destructured {
+            if shape.destructured || shape.direct && shape.imported.is_some() {
                 continue;
             }
             if let Some(&binding) = self.symbol_to_binding.get(&symbol) {
@@ -2410,8 +2463,15 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         }
         self.runtime_bindings.sort_unstable();
         self.runtime_bindings.dedup();
+        let primitive_calls =
+            prop_receivers::DeclaredTypes::new(self.semantic, &self.project_types)
+                .calls_of_primitives(&static_hook_aliases);
+        let other_calls = calls
+            .calls
+            .iter()
+            .filter(|call| !primitive_calls.contains(&call.span));
         self.validate_state_method_calls(
-            &calls.calls,
+            other_calls,
             &reactive_symbols.state,
             &reactive_symbols.state_receivers,
             &static_hook_aliases,
@@ -2432,11 +2492,14 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         self.reflect_apply_intact = static_hook_aliases.path_is_intact(
             &StaticAliasPath::unresolved_global("Reflect".into()).with_property("apply".into()),
         );
-        let mut memo_contracts = factory_callbacks.memo_contracts(
-            program,
-            self.semantic.scoping(),
-            &static_hook_aliases,
-        );
+        let origins = memo_contracts.origins(self.semantic);
+        self.custom_methods = origins.custom_methods();
+        self.known_edits = origins
+            .private_edits()
+            .into_iter()
+            .chain(primitive_calls)
+            .map(|span| (span, fict_hir::EditTarget::Private))
+            .collect();
         memo_contracts.defined_states.extend(
             reactive_symbols
                 .state_receivers
@@ -2452,6 +2515,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &memo_contracts,
         );
         self.validate_memo_side_effects(&calls.calls, &memo_contracts);
+        self.runtime_contracts = memo_contracts;
         self.validate_inline_jsx_functions(program, &runtime_imports, &static_hook_aliases);
         self.validate_native_jsx_spreads(program);
         self.validate_dynamic_property_access(
@@ -2982,9 +3046,18 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         );
         reactive_symbols.extend(component_parameter_symbols.iter().copied());
 
+        let components = self
+            .function_facts
+            .iter()
+            .filter(|function| {
+                self.functions[function.id.as_usize()].kind == FunctionKind::Component
+            })
+            .filter_map(|function| function.binding)
+            .collect();
         let mut dependencies = ReactiveBindingDependencyCollector {
             scoping: self.semantic.scoping(),
             aliases,
+            components,
             facts: Vec::new(),
         };
         dependencies.visit_program(program);
@@ -3001,7 +3074,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 ))
             })
             .collect();
-        let hook_return_shapes = collect_local_hook_return_shapes(
+        let (hook_return_shapes, accessor_calls) = collect_local_hook_return_shapes(
             program,
             self.semantic.scoping(),
             &self.function_by_span,
@@ -3011,6 +3084,11 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &self.macro_bindings,
             &imported_hooks,
             &possible_accessors,
+            &hook_result_uses::functions(
+                self.semantic,
+                &possible_accessors,
+                &source_reactive_symbols,
+            ),
         );
         reactive_symbols.extend(hook_return_shapes.keys().copied());
         propagate_reactive_symbols(&mut reactive_symbols, &dependencies.facts, |_| true);
@@ -3047,13 +3125,14 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             escape_reactive: escape_reactive_symbols,
             callback_reactive: callback_reactive_symbols,
             hook_return_shapes,
+            accessor_calls,
             dependencies: dependencies.facts,
         }
     }
 
-    fn validate_state_method_calls(
+    fn validate_state_method_calls<'c>(
         &mut self,
-        calls: &[CallFact],
+        calls: impl Iterator<Item = &'c CallFact>,
         state_symbols: &BTreeSet<SymbolId>,
         state_receivers: &BTreeMap<SymbolId, StateReceiverKind>,
         aliases: &StaticHookAliases,
@@ -3084,7 +3163,22 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                         && static_alias_path_from_place(place, true)
                             .is_some_and(|path| aliases.path_is_intact(&path))
             );
-            if !read_only {
+            if let PlannedProjection::Static { name, .. } = method
+                && !read_only
+                && is_builtin_read_method(name)
+                && !aliases
+                    .method_is_replaced(static_alias_path_from_place(place, true).as_ref(), name)
+            {
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        DiagnosticCode::new("FICT-M").expect("diagnostic literal"),
+                        DiagnosticSeverity::Info,
+                        assumed_read_method_message(name),
+                    )
+                    .with_primary_span(call.span)
+                    .with_guarantee_class(GuaranteeClass::Advisory),
+                );
+            } else if !read_only {
                 self.diagnostics.push(
                     Diagnostic::new(
                         DiagnosticCode::new("FICT-M").expect("diagnostic literal"),
@@ -3103,12 +3197,33 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         }
     }
 
-    fn validate_native_jsx_spreads(&mut self, program: &Program<'_>) {
-        let severity = if self.strict_guarantee {
-            DiagnosticSeverity::Error
-        } else {
-            DiagnosticSeverity::Warning
+    /// Whether a local is the props object of a component, or the rest of it. The parent decides
+    /// which properties these have, and `FICT-P005` reports a parent that changes them later.
+    fn holds_component_props(&self, symbol: SymbolId) -> bool {
+        let declaration = self.semantic.symbol_declaration(symbol);
+        let AstKind::FormalParameter(parameter) = declaration.kind() else {
+            return false;
         };
+        let whole = match &parameter.pattern {
+            BindingPattern::BindingIdentifier(id) => Some(id),
+            BindingPattern::ObjectPattern(pattern) => {
+                pattern.rest.as_ref().and_then(|rest| match &rest.argument {
+                    BindingPattern::BindingIdentifier(id) => Some(id),
+                    _ => None,
+                })
+            }
+            _ => None,
+        };
+        whole.is_some_and(|id| id.symbol_id() == symbol)
+            && invocation::owner(self.semantic, declaration.id()).is_some_and(|owner| {
+                let span = self.semantic.nodes().get_node(owner).kind().span();
+                self.function_by_span
+                    .get(&(span.start, span.end))
+                    .is_some_and(|id| self.functions[id.as_usize()].kind == FunctionKind::Component)
+            })
+    }
+
+    fn validate_native_jsx_spreads(&mut self, program: &Program<'_>) {
         let (spreads, invalid) = native_jsx_spreads::collect(program, self.semantic);
         for (span, message) in invalid {
             self.diagnostics.push(error("FICT-J006", message, span));
@@ -3117,11 +3232,11 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             self.diagnostics.push(
                 Diagnostic::new(
                     DiagnosticCode::new("FICT-J003").expect("diagnostic literal"),
-                    severity,
+                    DiagnosticSeverity::Info,
                     "Spread on native element may include unknown props.",
                 )
                 .with_primary_span(span)
-                .with_guarantee_class(GuaranteeClass::Fallback),
+                .with_guarantee_class(GuaranteeClass::Advisory),
             );
         }
     }
@@ -3490,14 +3605,6 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 reactive_functions: &self.reactive_functions,
             },
         );
-        self.validate_reactive_let_snapshots(
-            calls,
-            &reactive.reactive,
-            &reactive.state,
-            &runtime_imports,
-            callback_aliases,
-            &snapshots.primitive_symbols,
-        );
         let hook_accessors = self.hook_accessors(calls);
         let mut collector = ReactiveEscapeCollector {
             semantic: self.semantic,
@@ -3513,7 +3620,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             known_arrays,
             state_symbols: &reactive.state,
             proven_receivers: &proven_receivers,
-            prop_arrays: prop_receivers::PropArrays::new(self.semantic, &self.array_receiver_spans),
+            types: prop_receivers::DeclaredTypes::new(self.semantic, &self.project_types),
             reactive_symbols: &reactive.escape_reactive,
             hook_return_shapes: &reactive.hook_return_shapes,
             capturing_functions: &capturing_functions,
@@ -3527,9 +3634,26 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             component_parameter_symbols: &component_parameter_symbols,
             definitely_primitive_symbols: &definitely_primitive_symbols,
             snapshots: &snapshots,
+            escapes: reactive_let_snapshots::Escapes::default(),
             diagnostics: Vec::new(),
         };
         collector.visit_program(program);
+        let facts = collector.diagnostics;
+        let escapes = collector.escapes;
+        self.validate_hook_result_uses(reactive, callback_aliases);
+        let late_reads = self.validate_reactive_let_snapshots(reactive_let_snapshots::SetupFacts {
+            calls,
+            reactive: &reactive.reactive,
+            state: &reactive.state,
+            imports: &runtime_imports,
+            aliases: callback_aliases,
+            primitives: &snapshots.primitive_symbols,
+            escapes: &escapes,
+            accessors: reactive_let_snapshots::hook_results::HookResults {
+                calls: &reactive.accessor_calls,
+                names: &reactive.hook_return_shapes,
+            },
+        });
 
         let symbol_names: BTreeMap<_, _> = self
             .frontend
@@ -3547,12 +3671,60 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         } else {
             DiagnosticSeverity::Warning
         };
-        for fact in collector.diagnostics {
+        for late in &late_reads {
+            let names = late.names.join("`, `");
+            let (message, help) = match late.place {
+                reactive_let_snapshots::LatePlace::Continuation => (
+                    format!(
+                        "the effect or memo reads `{names}` only after an `await`, where reads are not tracked; a change of that state does not run it again"
+                    ),
+                    "read the state before the first `await` and use that value after it, for example `const value = draft`; read it with untrack(() => draft) if a change must not run the effect again",
+                ),
+                reactive_let_snapshots::LatePlace::Comparison => (
+                    format!(
+                        "only the comparison function of this selector reads `{names}`; a change of that state does not compare the keys again"
+                    ),
+                    "return the state from the source function, for example createSelector(() => ({ value, limit }), (key, source) => key === source.value + source.limit)",
+                ),
+                reactive_let_snapshots::LatePlace::Callback => (
+                    format!(
+                        "this callback runs after its effect or memo finished, and only the callback reads `{names}`; a change of that state does not run the effect or memo again"
+                    ),
+                    "read the state before the callback and use that value in it, for example `const value = draft`; read it with untrack(() => draft) if a change must not run the effect again",
+                ),
+            };
+            self.diagnostics.push(
+                Diagnostic::new(
+                    DiagnosticCode::new("FICT-R005").expect("diagnostic literal"),
+                    severity,
+                    message,
+                )
+                .with_primary_span(source_span(late.span))
+                .with_help(help)
+                .with_guarantee_class(GuaranteeClass::Fallback),
+            );
+        }
+        for fact in facts {
+            if late_reads
+                .iter()
+                .any(|late| source_span(late.span) == fact.span)
+            {
+                continue;
+            }
+            let hint = !matches!(
+                fact.kind,
+                EscapeDiagnosticKind::HookSnapshot | EscapeDiagnosticKind::PortalTarget
+            );
             let (code, message, help) = match fact.kind {
                 EscapeDiagnosticKind::HookSnapshot => (
                     "FICT-S002",
                     "a stateful hook receives a reactive value snapshot; hook setup cannot be repeated by an inferred memo".to_owned(),
                     "for an intentional initial value, pass untrack(() => value); for live input, define the hook to read a manual signal accessor",
+                ),
+                EscapeDiagnosticKind::PortalTarget => (
+                    "FICT-S002",
+                    "createPortal reads its target once; the portal stays in the first target when this state changes".to_owned(),
+                    "render the portal from a component that is keyed by the target, or pass untrack(() => target) for a target that does not change",
                 ),
                 EscapeDiagnosticKind::StateSnapshot => (
                     "FICT-S002",
@@ -3587,12 +3759,20 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             self.diagnostics.push(
                 Diagnostic::new(
                     DiagnosticCode::new(code).expect("diagnostic literal"),
-                    severity,
+                    if hint {
+                        DiagnosticSeverity::Info
+                    } else {
+                        severity
+                    },
                     message,
                 )
                 .with_primary_span(fact.span)
                 .with_help(help)
-                .with_guarantee_class(GuaranteeClass::Fallback),
+                .with_guarantee_class(if hint {
+                    GuaranteeClass::Advisory
+                } else {
+                    GuaranteeClass::Fallback
+                }),
             );
         }
     }
@@ -5108,6 +5288,16 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             .get(&(call.span.start(), call.span.end()))
         {
             *receiver
+        } else if self
+            .replaced_method_calls
+            .contains(&(call.span.start(), call.span.end()))
+        {
+            StateReceiverKind::Replaced
+        } else if let Some(place) = &call.callee_reference
+            && let Some(PlannedProjection::Static { name, .. }) = place.projections.last()
+            && self.custom_methods.contains(name)
+        {
+            StateReceiverKind::Custom
         } else {
             call.callee_reference
                 .as_ref()
@@ -6098,7 +6288,9 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                                     .is_some_and(|binding| {
                                         self.reactive_value_bindings.contains(binding)
                                     }),
-                                RawJsxSpreadKind::Static | RawJsxSpreadKind::Dynamic => false,
+                                RawJsxSpreadKind::Static
+                                | RawJsxSpreadKind::Local(_)
+                                | RawJsxSpreadKind::Dynamic => false,
                             };
                             let dynamic = is_component
                                 && (matches!(kind, RawJsxSpreadKind::Dynamic)
@@ -6125,8 +6317,10 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                             }
                             JsxAttribute::Spread {
                                 value: self.syntax_value(owner, *expression, referenced),
-                                getter: is_component
-                                    && (uses_reactive_value || accessor_is_reactive),
+                                getter: (uses_reactive_value || accessor_is_reactive)
+                                    && (is_component
+                                        || !matches!(kind, RawJsxSpreadKind::Local(symbol)
+                                            if self.holds_component_props(*symbol))),
                                 origin: Origin::source(*span),
                             }
                         }
@@ -6448,6 +6642,15 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
     }
 
     fn finish(mut self) -> HirBuildOutput {
+        let is_reported = |span: SourceSpan| {
+            self.diagnostics.iter().any(|diagnostic| {
+                diagnostic.primary_span == Some(span)
+                    && diagnostic.code.as_str() == "FICT-M"
+                    && diagnostic.severity != DiagnosticSeverity::Info
+            })
+        };
+        self.known_edits
+            .retain(|&span, target| *target != fict_hir::EditTarget::State || !is_reported(span));
         let parameter_symbols: BTreeSet<_> = self
             .function_facts
             .iter()
@@ -6471,6 +6674,8 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             derivations: self.derivations,
             replayed_hooks: self.replayed_hooks,
             synchronous_reads: self.synchronous_reads,
+            known_edits: self.known_edits,
+            live_regions: self.live_regions,
             returned_reads: self.returned_reads,
             settled_state: self
                 .settled_state
@@ -6589,6 +6794,7 @@ enum RawJsxAttribute {
 #[derive(Debug, Clone, Copy)]
 enum RawJsxSpreadKind {
     Static,
+    Local(SymbolId),
     Dynamic,
     AccessorCall {
         callee: SymbolId,
@@ -7432,6 +7638,10 @@ fn raw_jsx_spread_kind(scoping: &Scoping, expression: &Expression<'_>) -> RawJsx
     }
     if is_dynamic_props_spread(expression) {
         RawJsxSpreadKind::Dynamic
+    } else if let Expression::Identifier(id) = expression.get_inner_expression()
+        && let Some(symbol) = identifier_symbol(scoping, id)
+    {
+        RawJsxSpreadKind::Local(symbol)
     } else {
         RawJsxSpreadKind::Static
     }
@@ -8823,8 +9033,19 @@ fn static_alias_path_is_intact(
 ) -> bool {
     let path = path.clone().canonicalized();
     let resolved = resolve_static_alias_path(aliases, &path);
-    if member_invalidated
-        .iter()
+    // The paths are in the order of their roots, and only paths with the same root overlap.
+    let below = |root: &StaticAliasRoot| {
+        let first = StaticAliasPath {
+            root: root.clone(),
+            properties: Vec::new(),
+            element_wildcard: false,
+        };
+        let root = root.clone();
+        member_invalidated
+            .range(first..)
+            .take_while(move |invalidated| invalidated.root == root)
+    };
+    if below(&StaticAliasRoot::UnresolvedGlobal("globalThis".to_owned()))
         .any(StaticAliasPath::is_global_object_root)
         && [&path, &resolved].iter().any(|candidate| {
             matches!(&candidate.root, StaticAliasRoot::UnresolvedGlobal(root) if root != "globalThis")
@@ -8832,9 +9053,9 @@ fn static_alias_path_is_intact(
     {
         return false;
     }
-    member_invalidated
-        .iter()
-        .all(|invalidated| !invalidated.overlaps(&path) && !invalidated.overlaps(&resolved))
+    [&path, &resolved]
+        .into_iter()
+        .all(|path| below(&path.root).all(|invalidated| !invalidated.overlaps(path)))
 }
 
 impl StaticHookAliases {
@@ -8851,7 +9072,10 @@ impl StaticHookAliases {
         receiver: StateReceiverKind,
         method: &str,
     ) -> bool {
-        if receiver == StateReceiverKind::Unknown {
+        if matches!(
+            receiver,
+            StateReceiverKind::Unknown | StateReceiverKind::Replaced | StateReceiverKind::Custom
+        ) {
             return false;
         }
         self.path_is_intact(
@@ -8866,6 +9090,20 @@ impl StaticHookAliases {
                         .with_property("prototype".to_string())
                         .with_property(method.to_string()),
                 )
+            })
+    }
+
+    /// Whether this file gives the method `name` of the call at `path`, or the built-in method
+    /// of that name, another meaning. Code that received the object is not known to do so.
+    fn method_is_replaced(&self, path: Option<&StaticAliasPath>, name: &str) -> bool {
+        self.member_invalidated
+            .iter()
+            .filter(|written| written.properties.last().is_some_and(|last| last == name))
+            .any(|written| {
+                written.properties.iter().any(|key| key == "prototype")
+                    || path.is_some_and(|path| {
+                        written.overlaps(path) || written.overlaps(&self.resolve(path))
+                    })
             })
     }
 
@@ -9782,15 +10020,27 @@ struct ReactiveSymbolAnalysis {
     escape_reactive: BTreeSet<SymbolId>,
     callback_reactive: BTreeSet<SymbolId>,
     hook_return_shapes: BTreeMap<SymbolId, LocalHookReturnShape>,
+    /// Hook calls whose result is an accessor or contains one.
+    accessor_calls: BTreeMap<(u32, u32), LocalHookReturnShape>,
     dependencies: Vec<ReactiveBindingDependencyFact>,
 }
 
 #[derive(Debug, Clone, Default)]
 struct LocalHookReturnShape {
     direct: bool,
+    /// What module metadata says about the result, with the exact kind of each accessor.
+    imported: Option<fict_hir::ImportedHookReturn>,
+    /// The variable holds a value that was read from the result, not the result.
     destructured: bool,
-    imported: bool,
+    /// A direct result that the compiler calls to read its value. A store is read as an object.
+    value: bool,
+    /// The result is a function of the hook, which reads state only when code calls it.
+    function: bool,
     members: BTreeSet<String>,
+    /// The members that the compiler calls to read their values.
+    managed: BTreeSet<String>,
+    /// The members that are functions of the hook.
+    functions: BTreeSet<String>,
 }
 
 impl LocalHookReturnShape {
@@ -9804,20 +10054,29 @@ struct LocalHookReturnCollector<'facts, 'semantic, 'reactive> {
     function_by_span: &'facts BTreeMap<(u32, u32), FunctionId>,
     hook_functions: &'facts BTreeSet<FunctionId>,
     accessor_symbols: &'reactive BTreeSet<SymbolId>,
+    runtime_symbols: &'reactive BTreeSet<SymbolId>,
+    function_symbols: &'reactive BTreeSet<SymbolId>,
     stack: Vec<FunctionId>,
     shapes: BTreeMap<FunctionId, LocalHookReturnShape>,
 }
 
 impl LocalHookReturnCollector<'_, '_, '_> {
-    fn direct_accessor(&self, expression: &Expression<'_>) -> bool {
+    fn direct_accessor(&self, expression: &Expression<'_>) -> Option<SymbolId> {
         let Expression::Identifier(identifier) = expression.get_inner_expression() else {
-            return false;
+            return None;
         };
-        identifier
-            .reference_id
-            .get()
-            .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
-            .is_some_and(|symbol| self.accessor_symbols.contains(&symbol))
+        identifier_symbol(self.scoping, identifier)
+            .filter(|symbol| self.accessor_symbols.contains(symbol))
+    }
+
+    fn record_member(&mut self, owner: FunctionId, name: String, symbol: SymbolId) {
+        let shape = self.shapes.entry(owner).or_default();
+        if self.function_symbols.contains(&symbol) {
+            shape.functions.insert(name.clone());
+        } else if !self.runtime_symbols.contains(&symbol) {
+            shape.managed.insert(name.clone());
+        }
+        shape.members.insert(name);
     }
 
     fn record_return(&mut self, expression: &Expression<'_>) {
@@ -9825,8 +10084,13 @@ impl LocalHookReturnCollector<'_, '_, '_> {
         if !self.hook_functions.contains(&owner) {
             return;
         }
-        if self.direct_accessor(expression) {
-            self.shapes.entry(owner).or_default().direct = true;
+        if let Some(symbol) = self.direct_accessor(expression) {
+            let function = self.function_symbols.contains(&symbol);
+            let value = !function && !self.runtime_symbols.contains(&symbol);
+            let shape = self.shapes.entry(owner).or_default();
+            shape.direct = true;
+            shape.function |= function;
+            shape.value |= value;
             return;
         }
         match expression.get_inner_expression() {
@@ -9835,17 +10099,16 @@ impl LocalHookReturnCollector<'_, '_, '_> {
                     let OxcObjectPropertyKind::ObjectProperty(property) = property else {
                         continue;
                     };
-                    if property.computed || !self.direct_accessor(&property.value) {
+                    if property.computed {
                         continue;
                     }
+                    let Some(symbol) = self.direct_accessor(&property.value) else {
+                        continue;
+                    };
                     let Some(name) = property.key.static_name() else {
                         continue;
                     };
-                    self.shapes
-                        .entry(owner)
-                        .or_default()
-                        .members
-                        .insert(name.into_owned());
+                    self.record_member(owner, name.into_owned(), symbol);
                 }
             }
             Expression::ArrayExpression(array) => {
@@ -9857,12 +10120,8 @@ impl LocalHookReturnCollector<'_, '_, '_> {
                     ) {
                         continue;
                     }
-                    if self.direct_accessor(element.to_expression()) {
-                        self.shapes
-                            .entry(owner)
-                            .or_default()
-                            .members
-                            .insert(index.to_string());
+                    if let Some(symbol) = self.direct_accessor(element.to_expression()) {
+                        self.record_member(owner, index.to_string(), symbol);
                     }
                 }
             }
@@ -9919,7 +10178,11 @@ fn collect_local_hook_return_shapes(
     macro_bindings: &BTreeMap<BindingId, FictMacroKind>,
     imports: &BTreeMap<BindingId, &fict_hir::ImportBinding>,
     possible_accessors: &BTreeSet<SymbolId>,
-) -> BTreeMap<SymbolId, LocalHookReturnShape> {
+    function_symbols: &BTreeSet<SymbolId>,
+) -> (
+    BTreeMap<SymbolId, LocalHookReturnShape>,
+    BTreeMap<(u32, u32), LocalHookReturnShape>,
+) {
     let hook_functions: BTreeSet<_> = functions
         .iter()
         .filter(|function| function.kind == FunctionKind::Hook)
@@ -9930,7 +10193,7 @@ fn collect_local_hook_return_shapes(
             .values()
             .all(|import| import.hook_return.is_none() && import.hook_members.is_empty())
     {
-        return BTreeMap::new();
+        return Default::default();
     }
     let mut accessor_symbols: BTreeSet<_> = calls
         .iter()
@@ -9948,11 +10211,22 @@ fn collect_local_hook_return_shapes(
         .filter_map(|binding| binding_to_symbol.get(&binding).copied())
         .collect();
     accessor_symbols.extend(possible_accessors);
+    let runtime_symbols: BTreeSet<_> = calls
+        .iter()
+        .filter(|call| call.reactive_kind.is_some())
+        .filter_map(|call| {
+            binding_to_symbol
+                .get(&call.direct_variable_binding?)
+                .copied()
+        })
+        .collect();
     let mut collector = LocalHookReturnCollector {
         scoping,
         function_by_span,
         hook_functions: &hook_functions,
         accessor_symbols: &accessor_symbols,
+        runtime_symbols: &runtime_symbols,
+        function_symbols,
         stack: vec![FunctionId::new(0)],
         shapes: BTreeMap::new(),
     };
@@ -9968,7 +10242,7 @@ fn collect_local_hook_return_shapes(
             Some((function.binding?, shape.clone()))
         })
         .collect();
-    let call_shapes: BTreeMap<_, _> = calls
+    let mut call_shapes: BTreeMap<_, _> = calls
         .iter()
         .filter_map(|call| {
             let binding = call.binding?;
@@ -9990,15 +10264,31 @@ fn collect_local_hook_return_shapes(
                 } else {
                     import.hook_return.as_ref()?
                 };
-                LocalHookReturnShape {
-                    direct: imported.direct_accessor.is_some(),
-                    destructured: false,
-                    imported: true,
-                    members: imported
+                let members = || {
+                    imported
                         .object_properties
                         .iter()
                         .chain(&imported.array_properties)
-                        .map(|property| property.key.clone())
+                };
+                let is_value = |kind: fict_hir::ImportedReactiveKind| {
+                    matches!(
+                        kind,
+                        fict_hir::ImportedReactiveKind::Signal
+                            | fict_hir::ImportedReactiveKind::Memo
+                            | fict_hir::ImportedReactiveKind::Async
+                    )
+                };
+                LocalHookReturnShape {
+                    direct: imported.direct_accessor.is_some(),
+                    imported: Some(imported.clone()),
+                    destructured: false,
+                    function: false,
+                    functions: BTreeSet::new(),
+                    value: imported.direct_accessor.is_some_and(is_value),
+                    members: members().map(|member| member.key.clone()).collect(),
+                    managed: members()
+                        .filter(|member| is_value(member.kind))
+                        .map(|member| member.key.clone())
                         .collect(),
                 }
             };
@@ -10011,10 +10301,9 @@ fn collect_local_hook_return_shapes(
         shapes: BTreeMap::new(),
     };
     results.visit_program(program);
-    results
-        .shapes
-        .retain(|_, shape| !shape.imported || shape.destructured);
-    results.shapes
+    let shapes = results.shapes;
+    call_shapes.retain(|_, shape| shape.has_accessor());
+    (shapes, call_shapes)
 }
 
 struct HookResultPatternCollector<'facts> {
@@ -10031,10 +10320,14 @@ impl<'a> Visit<'a> for HookResultPatternCollector<'_> {
                     .call_shapes
                     .get(&(call.span.start, call.span.end))
                     .cloned(),
+                // Reading a direct accessor yields its value, so an alias is derived from it.
                 Expression::Identifier(identifier) => self
                     .shapes
                     .get(&identifier_symbol(self.scoping, identifier)?)
-                    .cloned(),
+                    .map(|shape| LocalHookReturnShape {
+                        destructured: shape.direct || shape.destructured,
+                        ..shape.clone()
+                    }),
                 _ => None,
             }
         });
@@ -10055,6 +10348,8 @@ impl<'a> Visit<'a> for HookResultPatternCollector<'_> {
                             LocalHookReturnShape {
                                 direct: true,
                                 destructured: true,
+                                value: shape.managed.contains(&key),
+                                function: shape.functions.contains(&key),
                                 ..LocalHookReturnShape::default()
                             },
                         );
@@ -10102,6 +10397,8 @@ struct ReactiveBindingDependencyFact {
 struct ReactiveBindingDependencyCollector<'facts, 'semantic> {
     scoping: &'semantic Scoping,
     aliases: &'facts StaticHookAliases,
+    /// The runtime runs these functions, and nothing reads state through their names.
+    components: BTreeSet<SymbolId>,
     facts: Vec<ReactiveBindingDependencyFact>,
 }
 
@@ -10235,7 +10532,13 @@ fn resolves_to_intact_global_method(
 }
 
 impl ReactiveBindingDependencyCollector<'_, '_> {
-    fn push_fact(&mut self, targets: Vec<SymbolId>, source: &Expression<'_>) {
+    /// A function depends on what it captures. Its parameters and locals are new in each call.
+    fn retain_captures(&self, symbols: &mut BTreeSet<SymbolId>, function: Span) {
+        symbols.retain(|&symbol| !function.contains_inclusive(self.scoping.symbol_span(symbol)));
+    }
+
+    fn push_fact(&mut self, mut targets: Vec<SymbolId>, source: &Expression<'_>) {
+        targets.retain(|target| !self.components.contains(target));
         if targets.is_empty() {
             return;
         }
@@ -10244,6 +10547,12 @@ impl ReactiveBindingDependencyCollector<'_, '_> {
             symbols: BTreeSet::new(),
         };
         collector.visit_expression(source);
+        if matches!(
+            source.get_inner_expression(),
+            Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+        ) {
+            self.retain_captures(&mut collector.symbols, source.span());
+        }
         if !collector.symbols.is_empty() {
             self.facts.push(ReactiveBindingDependencyFact {
                 targets,
@@ -10324,6 +10633,33 @@ impl ReactiveBindingDependencyCollector<'_, '_> {
 }
 
 impl<'a> Visit<'a> for ReactiveBindingDependencyCollector<'_, '_> {
+    /// `function total() { return count }` depends on what it captures, like
+    /// `const total = () => count`.
+    fn visit_function(&mut self, function: &Function<'a>, flags: ScopeFlags) {
+        if function.is_declaration()
+            && let Some(id) = &function.id
+            && !self.components.contains(&id.symbol_id())
+        {
+            let mut sources = ResolvedSymbolCollector {
+                scoping: self.scoping,
+                symbols: BTreeSet::new(),
+            };
+            sources.visit_function(function, flags);
+            self.retain_captures(&mut sources.symbols, function.span);
+            if !sources.symbols.is_empty() {
+                self.facts.push(ReactiveBindingDependencyFact {
+                    targets: vec![id.symbol_id()],
+                    sources: sources.symbols,
+                    source_span: source_span(function.span),
+                    // Its captures are known by owner already.
+                    callback_container: false,
+                    escape_identity_container: true,
+                });
+            }
+        }
+        oxc::ast_visit::walk::walk_function(self, function, flags);
+    }
+
     fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
         if let Some(initializer) = &declarator.init {
             let mut targets = PatternBindingCollector::default();
@@ -40757,6 +41093,7 @@ fn collect_callback_timings(
 #[derive(Debug)]
 enum EscapeDiagnosticKind {
     HookSnapshot,
+    PortalTarget,
     StateSnapshot,
     ReactiveValue,
     /// Captured reactive symbols, and whether the callback continues after a Promise boundary.
@@ -40820,7 +41157,7 @@ struct ReactiveEscapeCollector<'facts, 'semantic, 'reactive> {
     known_arrays: &'facts BTreeSet<SymbolId>,
     state_symbols: &'reactive BTreeSet<SymbolId>,
     proven_receivers: &'reactive BTreeMap<SymbolId, StateReceiverKind>,
-    prop_arrays: prop_receivers::PropArrays<'semantic, 'reactive>,
+    types: prop_receivers::DeclaredTypes<'semantic, 'reactive>,
     reactive_symbols: &'reactive BTreeSet<SymbolId>,
     hook_return_shapes: &'reactive BTreeMap<SymbolId, LocalHookReturnShape>,
     capturing_functions: &'facts [(SourceSpan, BTreeSet<SymbolId>)],
@@ -40834,6 +41171,7 @@ struct ReactiveEscapeCollector<'facts, 'semantic, 'reactive> {
     component_parameter_symbols: &'facts BTreeSet<SymbolId>,
     definitely_primitive_symbols: &'facts BTreeSet<SymbolId>,
     snapshots: &'facts explicit_snapshots::SnapshotFacts,
+    escapes: reactive_let_snapshots::Escapes,
     diagnostics: Vec<EscapeDiagnosticFact>,
 }
 
@@ -41077,6 +41415,16 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         })
     }
 
+    /// Whether the callee receives a copy of the current value.
+    fn is_primitive_argument(&self, argument: EscapeArgument<'_, '_>) -> bool {
+        self.snapshots
+            .is_primitive_argument(self.scoping, self.callback_aliases, argument)
+            || !argument.spread
+                && self
+                    .types
+                    .is_primitive(argument.expression, self.callback_aliases)
+    }
+
     fn emit_direct_state_warnings(
         &mut self,
         arguments: &[EscapeArgument<'_, '_>],
@@ -41089,12 +41437,11 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         let spans = arguments
             .iter()
             .filter(|argument| self.direct_state_symbol(**argument).is_some())
+            .filter(|argument| !self.is_primitive_argument(**argument))
+            // The target of a portal has its own diagnostic.
             .filter(|argument| {
-                !self.snapshots.is_primitive_argument(
-                    self.scoping,
-                    self.callback_aliases,
-                    **argument,
-                )
+                let last = self.diagnostics.last();
+                last.is_none_or(|fact| fact.span != argument.span)
             })
             .filter(|argument| {
                 !self.snapshots.permits_argument(
@@ -41221,6 +41568,30 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
                 macro_kind,
                 Some(FictMacroKind::Effect | FictMacroKind::Memo | FictMacroKind::Async)
             );
+        // `createPortal(children, target)`, or the older `createPortal(target, children, create)`.
+        let portal_target = (runtime_host == Some(runtime_callbacks::RuntimeCallbackHost::Portal))
+            .then(|| {
+                usize::from(!arguments.get(1).is_some_and(|argument| {
+                    matches!(
+                        argument.expression.get_inner_expression(),
+                        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+                    )
+                }))
+            });
+        if let Some(target) = portal_target.and_then(|index| arguments.get(index))
+            && !self.reactive_references(*target).is_empty()
+            && !self.snapshots.permits_argument(
+                self.scoping,
+                self.callback_aliases,
+                Some(fact.owner),
+                *target,
+            )
+        {
+            self.diagnostics.push(EscapeDiagnosticFact {
+                kind: EscapeDiagnosticKind::PortalTarget,
+                span: target.span,
+            });
+        }
         let selector = runtime_host == Some(runtime_callbacks::RuntimeCallbackHost::Selector);
         // Array.from synchronously copies the source. It does not retain the
         // state container; element aliases still undergo mutation validation.
@@ -41287,11 +41658,7 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
                         *argument,
                     )
                     || self.direct_state_symbol(*argument).is_some()
-                    || self.snapshots.is_primitive_argument(
-                        self.scoping,
-                        self.callback_aliases,
-                        *argument,
-                    )
+                    || self.is_primitive_argument(*argument)
                     || (local_array_arguments_are_non_escaping
                         && self
                             .callback_aliases
@@ -41330,6 +41697,7 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
                 }
             }
         }
+        let mut reported = false;
         for (index, argument) in arguments.iter().enumerate() {
             if (configured && index == 0)
                 || (selector && index == 0 && self.selector_source_is_owned(*argument))
@@ -41370,18 +41738,28 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
             {
                 continue;
             }
-            self.diagnostics.push(EscapeDiagnosticFact {
-                kind: EscapeDiagnosticKind::CallbackCapture(
-                    captured,
-                    promise_callback(Some(call), argument.expression),
-                ),
-                span: argument.span,
-            });
-            break;
+            let span = (argument.span.start(), argument.span.end());
+            self.escapes.functions.insert(span);
+            if !reported {
+                self.diagnostics.push(EscapeDiagnosticFact {
+                    kind: EscapeDiagnosticKind::CallbackCapture(
+                        captured,
+                        promise_callback(Some(call), argument.expression),
+                    ),
+                    span: argument.span,
+                });
+            }
+            reported = true;
         }
     }
 
     fn analyze_invocation(&mut self, arguments: &[EscapeArgument<'_, '_>]) {
+        for argument in arguments {
+            if !self.callback_captures(*argument).is_empty() {
+                let span = (argument.span.start(), argument.span.end());
+                self.escapes.functions.insert(span);
+            }
+        }
         self.emit_direct_state_warnings(arguments, false, None);
         for argument in arguments {
             if self.direct_state_symbol(*argument).is_some() {
@@ -42143,7 +42521,7 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         }
         if receiver_kind == StateReceiverKind::Unknown
             && (self.is_known_array_receiver(receiver)
-                || self.prop_arrays.certifies(receiver, self.callback_aliases))
+                || self.types.is_array(receiver, self.callback_aliases))
         {
             receiver_kind = StateReceiverKind::Array;
         }
@@ -42198,6 +42576,8 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
                 CallbackResultDisposition::Discarded
             }
             StateReceiverKind::Unknown
+            | StateReceiverKind::Replaced
+            | StateReceiverKind::Custom
             | StateReceiverKind::DataView
             | StateReceiverKind::Date
             | StateReceiverKind::Function
@@ -42407,7 +42787,7 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
             classify_state_receiver_assignment(self.scoping, receiver, self.proven_receivers);
         if receiver_kind == StateReceiverKind::Unknown
             && (self.is_known_array_receiver(receiver)
-                || self.prop_arrays.certifies(receiver, self.callback_aliases))
+                || self.types.is_array(receiver, self.callback_aliases))
         {
             receiver_kind = StateReceiverKind::Array;
         }
@@ -42784,6 +43164,9 @@ impl<'a> Visit<'a> for ReactiveEscapeCollector<'_, '_, '_> {
                 }
             } else if entirely_external {
                 self.analyze_external_storage_value(&assignment.right);
+            }
+            if entirely_external {
+                self.escapes.stored.push(assignment.span);
             }
         }
         oxc::ast_visit::walk::walk_assignment_expression(self, assignment);
@@ -44266,7 +44649,7 @@ fn builtin_state_receiver_constructor_names(
         ],
         StateReceiverKind::WeakMap => &["WeakMap"],
         StateReceiverKind::WeakSet => &["WeakSet"],
-        StateReceiverKind::Unknown => &[],
+        StateReceiverKind::Unknown | StateReceiverKind::Replaced | StateReceiverKind::Custom => &[],
     }
 }
 

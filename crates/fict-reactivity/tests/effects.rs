@@ -69,6 +69,8 @@ fn base_file(functions: Vec<HirFunction>, bindings: Vec<Binding>) -> HirFile {
         returned_reads: Default::default(),
         settled_state: Default::default(),
         synchronous_reads: Default::default(),
+        known_edits: Default::default(),
+        live_regions: Default::default(),
         local_getters: Default::default(),
         functions,
         templates: Vec::new(),

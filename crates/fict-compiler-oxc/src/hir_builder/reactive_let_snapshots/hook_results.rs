@@ -1,0 +1,160 @@
+//! Values that setup takes out of the result of a hook or of a local factory.
+//!
+//! `const cart = useCart(() => rate); const total = cart.total();` runs a function of the result
+//! once. A declaration only becomes a derived value when the hook returned an accessor. Any other
+//! function or getter of the result can read state, or run a function that the hook received, and
+//! then setup keeps a one-time snapshot.
+use super::*;
+use literal_members::{base, callable, lookup, results_of};
+
+/// Accessors in the results of the hooks that this file calls.
+#[derive(Clone, Copy)]
+pub(in crate::hir_builder) struct HookResults<'f> {
+    /// The calls whose result contains an accessor.
+    pub(in crate::hir_builder) calls: &'f BTreeMap<(u32, u32), LocalHookReturnShape>,
+    /// The local names of results, and of the accessors that a pattern takes out of them.
+    pub(in crate::hir_builder) names: &'f BTreeMap<SymbolId, LocalHookReturnShape>,
+}
+
+impl<'a> LetSnapshots<'_, 'a> {
+    /// Whether the call returns an accessor, or an object that contains one. A declaration that
+    /// reads such an object is a derived value.
+    pub(super) fn returns_accessor(&self, call: &CallExpression<'a>) -> bool {
+        let span = source_span(call.span);
+        self.containers.contains(&span)
+            && (!self.hooks.contains(&span)
+                || self
+                    .accessors
+                    .calls
+                    .contains_key(&(call.span.start, call.span.end)))
+    }
+
+    /// Whether the pattern that declares `symbol` takes a live value out of the result of `call`.
+    pub(super) fn takes_accessor(&self, symbol: SymbolId, call: &CallExpression<'a>) -> bool {
+        let span = source_span(call.span);
+        if self.hooks.contains(&span) {
+            return self.names_accessor(symbol);
+        }
+        self.containers.contains(&span) || callable(self.semantic, &call.callee).is_none()
+    }
+
+    /// Whether a pattern takes an accessor, and not a function, out of the result of a hook.
+    pub(super) fn names_accessor(&self, symbol: SymbolId) -> bool {
+        self.accessors
+            .names
+            .get(&symbol)
+            .is_some_and(|shape| !shape.function)
+    }
+
+    /// Whether running the member `keys` of the result of `call` may read reactive state. Keys
+    /// are stored in reverse order.
+    pub(super) fn result_may_read(
+        &self,
+        call: NodeId,
+        keys: &[String],
+        kind: PropertyKind,
+    ) -> bool {
+        let AstKind::CallExpression(call) = self.semantic.nodes().get_node(call).kind() else {
+            return false;
+        };
+        let Some(function) = callable(self.semantic, &call.callee) else {
+            return self.outside_hook_reads(call);
+        };
+        // A recursive function adds nothing to what its other results do.
+        if !self.open_results.borrow_mut().insert(call.node_id()) {
+            return false;
+        }
+        let reads = results_of(function)
+            .into_iter()
+            .flat_map(alternatives)
+            .any(|result| self.member_of_result_may_read(call, function, result, keys, kind));
+        self.open_results.borrow_mut().remove(&call.node_id());
+        reads
+    }
+
+    fn member_of_result_may_read(
+        &self,
+        call: &'a CallExpression<'a>,
+        function: AstKind<'a>,
+        result: &'a Expression<'a>,
+        keys: &[String],
+        kind: PropertyKind,
+    ) -> bool {
+        let member = if keys.is_empty() {
+            (kind == PropertyKind::Init).then_some(result)
+        } else {
+            lookup(self.semantic, result, keys.to_vec(), kind, false)
+        };
+        if let Some(member) = member {
+            return alternatives(member)
+                .into_iter()
+                .any(|member| self.answer_may_read(member));
+        }
+        if let Some(reads) = self.origin_may_read(result, keys.to_vec(), kind) {
+            return reads;
+        }
+        // The compiler does not find the function. It is one of those in the hook, or it uses
+        // what the hook received.
+        kind == PropertyKind::Init
+            && !result.is_literal()
+            && !result.is_undefined()
+            && (self.holds_reader(function.span()) || self.receives_readers(&call.arguments))
+    }
+
+    /// Whether the function `answer`, which belongs to the result of a call, reads state, or runs
+    /// a function that the call received and that reads state.
+    fn answer_may_read(&self, answer: &'a Expression<'a>) -> bool {
+        let Some(function) = callable(self.semantic, answer) else {
+            return self.may_hold_reader(answer);
+        };
+        implicit_reads::getter_reads(self.semantic, self.aliases, &self.roots, answer)
+            .into_iter()
+            .any(|symbol| self.can_change(symbol))
+            || self.opaque_body(function)
+    }
+
+    /// Whether the call gives a function that reads state to a hook of another file. The functions
+    /// and getters of its result can run that function.
+    fn outside_hook_reads(&self, call: &'a CallExpression<'a>) -> bool {
+        self.hooks.contains(&source_span(call.span)) && self.receives_readers(&call.arguments)
+    }
+
+    pub(super) fn receives_readers(&self, arguments: &'a [Argument<'a>]) -> bool {
+        arguments
+            .iter()
+            .any(|argument| self.answers_with_state(argument))
+    }
+
+    /// Whether the declaration only takes members out of the result of a hook of another file, as
+    /// in `const { register } = useForm(() => defaults)`. They can be functions, which read state
+    /// again in every call.
+    pub(super) fn takes_member_of_outside_hook(
+        &self,
+        declarator: &VariableDeclarator<'a>,
+        init: &Expression<'a>,
+    ) -> bool {
+        let mut keys = Vec::new();
+        let source = base(self.semantic, init, &mut keys, &mut BTreeMap::new());
+        let Some(Expression::CallExpression(call)) = source else {
+            return false;
+        };
+        (!keys.is_empty() || !declarator.id.is_binding_identifier())
+            && self.hooks.contains(&source_span(call.span))
+            && callable(self.semantic, &call.callee).is_none()
+    }
+}
+
+/// The values between which a conditional or logical expression chooses.
+fn alternatives<'a>(value: &'a Expression<'a>) -> Vec<&'a Expression<'a>> {
+    match value.get_inner_expression() {
+        Expression::ConditionalExpression(choice) => [&choice.consequent, &choice.alternate]
+            .into_iter()
+            .flat_map(alternatives)
+            .collect(),
+        Expression::LogicalExpression(choice) => [&choice.left, &choice.right]
+            .into_iter()
+            .flat_map(alternatives)
+            .collect(),
+        value => vec![value],
+    }
+}

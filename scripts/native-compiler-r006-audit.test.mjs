@@ -102,6 +102,14 @@ async function flushRuntime() {
   await new Promise(resolve => setTimeout(resolve, 0))
 }
 
+// Tag, text and attributes of the element, as far as the probe names them.
+function observed(element, expected) {
+  const read = { tag: () => element?.tagName.toLowerCase(), text: () => element?.textContent }
+  return Object.fromEntries(
+    Object.keys(expected).map(key => [key, read[key]?.() ?? element?.getAttribute(key)]),
+  )
+}
+
 function compileExact(fixture, options = fixture.options) {
   return binding.transformSync({
     code: fixture.source,
@@ -127,7 +135,60 @@ function loadCommonJs(code) {
   return module.exports
 }
 
+// Mounts the audited component with a setter for one of its state variables.
+const mounted = (component, state, next) => source => `
+  let setState
+  ${source.replace(
+    new RegExp(`let ${state} = .*`),
+    declaration => `${declaration}; setState = next => { ${state} = next }`,
+  )}
+  export function probe() { return <${component} /> }
+  export function update() { setState(${JSON.stringify(next)}) }
+`
+
 const behaviorProbes = {
+  'switch-assigned-label': {
+    adapt: mounted('Component', 'mode', 1),
+    initial: { tag: 'div', text: 'A' },
+    updated: { tag: 'div', text: 'B' },
+    preservesElement: true,
+  },
+  'switch-assigned-result': {
+    adapt: mounted('Component', 'mode', 'b'),
+    initial: { tag: 'div', text: 'Mode A' },
+    updated: { tag: 'div', text: 'Mode B' },
+    preservesElement: true,
+  },
+  'branch-assigned-chain': {
+    adapt: mounted('Component', 'show', true),
+    initial: { tag: 'div', text: 'Empty' },
+    updated: { tag: 'div', text: '0 items' },
+    preservesElement: true,
+  },
+  'branch-assigned-style': {
+    adapt: mounted('Counter', 'count', 3),
+    initial: { tag: 'div', text: 'Keep going...', style: 'color: black;' },
+    updated: { tag: 'div', text: 'Threshold Reached!', style: 'color: red;' },
+    preservesElement: true,
+  },
+  'branch-assigned-text': {
+    adapt: mounted('Single', 'count', 1),
+    initial: { tag: 'p', text: 'Keep going...' },
+    updated: { tag: 'p', text: 'Threshold' },
+    preservesElement: true,
+  },
+  'branch-assigned-style-beside-other-component': {
+    adapt: mounted('Counter', 'count', 3),
+    initial: { tag: 'div', text: 'Keep going...', style: 'color: black;' },
+    updated: { tag: 'div', text: 'Threshold', style: 'color: red;' },
+    preservesElement: true,
+  },
+  'branch-assigned-class': {
+    adapt: mounted('Component', 'count', 6),
+    initial: { tag: 'button', text: 'Go', class: 'cold' },
+    updated: { tag: 'button', text: 'Stop', class: 'hot' },
+    preservesElement: true,
+  },
   'nested-conditional-prop-return': {
     adapt: source => `
       import { $state } from 'fict'
@@ -184,12 +245,12 @@ test('accounts for the exact 29 lost-R006 audit fixtures and their claim boundar
   assert.equal(new Set(expectedIds).size, 29)
 
   const counts = Object.groupBy(manifest.cases, fixture => fixture.disposition)
-  assert.equal(counts['strict-reactivity-fail-closed']?.length, 28)
-  assert.equal(counts['verified-emit-capability']?.length, 1)
+  assert.equal(counts['strict-reactivity-fail-closed']?.length, 20)
+  assert.equal(counts['verified-emit-capability']?.length, 9)
   assert.deepEqual(manifest.summary, {
     fixtureCount: 29,
-    strictReactivityFailClosed: 28,
-    verifiedEmitCapability: 1,
+    strictReactivityFailClosed: 20,
+    verifiedEmitCapability: 9,
   })
   assert.deepEqual(
     manifest.cases
@@ -268,26 +329,12 @@ for (const entry of manifest.cases.filter(fixture => fixture.behaviorProbe)) {
     try {
       await flushRuntime()
       const initialElement = container.firstElementChild
-      assert.deepEqual(
-        {
-          tag: initialElement?.tagName.toLowerCase(),
-          text: initialElement?.textContent,
-          ...(probe.initial.title === undefined ? {} : { title: initialElement?.title }),
-        },
-        probe.initial,
-      )
+      assert.deepEqual(observed(initialElement, probe.initial), probe.initial)
 
       module.update()
       await flushRuntime()
       const updatedElement = container.firstElementChild
-      assert.deepEqual(
-        {
-          tag: updatedElement?.tagName.toLowerCase(),
-          text: updatedElement?.textContent,
-          ...(probe.updated.title === undefined ? {} : { title: updatedElement?.title }),
-        },
-        probe.updated,
-      )
+      assert.deepEqual(observed(updatedElement, probe.updated), probe.updated)
       if (probe.preservesElement) assert.equal(updatedElement, initialElement)
     } finally {
       dispose()

@@ -198,7 +198,9 @@ fn story_control_flow_coverage(
     spans
 }
 
-fn use_dynamic_branch_helpers(
+/// Derived values declared in code that runs again on its own, outside of component and hook
+/// execution.
+pub(crate) fn use_dynamic_branch_helpers(
     function: &HirFunction,
     dynamic_blocks: &BTreeSet<fict_hir::BlockId>,
     operations: &mut [EmitOperation],

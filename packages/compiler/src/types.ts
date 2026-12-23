@@ -172,6 +172,8 @@ export interface NativeCompilerOptions {
   reactiveScopes?: string[]
   /** UTF-8 receiver spans with a standard array contract from the host TypeScript project. */
   arrayReceiverSpans?: [number, number][]
+  /** UTF-8 spans of arguments and receivers that are primitives in the host TypeScript project. */
+  primitiveValueSpans?: [number, number][]
   typescript?: NativeTypeScriptOptions
   preview?: CompilerPreviewOptions | null
 }

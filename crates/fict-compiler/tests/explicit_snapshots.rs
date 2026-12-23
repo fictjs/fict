@@ -1,6 +1,7 @@
 use fict_compiler::{
     COMPILER_PROTOCOL_VERSION, CompileRequest, CompilerOptions, OptimizeLevel, compile,
 };
+use fict_diagnostics::{DiagnosticSeverity, GuaranteeClass};
 
 fn request(code: &str) -> CompileRequest {
     CompileRequest {
@@ -72,6 +73,23 @@ fn strict_explicit_primitive_snapshots_compile_in_every_optimization_profile() {
     }
 }
 
+/// The value may not be a copy. The program compiles, and a hint says so.
+fn assert_hint(source: &str, codes: &[&str]) {
+    let result = compile(request(source));
+    assert!(!result.has_errors(), "{source}: {:?}", result.diagnostics);
+    assert!(!result.code.is_empty(), "{source}");
+    let mut hints = result.diagnostics.iter();
+    assert!(
+        hints.any(|diagnostic| {
+            codes.contains(&diagnostic.code.as_str())
+                && diagnostic.severity == DiagnosticSeverity::Info
+                && diagnostic.guarantee_class == GuaranteeClass::Advisory
+        }),
+        "{source}: {:?}",
+        result.diagnostics,
+    );
+}
+
 #[test]
 fn primitive_snapshot_bindings_can_cross_unknown_value_boundaries() {
     let source = "import { $state, untrack as snapshot } from 'fict';
@@ -86,13 +104,13 @@ fn primitive_snapshot_bindings_can_cross_unknown_value_boundaries() {
           return <div>{captured}</div>;
         }";
     let result = compile(request(source));
-    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
     assert!(result.code.contains("consume(captured)"), "{}", result.code);
     assert!(result.code.contains("consume(alias)"), "{}", result.code);
 }
 
 #[test]
-fn untrack_does_not_hide_retained_callbacks_async_work_or_mutable_values() {
+fn untrack_does_not_prove_retained_callbacks_async_work_or_mutable_values() {
     for (initial, setup, expression, code) in [
         // A proven primitive argument is a copy; an object may be kept or mutated.
         ("{}", "", "consume(count)", "FICT-S002"),
@@ -143,16 +161,7 @@ fn untrack_does_not_hide_retained_callbacks_async_work_or_mutable_values() {
                let count = $state({initial}); {setup} {expression}; return <div/>;
              }}"
         );
-        let result = compile(request(&source));
-        assert!(result.has_errors(), "{source}: {}", result.code);
-        assert!(
-            result
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.code.as_str() == code),
-            "{source}: {:?}",
-            result.diagnostics,
-        );
+        assert_hint(&source, &[code]);
     }
 }
 
@@ -172,15 +181,6 @@ fn unrelated_or_shadowed_untrack_does_not_grant_snapshot_permissions() {
          export function useCounter() { let count = $state(1);
            untrack(() => consume(count)); return {count}; }",
     ] {
-        let result = compile(request(source));
-        assert!(result.has_errors(), "{source}: {}", result.code);
-        assert!(
-            result
-                .diagnostics
-                .iter()
-                .any(|diagnostic| matches!(diagnostic.code.as_str(), "FICT-S002" | "FICT-R002")),
-            "{:?}",
-            result.diagnostics
-        );
+        assert_hint(source, &["FICT-S002", "FICT-R002"]);
     }
 }

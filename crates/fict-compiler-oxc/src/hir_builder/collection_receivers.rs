@@ -336,6 +336,26 @@ pub(super) fn certified_alias_calls(
         .collect()
 }
 
+/// Calls of a method that this file replaces, as in `rows.map = custom`.
+pub(super) fn replaced_method_calls(
+    calls: &[CallFact],
+    aliases: &StaticHookAliases,
+) -> BTreeSet<(u32, u32)> {
+    calls
+        .iter()
+        .filter(|call| {
+            call.callee_reference.as_ref().is_some_and(|place| {
+                let Some(PlannedProjection::Static { name, .. }) = place.projections.last() else {
+                    return false;
+                };
+                let path = static_alias_path_from_place(place, true);
+                aliases.method_is_replaced(path.as_ref(), name)
+            })
+        })
+        .map(|call| (call.span.start(), call.span.end()))
+        .collect()
+}
+
 /// Map and Set synchronously copy their iterable into a fresh container. A
 /// replaced constructor or insertion method cannot establish this contract.
 pub(super) fn constructor_kind(

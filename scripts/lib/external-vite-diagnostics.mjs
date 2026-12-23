@@ -12,8 +12,8 @@ export async function exerciseGraphDiagnostics(vite, plugin, root) {
     `import {$state} from 'fict'
 export function View() {
   let name=$state('start')
-  window.addEventListener('hashchange',()=>{name=window.location.hash})
-  return <div>{name}</div>
+  const names=[]; names.push(name)
+  return <button onClick={()=>{name='next'}}>{names.join()}</button>
 }`,
   )
   const config = {
@@ -26,10 +26,10 @@ export function View() {
   await assert.rejects(vite.build(config), error => {
     const diagnostic = error.errors?.find(entry => entry.id === source) ?? error
     assert.equal(diagnostic.id, source, error.message)
-    assert.deepEqual(diagnostic.loc, { file: source, line: 4, column: 39 })
+    assert.deepEqual(diagnostic.loc, { file: source, line: 4, column: 18 })
     assert.match(error.message, /view\.tsx:4:\d+/)
     assert.doesNotMatch(error.message, /entry\.ts:4:/)
-    assert.match(error.message, /FICT-R005/)
+    assert.match(error.message, /FICT-R006/)
     return true
   })
   await writeFile(
@@ -84,7 +84,8 @@ async function exerciseDeclarationChanges(vite, plugin, root) {
     root,
     configFile: false,
     logLevel: 'silent',
-    plugins: [plugin({})],
+    // The declared type only decides about a hint, so ask for an error.
+    plugins: [plugin({ warningsAsErrors: ['FICT-R005'] })],
     // This probe requests the typed module explicitly. Vite 7 can register a
     // watcher for a speculative dependency after the server has closed.
     server: { port: 0, host: '127.0.0.1', preTransformRequests: false },

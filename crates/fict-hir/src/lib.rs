@@ -22,18 +22,19 @@ pub use ids::{
 pub use ir::{
     ArrayElement, BinaryOperator, Binding, BindingKind, CallArgument, CallHost, CallInstruction,
     CompoundAssignmentOperator, ContextValueKind, DeclarationKind, DeleteTarget, DerivationPlan,
-    EvaluationMode, FictMacroKind, FunctionFlags, FunctionKind, HirBlock, HirFile, HirFunction,
-    HirGlobal, HirInstruction, HirInstructionKind, HirLocal, HirObjectParameterCheck,
+    EditTarget, EvaluationMode, FictMacroKind, FunctionFlags, FunctionKind, HirBlock, HirFile,
+    HirFunction, HirGlobal, HirInstruction, HirInstructionKind, HirLocal, HirObjectParameterCheck,
     HirObjectParameterMode, HirObjectParameterProperty, HirObjectParameterRest, HirParameter,
     HirPatternWrite, HirScope, HirTerminator, HirValue, ImportBinding, ImportKind, ImportPhase,
     ImportedHookMember, ImportedHookPropertyCollection, ImportedHookPropertyMatch,
     ImportedHookReturn, ImportedName, ImportedReactiveKind, ImportedReactiveMember,
     ImportedReactiveMemberMatch, ImportedReactiveProperty, InstructionSemantics, IterationKind,
-    LocalGetterMap, LocalKind, MutationEffect, ObjectEntry, ObjectPropertyKind, Place, PlaceBase,
-    Projection, PropertyKey, Purity, ReactiveCallKind, ReactiveScopeHost, ReactiveScopeKind,
-    ResourceInputPlan, RuntimeBindingFact, RuntimeBindingKind, ScopeKind, StructuredSourceHint,
-    StructuredSourceKind, StructuredSwitchCaseHint, SwitchCase, SynchronousReads,
-    TaggedTemplateQuasi, TerminatorKind, UnaryOperator, UpdateOperator, ValueKind,
+    LiveRegion, LocalGetterMap, LocalKind, MutationEffect, ObjectEntry, ObjectPropertyKind, Place,
+    PlaceBase, Projection, PropertyKey, Purity, ReactiveCallKind, ReactiveScopeHost,
+    ReactiveScopeKind, ResourceInputPlan, RuntimeBindingFact, RuntimeBindingKind, ScopeKind,
+    StructuredSourceHint, StructuredSourceKind, StructuredSwitchCaseHint, SwitchCase,
+    SynchronousReads, TaggedTemplateQuasi, TerminatorKind, UnaryOperator, UpdateOperator,
+    ValueKind,
 };
 pub use jsx::{
     JsxAttribute, JsxAttributeValue, JsxChild, JsxElement, JsxElementName, JsxExpressionKind,
@@ -45,9 +46,10 @@ pub use module::{
 pub use origin::{DesugaringKind, GeneratedOrigin, Origin, OriginKind};
 pub use printer::print_hir;
 pub use reactive_method::{
-    StateMethodCallSemantics, StateReceiverKind, classify_state_method_call,
-    classify_state_method_result, classify_state_property_result, is_mutating_array_method,
-    state_method_name, state_method_returns_scalar,
+    StateMethodCallSemantics, StateReceiverKind, assumed_read_method_message,
+    assumed_state_method_result, assumed_state_receiver, classify_state_method_call,
+    classify_state_method_result, classify_state_property_result, is_builtin_read_method,
+    is_mutating_array_method, state_method_name, state_method_returns_scalar,
 };
 pub use syntax::{
     JavaScriptString, LiteralValue, NumberLiteral, PatternPropertyBinding, PatternSummary,

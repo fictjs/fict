@@ -1,4 +1,6 @@
-use fict_reactivity::reassigned_locals;
+use fict_reactivity::{
+    immutable_binding_aliases, propagate_binding_aliases, reassigned_bindings, reassigned_locals,
+};
 mod hook_accessor_reads;
 use hook_accessor_reads::hook_return_accessor_reads;
 
@@ -801,6 +803,13 @@ fn collect_structured_hook_root_sites(
             }
         }
     }
+    // `const alias = hook` names the same accessors, so its members read the same slots.
+    if !sites.is_empty() {
+        propagate_binding_aliases(
+            &immutable_binding_aliases(hir, &reassigned_bindings(hir)),
+            &mut sites,
+        );
+    }
     Ok(sites)
 }
 fn collect_structured_hook_member_uses(
@@ -944,6 +953,10 @@ fn lower_function(
             (shape.direct_accessor.is_none() && !reassigned_hook_roots.contains(local))
                 .then_some((*local, *value))
         })
+        .chain(function.locals.iter().filter_map(|local| {
+            let root = structured_hook_roots.get(&local.binding?)?;
+            (root.owner == function_id).then_some((local.id, root.call))
+        }))
         .collect();
     let hook_return_sites: Vec<_> = function
         .blocks
@@ -3496,18 +3509,25 @@ fn serialize_node(
 }
 // With no authored child nodes, a later spread can replace an explicit children
 // property or omit it. Let ordinary JSX property merging select the final owner.
+// The same is true for an attribute before a spread that can lose the property again: in
+// `<a class="link" {...extra} />` the element has to return to `class="link"`.
 fn requires_vnode(node: &JsxNode, reactive: &impl Fn(ValueId) -> bool) -> bool {
     let children = match node {
         JsxNode::Element(element) => {
             if matches!(element.name, JsxElementName::Intrinsic(_)) {
                 let mut spread_follows = false;
+                let mut changing_spread_follows = false;
                 let explicit_children = !element.children.iter().any(renderable_child);
                 for attribute in element.attributes.iter().rev() {
                     match attribute {
-                        JsxAttribute::Spread { .. } => spread_follows = true,
+                        JsxAttribute::Spread { getter, .. } => {
+                            spread_follows = true;
+                            changing_spread_follows |= getter;
+                        }
                         JsxAttribute::Named { name, value, .. } => {
                             let live = matches!(value, JsxAttributeValue::Expression { value, .. } if reactive(*value));
                             if (live && (name == "key" || spread_follows))
+                                || (changing_spread_follows && name != "key")
                                 || (spread_follows && name == "children" && explicit_children)
                             {
                                 return true;

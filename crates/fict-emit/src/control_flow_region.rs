@@ -102,16 +102,30 @@ pub(crate) fn lower_control_flow_regions(
         let Some(control_span) = origin.primary_span else {
             continue;
         };
-        let exits_function = construct.blocks.iter().any(|block| {
-            matches!(
-                &function.blocks[block.as_usize()].terminator.kind,
-                TerminatorKind::Return { .. } | TerminatorKind::Throw { .. }
-            )
+        // The source analysis also follows the functions that a test calls and the initial values
+        // that move into the memo. It accepts a `throw` only when the statement catches it.
+        let live = hir.live_regions.contains_key(&control_span);
+        // A `return` in the memo would end the memo instead of the component or hook.
+        let exits_function = function.blocks.iter().any(|block| {
+            let exits = match block.terminator.kind {
+                TerminatorKind::Return { .. } => true,
+                TerminatorKind::Throw { .. } => {
+                    !live
+                        && (function.kind == FunctionKind::Hook
+                            || matches!(construct.kind, StructuredConstructKind::Loop { .. }))
+                }
+                _ => false,
+            };
+            // The blocks of a loop do not include the ones that leave it.
+            exits
+                && (construct.blocks.contains(&block.id)
+                    || block
+                        .terminator
+                        .origin
+                        .primary_span
+                        .is_some_and(|span| contains(control_span, span)))
         });
-        if exits_function
-            && (function.kind == FunctionKind::Hook
-                || matches!(construct.kind, StructuredConstructKind::Loop { .. }))
-        {
+        if exits_function {
             continue;
         }
         if operations.iter().any(|operation| {
@@ -128,19 +142,21 @@ pub(crate) fn lower_control_flow_regions(
             continue;
         }
         let story_blocks: BTreeSet<_> = construct.blocks.iter().copied().collect();
-        if !crate::conditional_return::story_has_reactive_control(
-            hir,
-            function,
-            operations,
-            &story_blocks,
-        ) {
+        if !live
+            && !crate::conditional_return::story_has_reactive_control(
+                hir,
+                function,
+                operations,
+                &story_blocks,
+            )
+        {
             continue;
         }
 
-        let assigned: BTreeSet<_> = construct
+        let assigned: BTreeSet<_> = function
             .blocks
             .iter()
-            .flat_map(|block| &function.blocks[block.as_usize()].instructions)
+            .flat_map(|block| &block.instructions)
             .filter(|instruction| {
                 instruction
                     .origin
@@ -167,6 +183,7 @@ pub(crate) fn lower_control_flow_regions(
             continue;
         }
         covered.push(control_span);
+        crate::conditional_return::use_dynamic_branch_helpers(function, &story_blocks, operations);
 
         let id = EmitTemporaryId::new(u32::try_from(temporaries.len()).unwrap_or(u32::MAX));
         temporaries.push(EmitTemporary {

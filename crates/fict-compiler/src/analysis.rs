@@ -303,6 +303,7 @@ fn analyze_normalized_inner(request: NormalizedAnalyzeRequest) -> AnalyzeResult 
                 GuaranteeClass::Fallback,
             ),
             array_receiver_spans: request.compiler_options.array_receiver_spans.clone(),
+            primitive_value_spans: request.compiler_options.primitive_value_spans.clone(),
             resolved_metadata: request.metadata.clone(),
             analysis_budgets: request.limits.hir_analysis_budgets(),
         },
@@ -1174,9 +1175,9 @@ mod tests {
             }
             export function App() {
                 const bucket = useBucket();
-                let label = 'off';
-                if (bucket.count) label = 'on';
-                return <span>{label}</span>;
+                const seen = [];
+                while (bucket.count && seen.length < 2) seen.push(bucket.count);
+                return <span>{seen.length}</span>;
             }
         "#;
         let analyzed = analyze(request(source, "late-hook-control-flow.tsx"));

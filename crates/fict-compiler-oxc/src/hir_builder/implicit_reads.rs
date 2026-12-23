@@ -1,7 +1,12 @@
 //! Account for reads performed while evaluating an expression through a lexical callable.
 //! Function creation is inert. Only synchronous invocation exposes the captured bindings.
 use super::*;
-use oxc::ast::ast::{FormalParameters, FunctionBody};
+use oxc::ast::ast::{
+    FormalParameters, FunctionBody, JSXAttribute, JSXExpressionContainer, JSXSpreadAttribute,
+};
+use oxc::ast_visit::walk::{
+    walk_jsx_attribute, walk_jsx_expression_container, walk_jsx_spread_attribute,
+};
 use oxc::syntax::node::NodeId;
 
 #[derive(Clone, Copy)]
@@ -39,10 +44,12 @@ pub(super) struct SetupReads {
     pub(super) expressions: BTreeMap<SourceSpan, fict_hir::SynchronousReads>,
     /// Values that a hook returns, for which such a read is the only sign of a snapshot.
     pub(super) returned: BTreeSet<SourceSpan>,
+    /// Declarations that run once and in setup order although they read reactive state.
+    pub(super) ordered: BTreeSet<NodeId>,
 }
 
 pub(super) fn collect<'a>(
-    semantic: &Semantic<'a>,
+    origins: &value_origins::ValueOrigins<'_, 'a>,
     symbols: &ReactiveSymbolAnalysis,
     settled: &BTreeSet<SymbolId>,
     functions: &[FunctionFact],
@@ -50,6 +57,7 @@ pub(super) fn collect<'a>(
     aliases: &StaticHookAliases,
     bindings: &BTreeMap<SymbolId, BindingId>,
 ) -> SetupReads {
+    let semantic = origins.semantic;
     let reactive = &symbols.reactive;
     let mut roots = symbols.state.clone();
     // Derived bindings, memos, stores and hook results are reactive values as well. A
@@ -127,7 +135,10 @@ pub(super) fn collect<'a>(
         .filter(|f| hir[f.id.as_usize()].kind == FunctionKind::Hook)
         .map(|f| (f.span.start(), f.span.end()))
         .collect();
-    let eager = ordered_receiver_reads(semantic);
+    reads.ordered = ordered_receiver_reads(semantic);
+    reads
+        .ordered
+        .extend(registrations::declarations(origins, aliases, &observed));
     for node in semantic.nodes().iter() {
         let control = matches!(
             node.kind(),
@@ -193,7 +204,7 @@ pub(super) fn collect<'a>(
             .iter()
             .filter_map(|s| bindings.get(s).copied())
             .collect();
-        if !captured.is_empty() && !eager.contains(&node.id()) {
+        if !captured.is_empty() && !reads.ordered.contains(&node.id()) {
             reads.expressions.insert(
                 source_span(expr.get_inner_expression().span()),
                 fict_hir::SynchronousReads {
@@ -350,7 +361,7 @@ pub(super) fn receiver_reads(semantic: &Semantic<'_>) -> ReceiverReads {
 /// that changes the receiver observed by a getter. Defer only reads which
 /// remain valid on replay. Explicit memo and snapshot checks still inspect
 /// the original invocation independently.
-pub(super) fn ordered_receiver_reads(semantic: &Semantic<'_>) -> BTreeSet<NodeId> {
+fn ordered_receiver_reads(semantic: &Semantic<'_>) -> BTreeSet<NodeId> {
     let nodes = semantic.nodes();
     let mut writes = BTreeMap::new();
     let reads = receiver_reads(semantic);
@@ -1214,6 +1225,8 @@ struct LexicalCaptures<'a, 's> {
     followed: BTreeSet<(NodeId, invocation::Site)>,
     pending: Vec<(NodeId, invocation::Site)>,
     include_direct: bool,
+    /// Whether to skip the reads of JSX bindings, which stay live after the evaluation.
+    skip_bindings: bool,
     invoked: bool,
 }
 
@@ -1230,6 +1243,20 @@ pub(super) fn lexical_reads<'a>(
     })
 }
 
+/// Collect the reads whose values the result of `expression` keeps. JSX reads what its attributes
+/// and children need again when these change.
+pub(super) fn kept_reads<'a>(
+    semantic: &Semantic<'a>,
+    aliases: &StaticHookAliases,
+    roots: &BTreeSet<SymbolId>,
+    expression: &Expression<'a>,
+) -> BTreeSet<SymbolId> {
+    scan_reads(semantic, aliases, roots, true, |scan| {
+        scan.skip_bindings = true;
+        scan.visit_expression(expression)
+    })
+}
+
 pub(super) fn getter_reads<'a>(
     semantic: &Semantic<'a>,
     aliases: &StaticHookAliases,
@@ -1238,6 +1265,28 @@ pub(super) fn getter_reads<'a>(
 ) -> BTreeSet<SymbolId> {
     scan_reads(semantic, aliases, roots, false, |scan| {
         scan.invoke(getter, invocation::Site::default())
+    })
+}
+
+/// Collect what running `function` reads. The body of an async function counts as a whole.
+pub(super) fn body_reads<'a>(
+    semantic: &Semantic<'a>,
+    aliases: &StaticHookAliases,
+    roots: &BTreeSet<SymbolId>,
+    function: AstKind<'a>,
+) -> BTreeSet<SymbolId> {
+    scan_reads(semantic, aliases, roots, true, |scan| match function {
+        AstKind::ArrowFunctionExpression(function) => {
+            scan.visit_formal_parameters(&function.params);
+            scan.visit_function_body(&function.body);
+        }
+        AstKind::Function(function) => {
+            scan.visit_formal_parameters(&function.params);
+            if let Some(body) = &function.body {
+                scan.visit_function_body(body);
+            }
+        }
+        _ => {}
     })
 }
 
@@ -1257,6 +1306,7 @@ fn scan_reads<'a>(
         followed: BTreeSet::new(),
         pending: Vec::new(),
         include_direct,
+        skip_bindings: false,
         invoked: false,
     };
     start(&mut scan);
@@ -1431,8 +1481,16 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
             }
         }
         // Inference handles direct call targets and arguments separately. A snapshot
-        // must include their reads as well as those inside the invoked function.
-        if self.include_direct || !matches!(callee, Expression::Identifier(_)) {
+        // must include their reads as well as those inside the invoked function. Calling a
+        // function that a derived local holds reads that local.
+        let scoping = self.semantic.scoping();
+        let holds_function = |id| {
+            identifier_symbol(scoping, id)
+                .is_some_and(|symbol| scoping.symbol_scope_id(symbol) != scoping.root_scope_id())
+        };
+        if self.include_direct
+            || !matches!(callee, Expression::Identifier(id) if !self.invoked || !holds_function(id))
+        {
             self.visit_expression(&call.callee);
         }
         if let Some(target) =
@@ -1450,6 +1508,41 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
             if invoked && let Some(argument) = argument.as_expression() {
                 self.invoke(argument, invocation::Site::callback(call, index));
             }
+        }
+    }
+
+    fn visit_expression(&mut self, expression: &Expression<'a>) {
+        // An array inserts its elements again when it is shown again, but a fragment is empty by
+        // then. Only reading the state that it depends on creates a new one.
+        let skipped = self.skip_bindings;
+        self.skip_bindings &= !matches!(expression, Expression::JSXFragment(_));
+        walk_expression(self, expression);
+        self.skip_bindings = skipped;
+    }
+
+    fn visit_jsx_attribute(&mut self, attribute: &JSXAttribute<'a>) {
+        // Creating the element reads its key and its ref.
+        let once = matches!(&attribute.name, JSXAttributeName::Identifier(name)
+            if matches!(name.name.as_str(), "key" | "ref"));
+        if let Some(OxcJsxAttributeValue::ExpressionContainer(container)) = &attribute.value
+            && once
+            && let Some(value) = container.expression.as_expression()
+        {
+            self.visit_expression(value);
+        } else {
+            walk_jsx_attribute(self, attribute);
+        }
+    }
+
+    fn visit_jsx_spread_attribute(&mut self, attribute: &JSXSpreadAttribute<'a>) {
+        if !self.skip_bindings {
+            walk_jsx_spread_attribute(self, attribute);
+        }
+    }
+
+    fn visit_jsx_expression_container(&mut self, container: &JSXExpressionContainer<'a>) {
+        if !self.skip_bindings {
+            walk_jsx_expression_container(self, container);
         }
     }
 

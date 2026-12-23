@@ -85,7 +85,7 @@ fn effective_severity(
     }
 
     if diagnostic.severity != DiagnosticSeverity::Error
-        && warnings_as_errors_matches(&options.warnings_as_errors, code)
+        && warnings_as_errors_matches(&options.warnings_as_errors, diagnostic)
     {
         return Some(DiagnosticSeverity::Error);
     }
@@ -128,12 +128,15 @@ const fn warning_level_severity(level: WarningLevel) -> DiagnosticSeverity {
     }
 }
 
-fn warnings_as_errors_matches(policy: &WarningsAsErrors, code: &str) -> bool {
+fn warnings_as_errors_matches(policy: &WarningsAsErrors, diagnostic: &Diagnostic) -> bool {
     match policy {
-        WarningsAsErrors::Boolean(enabled) => *enabled,
+        // A hint is no warning. Naming its code makes it an error as well.
+        WarningsAsErrors::Boolean(enabled) => {
+            *enabled && diagnostic.severity == DiagnosticSeverity::Warning
+        }
         WarningsAsErrors::Codes(patterns) => patterns
             .iter()
-            .any(|pattern| diagnostic_code_matches(code, pattern)),
+            .any(|pattern| diagnostic_code_matches(diagnostic.code.as_str(), pattern)),
     }
 }
 
@@ -279,6 +282,37 @@ mod tests {
         )];
         apply_diagnostic_policy(&options, &mut diagnostics);
         assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn hints_become_errors_only_when_their_code_is_named() {
+        let hint = || {
+            let mut hint = finding("FICT-R002", GuaranteeClass::Advisory);
+            hint.severity = DiagnosticSeverity::Info;
+            hint
+        };
+        for (warnings_as_errors, expected) in [
+            (WarningsAsErrors::Boolean(true), DiagnosticSeverity::Info),
+            (
+                WarningsAsErrors::Codes(vec!["FICT-R".into()]),
+                DiagnosticSeverity::Error,
+            ),
+        ] {
+            let options = CompilerOptions {
+                warnings_as_errors,
+                ..CompilerOptions::default()
+            };
+            let mut diagnostics = vec![hint()];
+            apply_diagnostic_policy(&options, &mut diagnostics);
+            assert_eq!(diagnostics[0].severity, expected);
+        }
+        let mut options = CompilerOptions::default();
+        options
+            .warning_levels
+            .insert("FICT-R002".into(), WarningLevel::Error);
+        let mut diagnostics = vec![hint()];
+        apply_diagnostic_policy(&options, &mut diagnostics);
+        assert_eq!(diagnostics[0].severity, DiagnosticSeverity::Error);
     }
 
     #[test]

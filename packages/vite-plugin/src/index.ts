@@ -48,8 +48,8 @@ import {
   type TransformResult,
 } from 'vite'
 
-import { arrayReceiverSpans } from './array-receiver-spans'
 import { createVitePluginCacheFingerprint } from './cache-fingerprint'
+import { typeFacts, type TypeFacts } from './type-facts'
 
 const requireFromVitePlugin = createRequire(import.meta.url)
 
@@ -113,6 +113,8 @@ interface FictPluginCompilerOptions extends Omit<
   onModuleMetadataDependency?: (filename: string) => void
   /** Receiver facts for this exact source snapshot. @internal */
   arrayReceiverSpans?: [number, number][]
+  /** Primitive arguments and receivers of this exact source snapshot. @internal */
+  primitiveValueSpans?: [number, number][]
   /** TypeScript project state used by the Vite integration. @internal */
   typescript?: {
     program?: unknown
@@ -366,7 +368,7 @@ interface TypeScriptProject {
   readonly projectVersion: number
   updateFile: (fileName: string, code: string) => void
   hasMissingLookupDirectory: (fileName: string) => boolean
-  arrayReceivers: (filename: string, code: string) => [number, number][]
+  typeFacts: (filename: string, code: string) => TypeFacts | null
   getProgram: () => TypeScriptProgram | null
   resolveModuleName: (specifier: string, containingFile: string) => string | null
   dispose: () => void
@@ -1477,8 +1479,11 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         program && typeof program.getTypeChecker === 'function'
           ? program.getTypeChecker()
           : undefined
-      const spans = project.arrayReceivers(normalizedFilename, code)
-      if (spans.length) fictOptions.arrayReceiverSpans = spans
+      const facts = project.typeFacts(normalizedFilename, code)
+      if (facts?.arrayReceiverSpans.length)
+        fictOptions.arrayReceiverSpans = facts.arrayReceiverSpans
+      if (facts?.primitiveValueSpans.length)
+        fictOptions.primitiveValueSpans = facts.primitiveValueSpans
       fictOptions.typescript = {
         program: program ?? undefined,
         checker,
@@ -4756,6 +4761,9 @@ function nativeCompilerOptions(
     ...(options.arrayReceiverSpans?.length
       ? { arrayReceiverSpans: options.arrayReceiverSpans }
       : {}),
+    ...(options.primitiveValueSpans?.length
+      ? { primitiveValueSpans: options.primitiveValueSpans }
+      : {}),
     typescript: {
       allowNamespaces: typescript?.allowNamespaces ?? true,
       onlyRemoveTypeImports: typescript?.onlyRemoveTypeImports ?? tsImportElision !== 'remove',
@@ -5166,7 +5174,7 @@ function buildMetadataPreparationKey(
   const normalizedOptions = normalizeOptionsForCache(options)
   const typescript = normalizedOptions.typescript
   if (typescript && typeof typescript === 'object') {
-    // The exact receiver spans are already in the key. Discovering an unrelated
+    // The exact type facts are already in the key. Discovering an unrelated
     // file increments the project version without changing this module's proof.
     delete (typescript as Record<string, unknown>).projectVersion
   }
@@ -5526,11 +5534,11 @@ async function createTypeScriptProject(
       }
       return false
     },
-    arrayReceivers: (filename, code) => {
+    typeFacts: (filename, code) => {
       const program = service.getProgram?.() as TS.Program | undefined
       return program?.getSourceFile
-        ? arrayReceiverSpans(ts as unknown as typeof TS, program, filename, code)
-        : []
+        ? typeFacts(ts as unknown as typeof TS, program, filename, code)
+        : null
     },
     getProgram: () => service.getProgram?.() ?? null,
     resolveModuleName: (specifier: string, containingFile: string) => {
