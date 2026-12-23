@@ -267,12 +267,14 @@ changes:
   `return ready ? a : b` report `FICT-H002` when the condition is reactive. Derive the selected
   value in a `const` instead. A guard that throws, or branches that return the same local, are
   accepted.
-- `return count()` asks for the current value on purpose and is a plain value.
+- `return count()` asks for the current value on purpose and is a plain value. An accessor that
+  `createMemo` or `useContextAccessor` created is always read with a call, so `return theme()`
+  reports `FICT-H002`. Return `theme`, or a `const` that holds `theme()`.
 
 A caller keeps the accessors live by declaring the result, a destructured member, or one selected
 member: `const { total } = useCart()` and `const total = useCart().total` both work. An expression
-that calls the hook and reads the accessor in one step, such as `useCart().total + 1`, reads it only
-during setup and reports `FICT-R006`.
+that calls the hook and reads the accessor in one step, such as `useCart().total + 1` or
+`useContextAccessor(Theme)().color`, reads it only during setup and reports `FICT-R006`.
 
 Functions and getters are different from accessors. `const { total } = useCart()` with
 `total: () => sum(items)` gives you a function that reads the current value each time it runs, so
@@ -297,6 +299,37 @@ function useCart() {
   // return { total: items.length } // FICT-H002
 }
 ```
+
+### Context Values
+
+`useContext(Cart)` in setup returns the current value of the nearest Provider. When that Provider
+gets another `value`, it renders its children again and setup runs with the new value. This creates
+the DOM nodes and the state of the children anew.
+
+`useContextAccessor(Theme)` keeps them. It returns a function that reads the current value, and what
+setup takes from that value is derived: after `const theme = useContextAccessor(Theme)`,
+`const { color } = theme()` and `if (!theme()) return null` follow the Provider.
+
+State that only a function or getter of the value reads does not change the value:
+
+```jsx
+function CartProvider(props) {
+  let items = $state([])
+  return <Cart.Provider value={{ total: () => sum(items) }}>{props.children}</Cart.Provider>
+}
+
+function CartTotal() {
+  const { total } = useContext(Cart)
+  // const shown = total() // FICT-R006: setup keeps the first result
+  return <p>{total()}</p> // live
+}
+```
+
+Use JSX or `$memo(() => total())`. The same is true for a `$store` as the value: in setup,
+`const { user } = useContext(Session)` reads `user` once, while `session.user` in JSX is live. With
+`value={{ items, total: () => sum(items) }}`, every change of `items` makes another value, so setup
+may call `total()`. The compiler reports this when the Provider or the default value of the context
+is in the same file.
 
 ### Example
 

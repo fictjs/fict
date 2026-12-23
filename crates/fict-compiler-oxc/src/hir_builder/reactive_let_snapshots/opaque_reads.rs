@@ -5,6 +5,7 @@
 //! Such an expression cannot become a derived value, because nothing proves what it reads and how
 //! often it may run. The analysis only decides whether it *may* read reactive state.
 use super::*;
+use hook_results::alternatives;
 use oxc::ast::ast::{
     Class, ClassElement, FunctionBody, IdentifierReference, JSXElement, JSXFragment,
     MemberExpression, NewExpression, SpreadElement, TaggedTemplateExpression,
@@ -123,6 +124,12 @@ impl<'a> LetSnapshots<'_, 'a> {
             Some(Expression::ClassExpression(class)) => Origin::Class(self.class(class.node_id())),
             Some(Expression::CallExpression(call)) => Origin::Call(call),
             Some(Expression::Identifier(id)) => Origin::Class(self.local_class(id)?),
+            Some(
+                value @ (Expression::ObjectExpression(_)
+                | Expression::ArrayExpression(_)
+                | Expression::ConditionalExpression(_)
+                | Expression::LogicalExpression(_)),
+            ) => return self.part_may_read(value, keys, kind).then_some(true),
             _ => return None,
         };
         Some(match origin {
@@ -144,6 +151,32 @@ impl<'a> LetSnapshots<'_, 'a> {
                 .is_some_and(|key| self.class_member_may_read(class, key, true)),
             Origin::Call(call) => self.result_may_read(call.node_id(), &keys, kind),
         })
+    }
+
+    /// The same for a value that a literal stores, as in `{ cart }`, or that a conditional or
+    /// logical expression selects, as in `useCart() ?? empty`.
+    fn part_may_read(
+        &self,
+        value: &Expression<'a>,
+        mut keys: Vec<String>,
+        kind: PropertyKind,
+    ) -> bool {
+        let id = value.node_id();
+        // `var total = total || 0`
+        if !self.open_results.borrow_mut().insert(id) {
+            return false;
+        }
+        let value = literal_members::origin(self.semantic, value, &mut keys);
+        let reads = value.is_some_and(|value| {
+            !matches!(
+                value,
+                Expression::ObjectExpression(_) | Expression::ArrayExpression(_)
+            ) && alternatives(value)
+                .into_iter()
+                .any(|part| self.origin_may_read(part, keys.clone(), kind) == Some(true))
+        });
+        self.open_results.borrow_mut().remove(&id);
+        reads
     }
 
     fn arguments(&self, new: &NewExpression<'a>) -> &'a [Argument<'a>] {

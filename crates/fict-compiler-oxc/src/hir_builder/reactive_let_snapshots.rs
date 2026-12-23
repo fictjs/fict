@@ -7,6 +7,7 @@
 //! Writes that only read `untrack(...)` snapshots, and locals read only by setup code or event
 //! handlers, keep ordinary JavaScript semantics.
 mod aliases;
+mod context_values;
 mod dropped_answers;
 mod fields;
 mod handed_readers;
@@ -183,6 +184,7 @@ impl Builder<'_, '_> {
             callers: std::cell::OnceCell::new(),
             links: std::cell::OnceCell::new(),
             answers: Default::default(),
+            contexts: std::cell::OnceCell::new(),
             open_results: Default::default(),
             edits: std::cell::OnceCell::new(),
             edit_inputs: std::cell::OnceCell::new(),
@@ -471,6 +473,7 @@ struct Answers {
     reader_links: Cache<SymbolId, bool>,
     named_answers: Cache<SymbolId, bool>,
     reader_parameters: Cache<SymbolId, bool>,
+    context_members: Cache<context_values::ContextMember, bool>,
 }
 
 struct LetSnapshots<'s, 'a> {
@@ -526,6 +529,7 @@ struct LetSnapshots<'s, 'a> {
     /// Calls of hooks and of the reactive runtime.
     containers: BTreeSet<SourceSpan>,
     accessors: hook_results::HookResults<'s>,
+    contexts: std::cell::OnceCell<context_values::ContextValues<'a>>,
     /// The calls whose results are being inspected.
     open_results: std::cell::RefCell<BTreeSet<NodeId>>,
     imports: &'s runtime_callbacks::RuntimeImports,

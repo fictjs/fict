@@ -1503,6 +1503,35 @@ pub(super) fn base<'r, 'a: 'r>(
     }
 }
 
+/// Like `base`, but also follow the members that literals store.
+pub(super) fn origin<'r, 'a: 'r>(
+    semantic: &Semantic<'a>,
+    mut current: &'r Expression<'a>,
+    keys: &mut Vec<String>,
+) -> Option<&'r Expression<'a>> {
+    let mut bindings = BTreeMap::new();
+    loop {
+        current = base(semantic, current, keys, &mut bindings)?;
+        let slot = match (current, keys.last()) {
+            (Expression::ObjectExpression(_) | Expression::ArrayExpression(_), Some(key)) => {
+                lookup(
+                    semantic,
+                    current,
+                    vec![key.clone()],
+                    PropertyKind::Init,
+                    false,
+                )
+            }
+            _ => None,
+        };
+        let Some(slot) = slot else {
+            return Some(current);
+        };
+        keys.pop();
+        current = slot;
+    }
+}
+
 pub(super) fn lookup<'r, 'a: 'r>(
     semantic: &Semantic<'a>,
     expression: &'r Expression<'a>,
@@ -1842,6 +1871,15 @@ fn only_reads_slots(
         }
     }
     true
+}
+
+/// Whether the function uses `this`, also through a nested arrow function.
+pub(super) fn uses_this(function: AstKind<'_>) -> bool {
+    let mut receiver = UsesThis(false);
+    if let Some((_, body)) = super::invocation::synchronous(function) {
+        receiver.visit_function_body(body);
+    }
+    receiver.0
 }
 
 struct UsesThis(bool);

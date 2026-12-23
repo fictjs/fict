@@ -98,6 +98,24 @@ impl RuntimeImports {
         Some((&import.source, name.clone()))
     }
 
+    /// Whether `callee` is `useContext`, which reads the value of a Provider. It keeps nothing for
+    /// the component, unlike a hook.
+    pub(super) fn is_context_read(
+        &self,
+        scoping: &Scoping,
+        aliases: &StaticHookAliases,
+        callee: &Expression<'_>,
+    ) -> bool {
+        self.resolve(scoping, aliases, callee)
+            .is_some_and(|(source, name)| {
+                name == "useContext"
+                    && matches!(
+                        source,
+                        "fict" | "fict/advanced" | "@fictjs/runtime" | "@fictjs/runtime/advanced"
+                    )
+            })
+    }
+
     pub(super) fn host(
         &self,
         scoping: &Scoping,

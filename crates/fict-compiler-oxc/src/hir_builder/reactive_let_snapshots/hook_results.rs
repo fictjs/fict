@@ -58,7 +58,8 @@ impl<'a> LetSnapshots<'_, 'a> {
             return false;
         };
         let Some(function) = callable(self.semantic, &call.callee) else {
-            return self.outside_hook_reads(call);
+            return self.outside_hook_reads(call)
+                || self.provided_member_may_read(call, keys, kind);
         };
         // A recursive function adds nothing to what its other results do.
         if !self.open_results.borrow_mut().insert(call.node_id()) {
@@ -80,36 +81,57 @@ impl<'a> LetSnapshots<'_, 'a> {
         keys: &[String],
         kind: PropertyKind,
     ) -> bool {
+        self.member_may_read_state(result, keys, kind, &BTreeSet::new())
+            .unwrap_or_else(|| {
+                // The compiler does not find the function. It is one of those in the hook, or it
+                // uses what the hook received.
+                kind == PropertyKind::Init
+                    && !result.is_literal()
+                    && !result.is_undefined()
+                    && (self.holds_reader(function.span())
+                        || self.receives_readers(&call.arguments))
+            })
+    }
+
+    /// Whether running the member `keys` of `value` may read state that can change without the
+    /// `inputs` of the value. `None` when the compiler does not find the member.
+    pub(super) fn member_may_read_state(
+        &self,
+        value: &'a Expression<'a>,
+        keys: &[String],
+        kind: PropertyKind,
+        inputs: &BTreeSet<SymbolId>,
+    ) -> Option<bool> {
         let member = if keys.is_empty() {
-            (kind == PropertyKind::Init).then_some(result)
+            (kind == PropertyKind::Init).then_some(value)
         } else {
-            lookup(self.semantic, result, keys.to_vec(), kind, false)
+            lookup(self.semantic, value, keys.to_vec(), kind, false)
         };
-        if let Some(member) = member {
-            return alternatives(member)
-                .into_iter()
-                .any(|member| self.answer_may_read(member));
+        match member {
+            Some(member) => Some(
+                alternatives(member)
+                    .into_iter()
+                    .any(|member| self.answer_may_read(member, inputs)),
+            ),
+            None => self.origin_may_read(value, keys.to_vec(), kind),
         }
-        if let Some(reads) = self.origin_may_read(result, keys.to_vec(), kind) {
-            return reads;
-        }
-        // The compiler does not find the function. It is one of those in the hook, or it uses
-        // what the hook received.
-        kind == PropertyKind::Init
-            && !result.is_literal()
-            && !result.is_undefined()
-            && (self.holds_reader(function.span()) || self.receives_readers(&call.arguments))
     }
 
     /// Whether the function `answer`, which belongs to the result of a call, reads state, or runs
     /// a function that the call received and that reads state.
-    fn answer_may_read(&self, answer: &'a Expression<'a>) -> bool {
+    fn answer_may_read(&self, answer: &'a Expression<'a>, inputs: &BTreeSet<SymbolId>) -> bool {
         let Some(function) = callable(self.semantic, answer) else {
-            return self.may_hold_reader(answer);
+            return self.may_hold_reader(answer)
+                || self.primitive_may_read(answer, &[], PropertyKind::Init)
+                || self.origin_may_read(answer, Vec::new(), PropertyKind::Init) == Some(true);
         };
+        let mut inputs = inputs.clone();
         implicit_reads::getter_reads(self.semantic, self.aliases, &self.roots, answer)
             .into_iter()
-            .any(|symbol| self.can_change(symbol))
+            .any(|symbol| {
+                self.can_change(symbol)
+                    && !self.changes_with(symbol, &mut inputs, &mut BTreeSet::new())
+            })
             || self.opaque_body(function)
     }
 
@@ -145,7 +167,7 @@ impl<'a> LetSnapshots<'_, 'a> {
 }
 
 /// The values between which a conditional or logical expression chooses.
-fn alternatives<'a>(value: &'a Expression<'a>) -> Vec<&'a Expression<'a>> {
+pub(super) fn alternatives<'r, 'a>(value: &'r Expression<'a>) -> Vec<&'r Expression<'a>> {
     match value.get_inner_expression() {
         Expression::ConditionalExpression(choice) => [&choice.consequent, &choice.alternate]
             .into_iter()

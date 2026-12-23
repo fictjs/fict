@@ -2452,6 +2452,11 @@ export function getActiveSub(): ReactiveNode | undefined {
   return activeSub
 }
 
+/** Whether a change of a value that is read now runs the reader again. A scope only owns nodes. */
+export function isTracking(): boolean {
+  return activeSub !== undefined && ('getter' in activeSub || 'fn' in activeSub)
+}
+
 // Set these before publishing the first read or wait. Keep the flags set
 // across scheduler resets because a live graph can outlast its queue.
 // Synchronous consumers can omit both cleanup paths at bundle time.

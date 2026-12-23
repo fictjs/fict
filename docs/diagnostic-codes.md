@@ -638,7 +638,8 @@ const label = $memo(() => format(() => count)) // live
 ```
 
 This covers functions that receive a closure over state, functions and getters taken from the result
-of a hook (`const { total } = useCart(); const sum = total()`), local factories that cache what a
+of a hook (`const { total } = useCart(); const sum = total()`) or from a
+[context value](./reactivity-semantics.md#context-values), local factories that cache what a
 getter returned, methods and fields of classes declared in the component, and generators. A
 callback that returns nothing does not affect the result, and the wrappers of `debounce` and
 `throttle` run later, so those calls are accepted.
@@ -648,7 +649,7 @@ what the closure answered (`const label = remember('label', () => count * 2)` wi
 when setup runs a closure that the function stored. A closure that the function only registers or
 delays (`const stop = listen(() => save(count))`) is accepted. An initializer that is itself an assignment
 (`const result = (total = count)`) and an expression that calls a hook and reads the returned accessor
-in one step (`useCart().total + 1`) also keep the value of setup.
+in one step (`useCart().total + 1`, `useContextAccessor(Theme)().color`) also keep the value of setup.
 
 **Impact:** Opt-out builds permit these shapes, but they do not guarantee that the result remains
 reactive. A predicate may be evaluated only during component setup. For example,
@@ -989,8 +990,8 @@ H002 also reports results that setup computes once. A hook body runs once for ea
 value computed in the `return` from reactive state, directly or through a function that setup runs
 for it, never changes for the caller. The same is true for a `return` that a reactive condition
 selects. Hooks that keep no state of their own and are only called in their own file run again when
-their arguments change, so they are not reported, and neither is an explicit `count()` read or a
-value that depends only on state that nothing can write after setup.
+their arguments change, so they are not reported, and neither is an explicit `count()` read of state
+or of a derived value, or a value that depends only on state that nothing can write after setup.
 
 Consumer destructuring must also preserve that contract. Flat object/tuple
 patterns support renaming and tuple holes. Defaults, rest, computed keys and

@@ -262,7 +262,25 @@ fn is_reactive_member(
     local: LocalId,
     projection: &Projection,
 ) -> bool {
-    let initializer = function
+    // A result declared by an outer function keeps the conservative answer.
+    initializer(function, local).is_none_or(|call| {
+        hook_result(file, function, known_hooks, call)
+            .is_some_and(|shape| shape.resolve_property(projection).is_some())
+    })
+}
+
+/// Whether the hook creates `local` with `createMemo` or `useContextAccessor`.
+fn is_manual_accessor(function: &HirFunction, local: LocalId) -> bool {
+    initializer(function, local)
+        .and_then(|value| function.instruction_for_result(value))
+        .is_some_and(|instruction| {
+            matches!(&instruction.kind, HirInstructionKind::Call(call)
+                if call.macro_kind.is_none() && call.reactive_kind == Some(ReactiveCallKind::Memo))
+        })
+}
+
+fn initializer(function: &HirFunction, local: LocalId) -> Option<ValueId> {
+    function
         .blocks
         .iter()
         .flat_map(|block| &block.instructions)
@@ -273,12 +291,7 @@ fn is_reactive_member(
                 ..
             } if declared == local => initializer,
             _ => None,
-        });
-    // A result declared by an outer function keeps the conservative answer.
-    initializer.is_none_or(|call| {
-        hook_result(file, function, known_hooks, call)
-            .is_some_and(|shape| shape.resolve_property(projection).is_some())
-    })
+        })
 }
 
 fn hook_result(
@@ -294,7 +307,9 @@ fn hook_result(
         .map(|info| ImportedHookReturn::from(&info))
 }
 
-/// `count()` and `counter.count()` ask for the current value, so the caller gets a plain value.
+/// `count()` and `counter.count()` ask for the current value, so the caller gets a plain value. A
+/// call is the usual way to read a manual accessor such as `useContextAccessor(Theme)`, so it says
+/// nothing about the intention.
 fn is_explicit_read(
     file: &HirFile,
     function: &HirFunction,
@@ -336,8 +351,9 @@ fn is_explicit_read(
             is_reactive_member(file, function, known_hooks, local, member)
         }
         (_, []) => {
-            is_reactive_local(file, function, analysis, known_bindings, local)
-                || import.is_some_and(|import| import.reactive.is_some())
+            !is_manual_accessor(function, local)
+                && (is_reactive_local(file, function, analysis, known_bindings, local)
+                    || import.is_some_and(|import| import.reactive.is_some()))
         }
         (_, projections) => import.is_some_and(|import| {
             import

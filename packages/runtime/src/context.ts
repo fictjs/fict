@@ -61,7 +61,7 @@ import {
 import { insertNodesBefore, removeNodes, toNodeArray } from './node-ops'
 import { isComponentRenderActive } from './render-phase'
 import { untrack } from './scheduler'
-import { computed, createSignal, getActiveSub } from './signal'
+import { COMPUTED_MARKER, createSignal, isTracking, type ReactiveMarkers } from './signal'
 import type { BaseProps, FictNode } from './types'
 
 // ============================================================================
@@ -382,7 +382,8 @@ export function useContext<T>(context: Context<T>): T {
 
   const value = cell.read() as T
   const root = activeRoot
-  if (isComponentRenderActive() && !getActiveSub() && root) {
+  // Rows and VNodes render in a scope of their own, which never runs again.
+  if (isComponentRenderActive() && !isTracking() && root) {
     cell.markSnapshotConsumer(root)
   }
   return value
@@ -397,9 +398,12 @@ export function useContext<T>(context: Context<T>): T {
  */
 export function useContextAccessor<T>(context: Context<T>): ContextAccessor<T> {
   const cell = findContextCell(context.id)
-  return computed(() => (cell ? (cell.read() as T) : context.defaultValue), {
-    internal: true,
-  })
+  // Reads the Provider directly. A memo would end with the scope that creates it, and a text
+  // expression such as `{useContextAccessor(Theme)()}` has a scope that ends with its evaluation.
+  const read: ContextAccessor<T> & ReactiveMarkers = () =>
+    cell ? (cell.read() as T) : context.defaultValue
+  read[COMPUTED_MARKER] = true
+  return read
 }
 
 /**

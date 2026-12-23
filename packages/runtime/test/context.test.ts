@@ -13,11 +13,23 @@ import {
   untrack,
   onMount,
   onDestroy,
+  createElement,
+  type FictVNode,
 } from '../src/index'
 import { createSignal, reactive } from '../src/advanced'
-import { __fictProp } from '../src/internal'
+import { __fictProp, createKeyedList, insert } from '../src/internal'
 
 const tick = () => Promise.resolve()
+
+type Child = (key?: number) => FictVNode
+
+/** What the compiler emits for `{[1, 2].map(key => <Consumer key={key} />)}`. */
+const keyedRows = (child: Child) =>
+  createKeyedList(
+    () => [1, 2],
+    key => key,
+    item => [createElement(child(item()))],
+  )
 
 describe('Context', () => {
   describe('createContext', () => {
@@ -477,6 +489,35 @@ describe('Context', () => {
       dispose()
     })
 
+    it('follows the Provider from an accessor that a text expression creates', async () => {
+      const ThemeContext = createContext('light')
+      const container = document.createElement('div')
+      const theme = createSignal('light')
+      let childRuns = 0
+      const Child = () => {
+        childRuns++
+        const label = document.createElement('b')
+        insert(label, () => useContextAccessor(ThemeContext)(), createElement)
+        return label
+      }
+
+      const dispose = render(
+        () => ({
+          type: ThemeContext.Provider,
+          props: { value: __fictProp(() => theme()), children: { type: Child, props: {} } },
+        }),
+        container,
+      )
+
+      for (const next of ['light', 'dark', 'blue']) {
+        theme(next)
+        await tick()
+        expect(container.textContent).toBe(next)
+      }
+      expect(childRuns).toBe(1)
+      dispose()
+    })
+
     it('does not treat nested callback context reads as setup snapshots', async () => {
       const ThemeContext = createContext('light')
       const container = document.createElement('div')
@@ -824,6 +865,80 @@ describe('Context', () => {
       expect(accessor.textContent).toBe('dark')
       expect(accessorRuns).toBe(1)
 
+      dispose()
+    })
+
+    it.each([
+      ['a keyed row', (child: Child) => reactive(() => [child(1), child(2)])],
+      ['a row without a key', (child: Child) => reactive(() => [child(), child()])],
+      ['a reactive child', (child: Child) => reactive(() => child())],
+      ['a keyed list', keyedRows],
+    ])('updates a setup-time useContext consumer in %s', async (_, view) => {
+      const ThemeContext = createContext('light')
+      const container = document.createElement('div')
+      const theme = createSignal('light')
+      const Consumer = () => ({ type: 'b', props: { children: useContext(ThemeContext) } })
+      const child: Child = key => ({ type: Consumer, key, props: {} })
+
+      const dispose = render(
+        () => ({
+          type: ThemeContext.Provider,
+          props: {
+            value: __fictProp(() => theme()),
+            children: { type: () => ({ type: 'section', props: { children: view(child) } }) },
+          },
+        }),
+        container,
+      )
+      const shown = () => Array.from(container.querySelectorAll('b'), b => b.textContent)
+      await tick()
+      const { length } = shown()
+      expect(length).toBeGreaterThan(0)
+      for (const next of ['light', 'dark', 'blue']) {
+        theme(next)
+        await tick()
+        expect(shown()).toEqual(Array(length).fill(next))
+      }
+      dispose()
+    })
+
+    it('does not replay for rows that were removed', async () => {
+      const ThemeContext = createContext('light')
+      const container = document.createElement('div')
+      const theme = createSignal('light')
+      const rows = createSignal([1, 2])
+      const Child = () => ({ type: 'b', props: { children: useContext(ThemeContext) } })
+      const Current = () => {
+        const currentTheme = useContextAccessor(ThemeContext)
+        return { type: 'i', props: { children: currentTheme } }
+      }
+
+      const dispose = render(
+        () => ({
+          type: ThemeContext.Provider,
+          props: {
+            value: __fictProp(() => theme()),
+            children: {
+              type: 'section',
+              props: {
+                children: [
+                  { type: Current, props: {} },
+                  reactive(() => rows().map(key => ({ type: Child, key, props: {} }))),
+                ],
+              },
+            },
+          },
+        }),
+        container,
+      )
+      const section = container.querySelector('section')
+      rows([])
+      await tick()
+      theme('dark')
+      await tick()
+
+      expect(container.querySelector('section')).toBe(section)
+      expect(container.textContent).toBe('dark')
       dispose()
     })
 

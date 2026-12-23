@@ -6,15 +6,16 @@ use fict_diagnostics::{
 use fict_emit::{EmitProgram, ReactiveExecutionCapability};
 use fict_hir::{
     BindingId, BlockId, CallHost, DeleteTarget, FictMacroKind, FunctionId, FunctionKind, HirFile,
-    HirFunction, HirInstruction, HirInstructionKind, ImportedHookReturn, LiveRegion,
-    MutationEffect, PlaceBase, Projection, Purity, ReactiveCallKind, TerminatorKind, ValueId,
+    HirFunction, HirInstruction, HirInstructionKind, ImportedHookReturn, ImportedReactiveKind,
+    LiveRegion, LocalId, MutationEffect, PlaceBase, Projection, Purity, ReactiveCallKind,
+    TerminatorKind, ValueId,
 };
 use fict_reactivity::{
     DependencyBase, DependencyPath, DependencySegment, StructuredConstruct,
     StructuredConstructKind, consumed_values,
 };
 
-use crate::CorePassOutput;
+use crate::{CorePassOutput, FunctionPassAnalysis};
 
 pub(crate) fn reactive_control_flow_diagnostics(
     core: &CorePassOutput,
@@ -44,6 +45,32 @@ pub(crate) fn reactive_control_flow_diagnostics(
             .flat_map(|block| &block.control_flow_reads)
             .cloned()
             .collect();
+        let reactive_paths = |control: ValueId| {
+            reactive_control_paths(
+                &analysis.dependencies.value_dependencies[control.as_usize()],
+                &tracked_locals,
+                &core_reactive_control_paths,
+                function,
+                local_hook_returns,
+            )
+        };
+        let invokes_user_code = |control: ValueId| {
+            let mut safe = accessor_reads(&core.hir, analysis, control, local_hook_returns);
+            value_has_unsafe_control_work(&core.hir, function, control, &mut safe)
+        };
+        let is_live = |construct: &StructuredConstruct, join: Option<BlockId>| {
+            let returns = ReactiveExecutionCapability::ConditionalReturn;
+            construct_has_emit_capability(emit, function, construct, returns)
+                || construct_body_is_proven_inert(function, construct, join)
+        };
+        let span_of = |control: ValueId, block: BlockId| {
+            let block = &function.blocks[block.as_usize()];
+            let control = &function.values[control.as_usize()];
+            control
+                .origin
+                .primary_span
+                .or(block.terminator.origin.primary_span)
+        };
         let mut unsupported = BTreeSet::new();
         let mut primary_span: Option<SourceSpan> = None;
         for construct in &analysis.structurize.constructs {
@@ -58,130 +85,46 @@ pub(crate) fn reactive_control_flow_diagnostics(
                     let TerminatorKind::Branch { test, .. } = block.terminator.kind else {
                         continue;
                     };
-                    let (mut reactive_paths, _) = reactive_control_paths(
-                        analysis
-                            .dependencies
-                            .value_dependencies
-                            .get(test.as_usize())
-                            .map(Vec::as_slice),
-                        &tracked_locals,
-                        &core_reactive_control_paths,
-                        function,
-                        local_hook_returns,
-                    );
-                    include_synchronous_control(&core.hir, function, test, &mut reactive_paths);
-                    if reactive_paths.is_empty() {
+                    let mut paths = reactive_paths(test);
+                    include_synchronous_control(&core.hir, function, test, &mut paths);
+                    if paths.is_empty() || !invokes_user_code(test) && is_live(construct, *join) {
                         continue;
                     }
 
-                    let condition_invokes_user_code = value_has_unsafe_control_work(
-                        &core.hir,
-                        function,
-                        test,
-                        &mut BTreeSet::new(),
-                    );
-                    if !condition_invokes_user_code
-                        && (construct_has_emit_capability(
-                            emit,
-                            function,
-                            construct,
-                            ReactiveExecutionCapability::ConditionalReturn,
-                        ) || construct_body_is_proven_inert(function, construct, *join))
-                    {
-                        continue;
-                    }
-
-                    unsupported.extend(reactive_paths);
-                    record_primary_span(
-                        &mut primary_span,
-                        function
-                            .values
-                            .get(test.as_usize())
-                            .and_then(|value| value.origin.primary_span)
-                            .or(block.terminator.origin.primary_span),
-                    );
+                    unsupported.extend(paths);
+                    record_primary_span(&mut primary_span, span_of(test, construct.header));
                 }
                 StructuredConstructKind::Loop { .. } => {
                     for (control, block_id) in loop_control_values(function, construct) {
-                        let (reactive_paths, _) = reactive_control_paths(
-                            analysis
-                                .dependencies
-                                .value_dependencies
-                                .get(control.as_usize())
-                                .map(Vec::as_slice),
-                            &tracked_locals,
-                            &core_reactive_control_paths,
-                            function,
-                            local_hook_returns,
-                        );
-                        if reactive_paths.is_empty() {
+                        let paths = reactive_paths(control);
+                        if paths.is_empty() {
                             continue;
                         }
-                        unsupported.extend(reactive_paths);
-                        let block = &function.blocks[block_id.as_usize()];
-                        record_primary_span(
-                            &mut primary_span,
-                            function
-                                .values
-                                .get(control.as_usize())
-                                .and_then(|value| value.origin.primary_span)
-                                .or(block.terminator.origin.primary_span),
-                        );
+                        unsupported.extend(paths);
+                        record_primary_span(&mut primary_span, span_of(control, block_id));
                     }
                 }
                 StructuredConstructKind::Switch { join, .. } => {
-                    let mut reactive_paths = BTreeSet::new();
+                    let mut switch_paths = BTreeSet::new();
                     let mut condition_invokes_user_code = false;
                     let mut switch_primary_span = None;
                     for (control, block_id) in switch_control_values(function, construct) {
-                        let (mut paths, _) = reactive_control_paths(
-                            analysis
-                                .dependencies
-                                .value_dependencies
-                                .get(control.as_usize())
-                                .map(Vec::as_slice),
-                            &tracked_locals,
-                            &core_reactive_control_paths,
-                            function,
-                            local_hook_returns,
-                        );
+                        let mut paths = reactive_paths(control);
                         include_synchronous_control(&core.hir, function, control, &mut paths);
                         if paths.is_empty() {
                             continue;
                         }
-                        reactive_paths.extend(paths);
-                        condition_invokes_user_code |= value_has_unsafe_control_work(
-                            &core.hir,
-                            function,
-                            control,
-                            &mut BTreeSet::new(),
-                        );
-                        let block = &function.blocks[block_id.as_usize()];
-                        record_primary_span(
-                            &mut switch_primary_span,
-                            function
-                                .values
-                                .get(control.as_usize())
-                                .and_then(|value| value.origin.primary_span)
-                                .or(block.terminator.origin.primary_span),
-                        );
+                        switch_paths.extend(paths);
+                        condition_invokes_user_code |= invokes_user_code(control);
+                        record_primary_span(&mut switch_primary_span, span_of(control, block_id));
                     }
-                    if reactive_paths.is_empty() {
-                        continue;
-                    }
-
-                    if !condition_invokes_user_code
-                        && (construct_has_emit_capability(
-                            emit,
-                            function,
-                            construct,
-                            ReactiveExecutionCapability::ConditionalReturn,
-                        ) || construct_body_is_proven_inert(function, construct, *join))
+                    if switch_paths.is_empty()
+                        || !condition_invokes_user_code && is_live(construct, *join)
                     {
                         continue;
                     }
 
-                    unsupported.extend(reactive_paths);
+                    unsupported.extend(switch_paths);
                     record_primary_span(&mut primary_span, switch_primary_span);
                 }
                 StructuredConstructKind::Try { .. } => {}
@@ -252,7 +195,8 @@ fn component_root_diagnostics(emit: Option<&EmitProgram>) -> Vec<Diagnostic> {
 }
 
 /// Report expressions that call a hook and read the accessor it returns in one step. The call can
-/// only run during setup, so nothing reads the accessor again.
+/// only run during setup, so nothing reads the accessor again. An accessor that the runtime creates,
+/// as in `useContextAccessor(Theme)()`, is the same case. JSX evaluates that expression again.
 fn inline_hook_read_diagnostics(file: &HirFile, emit: Option<&EmitProgram>) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     for emitted in emit.into_iter().flat_map(|emit| &emit.functions) {
@@ -288,7 +232,17 @@ fn inline_hook_read_diagnostics(file: &HirFile, emit: Option<&EmitProgram>) -> V
                 Some((*source_result, origin.primary_span?))
             })
             .collect();
-        if reads.is_empty() {
+        let instructions = || function.blocks.iter().flat_map(|block| &block.instructions);
+        let created: Vec<_> = instructions()
+            .filter_map(|instruction| {
+                let HirInstructionKind::Call(read) = &instruction.kind else {
+                    return None;
+                };
+                (call(read.callee)?.reactive_kind == Some(ReactiveCallKind::Memo)).then_some(())?;
+                Some((instruction.result?, instruction.origin.primary_span?))
+            })
+            .collect();
+        if reads.is_empty() && created.is_empty() {
             continue;
         }
         // `useCounter()()` asks for the current value, and a statement ignores it.
@@ -306,9 +260,15 @@ fn inline_hook_read_diagnostics(file: &HirFile, emit: Option<&EmitProgram>) -> V
                 _ => None,
             })
             .collect();
-        for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
-            let HirInstructionKind::Call(call) = &instruction.kind else {
-                continue;
+        let mut rendered = Vec::new();
+        for instruction in instructions() {
+            let call = match &instruction.kind {
+                HirInstructionKind::Call(call) => call,
+                HirInstructionKind::Jsx { .. } => {
+                    rendered.extend(instruction.origin.primary_span);
+                    continue;
+                }
+                _ => continue,
             };
             if call.macro_kind == Some(FictMacroKind::State)
                 || call.reactive_kind == Some(ReactiveCallKind::Store)
@@ -318,27 +278,47 @@ fn inline_hook_read_diagnostics(file: &HirFile, emit: Option<&EmitProgram>) -> V
                 ignored.insert(call.callee);
             }
         }
+        let within = |outer: &[SourceSpan], span: SourceSpan| {
+            outer
+                .iter()
+                .any(|outer| outer.start() <= span.start() && span.end() <= outer.end())
+        };
         let consumed = consumed_values(file, function);
-        for (value, span) in reads {
-            if ignored.contains(&value)
-                || !consumed.contains(&value)
-                || excluded
-                    .iter()
-                    .any(|outer| outer.start() <= span.start() && span.end() <= outer.end())
-            {
+        let hooks = reads
+            .into_iter()
+            .filter(|(value, _)| !ignored.contains(value))
+            .map(|(value, span)| {
+                (
+                    value,
+                    span,
+                    "This expression calls a hook and reads the accessor it returns in one step; the hook runs only during setup, so the result keeps a one-time snapshot.",
+                    "assign the hook result to a `const` first, then use that `const` in the expression",
+                )
+            });
+        let created = created
+            .into_iter()
+            .filter(|&(_, span)| !within(&rendered, span))
+            .map(|(value, span)| {
+                (
+                    value,
+                    span,
+                    "This expression creates an accessor and reads it in one step; it runs only during setup, so the result keeps a one-time snapshot.",
+                    "assign the accessor to a `const` first, then read that `const` in the expression",
+                )
+            });
+        for (value, span, message, help) in hooks.chain(created) {
+            if !consumed.contains(&value) || within(&excluded, span) {
                 continue;
             }
             diagnostics.push(
                 Diagnostic::new(
                     DiagnosticCode::new("FICT-R006").expect("diagnostic literal"),
                     DiagnosticSeverity::Warning,
-                    "This expression calls a hook and reads the accessor it returns in one step; the hook runs only during setup, so the result keeps a one-time snapshot.",
+                    message,
                 )
                 .with_primary_span(span)
                 .with_guarantee_class(GuaranteeClass::Fallback)
-                .with_help(
-                    "assign the hook result to a `const` first, then use that `const` in the expression",
-                ),
+                .with_help(help),
             );
         }
     }
@@ -500,32 +480,20 @@ fn include_synchronous_control(
 }
 
 fn reactive_control_paths(
-    paths: Option<&[DependencyPath]>,
+    paths: &[DependencyPath],
     tracked_locals: &BTreeSet<fict_hir::LocalId>,
     core_reactive_control_paths: &BTreeSet<DependencyPath>,
     function: &HirFunction,
     local_hook_returns: &BTreeMap<BindingId, ImportedHookReturn>,
-) -> (Vec<DependencyPath>, bool) {
-    let mut has_late_hook_path = false;
-    let reactive = paths
-        .into_iter()
-        .flatten()
-        .filter_map(|path| {
-            let core_reactive = core_reactive_control_paths.contains(path)
-                || path
-                    .local()
-                    .is_some_and(|local| tracked_locals.contains(&local));
-            if core_reactive {
-                return Some(path.clone());
-            }
-            if local_hook_reactive_dependency(function, path, local_hook_returns) {
-                has_late_hook_path = true;
-                return Some(path.clone());
-            }
-            None
-        })
-        .collect();
-    (reactive, has_late_hook_path)
+) -> Vec<DependencyPath> {
+    let is_reactive = |path: &&DependencyPath| {
+        core_reactive_control_paths.contains(*path)
+            || path
+                .local()
+                .is_some_and(|local| tracked_locals.contains(&local))
+            || local_hook_reactive_dependency(function, path, local_hook_returns)
+    };
+    paths.iter().filter(is_reactive).cloned().collect()
 }
 
 fn local_hook_reactive_dependency(
@@ -539,19 +507,7 @@ fn local_hook_reactive_dependency(
             if hook_root_reassigned(function, name.local) {
                 return false;
             }
-            let Some(initializer) = function
-                .blocks
-                .iter()
-                .flat_map(|block| &block.instructions)
-                .find_map(|instruction| match instruction.kind {
-                    HirInstructionKind::Declare {
-                        local,
-                        initializer: Some(initializer),
-                        ..
-                    } if local == name.local => Some(initializer),
-                    _ => None,
-                })
-            else {
+            let Some(initializer) = initializer(function, name.local) else {
                 return false;
             };
             initializer
@@ -595,6 +551,21 @@ fn local_hook_reactive_dependency(
         DependencySegment::Dynamic { .. } => return false,
     };
     shape.resolve_property(&projection).is_some()
+}
+
+fn initializer(function: &HirFunction, local: LocalId) -> Option<ValueId> {
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .find_map(|instruction| match instruction.kind {
+            HirInstructionKind::Declare {
+                local: declared,
+                initializer,
+                ..
+            } if declared == local => initializer,
+            _ => None,
+        })
 }
 
 fn hook_root_reassigned(function: &HirFunction, local: fict_hir::LocalId) -> bool {
@@ -788,6 +759,63 @@ fn construct_body_is_proven_inert(
         })
 }
 
+/// The calls in `condition` that only read an accessor: `theme()` after
+/// `const theme = useContextAccessor(Theme)`, or after a hook that returns an accessor. A condition
+/// can run them again.
+fn accessor_reads(
+    file: &HirFile,
+    analysis: &FunctionPassAnalysis,
+    condition: ValueId,
+    local_hook_returns: &BTreeMap<BindingId, ImportedHookReturn>,
+) -> BTreeSet<ValueId> {
+    let function = &file.functions[analysis.function.as_usize()];
+    let Some(range) = function.values[condition.as_usize()].origin.primary_span else {
+        return BTreeSet::new();
+    };
+    let is_accessor = |local: LocalId| {
+        let member = function.locals[local.as_usize()]
+            .binding
+            .and_then(|binding| file.hook_binding_kind(binding));
+        let created = || {
+            let create = function.instruction_for_result(initializer(function, local)?)?;
+            matches!(&create.kind, HirInstructionKind::Call(create)
+                if create.reactive_kind == Some(ReactiveCallKind::Memo))
+            .then_some(())
+        };
+        (matches!(
+            member,
+            Some(ImportedReactiveKind::Signal | ImportedReactiveKind::Memo)
+        ) || created().is_some())
+            && !hook_root_reassigned(function, local)
+    };
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter(|instruction| {
+            instruction
+                .origin
+                .primary_span
+                .is_some_and(|span| range.start() <= span.start() && span.end() <= range.end())
+        })
+        .filter_map(|instruction| {
+            let HirInstructionKind::Call(read) = &instruction.kind else {
+                return None;
+            };
+            let paths = &analysis.dependencies.value_dependencies;
+            let [path] = paths.get(read.callee.as_usize())?.as_slice() else {
+                return None;
+            };
+            (read.arguments.is_empty()
+                && (path.segments.is_empty() && path.local().is_some_and(is_accessor)
+                    || local_hook_reactive_dependency(function, path, local_hook_returns)))
+            .then_some(instruction.result?)
+        })
+        .collect()
+}
+
+/// Whether evaluating `value` can run code that must not run again. `visiting` starts with values
+/// that are known to be safe.
 fn value_has_unsafe_control_work(
     file: &HirFile,
     function: &HirFunction,
@@ -810,75 +838,36 @@ fn value_has_unsafe_control_work(
     if instruction_is_unsafe(file, instruction) {
         return true;
     }
-    match &instruction.kind {
-        HirInstructionKind::SyntaxFragment { inputs, .. } => inputs
-            .iter()
-            .any(|input| value_has_unsafe_control_work(file, function, *input, visiting)),
-        HirInstructionKind::Unary { argument, .. } => {
-            value_has_unsafe_control_work(file, function, *argument, visiting)
-        }
-        HirInstructionKind::Binary { left, right, .. } => {
-            value_has_unsafe_control_work(file, function, *left, visiting)
-                || value_has_unsafe_control_work(file, function, *right, visiting)
-        }
+    let operands = match &instruction.kind {
+        HirInstructionKind::SyntaxFragment { inputs, .. } => inputs.clone(),
+        HirInstructionKind::Sequence { values } => values.clone(),
+        HirInstructionKind::Unary { argument, .. } => vec![*argument],
+        HirInstructionKind::Binary { left, right, .. } => vec![*left, *right],
         HirInstructionKind::Conditional {
             test,
             consequent,
             alternate,
-        } => {
-            value_has_unsafe_control_work(file, function, *test, visiting)
-                || value_has_unsafe_control_work(file, function, *consequent, visiting)
-                || value_has_unsafe_control_work(file, function, *alternate, visiting)
-        }
-        HirInstructionKind::Sequence { values } => values
-            .iter()
-            .any(|value| value_has_unsafe_control_work(file, function, *value, visiting)),
-        HirInstructionKind::TemplateLiteral { expressions, .. } => expressions
-            .iter()
-            .any(|value| value_has_unsafe_control_work(file, function, *value, visiting)),
-        HirInstructionKind::TaggedTemplate {
-            tag, substitutions, ..
-        } => {
-            value_has_unsafe_control_work(file, function, *tag, visiting)
-                || substitutions
-                    .iter()
-                    .any(|value| value_has_unsafe_control_work(file, function, *value, visiting))
-        }
-        HirInstructionKind::DynamicImport {
-            specifier, options, ..
-        } => {
-            value_has_unsafe_control_work(file, function, *specifier, visiting)
-                || options.is_some_and(|value| {
-                    value_has_unsafe_control_work(file, function, value, visiting)
-                })
-        }
+        } => vec![*test, *consequent, *alternate],
         HirInstructionKind::Delete { target } => match target {
-            DeleteTarget::Value(value) => {
-                value_has_unsafe_control_work(file, function, *value, visiting)
-            }
+            DeleteTarget::Value(value) => vec![*value],
             DeleteTarget::Place(place) => {
                 let base = match place.base {
                     PlaceBase::Value(value) => Some(value),
                     PlaceBase::Local(_) | PlaceBase::Ssa(_) | PlaceBase::Global(_) => None,
                 };
-                base.into_iter()
-                    .chain(
-                        place
-                            .projections
-                            .iter()
-                            .filter_map(|projection| match projection {
-                                Projection::ComputedProperty { key, .. } => Some(*key),
-                                Projection::StaticProperty { .. } | Projection::Index { .. } => {
-                                    None
-                                }
-                            }),
-                    )
-                    .any(|value| value_has_unsafe_control_work(file, function, value, visiting))
+                let keys = place.projections.iter().filter_map(|key| match key {
+                    Projection::ComputedProperty { key, .. } => Some(*key),
+                    Projection::StaticProperty { .. } | Projection::Index { .. } => None,
+                });
+                base.into_iter().chain(keys).collect()
             }
-            DeleteTarget::UnresolvedIdentifier(_) => false,
+            DeleteTarget::UnresolvedIdentifier(_) => Vec::new(),
         },
-        _ => false,
-    }
+        _ => Vec::new(),
+    };
+    operands
+        .into_iter()
+        .any(|operand| value_has_unsafe_control_work(file, function, operand, visiting))
 }
 
 fn instruction_is_unsafe(file: &HirFile, instruction: &HirInstruction) -> bool {

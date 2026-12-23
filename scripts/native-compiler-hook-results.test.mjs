@@ -21,7 +21,7 @@ const app = ({ caller, output }) => `function App(){${caller};return <p>{String(
 
 /** `hook` is the body of `useValue`, `caller` the setup of the component that renders `output`. */
 function program({ module = '', hook = '', ...component }) {
-  return `import {$state,$store,$memo,untrack,render} from 'fict';
+  return `import {$state,$store,$memo,createMemo,untrack,render} from 'fict';
     let root;let bump=()=>{};export const update=()=>bump();${module}
     function useValue(){${hook}}
     ${app(component)}`
@@ -149,6 +149,47 @@ test('other names of a hook result and copies of its members stay live', async (
       await assertLiveAcrossModules(source, expected)
     }
   }
+})
+
+test('an accessor that the hook creates or takes from another hook stays live', async () => {
+  const created = 'createMemo(()=>n)'
+  const same = 'const useSame=()=>useValue();'
+  for (const [module, returned, caller, value] of [
+    ['', created, 'const value=useValue()', 'value()'],
+    ['', `{value:${created}}`, 'const {value}=useValue()', 'value()'],
+    ['', `{value:${created}}`, 'const result=useValue()', 'result.value()'],
+    [same, created, 'const value=useSame()', 'value()'],
+    [same, 'n', 'const value=useSame()', 'value'],
+    [same, '{value:n}', 'const {value}=useSame()', 'value'],
+    [`${same}function useOther(){return useSame()}`, 'n', 'const value=useOther()', 'value'],
+  ]) {
+    const source = { module, hook: `${state}return ${returned}` }
+    for (const [setup, output] of [
+      ['const get=()=>VALUE;const copy=get()', 'copy'],
+      ['const copy=[0].map(()=>VALUE)[0]', 'copy'],
+      ['const box={get v(){return VALUE}};const copy=box.v', 'copy'],
+      ['let copy=0;if(VALUE>0)copy=VALUE', 'copy'],
+      ['if(!VALUE)return null', 'VALUE'],
+      ['if(VALUE>9)return <i/>', 'VALUE'],
+    ]) {
+      const [use, shown] = [setup, output].map(code => code.replaceAll('VALUE', value))
+      await assertLive({ ...source, caller: `${caller};${use}`, output: shown }, ['1', '2'])
+    }
+    for (const setup of ['let copy;copy=VALUE', 'const list=[];list.push(VALUE);const [copy]=list'])
+      assertReported(
+        { ...source, caller: `${caller};${setup.replaceAll('VALUE', value)}`, output: 'copy' },
+        'FICT-R006',
+      )
+  }
+  // A call is the usual way to read a created accessor, so it does not ask for a snapshot.
+  assertReported(
+    {
+      hook: `${state}const value=${created};return value()`,
+      caller: 'const value=useValue()',
+      output: 'value',
+    },
+    'FICT-H002',
+  )
 })
 
 test('a value that the return computes from reactive state reports H002', async () => {
@@ -436,6 +477,18 @@ test('setup reads a function of a hook result once', async () => {
     ])
       await assertLive({ hook, caller: `${caller};${setup}`, output }, ['2', '4'])
   }
+  // The function can also come from a hook that this hook calls, or from a selected result.
+  const module = 'const useAll=()=>{const all=useValue();return {total:all.total,all}};'
+  for (const result of ['useAll()', 'useAll().all', 'useValue()??{total:()=>0}'])
+    assertReported(
+      {
+        module,
+        hook: `${state}return {total:()=>n*2}`,
+        caller: `const result=${result};const shown=result.total()`,
+        output: 'shown',
+      },
+      'FICT-R006',
+    )
 })
 
 test('callers may not change the state of a hook in place', () => {

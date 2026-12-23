@@ -4197,7 +4197,8 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 .insert((call.span.start(), call.span.end()));
             if let Some(binding) = call
                 .direct_variable_binding
-                .filter(|binding| !existing.contains(binding))
+                // The accessor of `useContextAccessor` is known from its import.
+                .filter(|binding| call.reactive_kind.is_none() && !existing.contains(binding))
             {
                 self.runtime_bindings.push(fict_hir::RuntimeBindingFact {
                     binding,
@@ -9656,12 +9657,9 @@ impl<'a> Visit<'a> for CallCollector<'_, '_> {
             runtime_reactive.and_then(|classification| classification.creation_kind);
         // Context reads do not allocate hook slots and can follow ordinary
         // control flow. Only intact Fict imports receive that contract.
-        let context_read = self
-            .runtime_imports
-            .resolve(self.scoping, self.static_aliases, &call.callee)
-            .is_some_and(|(source, name)| {
-                name == "useContext" && matches!(source, "fict" | "@fictjs/runtime")
-            });
+        let context_read =
+            self.runtime_imports
+                .is_context_read(self.scoping, self.static_aliases, &call.callee);
         let hook = if context_read {
             None
         } else {
@@ -10070,24 +10068,49 @@ struct LocalHookReturnCollector<'facts, 'semantic, 'reactive> {
     accessor_symbols: &'reactive BTreeSet<SymbolId>,
     runtime_symbols: &'reactive BTreeSet<SymbolId>,
     function_symbols: &'reactive BTreeSet<SymbolId>,
+    /// Calls that create a manual accessor: `useContextAccessor(Theme)`.
+    accessor_calls: &'reactive BTreeSet<(u32, u32)>,
     stack: Vec<FunctionId>,
     shapes: BTreeMap<FunctionId, LocalHookReturnShape>,
+    /// The hook that returns the result of each call: `const useTheme = () => useRequired(Theme)`.
+    forwards: BTreeMap<(u32, u32), FunctionId>,
+}
+
+/// An accessor that a hook returns.
+#[derive(Clone, Copy)]
+struct ReturnedAccessor {
+    /// A local function that reads state.
+    function: bool,
+    /// The compiler calls it to read its value.
+    value: bool,
 }
 
 impl LocalHookReturnCollector<'_, '_, '_> {
-    fn direct_accessor(&self, expression: &Expression<'_>) -> Option<SymbolId> {
-        let Expression::Identifier(identifier) = expression.get_inner_expression() else {
-            return None;
-        };
-        identifier_symbol(self.scoping, identifier)
-            .filter(|symbol| self.accessor_symbols.contains(symbol))
+    fn direct_accessor(&self, expression: &Expression<'_>) -> Option<ReturnedAccessor> {
+        match expression.get_inner_expression() {
+            Expression::Identifier(identifier) => {
+                let symbol = identifier_symbol(self.scoping, identifier)
+                    .filter(|symbol| self.accessor_symbols.contains(symbol))?;
+                let function = self.function_symbols.contains(&symbol);
+                let value = !function && !self.runtime_symbols.contains(&symbol);
+                Some(ReturnedAccessor { function, value })
+            }
+            Expression::CallExpression(call) => self
+                .accessor_calls
+                .contains(&(call.span.start, call.span.end))
+                .then_some(ReturnedAccessor {
+                    function: false,
+                    value: false,
+                }),
+            _ => None,
+        }
     }
 
-    fn record_member(&mut self, owner: FunctionId, name: String, symbol: SymbolId) {
+    fn record_member(&mut self, owner: FunctionId, name: String, accessor: ReturnedAccessor) {
         let shape = self.shapes.entry(owner).or_default();
-        if self.function_symbols.contains(&symbol) {
+        if accessor.function {
             shape.functions.insert(name.clone());
-        } else if !self.runtime_symbols.contains(&symbol) {
+        } else if accessor.value {
             shape.managed.insert(name.clone());
         }
         shape.members.insert(name);
@@ -10098,13 +10121,11 @@ impl LocalHookReturnCollector<'_, '_, '_> {
         if !self.hook_functions.contains(&owner) {
             return;
         }
-        if let Some(symbol) = self.direct_accessor(expression) {
-            let function = self.function_symbols.contains(&symbol);
-            let value = !function && !self.runtime_symbols.contains(&symbol);
+        if let Some(accessor) = self.direct_accessor(expression) {
             let shape = self.shapes.entry(owner).or_default();
             shape.direct = true;
-            shape.function |= function;
-            shape.value |= value;
+            shape.function |= accessor.function;
+            shape.value |= accessor.value;
             return;
         }
         match expression.get_inner_expression() {
@@ -10116,13 +10137,13 @@ impl LocalHookReturnCollector<'_, '_, '_> {
                     if property.computed {
                         continue;
                     }
-                    let Some(symbol) = self.direct_accessor(&property.value) else {
+                    let Some(accessor) = self.direct_accessor(&property.value) else {
                         continue;
                     };
                     let Some(name) = property.key.static_name() else {
                         continue;
                     };
-                    self.record_member(owner, name.into_owned(), symbol);
+                    self.record_member(owner, name.into_owned(), accessor);
                 }
             }
             Expression::ArrayExpression(array) => {
@@ -10134,10 +10155,14 @@ impl LocalHookReturnCollector<'_, '_, '_> {
                     ) {
                         continue;
                     }
-                    if let Some(symbol) = self.direct_accessor(element.to_expression()) {
-                        self.record_member(owner, index.to_string(), symbol);
+                    if let Some(accessor) = self.direct_accessor(element.to_expression()) {
+                        self.record_member(owner, index.to_string(), accessor);
                     }
                 }
+            }
+            Expression::CallExpression(call) => {
+                self.forwards
+                    .insert((call.span.start, call.span.end), owner);
             }
             _ => {}
         }
@@ -10169,6 +10194,12 @@ impl<'a> Visit<'a> for LocalHookReturnCollector<'_, '_, '_> {
             return;
         };
         self.stack.push(owner);
+        // `const useTheme = () => useContextAccessor(Theme)`
+        if function.expression
+            && let Some(Statement::ExpressionStatement(body)) = function.body.statements.first()
+        {
+            self.record_return(&body.expression);
+        }
         walk_arrow_function_expression(self, function);
         self.stack.pop();
     }
@@ -10234,6 +10265,11 @@ fn collect_local_hook_return_shapes(
                 .copied()
         })
         .collect();
+    let accessor_calls: BTreeSet<_> = calls
+        .iter()
+        .filter(|call| call.reactive_kind == Some(ReactiveCallKind::Memo))
+        .map(|call| (call.span.start(), call.span.end()))
+        .collect();
     let mut collector = LocalHookReturnCollector {
         scoping,
         function_by_span,
@@ -10241,12 +10277,14 @@ fn collect_local_hook_return_shapes(
         accessor_symbols: &accessor_symbols,
         runtime_symbols: &runtime_symbols,
         function_symbols,
+        accessor_calls: &accessor_calls,
         stack: vec![FunctionId::new(0)],
         shapes: BTreeMap::new(),
+        forwards: BTreeMap::new(),
     };
     collector.visit_program(program);
 
-    let shapes_by_binding: BTreeMap<_, _> = functions
+    let mut shapes_by_binding: BTreeMap<_, _> = functions
         .iter()
         .filter_map(|function| {
             let shape = collector.shapes.get(&function.id)?;
@@ -10256,58 +10294,75 @@ fn collect_local_hook_return_shapes(
             Some((function.binding?, shape.clone()))
         })
         .collect();
+    let shape_of = |call: &CallFact, local: &BTreeMap<BindingId, LocalHookReturnShape>| {
+        let binding = call.binding?;
+        if scoping.symbol_is_mutated(*binding_to_symbol.get(&binding)?) {
+            return None;
+        }
+        if let Some(shape) = local.get(&binding) {
+            return Some(shape.clone());
+        }
+        let import = imports.get(&binding)?;
+        let imported = if let Some(reference) = &call.callee_reference {
+            let path = static_alias_path_from_place(reference, true)?;
+            if path.properties.is_empty() {
+                import.hook_return.as_ref()?
+            } else {
+                import.resolve_hook_member_path(&path.properties)?
+            }
+        } else {
+            import.hook_return.as_ref()?
+        };
+        let members = || {
+            imported
+                .object_properties
+                .iter()
+                .chain(&imported.array_properties)
+        };
+        let is_value = |kind: fict_hir::ImportedReactiveKind| {
+            matches!(
+                kind,
+                fict_hir::ImportedReactiveKind::Signal
+                    | fict_hir::ImportedReactiveKind::Memo
+                    | fict_hir::ImportedReactiveKind::Async
+            )
+        };
+        Some(LocalHookReturnShape {
+            direct: imported.direct_accessor.is_some(),
+            imported: Some(imported.clone()),
+            destructured: false,
+            function: false,
+            functions: BTreeSet::new(),
+            value: imported.direct_accessor.is_some_and(is_value),
+            members: members().map(|member| member.key.clone()).collect(),
+            managed: members()
+                .filter(|member| is_value(member.kind))
+                .map(|member| member.key.clone())
+                .collect(),
+        })
+    };
+    let span = |call: &CallFact| (call.span.start(), call.span.end());
+    // A hook that returns the result of another hook hands over the same accessors.
+    loop {
+        let found: Vec<_> = calls
+            .iter()
+            .filter_map(|call| {
+                let owner = collector.forwards.get(&span(call))?;
+                let binding = functions[owner.as_usize()].binding?;
+                if shapes_by_binding.contains_key(&binding) {
+                    return None;
+                }
+                Some((binding, shape_of(call, &shapes_by_binding)?))
+            })
+            .collect();
+        if found.is_empty() {
+            break;
+        }
+        shapes_by_binding.extend(found);
+    }
     let mut call_shapes: BTreeMap<_, _> = calls
         .iter()
-        .filter_map(|call| {
-            let binding = call.binding?;
-            let callee_symbol = binding_to_symbol.get(&binding)?;
-            if scoping.symbol_is_mutated(*callee_symbol) {
-                return None;
-            }
-            let shape = if let Some(shape) = shapes_by_binding.get(&binding) {
-                shape.clone()
-            } else {
-                let import = imports.get(&binding)?;
-                let imported = if let Some(reference) = &call.callee_reference {
-                    let path = static_alias_path_from_place(reference, true)?;
-                    if path.properties.is_empty() {
-                        import.hook_return.as_ref()?
-                    } else {
-                        import.resolve_hook_member_path(&path.properties)?
-                    }
-                } else {
-                    import.hook_return.as_ref()?
-                };
-                let members = || {
-                    imported
-                        .object_properties
-                        .iter()
-                        .chain(&imported.array_properties)
-                };
-                let is_value = |kind: fict_hir::ImportedReactiveKind| {
-                    matches!(
-                        kind,
-                        fict_hir::ImportedReactiveKind::Signal
-                            | fict_hir::ImportedReactiveKind::Memo
-                            | fict_hir::ImportedReactiveKind::Async
-                    )
-                };
-                LocalHookReturnShape {
-                    direct: imported.direct_accessor.is_some(),
-                    imported: Some(imported.clone()),
-                    destructured: false,
-                    function: false,
-                    functions: BTreeSet::new(),
-                    value: imported.direct_accessor.is_some_and(is_value),
-                    members: members().map(|member| member.key.clone()).collect(),
-                    managed: members()
-                        .filter(|member| is_value(member.kind))
-                        .map(|member| member.key.clone())
-                        .collect(),
-                }
-            };
-            Some(((call.span.start(), call.span.end()), shape))
-        })
+        .filter_map(|call| Some((span(call), shape_of(call, &shapes_by_binding)?)))
         .collect();
     let mut results = HookResultPatternCollector {
         scoping,

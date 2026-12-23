@@ -1217,7 +1217,9 @@ function App() {
 memo, or reactive binding. A primitive stored during one-time component setup is
 a snapshot; for backward compatibility, Providers replay subtrees containing
 such snapshots when `value` changes. Use `useContextAccessor()` to update the
-value without remounting that subtree.
+value without remounting that subtree. State that only a function or getter of
+the value reads does not change the value. Read it in JSX or `$memo`, not in
+setup; see [Context Values](./reactivity-semantics.md#context-values).
 
 ---
 
@@ -1231,6 +1233,22 @@ function useContextAccessor<T>(context: Context<T>): () => T
 
 Provider value updates publish through this accessor without remounting the
 subtree, so descendant state, DOM identity, focus, and scroll are preserved.
+
+```tsx
+const ThemeContext = createContext({ name: 'light', color: 'white' })
+
+function ThemedPanel() {
+  const theme = useContextAccessor(ThemeContext)
+  const { color } = theme() // live
+  return <section class={color}>{theme().name}</section>
+}
+```
+
+Store the accessor in a `const` before you read it in setup.
+`const { color } = useContextAccessor(ThemeContext)()` reads the value only once
+and reports `FICT-R006`. A custom hook returns the accessor (`theme`) or values
+derived from it. Returning `theme()` hands over the value of setup and reports
+`FICT-H002`.
 
 ---
 
