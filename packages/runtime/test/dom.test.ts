@@ -2506,6 +2506,34 @@ describe('DOM Module', () => {
 
         expect((result as HTMLDivElement).innerHTML).toBe('<strong>Bold</strong>')
       })
+
+      it.each([
+        ['object', (html: () => string | null) => reactive(() => ({ __html: html() }))],
+        ['value', (html: () => string | null) => ({ __html: reactive(html) })],
+        [
+          'optional object',
+          (html: () => string | null) => reactive(() => html() && { __html: html() }),
+        ],
+      ])('updates raw HTML from a reactive %s', async (_, bind) => {
+        const html = createSignal<string | null>('<i>off</i>')
+        const host = document.createElement('div')
+        const dispose = render(
+          () => ({ type: 'div', props: { dangerouslySetInnerHTML: bind(html) }, key: undefined }),
+          host,
+        )
+        const element = host.firstElementChild!
+        expect(element.innerHTML).toBe('<i>off</i>')
+
+        html('<b>on</b>')
+        await tick()
+        expect(element.innerHTML).toBe('<b>on</b>')
+
+        html(null)
+        await tick()
+        expect(element.innerHTML).toBe('')
+
+        dispose()
+      })
     })
 
     describe('Prefix prop handling', () => {

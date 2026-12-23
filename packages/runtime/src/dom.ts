@@ -28,6 +28,7 @@ import {
   bindRef,
   isReactive,
   parseDOMEvent,
+  setProp,
   setProperty,
   setCustomElementProp,
   reflectedAttributeSetter,
@@ -1101,15 +1102,19 @@ function applyProps(
       continue
     }
 
-    // dangerouslySetInnerHTML
-    if (key === 'dangerouslySetInnerHTML' && value && typeof value === 'object') {
-      const htmlValue = (value as { __html?: string }).__html
-      if (htmlValue !== undefined) {
-        if (isReactive(htmlValue)) {
-          createAttributeBinding(el, 'innerHTML', htmlValue as () => unknown, setInnerHTML)
-        } else {
-          el.innerHTML = htmlValue
+    // dangerouslySetInnerHTML: the object and its `__html` can both be reactive.
+    if (key === 'dangerouslySetInnerHTML') {
+      type RawHTML = { __html?: unknown } | null | undefined
+      const html = (value as RawHTML)?.__html
+      if (isReactive(value) || isReactive(html)) {
+        const read = (): RawHTML => {
+          const source = (isReactive(value) ? value() : value) as RawHTML
+          const html = source?.__html
+          return source && { __html: isReactive(html) ? html() : html }
         }
+        createRenderBinding(read, next => setProp(el, key, next))
+      } else if (html !== undefined) {
+        setProp(el, key, value)
       }
       continue
     }
@@ -1189,16 +1194,6 @@ const setAttribute: AttributeSetter = (el: Element, key: string, value: unknown)
     writeDOMAttribute(el, key, attributeValue(key, value), false)
   }
   syncFormAttribute(el, key)
-}
-
-/**
- * Set innerHTML on an element (used for dangerouslySetInnerHTML)
- */
-const setInnerHTML: AttributeSetter = (el: Element, _key: string, value: unknown): void => {
-  const next = value == null ? '' : String(value)
-  const node = el as HTMLElement
-  if (node.innerHTML === next) return
-  node.innerHTML = next
 }
 
 // ============================================================================
