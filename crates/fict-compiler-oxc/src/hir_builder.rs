@@ -1746,6 +1746,7 @@ struct Builder<'source, 'semantic> {
     ordered_declarations: BTreeSet<oxc::syntax::node::NodeId>,
     settled_state: BTreeSet<SymbolId>,
     stateful_hook_calls: BTreeSet<(u32, u32)>,
+    hook_calls: BTreeSet<SourceSpan>,
     reactive_namespace_sources: BTreeMap<BindingId, String>,
     unavailable_metadata_sources: BTreeSet<String>,
     configured_scope_names: BTreeSet<String>,
@@ -1992,6 +1993,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             ordered_declarations: BTreeSet::new(),
             settled_state: BTreeSet::new(),
             stateful_hook_calls: BTreeSet::new(),
+            hook_calls: BTreeSet::new(),
             reactive_namespace_sources,
             unavailable_metadata_sources,
             configured_scope_names: option_names,
@@ -4199,6 +4201,9 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             }
             self.stateful_hook_calls
                 .insert((call.span.start(), call.span.end()));
+            if call.reactive_kind.is_none() {
+                self.hook_calls.insert(call.span);
+            }
             if let Some(binding) = call
                 .direct_variable_binding
                 // The accessor of `useContextAccessor` is known from its import.
@@ -6700,6 +6705,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             resource_input_snapshots: self.resource_input_snapshots,
             derivations: self.derivations,
             replayed_hooks: self.replayed_hooks,
+            hook_calls: self.hook_calls,
             synchronous_reads: self.synchronous_reads,
             known_edits: self.known_edits,
             live_regions: self.live_regions,

@@ -1017,6 +1017,18 @@ impl<'a> LetSnapshots<'_, 'a> {
                 | AstKind::YieldExpression(_)
                 | AstKind::JSXElement(_)
                 | AstKind::JSXFragment(_) => return false,
+                // A hook runs once, before the derivation creates the container.
+                AstKind::CallExpression(call)
+                    if self.runs_once(call)
+                        && container.names.iter().any(|&name| {
+                            self.semantic.symbol_references(name).any(|read| {
+                                let read = self.semantic.nodes().get_node(read.node_id());
+                                call.span.contains_inclusive(read.kind().span())
+                            })
+                        }) =>
+                {
+                    return false;
+                }
                 AstKind::IdentifierReference(id) => {
                     if let Some(name) = identifier_symbol(self.semantic.scoping(), id)
                         && name != symbol

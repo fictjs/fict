@@ -1601,6 +1601,8 @@ pub struct HirFile {
     /// Hooks without state of their own whose only uses are direct calls in this file. Each call
     /// runs again when an input changes, so what these hooks return stays live.
     pub replayed_hooks: std::collections::BTreeSet<BindingId>,
+    /// Calls of all other hooks. Setup runs each of them once, whatever contains the call.
+    pub hook_calls: std::collections::BTreeSet<crate::SourceSpan>,
     /// Values returned by hooks that read reactive state inside a function that setup runs for
     /// them, as `total()` or `items.map(scale)` do. Callers get a one-time snapshot.
     pub returned_reads: std::collections::BTreeSet<crate::SourceSpan>,

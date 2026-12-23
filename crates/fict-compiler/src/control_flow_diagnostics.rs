@@ -197,7 +197,7 @@ fn component_root_diagnostics(emit: Option<&EmitProgram>) -> Vec<Diagnostic> {
 
 /// Report expressions that call a hook and read the accessor it returns in one step. The call can
 /// only run during setup, so nothing reads the accessor again. An accessor that the runtime creates,
-/// as in `useContextAccessor(Theme)()`, is the same case. JSX evaluates that expression again.
+/// as in `useContextAccessor(Theme)()`, is the same case. JSX reads both of them again.
 fn inline_hook_read_diagnostics(file: &HirFile, emit: Option<&EmitProgram>) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     for emitted in emit.into_iter().flat_map(|emit| &emit.functions) {
@@ -298,7 +298,6 @@ fn inline_hook_read_diagnostics(file: &HirFile, emit: Option<&EmitProgram>) -> V
             });
         let created = created
             .into_iter()
-            .filter(|&(_, span)| !within(&rendered, span))
             .map(|(value, span)| {
                 (
                     value,
@@ -308,7 +307,7 @@ fn inline_hook_read_diagnostics(file: &HirFile, emit: Option<&EmitProgram>) -> V
                 )
             });
         for (value, span, message, help) in hooks.chain(created) {
-            if !consumed.contains(&value) || within(&excluded, span) {
+            if !consumed.contains(&value) || within(&excluded, span) || within(&rendered, span) {
                 continue;
             }
             diagnostics.push(

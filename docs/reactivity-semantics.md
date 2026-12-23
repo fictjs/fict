@@ -274,7 +274,8 @@ changes:
 A caller keeps the accessors live by declaring the result, a destructured member, or one selected
 member: `const { total } = useCart()` and `const total = useCart().total` both work. An expression
 that calls the hook and reads the accessor in one step, such as `useCart().total + 1` or
-`useContextAccessor(Theme)().color`, reads it only during setup and reports `FICT-R006`.
+`useContextAccessor(Theme)().color`, reads it only during setup and reports `FICT-R006`. In JSX the
+same expression stays live: the hook still runs once, during setup, and JSX reads the accessor again.
 
 Functions and getters are different from accessors. `const { total } = useCart()` with
 `total: () => sum(items)` gives you a function that reads the current value each time it runs, so

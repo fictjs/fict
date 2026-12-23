@@ -384,6 +384,70 @@ test('a hook that runs again with its reader does not make setup writes live', a
   }
 })
 
+test('a hook inside an expression that is computed again runs once', async () => {
+  // The hook has state of its own, so another call after setup throws.
+  const hook = `let own=$state(1);runs++;$effect(()=>{void own});
+    return {pre:'a',add:v=>v+1,list:[1,2,3],count:()=>runs}`
+  const module = 'let runs=0;const Show=props=><b>{props.value}{props.children}</b>;'
+  const own = 'let n=$state(1);bump=()=>{n++};'
+  for (const [setup, output, expected] of [
+    ['const value=useValue().pre+n', 'value', ['a1', 'a2']],
+    ['const value=`${useValue()?.pre}-${n}`', 'value', ['a-1', 'a-2']],
+    ['const value=useValue().add(n)', 'value', ['2', '3']],
+    ['const value=useValue().list.filter(i=>i>n).join()', 'value', ['2,3', '3']],
+    ['const value={at:useValue().pre+n}', 'value.at', ['a1', 'a2']],
+    ['const {a,b}={a:useValue().pre,b:n}', 'a+b', ['a1', 'a2']],
+    ['const value=useValue().pre+n+useValue().pre', 'value', ['a1a', 'a2a']],
+    ['const first=1,value=useSum(first)+n', 'value', ['2', '3']],
+    ['let plus=1;const value=useSum(plus)+n+plus;plus=5', 'value+plus', ['8', '9']],
+    ['const value=[n];value.push(useValue().pre)', 'value.join()', ['1,a', '2,a']],
+    [
+      'const next=n+1;const value=useValue().pre+next;const twice=value+value',
+      'twice',
+      ['a2a2', 'a3a3'],
+    ],
+    ['', 'useValue().pre+n', ['a1', 'a2']],
+    ['', 'useValue().list.map(i=>i*n).join()', ['1,2,3', '2,4,6']],
+    ['', '<Show value={useValue().pre+n}/>', ['a1', 'a2']],
+    ['', '<Show>{useValue().pre+n}</Show>', ['a1', 'a2']],
+    ['', '<><i>{n}</i>{useValue().pre+n}</>', ['1a1', '2a2']],
+  ]) {
+    const useSum = 'function useSum(v){let own=$state(1);$effect(()=>{void own});return v}'
+    const view = output.startsWith('<') ? output : `<p>{${output}}</p>`
+    const source = `import {$state,$effect,render} from 'fict';let root;let bump=()=>{};
+      export const update=()=>bump();${module}${useSum}
+      function useValue(){${hook}}
+      function App(){${own}${setup};return ${view}}
+      export function mount(host){root=host;return render(()=><App/>,host)}
+      export function observe(){return root.textContent+' '+runs}`
+    const calls = source.split('useValue()').length - 2
+    await assertLive(
+      source,
+      expected.map(text => `${text} ${calls}`),
+    )
+  }
+  // JSX reads the accessor that these hooks return, and that is no call of the hook.
+  for (const hook of ['const v=box.v;return v', 'const v=$memo(()=>box.v);return v'])
+    await assertLive(
+      `import {$store,$memo,render} from 'fict';let root;${box}export const update=()=>{box.v++};
+      function useValue(){${hook}}function App(){const value=useValue();return <p>{value}</p>}
+      export function mount(host){root=host;return render(()=><App/>,host)}
+      export function observe(){return root.textContent}`,
+      ['1', '2'],
+    )
+})
+
+test('a hook that comes from another module runs once inside an expression', async () => {
+  const hook = `let own=$state(1);bump=()=>{own++;notify?.()};const twice=own*2;
+    return {pre:'a',own,twice,read:()=>own}`
+  const caller = 'let n=$state(1);const value=useValue(()=>{n++}).pre+n'
+  await assertLiveAcrossModules({ hook, caller, output: 'value' }, ['a1', 'a2'])
+  // JSX reads the accessors of the result again.
+  for (const output of ['useValue().own', 'useValue().twice/2', 'useValue().read()'])
+    for (const check of [assertLive, assertLiveAcrossModules])
+      await check({ hook, caller: '', output }, ['1', '2'])
+})
+
 test('hook results that cannot become stale are accepted', async () => {
   const caller = 'const value=useValue()'
   for (const [source, expected] of [

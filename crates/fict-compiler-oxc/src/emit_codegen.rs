@@ -62,6 +62,7 @@ mod control_flow_region;
 mod derived_inline;
 mod full_optimizer;
 mod getter_cache;
+mod hook_calls;
 mod html_table;
 mod jsx_derived_inline;
 mod named_evaluation;
@@ -335,6 +336,7 @@ pub fn emit_program_with_trace(
         diagnostics: Vec::new(),
     };
     rewriter.visit_program(&mut program);
+    hook_calls::hoist(&allocator, &mut program, emit, &identities);
     if let Some(local) = &rewriter.vnode_scope_local {
         let span = Span::new(0, 0);
         let value = Expression::new_object_expression(
@@ -1454,8 +1456,10 @@ fn creation_rewrites(
                     );
                     continue;
                 };
-                // An inlined initializer would lose the locals and edits of its declaration.
+                // An inlined initializer would lose the locals and edits of its declaration, and a
+                // hook in it would run after the hooks below.
                 let inline = emit.optimize
+                    && !hook_calls::inside(emit, span)
                     && function.kind != FunctionKind::Hook
                     && helper.is_some()
                     && kept_locals.is_empty()

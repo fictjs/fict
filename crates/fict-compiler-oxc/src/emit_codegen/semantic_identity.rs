@@ -230,7 +230,7 @@ impl SemanticIdentities {
         collector.bindings
     }
 
-    fn pattern_temporary_name(&self, purpose: &str, span: Span) -> String {
+    pub(super) fn pattern_temporary_name(&self, purpose: &str, span: Span) -> String {
         let preferred = format!("__fict_{purpose}_{}", span.start);
         if !self.reserved_names.contains(&preferred) {
             return preferred;

@@ -654,7 +654,7 @@ when setup runs a closure that the function stored. A closure that the function 
 delays (`const stop = listen(() => save(count))`) is accepted. An initializer that is itself an assignment
 (`const result = (total = count)`) and an expression that calls a hook and reads the returned accessor
 or store in one step (`useCart().total + 1`, `usePosts().loading`, `useContextAccessor(Theme)().color`)
-also keep the value of setup.
+also keep the value of setup, except in JSX, which reads the result of the hook again.
 
 **Impact:** Opt-out builds permit these shapes, but they do not guarantee that the result remains
 reactive. A predicate may be evaluated only during component setup. For example,

@@ -452,6 +452,7 @@ fn lower_program(
         preview_plan: None,
         strict_rejected: false,
         local_hook_returns: local_hook_returns.clone(),
+        hook_calls: hir.hook_calls.clone(),
         jsx_getter_bindings: jsx_getters.bindings.into_iter().collect(),
         jsx_getter_calls: jsx_getters.calls.into_iter().collect(),
         jsx_getter_members: jsx_getters.members.into_iter().collect(),

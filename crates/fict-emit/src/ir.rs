@@ -4,7 +4,7 @@ use fict_hir::{
     Projection, RegionId, SourceSpan, SsaName, SyntaxFragmentId, TemplateId, UpdateOperator,
     ValueId,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{RuntimeFamily, RuntimeHelper};
 use fict_reactivity::StructurizeAnalysis;
@@ -1141,6 +1141,8 @@ pub struct EmitProgram {
     pub strict_rejected: bool,
     /// Same-module hook return shapes consumed while building this plan.
     pub local_hook_returns: BTreeMap<BindingId, ImportedHookReturn>,
+    /// Hook calls that setup runs once. Codegen moves them out of code that runs again.
+    pub hook_calls: BTreeSet<SourceSpan>,
     /// Sorted semantic identities whose JSX value reads need a deferred consumer.
     /// This includes transparent component props objects, which require no read rewrite.
     pub jsx_getter_bindings: Vec<BindingId>,

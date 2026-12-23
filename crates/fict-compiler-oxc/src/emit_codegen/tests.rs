@@ -85,6 +85,7 @@ fn effect_program(source: &str) -> EmitProgram {
         preview_plan: None,
         strict_rejected: false,
         local_hook_returns: Default::default(),
+        hook_calls: Default::default(),
         jsx_getter_bindings: Vec::new(),
         jsx_getter_calls: Vec::new(),
         jsx_getter_members: Vec::new(),
