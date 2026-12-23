@@ -194,6 +194,7 @@ this as an error.
 
 - Cleanup runs before the next execution and when the component is destroyed.
 - Cleanup undoes what a run did, so state, props and derived values that the effect read still have the values that the run saw, even if one change runs the effect twice or removes the component. Everything else has the value from before the change when the effect runs again, and the current value when the component is destroyed. Properties of a `$store` always have their current value. Copy a value into a local of the effect if cleanup needs exactly that one.
+- An effect that writes state it has read runs again, until a run leaves that state unchanged. Return after the write if the rest should not run twice: `if (page > last) { page = last; return }`. If every run changes the state, [cycle protection](./cycle-protection.md) stops the effect.
 - Avoid `async/await` inside `$effect`; for async work, use `resource`.
 - Dependencies are tracked automatically; no dependency arrays needed.
 

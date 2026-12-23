@@ -238,6 +238,34 @@ test('an effect that runs twice for one change ends what each run started', asyn
   )
 })
 
+test('an effect that writes state it has read always runs again', async () => {
+  const cases = [
+    ['', 'idle ready'],
+    ["log('now '+status);", 'idle now ready ready'],
+    ["log('now '+label);", 'idle now ready! ready'],
+    ['show();', 'idle show ready ready'],
+  ]
+  for (const [rest, lines] of cases) {
+    const setup = `let status=$state('idle');const label=status+'!';
+      const show=()=>{log('show '+status)};
+      $effect(()=>{log(status);if(status==='idle'){status='ready';${rest}}});
+      return <p>{status}</p>`
+    assert.deepEqual(await run({ setup }), [`${lines} [ready]`], rest)
+  }
+  // A return after the write leaves the rest to the next run.
+  const setup = `let page=$state(1);let last=$state(9);
+    actions.page=value=>{page=value};actions.last=value=>{last=value};
+    $effect(()=>{if(page>last){page=last;return}log('load '+page);return()=>{log('stop '+page)}});
+    return <p>{page}</p>`
+  assert.deepEqual(
+    await run({ setup }, [
+      ['page', 7],
+      ['last', 3],
+    ]),
+    ['load 1 [1]', 'stop 1 load 7 [7]', 'stop 7 load 3 [3]'],
+  )
+})
+
 test('effects of suspended content start when it is shown', async () => {
   const module = `function Data({n}){const data=$async(()=>load(n));const ref=createRef();
       $effect(()=>{log('ref'+ref.current?.textContent+ref.current?.isConnected)});

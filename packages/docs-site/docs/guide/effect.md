@@ -103,7 +103,19 @@ Only synchronous reads establish dependencies. An `async` effect callback return
 
 ## Avoid write cycles
 
-An effect that reads and writes the same dependency can schedule itself indefinitely:
+An effect that writes state it has read runs again, so its last run has seen the final state. Return after the write if the rest of the effect should wait for that run:
+
+```tsx
+$effect(() => {
+  if (page > lastPage) {
+    page = lastPage
+    return
+  }
+  loadPage(page)
+})
+```
+
+An effect that changes the state in every run schedules itself indefinitely:
 
 ```tsx
 // Avoid

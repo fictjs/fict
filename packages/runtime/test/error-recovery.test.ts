@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
+import { resetCycleProtectionStateForTests, setCycleProtectionOptions } from '../src/cycle-guard'
+import { createPostEffect } from '../src/effect'
+import { createEffect, createMemo, createRoot, onCleanup, untrack } from '../src/index'
 import {
   __resetReactiveState,
   batch as rawBatch,
@@ -90,6 +93,155 @@ describe('effect self-write convergence', () => {
 
     expect(seen[seen.length - 1]).toBe(1)
     expect(y()).toBe(1)
+  })
+
+  describe('when something reads the new value before the run ends', () => {
+    type Values = { value: () => number; double: () => number }
+    const readers: [string, (values: Values) => void][] = [
+      ['nothing', () => {}],
+      ['the effect', ({ value }) => value()],
+      ['the effect without tracking', ({ value }) => untrack(value)],
+      ['a memo', ({ double }) => untrack(double)],
+      ['a nested effect', ({ value }) => rawEffect(() => void value())],
+      ['a flush of other effects', () => rawBatch(() => {})],
+    ]
+    const effects = { createEffect, createPostEffect }
+
+    for (const [kind, create] of Object.entries(effects)) {
+      it.each(readers)(`re-runs a ${kind} after a read by %s`, async (_, read) => {
+        for (const during of ['first run', 'update']) {
+          __resetReactiveState()
+          const value = rawSignal(0)
+          const start = rawSignal(during === 'first run')
+          const seen: number[] = []
+          const { dispose } = createRoot(() => {
+            const double = createMemo(() => value() * 2)
+            createEffect(() => void value())
+            create(() => {
+              if (!start()) return
+              const current = value()
+              seen.push(current)
+              if (current < 3) {
+                value(current + 1)
+                read({ value, double })
+              }
+            })
+          })
+
+          rawBatch(() => start(true))
+          await tick()
+
+          expect(seen, during).toEqual([0, 1, 2, 3])
+          dispose()
+        }
+      })
+    }
+
+    it('runs the cleanup of every run with the value of that run', async () => {
+      __resetReactiveState()
+      const page = rawSignal(1)
+      const last = rawSignal(9)
+      const log: string[] = []
+      const { dispose } = createRoot(() => {
+        createEffect(() => {
+          if (page() > last()) page(last())
+          log.push(`load ${page()}`)
+          onCleanup(() => {
+            log.push(`stop ${page()}`)
+          })
+        })
+      })
+
+      rawBatch(() => page(7))
+      expect(log.splice(0)).toEqual(['load 1', 'stop 1', 'load 7'])
+      rawBatch(() => last(3))
+      // The run that saw page 7 is over, and the state it left behind gets a run of its own.
+      expect(log.splice(0)).toEqual(['stop 7', 'load 3', 'stop 3', 'load 3'])
+      dispose()
+      expect(log).toEqual(['stop 3'])
+    })
+
+    it.each(Object.entries(effects))(
+      're-runs a %s that notified a nested effect before it read the state',
+      async (_, create) => {
+        __resetReactiveState()
+        const progress = rawSignal(0)
+        const value = rawSignal(0)
+        const seen: number[] = []
+        let runs = 0
+        const { dispose } = createRoot(() => {
+          create(() => {
+            createEffect(() => void progress())
+            progress(++runs)
+            const current = value()
+            seen.push(current)
+            if (current < 3) value(current + 1)
+          })
+        })
+
+        await tick()
+        expect(seen).toEqual([0, 1, 2, 3])
+        rawBatch(() => value(9))
+        expect(seen).toEqual([0, 1, 2, 3, 9])
+        dispose()
+      },
+    )
+
+    it('does not re-run an effect that reads the state only after it wrote it', () => {
+      __resetReactiveState()
+      const count = rawSignal(1)
+      const total = rawSignal(0)
+      const seen: number[] = []
+
+      rawEffect(() => {
+        total(count() * 10)
+        seen.push(total())
+      })
+      rawBatch(() => count(2))
+      rawBatch(() => count(3))
+
+      expect(seen).toEqual([10, 20, 30])
+    })
+
+    it('does not re-run an effect that wrote back the value it had read', () => {
+      __resetReactiveState()
+      const go = rawSignal(0)
+      const busy = rawSignal(false)
+      let runs = 0
+
+      rawEffect(() => {
+        go()
+        if (busy()) return
+        runs++
+        busy(true)
+        busy(false)
+      })
+      rawBatch(() => go(1))
+
+      expect(runs).toBe(2)
+    })
+
+    it('stops an effect that never leaves the state alone', () => {
+      __resetReactiveState()
+      setCycleProtectionOptions({ devMode: true, maxFlushCyclesPerMicrotask: 50 })
+      try {
+        const start = rawSignal(false)
+        const count = rawSignal(0)
+        let runs = 0
+
+        rawEffect(() => {
+          if (!start()) return
+          runs++
+          count(count() + 1)
+          count()
+        })
+
+        expect(() => rawBatch(() => start(true))).toThrow('flush-budget-exceeded')
+        expect(runs).toBeLessThanOrEqual(51)
+      } finally {
+        resetCycleProtectionStateForTests()
+      }
+    })
   })
 })
 

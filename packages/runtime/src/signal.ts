@@ -1523,9 +1523,12 @@ function updateComputed<T>(c: ComputedNode<T>): boolean {
  * a follow-up run the self-write would be silently dropped and the effect
  * would diverge from committed state. The cycle guard still bounds runaway
  * self-write loops.
+ *
+ * A read before the run ends commits the write, so the source is clean then.
+ * Only the dirty flag that the run got from that read still tells of it.
  */
-function requeueSelfNotifiedEffect(e: EffectNode): void {
-  e.flags = Flags.Pending
+function requeueSelfNotifiedEffect(e: EffectNode, flags: number): void {
+  e.flags = flags & (Flags.Dirty | Flags.Pending)
   queueEffect(e, transitions && transitions.active ? Priority.Low : Priority.High)
   scheduleFlush()
 }
@@ -1614,7 +1617,9 @@ function runEffectInRoot(e: EffectNode): void {
     }
     e.flags = Flags.Watching
     purgeDeps(e)
-    if ((ranFlags & Flags.SelfNotified) === Flags.SelfNotified) requeueSelfNotifiedEffect(e)
+    if ((ranFlags & Flags.SelfNotified) === Flags.SelfNotified) {
+      requeueSelfNotifiedEffect(e, ranFlags)
+    }
   } catch (err) {
     activeSub = prevSub
     if (e.disposed) e.depsTail = undefined
@@ -1845,7 +1850,9 @@ function signalOper<T>(this: SignalNode<T>, value?: T): T | void {
 /** Scopes own nested effects but only an enclosing computation can subscribe. */
 export function getSignalSubscriber(): ReactiveNode | undefined {
   let sub = activeSub
-  while (sub !== undefined && !(sub.flags & (Flags.Mutable | Flags.Watching))) {
+  // A running effect that has notified a nested effect is queued before it, and
+  // so no longer has Watching set.
+  while (sub !== undefined && !(sub.flags & (Flags.Mutable | Flags.WatchingRunning))) {
     sub = sub.subs?.sub
   }
   return sub
@@ -2221,7 +2228,7 @@ export function runInitialEffect(e: EffectNode, releaseUnobserved?: EffectCleanu
   }
   if (didThrow) throw thrown
   if ((e.flags & Flags.SelfNotified) === Flags.SelfNotified) {
-    requeueSelfNotifiedEffect(e)
+    requeueSelfNotifiedEffect(e, e.flags)
   }
 
   if (releaseUnobserved && e.deps === undefined && !releaseUnobserved.cleanups) {

@@ -491,6 +491,8 @@ $effect(() => {
    - When any `deps` change, after all DOM bindings of that change:
      1. Call previously recorded cleanup (if any)
      2. Execute `fn` again, record new cleanup
+   - When `fn` changes one of its `deps` after it read it, the effect runs again in the same way, whether
+     or not something reads the new value before `fn` returns.
 
 The compiler emits `__fictUsePostEffect` in components and hooks, and `createPostEffect` elsewhere. A
 setup statement that reads state, such as `console.log(count)`, is not a `$effect`: it runs in its place

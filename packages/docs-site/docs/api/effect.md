@@ -66,6 +66,8 @@ When state decides whether the element of a ref is rendered, read that state bef
 
 The callback runs synchronously. Reactive reads performed during that run become dependencies. It may return a cleanup function.
 
+If the callback writes state that it has read, the effect runs again, until a run leaves that state unchanged.
+
 Cleanup runs:
 
 1. before a dependency-triggered re-execution; and
