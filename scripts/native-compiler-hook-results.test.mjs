@@ -21,9 +21,9 @@ const app = ({ caller, output }) => `function App(){${caller};return <p>{String(
 
 /** `hook` is the body of `useValue`, `caller` the setup of the component that renders `output`. */
 function program({ module = '', hook = '', ...component }) {
-  return `import {$state,$store,$memo,createMemo,untrack,render} from 'fict';
+  return `import {$state,$store,$memo,$effect,createMemo,untrack,render} from 'fict';
     let root;let bump=()=>{};export const update=()=>bump();${module}
-    function useValue(){${hook}}
+    function useValue(notify){${hook}}
     ${app(component)}`
 }
 
@@ -60,7 +60,7 @@ async function assertLive(source, expected) {
 /** Compiles the hook as a module of its own. The caller only knows the metadata of that module. */
 function transformModules({ hook, ...component }) {
   const dependency = transform(`import {$state,$store,$memo} from 'fict';
-    export let bump=()=>{};export function useValue(){${hook}}`)
+    export let bump=()=>{};export function useValue(notify){${hook}}`)
   const metadata = {
     request: './hook',
     resolvedId: '/hook.ts',
@@ -69,7 +69,7 @@ function transformModules({ hook, ...component }) {
     fingerprint: 'sha256:hook',
   }
   const caller = transform(
-    `import {$memo,render} from 'fict';import {useValue,bump} from './hook';
+    `import {$state,$effect,$memo,render} from 'fict';import {useValue,bump} from './hook';
     let root;export const update=()=>bump();${app(component)}`,
     true,
     [metadata],
@@ -287,9 +287,112 @@ test('one expression cannot call a hook and read the accessor that it returns', 
   )
 })
 
+const box = 'const box=$store({v:1,in:{v:1}});'
+const change = 'bump=()=>{box.v++;box.in.v++};'
+
+test('a store that a hook returns stays live for every kind of caller', async () => {
+  for (const [returned, caller, output] of [
+    ['box', 'const value=useValue()', 'value.v'],
+    ['box', 'const {v}=useValue()', 'v'],
+    ['box', 'const value=useValue();const next=value.in.v+0', 'next'],
+    ['box', 'const value=useValue();const {v}=value;let next=1;if(v>1)next=2', 'next'],
+    ['{box}', 'const {box}=useValue();const next=box.v+0', 'next'],
+    ['{box}', 'const value=useValue();const {in:{v}}=value.box', 'v'],
+    ['{page:{box}}', 'const {page}=useValue();const next=page.box.v', 'next'],
+    ['[box]', 'const [box]=useValue();const next=box.in.v+0', 'next'],
+  ])
+    for (const source of [
+      { hook: `${box}${change}return ${returned}`, caller, output },
+      { module: box, hook: `${change}return ${returned}`, caller, output },
+    ]) {
+      await assertLive(source, ['1', '2'])
+      if (!source.module) await assertLiveAcrossModules(source, ['1', '2'])
+    }
+})
+
+test('setup cannot take a member of a store in the expression that calls the hook', async () => {
+  for (const [returned, member] of [
+    ['box', 'v'],
+    ['box', 'in.v'],
+    ['{box}', 'box.v'],
+    ['[box]', '[0].v'],
+  ]) {
+    const path = member.startsWith('[') ? member : `.${member}`
+    const source = { hook: `${box}${change}return ${returned}`, output: 'value' }
+    for (const caller of [
+      `const value=useValue()${path}`,
+      `const value=useValue()${path}+0`,
+      `let value=0;value=useValue()${path}`,
+    ])
+      assertReported({ ...source, caller }, 'FICT-R006')
+    const [dependency, caller] = transformModules({
+      ...source,
+      caller: `const value=useValue()${path}`,
+    })
+    assert.deepEqual(errors(dependency), [])
+    assert.deepEqual(
+      errors(caller).map(d => d.code),
+      ['FICT-R006'],
+      path,
+    )
+    const later = `const result=useValue();const value=result${path}+0`
+    await assertLive({ ...source, caller: later }, ['1', '2'])
+  }
+  const module = `${box}function useBox(){${change}$effect(()=>{box.v});return box}`
+  const caller = 'const value=useValue()'
+  assertReported({ module, hook: 'return useBox().v', caller, output: 'value' }, 'FICT-H002')
+})
+
+test('setup reads a function or getter of a hook once, also over module state', async () => {
+  for (const [hook, read] of [
+    ['const v=box.v;return {get v(){return v}}', 'result.v'],
+    ['const v=box.v;return {v:()=>v}', 'result.v()'],
+    ['track(box.v);return {v:()=>box.v}', 'result.v()'],
+  ]) {
+    const source = { module: `${box}const track=v=>v;`, hook: change + hook }
+    for (const caller of [
+      `const value=${read}+0`,
+      `const items=[${read}];const value=items.map(v=>v+0)`,
+      `const box={at:${read}+0};const value=box.at`,
+    ])
+      assertReported(
+        { ...source, caller: `const result=useValue();${caller}`, output: 'value' },
+        'FICT-R006',
+      )
+    await assertLive({ ...source, caller: 'const result=useValue()', output: read }, ['1', '2'])
+  }
+})
+
+test('a hook that runs again with its reader does not make setup writes live', async () => {
+  for (const [returned, caller] of [
+    ['box', 'const {v}=useValue()'],
+    ['{v:box.v}', 'const {v}=useValue()'],
+    ['[box.v]', 'const [v]=useValue()'],
+  ]) {
+    const source = { module: `${box}export const inc=()=>{box.v++};`, hook: `return ${returned}` }
+    for (const [setup, output] of [
+      ['let y=0;y=v*1', 'y'],
+      ['const y=[];y.push(v*1)', 'y[0]'],
+      ['const y={v:0};y.v=v*1', 'y.v'],
+    ])
+      assertReported({ ...source, caller: `${change}${caller};${setup}`, output }, 'FICT-R006')
+    for (const setup of ['let y=1;if(v>1)y=2', 'let y;switch(v){case 1:y=1;break;default:y=2}'])
+      await assertLive({ ...source, caller: `${change}${caller};${setup}`, output: 'y' }, [
+        '1',
+        '2',
+      ])
+  }
+})
+
 test('hook results that cannot become stale are accepted', async () => {
   const caller = 'const value=useValue()'
   for (const [source, expected] of [
+    // Nothing in this file writes the store.
+    [{ module: box, hook: 'return box', caller, output: 'value.v' }, ['1', '1']],
+    [
+      { module: `${box}const useBox=()=>box;`, caller: 'const b=useBox()', output: 'b.v' },
+      ['1', '1'],
+    ],
     // An explicit read asks for the current value.
     [{ hook: `${state}return n()`, caller, output: 'value' }, ['1', '1']],
     [{ hook: `${state}return {v:n()}`, caller, output: 'value.v' }, ['1', '1']],

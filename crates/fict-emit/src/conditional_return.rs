@@ -1,14 +1,17 @@
 mod setup_writes;
 use crate::{
-    EmitOperation, EmitTemporary, EmitTemporaryId, RuntimeHelper, name_allocator::NameAllocator,
+    EmitOperation, EmitTemporary, EmitTemporaryId, ReactiveSlot, ReactiveSlotKind, RuntimeHelper,
+    name_allocator::NameAllocator,
 };
 use fict_hir::{
     BlockId, FunctionKind, HirFile, HirFunction, HirInstructionKind, LiteralValue, Origin,
-    OriginKind, PlaceBase, SourceSpan, TerminatorKind, UnaryOperator, ValueId, ValueKind,
+    OriginKind, PlaceBase, RuntimeBindingKind, SourceSpan, TerminatorKind, UnaryOperator, ValueId,
+    ValueKind,
 };
 use fict_reactivity::{StructuredConstruct, StructuredConstructKind, StructurizeAnalysis};
 pub(crate) use setup_writes::ReplayBindings;
 use std::collections::BTreeSet;
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_conditional_returns(
     hir: &HirFile,
     function: &HirFunction,
@@ -16,11 +19,13 @@ pub(crate) fn lower_conditional_returns(
     replay: &std::cell::OnceCell<ReplayBindings>,
     temporaries: &mut Vec<EmitTemporary>,
     names: &mut NameAllocator,
+    slots: &[ReactiveSlot],
     operations: &mut Vec<EmitOperation>,
 ) {
     if function.kind != FunctionKind::Component {
         return;
     }
+    let mut expressions = Vec::new();
     let mut plans = Vec::new();
     for block in &function.blocks {
         let TerminatorKind::Return { value: Some(value) } = block.terminator.kind else {
@@ -40,18 +45,14 @@ pub(crate) fn lower_conditional_returns(
         let Some(test_span) = function.values[test.as_usize()].origin.primary_span else {
             continue;
         };
-        if reactive_test(hir, function, operations, test_span)
+        if reactive_test(hir, function, slots, operations, test_span)
             && let Some(consequent) =
                 renderable_return_value(hir, function, Some(*consequent), instruction.origin)
             && let Some(alternate) =
                 renderable_return_value(hir, function, Some(*alternate), instruction.origin)
             && consequent != alternate
         {
-            plans.push((
-                instruction.origin,
-                false,
-                exact_control_flow_coverage(instruction.origin),
-            ));
+            expressions.push((block.id, instruction.origin));
         }
     }
     let mut dynamic_blocks = BTreeSet::new();
@@ -100,7 +101,7 @@ pub(crate) fn lower_conditional_returns(
             && function.values[test.as_usize()]
                 .origin
                 .primary_span
-                .is_some_and(|span| reactive_test(hir, function, operations, span))
+                .is_some_and(|span| reactive_test(hir, function, slots, operations, span))
             && let Some((consequent, consequent_blocks)) =
                 returned_renderable(hir, function, consequent)
             && let Some((alternate, alternate_blocks)) =
@@ -117,11 +118,17 @@ pub(crate) fn lower_conditional_returns(
         if !construct_returns(function, construct) {
             continue;
         }
-        let Some((returned, story_blocks)) =
-            returned_renderable_story(hir, function, construct.header)
-        else {
-            continue;
+        let mut story = ReturnStory {
+            hir,
+            function,
+            active: BTreeSet::new(),
+            blocks: BTreeSet::new(),
+            returned: BTreeSet::new(),
         };
+        if !story.visit(construct.header) {
+            continue;
+        }
+        let story_blocks = story.blocks;
         if hint.origin.primary_span.is_some_and(|span| {
             replay
                 .get_or_init(|| ReplayBindings::new(hir))
@@ -129,8 +136,8 @@ pub(crate) fn lower_conditional_returns(
         }) {
             continue;
         }
-        if returned.len() > 1
-            && story_has_reactive_control(hir, function, operations, &story_blocks)
+        if story.returned.len() > 1
+            && story_has_reactive_control(hir, function, slots, operations, &story_blocks)
         {
             plans.push((
                 hint.origin,
@@ -140,7 +147,14 @@ pub(crate) fn lower_conditional_returns(
             dynamic_blocks.extend(story_blocks);
         }
     }
-    for (origin, track_branch_reads, covered_control_flow) in plans {
+    // Inside another statement, `return a ? <X /> : <Y />` is reactive as the root of the component.
+    let expressions = expressions
+        .into_iter()
+        .filter(|(block, origin)| {
+            !dynamic_blocks.contains(block) && !inside_statement(function, *origin)
+        })
+        .map(|(_, origin)| (origin, false, exact_control_flow_coverage(origin)));
+    for (origin, track_branch_reads, covered_control_flow) in expressions.chain(plans) {
         let id = EmitTemporaryId::new(u32::try_from(temporaries.len()).unwrap_or(u32::MAX));
         temporaries.push(EmitTemporary {
             id,
@@ -166,6 +180,18 @@ fn construct_returns(function: &HirFunction, construct: &StructuredConstruct) ->
             function.blocks[block.as_usize()].terminator.kind,
             TerminatorKind::Return { .. }
         )
+    })
+}
+
+fn inside_statement(function: &HirFunction, origin: Origin) -> bool {
+    let statements = function
+        .blocks
+        .iter()
+        .filter_map(|block| block.source_hint.as_ref()?.origin.primary_span);
+    origin.primary_span.is_some_and(|span| {
+        statements
+            .into_iter()
+            .any(|outer| outer.start() <= span.start() && span.end() <= outer.end())
     })
 }
 
@@ -225,9 +251,11 @@ pub(crate) fn use_dynamic_branch_helpers(
         }
     }
 }
+
 fn reactive_test(
     hir: &HirFile,
     function: &HirFunction,
+    slots: &[ReactiveSlot],
     operations: &[EmitOperation],
     test_span: SourceSpan,
 ) -> bool {
@@ -270,15 +298,26 @@ fn reactive_test(
                     && function.locals[local.as_usize()]
                         .binding
                         .is_some_and(|binding| {
-                            hir.runtime_bindings
+                            slots.iter().any(|slot| {
+                                slot.binding == Some(binding)
+                                    && matches!(
+                                        slot.kind,
+                                        ReactiveSlotKind::Store | ReactiveSlotKind::Resource
+                                    )
+                            }) || hir
+                                .runtime_bindings
                                 .binary_search_by_key(&binding, |fact| fact.binding)
                                 .is_ok_and(|index| {
-                                    hir.runtime_bindings[index].kind
-                                        == fict_hir::RuntimeBindingKind::Container
+                                    matches!(
+                                        hir.runtime_bindings[index].kind,
+                                        RuntimeBindingKind::Accessor
+                                            | RuntimeBindingKind::Container
+                                    )
                                 })
                         }))
         })
 }
+
 fn jsx_value(function: &HirFunction, value: ValueId) -> bool {
     function
         .instruction_for_result(value)
@@ -352,110 +391,66 @@ fn returned_renderable(
     }
 }
 
-fn returned_renderable_story(
-    hir: &HirFile,
-    function: &HirFunction,
-    start: BlockId,
-) -> Option<(BTreeSet<RenderableReturnValue>, BTreeSet<BlockId>)> {
-    fn visit(
-        hir: &HirFile,
-        function: &HirFunction,
-        block_id: BlockId,
-        active: &mut BTreeSet<BlockId>,
-        complete: &mut BTreeSet<BlockId>,
-        blocks: &mut BTreeSet<BlockId>,
-        returned: &mut BTreeSet<RenderableReturnValue>,
-    ) -> bool {
-        if complete.contains(&block_id) {
-            return true;
+/// The blocks that a statement with a `return` leads to, and everything that they can return.
+struct ReturnStory<'h> {
+    hir: &'h HirFile,
+    function: &'h HirFunction,
+    active: BTreeSet<BlockId>,
+    blocks: BTreeSet<BlockId>,
+    returned: BTreeSet<RenderableReturnValue>,
+}
+
+impl ReturnStory<'_> {
+    /// Whether every path from `block` ends with something that can be rendered.
+    fn visit(&mut self, block: BlockId) -> bool {
+        if !self.blocks.insert(block) {
+            return !self.active.contains(&block);
         }
-        if !active.insert(block_id) {
-            return false;
-        }
-        blocks.insert(block_id);
-        let Some(block) = function.blocks.get(block_id.as_usize()) else {
-            active.remove(&block_id);
-            return false;
-        };
-        let valid = match &block.terminator.kind {
-            TerminatorKind::Return { value } => {
-                let Some(value) =
-                    renderable_return_value(hir, function, *value, block.terminator.origin)
-                else {
-                    active.remove(&block_id);
-                    return false;
-                };
-                returned.insert(value);
-                true
-            }
-            TerminatorKind::Goto { target } => {
-                visit(hir, function, *target, active, complete, blocks, returned)
-            }
+        self.active.insert(block);
+        let terminator = &self.function.blocks[block.as_usize()].terminator;
+        let valid = match &terminator.kind {
+            TerminatorKind::Return { value } => self.returns(*value, terminator.origin),
+            TerminatorKind::Goto { target } => self.visit(*target),
             TerminatorKind::Branch {
                 consequent,
                 alternate,
                 ..
-            } => {
-                visit(
-                    hir,
-                    function,
-                    *consequent,
-                    active,
-                    complete,
-                    blocks,
-                    returned,
-                ) && visit(
-                    hir, function, *alternate, active, complete, blocks, returned,
-                )
-            }
-            TerminatorKind::Switch { cases, .. }
-                if cases.iter().any(|case| case.test.is_none()) =>
-            {
-                cases.iter().all(|case| {
-                    visit(
-                        hir,
-                        function,
-                        case.target,
-                        active,
-                        complete,
-                        blocks,
-                        returned,
-                    )
-                })
+            } => self.visit(*consequent) && self.visit(*alternate),
+            TerminatorKind::Switch { cases, .. } => {
+                cases.iter().any(|case| case.test.is_none())
+                    && cases.iter().all(|case| self.visit(case.target))
             }
             TerminatorKind::Throw { .. }
             | TerminatorKind::ForIn { .. }
             | TerminatorKind::ForOf { .. }
-            | TerminatorKind::Switch { .. }
             | TerminatorKind::Try { .. }
             | TerminatorKind::Unreachable => false,
         };
-        active.remove(&block_id);
-        if valid {
-            complete.insert(block_id);
-        }
+        self.active.remove(&block);
         valid
     }
 
-    let mut active = BTreeSet::new();
-    let mut complete = BTreeSet::new();
-    let mut blocks = BTreeSet::new();
-    let mut returned = BTreeSet::new();
-    visit(
-        hir,
-        function,
-        start,
-        &mut active,
-        &mut complete,
-        &mut blocks,
-        &mut returned,
-    )
-    .then_some((returned, blocks))
+    fn returns(&mut self, value: Option<ValueId>, origin: Origin) -> bool {
+        let instruction = value.and_then(|value| self.function.instruction_for_result(value));
+        if let Some(HirInstructionKind::Conditional {
+            consequent,
+            alternate,
+            ..
+        }) = instruction.map(|instruction| &instruction.kind)
+        {
+            return self.returns(Some(*consequent), origin)
+                && self.returns(Some(*alternate), origin);
+        }
+        let value = renderable_return_value(self.hir, self.function, value, origin);
+        self.returned.extend(value);
+        value.is_some()
+    }
 }
 
 pub(crate) fn story_has_reactive_control(
     hir: &HirFile,
     function: &HirFunction,
+    slots: &[ReactiveSlot],
     operations: &[EmitOperation],
     blocks: &BTreeSet<BlockId>,
 ) -> bool {
@@ -477,7 +472,14 @@ pub(crate) fn story_has_reactive_control(
             | TerminatorKind::Unreachable => Vec::new(),
         };
         controls.into_iter().any(|control| {
-            reactive_control_value(hir, function, operations, control, &mut BTreeSet::new())
+            reactive_control_value(
+                hir,
+                function,
+                slots,
+                operations,
+                control,
+                &mut BTreeSet::new(),
+            )
         })
     })
 }
@@ -485,6 +487,7 @@ pub(crate) fn story_has_reactive_control(
 fn reactive_control_value(
     hir: &HirFile,
     function: &HirFunction,
+    slots: &[ReactiveSlot],
     operations: &[EmitOperation],
     value: ValueId,
     visited: &mut BTreeSet<ValueId>,
@@ -495,7 +498,7 @@ fn reactive_control_value(
     if function.values[value.as_usize()]
         .origin
         .primary_span
-        .is_some_and(|span| reactive_test(hir, function, operations, span))
+        .is_some_and(|span| reactive_test(hir, function, slots, operations, span))
     {
         return true;
     }
@@ -503,8 +506,8 @@ fn reactive_control_value(
         .instruction_for_result(value)
         .is_some_and(|instruction| match instruction.kind {
             HirInstructionKind::Binary { left, right, .. } => {
-                reactive_control_value(hir, function, operations, left, visited)
-                    || reactive_control_value(hir, function, operations, right, visited)
+                reactive_control_value(hir, function, slots, operations, left, visited)
+                    || reactive_control_value(hir, function, slots, operations, right, visited)
             }
             _ => false,
         })

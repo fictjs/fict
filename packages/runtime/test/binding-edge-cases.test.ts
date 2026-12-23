@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   batch,
   createEffect,
+  createMemo,
   createRoot,
   onDestroy,
   onMount,
@@ -4035,6 +4036,44 @@ describe('Binding Edge Cases', () => {
       expect(container.querySelector('div')).not.toBe(firstDiv)
 
       dispose()
+    })
+
+    it('keeps the value of a memo that only its branch reads', async () => {
+      const id = createSignal(1)
+      const failed = createSignal(false)
+      const requests: number[] = []
+      const request = createMemo(() => {
+        requests.push(id())
+        return { failed }
+      })
+
+      const { marker, dispose, flush } = createConditional(
+        () => true,
+        () => (request().failed() ? `failed ${id()}` : `loaded ${id()}`),
+        createElement,
+        undefined,
+        undefined,
+        undefined,
+        { trackBranchReads: true },
+      )
+      container.appendChild(marker)
+      flush?.()
+      expect(container.textContent).toBe('loaded 1')
+
+      failed(true)
+      await tick()
+      expect(container.textContent).toBe('failed 1')
+      expect(requests).toEqual([1])
+
+      id(2)
+      await tick()
+      expect(container.textContent).toBe('failed 2')
+      expect(requests).toEqual([1, 2])
+
+      dispose()
+      failed(false)
+      await tick()
+      expect(requests).toEqual([1, 2])
     })
 
     it('does not double-run side effects when remount fallback is needed', async () => {

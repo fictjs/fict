@@ -951,7 +951,15 @@ fn classify_call(call: &fict_hir::CallInstruction) -> Option<ReactiveExportKind>
         (Some(FictMacroKind::Async), _) => Some(ReactiveExportKind::Async),
         (_, Some(ReactiveCallKind::Memo)) => Some(ReactiveExportKind::Memo),
         (_, Some(ReactiveCallKind::AsyncMemo)) => Some(ReactiveExportKind::AsyncAccessor),
-        (_, Some(ReactiveCallKind::Store)) => Some(ReactiveExportKind::Store),
+        // The members of both results are live.
+        (
+            _,
+            Some(
+                ReactiveCallKind::Store
+                | ReactiveCallKind::Resource
+                | ReactiveCallKind::ResourceRead,
+            ),
+        ) => Some(ReactiveExportKind::Store),
         _ => None,
     }
 }
@@ -1321,16 +1329,19 @@ fn classify_hook_slot(
             }
         }
     }
-    if let Some(initializer) = stable_read_initializer(function, value) {
-        let shape = hook_slot_for_value(
+    let mut slot = |value| {
+        hook_slot_for_value(
             file,
             function,
             analysis,
             known_bindings,
             known_hooks,
-            initializer,
+            value,
             visiting,
-        );
+        )
+    };
+    if let Some(initializer) = stable_read_initializer(function, value) {
+        let shape = slot(initializer);
         visiting.remove(&value);
         return shape;
     }
@@ -1343,22 +1354,20 @@ fn classify_hook_slot(
         ) => {
             // An opaque ordinary spread nested in a plain field has no published offsets.
             // Inspect its values for known accessors instead of inferring a top-level layout.
-            let mut nested = |value| {
-                hook_slot_for_value(
-                    file,
-                    function,
-                    analysis,
-                    known_bindings,
-                    known_hooks,
-                    value,
-                    visiting,
-                ) != HookSlotShape::Plain
+            // A literal that holds stores has live members, as a store does. A spread copies them.
+            let mut live = false;
+            let mut conflicts = |value, spread: bool| match slot(value) {
+                HookSlotShape::Plain => false,
+                HookSlotShape::Accessor(ReactiveExportKind::Store) if !spread => {
+                    live = true;
+                    false
+                }
+                _ => true,
             };
-            let contains_accessor = match structure {
+            let conflict = match structure {
                 HirInstructionKind::Array { elements } => elements.iter().any(|item| match item {
-                    ArrayElement::Value(value) | ArrayElement::Spread { value, .. } => {
-                        nested(*value)
-                    }
+                    ArrayElement::Value(value) => conflicts(*value, false),
+                    ArrayElement::Spread { value, .. } => conflicts(*value, true),
                     ArrayElement::Hole(_) => false,
                 }),
                 HirInstructionKind::Object { entries } => entries.iter().any(|entry| match entry {
@@ -1367,9 +1376,9 @@ fn classify_hook_slot(
                         kind: ObjectPropertyKind::Init,
                         prototype_setter: false,
                         ..
-                    } => nested(*value),
+                    } => conflicts(*value, false),
                     ObjectEntry::Spread { value, .. } => {
-                        nested(*value)
+                        conflicts(*value, true)
                             || !is_replayed(file, function)
                                 && runs_reactive_function(file, function, *value)
                     }
@@ -1377,8 +1386,10 @@ fn classify_hook_slot(
                 }),
                 _ => unreachable!(),
             };
-            if contains_accessor {
+            if conflict {
                 HookSlotShape::Conflict
+            } else if live {
+                HookSlotShape::Accessor(ReactiveExportKind::Store)
             } else {
                 HookSlotShape::Plain
             }
@@ -1400,39 +1411,10 @@ fn classify_hook_slot(
             consequent,
             alternate,
             ..
-        }) => merge_hook_slots(
-            hook_slot_for_value(
-                file,
-                function,
-                analysis,
-                known_bindings,
-                known_hooks,
-                *consequent,
-                visiting,
-            ),
-            hook_slot_for_value(
-                file,
-                function,
-                analysis,
-                known_bindings,
-                known_hooks,
-                *alternate,
-                visiting,
-            ),
-        ),
-        Some(HirInstructionKind::Sequence { values }) => {
-            values.last().map_or(HookSlotShape::Plain, |value| {
-                hook_slot_for_value(
-                    file,
-                    function,
-                    analysis,
-                    known_bindings,
-                    known_hooks,
-                    *value,
-                    visiting,
-                )
-            })
-        }
+        }) => merge_hook_slots(slot(*consequent), slot(*alternate)),
+        Some(HirInstructionKind::Sequence { values }) => values
+            .last()
+            .map_or(HookSlotShape::Plain, |value| slot(*value)),
         Some(HirInstructionKind::Binary {
             operator:
                 operator @ (BinaryOperator::LogicalAnd
@@ -1442,15 +1424,7 @@ fn classify_hook_slot(
             right,
         }) => {
             let mut operand = |operand| {
-                let slot = hook_slot_for_value(
-                    file,
-                    function,
-                    analysis,
-                    known_bindings,
-                    known_hooks,
-                    operand,
-                    visiting,
-                );
+                let slot = slot(operand);
                 if !is_replayed(file, function) && is_value_read(file, function, operand, slot) {
                     HookSlotShape::Snapshot(function.values[value.as_usize()].origin.primary_span)
                 } else {

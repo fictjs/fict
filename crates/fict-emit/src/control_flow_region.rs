@@ -7,8 +7,8 @@ use fict_hir::{
 use fict_reactivity::{StructuredConstructKind, StructurizeAnalysis};
 
 use crate::{
-    ControlFlowRegionOutput, EmitOperation, EmitTemporary, EmitTemporaryId, RuntimeHelper,
-    name_allocator::NameAllocator,
+    ControlFlowRegionOutput, EmitOperation, EmitTemporary, EmitTemporaryId, ReactiveSlot,
+    RuntimeHelper, name_allocator::NameAllocator,
 };
 
 /// Lower the conservative subset of statement control flow whose assigned locals escape the
@@ -21,6 +21,7 @@ pub(crate) fn lower_control_flow_regions(
     control_flow: &StructurizeAnalysis,
     temporaries: &mut Vec<EmitTemporary>,
     names: &mut NameAllocator,
+    slots: &[ReactiveSlot],
     operations: &mut Vec<EmitOperation>,
 ) {
     if !matches!(function.kind, FunctionKind::Component | FunctionKind::Hook)
@@ -146,6 +147,7 @@ pub(crate) fn lower_control_flow_regions(
             && !crate::conditional_return::story_has_reactive_control(
                 hir,
                 function,
+                slots,
                 operations,
                 &story_blocks,
             )

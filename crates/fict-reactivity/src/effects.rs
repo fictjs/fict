@@ -1295,9 +1295,15 @@ fn callback_disposition(
                 (Some(FictMacroKind::Async), _, 0) | (_, Some(ReactiveCallKind::AsyncMemo), 0) => {
                     CallbackDisposition::Reactive(fict_hir::ReactiveScopeKind::AsyncCallback)
                 }
-                (_, Some(ReactiveCallKind::Resource | ReactiveCallKind::ResourceRead), _) => {
-                    CallbackDisposition::Resource
-                }
+                (
+                    _,
+                    Some(
+                        ReactiveCallKind::ResourceHandle
+                        | ReactiveCallKind::Resource
+                        | ReactiveCallKind::ResourceRead,
+                    ),
+                    _,
+                ) => CallbackDisposition::Resource,
                 (_, Some(ReactiveCallKind::Selector), _) => CallbackDisposition::Selector,
                 _ => CallbackDisposition::EscapesUnknown,
             }

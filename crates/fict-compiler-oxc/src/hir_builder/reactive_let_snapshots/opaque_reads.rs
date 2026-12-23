@@ -51,15 +51,22 @@ impl<'a> LetSnapshots<'_, 'a> {
     /// Whether evaluating `expr` may run a function that reads reactive state without a call that
     /// the read analysis follows.
     pub(super) fn opaque_read(&self, expr: &Expression<'a>) -> bool {
-        if self.collecting_reads.get() {
-            return false;
-        }
+        !self.collecting_reads.get() && self.opaque_reads(expr).found
+    }
+
+    /// Whether `expr` calls a hook and reads a member of the store that it returns.
+    pub(super) fn reads_called_hook(&self, expr: &Expression<'a>) -> bool {
+        self.opaque_reads(expr).called
+    }
+
+    fn opaque_reads(&self, expr: &Expression<'a>) -> OpaqueReads<'_, '_, 'a> {
         let mut visitor = OpaqueReads {
             analysis: self,
             found: false,
+            called: false,
         };
         visitor.visit_expression(expr);
-        visitor.found
+        visitor
     }
 
     /// Whether running a function body evaluates such an expression.
@@ -67,6 +74,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         let mut visitor = OpaqueReads {
             analysis: self,
             found: false,
+            called: false,
         };
         visitor.visit_function_body(body);
         visitor.found
@@ -529,6 +537,8 @@ fn is_event_name(name: &str) -> bool {
 struct OpaqueReads<'c, 's, 'a> {
     analysis: &'c LetSnapshots<'s, 'a>,
     found: bool,
+    /// Whether a hook runs in the expression that reads its result.
+    called: bool,
 }
 
 impl<'a> OpaqueReads<'_, '_, 'a> {
@@ -655,7 +665,9 @@ impl<'a> Visit<'a> for OpaqueReads<'_, '_, 'a> {
                 self.analysis
                     .member_may_read(member.object(), vec![key], PropertyKind::Get);
         }
-        self.found |= self.analysis.has_defined_reader(member.object())
+        self.called |= self.analysis.reads_called_store(member);
+        self.found |= self.called
+            || self.analysis.has_defined_reader(member.object())
             || self.analysis.runs_opaque_getter(member);
         walk::walk_member_expression(self, member);
     }

@@ -2446,11 +2446,15 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         // Return accessors were previously known only to emit-time read rewrites.
         // Seed the core dependency graph with their existing runtime representation
         // before derived declarations and effect advisories are planned.
+        let known: BTreeSet<_> = self.runtime_bindings.iter().map(|f| f.binding).collect();
         for (&symbol, shape) in &reactive_symbols.hook_return_shapes {
             if shape.destructured || shape.direct && shape.imported.is_some() {
                 continue;
             }
-            if let Some(&binding) = self.symbol_to_binding.get(&symbol) {
+            // `const session = useSession()` can be another name of a store of this module.
+            if let Some(&binding) = self.symbol_to_binding.get(&symbol)
+                && !known.contains(&binding)
+            {
                 self.runtime_bindings.push(fict_hir::RuntimeBindingFact {
                     binding,
                     kind: if shape.direct {
@@ -10076,7 +10080,8 @@ struct LocalHookReturnCollector<'facts, 'semantic, 'reactive> {
     accessor_symbols: &'reactive BTreeSet<SymbolId>,
     runtime_symbols: &'reactive BTreeSet<SymbolId>,
     function_symbols: &'reactive BTreeSet<SymbolId>,
-    /// Calls that create a manual accessor: `useContextAccessor(Theme)`.
+    /// Calls that create a manual accessor, as `useContextAccessor(Theme)`, or an object with live
+    /// members, as `users.read(id)`.
     accessor_calls: &'reactive BTreeSet<(u32, u32)>,
     stack: Vec<FunctionId>,
     shapes: BTreeMap<FunctionId, LocalHookReturnShape>,
@@ -10114,6 +10119,27 @@ impl LocalHookReturnCollector<'_, '_, '_> {
         }
     }
 
+    /// The same for a member of the result. A literal that holds a store has live members.
+    fn member_accessor(&self, value: &Expression<'_>) -> Option<ReturnedAccessor> {
+        let live = |value| {
+            self.member_accessor(value)
+                .filter(|accessor| !accessor.function && !accessor.value)
+        };
+        match value.get_inner_expression() {
+            Expression::ObjectExpression(object) => {
+                object.properties.iter().find_map(|entry| match entry {
+                    OxcObjectPropertyKind::ObjectProperty(property) => live(&property.value),
+                    OxcObjectPropertyKind::SpreadProperty(_) => None,
+                })
+            }
+            Expression::ArrayExpression(array) => array
+                .elements
+                .iter()
+                .find_map(|element| live(element.as_expression()?)),
+            value => self.direct_accessor(value),
+        }
+    }
+
     fn record_member(&mut self, owner: FunctionId, name: String, accessor: ReturnedAccessor) {
         let shape = self.shapes.entry(owner).or_default();
         if accessor.function {
@@ -10145,7 +10171,7 @@ impl LocalHookReturnCollector<'_, '_, '_> {
                     if property.computed {
                         continue;
                     }
-                    let Some(accessor) = self.direct_accessor(&property.value) else {
+                    let Some(accessor) = self.member_accessor(&property.value) else {
                         continue;
                     };
                     let Some(name) = property.key.static_name() else {
@@ -10163,7 +10189,7 @@ impl LocalHookReturnCollector<'_, '_, '_> {
                     ) {
                         continue;
                     }
-                    if let Some(accessor) = self.direct_accessor(element.to_expression()) {
+                    if let Some(accessor) = self.member_accessor(element.to_expression()) {
                         self.record_member(owner, index.to_string(), accessor);
                     }
                 }
@@ -10275,7 +10301,17 @@ fn collect_local_hook_return_shapes(
         .collect();
     let accessor_calls: BTreeSet<_> = calls
         .iter()
-        .filter(|call| call.reactive_kind == Some(ReactiveCallKind::Memo))
+        .filter(|call| {
+            matches!(
+                call.reactive_kind,
+                Some(
+                    ReactiveCallKind::Memo
+                        | ReactiveCallKind::Store
+                        | ReactiveCallKind::Resource
+                        | ReactiveCallKind::ResourceRead
+                )
+            )
+        })
         .map(|call| (call.span.start(), call.span.end()))
         .collect();
     let mut collector = LocalHookReturnCollector {
@@ -44906,7 +44942,7 @@ fn runtime_reactive_call_classification(
             Some(classified(Some(ReactiveCallKind::Store), None))
         }
         "resource" if matches!(source, "fict" | "fict/plus") => {
-            Some(classified(Some(ReactiveCallKind::Resource), None))
+            Some(classified(Some(ReactiveCallKind::ResourceHandle), None))
         }
         "createMemo"
             if matches!(

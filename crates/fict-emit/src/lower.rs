@@ -606,9 +606,14 @@ fn collect_reactive_binding_sites(
                 (None, Some(ReactiveCallKind::Memo)) => ReactiveSlotKind::Memo,
                 (None, Some(ReactiveCallKind::AsyncMemo)) => ReactiveSlotKind::AsyncAccessor,
                 (None, Some(ReactiveCallKind::Store)) => ReactiveSlotKind::Store,
-                (None, Some(ReactiveCallKind::Resource | ReactiveCallKind::ResourceRead)) => {
-                    ReactiveSlotKind::Resource
-                }
+                (
+                    None,
+                    Some(
+                        ReactiveCallKind::ResourceHandle
+                        | ReactiveCallKind::Resource
+                        | ReactiveCallKind::ResourceRead,
+                    ),
+                ) => ReactiveSlotKind::Resource,
                 (None, Some(ReactiveCallKind::Selector)) => ReactiveSlotKind::Selector,
                 (None, None) => {
                     match hook_direct(hir, local_hook_returns, call).map(|(_, kind)| kind) {
@@ -1311,7 +1316,9 @@ fn lower_function(
                 }
                 ReactiveSiteKind::Runtime(ReactiveCallKind::Store) => ReactiveSlotKind::Store,
                 ReactiveSiteKind::Runtime(
-                    ReactiveCallKind::Resource | ReactiveCallKind::ResourceRead,
+                    ReactiveCallKind::ResourceHandle
+                    | ReactiveCallKind::Resource
+                    | ReactiveCallKind::ResourceRead,
                 ) => ReactiveSlotKind::Resource,
                 ReactiveSiteKind::Runtime(ReactiveCallKind::Selector) => ReactiveSlotKind::Selector,
             },
@@ -2045,6 +2052,7 @@ fn lower_function(
             replay,
             &mut temporaries,
             &mut temporary_names,
+            &slots,
             &mut operations,
         );
     }
@@ -2057,6 +2065,7 @@ fn lower_function(
         &control_flow,
         &mut temporaries,
         &mut temporary_names,
+        &slots,
         &mut operations,
     );
     let context = operations

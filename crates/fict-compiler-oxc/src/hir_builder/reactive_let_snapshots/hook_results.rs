@@ -29,13 +29,59 @@ impl<'a> LetSnapshots<'_, 'a> {
                     .contains_key(&(call.span.start, call.span.end)))
     }
 
+    /// Whether the call is a hook that runs once, whatever its setup reads. The compiler repeats a
+    /// hook without state of its own, as it does with any other function.
+    pub(super) fn runs_once(&self, call: &CallExpression<'a>) -> bool {
+        self.setup_only.contains(&(call.span.start, call.span.end))
+    }
+
     /// Whether the pattern that declares `symbol` takes a live value out of the result of `call`.
     pub(super) fn takes_accessor(&self, symbol: SymbolId, call: &CallExpression<'a>) -> bool {
         let span = source_span(call.span);
         if self.hooks.contains(&span) {
-            return self.names_accessor(symbol);
+            return self.names_accessor(symbol) || self.stays_live(call, &[]);
         }
         self.containers.contains(&span) || callable(self.semantic, &call.callee).is_none()
+    }
+
+    /// Whether the result of a hook, or its member `keys`, is an accessor or a store. What a
+    /// declaration takes out of it is a derived value.
+    fn stays_live(&self, call: &CallExpression<'a>, keys: &[String]) -> bool {
+        let shape = self.accessors.calls.get(&(call.span.start, call.span.end));
+        shape.is_some_and(|shape| {
+            if shape.direct {
+                return !shape.function;
+            }
+            keys.last()
+                .is_some_and(|key| shape.members.contains(key) && !shape.functions.contains(key))
+        })
+    }
+
+    /// Whether `member` belongs to a store that a hook returns in the same expression, as in
+    /// `usePosts().loading`. The hook runs once, so nothing reads the member again.
+    pub(super) fn reads_called_store(&self, member: &MemberExpression<'a>) -> bool {
+        let mut keys = vec![literal_members::member_key(self.semantic, member)];
+        let mut object = member.object().get_inner_expression();
+        while let Some(member) = object.as_member_expression() {
+            keys.push(literal_members::member_key(self.semantic, member));
+            object = member.object().get_inner_expression();
+        }
+        let Expression::CallExpression(call) = object else {
+            return false;
+        };
+        let shape = self.accessors.calls.get(&(call.span.start, call.span.end));
+        self.hooks.contains(&source_span(call.span))
+            && shape.is_some_and(|shape| {
+                if shape.direct {
+                    return !shape.value && !shape.function;
+                }
+                let live = |key: &String| {
+                    shape.members.contains(key)
+                        && !shape.managed.contains(key)
+                        && !shape.functions.contains(key)
+                };
+                keys.len() > 1 && keys.last().and_then(Option::as_ref).is_some_and(live)
+            })
     }
 
     /// Whether a pattern takes an accessor, and not a function, out of the result of a hook.
@@ -58,7 +104,7 @@ impl<'a> LetSnapshots<'_, 'a> {
             return false;
         };
         let Some(function) = callable(self.semantic, &call.callee) else {
-            return self.outside_hook_reads(call)
+            return self.outside_hook_reads(call, keys)
                 || self.provided_member_may_read(call, keys, kind);
         };
         // A recursive function adds nothing to what its other results do.
@@ -137,8 +183,10 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     /// Whether the call gives a function that reads state to a hook of another file. The functions
     /// and getters of its result can run that function.
-    fn outside_hook_reads(&self, call: &'a CallExpression<'a>) -> bool {
-        self.hooks.contains(&source_span(call.span)) && self.receives_readers(&call.arguments)
+    fn outside_hook_reads(&self, call: &'a CallExpression<'a>, keys: &[String]) -> bool {
+        self.hooks.contains(&source_span(call.span))
+            && !self.stays_live(call, keys)
+            && self.receives_readers(&call.arguments)
     }
 
     pub(super) fn receives_readers(&self, arguments: &'a [Argument<'a>]) -> bool {

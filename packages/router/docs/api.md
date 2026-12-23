@@ -754,12 +754,16 @@ const getUser = query(
 // Usage
 function UserProfile({ id }: { id: string }) {
   const user = getUser(id) // Returns reactive accessor
+  const status = user.status()
 
-  if (user.loading()) return <p>Loading...</p>
-  if (user.status() === 'error') return <p>Could not load the user.</p>
+  if (status === 'pending') return <p>Loading...</p>
+  if (status === 'error') return <p>Could not load the user.</p>
   return <h1>{user()?.name}</h1>
 }
 ```
+
+Read the state into a `const` before you branch on it, as above. A condition that calls the accessor
+itself (`if (user.loading()) return ...`) reports `FICT-R006` under `strictGuarantee`.
 
 **Parameters:**
 

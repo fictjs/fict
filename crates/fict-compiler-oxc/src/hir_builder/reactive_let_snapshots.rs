@@ -206,6 +206,7 @@ impl Builder<'_, '_> {
                 .filter(|call| call.hook.is_some())
                 .map(|call| call.span)
                 .collect(),
+            setup_only: &self.stateful_hook_calls,
             tracked_calls: calls
                 .iter()
                 .filter(|call| {
@@ -522,6 +523,8 @@ struct LetSnapshots<'s, 'a> {
     roots: BTreeSet<SymbolId>,
     state: &'s BTreeSet<SymbolId>,
     hooks: BTreeSet<SourceSpan>,
+    /// The hook calls that no derived value may repeat.
+    setup_only: &'s BTreeSet<(u32, u32)>,
     /// Calls that run their callback again when the state that it read changes.
     tracked_calls: BTreeSet<SourceSpan>,
     /// Calls of `$state`, `$effect`, `$memo` and `$async`.
@@ -623,7 +626,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                                         // A function that reads state does not make the
                                         // declaration derived.
                                         && !call.arguments.iter().any(|a| self.is_handed(a.span()))
-                                    || self.follows_source(init, visiting))
+                                    || !self.runs_once(call) && self.follows_source(init, visiting))
                         }
                         Expression::ArrowFunctionExpression(_)
                         | Expression::FunctionExpression(_) => false,
@@ -644,8 +647,8 @@ impl<'a> LetSnapshots<'_, 'a> {
                     };
                     let names = pattern.get_binding_identifiers();
                     let name = names.iter().find(|id| id.symbol_id() == symbol);
-                    // A hook runs once. Its other functions read state only when they are called.
-                    let hook = call.is_some_and(|c| self.hooks.contains(&source_span(c.span)));
+                    // The functions of a hook result read state only when they are called.
+                    let hook = call.is_some_and(|call| self.runs_once(call));
                     call.is_some_and(|call| self.takes_accessor(symbol, call))
                         || !hook
                             && name.is_none_or(|id| {

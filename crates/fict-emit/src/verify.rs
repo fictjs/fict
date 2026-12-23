@@ -1722,9 +1722,11 @@ fn verify_runtime_reactive_site(
         Some(fict_hir::ReactiveCallKind::Memo) => crate::ReactiveSlotKind::Memo,
         Some(fict_hir::ReactiveCallKind::AsyncMemo) => crate::ReactiveSlotKind::AsyncAccessor,
         Some(fict_hir::ReactiveCallKind::Store) => crate::ReactiveSlotKind::Store,
-        Some(fict_hir::ReactiveCallKind::Resource | fict_hir::ReactiveCallKind::ResourceRead) => {
-            crate::ReactiveSlotKind::Resource
-        }
+        Some(
+            fict_hir::ReactiveCallKind::ResourceHandle
+            | fict_hir::ReactiveCallKind::Resource
+            | fict_hir::ReactiveCallKind::ResourceRead,
+        ) => crate::ReactiveSlotKind::Resource,
         Some(fict_hir::ReactiveCallKind::Selector) => crate::ReactiveSlotKind::Selector,
         None => {
             diagnostics.push(emit_error(

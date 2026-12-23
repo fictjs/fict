@@ -1690,10 +1690,10 @@ fn classifies_runtime_reactive_calls_by_import_identity() {
         kinds,
         [
             ReactiveCallKind::Store,
-            ReactiveCallKind::Resource,
+            ReactiveCallKind::ResourceHandle,
             ReactiveCallKind::Selector,
             ReactiveCallKind::Store,
-            ReactiveCallKind::Resource,
+            ReactiveCallKind::ResourceHandle,
             ReactiveCallKind::Selector,
             ReactiveCallKind::Memo,
             ReactiveCallKind::Memo,
@@ -1702,7 +1702,11 @@ fn classifies_runtime_reactive_calls_by_import_identity() {
     for call in calls.iter().filter(|call| {
         matches!(
             call.reactive_kind,
-            Some(ReactiveCallKind::Store | ReactiveCallKind::Resource | ReactiveCallKind::Selector)
+            Some(
+                ReactiveCallKind::Store
+                    | ReactiveCallKind::ResourceHandle
+                    | ReactiveCallKind::Selector
+            )
         )
     }) {
         assert!(matches!(call.host, CallHost::Binding(_)), "{call:?}");

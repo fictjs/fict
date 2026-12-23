@@ -11,6 +11,8 @@ use oxc::ast::ast::{AssignmentExpression, SimpleAssignmentTarget};
 enum Cause {
     Write,
     Opaque,
+    /// `const busy = usePosts().loading`
+    Called,
     /// The initializer reads state, and also changes something that has to change once.
     Ordered,
 }
@@ -25,6 +27,10 @@ impl Cause {
             Cause::Opaque => (
                 "takes the result of code that may read reactive state, but the compiler cannot follow which state it reads; setup runs the code once, so reactive consumers keep a one-time snapshot.",
                 "declare the value as `const value = $memo(() => ...)`, which runs the code again when the state that it reads changes, run the code in JSX, or take an intentional snapshot with untrack(() => ...)",
+            ),
+            Cause::Called => (
+                "takes a member of a hook result in the expression that calls the hook; the hook runs once, so reactive consumers keep a one-time snapshot.",
+                "assign the hook result to a `const` first, then read the member from that `const`",
             ),
             Cause::Ordered => (
                 "takes the result of a function that reads reactive state, but the function or a later statement also changes something else; setup runs the function once, so reactive consumers keep a one-time snapshot.",
@@ -56,8 +62,10 @@ impl<'a> LetSnapshots<'_, 'a> {
             };
             let Some(declarator) = declarator else {
                 for value in returned_values(init).into_iter().filter(|_| hook) {
-                    if !self.proven_read(value) && self.opaque_read(value) {
-                        let (message, help) = Cause::Opaque.describe();
+                    if !self.proven_read(value)
+                        && let Some(cause) = self.opaque_cause(value)
+                    {
+                        let (message, help) = cause.describe();
                         diagnostics.push(snapshot(
                             format!("This hook result {message}"),
                             help,
@@ -102,8 +110,14 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     /// Report the branches of a component or hook that opaque code selects.
     pub(super) fn validate_conditions(&self, diagnostics: &mut Vec<Diagnostic>) {
-        for node in self.semantic.nodes().iter() {
-            let Some(test) = condition(node.kind()) else {
+        let nodes = self.semantic.nodes();
+        for node in nodes.iter() {
+            // `switch (true) { case cart.isEmpty(): return <Empty /> }`
+            let (branch, test) = match node.kind() {
+                AstKind::SwitchCase(case) => (nodes.parent_id(node.id()), case.test.as_ref()),
+                kind => (node.id(), condition(kind)),
+            };
+            let Some(test) = test else {
                 continue;
             };
             let Some(owner) = invocation::owner(self.semantic, node.id()) else {
@@ -112,7 +126,7 @@ impl<'a> LetSnapshots<'_, 'a> {
             if self.owners.contains_key(&self.function_key(owner))
                 && !self.proven_read(test)
                 && self.opaque_read(test)
-                && self.leaves_owner(node.id(), owner)
+                && self.leaves_owner(branch, owner)
             {
                 let (message, help) = Cause::Opaque.describe();
                 diagnostics.push(snapshot(
@@ -160,7 +174,20 @@ impl<'a> LetSnapshots<'_, 'a> {
             Expression::CallExpression(call) if self.containers.contains(&source_span(call.span))
         );
         // A proven read makes the declaration derived, and then the code runs again.
-        (!initial && !self.proven_read(init) && self.opaque_read(init)).then_some(Cause::Opaque)
+        if initial || self.proven_read(init) {
+            return None;
+        }
+        self.opaque_cause(init)
+    }
+
+    fn opaque_cause(&self, value: &Expression<'a>) -> Option<Cause> {
+        self.opaque_read(value).then(|| {
+            if self.reads_called_hook(value) {
+                Cause::Called
+            } else {
+                Cause::Opaque
+            }
+        })
     }
 
     /// Whether the result of `assignment` depends on reactive state other than the state that it

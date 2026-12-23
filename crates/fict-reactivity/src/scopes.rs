@@ -178,7 +178,9 @@ pub fn analyze_reactive_scopes(
             ))
             | ShapeSource::ImportedReactive(ImportedReactiveKind::Resource)
             | ShapeSource::RuntimeReactive(
-                ReactiveCallKind::Resource | ReactiveCallKind::ResourceRead,
+                ReactiveCallKind::ResourceHandle
+                | ReactiveCallKind::Resource
+                | ReactiveCallKind::ResourceRead,
             ) => Some(ReactiveBindingKind::Resource),
             ShapeSource::RuntimeReactive(ReactiveCallKind::Selector)
             | ShapeSource::RuntimeBinding(fict_hir::RuntimeBindingKind::Selector) => {
@@ -598,6 +600,8 @@ fn copies_imported_value(
         return false;
     };
     match kind {
+        // A derived `useSession().user.name` would call the hook again.
+        _ if matches!(place.base, fict_hir::PlaceBase::Value(_)) => false,
         ImportedReactiveKind::Signal | ImportedReactiveKind::Memo | ImportedReactiveKind::Async => {
             !place.projections.is_empty()
         }

@@ -604,12 +604,16 @@ but setup may not: `const text = label + '!'` and `return { label }` in a hook w
 Other statements that depend on state are reported.
 
 **Reactive returns.** `if (loading) return <Spinner />`, `switch` with returns and the equivalent `try`
-form stay live. A condition that combines state with a call the compiler cannot follow
-(`if (count > 0 && maybe()) return ...`) and a guard that throws (`if (props.fail) throw ...`) are
-reported. So are reactive statement branches around value-only returns that have no supported form,
-and every reactive return when `lazyConditional: false` disables the lowering. A component that
-returns a value instead of JSX is a consumer too: a returned expression that mixes its value with
-hook calls, assignments, deletion or suspension reports `FICT-R006`.
+form stay live. The condition can read state, props, a `$store`, what a hook returned, or a request
+(`if (user.loading) return ...` for `const user = users.read(...)`), and the last `return` can choose
+as well (`return error ? <Failure /> : <Page />`). A condition that combines state with a call the
+compiler cannot follow (`if (count > 0 && maybe()) return ...`) and a guard that throws
+(`if (props.fail) throw ...`) are reported. An accessor of a router `query` is such a call
+(`if (user.loading()) return ...`); read it into a `const` first. Also reported are reactive statement
+branches around value-only returns that have no supported form, and every reactive return when
+`lazyConditional: false` disables the lowering. A component that returns a value instead of JSX is a
+consumer too: a returned expression that mixes its value with hook calls, assignments, deletion or
+suspension reports `FICT-R006`.
 
 **Reassigned locals.** A `let` or `var` that is assigned outside such a statement is ordinary
 storage. It is reported when an assignment reads reactive state (`p = Math.min(p, 100)`), or runs
@@ -649,7 +653,8 @@ what the closure answered (`const label = remember('label', () => count * 2)` wi
 when setup runs a closure that the function stored. A closure that the function only registers or
 delays (`const stop = listen(() => save(count))`) is accepted. An initializer that is itself an assignment
 (`const result = (total = count)`) and an expression that calls a hook and reads the returned accessor
-in one step (`useCart().total + 1`, `useContextAccessor(Theme)().color`) also keep the value of setup.
+or store in one step (`useCart().total + 1`, `usePosts().loading`, `useContextAccessor(Theme)().color`)
+also keep the value of setup.
 
 **Impact:** Opt-out builds permit these shapes, but they do not guarantee that the result remains
 reactive. A predicate may be evaluated only during component setup. For example,

@@ -1636,15 +1636,18 @@ function prepareEffect(e: EffectNode): unknown {
   e.flags = Flags.WatchingRunning
   const previous = activeSub
   activeSub = e
+  let value: unknown = skipCommit
   try {
-    const value = e.prepare!()
+    value = e.prepare!()
     if (suspensionUsed && value !== skipCommit) e.asyncSuspension?.release()
-    return e.disposed ? skipCommit : value
+    return e.disposed ? (value = skipCommit) : value
   } finally {
     activeSub = previous
     if (e.disposed) e.depsTail = undefined
     else e.flags = Flags.Watching
-    purgeDeps(e)
+    // A view reads its sources in the commit. It keeps the old ones until then, so that a memo
+    // which only this view reads does not lose its value.
+    if (e.depsTail || value === skipCommit) purgeDeps(e)
   }
 }
 /**

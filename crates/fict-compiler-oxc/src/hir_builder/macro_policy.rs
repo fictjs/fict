@@ -303,6 +303,7 @@ impl Builder<'_, '_> {
                     call.reactive_kind,
                     Some(
                         fict_hir::ReactiveCallKind::AsyncMemo
+                            | fict_hir::ReactiveCallKind::ResourceHandle
                             | fict_hir::ReactiveCallKind::Resource
                             | fict_hir::ReactiveCallKind::ResourceRead
                     )

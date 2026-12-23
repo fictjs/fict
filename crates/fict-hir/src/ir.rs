@@ -959,7 +959,9 @@ pub enum ReactiveCallKind {
     AsyncMemo,
     /// Deep proxy returned by `$store`.
     Store,
-    /// Resource container returned by `resource` or a proven factory's `read` method.
+    /// Factory returned by `resource`.
+    ResourceHandle,
+    /// Resource container returned by the `read` method of a proven factory.
     Resource,
     /// A certified method call with a live request argument.
     ResourceRead,
