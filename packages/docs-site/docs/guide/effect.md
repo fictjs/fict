@@ -82,7 +82,7 @@ The runtime also supports `onCleanup(fn)` inside low-level `createEffect` utilit
 
 Place `$effect` at module top level or the immediate top level of a component. Conditional, looped, or nested `$effect` calls are compile errors.
 
-Only synchronous reads establish dependencies. An `async` effect callback returns a Promise instead of cleanup and is rejected by the public type contract. Passing a closure that reads or writes implicit reactive variables through an unknown Promise boundary also fails strict-guarantee compilation. For request results that update UI, cancellation, cache keys, and Suspense, use [`resource`](/api/resource). Library integrations that require manual Promise control should use explicit accessors such as `createSignal`; see [Async Work](/guide/async).
+Only synchronous reads establish dependencies. An `async` effect callback returns a Promise instead of cleanup and is rejected by the public type contract. A callback that runs later, for example in `.then(...)`, may write state. What only that callback reads is not tracked, so the compiler reports it as `FICT-R005`; read the state into a local before the call. For request results that update UI, cancellation, cache keys, and Suspense, use [`resource`](/api/resource). Library integrations that require manual Promise control should use explicit accessors such as `createSignal`; see [Async Work](/guide/async).
 
 ## Avoid write cycles
 

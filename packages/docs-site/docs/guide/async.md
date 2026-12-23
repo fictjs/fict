@@ -72,7 +72,7 @@ export function createPreferencesSync(initial: Preferences) {
 }
 ```
 
-The synchronous `preferences()` read is tracked. Cleanup aborts obsolete work before the next effect run, and the returned disposer allows an owner to stop the integration. The asynchronous callback captures no implicit reactive values: strict guarantee mode rejects such closures when they escape through Promise callbacks. Model UI-facing async results with `resource` whenever possible.
+The synchronous `preferences()` read is tracked. Cleanup aborts obsolete work before the next effect run, and the returned disposer allows an owner to stop the integration. The asynchronous callback uses only `controller`, which the run created before. A reactive value that only such a late callback reads is not tracked, and the compiler reports that for component state as `FICT-R005`. Model UI-facing async results with `resource` whenever possible.
 
 ## Async transitions
 

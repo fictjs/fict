@@ -51,7 +51,7 @@ Supported `if`, `switch`, conditional, and keyed list shapes become reactive bra
 
 ## The compiler fails closed
 
-Some JavaScript boundaries cannot safely preserve implicit reactivity—for example, sending a reactive value to an unknown callback host. With strict guarantees enabled, the compiler reports the boundary instead of guessing and risking stale behavior.
+You can pass reactive values and callbacks to other functions, because the compiled call runs again when a value changes. Some code cannot stay current: for example, a setup value taken from a function that received a callback over state. With strict guarantees enabled, the compiler reports an error when the UI would keep such an old value.
 
 Typical remedies are to:
 

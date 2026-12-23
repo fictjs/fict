@@ -24,7 +24,7 @@ function Cart({ taxRate }) {
 }
 ```
 
-There is no Fict `$derived` macro. Use ordinary `const` declarations, function calls that the compiler can safely analyze, template strings, destructuring, and native control flow.
+There is no Fict `$derived` macro. Use ordinary `const` declarations, function calls such as `format(price)`, template strings, destructuring, and native control flow.
 
 A local helper can contain the signal read. For example, with
 `const filter = createSignal('all')` from `fict/advanced`, both

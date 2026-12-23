@@ -607,10 +607,11 @@ This way:
 - Only one memo node established (maintainable)
 - Accurately recalculates this block when dependencies change (performance controllable)
 
-The current guarantee boundary is narrower than this lowering strategy: statement-level component
-story blocks emit `FICT-R006` under default `strictGuarantee` and only produce the region in an
-explicit non-production opt-out build. Hook regions are guaranteed when their outputs are consumed
-inside returned closures/accessors; an immediate hook-owner value read is a diagnosed snapshot.
+A block of a component or hook becomes such a region when it does nothing except assign `let` locals
+of the same body. JSX, closures, `$memo` and `$effect` read the current outputs. Setup itself runs
+once, so a statement after the block that reads an output, such as `return { heading }` in a hook,
+would get a one-time value and reports `FICT-R006`. So does a block that depends on state and does
+more than assign locals.
 
 ---
 

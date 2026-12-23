@@ -292,13 +292,11 @@ This way:
 - Only one memo (maintainable)
 - Reasonable performance (avoids duplicate calculation)
 
-This illustration describes the region plan, not an unconditional strict-mode guarantee.
-Statement-level component story blocks currently report `FICT-R006` under the default
-`strictGuarantee`; the region is emitted only in a non-production opt-out build. Rewrite component
-branches as expression-only JSX or a supported branch-return shape for guaranteed output. A hook
-region is guaranteed when consumers read its outputs inside returned closures/accessors. Reading
-an output immediately in the hook owner, such as `return { heading }`, would create a one-time
-snapshot; that shape therefore also reports `FICT-R006`.
+Not every block qualifies: it may do nothing except assign locals. Section 15.2 lists the conditions
+under "Control Flow Regions". Setup runs once, so a statement that reads an output immediately, such
+as `return { heading }` in a hook, would create a one-time snapshot and reports `FICT-R006`. Return a
+getter or closure instead. A block that depends on state and does not qualify reports `FICT-R006` as
+well; use expression-only JSX or a supported branch return for it.
 
 ---
 
