@@ -231,6 +231,29 @@ test('a value that the return computes from reactive state reports H002', async 
   )
 })
 
+test('a hook can extend the result of another hook', async () => {
+  const caller = 'const value=usePair()'
+  for (const extend of [
+    'const usePair=()=>({...useBase(),extra:1})',
+    'function usePair(){return {...useBase(),extra:1}}',
+    'function usePair(){const base=useBase();return {...base,extra:1}}',
+    'const useMid=()=>({...useBase()});const usePair=()=>({...useMid(),extra:1})',
+  ]) {
+    const module = result =>
+      `function useBase(){let n=$state(1);const row=$store({at:1});bump=()=>{n++;row.at++};${result}}${extend};`
+    for (const [result, output, expected] of [
+      ['return {twice:()=>n*2}', 'value.twice()', ['2', '4']],
+      ['const api={twice:()=>n*2};return api', 'value.twice()', ['2', '4']],
+      ['return {n,twice:()=>n*2}', 'value.n+value.extra', ['2', '3']],
+      ['return {row}', 'value.row.at', ['1', '2']],
+    ])
+      await assertLive({ module: module(result), caller, output }, expected)
+    // The copy keeps what the getter answered.
+    const getter = module('return {get twice(){return n*2}}')
+    assertReported({ module: getter, caller, output: 'value.twice' }, 'FICT-R006')
+  }
+})
+
 test('a reactive condition cannot select the result of a hook', async () => {
   for (const body of [
     'if(n>1)return "many";return "one"',

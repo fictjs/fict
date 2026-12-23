@@ -193,6 +193,7 @@ async function assertReported(source, code = 'FICT-R006') {
 
 const read = 'const x=c.read()'
 const box = 'const box=$store({v:1,read(){return this.v}});bump=()=>{box.v++};'
+const byKey = 'const useKey=key=>{const c=useContext(C);return c[key]};'
 
 test('setup cannot keep what a function or getter of a context value answered', async () => {
   for (const source of [
@@ -212,6 +213,21 @@ test('setup cannot keep what a function or getter of a context value answered', 
     { setup: box, value: 'box', caller: read },
     { setup: box, value: '{box}', caller: 'const x=c.box.v' },
     { module: 'const P1=C.Provider;', tag: 'P1', value: '{read:()=>n}', caller: read },
+    // A hook without a block returns its expression.
+    {
+      module: 'const useRead=()=>useContext(C).read();',
+      value: '{read:()=>n}',
+      caller: 'const x=useRead()',
+    },
+    {
+      module: 'const useV=()=>useContext(C).v;',
+      setup: box,
+      value: 'box',
+      caller: 'const x=useV()',
+    },
+    // The name of the member is known at run time only.
+    { module: byKey, setup: box, value: 'box', caller: "const x=useKey('v')" },
+    { module: byKey, setup: box, value: 'box', caller: "const x=[...'v'].map(k=>c[k])[0]" },
     {
       module: `const box=$store({v:1});const D=createContext(box);`,
       setup: 'bump=()=>{box.v++};',
@@ -231,6 +247,12 @@ test('setup can keep values of a context that change together with its value', a
     { setup: 'const value={n,read:()=>n};', value: 'value', caller: read },
     { setup: 'const value=$memo(()=>({n,read:()=>n}));', value: 'value', caller: read },
     { value: 'n>9?null:{read:()=>n}', caller: read },
+    {
+      module: 'const useRead=()=>useContext(C).read();',
+      value: '{n,read:()=>n}',
+      caller: 'const x=useRead()',
+    },
+    { module: byKey, value: '{n}', caller: "const x=useKey('n')" },
     // Code that reads the state again.
     { value: '{read:()=>n}', caller: 'const x=$memo(()=>c.read())' },
     { value: '{read:()=>n}', caller: 'const x={toString:()=>c.read()}' },

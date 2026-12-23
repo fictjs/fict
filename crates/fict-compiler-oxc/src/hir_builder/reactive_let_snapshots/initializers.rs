@@ -45,15 +45,19 @@ impl<'a> LetSnapshots<'_, 'a> {
     pub(super) fn validate_initializers(&self, diagnostics: &mut Vec<Diagnostic>) {
         let nodes = self.semantic.nodes();
         for node in nodes.iter() {
-            let (init, declarator) = match node.kind() {
-                AstKind::VariableDeclarator(declarator) => (&declarator.init, Some(declarator)),
-                AstKind::ReturnStatement(statement) => (&statement.argument, None),
+            let owner = invocation::owner(self.semantic, node.id());
+            let (owner, init, declarator) = match node.kind() {
+                AstKind::VariableDeclarator(declarator) => {
+                    (owner, declarator.init.as_ref(), Some(declarator))
+                }
+                AstKind::ReturnStatement(statement) => (owner, statement.argument.as_ref(), None),
+                // `const useBeta = () => useContext(Flags).beta`
+                AstKind::ArrowFunctionExpression(function) => {
+                    (Some(node.id()), function.get_expression(), None)
+                }
                 _ => continue,
             };
-            let Some(init) = init else {
-                continue;
-            };
-            let Some(owner) = invocation::owner(self.semantic, node.id()) else {
+            let (Some(owner), Some(init)) = (owner, init) else {
                 continue;
             };
             let span = nodes.get_node(owner).kind().span();

@@ -187,6 +187,41 @@ impl<'a> LetSnapshots<'_, 'a> {
         reads
     }
 
+    /// Whether `{ ...value }` runs no getter: the hooks and literals of this file that `value`
+    /// comes from declare none, as in `return { ...useCounter(), reset }`.
+    fn copies_data(&self, value: &Expression<'a>) -> bool {
+        alternatives(literal_members::stored(self.semantic, value))
+            .into_iter()
+            .all(
+                |value| match literal_members::stored(self.semantic, value) {
+                    Expression::ObjectExpression(object) => {
+                        object.properties.iter().all(|property| match property {
+                            OxcObjectPropertyKind::ObjectProperty(p) => p.kind != PropertyKind::Get,
+                            OxcObjectPropertyKind::SpreadProperty(s) => {
+                                self.copies_data(&s.argument)
+                            }
+                        })
+                    }
+                    Expression::CallExpression(call) => {
+                        let Some(function) = literal_members::callable(self.semantic, &call.callee)
+                        else {
+                            return false;
+                        };
+                        // A recursive function adds nothing to what its other results do.
+                        if !self.open_results.borrow_mut().insert(call.node_id()) {
+                            return true;
+                        }
+                        let data = literal_members::results_of(function)
+                            .into_iter()
+                            .all(|result| self.copies_data(result));
+                        self.open_results.borrow_mut().remove(&call.node_id());
+                        data
+                    }
+                    _ => false,
+                },
+            )
+    }
+
     fn arguments(&self, new: &NewExpression<'a>) -> &'a [Argument<'a>] {
         match self.semantic.nodes().get_node(new.node_id()).kind() {
             AstKind::NewExpression(new) => &new.arguments,
@@ -660,13 +695,13 @@ impl<'a> Visit<'a> for OpaqueReads<'_, '_, 'a> {
     }
 
     fn visit_member_expression(&mut self, member: &MemberExpression<'a>) {
-        if let Some(key) = literal_members::member_key(self.analysis.semantic, member) {
-            self.found |=
-                self.analysis
-                    .member_may_read(member.object(), vec![key], PropertyKind::Get);
-        }
+        // `flags[name]` reads a member that no literal declares.
+        let key = literal_members::member_key(self.analysis.semantic, member).unwrap_or_default();
         self.called |= self.analysis.reads_called_store(member);
         self.found |= self.called
+            || self
+                .analysis
+                .member_may_read(member.object(), vec![key], PropertyKind::Get)
             || self.analysis.has_defined_reader(member.object())
             || self.analysis.runs_opaque_getter(member);
         walk::walk_member_expression(self, member);
@@ -677,11 +712,14 @@ impl<'a> Visit<'a> for OpaqueReads<'_, '_, 'a> {
     fn visit_jsx_fragment(&mut self, _: &JSXFragment<'a>) {}
 
     fn visit_spread_element(&mut self, spread: &SpreadElement<'a>) {
-        self.found |= self.analysis.member_may_read(
-            &spread.argument,
-            vec!["Symbol.iterator".to_owned()],
-            PropertyKind::Init,
-        );
+        let parent = self.analysis.semantic.nodes().parent_kind(spread.node_id());
+        let object = matches!(parent, AstKind::ObjectExpression(_));
+        self.found |= !(object && self.analysis.copies_data(&spread.argument))
+            && self.analysis.member_may_read(
+                &spread.argument,
+                vec!["Symbol.iterator".to_owned()],
+                PropertyKind::Init,
+            );
         walk::walk_spread_element(self, spread);
     }
 
