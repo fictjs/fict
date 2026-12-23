@@ -1743,7 +1743,12 @@ export function computed<T>(
     // A new lazy memo has no dependencies or user cleanup. In production
     // it can be retired immediately without pulling in the callback runner.
     // Development disposal may invoke devtools and needs cleanup isolation.
-    const dispose = () => disposeComputedPermanently(c)
+    const dispose = () => {
+      // `onDestroy` runs after this list and can be the first code that reads the memo.
+      const readers = !c.flags && c.root?.destroying && c.root.destroyCallbacks
+      if (readers && readers.length) readers.unshift(() => disposeComputedPermanently(c))
+      else disposeComputedPermanently(c)
+    }
     if (isDev) registerRootCleanup(dispose)
     else if (c.root.destroyed) dispose()
     else c.root.cleanups.push(dispose)

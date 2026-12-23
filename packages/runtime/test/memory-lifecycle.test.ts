@@ -1360,6 +1360,50 @@ describe('Memory and Lifecycle Tests', () => {
       expect(() => owner.value()).toThrow('disposed before its first successful evaluation')
     })
 
+    it('lets onDestroy evaluate memos that nothing read before', () => {
+      const source = createSignal(1)
+      const read = vi.fn(() => source() * 2)
+      const unused = vi.fn(() => source())
+      const seen: number[] = []
+      const owner = createRoot(() => {
+        const value = createMemo(read)
+        const label = createMemo(() => value() + 1)
+        onDestroy(() => {
+          seen.push(label())
+        })
+        return { label, unused: createMemo(unused) }
+      })
+
+      source(5)
+      owner.dispose()
+      expect(seen).toEqual([11])
+
+      source(6)
+      expect(owner.value.label()).toBe(11)
+      expect(read).toHaveBeenCalledOnce()
+      expect(owner.value.unused).toThrow('disposed before its first successful evaluation')
+      expect(unused).not.toHaveBeenCalled()
+    })
+
+    it('disposes memos after an onDestroy callback that fails to evaluate one', () => {
+      const failure = new Error('getter')
+      const later = vi.fn()
+      const owner = createRoot(() => {
+        const value = createMemo((): number => {
+          throw failure
+        })
+        onDestroy(later)
+        onDestroy(() => {
+          value()
+        })
+        return value
+      })
+
+      expect(() => owner.dispose()).toThrow(failure)
+      expect(later).toHaveBeenCalledOnce()
+      expect(owner.value).toThrow('disposed before its first successful evaluation')
+    })
+
     it('does not relink a memo when its getter disposes the owner root', () => {
       const source = createSignal(0)
       let getterRuns = 0
