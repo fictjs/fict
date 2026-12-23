@@ -12,25 +12,25 @@
     "fileOverrideRatchetReductionLines": 100
   },
   "total": {
-    "reviewedLines": 208024,
-    "maxLines": 212179,
-    "rationale": "Review the isolated release checkout at f2a79d64 after the initial shared invocation work. The second pass covers array state at copy sites and receiver identity across calls, descriptors and plain property snapshots. Only the OXC analysis boundary grows. Retain all other crate and file ceilings."
+    "reviewedLines": 228258,
+    "maxLines": 232413,
+    "rationale": "Review at 8db04bba. Strict guarantees now follow a value from the state to the output instead of rejecting code by its syntax. That analysis lives in new OXC modules of less than 2000 lines each. Every reserve keeps its earlier size."
   },
   "defaultFileMaxLines": 2000,
   "crates": {
     "fict-compiler": {
-      "reviewedLines": 32967,
-      "maxLines": 32999,
-      "rationale": "Shallow-state validation follows accessors, array callables and destructured methods back to captured state. Regression tests cover fresh containers and shared state. Only authored declarations make a captured local a read-only alias; projected writes through a captured local still follow its current state provenance."
+      "reviewedLines": 34206,
+      "maxLines": 34238,
+      "rationale": "Metadata records which hook results are computed once in setup, so importing modules see the same errors as the module itself. Control-flow diagnostics separate blocks that only assign locals from blocks with visible effects. Shallow-state validation follows state that a hook returns or a local helper changes."
     },
     "fict-compiler-napi": {
       "reviewedLines": 1389,
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 136148,
-      "maxLines": 140303,
-      "rationale": "The OXC frontend resolves sparse edits and call arguments, shares an index of method writes across read and purity analysis, and follows plain property snapshots to their consumers. Compare with the isolated release build at f2a79d64 and keep the existing reserve policy."
+      "reviewedLines": 154623,
+      "maxLines": 158778,
+      "rationale": "The frontend owns the sources, so it proves whether an output stays live: reassigned locals, containers that setup edits, closures that setup or other code keeps, late reads in effects, hook results that lose their accessors, and refs of missing elements. New modules, one per question, hold 11.9 of the 14.5 thousand added lines."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,
@@ -41,14 +41,14 @@
       "maxLines": 750
     },
     "fict-emit": {
-      "reviewedLines": 12752,
-      "maxLines": 12784,
-      "rationale": "Conditional replay follows setup object identity through array elements, spread arrays and applied calls, including locally resolved method receivers."
+      "reviewedLines": 12990,
+      "maxLines": 13022,
+      "rationale": "Lowering repeats component blocks that only assign locals as one memo, checks which hook results keep their accessors, and emits the runtime helpers that start effects after the mount."
     },
     "fict-hir": {
-      "reviewedLines": 7335,
-      "maxLines": 7367,
-      "rationale": "HIR owns shared static method-name resolution and array mutator classification used by frontend, shallow-state validation and conditional return lowering."
+      "reviewedLines": 7488,
+      "maxLines": 7520,
+      "rationale": "HIR carries the liveness facts of a file from the frontend to validation and lowering: derivation plans, live regions and known edits. It also classifies the built-in methods that only read their receiver."
     },
     "fict-metadata": {
       "reviewedLines": 610,
@@ -56,9 +56,9 @@
       "rationale": "Reviewed source and tests to retain reactive bindings across same-origin star exports. Existing per-file ceilings and maintenance reserve are retained."
     },
     "fict-reactivity": {
-      "reviewedLines": 13538,
-      "maxLines": 13700,
-      "rationale": "Delta dependency and binding worklists, constant-time dominance, and setup-binding alias shape corrections preserve existing pass invariants and avoid whole-graph rescans."
+      "reviewedLines": 13848,
+      "maxLines": 14010,
+      "rationale": "Common subexpression elimination no longer merges reactive reads, because code generation turns each one into an accessor call. Scope analysis treats a copied member of an imported hook result as a derived value. Regression tests cover both."
     }
   },
   "fileOverrides": {
@@ -69,10 +69,10 @@
       "rationale": "Template step validation now lives in its own module. Shared import indexing and expression builders reduce the dispatcher. Keep the existing 190-line reserve."
     },
     "crates/fict-compiler-oxc/src/hir_builder.rs": {
-      "reviewedLines": 45136,
-      "maxLines": 45344,
+      "reviewedLines": 45523,
+      "maxLines": 45731,
       "owner": "OXC HIR construction",
-      "rationale": "Share static and literal method resolution while retaining the different optional access rules. Lower the HIR builder ceiling by 90 lines to preserve the reduction."
+      "rationale": "The builder calls the new liveness modules, shares their results between hook metadata and diagnostics, and records why a hook slot is a snapshot. The analysis itself stays in modules of its own."
     },
     "crates/fict-compiler-oxc/src/hir_builder/execution_state.rs": {
       "reviewedLines": 9319,
@@ -99,10 +99,10 @@
       "rationale": "Reserve is limited to orchestration fixes while stage-specific analysis and validation moves to owned modules."
     },
     "crates/fict-compiler/src/reactive_write_validation.rs": {
-      "reviewedLines": 4789,
-      "maxLines": 4850,
+      "reviewedLines": 4877,
+      "maxLines": 4938,
       "owner": "Reactive write validation",
-      "rationale": "Keep cross-pass validation bounded while provenance, alias, and replay rules are decomposed by invariant."
+      "rationale": "Validation covers in-place changes of state that a hook returned and of arguments that a local helper changes. It reuses the provenance and alias rules of this file, so the checks stay together."
     },
     "crates/fict-compiler/tests/reactive_writes.rs": {
       "reviewedLines": 2677,
