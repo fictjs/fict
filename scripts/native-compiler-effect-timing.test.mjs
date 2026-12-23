@@ -186,6 +186,18 @@ test('content that is removed or replaced stops its effects', async () => {
   ])
 })
 
+test('a cleanup can be the first code that reads a prop or a derived value', async () => {
+  const module = `function Child({n,label,done}){$effect(()=>{log('run'+n);return ()=>done(label)});
+    return <b>{n}</b>}`
+  const setup = `const label='n'+n;const done=text=>log('done '+text);
+    return <Child n={n} label={label} done={done}/>`
+  assert.deepEqual(await run({ module, setup }, [n1, n2]), [
+    'run0 [0]',
+    'done n0 run1 [1]',
+    'done n1 run2 [2]',
+  ])
+})
+
 test('effects of suspended content start when it is shown', async () => {
   const module = `function Data({n}){const data=$async(()=>load(n));const ref=createRef();
       $effect(()=>{log('ref'+ref.current?.textContent+ref.current?.isConnected)});

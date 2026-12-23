@@ -1386,7 +1386,7 @@ function updateComputed<T>(c: ComputedNode<T>): boolean {
         ? !Reflect.apply(equals, c, [oldValue, newValue])
         : valuesDiffer(c, oldValue, newValue))
     ) {
-      recordCleanupSnapshot(c, oldValue)
+      if (c.hasValue) recordCleanupSnapshot(c, oldValue)
       c.value = newValue
       c.hasValue = true
       if (isDev) updateComputedDevtools(c, newValue)
@@ -1905,7 +1905,12 @@ function computedOper<T>(this: ComputedNode<T>): T {
     if (this.prevFlushId === activeCleanupFlushId) {
       return this.prevValue as T
     }
-    return this.value
+    if (this.hasValue || this.disposed) return this.value
+    // The cleanup is the first reader. Its reads link nothing, so the result is
+    // only valid as the snapshot of this flush.
+    const value = withRootContext(this.root, readComputed<T>, this, undefined)
+    recordCleanupSnapshot(this, value)
+    return value
   }
 
   if (isComputedDisposed(this)) return this.getter(undefined)

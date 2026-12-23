@@ -66,6 +66,76 @@ describe('cleanup snapshots', () => {
     },
   )
 
+  it('computes a memo that nothing else has read from the values before the change', () => {
+    const source = createSignal(1)
+    const evaluated: number[] = []
+    const doubled = createMemo(() => {
+      evaluated.push(source())
+      return source() * 2
+    })
+    const label = createMemo(() => `n${doubled()}`)
+    const cleanups: string[] = []
+    const seen: number[] = []
+    const owner = createRoot(() => {
+      for (const name of ['a', 'b']) {
+        createEffect(() => {
+          source()
+          onCleanup(() => {
+            cleanups.push(name + label())
+          })
+        })
+      }
+    })
+    try {
+      batch(() => source(2))
+      expect(cleanups.splice(0)).toEqual(['an2', 'bn2'])
+      batch(() => source(3))
+      expect(cleanups.splice(0)).toEqual(['an4', 'bn4'])
+      // Cleanups of one flush share the result.
+      expect(evaluated.splice(0)).toEqual([1, 2])
+      // Their reads must not freeze the memo.
+      createRoot(() => createEffect(() => void seen.push(doubled())))
+      batch(() => source(4))
+      expect(seen).toEqual([6, 8])
+      expect(label()).toBe('n8')
+      expect(cleanups).toEqual(['an6', 'bn6'])
+      expect(evaluated).toEqual([3, 4])
+    } finally {
+      owner.dispose()
+    }
+  })
+
+  it('reads the first value of a memo that failed before', () => {
+    const source = createSignal(0)
+    const checked = createMemo(() => {
+      if (!source()) throw new Error('empty')
+      return `n${source()}`
+    })
+    const cleanups: string[] = []
+    const owner = createRoot(() => {
+      createEffect(() => {
+        try {
+          checked()
+        } catch {
+          // Shows a fallback until there is a value.
+        }
+      })
+      createEffect(() => {
+        source()
+        onCleanup(() => {
+          cleanups.push(checked())
+        })
+      })
+    })
+    try {
+      batch(() => source(1))
+      batch(() => source(2))
+      expect(cleanups).toEqual(['n1', 'n1'])
+    } finally {
+      owner.dispose()
+    }
+  })
+
   it('does not roll back an unrelated imperative read during pending cleanup', async () => {
     const source = createSignal(0)
     const trigger = createSignal(0)
