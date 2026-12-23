@@ -12,6 +12,7 @@ import {
   __fictTemplatePath,
   addEventListener as addListener,
   bindProperty,
+  createElement,
   hydrateComponent,
   insert,
   resolvePath,
@@ -139,6 +140,42 @@ describe('production literal template slots', () => {
       }
     },
   )
+
+  it('finds the content before the first marker of a kept fragment', () => {
+    const last = createSignal(false)
+    const count = createSignal(1)
+    const host = document.createElement('main')
+    const start = host.appendChild(document.createComment(''))
+    const end = host.appendChild(document.createComment(''))
+    const Counter = () => {
+      const content = template('<!---->!', false, false, false, true)()
+      insert(content as DocumentFragment, () => createElement(count()), content.firstChild!)
+      return content
+    }
+    const root = createRootContext()
+    withRootContext(root, () => {
+      const kept = [
+        [() => 'text'],
+        [() => ({ type: Counter, props: null }), __fictCreateTemplate],
+      ].map(([read, create]) => {
+        const content = template('<!---->;', false, false, false, true)() as DocumentFragment
+        __fictInsertTemplate(content, read as () => string, content.firstChild!, create as never)
+        return content
+      })
+      insert(host, () => !last() && [...kept], start, createElement)
+      insert(host, () => last() && [...kept], end, createElement)
+    })
+    try {
+      for (const value of [true, false, true]) {
+        batch(() => last(value))
+        batch(() => count(count() + 1))
+        expect(host.textContent).toBe(`text;${count()}!;`)
+        expect(value ? start.previousSibling : end.previousSibling).toBe(value ? null : start)
+      }
+    } finally {
+      destroyRoot(root)
+    }
+  })
 
   it('does not probe adjacent server text for ordinary client insertions', () => {
     const host = document.createElement('div')

@@ -206,6 +206,7 @@ export function Suspense(props: SuspenseProps): FictNode {
     let boundaryPushed = false
     let didPopRoot = false
     let attemptDestroyed = false
+    const hydrate = initialHydration
     const restoreRoot = () => {
       if (didPopRoot) return
       popRoot(prev)
@@ -226,7 +227,6 @@ export function Suspense(props: SuspenseProps): FictNode {
       if (isMain) renderingMain++
       let output: ReturnType<typeof createElement>
       try {
-        const hydrate = initialHydration
         initialHydration = false
         output = untrack(() =>
           hydrate
@@ -266,7 +266,7 @@ export function Suspense(props: SuspenseProps): FictNode {
       }
       const parentNode = endMarker.parentNode as (ParentNode & Node) | null
       if (parentNode) {
-        nodes = insertNodesBefore(parentNode, nodes, endMarker)
+        nodes = insertNodesBefore(parentNode, nodes, endMarker, hydrate)
       }
       restoreRoot()
       flushOnMount(root)

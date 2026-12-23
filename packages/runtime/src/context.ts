@@ -58,7 +58,7 @@ import {
   resolveParentOwnerDocument,
   type RootContext,
 } from './lifecycle'
-import { insertNodesBefore, removeNodes, toNodeArray } from './node-ops'
+import { insertNodesBefore, removeNodes, toNodeArray, trackFragment, trackStart } from './node-ops'
 import { isComponentRenderActive } from './render-phase'
 import { untrack } from './scheduler'
 import { COMPUTED_MARKER, createSignal, isTracking, type ReactiveMarkers } from './signal'
@@ -227,6 +227,8 @@ export function createContext<T>(defaultValue: T): Context<T> {
     let activeNodes: Node[] = []
     let disposed = false
     let contentGeneration = 0
+    trackFragment(fragment, hostRoot)
+    trackStart(fragment, marker, () => activeNodes)
 
     const cleanupActive = () => {
       contentGeneration++

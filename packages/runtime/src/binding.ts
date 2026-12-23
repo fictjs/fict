@@ -62,7 +62,7 @@ import {
   withRootContext,
   type RootContext,
 } from './lifecycle'
-import { toNodeArray, removeNodes, insertNodesBefore } from './node-ops'
+import { toNodeArray, removeNodes, insertNodesBefore, takeNode } from './node-ops'
 import { prepareChild } from './prepare-child'
 import { runOutsideComponentRender } from './render-phase'
 import { tryRollback } from './rollback'
@@ -1294,6 +1294,7 @@ function materializeArrayItems(
       createChildBinding(fragment, value as () => FictNode, createElementFn)
     } else {
       for (const node of toNodeArray(createElementFn(value), ownerDocument)) {
+        takeNode(node)
         fragment.appendChild(node)
       }
     }

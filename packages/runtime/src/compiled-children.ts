@@ -50,6 +50,7 @@ import {
   removeNodes,
   insertNodeBefore,
   insertNodesBefore,
+  trackStart,
 } from './node-ops'
 import { scopeHost } from './resume-context'
 import { tryRollback } from './rollback'
@@ -126,6 +127,7 @@ function insertLiteralText(
   host: RootContext,
 ): Cleanup {
   let node: Node | undefined
+  trackStart(parent, marker, () => node)
   const release = () => {
     if (!node) return
     const previous = node
@@ -154,6 +156,7 @@ function insertTemplateComponent<T extends FictNode>(
 ): Cleanup {
   let child: RootContext | null = null
   let nodes: Node | Node[] | undefined
+  trackStart(parent, marker, () => nodes)
   const release = () => {
     const root = child
     const previous = nodes
@@ -237,6 +240,7 @@ function insertDynamic(
   let keyed: ReturnType<typeof createVNodeReconciler> | undefined
   let initialHydrating = !!claims?.hydrating()
   let disposed = false
+  trackStart(parent, marker, () => currentNodes)
 
   const readValue = (): FictNode => {
     const value = getValue()

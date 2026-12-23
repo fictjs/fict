@@ -104,7 +104,7 @@ import {
   resolveParentOwnerDocument,
   type RootContext,
 } from './lifecycle'
-import { toNodeArray } from './node-ops'
+import { takeNode, toNodeArray } from './node-ops'
 import { prepareChild, preparingElement, preparingOwner } from './prepare-child'
 import { createPropsProxy, proxyProps, unwrapProps } from './props'
 import { isComponentRenderActive, runComponentRender } from './render-phase'
@@ -912,6 +912,7 @@ function appendChildNode(
     return
   }
 
+  takeNode(domNode)
   try {
     parent.appendChild(domNode)
   } catch (e: any) {

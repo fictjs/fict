@@ -14,8 +14,8 @@ export default [
   {
     name: 'Fict package (ESM)',
     path: 'packages/fict/dist/index.js',
-    // Distributed ESM measured 32,608 B with hydration of error boundaries that failed.
-    limit: '32.7 KB',
+    // Distributed ESM measured 33,019 B with JSX that one place takes from another.
+    limit: '33.2 KB',
     modifyEsbuildConfig: production,
   },
   {

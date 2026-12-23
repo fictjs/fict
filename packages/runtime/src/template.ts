@@ -1,6 +1,8 @@
 import { resolveOwnerDocument } from './dom'
 import { isDev } from './environment'
 import { claimNodes, isHydratingActive } from './hydration'
+import { currentRoot } from './lifecycle'
+import { trackFragment } from './node-ops'
 import { scopeHost } from './resume-context'
 import { untrack } from './scheduler'
 
@@ -74,6 +76,7 @@ export function template(
         needsImport ? owner.importNode(base, true) : base.cloneNode(true),
       )
     const instance = needsImport ? owner.importNode(base, true) : base.cloneNode(true)
+    if (instance.nodeType === 11) trackFragment(instance, currentRoot)
     return forceFragment && scopeHost ? scopeHost.fragment(instance) : instance
   }
   // Importing a custom element may run user code during its construction.

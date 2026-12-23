@@ -166,7 +166,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
         removeNodes(nodesBetween(startMarker, marker))
       }
       if (parentNode) {
-        nodes = insertNodesBefore(parentNode, nodes, marker)
+        nodes = insertNodesBefore(parentNode, nodes, marker, hydrate)
       }
       nodes.forEach(node => setEventErrorRoot(node, eventOwner))
       restoreRoot()

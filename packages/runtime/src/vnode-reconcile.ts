@@ -19,7 +19,7 @@ import {
   withRootContext,
   type RootContext,
 } from './lifecycle'
-import { removeNodes, toNodeArray } from './node-ops'
+import { currentNodes, removeNodes, takeNodes, toNodeArray } from './node-ops'
 import { __fictProp, createPropsProxy } from './props'
 import reconcileArrays from './reconcile'
 import { tryRollback } from './rollback'
@@ -87,7 +87,7 @@ export interface VNodePlan {
 
 function appendCurrentNodes(block: Block, nodes: Node[]): void {
   if (block.nodes) {
-    for (const node of block.nodes) nodes.push(node)
+    for (const node of currentNodes(block.nodes)) nodes.push(node)
     return
   }
   const { start, end } = block
@@ -340,12 +340,15 @@ export function createVNodeReconciler(
           retainAttached(previousNodes, parent)
         }
         blocks = plan.blocks
+        // The new blocks take their nodes first, so the old ones only remove what is left.
+        for (const block of blocks) if (block.nodes) takeNodes(block.nodes)
         plan.committed = true
         let failure: { error: unknown } | undefined
         if (!stable) {
           for (const block of previous) {
             try {
-              if (!plan.updates.has(block) && block.root) destroyRoot(block.root)
+              if (block.nodes) removeNodes(block.nodes)
+              else if (!plan.updates.has(block) && block.root) destroyRoot(block.root)
             } catch (error) {
               failure ??= { error }
             }
