@@ -196,7 +196,7 @@ function TodoList() {
     <div>
       <p>Active: {activeTodos().length}</p>
       <p>Completed: {completedCount()}</p>
-      <p>Total chars: {expensiveComputation}</p>
+      <p>Total chars: {expensiveComputation()}</p>
     </div>
   )
 }
@@ -684,10 +684,7 @@ function Search() {
 Get the transition state and a start function.
 
 ```typescript
-function useTransition(): [
-  isPending: () => boolean,
-  startTransition: (fn: () => void | PromiseLike<unknown>) => void,
-]
+function useTransition(): [isPending: () => boolean, startTransition: (fn: () => unknown) => void]
 ```
 
 **Example:**
@@ -817,6 +814,26 @@ function MultipleElements() {
 }
 ```
 
+The shorthand takes no attributes. Import `Fragment` to give a key to a group of
+elements in a list:
+
+```tsx
+import { Fragment } from 'fict'
+
+function Glossary(props: { terms: { id: string; name: string; text: string }[] }) {
+  return (
+    <dl>
+      {props.terms.map(term => (
+        <Fragment key={term.id}>
+          <dt>{term.name}</dt>
+          <dd>{term.text}</dd>
+        </Fragment>
+      ))}
+    </dl>
+  )
+}
+```
+
 ---
 
 ## Components
@@ -845,7 +862,7 @@ function App() {
       fallback={(error, reset) => (
         <div class="error">
           <h2>Something went wrong</h2>
-          <p>{error.message}</p>
+          <p>{String(error)}</p>
           <button onClick={reset}>Try again</button>
         </div>
       )}
@@ -884,7 +901,7 @@ Handle async loading states.
 
 ```typescript
 function Suspense(props: {
-  fallback: FictNode | ((error?: unknown) => FictNode)
+  fallback?: FictNode | ((error?: unknown) => FictNode)
   onResolve?: () => void
   onReject?: (error: unknown) => void
   resetKeys?: unknown | (() => unknown)
@@ -961,7 +978,7 @@ import { mergeProps } from 'fict'
 
 function Button(props: { class?: string; onClick?: () => void; children?: FictNode }) {
   const merged = mergeProps(
-    { class: 'btn', type: 'button' }, // defaults
+    { class: 'btn', type: 'button' as const }, // defaults
     props, // user input
     { 'data-component': 'Button' }, // forced overrides
   )
@@ -1085,6 +1102,9 @@ function CallbackRef() {
   return <input ref={el => (input = el)} placeholder="Auto focused" />
 }
 ```
+
+A callback ref receives the element when it is created and `null` when it is
+removed.
 
 ---
 
@@ -1394,12 +1414,12 @@ interface LazyOptions {
   retryDelay?: number
 }
 
-interface LazyComponent<TProps extends Record<string, unknown>> extends Component<TProps> {
+interface LazyComponent<TProps> extends Component<TProps> {
   reset: () => void
   preload: () => Promise<void>
 }
 
-function lazy<TProps extends Record<string, unknown> = Record<string, unknown>>(
+function lazy<TProps = Record<string, unknown>>(
   loader: () => Promise<{ default: Component<TProps> }>,
   options?: LazyOptions,
 ): LazyComponent<TProps>
@@ -1636,24 +1656,33 @@ For detailed documentation, see [Cycle Protection](./cycle-protection.md).
 
 ```typescript
 // Renderable node types
-type FictNode = FictVNode | FictNode[] | Node | string | number | boolean | null | undefined
+type FictNode =
+  | FictVNode
+  | FictNode[]
+  | Node
+  | string
+  | number
+  | bigint
+  | boolean
+  | null
+  | undefined
 
 // Virtual node
 interface FictVNode {
-  type: string | symbol | Component
+  type: string | symbol | ((props: Record<string, unknown>) => FictNode)
   props: Record<string, unknown> | null
-  key?: string | undefined
+  key?: string | number | undefined
 }
 
 // Component type
-type Component<P = {}> = (props: P & BaseProps) => FictNode
+type Component<P = Record<string, unknown>> = (props: P & BaseProps) => FictNode
 
 interface BaseProps {
   key?: string | number
   children?: FictNode | FictNode[]
 }
 
-type PropsWithChildren<P = {}> = P & {
+type PropsWithChildren<P = unknown> = P & {
   children?: FictNode | FictNode[]
 }
 ```
@@ -1663,8 +1692,8 @@ type PropsWithChildren<P = {}> = P & {
 ```typescript
 // Signal type
 type Signal<T> = {
-  (): T
   (value: T): void
+  (): T
 }
 
 // Memo type
@@ -1683,17 +1712,19 @@ type Cleanup = () => void
 // Style value
 type StyleValue = string | number
 
-// CSS style object
-type StyleProp = string | Record<string, StyleValue> | null | undefined
+// `style` attribute; a nullish property value removes the property
+type StyleProp = string | Record<string, StyleValue | null | undefined> | null | undefined
 
-// Class attribute
-type ClassProp = string | Record<string, boolean> | null | undefined
+// `class` attribute; an object lists the classes whose value is true
+type ClassProp = string | Record<string, boolean | null | undefined> | null | undefined
 ```
+
+Both attributes also accept `false`, as in `class={active && 'active'}`.
 
 ### Ref Types
 
 ```typescript
-type RefCallback<T extends Element> = (element: T) => void
+type RefCallback<T extends Element> = (element: T | null) => void
 
 interface RefObject<T extends Element> {
   current: T | null
@@ -1706,6 +1737,88 @@ type Ref<T extends Element> = RefCallback<T> | RefObject<T>
 
 ```typescript
 type EventHandler<E extends Event = Event> = (event: E) => void
+```
+
+A handler attribute is `on` and the name of the event: `onClick`, `onKeyDown`,
+`onDblClick`. `onDoubleClick` is the React spelling of `onDblClick`. The suffix
+`Capture` listens in the capture phase, as in `onClickCapture`. `onWheelPassive`,
+`onTouchStartPassive` and `onTouchMovePassive` add passive listeners.
+
+Handlers receive the DOM event. Its `currentTarget` has the type of the element
+with the handler. Its `target` has this type as well where no other element can
+be the target: for events that do not bubble, for `<input>` and `<textarea>`, and
+for `input` and `change` of a `<select>`. Otherwise it is any `Element`:
+
+```tsx
+function Search(props: { onSearch: (data: FormData) => void }) {
+  let query = $state('')
+
+  return (
+    <form
+      onSubmit={event => {
+        event.preventDefault()
+        props.onSearch(new FormData(event.currentTarget)) // HTMLFormElement
+      }}
+    >
+      <input name="query" value={query} onInput={event => (query = event.target.value)} />
+    </form>
+  )
+}
+```
+
+Outside JSX, declare the event with `JSX.TargetedEvent<CurrentTarget, Event>`:
+
+```tsx
+import type { JSX } from 'fict'
+
+const selectAll = (event: JSX.TargetedEvent<HTMLInputElement, FocusEvent>) => {
+  event.currentTarget.select()
+}
+```
+
+Handlers of a plain DOM event, such as `(event: KeyboardEvent) => void`, fit every
+element. A component that calls a handler from its attributes needs the element
+type: the parameter of `props.onKeyDown` in a component with the props
+`JSX.IntrinsicElements['input']` is a
+`JSX.TargetedEvent<HTMLInputElement, KeyboardEvent>`.
+
+### JSX Attributes
+
+`JSX.IntrinsicElements` lists the elements and their attributes. The names are
+those of the DOM properties, such as `tabIndex` and `readOnly`, except for `class`
+and `for`. `className` and `htmlFor` work as well. SVG presentation attributes
+have both spellings, `strokeWidth` and `stroke-width`. Names with a hyphen need no
+declaration.
+
+`innerHTML`, or `dangerouslySetInnerHTML={{ __html }}` as in React, sets raw
+markup in place of children. It is not escaped, so do not pass it untrusted input.
+
+Use the attributes of an element in the props of a wrapper component:
+
+```tsx
+import type { JSX } from 'fict'
+
+type ButtonProps = JSX.IntrinsicElements['button'] & { variant: 'primary' | 'plain' }
+
+function Button({ variant, ...rest }: ButtonProps) {
+  return <button type="button" data-variant={variant} {...rest} />
+}
+```
+
+Declare the attributes of custom elements in the module of the JSX types:
+
+```tsx
+import type { JSX } from 'fict'
+
+type UserCardProps = JSX.IntrinsicElements['div'] & { name: string }
+
+declare module 'fict/jsx-runtime' {
+  namespace JSX {
+    interface IntrinsicElements {
+      'user-card': UserCardProps
+    }
+  }
+}
 ```
 
 ---

@@ -41,7 +41,7 @@ export function isExplicitReactiveFn(value: unknown): boolean {
 }
 
 /** Keep callback and function-as-child props callable without adding an own property. */
-export function nonReactive<T extends (...args: unknown[]) => unknown>(fn: T): T {
+export function nonReactive<T extends (...args: never[]) => unknown>(fn: T): T {
   ;((globalThis as RegistryHost)[CALLBACKS] ??= new WeakSet()).add(fn)
   return fn
 }

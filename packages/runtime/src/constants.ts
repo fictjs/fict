@@ -408,6 +408,9 @@ function createSVGAliases(): Record<string, string> {
   const aliases: Record<string, string> = Object.create(null)
   aliases.xmlnsXlink = 'xmlns:xlink'
   aliases.xlinkHref = 'xlink:href'
+  // SVG attribute names are case-sensitive, unlike HTML ones.
+  aliases.tabIndex = 'tabindex'
+  aliases.crossOrigin = 'crossorigin'
   for (const name of [
     'strokeWidth',
     'strokeLinecap',
@@ -431,6 +434,29 @@ function createSVGAliases(): Record<string, string> {
     'markerMid',
     'markerEnd',
     'vectorEffect',
+    'alignmentBaseline',
+    'baselineShift',
+    'colorInterpolation',
+    'colorInterpolationFilters',
+    'floodColor',
+    'floodOpacity',
+    'fontSizeAdjust',
+    'fontStretch',
+    'fontStyle',
+    'fontVariant',
+    'imageRendering',
+    'letterSpacing',
+    'lightingColor',
+    'maskType',
+    'paintOrder',
+    'pointerEvents',
+    'shapeRendering',
+    'strokeMiterlimit',
+    'textDecoration',
+    'textRendering',
+    'unicodeBidi',
+    'wordSpacing',
+    'writingMode',
   ]) {
     aliases[name] = cssSpelling(name)
   }

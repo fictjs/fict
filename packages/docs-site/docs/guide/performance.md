@@ -21,7 +21,7 @@ let filters = $state({ query: '', page: 1 })
 filters = { ...filters, query: 'fict' }
 
 // Good for deep shared updates.
-const dashboard = $store({ charts: { sales: [], traffic: [] } })
+const dashboard = $store({ charts: { sales: [] as Point[], traffic: [] as Point[] } })
 dashboard.charts.sales.push(nextPoint)
 ```
 

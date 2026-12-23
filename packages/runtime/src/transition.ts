@@ -58,9 +58,9 @@ interface TransitionTask {
 function runTransitionTask(
   scope: TransitionScope,
   owner: typeof currentRoot,
-  fn: () => void | PromiseLike<unknown>,
+  fn: () => unknown,
 ): Promise<unknown> | undefined {
-  let result!: void | PromiseLike<unknown>
+  let result: unknown
   const context = new Set(captureTransitionContext())
   context.add(scope)
   withTransitionContext(context, () =>
@@ -72,7 +72,7 @@ function runTransitionTask(
   if (result instanceof Promise) return Promise.resolve(result)
   // A thenable may expose a one-shot getter. Capture its method once,
   // retaining the receiver and normal asynchronous Promise assimilation.
-  const then = result?.then
+  const then = (result as Partial<PromiseLike<unknown>> | null | undefined)?.then
   if (typeof then === 'function') {
     return Promise.resolve({
       then: (...args: unknown[]) => Reflect.apply(then, result, args),
@@ -124,7 +124,7 @@ function watchTransitionTask(this: TransitionTask, promise: Promise<unknown>): v
  * }
  * ```
  */
-export function useTransition(): [() => boolean, (fn: () => void | PromiseLike<unknown>) => void] {
+export function useTransition(): [() => boolean, (fn: () => unknown) => void] {
   enableTransitionTracking()
   const pending = signal(false)
   let owner = currentRoot
@@ -154,7 +154,7 @@ export function useTransition(): [() => boolean, (fn: () => void | PromiseLike<u
     }
   }
 
-  const start = (fn: () => void | PromiseLike<unknown>) => {
+  const start = (fn: () => unknown) => {
     if (disposed) return
     let task: TransitionTask | undefined
     const scope = new TransitionScope(() => {

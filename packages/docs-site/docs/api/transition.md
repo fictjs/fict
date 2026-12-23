@@ -42,10 +42,7 @@ function Search() {
 ## `useTransition`
 
 ```ts
-function useTransition(): [
-  isPending: () => boolean,
-  start: (fn: () => void | PromiseLike<unknown>) => void,
-]
+function useTransition(): [isPending: () => boolean, start: (fn: () => unknown) => void]
 ```
 
 ```tsx

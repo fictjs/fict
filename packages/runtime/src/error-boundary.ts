@@ -31,7 +31,7 @@ import { captureBoundaryStream } from './ssr-stream'
 import type { BaseProps, FictNode } from './types'
 
 interface ErrorBoundaryProps extends BaseProps {
-  fallback: FictNode | ((err: unknown, reset?: () => void) => FictNode)
+  fallback: FictNode | ((err: unknown, reset: () => void) => FictNode)
   onError?: (err: unknown) => void
   resetKeys?: unknown | (() => unknown)
 }

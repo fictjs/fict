@@ -344,5 +344,9 @@ fn normalizes_dom_event_options_and_pointer_capture_names() {
         parse_event_attribute("oncapture:Input$").expect("namespaced capture event");
     assert_eq!(event, "input");
     assert!(explicit && options.capture);
+    let (event, explicit, options) =
+        parse_event_attribute("onDoubleClickCapture").expect("React spelling of dblclick");
+    assert_eq!(event, "dblclick");
+    assert!(!explicit && options.capture);
     assert!(parse_event_attribute("onclick").is_none());
 }

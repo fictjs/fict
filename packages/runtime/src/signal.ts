@@ -292,8 +292,10 @@ export interface SubscriberNode extends TransitionNode {
  * Signal accessor - function to get/set signal value
  */
 export interface SignalAccessor<T> {
-  (): T
   (value: T): void
+  // TypeScript infers from the last overload, so `createSelector(count)` and
+  // other parameters of type `() => T` need the getter here.
+  (): T
 }
 
 /**

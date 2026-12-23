@@ -36,7 +36,7 @@ import { retainSuspenseToken } from './suspense-lease'
 import type { BaseProps, FictNode, SuspenseToken } from './types'
 
 export interface SuspenseProps extends BaseProps {
-  fallback: FictNode | ((err?: unknown) => FictNode)
+  fallback?: FictNode | ((err?: unknown) => FictNode)
   onResolve?: () => void
   onReject?: (err: unknown) => void
   resetKeys?: unknown | (() => unknown)

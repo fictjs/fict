@@ -10,7 +10,7 @@ import type { Component } from '@fictjs/runtime'
 import { __fictCreateLazyComponent } from '@fictjs/runtime/internal'
 
 /** Module shape produced by a typical dynamic import. */
-export interface LazyModule<TProps extends Record<string, unknown>> {
+export interface LazyModule<TProps> {
   default: Component<TProps>
 }
 
@@ -23,7 +23,7 @@ export interface LazyOptions {
 }
 
 /** Component with explicit preload and retry-reset controls. */
-export interface LazyComponent<TProps extends Record<string, unknown>> extends Component<TProps> {
+export interface LazyComponent<TProps> extends Component<TProps> {
   /** Clear a cached failure so the next render or preload starts a new load. */
   reset: () => void
   /** Load the component without rendering it. */
@@ -47,7 +47,7 @@ export interface LazyComponent<TProps extends Record<string, unknown>> extends C
  *
  * @public
  */
-export function lazy<TProps extends Record<string, unknown> = Record<string, unknown>>(
+export function lazy<TProps = Record<string, unknown>>(
   loader: () => Promise<LazyModule<TProps> | Component<TProps>>,
   options: LazyOptions = {},
 ): LazyComponent<TProps> {

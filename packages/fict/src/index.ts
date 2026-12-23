@@ -91,8 +91,8 @@ export { $store } from './store'
  * async iterable. The compiler reads the current value in reactive consumers.
  * @public
  */
-export function $async<T>(
-  _produce: (context: AsyncContext<T>) => T | PromiseLike<T> | AsyncIterable<T>,
+export function $async<T, Previous = T>(
+  _produce: (context: AsyncContext<Previous>) => T | PromiseLike<T> | AsyncIterable<T>,
 ): T {
   throw createUncompiledMacroError('$async')
 }

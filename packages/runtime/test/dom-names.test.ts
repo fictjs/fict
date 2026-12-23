@@ -93,6 +93,11 @@ describe('DOM name handling', () => {
     ['xlinkHref', 'xlink:href'],
     ['strokeDasharray', 'stroke-dasharray'],
     ['textAnchor', 'text-anchor'],
+    ['strokeMiterlimit', 'stroke-miterlimit'],
+    ['colorInterpolationFilters', 'color-interpolation-filters'],
+    ['tabIndex', 'tabindex'],
+    ['crossOrigin', 'crossorigin'],
+    ['gradientUnits', 'gradientUnits'],
     ['viewBox', 'viewBox'],
     ['dataTest', 'dataTest'],
   ])('uses the SVG attribute spelling for %s', (prop, attribute) => {

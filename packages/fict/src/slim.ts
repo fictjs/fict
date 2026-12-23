@@ -13,8 +13,8 @@ import type { AsyncContext } from '@fictjs/runtime/advanced'
 import { createUncompiledMacroError } from './macro-diagnostics'
 
 /** Compiler macro for an explicitly asynchronous derived value. */
-export function $async<T>(
-  _produce: (context: AsyncContext<T>) => T | PromiseLike<T> | AsyncIterable<T>,
+export function $async<T, Previous = T>(
+  _produce: (context: AsyncContext<Previous>) => T | PromiseLike<T> | AsyncIterable<T>,
 ): T {
   throw createUncompiledMacroError('$async')
 }

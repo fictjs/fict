@@ -3245,6 +3245,25 @@ describe('Binding Edge Cases', () => {
       expect(pointer).toHaveBeenCalledTimes(2)
     })
 
+    it.each(['onDblClick', 'onDoubleClick', 'onDoubleClickCapture'])(
+      'listens to dblclick for %s',
+      name => {
+        const button = document.createElement('button')
+        document.body.append(button)
+        const handler = vi.fn()
+        const owner = createRoot(() => assign(button, { [name]: handler }))
+        try {
+          button.dispatchEvent(new Event('dblclick', { bubbles: true }))
+          button.dispatchEvent(new Event('doubleclick', { bubbles: true }))
+        } finally {
+          owner.dispose()
+          button.remove()
+        }
+        expect(handler).toHaveBeenCalledOnce()
+        expect(handler.mock.calls[0]?.[0].type).toBe('dblclick')
+      },
+    )
+
     it.each([2, 5, 16, 17, 64])(
       'preserves independent listeners across replacement and out-of-order disposal (%i keys)',
       count => {

@@ -63,9 +63,7 @@ export interface BaseProps {
 }
 
 /** A Fict component function */
-export type Component<P extends Record<string, unknown> = Record<string, unknown>> = (
-  props: P & BaseProps,
-) => FictNode
+export type Component<P = Record<string, unknown>> = (props: P & BaseProps) => FictNode
 
 /** Props with children */
 export type PropsWithChildren<P = unknown> = P & {
@@ -139,8 +137,8 @@ export interface DOMEventHandlers {
 // Ref Types
 // ============================================================================
 
-/** Ref callback type */
-export type RefCallback<T extends Element = HTMLElement> = (element: T) => void
+/** Ref callback type. It receives `null` when the element is removed. */
+export type RefCallback<T extends Element = HTMLElement> = (element: T | null) => void
 
 /** Ref object type (for future use with createRef) */
 export interface RefObject<T extends Element = HTMLElement> {
@@ -157,10 +155,10 @@ export type Ref<T extends Element = HTMLElement> = RefCallback<T> | RefObject<T>
 /** CSS style value - can be string or number (number becomes px) */
 export type StyleValue = string | number
 
-/** CSS style object */
+/** CSS style object. A nullish value removes the property. */
 export type CSSStyleObject = {
-  [K in keyof CSSStyleDeclaration]?: StyleValue
-} & Record<string, StyleValue>
+  [K in keyof CSSStyleDeclaration]?: StyleValue | null | undefined
+} & Record<string, StyleValue | null | undefined>
 
 /** Style prop type - can be string or object */
 export type StyleProp = string | CSSStyleObject | null | undefined

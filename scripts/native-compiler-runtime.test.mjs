@@ -931,6 +931,73 @@ test('Rust compiler output preserves Core reactive runtime behavior', async () =
   })
 })
 
+test('compiled and spread attributes accept the same React spellings', async () => {
+  const spellings = {
+    tabIndex: 'tabindex',
+    crossOrigin: 'crossorigin',
+    xlinkHref: 'xlink:href',
+    viewBox: 'viewBox',
+    gradientUnits: 'gradientUnits',
+  }
+  for (const name of [
+    ...['alignmentBaseline', 'baselineShift', 'clipPath', 'clipRule', 'colorInterpolation'],
+    ...['colorInterpolationFilters', 'dominantBaseline', 'fillOpacity', 'fillRule', 'floodColor'],
+    ...['floodOpacity', 'fontFamily', 'fontSize', 'fontSizeAdjust', 'fontStretch', 'fontStyle'],
+    ...['fontVariant', 'fontWeight', 'imageRendering', 'letterSpacing', 'lightingColor'],
+    ...['markerEnd', 'markerMid', 'markerStart', 'maskType', 'paintOrder', 'pointerEvents'],
+    ...['shapeRendering', 'stopColor', 'stopOpacity', 'strokeDasharray', 'strokeDashoffset'],
+    ...['strokeLinecap', 'strokeLinejoin', 'strokeMiterlimit', 'strokeOpacity', 'strokeWidth'],
+    ...['textAnchor', 'textDecoration', 'textRendering', 'transformOrigin', 'unicodeBidi'],
+    ...['vectorEffect', 'wordSpacing', 'writingMode'],
+  ]) {
+    spellings[name] = name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)
+  }
+  const names = Object.keys(spellings)
+  const { clicks, mount } = await compileAndImport(
+    `
+      import { render } from 'fict'
+      export const clicks = []
+      const attributes = ${JSON.stringify(Object.fromEntries(names.map(name => [name, '1'])))}
+      const handlers = { onDoubleClick: () => clicks.push('spread') }
+      export function mount(container) {
+        const value = () => '1'
+        return render(() => <main>
+          <svg>
+            <g ${names.map(name => `${name}="1"`).join(' ')} />
+            <g ${names.map(name => `${name}={value()}`).join(' ')} />
+            <g {...attributes} />
+          </svg>
+          <button onDoubleClick={() => clicks.push('compiled')} />
+          <button onDoubleClickCapture={() => clicks.push('capture')} />
+          <button {...handlers} />
+        </main>, container)
+      }
+    `,
+    'react-spellings',
+    { diagnosticCodes: ['FICT-J003', 'FICT-J003'] },
+  )
+  const container = document.createElement('div')
+  document.body.append(container)
+  const dispose = mount(container)
+  try {
+    const groups = [...container.querySelectorAll('g')]
+    assert.equal(groups.length, 3)
+    for (const group of groups) {
+      assert.deepEqual(
+        Array.from(group.attributes, attribute => attribute.name).sort(),
+        Object.values(spellings).sort(),
+      )
+    }
+    for (const button of container.querySelectorAll('button')) {
+      button.dispatchEvent(new window.Event('dblclick', { bubbles: true }))
+    }
+    assert.deepEqual(clicks, ['compiled', 'capture', 'spread'])
+  } finally {
+    dispose()
+    container.remove()
+  }
+})
+
 test('region-backed effect reads do not trigger E001 and rerun at runtime', async () => {
   const result = binding.transformSync({
     code: `

@@ -79,8 +79,8 @@ value from its synchronous producer. See the [async declaration contract](./asyn
 ```typescript
 export function $state<T>(initial: T): T
 export function $effect(fn: () => void | (() => void)): void
-export function $async<T>(
-  produce: (context: AsyncContext<T>) => T | PromiseLike<T> | AsyncIterable<T>,
+export function $async<T, Previous = T>(
+  produce: (context: AsyncContext<Previous>) => T | PromiseLike<T> | AsyncIterable<T>,
 ): T
 ```
 
@@ -101,10 +101,7 @@ export function untrack<T>(fn: () => T): T
 
 // Transition API (priority scheduling)
 export function startTransition(fn: () => void): void
-export function useTransition(): [
-  pending: () => boolean,
-  start: (fn: () => void | PromiseLike<unknown>) => void,
-]
+export function useTransition(): [pending: () => boolean, start: (fn: () => unknown) => void]
 export function useDeferredValue<T>(value: () => T): () => T
 ```
 
@@ -172,12 +169,20 @@ export const Fragment: typeof import('fict/jsx-runtime').Fragment
 
 // Error boundary
 export function ErrorBoundary(props: {
-  fallback: (error: Error, reset: () => void) => FictNode
-  children: FictNode
+  fallback: FictNode | ((error: unknown, reset: () => void) => FictNode)
+  onError?: (error: unknown) => void
+  resetKeys?: unknown | (() => unknown)
+  children?: FictNode | FictNode[]
 }): FictNode
 
 // Suspense
-export function Suspense(props: { fallback?: FictNode; children: FictNode }): FictNode
+export function Suspense(props: {
+  fallback?: FictNode | ((error?: unknown) => FictNode)
+  onResolve?: () => void
+  onReject?: (error: unknown) => void
+  resetKeys?: unknown | (() => unknown)
+  children?: FictNode | FictNode[]
+}): FictNode
 
 export function createSuspenseToken(): SuspenseHandle
 ```
@@ -187,12 +192,13 @@ export function createSuspenseToken(): SuspenseHandle
 ```typescript
 export function createRef<T extends Element = HTMLElement>(): RefObject<T>
 
-export interface RefObject<T> {
+export interface RefObject<T extends Element = HTMLElement> {
   current: T | null
 }
 
-export type RefCallback<T> = (element: T) => void
-export type Ref<T> = RefCallback<T> | RefObject<T>
+// The element is null when it is removed.
+export type RefCallback<T extends Element = HTMLElement> = (element: T | null) => void
+export type Ref<T extends Element = HTMLElement> = RefCallback<T> | RefObject<T>
 ```
 
 ### 1.6 Reactive Scopes
@@ -516,8 +522,8 @@ These APIs target advanced use cases. We aim to keep them stable but minor non-b
 // Signals - shared scalar/lightweight values across components (escape hatch)
 export function createSignal<T>(initialValue: T): Signal<T>
 export type Signal<T> = {
-  (): T
   (value: T): void
+  (): T
 }
 
 // Selector - fine-grained subscription optimization
@@ -533,8 +539,10 @@ export function effectScope(fn: () => void): () => void
 export function createRenderEffect(fn: () => void | Cleanup): () => void
 
 // Explicit async computation; ordinary createMemo Promise values are unchanged.
-export function createAsyncMemo<T>(
-  produce: (context: AsyncContext<T>) => T | PromiseLike<T> | AsyncIterable<T>,
+// T is inferred from the result. `context.previous` has this type only when T is
+// given explicitly, because an inferred T is not known yet inside the producer.
+export function createAsyncMemo<T, Previous = T>(
+  produce: (context: AsyncContext<Previous>) => T | PromiseLike<T> | AsyncIterable<T>,
   options?: AsyncMemoOptions,
 ): AsyncMemo<T>
 
@@ -547,7 +555,7 @@ export function createAsyncEffect<T>(
 
 // Mark manual low-level getter/callback intent
 export function reactive<T>(fn: () => T): () => T
-export function nonReactive<T extends (...args: unknown[]) => unknown>(fn: T): T
+export function nonReactive<T extends (...args: never[]) => unknown>(fn: T): T
 ```
 
 > **Note**: `createSignal` is an escape-hatch API, only for:
@@ -710,7 +718,7 @@ interface RootContext {
 ```typescript
 // Virtual node
 export interface FictVNode {
-  type: string | symbol | Component
+  type: string | symbol | ((props: Record<string, unknown>) => FictNode)
   props: Record<string, unknown> | null
   key?: string | number | undefined
 }
@@ -734,14 +742,14 @@ export type DOMElement = Node
 export type Cleanup = () => void
 
 // Component type
-export type Component<P = {}> = (props: P & BaseProps) => FictNode
+export type Component<P = Record<string, unknown>> = (props: P & BaseProps) => FictNode
 
 export interface BaseProps {
   key?: string | number
   children?: FictNode | FictNode[]
 }
 
-export type PropsWithChildren<P = {}> = P & {
+export type PropsWithChildren<P = unknown> = P & {
   children?: FictNode | FictNode[]
 }
 ```
@@ -764,17 +772,29 @@ export interface BindingHandle {
 
 ```typescript
 export type StyleValue = string | number
-export type CSSStyleObject = Record<string, StyleValue>
+export type CSSStyleObject = Record<string, StyleValue | null | undefined>
 export type StyleProp = string | CSSStyleObject | null | undefined
 
 export type ClassObject = Record<string, boolean | undefined | null>
 export type ClassProp = string | ClassObject | null | undefined
 ```
 
+The `style` and `class` attributes accept these types and `false`.
+
 ### 5.4 Event Handling
 
 ```typescript
 export type EventHandler<E extends Event = Event> = (event: E) => void
+
+// The event of a handler attribute. `Target` is the element with the handler for
+// events that do not bubble, text controls and value changes of a select, and
+// `Element` otherwise.
+export namespace JSX {
+  export type TargetedEvent<CurrentTarget extends EventTarget, E = Event, Target = Element> = E & {
+    readonly currentTarget: CurrentTarget
+    readonly target: Target
+  }
+}
 
 export interface ErrorInfo {
   source: 'render' | 'effect' | 'event' | 'renderChild' | 'cleanup'
@@ -1007,8 +1027,14 @@ from source that imports `fict`.
 
 JSX elements and components accept string and number keys. A component can use
 its own props type without declaring `key`. The automatic JSX factories accept
-the same key types in their third argument. To key a fragment, pass the shared
-`Fragment` symbol and a key to `jsxs(Fragment, { children }, key)`.
+the same key types in their third argument. To key a fragment, use
+`<Fragment key={key}>` or `jsxs(Fragment, { children }, key)` with the shared
+`Fragment` symbol.
+
+`JSX.IntrinsicElements` types every element of the DOM library with its attributes
+and events. New elements and attributes of the DOM, and attributes that were
+missing, can be added in minor releases. Applications add their custom elements
+with `declare module 'fict/jsx-runtime' { namespace JSX { … } }`.
 
 | Export     | Category | Tier |
 | ---------- | -------- | ---- |
@@ -1122,7 +1148,7 @@ export function resource<T, Args = void>(
 // lazy - lazy load component
 // ============================================================================
 
-export interface LazyModule<TProps extends Record<string, unknown>> {
+export interface LazyModule<TProps> {
   default: Component<TProps>
 }
 
@@ -1131,7 +1157,7 @@ export interface LazyOptions {
   retryDelay?: number
 }
 
-export interface LazyComponent<TProps extends Record<string, unknown>> extends Component<TProps> {
+export interface LazyComponent<TProps> extends Component<TProps> {
   reset: () => void
   preload: () => Promise<void>
 }
@@ -1139,7 +1165,7 @@ export interface LazyComponent<TProps extends Record<string, unknown>> extends C
 /**
  * Create a lazy-loaded component (used with Suspense)
  */
-export function lazy<TProps extends Record<string, unknown> = Record<string, unknown>>(
+export function lazy<TProps = Record<string, unknown>>(
   loader: () => Promise<LazyModule<TProps> | Component<TProps>>,
   options?: LazyOptions,
 ): LazyComponent<TProps>
@@ -1149,6 +1175,10 @@ export function lazy<TProps extends Record<string, unknown> = Record<string, unk
 
 ## Changelog
 
+- **2026-12-23**: Corrected types that rejected documented uses
+  - Handlers receive `JSX.TargetedEvent`; `JSX.IntrinsicElements` covers the DOM library
+  - `$async` and `createAsyncMemo` infer their result from producers with a context
+  - Components, `lazy()` and refs accept interface props and removed elements
 - **2026-08-13**: Synchronized the freeze with shipped context and lazy APIs
   - Added `useContextAccessor` and `ContextAccessor`
   - Documented direct component results accepted by `lazy()` loaders

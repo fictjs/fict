@@ -688,7 +688,8 @@ export function parseEventNameWithModifiers(eventName: string): {
 
 export function parseDOMEvent(key: string): { name: string; options?: AddEventListenerOptions } {
   const { eventName, capture, passive, once } = parseEventNameWithModifiers(key.slice(2))
-  const name = eventName.toLowerCase()
+  // Handler names are event names, except for React's spelling of `dblclick`.
+  const name = eventName === 'DoubleClick' ? 'dblclick' : eventName.toLowerCase()
   if (!capture && !passive && !once) return { name }
   const options: AddEventListenerOptions = {}
   if (capture) options.capture = true

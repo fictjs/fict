@@ -417,8 +417,8 @@ function Button({ variant, ...rest }) {
 }
 
 // Prefer explicit props, or mergeProps when forwarding is intentional.
-function Button(props) {
-  const merged = mergeProps({ type: 'button' }, props)
+function Button(props: { variant: string }) {
+  const merged = mergeProps({ type: 'button' as const }, props)
   return <button type={merged.type} class={`btn ${merged.variant}`} />
 }
 ```

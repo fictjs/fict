@@ -700,6 +700,10 @@ async function main() {
       path.join(consumerDir, 'keyed-jsx.tsx'),
       readFileSync(path.join(repoRoot, 'scripts/fixtures/keyed-jsx.tsx')),
     )
+    writeFileSync(
+      path.join(consumerDir, 'public-types.tsx'),
+      readFileSync(path.join(repoRoot, 'scripts/fixtures/public-types.tsx')),
+    )
     writeTypeConsumer(esmTypesPath, 'esm', entries.esmTypes)
     writeTypeConsumer(cjsTypesPath, 'cjs', entries.cjsTypes)
     writeViteRustIsolationConsumer(viteRustIsolationPath)
@@ -740,6 +744,7 @@ async function main() {
           'fict',
           path.join(consumerDir, 'frozen-api.mts'),
           path.join(consumerDir, 'keyed-jsx.tsx'),
+          path.join(consumerDir, 'public-types.tsx'),
           esmTypesPath,
           cjsTypesPath,
         ],

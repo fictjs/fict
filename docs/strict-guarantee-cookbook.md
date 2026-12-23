@@ -217,7 +217,7 @@ export function ClosureExample() {
   let count = $state(1)
   // `const label = externalFormat(() => count)` would keep the first result.
   const label = $memo(() => externalFormat(() => count))
-  return <button onClick={() => count++}>{label}</button>
+  return <button onClick={() => count++}>{label()}</button>
 }
 ```
 
@@ -267,7 +267,7 @@ function useDouble(read) {
 export function HookExample() {
   let count = $state(1)
   const { double } = useDouble(() => count)
-  return <button onClick={() => count++}>{double}</button>
+  return <button onClick={() => count++}>{double()}</button>
 }
 ```
 

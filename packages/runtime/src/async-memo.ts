@@ -135,6 +135,10 @@ function closeFlight<T>(flight: AsyncFlight<T> | undefined): void {
  * capture inputs before returning a Promise or entering an iterator continuation.
  * A root owns the node; outside a root, the caller must dispose it.
  */
+export function createAsyncMemo<T, Previous = T>(
+  produce: (context: AsyncContext<Previous>) => T | PromiseLike<T> | AsyncIterable<T>,
+  options?: AsyncMemoOptions,
+): AsyncMemo<T>
 export function createAsyncMemo<T>(
   produce: (context: AsyncContext<T>) => T | PromiseLike<T> | AsyncIterable<T>,
   options?: AsyncMemoOptions,

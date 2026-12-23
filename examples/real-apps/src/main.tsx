@@ -708,12 +708,12 @@ function AccessConsole() {
           fallback={(error, reset) => (
             <div class="panel error-panel">
               <h2>Audit stream unavailable</h2>
-              <p>{error.message}</p>
+              <p>{error instanceof Error ? error.message : String(error)}</p>
               <button
                 class="secondary-action"
                 onClick={() => {
                   auditBroken = false
-                  reset?.()
+                  reset()
                 }}
               >
                 Reconnect

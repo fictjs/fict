@@ -10,14 +10,10 @@ export interface FictLazyOptions {
 }
 
 /** A module or direct component accepted by the shared lazy loader. */
-export type FictLazyLoadResult<TProps extends Record<string, unknown>> =
-  | { default: Component<TProps> }
-  | Component<TProps>
+export type FictLazyLoadResult<TProps> = { default: Component<TProps> } | Component<TProps>
 
 /** Common structural contract for a Fict lazy component. */
-export interface FictLazyComponent<
-  TProps extends Record<string, unknown>,
-> extends Component<TProps> {
+export interface FictLazyComponent<TProps> extends Component<TProps> {
   reset: () => void
   preload: () => Promise<void>
   /** @internal Legacy router marker retained for cross-version interoperability. */
@@ -96,9 +92,7 @@ function installCompatibleRetryPreload(
   return retryPreload
 }
 
-function resolveLazyComponent<TProps extends Record<string, unknown>>(
-  loaded: FictLazyLoadResult<TProps>,
-): Component<TProps> {
+function resolveLazyComponent<TProps>(loaded: FictLazyLoadResult<TProps>): Component<TProps> {
   const component =
     typeof loaded === 'function'
       ? loaded
@@ -112,9 +106,7 @@ function resolveLazyComponent<TProps extends Record<string, unknown>>(
 }
 
 /** @internal Create the lazy implementation shared by `fict/plus` and the router. */
-export function __fictCreateLazyComponent<
-  TProps extends Record<string, unknown> = Record<string, unknown>,
->(
+export function __fictCreateLazyComponent<TProps = Record<string, unknown>>(
   loader: () => Promise<FictLazyLoadResult<TProps>>,
   options: FictLazyOptions = {},
 ): FictLazyComponent<TProps> {

@@ -119,12 +119,12 @@ function readLinkBehavior(props: LinkBehaviorProps): LinkBehaviorSnapshot {
 
 function readLinkClick(
   props: LinkBehaviorProps,
-  event: MouseEvent,
+  event: JSX.TargetedEvent<HTMLAnchorElement, MouseEvent>,
 ): LinkBehaviorSnapshot | undefined {
   untrack(() => props.onClick?.(event))
   if (event.defaultPrevented) return undefined
 
-  const anchor = event.currentTarget as HTMLAnchorElement
+  const anchor = event.currentTarget
   if (anchor.hasAttribute('download')) return undefined
   if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return undefined
   if (event.button !== 0) return undefined
@@ -177,14 +177,14 @@ function createPreloadBehavior(
   })
 
   return {
-    handleMouseEnter(event: MouseEvent) {
+    handleMouseEnter(event: JSX.TargetedEvent<HTMLAnchorElement, MouseEvent, HTMLAnchorElement>) {
       untrack(() => {
         const snapshot = readLinkBehavior(props)
         if (snapshot.prefetch === 'intent') trigger(snapshot)
         props.onMouseEnter?.(event)
       })
     },
-    handleFocus(event: FocusEvent) {
+    handleFocus(event: JSX.TargetedEvent<HTMLAnchorElement, FocusEvent, HTMLAnchorElement>) {
       untrack(() => {
         const snapshot = readLinkBehavior(props)
         if (snapshot.prefetch === 'intent') trigger(snapshot)
@@ -246,7 +246,7 @@ export interface LinkProps extends Omit<JSX.IntrinsicElements['a'], 'href'> {
   /** Prevent navigation (render as text) */
   disabled?: boolean
   /** Custom click handler (called before navigation) */
-  onClick?: (event: MouseEvent) => void
+  onClick?: JSX.IntrinsicElements['a']['onClick']
   children?: FictNode
 }
 
@@ -269,7 +269,7 @@ export function Link(props: LinkProps): FictNode {
   }
   const { handleMouseEnter, handleFocus } = createPreloadBehavior(router, props, getHrefValue)
 
-  const handleClick = (event: MouseEvent) => {
+  const handleClick = (event: JSX.TargetedEvent<HTMLAnchorElement, MouseEvent>) => {
     const snapshot = readLinkClick(props, event)
     if (!snapshot) return
     event.preventDefault()
@@ -459,7 +459,7 @@ export function NavLink(props: NavLinkProps): FictNode {
     ariaCurrent(renderProps.isActive ? (props['aria-current'] ?? 'page') : undefined)
   })
 
-  const handleClick = (event: MouseEvent) => {
+  const handleClick = (event: JSX.TargetedEvent<HTMLAnchorElement, MouseEvent>) => {
     const snapshot = readLinkClick(props, event)
     if (!snapshot) return
     event.preventDefault()
@@ -523,7 +523,6 @@ export interface FormProps extends Omit<JSX.IntrinsicElements['form'], 'action' 
   /** Stable key for tracked submissions (including GET when navigate is false) */
   fetcherKey?: string
   children?: FictNode
-  onSubmit?: (event: SubmitEvent) => void
 }
 
 const FORM_DOM_PROP_EXCLUSIONS = [
@@ -814,8 +813,8 @@ export function Form(props: FormProps): FictNode {
     }
   }
 
-  const handleSubmit = (event: SubmitEvent) => {
-    const form = event.currentTarget as HTMLFormElement
+  const handleSubmit = (event: JSX.TargetedEvent<HTMLFormElement, SubmitEvent>) => {
+    const form = event.currentTarget
     // Native submission captures the submitter before dispatching `submit`.
     // Keep that identity even if the user handler removes or reassociates it;
     // its current overrides are read after the handler returns.

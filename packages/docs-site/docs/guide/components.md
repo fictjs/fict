@@ -82,7 +82,9 @@ function NameField() {
 }
 ```
 
-Fict uses the HTML `class` attribute rather than React's `className` convention.
+`currentTarget` has the type of the element with the handler. Declare the event of a handler outside JSX with `JSX.TargetedEvent<HTMLInputElement, KeyboardEvent>`.
+
+Fict uses the HTML `class` attribute rather than React's `className` convention. The React spellings `className`, `htmlFor`, `onDoubleClick` and `dangerouslySetInnerHTML` work as well.
 
 ## Lists and keys
 

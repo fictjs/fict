@@ -109,7 +109,7 @@ export function startTransition(fn: () => void): void {
 
 ---
 
-### `useTransition(): [() => boolean, (fn: () => void | PromiseLike<unknown>) => void]`
+### `useTransition(): [() => boolean, (fn: () => unknown) => void]`
 
 Returns a pending signal and a startTransition function.
 
@@ -144,15 +144,15 @@ function SearchComponent() {
 **Implementation:**
 
 ```typescript
-export function useTransition(): [() => boolean, (fn: () => void | PromiseLike<unknown>) => void] {
+export function useTransition(): [() => boolean, (fn: () => unknown) => void] {
   const pending = signal(false)
   let pendingCount = 0
 
-  const start = (fn: () => void | PromiseLike<unknown>) => {
+  const start = (fn: () => unknown) => {
     pendingCount += 1
     if (pendingCount === 1) pending(true)
 
-    let result: void | PromiseLike<unknown>
+    let result: unknown
     startTransition(() => {
       result = fn()
     })

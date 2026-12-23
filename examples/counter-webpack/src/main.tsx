@@ -106,12 +106,14 @@ function LoadingSpinner() {
 }
 
 // Error fallback component
-function ErrorFallback(props: { error: Error; reset: () => void }) {
+function ErrorFallback(props: { error: unknown; reset: () => void }) {
   return (
     <div style={styles.errorCard}>
       <div style={styles.errorIcon}>⚠️</div>
       <h3 style={styles.errorTitle}>Something went wrong</h3>
-      <p style={styles.errorMessage}>{props.error.message}</p>
+      <p style={styles.errorMessage}>
+        {props.error instanceof Error ? props.error.message : String(props.error)}
+      </p>
       <button onClick={props.reset} style={styles.retryButton}>
         Try Again
       </button>

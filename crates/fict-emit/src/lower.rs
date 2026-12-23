@@ -3957,6 +3957,8 @@ fn normalize_attribute_name(tag: &str, name: &str, namespace: DomNamespace) -> S
     }
     match name {
         "xmlnsXlink" => "xmlns:xlink",
+        "tabIndex" => "tabindex",
+        "crossOrigin" => "crossorigin",
         "strokeWidth" => "stroke-width",
         "strokeLinecap" => "stroke-linecap",
         "strokeLinejoin" => "stroke-linejoin",
@@ -3980,6 +3982,29 @@ fn normalize_attribute_name(tag: &str, name: &str, namespace: DomNamespace) -> S
         "markerMid" => "marker-mid",
         "markerEnd" => "marker-end",
         "vectorEffect" => "vector-effect",
+        "alignmentBaseline" => "alignment-baseline",
+        "baselineShift" => "baseline-shift",
+        "colorInterpolation" => "color-interpolation",
+        "colorInterpolationFilters" => "color-interpolation-filters",
+        "floodColor" => "flood-color",
+        "floodOpacity" => "flood-opacity",
+        "fontSizeAdjust" => "font-size-adjust",
+        "fontStretch" => "font-stretch",
+        "fontStyle" => "font-style",
+        "fontVariant" => "font-variant",
+        "imageRendering" => "image-rendering",
+        "letterSpacing" => "letter-spacing",
+        "lightingColor" => "lighting-color",
+        "maskType" => "mask-type",
+        "paintOrder" => "paint-order",
+        "pointerEvents" => "pointer-events",
+        "shapeRendering" => "shape-rendering",
+        "strokeMiterlimit" => "stroke-miterlimit",
+        "textDecoration" => "text-decoration",
+        "textRendering" => "text-rendering",
+        "unicodeBidi" => "unicode-bidi",
+        "wordSpacing" => "word-spacing",
+        "writingMode" => "writing-mode",
         _ => name,
     }
     .to_owned()
@@ -4464,6 +4489,10 @@ pub fn parse_event_attribute(attribute: &str) -> Option<(String, bool, EventOpti
             }
             break;
         }
+    }
+    if event == "DoubleClick" {
+        // React's spelling is the only handler name that is not an event name.
+        event = "dblclick".to_owned();
     }
     (!event.is_empty()).then(|| (event.to_ascii_lowercase(), resumable_explicit, options))
 }
