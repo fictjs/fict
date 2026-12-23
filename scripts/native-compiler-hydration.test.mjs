@@ -75,22 +75,31 @@ const lib = `import {$state, Fragment, createContext, hydrate, render, useContex
 // Each state of a hydrated page must equal a client render that starts in that state.
 const run = `
   const html=el=>el.innerHTML.replace(/<!--.*?-->/g, '');
+  const pageOf=App=>{
+    const view=()=><App/>;
+    return {
+      server:()=>renderToString(view),
+      hydrate:(el, options)=>hydrate(view, el, options),
+      render:el=>render(view, el),
+    };
+  };
   let start=1, sets=[], pages=[];
   export const update=v=>{start=v;for(const set of sets)set(v)};
   export function mount(host){
-    pages=Object.entries(apps).map(([name, App])=>{
-      const view=()=><App/>, el=document.createElement('main'), issues=[];
-      host.append(el); el.innerHTML=renderToString(view); sets=[];
+    pages=Object.entries(apps).map(([name, app])=>{
+      const page=typeof app==='function'?pageOf(app):app;
+      const el=document.createElement('main'), issues=[];
+      host.append(el); el.innerHTML=page.server(); sets=[];
       const server=[...el.querySelectorAll('*')];
-      const stop=hydrate(view, el, {onHydrationIssue:i=>issues.push(i.message)});
+      const stop=page.hydrate(el, {onHydrationIssue:i=>issues.push(i.message)});
       if(!server.every(x=>el.contains(x)))issues.push('replaced server elements');
-      return {name, view, el, issues, stop, set:sets};
+      return {name, page, el, issues, stop, set:page.set??sets};
     });
     sets=pages.flatMap(page=>page.set);
     return ()=>pages.forEach(page=>page.stop());
   }
-  export const observe=()=>pages.flatMap(({name, view, el, issues})=>{
-    const own=sets, fresh=document.createElement('main'); const stop=render(view, fresh);
+  export const observe=()=>pages.flatMap(({name, page, el, issues})=>{
+    const own=sets, fresh=document.createElement('main'); const stop=page.render(fresh);
     const want=html(fresh), got=html(el); stop(); sets=own;
     return [
       ...(got===want?[]:[name+': '+got+' instead of '+want]),
@@ -218,6 +227,53 @@ for (const [source, call] of Object.entries(sources)) {
     })
   }
 }
+
+// The server and the client have to evaluate the root of a page in the same way.
+const roots = {
+  inline: ['', '()=>#'],
+  helper: ['const page_@=()=>#;', '()=>page_@()'],
+  exported: ['export const page_@=()=>#;', '()=>page_@()'],
+  reference: ['function page_@(){return #}', 'page_@'],
+  constant: ['', '()=>{const v=#;return v}'],
+  imported: ['', '()=>view_@(n)', 'export const view_@=n=>#;'],
+}
+const rootContents = {
+  element: '<div>a<b>{n()}</b>c{n()}</div>',
+  fragment: '<>a<b>{n()}</b>{n()}</>',
+  condition: '<div>{n()>1?<b>{n()}</b>:n()}</div>',
+  list: '<div>{items.slice(n()-1).map(i => <b key={i}>{i}</b>)}</div>',
+  call: '<div>a{icon(n())}b</div>',
+  passed: '<div>a{wrap(<b>{n()}</b>)}</div>',
+}
+test('hydrates JSX at the root of a page', async () => {
+  const pages = Object.entries(roots).flatMap(([root, [declaration, view, imported = '']]) =>
+    Object.entries(rootContents).map(([name, jsx]) => {
+      const fill = code => code.replaceAll('@', `${root}_${name}`).replaceAll('#', jsx)
+      return { name: `${root} ${name}`, code: [declaration, view, imported].map(fill) }
+    }),
+  )
+  const helpers = `export const icon=x=><b>{x}</b>; export const wrap=child=><p>{child}</p>;`
+  for (const fineGrainedDom of [true, false]) {
+    const code = compile(
+      `${lib} import {createSignal} from 'fict/advanced';
+      import {icon,wrap,${Object.keys(rootContents).map(name => `view_imported_${name}`)}} from './views';
+      const n=createSignal(1);
+      ${pages.map(({ code: [declaration] }) => declaration).join('\n')}
+      const apps={${pages
+        .map(
+          ({ name, code: [, view] }) => `${JSON.stringify(name)}:{
+            set:[n], server:()=>renderToString(${view}),
+            hydrate:(el, options)=>hydrate(${view}, el, options), render:el=>render(${view}, el)}`,
+        )
+        .join(',')}};
+      ${run}`,
+      { fineGrainedDom },
+    )
+    const views = `const items=[1,2,3]; ${helpers}
+      ${pages.map(({ code: [, , imported] }) => imported).join('\n')}`
+    await expectHydration(code, { './views': compile(views, { fineGrainedDom }) })
+  }
+})
 
 test('hydrates props that a component passes on as one object', async () => {
   const apps = [

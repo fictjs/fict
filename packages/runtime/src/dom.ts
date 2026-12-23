@@ -355,7 +355,7 @@ export function hydrateComponent(
   container: HTMLElement,
   options: HydrateComponentOptions = {},
 ): () => void {
-  return hydrateRoot(view, container, options, false)
+  return hydrateRoot(() => runComponentRender(view), container, options, false)
 }
 
 /**
@@ -394,7 +394,7 @@ function hydrateRoot(
         container,
         () => {
           untrack(() => {
-            const rendered = runComponentRender(view)
+            const rendered = view()
             if (typeof rendered === 'function' && isReactive(rendered)) createElement(rendered)
           })
         },

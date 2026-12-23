@@ -4,6 +4,7 @@ import { hydrate, render, onCleanup, Suspense, ErrorBoundary, Fragment } from '.
 import { reactive, createSignal } from '../src/advanced'
 import {
   __fictDisableSSR,
+  __fictElementNamespaceMatches,
   __fictEnableSSR,
   createElement,
   insert,
@@ -357,5 +358,26 @@ describe('hydration of compiled fragments', () => {
     }
     expect(root.querySelector('main')).toBe(main)
     expect(root.querySelector('i')).toBeNull()
+  })
+})
+
+describe('hydration of JSX from a function whose callers are not known', () => {
+  const part = template('<b><!----></b>')
+  // What the compiler emits for `export const mark = text => <b>{text}</b>`.
+  const mark = (text: FictNode): FictNode => {
+    if (!__fictElementNamespaceMatches('b', 'html', null)) return view(text as string)
+    const root = part() as ParentNode & Node
+    insert(root, () => text, resolvePath(root, [0], true)!, createElement)
+    return root
+  }
+  it('claims the root of a page at once, like the server renders it', () => {
+    const app = () => mark('a')
+    const root = container(serverHTML(app))
+    const element = root.firstChild
+    let value: FictNode
+    disposers.push(hydrate(() => (value = app()), root, { strictHydration: true }))
+    expect(value).toBe(element)
+    expect(root.firstChild).toBe(element)
+    expect(root.textContent).toBe('a')
   })
 })
