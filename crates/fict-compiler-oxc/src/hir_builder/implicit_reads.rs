@@ -140,15 +140,14 @@ pub(super) fn collect<'a>(
         .ordered
         .extend(registrations::declarations(origins, aliases, &observed));
     for node in semantic.nodes().iter() {
-        let control = matches!(
-            node.kind(),
-            AstKind::IfStatement(_)
-                | AstKind::SwitchStatement(_)
-                | AstKind::ConditionalExpression(_)
-                | AstKind::SwitchCase(_)
-        );
+        let control = !matches!(node.kind(), AstKind::VariableDeclarator(_));
         let expression = match node.kind() {
             AstKind::IfStatement(s) => Some(&s.test),
+            AstKind::ForStatement(s) => s.test.as_ref(),
+            AstKind::WhileStatement(s) => Some(&s.test),
+            AstKind::DoWhileStatement(s) => Some(&s.test),
+            AstKind::ForOfStatement(s) => Some(&s.right),
+            AstKind::ForInStatement(s) => Some(&s.right),
             AstKind::SwitchStatement(s) => Some(&s.discriminant),
             AstKind::ConditionalExpression(e) => Some(&e.test),
             AstKind::SwitchCase(s) => s.test.as_ref(),

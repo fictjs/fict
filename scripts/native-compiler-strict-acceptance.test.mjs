@@ -917,6 +917,25 @@ test('components update when such a statement assigns only constants', async () 
     for (const view of views) await assertLive([card, setup, view, 'one', 'many'])
 })
 
+test('a loop follows the functions that its head calls', async () => {
+  const seen = 'const seen=()=>[1,2,3].slice(0,n);'
+  for (const program of [
+    ['', `${seen}let v=0;for(const x of seen())v+=x`, 'v', '1', '3'],
+    ['', "const end=()=>n;let v='';for(let i=0;i<end();i++)v+=i", 'v', '0', '01'],
+    ['', "const end=()=>n;let v='',i=0;while(i<end()){v+=i;i++}", 'v', '0', '01'],
+    ['', "const seen=()=>n>1?{b:1}:{a:1};let v='';for(const x in seen())v+=x", 'v', 'a', 'b'],
+    ['', 'const fixed=()=>[1,2];let v=0;for(const x of fixed())v+=x;const k=v', 'k*n', '3', '6'],
+  ])
+    await assertLive(program)
+  for (const program of [
+    ['', `${seen}const rows=[];for(const x of seen())rows.push(<i>{x}</i>)`, 'rows', '1', '12'],
+    ['', `${seen}let v=0;for(const x of seen())v+=x;const k=v`, 'k', '1', '3'],
+    ['', "const end=()=>n;let v='';for(let i=0;i<end();i++)v+=i;const k=v", 'k', '0', '01'],
+    ['', "const end=()=>n;let v='',i=0;do{v+=i;i++}while(i<end());const k=v", 'k', '0', '01'],
+  ])
+    await assertStale('FICT-R006', program)
+})
+
 test('cleanup code and listeners may read what such a statement assigned', async () => {
   const size = 'let size="one";if(n>1)size="many"'
   for (const use of [

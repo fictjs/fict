@@ -96,7 +96,8 @@ pub(crate) fn reactive_control_flow_diagnostics(
                 }
                 StructuredConstructKind::Loop { .. } => {
                     for (control, block_id) in loop_control_values(function, construct) {
-                        let paths = reactive_paths(control);
+                        let mut paths = reactive_paths(control);
+                        include_synchronous_control(&core.hir, function, control, &mut paths);
                         if paths.is_empty() {
                             continue;
                         }
