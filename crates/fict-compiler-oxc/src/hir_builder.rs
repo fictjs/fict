@@ -9649,7 +9649,10 @@ impl<'a> Visit<'a> for CallCollector<'_, '_> {
             self.factory_callbacks
                 .host(self.scoping, self.static_aliases, &call.callee);
         let request = (factory_host == Some(runtime_callbacks::RuntimeCallbackHost::ResourceRead))
-            .then(|| self.factory_callbacks.request(call))
+            .then(|| {
+                self.factory_callbacks
+                    .request(self.scoping, self.static_aliases, call)
+            })
             .flatten();
         let binding = direct_binding
             .or(namespace_reactive.map(|(binding, _)| binding))

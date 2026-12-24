@@ -131,37 +131,45 @@ for (const fineGrainedDom of [true, false]) {
     }
   })
 
-  test(`a literal bracket read keeps ordinary fields and follows the key in ${backend}`, async () => {
-    const code = compileRequests(
-      `let stamps = 0
+  for (const [method, read] of [
+    ['a literal bracket read', 'api["read"]'],
+    ['a local read alias', 'begin'],
+    ['a destructured read', 'start'],
+    ['an optional method call', 'api.read?.'],
+  ])
+    test(`${method} keeps ordinary fields and follows the key in ${backend}`, async () => {
+      const code = compileRequests(
+        `let stamps = 0
        const stamp = () => ++stamps
        const api = resource({ suspense: false, fetch: async (_, key) => key.id + ':' + key.stamp })
+       const begin = api.read
+       const { read: start } = api
        function App() {
          let id = $state(1)
-         const view = api['read']({ id: id + 1, stamp: stamp() })
+         const view = ${read}({ id: id + 1, stamp: stamp() })
          return <button onClick={() => id++}>{view.data}</button>
        }
        let host; export function mount(el) { host = el; return render(() => <App/>, el) }
        export function observe() { return [host.textContent, stamps] }`,
-      fineGrainedDom,
-    )
-    const trace = await executeDomCommonJs(code, {
-      mountExport: 'mount',
-      observeExport: 'observe',
-      steps: [
-        { kind: 'record', label: 'mount' },
-        { kind: 'click', selector: 'button' },
-        { kind: 'record', label: 'next' },
-      ],
+        fineGrainedDom,
+      )
+      const trace = await executeDomCommonJs(code, {
+        mountExport: 'mount',
+        observeExport: 'observe',
+        steps: [
+          { kind: 'record', label: 'mount' },
+          { kind: 'click', selector: 'button' },
+          { kind: 'record', label: 'next' },
+        ],
+      })
+      assert.deepEqual(
+        trace.map(step => step.value),
+        [
+          ['2:1', 1],
+          ['3:1', 1],
+        ],
+      )
     })
-    assert.deepEqual(
-      trace.map(step => step.value),
-      [
-        ['2:1', 1],
-        ['3:1', 1],
-      ],
-    )
-  })
 
   test(`named resource objects preserve their first ordinary fields through aliases in ${backend}`, async () => {
     const result = native.transformSync({
@@ -629,13 +637,19 @@ test('a resource argument that would replay writes requires an explicit snapshot
     assert.ok(result.code, JSON.stringify(result.diagnostics))
     assert.doesNotMatch(result.code, /__fictReadLive/)
   }
-  const bracket = compile(
-    'id++',
-    true,
-    'const view = api["read"](INPUT); return <p>{view.data}</p>',
-  )
-  assert.ok(bracket.diagnostics.some(d => d.code === 'FICT-R006' && d.severity === 'error'))
-  assert.ok(!bracket.code)
+  for (const read of ['api["read"]', 'api.read?.', 'begin', 'start']) {
+    const result = compile(
+      'id < 3 ? id++ : id',
+      true,
+      `const begin = api.read; const { read: start } = api
+       const view = ${read}(INPUT); return <p>{view.data}</p>`,
+    )
+    assert.ok(
+      result.diagnostics.some(d => d.code === 'FICT-R006' && d.severity === 'error'),
+      read,
+    )
+    assert.ok(!result.code)
+  }
 })
 
 // The argument, and the key of the request for an `id` and a flag.

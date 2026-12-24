@@ -92,10 +92,6 @@ impl<'emit> Rewrites<'emit> {
         if let Some(fields) = self.reads.get(&location)
             && let Some(helper) = self.helper
             && let Some(memo) = self.memo
-            && let Some(member) = call
-                .callee
-                .get_inner_expression_mut()
-                .as_member_expression_mut()
             && let Some(argument) = call.arguments.pop()
         {
             let value = argument.into_expression();
@@ -114,10 +110,27 @@ impl<'emit> Rewrites<'emit> {
                     return;
                 }
             };
-            let receiver = member.object_mut().take_in(&allocator);
-            call.callee = dispatch(allocator, helper, call.span);
-            call.arguments.push(Argument::from(receiver));
-            call.arguments.push(Argument::from(getter));
+            if !call.optional
+                && let Some(member) = call
+                    .callee
+                    .get_inner_expression_mut()
+                    .as_member_expression_mut()
+            {
+                let receiver = member.object_mut().take_in(&allocator);
+                call.callee = dispatch(allocator, helper, call.span);
+                call.arguments.push(Argument::from(receiver));
+                call.arguments.push(Argument::from(getter));
+            } else {
+                // Keep the original callee and short-circuit behavior. The
+                // compiler has verified the captured method is the original.
+                let marker = Expression::new_identifier(
+                    call.span,
+                    allocator.alloc_str(helper),
+                    &AstBuilder::new(allocator),
+                );
+                call.arguments
+                    .push(Argument::from(self::call(allocator, marker, Some(getter))));
+            }
         }
     }
 }

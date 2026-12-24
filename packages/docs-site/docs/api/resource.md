@@ -29,10 +29,16 @@ import { resource } from 'fict/plus'
 
 A compiled `records.read({ resource: props.name, id: props.id })` follows both props.
 The same rules apply to a string literal such as `records['read'](props.id)`.
-An immutable resource exported from a module can also be imported through a barrel.
 When the inputs change, the existing view switches to the matching cache entry.
 Loading, data and error then describe that entry. The fetcher receives the argument
 snapshot used to select its key.
+
+For a local resource whose method cannot be replaced, `const read = records.read`,
+`const { read } = records` and `records.read?.(key)` can also follow the key.
+An immutable resource can be imported directly or through a barrel. Call
+`records.read(key)` on the imported resource so the runtime can check for a
+replacement. For dynamic method lookups or an optional receiver such as
+`records?.read(key)`, use `reactive(() => key)` to make the dependency explicit.
 
 For a resource with no input, `const health = service.read()` starts the request
 during setup, even if the UI only reads `health.data` after a click.

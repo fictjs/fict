@@ -566,12 +566,34 @@ impl FactoryCallbacks {
     /// see `refine_resource_inputs`. It leaves `users.read(reactive(() => id))` to the resource.
     /// Without an argument there is no key to track, but the request must still
     /// start in setup even when its first consumer is hidden.
-    pub(super) fn request(&self, call: &CallExpression<'_>) -> Option<ReactiveCallKind> {
+    pub(super) fn request(
+        &self,
+        scoping: &Scoping,
+        aliases: &StaticHookAliases,
+        call: &CallExpression<'_>,
+    ) -> Option<ReactiveCallKind> {
         if call.arguments.is_empty() || self.passes_getter(call) {
-            Some(ReactiveCallKind::Resource)
-        } else {
-            is_request(call).then_some(ReactiveCallKind::ResourceRead)
+            return Some(ReactiveCallKind::Resource);
         }
+        if is_request(call) {
+            return Some(ReactiveCallKind::ResourceRead);
+        }
+        // A detached method has no handle for the runtime dispatcher. Only a
+        // private factory method that cannot have been replaced can accept a
+        // generated getter directly. Keep optional calls conditional.
+        if call.arguments.len() == 1
+            && call.arguments[0].as_expression().is_some()
+            && (call.optional
+                || matches!(
+                    call.callee.get_inner_expression(),
+                    Expression::Identifier(_)
+                ))
+            && let Some(path) = static_alias_source_path(scoping, &call.callee)
+            && self.runtime_paths.get(&aliases.resolve(&path)) == Some(&RuntimeBindingKind::Stable)
+        {
+            return Some(ReactiveCallKind::ResourceRead);
+        }
+        None
     }
 
     /// Whether the argument is already a marked resource getter.

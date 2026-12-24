@@ -131,7 +131,10 @@ test('resource metadata travels through re-exports and keeps replaced methods ca
   assert.equal(barrel.moduleMetadata.exports.records, 'resource')
   const consumer = build(
     `import * as service from './barrel'
+    const begin = service.records.read
     export function useRecords(name){return service.records.read({name})}
+    export function useCaptured(name){return begin({name})}
+    export function useOptional(name){const view = service.records.read?.({name}); return view}
     export function readOnce(name){return service.records.read({name})}`,
     '/consumer.ts',
     [input('./barrel', barrel)],
@@ -155,8 +158,24 @@ test('resource metadata travels through re-exports and keeps replaced methods ca
     return [this === api, value, isReactive(value)]
   }
   const current = load(api)
+  const readOptional = () => {
+    const { renderToString } = require('../packages/ssr/dist/index.cjs')
+    let observed
+    function Probe() {
+      const view = current.useOptional('posts')
+      observed = typeof view === 'function' ? view() : view
+      return null
+    }
+    renderToString(() => ({ type: Probe, props: {} }))
+    return observed
+  }
   assert.deepEqual(current.useRecords('posts'), [true, { name: 'posts' }, false])
+  assert.deepEqual(current.useCaptured('posts'), [false, { name: 'posts' }, false])
+  assert.deepEqual(readOptional(), [true, { name: 'posts' }, false])
   assert.deepEqual(current.readOnce('posts'), [true, { name: 'posts' }, false])
+  api.read = undefined
+  assert.equal(readOptional(), undefined)
+  assert.deepEqual(current.useCaptured('posts'), [false, { name: 'posts' }, false])
   const legacy = {
     read(value) {
       return [this === legacy, isReactive(value), isReactive(value) ? value() : value]
