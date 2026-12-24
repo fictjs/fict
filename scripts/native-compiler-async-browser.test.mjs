@@ -11,7 +11,9 @@ const root = path.resolve(import.meta.dirname, '..')
 const require = createRequire(import.meta.url)
 const native = require('../target/release/fict_compiler_napi.node')
 const { build } = createRequire(require.resolve('@size-limit/esbuild'))('esbuild')
-const { renderToPipeableStream } = await import('../packages/ssr/dist/index.node.js')
+const { renderToPipeableStream, renderToStream } =
+  await import('../packages/ssr/dist/index.node.js')
+const { Suspense, createSuspenseToken } = await import('../packages/runtime/dist/index.js')
 
 function deferred() {
   let resolve, reject
@@ -21,6 +23,82 @@ function deferred() {
   })
   return { promise, resolve, reject }
 }
+
+test(
+  'the external observer waits for a complete patch without waiting for EOF',
+  { timeout: 90_000 },
+  async () => {
+    const pending = createSuspenseToken()
+    let ready = false
+    function Child() {
+      if (!ready) throw pending.token
+      return { type: 'p', props: { id: 'resolved', children: 'Complete' } }
+    }
+    const stream = renderToStream(
+      () => ({
+        type: Suspense,
+        props: {
+          fallback: { type: 'p', props: { id: 'pending', children: 'Loading' } },
+          children: { type: Child, props: {} },
+        },
+      }),
+      { mode: 'shell', streamRuntime: 'external', streamRuntimeSrc: '/runtime.js' },
+    )
+    const result = new Response(stream).text()
+    await Promise.resolve()
+    ready = true
+    pending.resolve()
+    const html = await result
+    const start = html.indexOf('<template data-fict-suspense=')
+    const split = html.indexOf('>', start) + 1
+    const tail = html.lastIndexOf('</body>')
+    assert.ok(start > 0 && split > start && tail > split)
+    const runtime = await readFile(path.join(root, 'packages/ssr/dist/fict-stream-runtime.js'))
+    const connection = deferred()
+    const server = createServer((req, res) => {
+      if (req.url === '/runtime.js') {
+        res.writeHead(200, { 'Content-Type': 'text/javascript' })
+        res.end(runtime)
+      } else if (req.url === '/') {
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy': "script-src 'self'; require-trusted-types-for 'script'",
+        })
+        res.write(html.slice(0, start))
+        connection.resolve(res)
+      } else {
+        res.writeHead(204).end()
+      }
+    })
+    const browser = await chromium.launch()
+    try {
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+      const page = await browser.newPage()
+      await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'commit' })
+      const response = await connection.promise
+      await page.waitForFunction(() => window.__FICT_STREAM?.observerInstalled)
+      // Force an HTML parser yield immediately after the opening tag.
+      response.write(html.slice(start, split))
+      await page.waitForFunction(
+        () =>
+          !!document.querySelector('template[data-fict-suspense]') ||
+          !document.querySelector('#pending'),
+      )
+      assert.equal(await page.locator('#pending').count(), 1)
+      response.write(html.slice(split, tail))
+      await page.locator('#resolved').waitFor()
+      assert.equal(await page.locator('#resolved').textContent(), 'Complete')
+      assert.equal(await page.locator('#pending, template[data-fict-suspense]').count(), 0)
+      assert.equal(await page.evaluate(() => document.readyState), 'loading')
+      response.end(html.slice(tail))
+      await page.waitForLoadState()
+    } finally {
+      server.closeAllConnections()
+      await new Promise(resolve => server.close(resolve))
+      await browser.close()
+    }
+  },
+)
 
 test(
   'production browser hands a streamed async graph to hydration and owns future work',

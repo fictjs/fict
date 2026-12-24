@@ -59,8 +59,18 @@ export function createStreamRuntimeCode(options: StreamRuntimeCodeOptions = {}):
     '}' +
     (observerMode
       ? 'if(runtime.observerInstalled)return;runtime.observerInstalled=true;' +
-        'function scan(root){var ids=[];walk(root,function(n){if(n.nodeType===1&&n.localName==="template"&&n.content&&n.hasAttribute("data-fict-suspense")){var id=n.getAttribute("data-fict-suspense");if(id)ids.push(id);}});for(var i=0;i<ids.length;i++)runtime.apply(ids[i]);}' +
-        'if(typeof MutationObserver==="function"){new MutationObserver(function(muts){for(var i=0;i<muts.length;i++){for(var j=0;j<muts[i].addedNodes.length;j++){var n=muts[i].addedNodes[j];if(n.nodeType===1)scan(n);}}}).observe(document.documentElement||document,{childList:true,subtree:true});}' +
+        'function scan(root){var ids=[];walk(root,function(n){' +
+        'if(n.nodeType!==1||n.localName!=="template"||!n.content)return;' +
+        'var id=n.getAttribute("data-fict-suspense");if(!id)return;' +
+        // A document observer cannot see the parser filling template.content.
+        'var end=n.nextSibling;if(!end&&document.readyState==="loading")return;' +
+        'if(end&&end.nodeType===8&&end.data==="fict:patch-end")end.remove();' +
+        'ids.push(id);});for(var i=0;i<ids.length;i++)runtime.apply(ids[i]);}' +
+        'if(typeof MutationObserver==="function"){new MutationObserver(function(muts){for(var i=0;i<muts.length;i++){' +
+        'var m=muts[i],prev=m.previousSibling;' +
+        'if(m.addedNodes.length&&prev&&prev.nodeType===1&&prev.localName==="template")scan(prev);' +
+        'for(var j=0;j<m.addedNodes.length;j++){var n=m.addedNodes[j];if(n.nodeType===1)scan(n);}' +
+        '}}).observe(document.documentElement||document,{childList:true,subtree:true});}' +
         'if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",function(){scan(document);},{once:true});}else{scan(document);}'
       : '') +
     '})();'

@@ -381,6 +381,12 @@ The asset is published as `@fictjs/ssr/fict-stream-runtime.js`. Build tools that
 need to materialize it themselves can import `createStreamRuntimeCode` from
 `@fictjs/ssr/stream-runtime`.
 
+When upgrading, deploy the matching browser asset first. Use a versioned URL or
+invalidate cached copies before serving new HTML. Older observers can replace a
+fallback with an empty fragment if the network splits a patch immediately after
+the opening `<template>` tag. Preserve the trailing `<!--fict:patch-end-->`
+comments so each patch can appear as soon as it finishes streaming.
+
 Trusted Types deployments should use this external observer runtime. The patch
 runtime moves `<template>` content with DOM APIs (`content` + `insertBefore`) and
 does not call `innerHTML`, `insertAdjacentHTML`, `eval`, or `Function`.

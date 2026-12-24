@@ -1130,7 +1130,9 @@ function buildPatchChunk(
         : content.html
   const template = `<template data-fict-suspense="${escapeAttribute(id)}"${namespaceAttribute}>${html}</template>`
   if (resolveStreamPatchMode(options) === 'observer') {
-    return template
+    // The parser exposes the opening tag before the inert content is complete.
+    // A sibling signals completion even if the stream stays open after this patch.
+    return `${template}<!--fict:patch-end-->`
   }
   return `${template}<script${renderNonceAttribute(options)}>__FICT_STREAM.apply("${escapeScriptString(id)}")</script>`
 }
