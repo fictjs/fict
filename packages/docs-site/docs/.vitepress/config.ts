@@ -4,10 +4,10 @@ export default defineConfig({
   title: 'Fict',
   description: 'Reactive UI with zero boilerplate',
 
-  head: [['link', { rel: 'icon', href: '/favicon.ico' }]],
+  head: [['link', { rel: 'icon', type: 'image/png', href: '/logo.png' }]],
 
   themeConfig: {
-    logo: '/logo.svg',
+    logo: '/logo.png',
 
     nav: [
       { text: 'Guide', link: '/guide/' },
@@ -18,7 +18,10 @@ export default defineConfig({
         text: 'Links',
         items: [
           { text: 'GitHub', link: 'https://github.com/fictjs/fict' },
-          { text: 'Changelog', link: 'https://github.com/fictjs/fict/blob/main/CHANGELOG.md' },
+          {
+            text: 'Changelog',
+            link: 'https://github.com/fictjs/fict/blob/main/packages/fict/CHANGELOG.md',
+          },
         ],
       },
     ],

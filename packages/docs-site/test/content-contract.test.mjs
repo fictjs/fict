@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { resolveUserConfig } from 'vitepress'
 
 const docsRoot = new URL('../docs/', import.meta.url)
+const [site] = await resolveUserConfig(fileURLToPath(docsRoot), 'build', 'production')
 
 async function collectMarkdownFiles(directory) {
   const entries = await readdir(directory, { withFileTypes: true })
@@ -61,6 +65,25 @@ test('every configured guide and API sidebar route resolves to a document', asyn
     const document = new URL(relative, docsRoot)
     await assert.doesNotReject(readFile(document, 'utf8'), route)
   }
+})
+
+test('the site logo and favicon resolve to public assets', async () => {
+  const icon = site.head.find(([tag, attrs]) => tag === 'link' && attrs.rel === 'icon')
+  for (const asset of [site.themeConfig.logo, icon?.[1].href]) {
+    assert.match(asset, /^\//)
+    const file = new URL(`public${asset}`, docsRoot)
+    assert.ok((await readFile(file)).length > 0, asset)
+  }
+})
+
+test('the navigation links to the Fict package changelog', async () => {
+  const entry = site.themeConfig.nav
+    .flatMap(item => item.items ?? [item])
+    .find(item => item.text === 'Changelog')
+  const prefix = 'https://github.com/fictjs/fict/blob/main/'
+  assert.ok(entry?.link.startsWith(prefix))
+  const file = new URL(entry.link.slice(prefix.length), new URL('../../../', docsRoot))
+  assert.match(await readFile(file, 'utf8'), /^# fict\b/im)
 })
 
 test('createSignal guidance uses real derivation APIs and a safe wrapper overload', async () => {
