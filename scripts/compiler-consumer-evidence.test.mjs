@@ -47,6 +47,14 @@ function fileDocument(content, index) {
   }
 }
 
+function editSource(source, key, edit) {
+  const file = source.files[key]
+  const before = Buffer.from(file.content, 'base64').toString('utf8')
+  const after = edit(before)
+  assert.notEqual(after, before)
+  file.content = Buffer.from(after).toString('base64')
+}
+
 function fixture() {
   const manifest = JSON.stringify({
     name: '@fictjs/real-consumer-site',
@@ -185,6 +193,14 @@ function candidateFixture() {
   )
   const lockfile = `lockfileVersion: '9.0'
 
+importers:
+  .:
+    dependencies:
+${REQUIRED_REAL_CONSUMER_PACKAGES.map(
+  name =>
+    `      '${name}': {specifier: ${candidateVersions[name]}, version: '${candidateVersions[name]}${name === '@fictjs/vite-plugin' ? '(vite@8.1.0)' : ''}'}`,
+).join('\n')}
+
 packages:
 ${candidatePackages
   .map(
@@ -192,6 +208,11 @@ ${candidatePackages
       `  '${packageName}@${candidateVersions[packageName]}':\n    resolution: {integrity: ${candidateIntegrities[packageName]}}`,
   )
   .join('\n')}
+
+snapshots:
+  '@fictjs/compiler@${candidateVersion}':
+    optionalDependencies:
+      '${REQUIRED_CANDIDATE_NATIVE_PACKAGE}': ${candidateVersion}
 `
   source.files.lockfile = fileDocument(lockfile, 6)
 
@@ -340,6 +361,63 @@ test('candidate evidence fails closed on missing workflows, coverage, and native
   assert.throws(
     () => buildCompilerConsumerEvidence(unboundNative),
     /lockfile does not bind @fictjs\/compiler-linux-x64-gnu/,
+  )
+})
+
+test('matches npm integrity only on the exact package and version in the pnpm lockfile', () => {
+  for (const makeFixture of [fixture, candidateFixture]) {
+    const source = makeFixture()
+    const key = `@fictjs/compiler@${source.version}`
+    const integrity = source.packuments['@fictjs/compiler'].versions[source.version].dist.integrity
+    editSource(source, 'lockfile', text =>
+      text.replace(
+        `integrity: ${integrity}`,
+        `integrity: sha512-mismatch}\n  'other@1.0.0':\n    resolution: {integrity: ${integrity}`,
+      ),
+    )
+    assert.throws(
+      () => buildCompilerConsumerEvidence(source),
+      /lockfile does not bind @fictjs\/compiler@/,
+    )
+    const other = makeFixture()
+    editSource(other, 'lockfile', text => text.replace(`'${key}'`, `'${key}1'`))
+    assert.throws(
+      () => buildCompilerConsumerEvidence(other),
+      /lockfile does not bind @fictjs\/compiler@/,
+    )
+  }
+})
+
+test('recognizes a quoted npm integrity in a multiline pnpm resolution', () => {
+  const source = candidateFixture()
+  const integrity = source.packuments.fict.versions[candidateVersion].dist.integrity
+  editSource(source, 'lockfile', text =>
+    text.replace(
+      `resolution: {integrity: ${integrity}}`,
+      `resolution:\n      integrity: "${integrity}"`,
+    ),
+  )
+  assert.equal(buildCompilerConsumerEvidence(source).status, 'pass')
+})
+
+test('rejects unused lock entries when the actual consumer or native resolution differs', () => {
+  for (const selected of ['0.31.0', 'file:local.tgz', 'link:../other', `${candidateVersion}1`]) {
+    const source = candidateFixture()
+    editSource(source, 'lockfile', text =>
+      text.replace(`version: '${candidateVersion}'`, `version: '${selected}'`),
+    )
+    assert.throws(() => buildCompilerConsumerEvidence(source), /lockfile does not resolve/)
+  }
+  const missingNative = candidateFixture()
+  editSource(missingNative, 'lockfile', text =>
+    text.replace(
+      `'${REQUIRED_CANDIDATE_NATIVE_PACKAGE}': ${candidateVersion}`,
+      `'${REQUIRED_CANDIDATE_NATIVE_PACKAGE}': 0.31.0`,
+    ),
+  )
+  assert.throws(
+    () => buildCompilerConsumerEvidence(missingNative),
+    /lockfile does not resolve @fictjs\/compiler-linux-x64-gnu/,
   )
 })
 

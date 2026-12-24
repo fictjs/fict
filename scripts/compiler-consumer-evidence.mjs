@@ -5,6 +5,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { parse as parseYaml } from 'yaml'
+
 import { assertCliArguments } from './strict-cli-arguments.mjs'
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -154,13 +156,32 @@ function requiredDependencyVersion(manifest, packageName) {
 }
 
 function assertLockfilePackage(lockfile, packageName, version, integrity) {
-  const needle = `${packageName}@${version}`
-  let offset = lockfile.indexOf(needle)
-  while (offset !== -1) {
-    if (lockfile.slice(offset, offset + 1_200).includes(`integrity: ${integrity}`)) return
-    offset = lockfile.indexOf(needle, offset + needle.length)
+  const key = `${packageName}@${version}`
+  const entry = lockfile?.packages?.[key] ?? lockfile?.packages?.[`/${key}`]
+  if (entry?.resolution?.integrity !== integrity) {
+    throw new Error(`Real consumer lockfile does not bind ${key} to npm integrity`)
   }
-  throw new Error(`Real consumer lockfile does not bind ${packageName}@${version} to npm integrity`)
+}
+
+// A package can remain in the lockfile through an unrelated dependency.
+// Follow the application's importer and the compiler's native dependency.
+function assertCandidateResolution(lockfile, packageName, version) {
+  if (packageName === REQUIRED_CANDIDATE_NATIVE_PACKAGE) {
+    const compiler = lockfile.snapshots?.[`@fictjs/compiler@${version}`]
+    if (compiler?.optionalDependencies?.[packageName] === version) return
+  } else {
+    const project = lockfile.importers?.['.']
+    const entry = project?.dependencies?.[packageName] ?? project?.devDependencies?.[packageName]
+    // pnpm includes the resolved peer context after the exact version.
+    if (
+      entry?.specifier === version &&
+      typeof entry.version === 'string' &&
+      entry.version.split('(', 1)[0] === version
+    ) {
+      return
+    }
+  }
+  throw new Error(`Real consumer lockfile does not resolve ${packageName}@${version}`)
 }
 
 function assertConsumerSources(
@@ -365,6 +386,7 @@ export function buildCompilerConsumerEvidence({
       ? validateCandidateCoverage(files, decodedFiles.coverage, projectPath)
       : null
 
+  const lockfile = parseYaml(decodedFiles.lockfile)
   const requiredPackages = [
     ...REQUIRED_REAL_CONSUMER_PACKAGES,
     ...(profile === 'release-candidate' ? [REQUIRED_CANDIDATE_NATIVE_PACKAGE] : []),
@@ -398,12 +420,10 @@ export function buildCompilerConsumerEvidence({
         `npm does not prove published real-consumer package ${packageName}@${packageVersion}`,
       )
     }
-    assertLockfilePackage(
-      decodedFiles.lockfile,
-      packageName,
-      packageVersion,
-      published.dist.integrity,
-    )
+    assertLockfilePackage(lockfile, packageName, packageVersion, published.dist.integrity)
+    if (profile === 'release-candidate') {
+      assertCandidateResolution(lockfile, packageName, packageVersion)
+    }
     return {
       name: packageName,
       version: packageVersion,
