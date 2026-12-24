@@ -267,8 +267,19 @@ function validateArchive(expected, packed, entries, tarballPath) {
     }
   }
 
-  if (packed.name === '@fictjs/ssr' && !entries.has('dist/LICENSE.linkedom')) {
-    throw new Error('The SSR tarball must ship the license for its bundled DOM implementation')
+  if (packed.name === '@fictjs/ssr') {
+    if (!entries.has('dist/LICENSE.linkedom')) {
+      throw new Error('The SSR tarball must ship the license for its bundled DOM implementation')
+    }
+    // Strict resolvers look up canvas from SSR now that it bundles linkedom.
+    if (
+      packed.dependencies?.canvas ||
+      packed.optionalDependencies?.canvas ||
+      packed.peerDependencies?.canvas !== '>=2' ||
+      packed.peerDependenciesMeta?.canvas?.optional !== true
+    ) {
+      throw new Error('The SSR tarball must declare canvas as an optional peer')
+    }
   }
 
   const nativeVersionMismatches = findNativeCompilerVersionMismatches(packed)
@@ -499,6 +510,10 @@ function consumerDependencies(
     for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
       for (const [name, range] of Object.entries(manifest[field] ?? {})) {
         if (internalNames.has(name) || dependencies[name] || excludedDependencyNames.has(name)) {
+          continue
+        }
+        // Test the default install. A host can opt in to an optional peer later.
+        if (field === 'peerDependencies' && manifest.peerDependenciesMeta?.[name]?.optional) {
           continue
         }
         const declared = declaredVersions.get(name)

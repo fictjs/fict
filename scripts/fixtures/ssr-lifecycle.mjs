@@ -30,6 +30,13 @@ for (const parse of [createSSRDocument, require('@fictjs/ssr').createSSRDocument
   assert.equal(paragraph.dataset.userId, '42')
   assert.equal(paragraph.textContent, 'A & B')
   assert.equal(document.querySelector('style').sheet.cssRules[0].selectorText, 'p')
+  // These consumers install no canvas peer. Both module formats must still work.
+  const canvas = document.createElement('canvas')
+  canvas.width = 2
+  canvas.height = 3
+  assert.equal(canvas.width, 2)
+  assert.equal(canvas.height, 3)
+  assert.equal(canvas.getContext('2d'), null)
 }
 
 const events = []

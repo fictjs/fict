@@ -454,6 +454,10 @@ interface SSRDom {
 
 Creates a virtual DOM environment for SSR.
 
+For server-side drawing in Node.js, install `canvas` 2 or later in the same
+project as `@fictjs/ssr`. Without this optional peer, canvas elements still
+expose their dimensions, but `getContext('2d')` returns `null`.
+
 ### installResumableLoader
 
 ```typescript

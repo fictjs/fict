@@ -82,9 +82,13 @@
   "license": "MIT",
   "peerDependencies": {
     "@fictjs/runtime": "workspace:^0.38.0",
+    "canvas": ">=2",
     "fict": "workspace:^0.38.0"
   },
   "peerDependenciesMeta": {
+    "canvas": {
+      "optional": true
+    },
     "fict": {
       "optional": true
     }
