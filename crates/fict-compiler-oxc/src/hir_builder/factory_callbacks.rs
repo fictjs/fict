@@ -11,18 +11,20 @@ pub(super) struct FactoryCallbacks {
     runtime_paths: BTreeMap<StaticAliasPath, RuntimeBindingKind>,
     module_bindings: BTreeMap<SymbolId, RuntimeBindingKind>,
     signal_receivers: BTreeMap<StaticAliasPath, StateReceiverKind>,
-    /// The calls of `reactive` in `users.read(reactive(() => id))`.
-    pub(super) resource_getters: BTreeSet<(u32, u32)>,
+    /// Only getters owned by intact resources may suppress closure escape diagnostics.
+    pub(super) owned_resource_getters: BTreeSet<(u32, u32)>,
 }
 
 impl FactoryCallbacks {
+    /// Return the proven callback contracts separately from all marked inputs.
+    /// A prop can supply a resource whose ownership we cannot verify here.
     pub(super) fn collect(
         program: &Program<'_>,
         scoping: &Scoping,
         aliases: &StaticHookAliases,
         imports: &RuntimeImports,
         exports: &[ModuleExport],
-    ) -> Self {
+    ) -> (Self, BTreeSet<(u32, u32)>) {
         let (exposed, external) = factory_exposure::collect(program, scoping, aliases, exports);
         let mut declarations = FactoryDeclarations {
             scoping,
@@ -54,11 +56,13 @@ impl FactoryCallbacks {
             aliases,
             imports,
             facts: &declarations.facts,
-            getters: BTreeSet::new(),
+            owned: BTreeSet::new(),
+            inputs: BTreeSet::new(),
         };
         getters.visit_program(program);
-        declarations.facts.resource_getters = getters.getters;
-        declarations.facts
+        let ResourceGetters { owned, inputs, .. } = getters;
+        declarations.facts.owned_resource_getters = owned;
+        (declarations.facts, inputs)
     }
 
     pub(super) fn bindings(
@@ -360,14 +364,16 @@ struct ResourceGetters<'a> {
     aliases: &'a StaticHookAliases,
     imports: &'a RuntimeImports,
     facts: &'a FactoryCallbacks,
-    getters: BTreeSet<(u32, u32)>,
+    owned: BTreeSet<(u32, u32)>,
+    inputs: BTreeSet<(u32, u32)>,
 }
 
 impl<'a> Visit<'a> for ResourceGetters<'_> {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        if self.facts.host(self.scoping, self.aliases, &call.callee)
-            == Some(RuntimeCallbackHost::ResourceRead)
-            && call.arguments.len() == 1
+        let known = self.facts.host(self.scoping, self.aliases, &call.callee)
+            == Some(RuntimeCallbackHost::ResourceRead);
+        if call.arguments.len() == 1
+            && (known || is_request(call))
             && let Some(Expression::CallExpression(getter)) = call.arguments[0]
                 .as_expression()
                 .map(Expression::get_inner_expression)
@@ -382,7 +388,11 @@ impl<'a> Visit<'a> for ResourceGetters<'_> {
                         && matches!(source, "fict/advanced" | "@fictjs/runtime/advanced")
                 })
         {
-            self.getters.insert((getter.span.start, getter.span.end));
+            let span = (getter.span.start, getter.span.end);
+            self.inputs.insert(span);
+            if known {
+                self.owned.insert(span);
+            }
         }
         walk_call_expression(self, call);
     }
@@ -516,7 +526,8 @@ impl FactoryCallbacks {
         let argument = call.arguments.first().and_then(Argument::as_expression);
         argument.is_some_and(|argument| {
             let span = argument.get_inner_expression().span();
-            self.resource_getters.contains(&(span.start, span.end))
+            self.owned_resource_getters
+                .contains(&(span.start, span.end))
         })
     }
 }
@@ -753,7 +764,7 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         };
         if !self
             .factory_callbacks
-            .resource_getters
+            .owned_resource_getters
             .contains(&(getter.span.start, getter.span.end))
         {
             return false;

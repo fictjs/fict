@@ -125,7 +125,10 @@ pub(super) fn collect<'a>(
             // partial evaluation still withhold the repeatable certification.
             let repeatable = eval.repeatable;
             (
-                lexical_reads(semantic, aliases, &observed, expr, false),
+                scan_reads(semantic, aliases, &observed, false, |scan| {
+                    scan.follow_resource_inputs = true;
+                    scan.visit_expression(expr);
+                }),
                 repeatable,
             )
         }
@@ -1228,6 +1231,9 @@ struct LexicalCaptures<'a, 's> {
     include_direct: bool,
     /// Whether to skip the reads of JSX bindings, which stay live after the evaluation.
     skip_bindings: bool,
+    /// A marked resource input keeps a setup projection live. Its reads
+    /// subscribe the resource's own effect, never the surrounding effect.
+    follow_resource_inputs: bool,
     invoked: bool,
 }
 
@@ -1259,6 +1265,7 @@ pub(super) fn kept_reads<'a>(
 ) -> BTreeSet<SymbolId> {
     scan_reads(semantic, aliases, roots, true, |scan| {
         scan.skip_bindings = true;
+        scan.follow_resource_inputs = true;
         scan.visit_expression(expression)
     })
 }
@@ -1340,6 +1347,7 @@ fn scan_reads<'a, 's>(
         pending: Vec::new(),
         include_direct,
         skip_bindings: false,
+        follow_resource_inputs: false,
         invoked: false,
     };
     start(&mut scan);
@@ -1502,7 +1510,16 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
 
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         let callee = call.callee.get_inner_expression();
-        let callback = callback_index(self.semantic, self.aliases, call);
+        let callback = if self.follow_resource_inputs
+            && self
+                .aliases
+                .request_getters
+                .contains(&(call.span.start, call.span.end))
+        {
+            Some(0)
+        } else {
+            callback_index(self.semantic, self.aliases, call)
+        };
         for getter in self.arguments.reflected_getters(self.semantic, call) {
             self.invoke(getter, invocation::Site::new(call.node_id()));
         }

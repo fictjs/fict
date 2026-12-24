@@ -201,6 +201,63 @@ test('only an intact resource view can refresh without writing the input state',
   }
 })
 
+test('a request getter subscribes the view without subscribing its enclosing effect or selector', () => {
+  const timer = '() => log(id)'
+  const getter = 'api.read(reactive(() => id))'
+  const cases = [
+    [`$effect(() => { ${getter}; setTimeout(${timer}) })`, timer],
+    [`$effect(() => { props.${getter}; queueMicrotask(${timer}) })`, timer],
+    [
+      `$effect(() => { const get = () => id; api.read(reactive(get)); Promise.resolve().then(${timer}) })`,
+      timer,
+    ],
+    [`createSelector(() => ${getter}, () => id > 0)`, '() => id > 0'],
+    [`$effect(() => { ${getter}; log(id); setTimeout(${timer}) })`, null],
+    [`$effect(() => { api.read(id); setTimeout(${timer}) })`, null],
+  ]
+  for (const [body, late] of cases) {
+    const code = `${imports} import { $effect } from 'fict'; import { createSelector } from 'fict/advanced';
+      const api = resource(async (_, key) => key)
+      export function App(props) { let id = $state(1); ${body};
+        return <button onClick={() => id++}>{id}</button> }`
+    for (const profile of profiles) {
+      const result = compile(code, profile)
+      const errors = result.diagnostics.filter(d => d.severity === 'error')
+      assert.deepEqual(
+        errors.map(d => d.code),
+        late ? ['FICT-R005'] : [],
+        body,
+      )
+      if (late) {
+        const { start, end } = errors[0].primarySpan
+        assert.equal(code.slice(start, end), late, body)
+      } else {
+        assert.ok(result.code, body)
+      }
+    }
+  }
+})
+
+test('projecting a marked request through an opaque read retains closure hints', () => {
+  for (const [setup, receiver] of [
+    ['', 'props.api'],
+    ['import { api } from "external"', 'api'],
+    ['const api = resource(async (_, id) => id); api.read = fn => ({ data: fn() })', 'api'],
+  ]) {
+    const code = `${imports} ${setup};
+      export function App(props) { let id = $state(1);
+        const data = ${receiver}.read(reactive(() => id)).data;
+        return <button onClick={() => id++}>{data}</button> }`
+    for (const profile of profiles) {
+      const result = compile(code, profile)
+      const codes = result.diagnostics.map(d => `${d.severity} ${d.code}`)
+      assert.deepEqual([...new Set(codes)].sort(), ['info FICT-R002', 'info FICT-R005'], code)
+      assert.ok(result.code, code)
+      assert.doesNotMatch(result.code, /__fictReadLive/)
+    }
+  }
+})
+
 test('unknown, overwritten, escaped and asynchronous factory contracts are not certified', () => {
   const cases = [
     `${imports} const api = resource(async (_, id) => id); export function App() { let id=$state(0); api.read(() => id); return <p>{id}</p> }`,

@@ -54,6 +54,12 @@ Pass `reactive(() => computeArgs())` when the compiler cannot see that a functio
 state, for example because it is in another module. The runtime tracks what it reads.
 Passing an ordinary function as data preserves its identity for the fetcher.
 
+The resource can come from a prop, a context, an object or a function. For example,
+`const user = props.users.read(reactive(() => id))` keeps both `user.loading` and
+`user.data` live, even if the component returns early while loading. An explicit
+getter subscribes the resource. An effect that also needs to run when the ID
+changes must read the ID itself.
+
 JSX can read a request directly, as in `<h1>{users.read(id).data?.name}</h1>`. It evaluates
 the expression again when the data arrives. Read the request in setup when its argument is
 different each time, such as `Date.now()` or a new function.

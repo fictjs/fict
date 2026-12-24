@@ -341,7 +341,7 @@ const compileRequests = (code, fineGrainedDom = true) => {
     filename: '/requests.tsx',
     moduleKind: 'commonjs',
     options: { dev: false, strictGuarantee: true, fineGrainedDom },
-    code: `import { $state, $store, Suspense, render, untrack } from 'fict'
+    code: `import { $state, $store, Suspense, createContext, render, untrack, useContext } from 'fict'
       import { reactive } from 'fict/advanced'
       import { resource } from 'fict/plus'
       ${code}`,
@@ -515,6 +515,91 @@ for (const fineGrainedDom of [true, false]) {
       }
     })
 }
+
+// Where a component takes the resource from: code of the module, of the setup, and its name there.
+const requestSources = {
+  module: ['', '', 'users'],
+  object: ['const api = { users };', '', 'api.users'],
+  'inline object': ['const api = { users: resource(fetchUser) };', '', 'api.users'],
+  map: ["const all = new Map([['users', users]]);", '', "all.get('users')"],
+  function: ['const getUsers = () => users;', '', 'getUsers()'],
+  factory: ['const create = () => resource(fetchUser); const made = create();', '', 'made'],
+  class: ['class Api { users = users } const api = new Api();', '', 'api.users'],
+  setup: ['', 'const own = users;', 'own'],
+  context: ['const Api = createContext({ users });', 'const api = useContext(Api);', 'api.users'],
+  'part of a context': [
+    'const Api = createContext({ users });',
+    'const { users: own } = useContext(Api);',
+    'own',
+  ],
+  hook: ['const useApi = () => ({ users });', 'const { users: own } = useApi();', 'own'],
+  prop: ['', '', 'props.users'],
+}
+const requestUses = {
+  JSX: read => `return <p>{${read}.data}</p>`,
+  constant: read => `const user = ${read}; return <p>{user.data}</p>`,
+  member: read => `const name = ${read}.data; return <p>{name}</p>`,
+  pattern: read => `const { data, loading } = ${read}; return <p>{loading ? '' : data}</p>`,
+  'early return': read =>
+    `const user = ${read}; if (user.loading) return <i/>; return <p>{user.data}</p>`,
+  'early return on a member': read =>
+    `const { data, loading } = ${read}; if (loading) return <i/>; return <p>{data}</p>`,
+  object: read =>
+    `const page = { user: ${read} }; if (page.user.loading) return <i/>; return <p>{page.user.data}</p>`,
+}
+
+for (const fineGrainedDom of [true, false])
+  for (const mode of ['memory', 'none'])
+    test(`requests follow their argument wherever the resource comes from: ${mode} cache, ${
+      fineGrainedDom ? 'DOM' : 'VNode'
+    }`, async () => {
+      const inputs = ['id', "{ id: 'v' + id }", 'reactive(() => id)']
+      const cases = Object.values(requestUses).flatMap(use => inputs.map(input => [use, input]))
+      for (const [source, [module, setup, name]] of Object.entries(requestSources)) {
+        const components = cases.map(
+          (
+            [use, input],
+            index,
+          ) => `function Case${index}(props){let id=$state(1);changes.push(()=>id++);
+            ${setup} ${use(`${name}.read(${input})`)}}`,
+        )
+        const code = compileRequests(
+          `let requests=0;const changes=[];const fetchUser=async(_,key)=>{
+            if(++requests>500)await new Promise(()=>{});return JSON.stringify(key)};
+          const users=resource({fetch:fetchUser,cache:{mode:'${mode}'}});${module}
+          ${components.join('\n')}
+          function App(){return <main><button onClick={()=>changes.forEach(change=>change())}/>
+            ${cases.map((_, index) => `<section><Case${index} users={users}/></section>`).join('')}</main>}
+          let host;export function mount(el){host=el;return render(()=><App/>,el)}
+          export function observe(){return [[...host.querySelectorAll('section')].map(section=>section.textContent),requests]}`,
+          fineGrainedDom,
+        )
+        const trace = await executeDomCommonJs(code, {
+          mountExport: 'mount',
+          observeExport: 'observe',
+          steps: [
+            { kind: 'record', label: 'first' },
+            { kind: 'click', selector: 'button' },
+            { kind: 'record', label: 'second' },
+          ],
+        })
+        for (const [step, { value }] of trace.entries()) {
+          const [texts, requests] = value
+          const id = step + 1
+          for (const [index, [use, input]] of cases.entries())
+            assert.equal(
+              texts[index],
+              JSON.stringify(input.startsWith('{') ? { id: `v${id}` } : id),
+              `${source}: ${use(`${name}.read(${input})`)}`,
+            )
+          // Two different keys, which the cases share only when the cache keeps them.
+          assert.ok(
+            requests <= id * (mode === 'memory' ? 2 : cases.length * 2),
+            `${requests} requests`,
+          )
+        }
+      }
+    })
 
 test('a getter that the request gets stays as it is, so that older runtimes can call it', () => {
   const code = compileRequests(`const load=resource(async(_,id)=>id);

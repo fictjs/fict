@@ -2244,13 +2244,14 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &static_hook_aliases,
             &self.frontend.module_exports,
         );
-        let factory_callbacks = factory_callbacks::FactoryCallbacks::collect(
+        let (factory_callbacks, request_getters) = factory_callbacks::FactoryCallbacks::collect(
             program,
             self.semantic.scoping(),
             &static_hook_aliases,
             &runtime_imports,
             &self.frontend.module_exports,
         );
+        static_hook_aliases.request_getters = request_getters;
         self.runtime_bindings = factory_callbacks.bindings(
             self.semantic.scoping(),
             &static_hook_aliases,
@@ -2569,6 +2570,8 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 reactive: &reactive_symbols,
                 classes: &class_bindings,
                 callback_aliases: &static_hook_aliases,
+                factory_callbacks: &factory_callbacks,
+                runtime_imports: &runtime_imports,
                 storage_origin: &storage_origin,
             },
         );
@@ -2995,7 +2998,9 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         let source_reactive_symbols: BTreeSet<_> = calls
             .iter()
             .filter(|call| {
-                call.reactive_kind.is_some()
+                // A resource itself never changes, only what its `read` returns does.
+                call.reactive_kind
+                    .is_some_and(|kind| kind != ReactiveCallKind::ResourceHandle)
                     || call
                         .binding
                         .and_then(|binding| self.macro_bindings.get(&binding))
@@ -3349,6 +3354,8 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             reactive,
             classes,
             callback_aliases,
+            factory_callbacks,
+            runtime_imports,
             storage_origin,
         } = inputs;
         let binding_owners: BTreeMap<_, _> = self
@@ -3525,14 +3532,6 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             callback_aliases,
         );
 
-        let runtime_imports = runtime_callbacks::RuntimeImports::new(&self.frontend.bindings);
-        let factory_callbacks = factory_callbacks::FactoryCallbacks::collect(
-            program,
-            self.semantic.scoping(),
-            callback_aliases,
-            &runtime_imports,
-            &self.frontend.module_exports,
-        );
         let exported_storage_bindings = exported_symbols(&self.frontend.module_exports);
         let component_parameter_symbols = self
             .function_facts
@@ -3610,7 +3609,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 scoping: self.semantic.scoping(),
                 aliases: callback_aliases,
                 calls: &call_facts,
-                runtime_imports: &runtime_imports,
+                runtime_imports,
                 states: &reactive.state,
                 immutable: &immutable_storage_aliases,
                 functions: &self.functions,
@@ -3622,13 +3621,13 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             semantic: self.semantic,
             hook_accessors: &hook_accessors,
             lifecycle_calls: BTreeSet::new(),
-            factory_callbacks: &factory_callbacks,
+            factory_callbacks,
             scoping: self.semantic.scoping(),
             call_facts: &call_facts,
             macro_bindings: &self.macro_bindings,
             local_hook_bindings: &local_hook_bindings,
             stateful_hook_calls: &self.stateful_hook_calls,
-            runtime_imports: &runtime_imports,
+            runtime_imports,
             known_arrays,
             state_symbols: &reactive.state,
             proven_receivers: &proven_receivers,
@@ -3656,7 +3655,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             calls,
             reactive: &reactive.reactive,
             state: &reactive.state,
-            imports: &runtime_imports,
+            imports: runtime_imports,
             aliases: callback_aliases,
             primitives: &snapshots.primitive_symbols,
             escapes: &escapes,
@@ -8756,6 +8755,8 @@ struct StaticHookAliases {
     non_escaping_local_array_mutation_arguments: BTreeSet<(u32, u32)>,
     non_escaping_local_call_arguments: BTreeSet<(u32, u32)>,
     list_receivers: list_receivers::ListReceiverFacts,
+    /// A marked input can be evaluated by a resource supplied at runtime.
+    request_getters: BTreeSet<(u32, u32)>,
     exclusive_json_replacer_arrays: BTreeSet<SymbolId>,
 }
 
@@ -39003,6 +39004,7 @@ impl StaticHookAliasCollector<'_> {
             non_escaping_local_array_mutation_arguments: BTreeSet::new(),
             non_escaping_local_call_arguments: BTreeSet::new(),
             list_receivers: list_receivers::ListReceiverFacts::default(),
+            request_getters: BTreeSet::new(),
             exclusive_json_replacer_arrays: BTreeSet::new(),
             member_writes: Default::default(),
         };
@@ -39115,6 +39117,7 @@ impl StaticHookAliasCollector<'_> {
                 .non_escaping_local_array_mutation_arguments,
             non_escaping_local_call_arguments: self.non_escaping_local_call_arguments,
             list_receivers: list_receivers::ListReceiverFacts::default(),
+            request_getters: BTreeSet::new(),
             exclusive_json_replacer_arrays: BTreeSet::new(),
             member_writes: Default::default(),
         }
@@ -41252,6 +41255,8 @@ struct ReactiveEscapeInputs<'facts, 'ast> {
     reactive: &'facts ReactiveSymbolAnalysis,
     classes: &'facts ClassBindingCollector<'ast>,
     callback_aliases: &'facts StaticHookAliases,
+    factory_callbacks: &'facts factory_callbacks::FactoryCallbacks,
+    runtime_imports: &'facts runtime_callbacks::RuntimeImports,
     storage_origin: &'facts storage_origin::StorageOriginFacts,
 }
 
@@ -41747,7 +41752,7 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         }
         if (self
             .factory_callbacks
-            .resource_getters
+            .owned_resource_getters
             .contains(&(call.span.start, call.span.end))
             && self.runtime_callbacks_are_synchronous(arguments))
             || self.is_non_escaping_callback_host(&call.callee, arguments)

@@ -141,11 +141,16 @@ export function ResourceExample() {
 <!-- /strict-example -->
 
 An immutable export of a resource carries its factory contract through named imports
-and re-exports. Local method aliases accept explicit getters. Uncompiled JavaScript
-can use the same `reactive(() => id)` form. Passing a plain function as the
-argument delivers that function to the fetcher. An opaque or overwritten method,
-or a factory object exposed to arbitrary code, requires an explicit ownership
-decision before passing a closure that captures component state.
+and re-exports. A resource supplied by a prop, a context, an object or another
+function can also follow an input. For example, `const user = props.users.read(reactive(() => id))`
+keeps `user.data` and early returns on `user.loading` up to date. The getter
+subscribes the resource. A surrounding effect must read its own dependencies.
+
+Local method aliases and uncompiled JavaScript can use the same `reactive(() => id)`
+form. Passing a plain function delivers that function to the fetcher. If the compiler
+cannot verify the owner of `read`, it can still report `FICT-R002` and `FICT-R005`
+hints. Check that the method belongs to a resource before handing it a closure
+that captures component state.
 
 The compiler preserves the `pending` accessor and stable `start` method as distinct
 runtime bindings. Direct pending reads and derived labels update in both DOM
