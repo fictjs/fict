@@ -2282,13 +2282,13 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         '@fictjs/ssr',
         '@fictjs/testing-library',
       ]
-      // Only dedupe core runtime packages to avoid duplicate instances
-      const dedupePackages = [
-        'fict',
-        'fict/internal',
-        '@fictjs/runtime',
-        '@fictjs/runtime/internal',
-      ]
+      // Vite 7 resolves deduped imports from the app root even when they
+      // originate in a dependency. In an isolated install only fict may
+      // be able to resolve its runtime.
+      const dedupePackages = ['fict', 'fict/internal']
+      if (hasProjectRuntime(path.resolve(userConfig.root ?? '.'))) {
+        dedupePackages.push('@fictjs/runtime', '@fictjs/runtime/internal')
+      }
       const userDedupe = new Set((userConfig.resolve?.dedupe ?? []) as string[])
       const dedupeAdditions = dedupePackages.filter(dep => !userDedupe.has(dep))
       const userExclude = new Set(userOptimize?.exclude ?? [])
@@ -2929,6 +2929,26 @@ function shouldTransform(
   const normalizedId = normalizeFileName(withoutQuery, root).replace(/\\/g, '/')
 
   return filter(normalizedId)
+}
+
+function hasProjectRuntime(root: string): boolean {
+  if (process.versions.pnp) {
+    try {
+      createRequire(path.join(root, 'package.json')).resolve('@fictjs/runtime')
+      return true
+    } catch {
+      return false
+    }
+  }
+  // Match Vite's package lookup. Node's require.resolve also searches
+  // NODE_PATH, which pnpm can populate with otherwise private dependencies.
+  let directory = root
+  while (true) {
+    if (existsSync(path.join(directory, 'node_modules/@fictjs/runtime/package.json'))) return true
+    const parent = path.dirname(directory)
+    if (parent === directory) return false
+    directory = parent
+  }
 }
 
 function findOwningPackageBoundary(
