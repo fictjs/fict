@@ -75,6 +75,13 @@ export async function verifyNpmRuntimeIdentity(archives, tempRoot) {
       await exec('npm', args, options)
       await exec(process.execPath, ['ssr-lifecycle.mjs'], { cwd: consumer })
       const lock = JSON.parse(await readFile(path.join(consumer, 'package-lock.json')))
+      // This npm install has no workspace overrides. Check the resolved
+      // parser tree, including nested copies under a different major.
+      for (const [location, pkg] of Object.entries(lock.packages)) {
+        if (location.endsWith('node_modules/domutils')) {
+          assert.ok(semver.gte(pkg.version, '4.1.0'), `${location} still resolves ${pkg.version}`)
+        }
+      }
       const runtimePaths = Object.keys(lock.packages).filter(name =>
         name.endsWith('node_modules/@fictjs/runtime'),
       )

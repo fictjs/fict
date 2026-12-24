@@ -33,6 +33,23 @@ test('collects sorted unique registry versions from the recursive production gra
   )
 })
 
+test('audits the DOM implementation shipped inside SSR without counting test tools', () => {
+  const project = {
+    name: '@fictjs/ssr',
+    dependencies: { htmlparser2: { version: '12.0.0' } },
+    devDependencies: {
+      linkedom: { version: '0.18.15', dependencies: { uhyphen: { version: '0.2.0' } } },
+      vitest: { version: '4.0.18' },
+    },
+  }
+  assert.deepEqual(collectProductionVersions([project]), {
+    htmlparser2: ['12.0.0'],
+    linkedom: ['0.18.15'],
+    uhyphen: ['0.2.0'],
+  })
+  assert.throws(() => collectProductionVersions([{ ...project, devDependencies: {} }]), /linkedom/)
+})
+
 test('validates and orders npm bulk advisories by severity', () => {
   const advisories = parseBulkAdvisories(
     {

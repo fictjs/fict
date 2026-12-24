@@ -6,6 +6,7 @@ settings:
 
 overrides:
   '@modelcontextprotocol/sdk>ajv': ^8.18.0
+  linkedom@0.18.15>htmlparser2: 12.0.0
   nanoid@>=3.3.0 <3.3.18: 3.3.18
   picomatch@>=4.0.0 <4.0.4: 4.0.5
   rollup@>=4.0.0 <4.59.0: 4.62.2
@@ -524,9 +525,18 @@ importers:
 
   packages/ssr:
     dependencies:
-      linkedom:
-        specifier: ^0.18.15
-        version: 0.18.15
+      css-select:
+        specifier: ^7.0.0
+        version: 7.0.0
+      cssomnom:
+        specifier: ^0.1.11
+        version: 0.1.12
+      htmlparser2:
+        specifier: ^12.0.0
+        version: 12.0.0
+      uhyphen:
+        specifier: ^0.2.0
+        version: 0.2.0
     devDependencies:
       '@fictjs/runtime':
         specifier: workspace:*
@@ -534,6 +544,9 @@ importers:
       fict:
         specifier: workspace:*
         version: link:../fict
+      linkedom:
+        specifier: 0.18.15
+        version: 0.18.15
       tsdown:
         specifier: ^0.22.3
         version: 0.22.3(typescript@5.9.3)
@@ -3697,6 +3710,10 @@ packages:
     resolution: {integrity: sha512-TWrgLOFUQTH994YUyl1yT4uyavY5nNB5muff+RtWaqNVCAK408b5ZnnbNAUEWLTCpum9w6arT70i1XdQ4UeOPA==}
     engines: {node: '>=0.12'}
 
+  entities@8.1.0:
+    resolution: {integrity: sha512-kxL7msIffSuh9aaFAMD7rxAIuTRMAHMeBtgHW2yUdWw732ZNh4MehkF2gdjvtdmikkaIP9bFDDJOPlsvm7avrA==}
+    engines: {node: '>=20.19.0'}
+
   entities@9.0.0:
     resolution: {integrity: sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==}
     engines: {node: '>=20.19.0'}
@@ -4243,6 +4260,10 @@ packages:
 
   htmlparser2@10.1.0:
     resolution: {integrity: sha512-VTZkM9GWRAtEpveh7MSF6SjjrpNVNNVJfFup7xTY3UpFtm67foy9HDVXneLtFVt4pMz5kZtgNcvCniNFb1hlEQ==}
+
+  htmlparser2@12.0.0:
+    resolution: {integrity: sha512-Tz7u1i95/g2x2jz81+x0FBVhBhY5aRTvD3tXXdFaljuNdzDLJ8UGNRrTcj2cgQvAg3iW/h77Fz15nLW0L0CrZw==}
+    engines: {node: '>=20.19.0'}
 
   htmlparser2@6.1.0:
     resolution: {integrity: sha512-gyyPk6rgonLFEDGoeRgQNaEUvdJ4ktTmmUh/h2t7s+M8oPpIPxgNACWa+6ESR57kXstwqPiCut0V8NRpcwgU7A==}
@@ -9787,6 +9808,8 @@ snapshots:
 
   entities@7.0.1: {}
 
+  entities@8.1.0: {}
+
   entities@9.0.0: {}
 
   env-paths@2.2.1: {}
@@ -10503,6 +10526,13 @@ snapshots:
       domutils: 3.2.2
       entities: 7.0.1
 
+  htmlparser2@12.0.0:
+    dependencies:
+      domelementtype: 3.0.0
+      domhandler: 6.0.1
+      domutils: 4.1.2
+      entities: 8.1.0
+
   htmlparser2@6.1.0:
     dependencies:
       domelementtype: 2.3.0
@@ -10897,7 +10927,7 @@ snapshots:
       css-select: 7.0.0
       cssomnom: 0.1.12
       html-escaper: 3.0.3
-      htmlparser2: 10.1.0
+      htmlparser2: 12.0.0
       uhyphen: 0.2.0
 
   linkify-it@5.0.0:

@@ -60,11 +60,15 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "linkedom": "^0.18.15"
+    "css-select": "^7.0.0",
+    "cssomnom": "^0.1.11",
+    "htmlparser2": "^12.0.0",
+    "uhyphen": "^0.2.0"
   },
   "devDependencies": {
     "@fictjs/runtime": "workspace:*",
     "fict": "workspace:*",
+    "linkedom": "0.18.15",
     "tsdown": "^0.22.3"
   },
   "keywords": [

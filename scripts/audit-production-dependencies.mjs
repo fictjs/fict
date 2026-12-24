@@ -43,7 +43,14 @@ export function collectProductionVersions(projects) {
     }
   }
 
-  for (const project of projects) visit(project)
+  for (const project of projects) {
+    visit(project)
+    // SSR ships linkedom inside its JS chunks. Keep auditing the bundled
+    // implementation even though consumers no longer install it separately.
+    if (project?.name === '@fictjs/ssr') {
+      visit({ dependencies: { linkedom: project.devDependencies?.linkedom } })
+    }
+  }
   return Object.fromEntries(
     [...versions]
       .sort(([left], [right]) => left.localeCompare(right))
@@ -174,7 +181,7 @@ export async function fetchBulkAdvisories({
 function loadProductionDependencyGraph() {
   const result = spawnSync(
     packageManager,
-    ['list', '--prod', '--recursive', '--depth', 'Infinity', '--json'],
+    ['list', '--recursive', '--depth', 'Infinity', '--json'],
     {
       cwd: repositoryRoot,
       encoding: 'utf8',

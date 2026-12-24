@@ -267,6 +267,10 @@ function validateArchive(expected, packed, entries, tarballPath) {
     }
   }
 
+  if (packed.name === '@fictjs/ssr' && !entries.has('dist/LICENSE.linkedom')) {
+    throw new Error('The SSR tarball must ship the license for its bundled DOM implementation')
+  }
+
   const nativeVersionMismatches = findNativeCompilerVersionMismatches(packed)
   if (nativeVersionMismatches.length > 0) {
     throw new Error(

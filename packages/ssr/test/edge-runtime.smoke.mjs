@@ -5,7 +5,7 @@ import * as advanced from '../../runtime/dist/advanced.js'
 import * as ssr from '../dist/index.js'
 import { verifyAsyncRuntime } from './async-runtime-contract.mjs'
 
-function assertEdgeGraphHasNoAsyncHooks(entryUrl) {
+function assertEdgeGraphHasNoNodeImports(entryUrl) {
   const pending = [entryUrl]
   const visited = new Set()
 
@@ -14,12 +14,11 @@ function assertEdgeGraphHasNoAsyncHooks(entryUrl) {
     if (!current || visited.has(current.href)) continue
     visited.add(current.href)
     const source = readFileSync(current, 'utf8')
-    assert.doesNotMatch(source, /node:async_hooks/, `${current.pathname} imports node:async_hooks`)
-
-    const staticImport = /(?:import|export)\s+(?:[^'";]*?\sfrom\s*)?['"](\.[^'"]+)['"]/g
+    const staticImport = /(?:import|export)\s+(?:[^'";]*?\sfrom\s*)?['"]([^'"]+)['"]/g
     let match
     while ((match = staticImport.exec(source))) {
-      pending.push(new URL(match[1], current))
+      assert.doesNotMatch(match[1], /^node:/, `${current.pathname} imports ${match[1]}`)
+      if (match[1].startsWith('.')) pending.push(new URL(match[1], current))
     }
   }
 }
@@ -42,8 +41,8 @@ async function readReadableStream(stream) {
 }
 
 async function run() {
-  assertEdgeGraphHasNoAsyncHooks(new URL('../dist/index.js', import.meta.url))
-  assertEdgeGraphHasNoAsyncHooks(new URL('../dist/experimental.js', import.meta.url))
+  assertEdgeGraphHasNoNodeImports(new URL('../dist/index.js', import.meta.url))
+  assertEdgeGraphHasNoNodeImports(new URL('../dist/experimental.js', import.meta.url))
   await verifyAsyncRuntime(runtime, advanced, ssr)
 
   const streamHtml = await readReadableStream(
