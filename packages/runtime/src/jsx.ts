@@ -418,6 +418,8 @@ interface OtherOwnEvents {
   ScrollEnd: Event
   Abort: Event
   Invalid: Event
+  // TypeScript 5.9's DOM library does not declare CommandEvent.
+  Command: Event & { readonly command: string; readonly source: Element | null }
   BeforeToggle: ToggleEvent
   Toggle: ToggleEvent
 }

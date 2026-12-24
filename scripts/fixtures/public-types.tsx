@@ -123,6 +123,15 @@ export function Events() {
       />
       <img alt="" src="a.png" onError={event => (event.target.src = 'b.png')} />
       <video onTimeUpdate={event => (count = event.currentTarget.currentTime)} />
+      <button command="--save" commandFor="editor" />
+      <div
+        id="editor"
+        onCommand={event => {
+          expectTrue<Equal<typeof event.source, Element | null>>()
+          const target: HTMLDivElement = event.target
+          text = event.command + event.source?.id + target.id + event.currentTarget.id
+        }}
+      />
       <dialog onClose={event => (text = event.currentTarget.returnValue)} />
       <details open={open} onToggle={event => (open = event.newState === 'open')} />
       <path onClick={event => (count = event.currentTarget.getTotalLength())} />
