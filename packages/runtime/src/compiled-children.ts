@@ -41,6 +41,8 @@ import {
   pushRoot,
   popRoot,
   registerRootCleanup,
+  rejectValueRoot,
+  replaceValueRoot,
   withRootContext,
   type RootContext,
 } from './lifecycle'
@@ -237,6 +239,7 @@ function insertDynamic(
   let currentNodes: Node[] = []
   let currentText: Text | null = null
   let currentRoot: RootContext | null = null
+  let valueRoot: RootContext | null = null
   let keyed: ReturnType<typeof createVNodeReconciler> | undefined
   let initialHydrating = !!claims?.hydrating()
   let disposed = false
@@ -261,6 +264,12 @@ function insertDynamic(
     } finally {
       releaseChildNodes(root, nodes)
     }
+  }
+
+  // Text has no root of its nodes, only the one of its value.
+  const releaseContent = () => {
+    currentRoot ??= valueRoot
+    clearCurrentNodes()
   }
 
   // An arbitrary JavaScript collection can produce keyed VNodes even when the
@@ -353,11 +362,11 @@ function insertDynamic(
                 : null
             currentRoot = primitive ? null : root
             initialHydrating = false
-            if (primitive) destroyRoot(root)
+            if (primitive) valueRoot = replaceValueRoot(null, root)
             committed = !primitive
           } catch (error) {
             adoptContent(start)
-            rollbackRootAfterFailure(root)
+            valueRoot = rejectValueRoot(null, root, error, disposed)
             throw error
           } finally {
             popRoot(prev)
@@ -395,7 +404,7 @@ function insertDynamic(
       try {
         value = readValue()
       } catch (error) {
-        rollbackRootAfterFailure(root)
+        valueRoot = rejectValueRoot(valueRoot, root, error, disposed)
         throw error
       } finally {
         popRoot(evaluationRoot)
@@ -405,7 +414,7 @@ function insertDynamic(
         return
       }
       if (isPrimitiveChild(value)) {
-        destroyRoot(root)
+        valueRoot = replaceValueRoot(valueRoot, root)
         if (currentRoot) clearCurrentNodes()
         if (!parentNode) {
           clearCurrentNodes()
@@ -419,6 +428,7 @@ function insertDynamic(
       }
 
       try {
+        valueRoot = replaceValueRoot(valueRoot, null)
         if (
           general &&
           Array.isArray(value) &&
@@ -521,7 +531,7 @@ function insertDynamic(
       }
     })
   } catch (error) {
-    tryRollback(clearCurrentNodes, undefined)
+    tryRollback(releaseContent, undefined)
     if (ownsMarker) tryRollback(removeNodes, [marker])
     throw error
   }
@@ -533,7 +543,7 @@ function insertDynamic(
       dispose()
     } finally {
       try {
-        clearCurrentNodes()
+        releaseContent()
       } finally {
         if (ownsMarker) {
           marker.parentNode?.removeChild(marker)
@@ -560,6 +570,7 @@ export function insertBetween(
   let currentNodes: Node[] = []
   let currentText: Text | null = null
   let currentRoot: RootContext | null = null
+  let valueRoot: RootContext | null = null
   let initialHydrating = __fictIsHydrating()
   let disposed = false
 
@@ -571,6 +582,11 @@ export function insertBetween(
     currentRoot = null
     currentNodes = []
     releaseChildNodes(root, nodes)
+  }
+
+  const releaseContent = () => {
+    currentRoot ??= valueRoot
+    clearCurrentNodes()
   }
 
   const setTextNode = (textValue: string, shouldInsert: boolean) => {
@@ -611,7 +627,7 @@ export function insertBetween(
       try {
         value = getValue()
       } catch (error) {
-        rollbackRootAfterFailure(root)
+        valueRoot = rejectValueRoot(valueRoot, root, error, disposed)
         if (initialHydrating) {
           currentNodes = collectBetween()
           initialHydrating = false
@@ -625,7 +641,7 @@ export function insertBetween(
         return
       }
       if (isPrimitiveChild(value)) {
-        destroyRoot(root)
+        valueRoot = replaceValueRoot(valueRoot, root)
         if (isHydratingActive() && initialHydrating && parentNode) {
           const existing = collectBetween()
           if (existing.length > 0) {
@@ -647,6 +663,7 @@ export function insertBetween(
       }
 
       try {
+        valueRoot = replaceValueRoot(valueRoot, null)
         clearCurrentNodes()
       } catch (error) {
         rollbackRootAfterFailure(root)
@@ -730,7 +747,7 @@ export function insertBetween(
       }
     })
   } catch (error) {
-    tryRollback(clearCurrentNodes, undefined)
+    tryRollback(releaseContent, undefined)
     throw error
   }
 
@@ -740,7 +757,7 @@ export function insertBetween(
     try {
       dispose()
     } finally {
-      clearCurrentNodes()
+      releaseContent()
     }
   }
   registerRootCleanup(cleanup)

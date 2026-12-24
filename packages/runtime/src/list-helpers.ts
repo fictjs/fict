@@ -19,6 +19,8 @@ import {
   currentRoot,
   popRoot,
   pushRoot,
+  rejectValueRoot,
+  replaceValueRoot,
   resolveParentOwnerDocument,
   type RootContext,
 } from './lifecycle'
@@ -768,6 +770,7 @@ function createFineGrainedKeyedList<T>(
     ;(fragment as DocumentFragment).append(container.startMarker, container.endMarker)
   }
   let effectDispose: (() => void) | undefined
+  let itemsRoot: RootContext | null = null
   let connectObserver: MutationObserver | null = null
   let effectStarted = false
   let startScheduled = false
@@ -1399,8 +1402,22 @@ function createFineGrainedKeyedList<T>(
     batch(() => {
       const prevOrderedBlocks = container.orderedBlocks
       // Read the current branch before mutating any row or reconciliation buffer.
-      const newItems = getItems()
-      if (!inputs) return
+      const root = createRootContext(currentRoot)
+      const hostRoot = pushRoot(root)
+      let newItems: T[]
+      try {
+        newItems = getItems()
+      } catch (error) {
+        itemsRoot = rejectValueRoot(itemsRoot, root, error, !inputs)
+        throw error
+      } finally {
+        popRoot(hostRoot)
+      }
+      if (!inputs) {
+        destroyRoot(root)
+        return
+      }
+      itemsRoot = replaceValueRoot(itemsRoot, root)
       // Only lists with dynamic map dispatch can own a mapped range.
       // Keep its teardown out of the statically dispatched array path.
       if (mappedItem && fallback) {
@@ -1541,6 +1558,11 @@ function createFineGrainedKeyedList<T>(
         effectDispose?.()
       } catch (error) {
         failure = { error }
+      }
+      try {
+        itemsRoot = replaceValueRoot(itemsRoot, null)
+      } catch (error) {
+        failure ??= { error }
       }
       if (fallback && mapped) {
         try {

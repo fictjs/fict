@@ -335,3 +335,95 @@ for (const fineGrainedDom of [true, false]) {
     )
   })
 }
+
+const compileRequests = (code, fineGrainedDom) => {
+  const result = native.transformSync({
+    filename: '/requests.tsx',
+    moduleKind: 'commonjs',
+    options: { dev: false, strictGuarantee: true, fineGrainedDom },
+    code: `import { $state, Suspense, render } from 'fict'
+      import { resource } from 'fict/plus'
+      ${code}`,
+  })
+  assert.deepEqual(
+    result.diagnostics.filter(diagnostic => diagnostic.severity === 'error'),
+    [],
+  )
+  return result.code
+}
+
+// `READ` is a request for the current id, and its data is a text.
+const requestPlaces = {
+  text: '<p>{READ.data}</p>',
+  'text between others': '<p>a{READ.data}b</p>',
+  'a fragment': '<>{READ.data}</>',
+  'a template': '<p>{`${READ.data}`}</p>',
+  'a call': '<p>{String(READ.data)}</p>',
+  'a fallback': "<p>{READ.data ?? ''}</p>",
+  'a choice of texts': "<p>{READ.loading ? '' : READ.data}</p>",
+  'a choice of elements': '<div>{READ.loading ? <i/> : <b>{READ.data}</b>}</div>',
+  'an element': '<div>{READ.data && <b>{READ.data}</b>}</div>',
+  'a list': '<div>{[READ.data].map(text => <b>{text}</b>)}</div>',
+  'a list with keys': '<ul>{READ.data?.split().map(text => <li key={text}>{text}</li>)}</ul>',
+  'an array': "<p>{[READ.data, '']}</p>",
+  'spread children': '<p {...{ children: READ.data }}/>',
+  'component children': '<Box>{READ.data}</Box>',
+  'an element for a component': '<Box><i>{READ.data}</i></Box>',
+  'a function for a component': '<Call>{() => READ.data}</Call>',
+  'a component prop': '<Text value={READ.data}/>',
+  'a request as a prop': '<Show request={READ}/>',
+  'a local function': '<p>{current().data}</p>',
+}
+
+for (const fineGrainedDom of [true, false])
+  for (const suspense of [false, true])
+    for (const mode of ['memory', 'none'])
+      test(`JSX keeps a request that it reads until the next value: ${mode} cache, suspense ${suspense}, ${
+        fineGrainedDom ? 'DOM' : 'VNode'
+      }`, async () => {
+        const names = Object.keys(requestPlaces)
+        const components = names.map((name, index) => {
+          const read = `load.read({place:${index},id:props.id})`
+          return `function Place${index}(props){const current=()=>${read};return ${requestPlaces[name].replaceAll('READ', read)}}`
+        })
+        const sections = names.map(
+          (_, index) =>
+            `<section><Suspense fallback="…"><Place${index} id={id}/></Suspense></section>`,
+        )
+        const code = compileRequests(
+          `const requests={};const load=resource({suspense:${suspense},cache:{mode:'${mode}'},fetch:async(_,{place,id})=>{
+            const key=place+':'+id;requests[key]=(requests[key]??0)+1
+            if(requests[key]>9)await new Promise(()=>{});return 'v'+id}});
+          function Box(props){return <p>{props.children}</p>} function Text(props){return <p>{props.value}</p>}
+          function Call(props){return <p>{props.children()}</p>} function Show({request}){return <p>{request.data}</p>}
+          ${components.join('\n')}
+          function App(){let id=$state(1);return <main><button onClick={()=>id++}/>${sections.join('')}</main>}
+          export const wait=()=>new Promise(resolve=>setTimeout(resolve,0));
+          let host;export function mount(el){host=el;return render(()=><App/>,el)}
+          export function observe(){return [[...host.querySelectorAll('section')].map(section=>section.textContent),requests]}`,
+          fineGrainedDom,
+        )
+        const wait = { kind: 'call', exportName: 'wait', await: true }
+        const next = [{ kind: 'click', selector: 'button' }, ...Array(3).fill(wait)]
+        const trace = await executeDomCommonJs(code, {
+          mountExport: 'mount',
+          observeExport: 'observe',
+          steps: [
+            ...next.slice(1),
+            { kind: 'record', label: 'first' },
+            ...next,
+            { kind: 'record', label: 'second' },
+            ...next,
+            { kind: 'record', label: 'third' },
+          ],
+        })
+        for (const [step, { value }] of trace.entries()) {
+          const [texts, requests] = value
+          const text = `v${step + 1}`
+          for (const [index, name] of names.entries()) {
+            assert.equal(texts[index], name === 'text between others' ? `a${text}b` : text, name)
+            const count = requests[`${index}:${step + 1}`]
+            assert.ok(mode === 'memory' ? count === 1 : count <= 2, `${name}: ${count} requests`)
+          }
+        }
+      })

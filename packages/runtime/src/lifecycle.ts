@@ -402,6 +402,37 @@ export function destroyRoot(root: RootContext): void {
   if (didThrow) throw error
 }
 
+/**
+ * Keep the root of an expression with a text or empty value. The view of `{users.read(id).data}`
+ * changes the text later, so what the expression created lives until the next value. That value
+ * is ready before `previous` ends, and a request that both need goes on.
+ */
+export function replaceValueRoot(
+  previous: RootContext | null,
+  root: RootContext | null,
+): RootContext | null {
+  const next = root?.cleanups.length ? root : null
+  try {
+    if (root && !next) destroyRoot(root)
+  } finally {
+    if (previous) destroyRoot(previous)
+  }
+  return next
+}
+
+/** An expression that waits for its request keeps it until the next evaluation. */
+export function rejectValueRoot(
+  previous: RootContext | null,
+  root: RootContext,
+  error: unknown,
+  disposed: boolean,
+): RootContext | null {
+  if (!disposed && isAsyncPending(error)) return replaceValueRoot(previous, root)
+  root.rollingBack = true
+  tryRollback(destroyRoot, root)
+  return previous
+}
+
 export function rollbackRootInitialization(root: RootContext): void {
   root.rollingBack = true
   tryRollback(destroyRoot, root, '[fict] Failed to roll back root initialization.')

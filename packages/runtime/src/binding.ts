@@ -58,6 +58,8 @@ import {
   queueDeferredRefAssignment,
   registerManagedEffectCleanup,
   registerRootCleanup,
+  rejectValueRoot,
+  replaceValueRoot,
   resolveParentOwnerDocument,
   withRootContext,
   type RootContext,
@@ -1418,6 +1420,7 @@ export function createChildBinding(
     plan?: VNodePlan | undefined
   }
   let prepared: Preparation | undefined
+  let pendingRoot: RootContext | null = null
   const release = (work: Preparation) => {
     const plan = work.plan
     work.plan = undefined
@@ -1454,6 +1457,7 @@ export function createChildBinding(
           const value = resolveReactiveNode(getValue())
           if (disposed || isRootDisposed(hostRoot)) return
           work.plan = untrack(() => reconciler.prepare(value))
+          pendingRoot = replaceValueRoot(pendingRoot, null)
         }
         if (initializingHydration && hydration) {
           // Helpers may claim DOM during evaluation; keep evaluation and instance
@@ -1468,8 +1472,10 @@ export function createChildBinding(
       return work
     } catch (error) {
       if (prepared === work) prepared = undefined
-      root.rollingBack = true
-      tryRollback(release, work)
+      if (work.plan) {
+        root.rollingBack = true
+        tryRollback(release, work)
+      } else pendingRoot = rejectValueRoot(pendingRoot, root, error, disposed)
       throw error
     }
   }
@@ -1482,6 +1488,7 @@ export function createChildBinding(
     } finally {
       try {
         releasePrepared()
+        pendingRoot = replaceValueRoot(pendingRoot, null)
       } finally {
         try {
           activeRelease?.()
@@ -1517,7 +1524,8 @@ export function createChildBinding(
       try {
         reconciler.commit(plan, marker, hydrating)
         work.plan = undefined
-        if (!plan.blocks.length || disposed) {
+        // An empty value can have a view that changes it later, see `replaceValueRoot`.
+        if (disposed || !(plan.blocks.length || work.root.cleanups.length)) {
           release(work)
           return
         }

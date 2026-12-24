@@ -29,6 +29,8 @@ import {
   pushRoot,
   popRoot,
   registerRootCleanup,
+  rejectValueRoot,
+  replaceValueRoot,
   type RootContext,
 } from './lifecycle'
 import { toNodeArray } from './node-ops'
@@ -58,6 +60,7 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
   let currentNodes: Node[] = []
   let currentText: Text | null = null
   let currentRoot: RootContext | null = null
+  let valueRoot: RootContext | null = null
   let initialHydrating = __fictIsHydrating()
   let disposed = false
 
@@ -70,6 +73,11 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
     currentNodes = []
     currentText = null
     releaseChildNodes(root, nodes)
+  }
+
+  const releaseContent = () => {
+    currentRoot ??= valueRoot
+    clearCurrentNodes()
   }
 
   const setTextNode = (textValue: string, shouldInsert: boolean) => {
@@ -122,7 +130,10 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
     dispose = createRenderTransaction(() => {
       if (disposed || isRootDisposed(hostRoot)) return
       revision()
-      if (assigned === undefined) return
+      if (assigned === undefined) {
+        valueRoot = replaceValueRoot(valueRoot, null)
+        return
+      }
       const root = createRootContext(hostRoot)
       configureRootForDOMParent(root, node, node.ownerDocument ?? document)
       const evaluationRoot = pushRoot(root)
@@ -134,7 +145,7 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
           currentNodes = collectCurrentChildren()
           initialHydrating = false
         }
-        rollbackRootAfterFailure(root)
+        valueRoot = rejectValueRoot(valueRoot, root, error, disposed)
         throw error
       } finally {
         popRoot(evaluationRoot)
@@ -144,7 +155,7 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
         return
       }
       if (isPrimitiveChild(value)) {
-        destroyRoot(root)
+        valueRoot = replaceValueRoot(valueRoot, root)
         const textValue = value == null || typeof value === 'boolean' ? '' : String(value)
         const shouldInsert = value != null && typeof value !== 'boolean'
         setTextNode(textValue, shouldInsert)
@@ -154,6 +165,7 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
       }
 
       try {
+        valueRoot = replaceValueRoot(valueRoot, null)
         clearCurrentNodes()
       } catch (error) {
         rollbackRootAfterFailure(root)
@@ -230,7 +242,7 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
       }
     })
   } catch (error) {
-    tryRollback(clearCurrentNodes, undefined)
+    tryRollback(releaseContent, undefined)
     throw error
   }
 
@@ -250,7 +262,7 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
       try {
         dispose()
       } finally {
-        clearCurrentNodes()
+        releaseContent()
       }
     },
   }
