@@ -4,7 +4,7 @@ import { builtinModules, createRequire } from 'node:module'
 import path from 'node:path'
 
 import { resolveNativeCompilerRuntimeHelper } from '@fictjs/compiler/native'
-import type { Compilation, Compiler, NormalModule } from 'webpack'
+import type { Compilation, Compiler, javascript, NormalModule } from 'webpack'
 
 import {
   getPackageMetadataKeyFingerprint,
@@ -1124,6 +1124,31 @@ async function convergeMetadataGraph(
   }
 }
 
+function preserveOptionalRuntimeImports(parser: javascript.JavascriptParser): void {
+  // Before 5.71 Webpack replaces the whole imported member, losing the ?. in
+  // scopeHost?.isSSR(). Walk just the binding and arguments so the original
+  // optional check and method receiver survive both code generation and minification.
+  parser.hooks.optionalChaining.tap(PLUGIN_NAME, ({ expression }) => {
+    const member = expression.type === 'CallExpression' ? expression.callee : expression
+    if (
+      member.type !== 'MemberExpression' ||
+      !member.optional ||
+      member.computed ||
+      member.object.type !== 'Identifier' ||
+      parser.state.module.resourceResolveData?.descriptionFileData?.name !== '@fictjs/runtime'
+    ) {
+      return
+    }
+
+    const binding = parser.getVariableInfo(member.object.name)
+    if (typeof binding === 'string' || !('tagInfo' in binding) || !binding.tagInfo) return
+
+    parser.walkExpression(member.object)
+    if (expression.type === 'CallExpression') parser.walkExpressions(expression.arguments)
+    return true
+  })
+}
+
 export class FictWebpackPlugin {
   readonly #options: FictWebpackPluginOptions
   readonly #states = new WeakMap<Compilation, FictWebpackCompilationState>()
@@ -1140,6 +1165,13 @@ export class FictWebpackPlugin {
 
   apply(compiler: Compiler): void {
     compiler.hooks.normalModuleFactory.tap(PLUGIN_NAME, normalModuleFactory => {
+      if (/^5\.(?:6[1-9]|70)\./.test(compiler.webpack.version)) {
+        for (const type of ['javascript/auto', 'javascript/esm'] as const) {
+          normalModuleFactory.hooks.parser
+            .for(type)
+            .tap(PLUGIN_NAME, preserveOptionalRuntimeImports)
+        }
+      }
       normalModuleFactory.hooks.beforeResolve.tap(PLUGIN_NAME, resolveData => {
         if (!resolveData) return
         const helper = resolveNativeCompilerRuntimeHelper(resolveData.request)
