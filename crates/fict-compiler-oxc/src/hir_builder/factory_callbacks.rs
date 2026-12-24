@@ -368,6 +368,23 @@ struct ResourceGetters<'a> {
     inputs: BTreeSet<(u32, u32)>,
 }
 
+/// A call of the runtime marker, including an import alias.
+pub(super) fn marks_getter(
+    scoping: &Scoping,
+    aliases: &StaticHookAliases,
+    imports: &RuntimeImports,
+    call: &CallExpression<'_>,
+) -> bool {
+    !call.optional
+        && call.arguments.len() == 1
+        && call.arguments[0].as_expression().is_some()
+        && imports
+            .resolve(scoping, aliases, &call.callee)
+            .is_some_and(|(source, name)| {
+                name == "reactive" && matches!(source, "fict/advanced" | "@fictjs/runtime/advanced")
+            })
+}
+
 impl<'a> Visit<'a> for ResourceGetters<'_> {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         let known = self.facts.host(self.scoping, self.aliases, &call.callee)
@@ -377,16 +394,7 @@ impl<'a> Visit<'a> for ResourceGetters<'_> {
             && let Some(Expression::CallExpression(getter)) = call.arguments[0]
                 .as_expression()
                 .map(Expression::get_inner_expression)
-            && !getter.optional
-            && getter.arguments.len() == 1
-            && getter.arguments[0].as_expression().is_some()
-            && self
-                .imports
-                .resolve(self.scoping, self.aliases, &getter.callee)
-                .is_some_and(|(source, name)| {
-                    name == "reactive"
-                        && matches!(source, "fict/advanced" | "@fictjs/runtime/advanced")
-                })
+            && marks_getter(self.scoping, self.aliases, self.imports, getter)
         {
             let span = (getter.span.start, getter.span.end);
             self.inputs.insert(span);

@@ -1217,8 +1217,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         // function is then handed over unchanged.
         let mut answers = false;
         let mut offered = true;
-        // Conditions that read tracked state have their own analysis.
-        let plain = reader.is_none() && self.is_plain_storage(node);
+        let direct = reader.is_none();
         let mut value = node;
         for ancestor in nodes.ancestors(node) {
             self.forward_edit(value, owner, reader, (start, end), pending);
@@ -1243,9 +1242,12 @@ impl<'a> LetSnapshots<'_, 'a> {
             {
                 return false;
             }
-            if plain
+            // Conditions that read tracked state have their own analysis. A
+            // resource view tracks loading, but a plain function key can go stale.
+            if direct
                 && let Some(test) = condition(ancestor.kind())
                 && test.span().contains_inclusive(read)
+                && (self.is_plain_storage(node) || self.keeps_request_function(node))
             {
                 if self.leaves_owner(ancestor.id(), owner) {
                     return true;

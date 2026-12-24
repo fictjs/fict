@@ -507,7 +507,7 @@ warningLevels: {
 **Severity:** Info for a closure that is passed to other code. Error (default) for a read that
 cannot be tracked.
 
-**Why:** There are three different reports.
+**Why:** The compiler checks where a closure reads state and which code subscribes to it.
 
 An `$effect` or `$memo` callback, and the callbacks of `$async`, `createEffect`, `createMemo`,
 `createAsyncMemo`, `prop`, `useDeferredValue` and `createSelector`, subscribe to what they read
@@ -552,6 +552,13 @@ return <div>{open && <div ref={panel} />}</div>
 
 The callback of `createEffect` runs during setup, before any element of the component exists. There the
 error applies to every `ref` of the component.
+
+In `const view = users.read(() => id)`, the fetcher receives the function as data.
+Changing `id` does not start a new request. Strict builds report this when a reactive
+consumer uses the result, for example in `<p>{view.data}</p>` or `if (view.loading)`.
+Use `users.read(id)` or `users.read(reactive(() => id))` with `reactive` from
+`fict/advanced`. If the fetcher expects a function and changes should not start a
+request, write `const get = () => untrack(() => id)` and pass `users.read(get)`.
 
 The hint names a closure that captures reactive values and goes to code the compiler cannot follow,
 such as `subscribe(() => count)`. The closure reads the current value whenever that code runs it.

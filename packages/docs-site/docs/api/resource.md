@@ -53,6 +53,9 @@ alias to `read` keeps the ID live across refreshes and prop changes.
 Pass `reactive(() => computeArgs())` when the compiler cannot see that a function reads
 state, for example because it is in another module. The runtime tracks what it reads.
 Passing an ordinary function as data preserves its identity for the fetcher.
+For example, `users.read(() => id)` passes a function, so changing `id` does
+not start another request. A strict build reports `FICT-R005` when the UI
+depends on that result. Use `users.read(id)` to follow the ID.
 
 The resource can come from a prop, a context, an object or a function. For example,
 `const user = props.users.read(reactive(() => id))` keeps both `user.loading` and

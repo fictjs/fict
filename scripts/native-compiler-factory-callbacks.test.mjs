@@ -201,12 +201,79 @@ test('only an intact resource view can refresh without writing the input state',
   }
 })
 
+test('a plain request function reports only the changing inputs a consumer would miss', () => {
+  const setup = body => `${imports}
+    import { $effect, untrack } from 'fict'
+    const api = resource(async (_, fn) => fn())
+    export function App(props) {
+      let id = $state(1), page = $state(1); const get = () => id
+      register(() => { id++; page++ })
+      ${body}
+    }`
+  const uses = [
+    ['const view = api.read(() => id); return <p>{view.data}</p>', '() => id'],
+    ['const value = api.read(get).data; return <p>{value}</p>', 'get'],
+    ['const { data, loading } = api.read(get); return <p>{loading || data}</p>', 'get'],
+    ['const view = api.read(get); if (view.loading) return <i/>; return <p/>', 'get'],
+    ['return <p>{api.read(() => id).data}</p>', '() => id'],
+    ['const alias = get; const view = api.read(alias); return <p>{view.data}</p>', 'alias'],
+    ['const pageView = { view: api.read(get) }; return <p>{pageView.view.data}</p>', 'get'],
+    [
+      '$effect(() => { log(page); log(api.read(() => page + id).data) }); return <p/>',
+      '() => page + id',
+    ],
+    [
+      'if (globalThis.live) reactive(get); const view = api.read(get); return <p>{view.data}</p>',
+      'get',
+    ],
+  ]
+  for (const [body, input] of uses) {
+    const code = setup(body)
+    for (const strictGuarantee of [true, false]) {
+      const result = compile(code, { strictGuarantee })
+      const issues = result.diagnostics.filter(d => d.severity !== 'info')
+      assert.deepEqual(
+        issues.map(d => d.code),
+        ['FICT-R005'],
+        body,
+      )
+      const [issue] = issues
+      assert.equal(issue.severity, strictGuarantee ? 'error' : 'warning')
+      assert.equal(code.slice(issue.primarySpan.start, issue.primarySpan.end), input)
+      assert.match(issue.message, /fetcher.*`id`/)
+      assert.doesNotMatch(issue.message, /`page`/)
+      assert.match(issue.help, /reactive\(\(\) => id\)/)
+      assert.equal(Boolean(result.code), !strictGuarantee)
+    }
+  }
+  for (const body of [
+    'const view = api.read(get); return <p>{id}</p>',
+    'const view = api.read(() => 42); return <p>{view.data}</p>',
+    'const view = api.read(() => { log(id) }); return <p>{view.data}</p>',
+    'const view = api.read(() => untrack(() => id)); return <p>{view.data}</p>',
+    'const view = untrack(() => api.read(get)); return <p>{view.data}</p>',
+    'reactive(get); const view = api.read(get); return <p>{view.data}</p>',
+    'const view = api.read(reactive(get)); return <p>{view.data}</p>',
+    '$effect(() => { log(id); log(api.read(get).data) }); return <p/>',
+    'return <button onClick={() => api.read(get)}>{id}</button>',
+  ]) {
+    const result = compile(setup(body))
+    assert.deepEqual(
+      result.diagnostics.filter(d => d.severity !== 'info'),
+      [],
+      body,
+    )
+    assert.ok(result.code, body)
+  }
+})
+
 test('request helpers cannot certify a setup snapshot of a forwarded closure', () => {
   const cases = [
     ['const view = load(() => id); return <p>{view.data}</p>', true],
     ['const data = load(reactive(() => id)).data; return <p>{data}</p>', true],
     ['const { data } = load(get); return <p>{data}</p>', true],
     ['const view = load(get); if (view.loading) return <i/>; return <p>{view.data}</p>', true],
+    ['const read = () => api.read(() => id); const view = read(); return <p>{view.data}</p>', true],
     ['const view = load(id + 1); return <p>{view.data}</p>', false],
     ['const view = load(() => 42); return <p>{view.data}</p>', false],
     ['load(() => id); return <p>{id}</p>', false],

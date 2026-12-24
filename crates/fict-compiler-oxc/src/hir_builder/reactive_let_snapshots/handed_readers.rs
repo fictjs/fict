@@ -821,19 +821,19 @@ impl<'a> LetSnapshots<'_, 'a> {
         .then_some(input)
     }
 
-    /// A plain helper such as `key => users.read(key)` cannot promise its
-    /// caller when a function in `key` runs, or which of its reads stay live.
-    fn requests_for_caller(&self, call: &CallExpression<'a>) -> bool {
-        self.request_argument(call).is_some()
-            && !owner(self.semantic, call.node_id())
-                .is_some_and(|home| self.owners.contains_key(&self.function_key(home)))
+    /// Only calls directly in a component or hook have a setup result we can trace.
+    pub(super) fn setup_owner(&self, site: NodeId) -> Option<(NodeId, bool)> {
+        let home = owner(self.semantic, site)?;
+        Some((home, *self.owners.get(&self.function_key(home))?))
     }
 
     /// Whether nothing in this file tells when the call runs the functions that it receives.
     pub(super) fn is_unknown_call(&self, call: &CallExpression<'a>) -> bool {
         !call.arguments.is_empty()
             && (!self.containers.contains(&source_span(call.span))
-                || self.requests_for_caller(call))
+                // A plain helper such as `key => users.read(key)` cannot tell its
+                // caller when a function in `key` runs.
+                || self.request_argument(call).is_some() && self.setup_owner(call.node_id()).is_none())
             && !self.macros.contains(&source_span(call.span))
             && callable(self.semantic, &call.callee).is_none()
             && bound_function(call).is_none()

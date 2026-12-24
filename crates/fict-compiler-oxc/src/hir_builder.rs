@@ -3696,6 +3696,12 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                     ),
                     "return the state from the source function, for example createSelector(() => ({ value, limit }), (key, source) => key === source.value + source.limit)",
                 ),
+                reactive_let_snapshots::LatePlace::Request => (
+                    format!(
+                        "the resource passes this function to the fetcher as data. Changes to `{names}` do not start another request"
+                    ),
+                    "pass the value with users.read(id) or mark a getter with users.read(reactive(() => id)) from fict/advanced. Use untrack(() => id) inside a function passed as data for an intentional untracked read",
+                ),
                 reactive_let_snapshots::LatePlace::Callback => (
                     format!(
                         "this callback runs after its effect or memo finished, and only the callback reads `{names}`; a change of that state does not run the effect or memo again"

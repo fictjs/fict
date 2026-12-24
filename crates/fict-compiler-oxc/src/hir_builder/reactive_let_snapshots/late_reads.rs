@@ -1,5 +1,5 @@
 //! State that an effect or memo reads only after it finished: in a callback that runs later, or
-//! after an `await`. The comparison function of `createSelector` is no tracked read either.
+//! after an `await`. Selector comparisons and functions passed as request data are untracked too.
 //!
 //! `$effect(() => { setTimeout(() => save(draft), 500) })` does not run again when `draft`
 //! changes, because the runtime tracks what the effect reads while it runs. A listener or an
@@ -37,6 +37,8 @@ pub(in super::super) enum LatePlace {
     Continuation,
     /// In the comparison function of `createSelector`.
     Comparison,
+    /// In a function passed as data to a resource whose result the caller uses.
+    Request,
     /// Behind a check for the element of this ref, which is not always rendered.
     Element(SymbolId),
     /// The same in an effect that setup runs before it creates the element.
@@ -72,6 +74,17 @@ impl<'a> LetSnapshots<'_, 'a> {
                     (span.start, span.end),
                     (LatePlace::Comparison, missing.collect()),
                 );
+            }
+            if let Some(input) = self.request_argument(call)
+                && !self.discarded(node.id())
+                && !self.only_acts(input)
+            {
+                let read = self.state_read_by(input, false);
+                if !read.is_empty() && !self.marked_before(input) {
+                    let missing = self.missing_request_reads(call, read);
+                    let span = input.span();
+                    found.insert((span.start, span.end), (LatePlace::Request, missing));
+                }
             }
             let callbacks = self.deferred_callbacks(call);
             let mut callbacks = callbacks
@@ -124,6 +137,88 @@ impl<'a> LetSnapshots<'_, 'a> {
             })
             .chain(self.missing_elements())
             .collect()
+    }
+
+    /// An early return on `view.loading` also consumes the request.
+    pub(super) fn keeps_request_function(&self, node: NodeId) -> bool {
+        if !self.requests.is_empty()
+            && let AstKind::IdentifierReference(id) = self.semantic.nodes().get_node(node).kind()
+            && let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
+            && let AstKind::VariableDeclarator(decl) =
+                self.semantic.symbol_declaration(symbol).kind()
+            && let Some(Expression::CallExpression(call)) =
+                decl.init.as_ref().map(Expression::get_inner_expression)
+        {
+            return self
+                .request_argument(call)
+                .is_some_and(|input| callable(self.semantic, input).is_some());
+        }
+        false
+    }
+
+    /// `reactive(get)` marks the function itself, even if setup discards
+    /// the return value and passes `get` to `read` afterwards.
+    fn marked_before(&self, input: &Expression<'a>) -> bool {
+        let Expression::Identifier(id) = input.get_inner_expression() else {
+            return false;
+        };
+        let Some(symbol) = identifier_symbol(self.semantic.scoping(), id) else {
+            return false;
+        };
+        let Some(home) = owner(self.semantic, input.node_id()) else {
+            return false;
+        };
+        self.semantic.symbol_references(symbol).any(|reference| {
+            let (value, AstKind::CallExpression(call)) = outer(self.semantic, reference.node_id())
+            else {
+                return false;
+            };
+            call.span.end <= id.span.start
+                && call.callee.node_id() != value
+                && factory_callbacks::marks_getter(
+                    self.semantic.scoping(),
+                    self.aliases,
+                    self.imports,
+                    call,
+                )
+                && self.is_unconditional_setup(call.node_id(), home)
+        })
+    }
+
+    /// A request passes a plain function to its fetcher as data. A setup
+    /// result can go stale if a reactive consumer uses it. An enclosing
+    /// computation may already read the same state synchronously.
+    fn missing_request_reads(
+        &self,
+        call: &CallExpression<'a>,
+        read: BTreeSet<State>,
+    ) -> BTreeSet<State> {
+        let site = call.node_id();
+        if let Some((home, hook)) = self.setup_owner(site) {
+            let consumed = self.find_stale(hook, || {
+                let mut pending = Vec::new();
+                (self.is_consumer_read(
+                    site,
+                    home,
+                    hook,
+                    None,
+                    (call.span.start, u32::MAX),
+                    &mut pending,
+                ) || self.follow_transfers(home, hook, pending))
+                .then_some(())
+            });
+            return if consumed.is_some() {
+                read
+            } else {
+                BTreeSet::new()
+            };
+        }
+        let mut missing = BTreeSet::new();
+        for tracked in self.tracking_callbacks(site) {
+            let known = self.state_read_by(tracked, true);
+            missing.extend(read.iter().filter(|state| !covers(&known, state)).cloned());
+        }
+        missing
     }
 
     pub(super) fn state_names(&self, state: BTreeSet<State>) -> Vec<String> {

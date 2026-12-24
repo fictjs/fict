@@ -409,6 +409,46 @@ const requestArguments = [
 
 for (const fineGrainedDom of [true, false]) {
   const backend = fineGrainedDom ? 'DOM' : 'VNode'
+  test(`plain function request data keeps its identity until refresh in ${backend}`, async () => {
+    const code = compileRequests(
+      `const seen = []
+       function App() {
+         let id = $state(1)
+         const get = () => untrack(() => id)
+         const api = resource(async (_, fn) => {
+           seen.push(fn === get)
+           return fn()
+         })
+         const view = api.read(get)
+         return <main><button id="next" onClick={() => id++}/>
+           <button id="refresh" onClick={() => view.refresh()}/>{view.data}</main>
+       }
+       let host; export function mount(el) { host = el; return render(() => <App/>, el) }
+       export function observe() { return [host.textContent, [...seen]] }`,
+      fineGrainedDom,
+    )
+    assert.doesNotMatch(code, /__fictReadLive/)
+    const trace = await executeDomCommonJs(code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'first' },
+        { kind: 'click', selector: '#next' },
+        { kind: 'record', label: 'changed' },
+        { kind: 'click', selector: '#refresh' },
+        { kind: 'record', label: 'refresh' },
+      ],
+    })
+    assert.deepEqual(
+      trace.map(step => step.value),
+      [
+        ['1', [true]],
+        ['1', [true]],
+        ['2', [true, true]],
+      ],
+    )
+  })
+
   test(`resource arguments preserve ordinary fields and evaluate safe helpers on demand in ${backend}`, async () => {
     const code = compileRequests(
       `const seen=[];let ticks=0;const token=()=>++ticks
