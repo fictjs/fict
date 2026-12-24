@@ -17,10 +17,16 @@ application to identify the installed versions. A project using pnpm can run
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0.36.0          | [Release-tagged README](https://github.com/fictjs/fict/blob/v0.36.0/README.md) and [reference documents](https://github.com/fictjs/fict/tree/v0.36.0/docs) |
 | 0.37.0          | [Release-tagged README](https://github.com/fictjs/fict/blob/v0.37.0/README.md) and [reference documents](https://github.com/fictjs/fict/tree/v0.37.0/docs) |
+| 0.38.0          | [Release-tagged README](https://github.com/fictjs/fict/blob/v0.38.0/README.md) and [reference documents](https://github.com/fictjs/fict/tree/v0.38.0/docs) |
 | Other releases  | Select the corresponding [Git tag](https://github.com/fictjs/fict/tags) to read that version's README and API reference.                                   |
 
-Use matching release versions of the compiler integration and runtime. Browser
-DevTools is maintained separately. Its Vite plugin and browser extension can be
+Use the same version of `fict`, `@fictjs/runtime`, `@fictjs/compiler` and
+`@fictjs/vite-plugin`. The router, SSR and Webpack adapter have independent
+versions. Check their peer and dependency ranges when upgrading. Pin exact
+versions when testing a release candidate and verify that the application
+resolves a single copy of `@fictjs/runtime`.
+
+Browser DevTools is maintained separately. Its Vite plugin and browser extension can be
 built from the repository. The [DevTools guide](https://github.com/fictjs/fict/tree/main/packages/devtools)
 describes the supported hosts and setup.
 

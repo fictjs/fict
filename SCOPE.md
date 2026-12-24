@@ -64,15 +64,16 @@ to `0.30.1`, as recorded by
 ### Using Core with Satellites
 
 Upgrade `fict`, the runtime, and any installed SSR or router package together.
-For Core 0.37, use the 0.37 line of SSR and the router. Both declare
+On Core 0.x, use the matching minor line of SSR and the router. For example,
+Core 0.38 works with the 0.38 companions. Both declare
 `@fictjs/runtime` as a peer so that cleanup, context, and the SSR session share
-one application runtime. Applications on Core 0.36 can keep the 0.36 companions.
+one application runtime.
 
 Enable strict peer checking with pnpm. An incompatible installation can otherwise
 finish with only a warning. If SSR loads a second runtime, cleanup can run
-before rendering returns. For a future Core 1.x release, check that each
-companion's peer range includes the selected Core version. Pin exact matching
-versions when testing a release candidate.
+before rendering returns. For Core 1.x, check that each companion's peer range
+includes the selected Core version. When testing a release candidate, pin
+the exact Core prerelease and exact compatible Satellite versions.
 
 ### Preview surface (lives inside Core/Satellite packages, but NOT guaranteed)
 
