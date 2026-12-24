@@ -9645,22 +9645,15 @@ impl<'a> Visit<'a> for CallCollector<'_, '_> {
                 self.imported_hook_member_paths,
             )
         });
-        let factory_host =
-            self.factory_callbacks
-                .host(self.scoping, self.static_aliases, &call.callee);
-        let request = (factory_host == Some(runtime_callbacks::RuntimeCallbackHost::ResourceRead))
-            .then(|| {
-                self.factory_callbacks
-                    .request(self.scoping, self.static_aliases, call)
-            })
-            .flatten();
+        let request = self
+            .factory_callbacks
+            .request(self.scoping, self.static_aliases, call);
         let binding = direct_binding
             .or(namespace_reactive.map(|(binding, _)| binding))
             .or(imported_hook_member_binding)
             .or_else(|| {
-                request?;
-                static_alias_source_path(self.scoping, &call.callee)
-                    .and_then(|path| path.binding_root())
+                let (_, path) = request.as_ref()?;
+                path.binding_root()
                     .and_then(|symbol| self.symbol_to_binding.get(&symbol).copied())
             });
         let runtime_reactive = direct_binding
@@ -9680,7 +9673,7 @@ impl<'a> Visit<'a> for CallCollector<'_, '_> {
                 runtime_reactive_call_classification(source, &name)
             })
             .or_else(|| {
-                request.map(|kind| RuntimeReactiveClassification {
+                request.map(|(kind, _)| RuntimeReactiveClassification {
                     reactive_kind: Some(kind),
                     creation_kind: None,
                 })

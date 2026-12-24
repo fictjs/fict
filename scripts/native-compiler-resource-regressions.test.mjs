@@ -92,10 +92,19 @@ test('an event read captures the resource argument at the time of the click', ()
 for (const fineGrainedDom of [true, false]) {
   const backend = fineGrainedDom ? 'DOM' : 'VNode'
   test(`a request without arguments starts before its first consumer in ${backend}`, async () => {
-    for (const read of ['api.read()', 'api["read"]()', 'api.read?.()', 'start()']) {
+    for (const read of [
+      'api.read()',
+      'api["read"]()',
+      'api.read?.()',
+      'start()',
+      'api?.read()',
+      'api[index]()',
+      'api[`read`]()',
+    ]) {
       const code = compileRequests(
         `let calls = 0
          const api = resource({ suspense: false, fetch: async () => ++calls })
+         const index = 'read'
          const start = api.read
          function App() {
            let show = $state(false)
@@ -136,12 +145,16 @@ for (const fineGrainedDom of [true, false]) {
     ['a local read alias', 'begin'],
     ['a destructured read', 'start'],
     ['an optional method call', 'api.read?.'],
+    ['an optional receiver', 'api?.read'],
+    ['a constant method name', 'api[index]'],
+    ['a static template method', 'api[`read`]'],
   ])
     test(`${method} keeps ordinary fields and follows the key in ${backend}`, async () => {
       const code = compileRequests(
         `let stamps = 0
        const stamp = () => ++stamps
        const api = resource({ suspense: false, fetch: async (_, key) => key.id + ':' + key.stamp })
+       const index = 'read' as const
        const begin = api.read
        const { read: start } = api
        function App() {
@@ -170,6 +183,44 @@ for (const fineGrainedDom of [true, false]) {
         ],
       )
     })
+
+  test(`optional and fixed read names retain marked getters in ${backend}`, async () => {
+    for (const [read, getter] of [
+      ['api?.read', 'reactive(() => id)'],
+      ['api?.["read"]?.', 'get'],
+      ['api[index]', 'get'],
+      ['api[`read`]', 'reactive(() => id)'],
+    ]) {
+      const code = compileRequests(
+        `const index = 'read'
+         const api = resource({ suspense: false, fetch: async (_, key) => key })
+         function App() {
+           let id = $state(1)
+           const get = reactive(() => id)
+           const view = ${read}(${getter})
+           return <button onClick={() => id++}>{view.data}</button>
+         }
+         let host; export function mount(el) { host = el; return render(() => <App/>, el) }
+         export function observe() { return host.textContent }`,
+        fineGrainedDom,
+      )
+      assert.doesNotMatch(code, /__fictReadLive/)
+      const trace = await executeDomCommonJs(code, {
+        mountExport: 'mount',
+        observeExport: 'observe',
+        steps: [
+          { kind: 'record', label: 'mount' },
+          { kind: 'click', selector: 'button' },
+          { kind: 'record', label: 'next' },
+        ],
+      })
+      assert.deepEqual(
+        trace.map(step => step.value),
+        ['1', '2'],
+        read,
+      )
+    }
+  })
 
   test(`named resource objects preserve their first ordinary fields through aliases in ${backend}`, async () => {
     const result = native.transformSync({
@@ -516,6 +567,39 @@ test('only intact, statically named read methods use the live receiver dispatche
   }
 })
 
+test('conditional and computed read calls keep the original receiver and key evaluation', () => {
+  for (const [setup, method, tracked] of [
+    ['', 'api?.read', true],
+    ['', 'api?.[index]', true],
+    ['', 'api[index]', true],
+    ['', 'api[`read`]', true],
+    ['api.read = other', 'api?.read', false],
+    ['api.read = other', 'api[index]', false],
+    ['let field = "read"; field = choose()', 'api[field]', false],
+    ['const field = choose()', 'api[field]', false],
+    ['', 'api[(log(), index)]', false],
+    ['', 'props.api?.[index]', false],
+  ]) {
+    const code = compileRequests(
+      `const api = resource(async (_, key) => key)
+       const index = 'read'
+       ${setup}
+       export function App(props) {
+         let id = $state(1)
+         const view = ${method}(id + 1)
+         return <button onClick={() => id++}>{view.data}</button>
+       }`,
+    )
+    const initializer = code.match(/const view = ([^;]+);/)?.[1]
+    assert.ok(initializer, method)
+    assert.equal(initializer.includes('__fictReactive'), tracked, setup + method)
+    assert.doesNotMatch(code, /__fictReadLive/)
+    if (method.includes('log()')) assert.match(code, /log\(\)/)
+    if (method === 'api[index]') assert.match(code, /api\[index\]/)
+    if (method === 'api?.read') assert.match(code, /api\?\.read/)
+  }
+})
+
 test('only a stable hook parameter alias keeps the store live beside a snapshot', () => {
   for (const [setup, key, live] of [
     ['const alias = state', 'alias.page', true],
@@ -637,11 +721,19 @@ test('a resource argument that would replay writes requires an explicit snapshot
     assert.ok(result.code, JSON.stringify(result.diagnostics))
     assert.doesNotMatch(result.code, /__fictReadLive/)
   }
-  for (const read of ['api["read"]', 'api.read?.', 'begin', 'start']) {
+  for (const read of [
+    'api["read"]',
+    'api.read?.',
+    'begin',
+    'start',
+    'api?.read',
+    'api[index]',
+    'api[`read`]',
+  ]) {
     const result = compile(
       'id < 3 ? id++ : id',
       true,
-      `const begin = api.read; const { read: start } = api
+      `const begin = api.read; const { read: start } = api; const index = 'read'
        const view = ${read}(INPUT); return <p>{view.data}</p>`,
     )
     assert.ok(

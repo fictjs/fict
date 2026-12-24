@@ -9,6 +9,8 @@ use runtime_callbacks::{RuntimeCallbackHost, RuntimeImports};
 #[derive(Default)]
 pub(super) struct FactoryCallbacks {
     hosts: BTreeMap<StaticAliasPath, RuntimeCallbackHost>,
+    /// Local constant names such as `const field = "read"`.
+    read_names: BTreeSet<SymbolId>,
     runtime_paths: BTreeMap<StaticAliasPath, RuntimeBindingKind>,
     module_bindings: BTreeMap<SymbolId, RuntimeBindingKind>,
     signal_receivers: BTreeMap<StaticAliasPath, StateReceiverKind>,
@@ -119,7 +121,24 @@ impl FactoryCallbacks {
         aliases: &StaticHookAliases,
         callee: &Expression<'_>,
     ) -> Option<RuntimeCallbackHost> {
-        let raw = static_alias_source_path(scoping, callee)?;
+        self.resolve_host(scoping, aliases, callee)
+            .map(|(_, host)| host)
+    }
+
+    fn resolve_host(
+        &self,
+        scoping: &Scoping,
+        aliases: &StaticHookAliases,
+        callee: &Expression<'_>,
+    ) -> Option<(StaticAliasPath, RuntimeCallbackHost)> {
+        // Optional access and constant computed keys are only a proof for
+        // resource reads. Leave the general alias and factory rules alone.
+        let path = static_alias_source_path(scoping, callee);
+        let requires_resource_read = path.is_none();
+        let raw = path.or_else(|| {
+            let receiver = self.read_receiver(scoping, callee)?;
+            Some(static_alias_source_path(scoping, receiver)?.with_property("read".to_owned()))
+        })?;
         let resolved = aliases.resolve(&raw);
         if raw.element_wildcard
             || resolved.element_wildcard
@@ -128,10 +147,38 @@ impl FactoryCallbacks {
         {
             return None;
         }
-        self.hosts
-            .get(&resolved)
-            .or_else(|| self.hosts.get(&raw))
-            .copied()
+        let host = *self.hosts.get(&resolved).or_else(|| self.hosts.get(&raw))?;
+        (!requires_resource_read || host == RuntimeCallbackHost::ResourceRead)
+            .then_some((raw, host))
+    }
+
+    fn read_receiver<'e, 'a>(
+        &self,
+        scoping: &Scoping,
+        callee: &'e Expression<'a>,
+    ) -> Option<&'e Expression<'a>> {
+        let member = callee.get_inner_expression().as_member_expression()?;
+        let named = match member {
+            MemberExpression::ComputedMemberExpression(access) => {
+                match access.expression.get_inner_expression() {
+                    Expression::Identifier(id) => identifier_symbol(scoping, id)
+                        .is_some_and(|symbol| self.read_names.contains(&symbol)),
+                    key => read_name(key),
+                }
+            }
+            _ => member.static_property_name() == Some("read"),
+        };
+        named.then(|| member.object())
+    }
+}
+
+fn read_name(value: &Expression<'_>) -> bool {
+    match value.get_inner_expression() {
+        Expression::StringLiteral(key) => key.value == "read",
+        Expression::TemplateLiteral(template) => {
+            template.single_quasi().is_some_and(|name| name == "read")
+        }
+        _ => false,
     }
 }
 
@@ -215,6 +262,14 @@ impl<'a> Visit<'a> for FactoryDeclarations<'_> {
                 | VariableDeclarationKind::Var
         ) {
             for declarator in &declaration.declarations {
+                if declaration.kind == VariableDeclarationKind::Const
+                    && declarator.init.as_ref().is_some_and(read_name)
+                    && let BindingPattern::BindingIdentifier(binding) = &declarator.id
+                    && let Some(symbol) = binding.symbol_id.get()
+                    && !self.scoping.symbol_is_mutated(symbol)
+                {
+                    self.facts.read_names.insert(symbol);
+                }
                 let Some(Expression::CallExpression(call)) = declarator
                     .init
                     .as_ref()
@@ -407,7 +462,7 @@ impl<'a> ResourceGetters<'_, 'a> {
             == Some(RuntimeCallbackHost::ResourceRead);
         let value = if known {
             literal_members::stored(self.semantic, input)
-        } else if is_request(call) {
+        } else if self.facts.read_receiver(scoping, &call.callee).is_some() {
             // An opaque receiver only gets the dependency of an inline marker.
             input
         } else {
@@ -521,7 +576,7 @@ impl<'a, Live: Fn(SymbolId, Span) -> bool> Visit<'a> for InputReads<'_, Live> {
 }
 
 /// Only this call shape can use the live-input dispatcher.
-pub(super) fn is_request(call: &CallExpression<'_>) -> bool {
+pub(crate) fn can_dispatch(call: &CallExpression<'_>) -> bool {
     let callee = call.callee.get_inner_expression();
     !call.optional
         && call.arguments.len() == 1
@@ -571,27 +626,32 @@ impl FactoryCallbacks {
         scoping: &Scoping,
         aliases: &StaticHookAliases,
         call: &CallExpression<'_>,
-    ) -> Option<ReactiveCallKind> {
+    ) -> Option<(ReactiveCallKind, StaticAliasPath)> {
+        let (path, RuntimeCallbackHost::ResourceRead) =
+            self.resolve_host(scoping, aliases, &call.callee)?
+        else {
+            return None;
+        };
         if call.arguments.is_empty() || self.passes_getter(call) {
-            return Some(ReactiveCallKind::Resource);
+            return Some((ReactiveCallKind::Resource, path));
         }
-        if is_request(call) {
-            return Some(ReactiveCallKind::ResourceRead);
+        if can_dispatch(call) {
+            return Some((ReactiveCallKind::ResourceRead, path));
         }
-        // A detached method has no handle for the runtime dispatcher. Only a
-        // private factory method that cannot have been replaced can accept a
-        // generated getter directly. Keep optional calls conditional.
+        // Retain the original callee for aliases, optional chains and computed
+        // names. Only an intact local method can accept a generated getter
+        // without the runtime dispatcher.
         if call.arguments.len() == 1
             && call.arguments[0].as_expression().is_some()
             && (call.optional
+                || self.read_receiver(scoping, &call.callee).is_some()
                 || matches!(
                     call.callee.get_inner_expression(),
                     Expression::Identifier(_)
                 ))
-            && let Some(path) = static_alias_source_path(scoping, &call.callee)
             && self.runtime_paths.get(&aliases.resolve(&path)) == Some(&RuntimeBindingKind::Stable)
         {
-            return Some(ReactiveCallKind::ResourceRead);
+            return Some((ReactiveCallKind::ResourceRead, path));
         }
         None
     }

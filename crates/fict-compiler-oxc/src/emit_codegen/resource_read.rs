@@ -1,7 +1,7 @@
 //! Evaluate a certified handle once. Older resources understand the frozen v1
 //! reactive-getter ABI. Current resources also preserve mutable method dispatch.
 use super::*;
-use crate::hir_builder::factory_callbacks::has_request_fields;
+use crate::hir_builder::factory_callbacks::{can_dispatch, has_request_fields};
 
 /// Certified reads indexed by call span, and named argument objects by object span.
 pub(super) struct Rewrites<'emit> {
@@ -92,8 +92,11 @@ impl<'emit> Rewrites<'emit> {
         if let Some(fields) = self.reads.get(&location)
             && let Some(helper) = self.helper
             && let Some(memo) = self.memo
-            && let Some(argument) = call.arguments.pop()
         {
+            let direct = can_dispatch(call);
+            let Some(argument) = call.arguments.pop() else {
+                return;
+            };
             let value = argument.into_expression();
             let getter = match getter(
                 allocator,
@@ -110,7 +113,7 @@ impl<'emit> Rewrites<'emit> {
                     return;
                 }
             };
-            if !call.optional
+            if direct
                 && let Some(member) = call
                     .callee
                     .get_inner_expression_mut()

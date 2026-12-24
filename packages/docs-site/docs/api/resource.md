@@ -33,12 +33,15 @@ When the inputs change, the existing view switches to the matching cache entry.
 Loading, data and error then describe that entry. The fetcher receives the argument
 snapshot used to select its key.
 
-For a local resource whose method cannot be replaced, `const read = records.read`,
-`const { read } = records` and `records.read?.(key)` can also follow the key.
+For a local resource whose method cannot be replaced, `const read = records.read`
+and `const { read } = records` can also follow the key. Optional calls such as
+`records?.read(key)` and `records.read?.(key)` keep their short-circuit behavior.
+With `const field = 'read'`, the compiler also recognizes `records[field](key)`.
+
 An immutable resource can be imported directly or through a barrel. Call
 `records.read(key)` on the imported resource so the runtime can check for a
-replacement. For dynamic method lookups or an optional receiver such as
-`records?.read(key)`, use `reactive(() => key)` to make the dependency explicit.
+replacement. When the resource may be absent, check for it before calling
+`.read`. A method name chosen at runtime has no guaranteed resource contract.
 
 For a resource with no input, `const health = service.read()` starts the request
 during setup, even if the UI only reads `health.data` after a click.

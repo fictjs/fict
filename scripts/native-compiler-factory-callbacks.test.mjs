@@ -132,9 +132,12 @@ test('resource metadata travels through re-exports and keeps replaced methods ca
   const consumer = build(
     `import * as service from './barrel'
     const begin = service.records.read
+    const field = 'read'
     export function useRecords(name){return service.records.read({name})}
     export function useCaptured(name){return begin({name})}
     export function useOptional(name){const view = service.records.read?.({name}); return view}
+    export function useIndexed(name){const view = service.records[field]({name}); return view}
+    export function useConditional(name){const view = service.records?.read?.({name}); return view}
     export function readOnce(name){return service.records.read({name})}`,
     '/consumer.ts',
     [input('./barrel', barrel)],
@@ -158,11 +161,11 @@ test('resource metadata travels through re-exports and keeps replaced methods ca
     return [this === api, value, isReactive(value)]
   }
   const current = load(api)
-  const readOptional = () => {
+  const readInRender = useView => {
     const { renderToString } = require('../packages/ssr/dist/index.cjs')
     let observed
     function Probe() {
-      const view = current.useOptional('posts')
+      const view = useView('posts')
       observed = typeof view === 'function' ? view() : view
       return null
     }
@@ -171,10 +174,13 @@ test('resource metadata travels through re-exports and keeps replaced methods ca
   }
   assert.deepEqual(current.useRecords('posts'), [true, { name: 'posts' }, false])
   assert.deepEqual(current.useCaptured('posts'), [false, { name: 'posts' }, false])
-  assert.deepEqual(readOptional(), [true, { name: 'posts' }, false])
+  for (const useView of [current.useOptional, current.useIndexed, current.useConditional]) {
+    assert.deepEqual(readInRender(useView), [true, { name: 'posts' }, false])
+  }
   assert.deepEqual(current.readOnce('posts'), [true, { name: 'posts' }, false])
   api.read = undefined
-  assert.equal(readOptional(), undefined)
+  assert.equal(readInRender(current.useOptional), undefined)
+  assert.equal(readInRender(current.useConditional), undefined)
   assert.deepEqual(current.useCaptured('posts'), [false, { name: 'posts' }, false])
   const legacy = {
     read(value) {
