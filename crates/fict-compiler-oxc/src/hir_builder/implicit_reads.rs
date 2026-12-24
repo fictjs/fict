@@ -125,7 +125,7 @@ pub(super) fn collect<'a>(
             // partial evaluation still withhold the repeatable certification.
             let repeatable = eval.repeatable;
             (
-                scan_reads(semantic, aliases, &observed, false, |scan| {
+                scan_reads(semantic, aliases, &in_bindings(&observed), false, |scan| {
                     scan.follow_resource_inputs = true;
                     scan.visit_expression(expr);
                 }),
@@ -1221,7 +1221,7 @@ fn is_opaque_reactive_binding(semantic: &Semantic<'_>, symbol: SymbolId) -> bool
 struct LexicalCaptures<'a, 's> {
     semantic: &'s Semantic<'a>,
     aliases: &'s StaticHookAliases,
-    roots: &'s BTreeSet<SymbolId>,
+    is_root: &'s dyn Fn(SymbolId, Span) -> bool,
     captured: BTreeSet<SymbolId>,
     /// Late-read analysis needs the exact references reached by this invocation.
     sites: Option<ReadSites<'s>>,
@@ -1242,6 +1242,24 @@ struct ReadSites<'s> {
     skip: &'s dyn Fn(NodeId) -> bool,
 }
 
+fn in_bindings(symbols: &BTreeSet<SymbolId>) -> impl Fn(SymbolId, Span) -> bool + '_ {
+    |symbol, _| symbols.contains(&symbol)
+}
+
+/// The same live inputs as a direct request argument, read through a
+/// synchronous helper, object getter or iterator callback.
+pub(super) fn reads_request_input<'a>(
+    semantic: &Semantic<'a>,
+    aliases: &StaticHookAliases,
+    expression: &Expression<'a>,
+    live: &dyn Fn(SymbolId, Span) -> bool,
+) -> bool {
+    !scan_reads(semantic, aliases, live, false, |scan| {
+        scan.visit_expression(expression)
+    })
+    .is_empty()
+}
+
 /// Collect reads at the evaluation site and/or inside the synchronous functions it calls.
 pub(super) fn lexical_reads<'a>(
     semantic: &Semantic<'a>,
@@ -1250,9 +1268,13 @@ pub(super) fn lexical_reads<'a>(
     expression: &Expression<'a>,
     include_direct: bool,
 ) -> BTreeSet<SymbolId> {
-    scan_reads(semantic, aliases, roots, include_direct, |scan| {
-        scan.visit_expression(expression)
-    })
+    scan_reads(
+        semantic,
+        aliases,
+        &in_bindings(roots),
+        include_direct,
+        |scan| scan.visit_expression(expression),
+    )
 }
 
 /// Collect the reads whose values the result of `expression` keeps. JSX reads what its attributes
@@ -1263,7 +1285,7 @@ pub(super) fn kept_reads<'a>(
     roots: &BTreeSet<SymbolId>,
     expression: &Expression<'a>,
 ) -> BTreeSet<SymbolId> {
-    scan_reads(semantic, aliases, roots, true, |scan| {
+    scan_reads(semantic, aliases, &in_bindings(roots), true, |scan| {
         scan.skip_bindings = true;
         scan.follow_resource_inputs = true;
         scan.visit_expression(expression)
@@ -1276,7 +1298,7 @@ pub(super) fn getter_reads<'a>(
     roots: &BTreeSet<SymbolId>,
     getter: &Expression<'a>,
 ) -> BTreeSet<SymbolId> {
-    scan_reads(semantic, aliases, roots, false, |scan| {
+    scan_reads(semantic, aliases, &in_bindings(roots), false, |scan| {
         scan.invoke(getter, invocation::Site::default())
     })
 }
@@ -1288,7 +1310,7 @@ pub(super) fn body_reads<'a>(
     roots: &BTreeSet<SymbolId>,
     function: AstKind<'a>,
 ) -> BTreeSet<SymbolId> {
-    scan_reads(semantic, aliases, roots, true, |scan| {
+    scan_reads(semantic, aliases, &in_bindings(roots), true, |scan| {
         visit_body(scan, function)
     })
 }
@@ -1303,7 +1325,7 @@ pub(super) fn body_read_sites<'a>(
     skip: &dyn Fn(NodeId) -> bool,
 ) -> Vec<(SymbolId, NodeId)> {
     let mut references = Vec::new();
-    scan_reads(semantic, aliases, roots, true, |scan| {
+    scan_reads(semantic, aliases, &in_bindings(roots), true, |scan| {
         scan.sites = Some(ReadSites {
             references: &mut references,
             skip,
@@ -1332,14 +1354,14 @@ fn visit_body<'a>(scan: &mut LexicalCaptures<'a, '_>, function: AstKind<'a>) {
 fn scan_reads<'a, 's>(
     semantic: &'s Semantic<'a>,
     aliases: &'s StaticHookAliases,
-    roots: &'s BTreeSet<SymbolId>,
+    is_root: &'s dyn Fn(SymbolId, Span) -> bool,
     include_direct: bool,
     start: impl FnOnce(&mut LexicalCaptures<'a, 's>),
 ) -> BTreeSet<SymbolId> {
     let mut scan = LexicalCaptures {
         semantic,
         aliases,
-        roots,
+        is_root,
         captured: BTreeSet::new(),
         sites: None,
         arguments: invocation::Callbacks::with_writes(&aliases.member_writes),
@@ -1402,7 +1424,7 @@ impl<'a> LexicalCaptures<'a, '_> {
                     Expression::Identifier(id) => {
                         if let Some(symbol) = identifier_symbol(self.semantic.scoping(), id)
                             && (self.include_direct
-                                || !self.roots.contains(&symbol)
+                                || !(self.is_root)(symbol, id.span)
                                 || !self.semantic.scoping().symbol_is_mutated(symbol))
                         {
                             let decl = self.semantic.symbol_declaration(symbol);
@@ -1498,7 +1520,7 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
             && let reference = self.semantic.scoping().get_reference(reference)
             && reference.is_read()
             && let Some(symbol) = reference.symbol_id()
-            && self.roots.contains(&symbol)
+            && (self.is_root)(symbol, identifier.span)
         {
             if let Some(sites) = &mut self.sites {
                 sites.references.push((symbol, identifier.node_id()));

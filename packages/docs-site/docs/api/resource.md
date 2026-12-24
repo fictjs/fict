@@ -39,6 +39,12 @@ reactive inputs. A calculation can run again when an input changes. Keep it free
 of side effects. Strict builds report `FICT-R006` for writes such as `users.read(id++)`.
 Use `users.read(untrack(() => id))` to keep the first ID.
 
+A local helper can read an imported store or a store passed to a hook.
+For example, `const nextPage = () => state.page + 1` followed by
+`users.read(nextPage())` follows changes to `state.page`. Keep the read in
+the calculation. A number copied from an ordinary hook parameter before
+the request can already be a snapshot.
+
 A mutable ordinary variable or a getter on an ordinary object is evaluated
 at the `read` call. A refresh reuses that value. A plain object argument is
 evaluated field by field. In `{ id: props.id, token: config.token }`, the ID stays

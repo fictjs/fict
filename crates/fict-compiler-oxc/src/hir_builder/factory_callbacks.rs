@@ -706,14 +706,7 @@ impl Builder<'_, '_> {
                 };
                 reads.visit_expression(value);
                 if !reads.reads
-                    && implicit_reads::lexical_reads(
-                        semantic,
-                        aliases,
-                        &analysis.reactive,
-                        value,
-                        false,
-                    )
-                    .is_empty()
+                    && !implicit_reads::reads_request_input(semantic, aliases, value, &live)
                 {
                     return false;
                 }

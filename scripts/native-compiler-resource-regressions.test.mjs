@@ -175,6 +175,60 @@ for (const fineGrainedDom of [true, false]) {
     })
     assert.deepEqual(trace[0].value, ['B:initial', ['A:initial', 'A:initial', 'B:initial']])
   })
+
+  test(`request helpers read the current store passed to a hook in ${backend}`, async () => {
+    const code = compileRequests(
+      `const model = $store({ page: 1 })
+       let tokens = 0
+       const token = () => ++tokens
+       const api = resource({ suspense: false, fetch: async (_, key) => JSON.stringify(key) })
+       function usePage(state) {
+         const alias = state
+         const current = () => alias.page
+         function label() { return 'p' + current() }
+         const row = { get value() { return state.page + 1 } }
+         return api.read({
+           label: label(),
+           value: row.value,
+           indices: [0, 1].map(i => i + state.page),
+           options: { [current()]: true },
+           initial: untrack(() => current()),
+           token: token()
+         })
+       }
+       function App() {
+         const view = usePage(model)
+         return <button onClick={() => model.page++}>{view.data}</button>
+       }
+       let host; export function mount(el) { host = el; return render(() => <App/>, el) }
+       export function observe() { return [JSON.parse(host.textContent), tokens] }`,
+      fineGrainedDom,
+    )
+    const trace = await executeDomCommonJs(code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'first' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'second' },
+      ],
+    })
+    for (const [index, step] of trace.entries()) {
+      const page = index + 1
+      assert.deepEqual(step.value, [
+        {
+          label: 'p' + page,
+          value: page + 1,
+          indices: [page, page + 1],
+          options: { [page]: true },
+          initial: 1,
+          token: 1,
+        },
+        1,
+      ])
+    }
+  })
+
   test(`resource inputs follow named and namespace store imports in ${backend}`, async () => {
     const compile = (code, filename, metadata = []) => {
       const result = native.transformSync({
@@ -194,6 +248,15 @@ for (const fineGrainedDom of [true, false]) {
       export function advance() { config.token = 'later'; settings.id = 'B' }`,
       '/state.ts',
     )
+    const metadata = [
+      {
+        request: './state',
+        resolvedId: '/state.ts',
+        status: 'resolved',
+        metadata: state.moduleMetadata,
+        fingerprint: 'state',
+      },
+    ]
     const app = compile(
       `import { render } from 'fict'; import { resource } from 'fict/plus'
       import { settings, advance } from './state'; import * as state from './state'
@@ -206,32 +269,47 @@ for (const fineGrainedDom of [true, false]) {
       let host; export function mount(el) { host=el; return render(()=><View/>,el) }
       export function observe() { return host.textContent }`,
       '/view.tsx',
-      [
-        {
-          request: './state',
-          resolvedId: '/state.ts',
-          status: 'resolved',
-          metadata: state.moduleMetadata,
-          fingerprint: 'state',
-        },
-      ],
+      metadata,
     )
-    const code = `const state = (function(exports){ ${state.code}; return exports })({});
+    const run = async app => {
+      const code = `const state = (function(exports){ ${state.code}; return exports })({});
       (function(require){ ${app.code} })(id => id === './state' ? state : require(id))`
-    const trace = await executeDomCommonJs(code, {
-      mountExport: 'mount',
-      observeExport: 'observe',
-      steps: [
-        { kind: 'record', label: 'initial' },
-        { kind: 'click', selector: 'button' },
-        { kind: 'record', label: 'next' },
-      ],
-    })
-    assert.deepEqual(
-      trace.map(step => step.value),
-      ['A:A:A!:initial', 'B:B:B!:initial'],
-    )
+      const trace = await executeDomCommonJs(code, {
+        mountExport: 'mount',
+        observeExport: 'observe',
+        steps: [
+          { kind: 'record', label: 'initial' },
+          { kind: 'click', selector: 'button' },
+          { kind: 'record', label: 'next' },
+        ],
+      })
+      return trace.map(step => step.value)
+    }
+    assert.deepEqual(await run(app), ['A:A:A!:initial', 'B:B:B!:initial'])
+    for (const input of ['settings.id', 'state.settings.id']) {
+      const mapped = native.transformSync({
+        filename: '/mapped.tsx',
+        metadata,
+        moduleKind: 'commonjs',
+        options: { dev: false, strictGuarantee: true, fineGrainedDom },
+        code: `import { render } from 'fict'; import { resource } from 'fict/plus'
+        import { settings, advance } from './state'; import * as state from './state'
+        const api = resource({ suspense: false, fetch: async (_, x) => x.join(':') })
+        function View() {
+          const result = api.read([1, 2].map(n => n + ${input}))
+          return <button onClick={advance}>{result.data}</button>
+        }
+        let host; export function mount(el) { host=el; return render(()=><View/>,el) }
+        export function observe() { return host.textContent }`,
+      })
+      assert.deepEqual(
+        mapped.diagnostics.filter(d => d.severity !== 'info'),
+        [],
+      )
+      assert.deepEqual(await run(mapped), ['1A:2A', '1B:2B'], input)
+    }
   })
+
   test(`resource refresh preserves ordinary argument evaluation in ${backend}`, async () => {
     for (const [input, initial, calls] of [
       ['key', 'initial', 0],
