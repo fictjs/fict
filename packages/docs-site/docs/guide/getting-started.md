@@ -9,15 +9,24 @@ tags: [guide, vite, setup]
 
 # Getting Started
 
-This guide adds Fict to a minimal Vite TypeScript project. Fict macros require a compiler integration, so installing `fict` without the Vite plugin is not sufficient.
+This guide builds a counter from an empty directory with Node.js 24 and npm. The Vite plugin compiles Fict macros before they reach the browser.
 
 The [versions guide](./versions) identifies the source and package versions for these examples.
 
 ## Install
 
+Start in an empty project directory. Skip the initialization commands if your Vite project already has a `package.json` with `"type": "module"`.
+
+```bash
+npm init -y
+npm pkg set type=module
+```
+
+Install the runtime and development tools. Vite's configuration uses Node types, so match `@types/node` to the Node.js major version used for the build.
+
 ```bash
 npm install fict
-npm install --save-dev vite typescript @fictjs/vite-plugin
+npm install --save-dev vite typescript @types/node@24 @fictjs/vite-plugin
 ```
 
 The same packages can be installed with pnpm, Yarn, or Bun.
@@ -44,10 +53,12 @@ Set Fict as the JSX runtime in `tsconfig.json`:
 ```json
 {
   "compilerOptions": {
+    "target": "ES2022",
     "jsx": "preserve",
     "jsxImportSource": "fict",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "noEmit": true,
     "strict": true,
     "types": ["vite/client"]
   }
@@ -56,9 +67,12 @@ Set Fict as the JSX runtime in `tsconfig.json`:
 
 ## Add the application
 
-Create an HTML entry:
+Create `index.html` in the project root.
 
 ```html
+<!doctype html>
+<meta charset="utf-8" />
+<title>Fict counter</title>
 <div id="app"></div>
 <script type="module" src="/src/main.tsx"></script>
 ```
@@ -97,12 +111,14 @@ if (import.meta.hot) {
 
 ## Run and build
 
+Start the development server with `npx vite`. Click **+** and **−** to change the count and its doubled value. Fict updates the bindings that read those values without running the component function again.
+
+Stop the server with Ctrl+C. Check the project types and build the production files in `dist/`.
+
 ```bash
-npx vite
+npx tsc --noEmit
 npx vite build
 ```
-
-Clicking the buttons updates only the bindings that read `count` or `doubled`; the component function is not re-run as a whole.
 
 ## Common setup failures
 
@@ -116,4 +132,4 @@ Next, read [component state](/guide/state) and [automatic derived values](/guide
 
 - Source of truth: `packages/vite-plugin/src/index.ts`, `packages/fict/src/index.ts`, and `packages/runtime/src/dom.ts`.
 - Reference application: `examples/counter-basic`.
-- Repository check: `pnpm --filter @fictjs/vite-plugin test && pnpm --filter fict-docs-site build`.
+- Repository check after building the packages: `pnpm test:package-tarballs && pnpm --filter fict-docs-site build`.

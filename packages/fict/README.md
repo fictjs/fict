@@ -23,13 +23,21 @@ function Counter() {
 
 ## Usage
 
+`$state` and `$effect` are compiler macros. In a Vite project, install the runtime and enable the Fict plugin in `vite.config.ts`.
+
 ```bash
 npm install fict
-# or
-yarn add fict
+npm install --save-dev @fictjs/vite-plugin
 ```
 
-You can visit [Fict](https://github.com/fictjs/fict) for more documentation.
+```ts
+import fict from '@fictjs/vite-plugin'
+import { defineConfig } from 'vite'
+
+export default defineConfig({ plugins: [fict()] })
+```
+
+See [Getting Started](https://github.com/fictjs/fict/blob/main/packages/docs-site/docs/guide/getting-started.md) for the TypeScript settings and a complete counter.
 
 The [December 21 workspace results](https://github.com/fictjs/fict/blob/main/docs/runtime-memory-2026-12-21.md)
 cover `388fe8b5`, which ranked second for page memory (**1.13562**) among

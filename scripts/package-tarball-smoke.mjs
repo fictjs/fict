@@ -325,6 +325,30 @@ function writeTypeConsumer(filePath, mode, specifiers) {
   writeFileSync(filePath, `${imports.join('\n')}\nvoid [${values}]\n`)
 }
 
+function checkGettingStarted(consumerDir, typeScriptBin) {
+  const guide = readFileSync(
+    path.join(repoRoot, 'packages/docs-site/docs/guide/getting-started.md'),
+    'utf8',
+  )
+  // The tarball consumer already installs Node types, which would hide a missing setup step.
+  if (!/^npm install .*@types\/node(?:@\S+)?(?:\s|$)/m.test(guide)) {
+    throw new Error('The getting started guide must install Node types for vite.config.ts')
+  }
+  const project = path.join(consumerDir, 'getting-started')
+  mkdirSync(path.join(project, 'src'), { recursive: true })
+  const files = { ts: 'vite.config.ts', json: 'tsconfig.json', tsx: 'src/main.tsx' }
+  for (const [language, file] of Object.entries(files)) {
+    const blocks = [
+      ...guide.matchAll(new RegExp('^```' + language + '\\r?\\n([\\s\\S]*?)^```', 'gm')),
+    ]
+    if (blocks.length !== 1) throw new Error(`Expected one getting started example for ${file}`)
+    writeFileSync(path.join(project, file), blocks[0][1])
+  }
+  run(typeScriptBin, ['--noEmit', '--skipLibCheck', 'false', '--project', project], {
+    cwd: consumerDir,
+  })
+}
+
 export function writeViteRustIsolationConsumer(filePath) {
   writeFileSync(
     filePath,
@@ -728,6 +752,7 @@ async function main() {
       '.bin',
       process.platform === 'win32' ? 'tsc.cmd' : 'tsc',
     )
+    checkGettingStarted(consumerDir, typeScriptBin)
     for (const jsxMode of ['react-jsx', 'react-jsxdev']) {
       run(
         typeScriptBin,

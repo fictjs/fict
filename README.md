@@ -109,9 +109,11 @@ and strict reactivity guarantees.
 
 ## Quick Start
 
+In a Vite TypeScript project, install the Fict runtime and the plugin that compiles its macros. The counter below uses `src/main.tsx` and a `<div id="app"></div>` in `index.html`. To start from an empty directory, follow [Getting Started](./packages/docs-site/docs/guide/getting-started.md).
+
 ```bash
 npm install fict
-npm install -D @fictjs/vite-plugin  # Vite users
+npm install -D @fictjs/vite-plugin
 ```
 
 <details>
@@ -159,6 +161,8 @@ export default defineConfig({
 
 <details>
 <summary><strong>🔧 TypeScript config</strong></summary>
+
+Merge these options into the application tsconfig.
 
 ```json
 {
