@@ -640,6 +640,8 @@ for destructuring, and for a local whose reactive initial value setup replaces.
 creates a new function on every evaluation. When the request finishes, the next evaluation can
 miss the cache and start another request. Keep the view in a local such as
 `const view = users.read(() => 42)` and read `view.data`, or pass a stable function reference.
+An optional call or fallback does not stabilize the key. For example,
+`const { data } = users.read?.(() => 42) ?? {}` can repeat the request when the method exists.
 
 **Containers that setup edits.** An array, object or collection is reported when an edit depends on
 reactive state but the container is created only once (`const seen = new Set(); seen.add(id)`), when

@@ -72,7 +72,6 @@ impl<'a> LetSnapshots<'_, 'a> {
         if self.requests.is_empty() {
             return;
         }
-        let projected = |name: &str| matches!(name, "data" | "loading" | "error");
         for fact in calls
             .iter()
             .filter(|fact| fact.reactive_kind == Some(ReactiveCallKind::Resource))
@@ -91,27 +90,87 @@ impl<'a> LetSnapshots<'_, 'a> {
             {
                 continue;
             }
-            let (value, parent) = literal_members::outer(self.semantic, fact.node);
-            let reads_entry = match parent {
-                AstKind::StaticMemberExpression(member) => projected(&member.property.name),
-                AstKind::ComputedMemberExpression(member) if member.object.node_id() == value => {
-                    static_from_entries_key_name(&member.expression)
-                        .as_deref()
-                        .is_some_and(projected)
-                }
-                AstKind::VariableDeclarator(decl) => {
-                    matches!(&decl.id, BindingPattern::ObjectPattern(pattern)
-                    if pattern.properties.iter().any(|p| p.key.static_name().as_deref().is_some_and(projected)))
-                }
-                _ => false,
-            };
-            if reads_entry && self.consumes_setup_request(call) == Some(true) {
+            if self.projects_request(fact.node) && self.consumes_setup_request(call) == Some(true) {
                 diagnostics.push(snapshot(
                     "Reading this resource result again creates a new function key and can start another request on every update.".to_owned(),
                     "store the function or the resource view in a setup constant before reading the result, or use reactive(() => id) to pass the value as the key",
                     input.span(),
                 ));
             }
+        }
+    }
+
+    /// Follow the value of this call until a property is read or the view is
+    /// stored. A condition, a discarded operand or an unselected literal slot
+    /// cannot cause a subscription to the entry.
+    fn projects_request(&self, mut node: NodeId) -> bool {
+        let projected = |name: &str| matches!(name, "data" | "loading" | "error");
+        let mut slots = Vec::new();
+        loop {
+            let (value, parent) = literal_members::outer(self.semantic, node);
+            let forwards_view = match parent {
+                AstKind::ChainExpression(_) => true,
+                AstKind::ConditionalExpression(branch) => branch.test.node_id() != value,
+                AstKind::LogicalExpression(branch) => {
+                    branch.operator != OxcLogicalOperator::And || branch.right.node_id() == value
+                }
+                AstKind::SequenceExpression(seq) => seq
+                    .expressions
+                    .last()
+                    .is_some_and(|last| last.node_id() == value),
+                _ => false,
+            };
+            if forwards_view {
+                node = parent.node_id();
+                continue;
+            }
+            let (object, key) = match parent {
+                AstKind::ArrayExpression(array) => {
+                    slots.push(node);
+                    node = array.node_id();
+                    continue;
+                }
+                AstKind::ObjectProperty(field) if field.value.node_id() == value => {
+                    slots.push(node);
+                    node = self.semantic.nodes().parent_id(field.node_id());
+                    continue;
+                }
+                AstKind::StaticMemberExpression(m) if m.object.node_id() == value => {
+                    (&m.object, m.property.name.to_string())
+                }
+                AstKind::ComputedMemberExpression(m) if m.object.node_id() == value => {
+                    let key = literal_members::stored(self.semantic, &m.expression);
+                    let Some(name) = (match key {
+                        Expression::TemplateLiteral(t) => t.single_quasi().map(|s| s.to_string()),
+                        _ => static_from_entries_key_name(key),
+                    }) else {
+                        return false;
+                    };
+                    (&m.object, name)
+                }
+                AstKind::VariableDeclarator(decl) => {
+                    let BindingPattern::ObjectPattern(pattern) = &decl.id else {
+                        return false;
+                    };
+                    return slots.is_empty()
+                        && pattern
+                            .properties
+                            .iter()
+                            .any(|p| p.key.static_name().as_deref().is_some_and(projected));
+                }
+                _ => return false,
+            };
+            let Some(slot) = slots.pop() else {
+                return projected(&key);
+            };
+            // Only continue through a literal when this access selects the
+            // very expression holding the view, including after duplicate keys.
+            if literal_members::possible_member(self.semantic, object, &key, PropertyKind::Init)
+                .is_none_or(|member| member.node_id() != slot)
+            {
+                return false;
+            }
+            node = parent.node_id();
         }
     }
 

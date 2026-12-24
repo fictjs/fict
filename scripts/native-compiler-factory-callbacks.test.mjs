@@ -237,6 +237,18 @@ test('a repeated projection cannot create a fresh function key on every request'
     'const { loading, data } = api.read(() => 42); return <p>{loading || data}</p>',
     'if (api.read(() => 42).loading) return <i/>; return <p/>',
     'return <p>{api.read(() => 42).error}</p>',
+    'const { data } = api?.read(() => 42); return <p>{data}</p>',
+    'const { data } = api.read?.(() => 42) ?? {}; return <p>{data}</p>',
+    "const field = 'data'; return <p>{(api?.read(() => 42))[field]}</p>",
+    'return <p>{api.read(() => 42)[`loading`]}</p>',
+    'const read = api.read; return <p>{(read?.(() => 42)).data}</p>',
+    'return <p>{(enabled ? api.read(() => 42) : {}).data}</p>',
+    'return <p>{(enabled && api.read(() => 42)).data}</p>',
+    'return <p>{(api.read(() => 42) || {}).data}</p>',
+    'return <p>{(log(), api.read(() => 42)).data}</p>',
+    'return <p>{[api.read(() => 42)][0].data}</p>',
+    'return <p>{({ view: api.read(() => 42) }).view.data}</p>',
+    'return <p>{[{ view: api?.read(() => 42) }][0].view?.error}</p>',
   ]) {
     for (const strictGuarantee of [true, false]) {
       const result = compile(source(body), { strictGuarantee })
@@ -257,6 +269,16 @@ test('a repeated projection cannot create a fresh function key on every request'
     'return <p>{api.read(reactive(() => 42)).data}</p>',
     'const { refresh } = api.read(() => 42); return <button onClick={refresh}/>',
     'return <button onClick={() => log(api.read(() => 42).data)}/>',
+    'const view = api?.read(() => 42); return <p>{view.data}</p>',
+    'const key = () => 42; const { data } = api?.read(key); return <p>{data}</p>',
+    'return <p>{(api.read(() => 42) && other).data}</p>',
+    'return <p>{(api.read(() => 42) ? other : another).data}</p>',
+    'return <p>{(api.read(() => 42), other).data}</p>',
+    'return <p>{[api.read(() => 42), other][1].data}</p>',
+    'return <p>{({ one: api.read(() => 42), two: other }).two.data}</p>',
+    'return <p>{({ view: api.read(() => 42), view: other }).view.data}</p>',
+    'return <p>{(true ? other : api.read(() => 42)).data}</p>',
+    'const { data } = true ? other : api?.read(() => 42); return <p>{data}</p>',
   ]) {
     const result = compile(source(body))
     assert.deepEqual(
