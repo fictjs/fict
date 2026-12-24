@@ -128,10 +128,14 @@ pnpm release:evidence:consumer \
   --project apps/v4
 ```
 
-The project must also commit `compiler-candidate-coverage.json` at its project
-root. Schema 1 names repository-relative files for every required feature
+Commit `compiler-candidate-coverage.json` at the consumer project's root.
+Paths in this schema 1 file are relative to that directory. For example, with
+`--project apps/v4`, list `src/App.tsx` to bind `apps/v4/src/App.tsx` at the
+specified commit. The collector adds the project prefix once.
+
+Provide a non-empty array of paths for every required key in `features`
 (`customHooks`, `collections`, `propsDestructuring`, `wrapperRegistry`,
-`keyedLists`, `ssrResume`, `sourceMaps`, and `hmr`) and validation
+`keyedLists`, `ssrResume`, `sourceMaps`, and `hmr`) and `validations`
 (`unit`, `browserE2E`, `ssrHydration`, and `devHmr`). The collector fetches every
 referenced file at the exact consumer commit and binds its digest. Local
 tarball tests can start before publication. The external record requires npm
