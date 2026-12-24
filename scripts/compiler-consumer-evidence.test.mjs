@@ -364,6 +364,84 @@ test('candidate evidence fails closed on missing workflows, coverage, and native
   )
 })
 
+test('accepts a frozen isolated install and explicit pnpm run steps in the candidate job', () => {
+  const source = candidateFixture()
+  editSource(source, 'workflow', text =>
+    text
+      .replace('install --frozen-lockfile', 'install --ignore-workspace --frozen-lockfile')
+      .replace(' test:hmr', ' run test:hmr'),
+  )
+  assert.equal(buildCompilerConsumerEvidence(source).status, 'pass')
+})
+
+test('requires actual blocking checks after the frozen install on the Ubuntu consumer job', () => {
+  const cmd = `pnpm --dir ${projectPath} test:hmr`
+  for (const replacement of [
+    `# - run: ${cmd}`,
+    `- run: echo "${cmd}"`,
+    `- run: ${cmd}:optional`,
+    `- run: ${cmd} || true`,
+    `- if: false\n        run: ${cmd}`,
+    `- continue-on-error: true\n        run: ${cmd}`,
+    `- run: pnpm --dir ${projectPath} build\n  elsewhere:\n    runs-on: ubuntu-latest\n    steps:\n      - run: ${cmd}`,
+  ]) {
+    const source = candidateFixture()
+    editSource(source, 'workflow', text => text.replace(`- run: ${cmd}`, replacement))
+    assert.throws(
+      () => buildCompilerConsumerEvidence(source),
+      /must execute .*test:hmr/,
+      replacement,
+    )
+  }
+  for (const replacement of [
+    'runs-on: macos-latest\n    # runs-on: ubuntu-latest',
+    'runs-on: ubuntu-latest\n    if: false',
+    'runs-on: ubuntu-latest\n    continue-on-error: true',
+  ]) {
+    const source = candidateFixture()
+    editSource(source, 'workflow', text => text.replace('runs-on: ubuntu-latest', replacement))
+    assert.throws(() => buildCompilerConsumerEvidence(source), /Ubuntu/)
+  }
+})
+
+test('cannot borrow an Ubuntu runner or frozen install from another job', () => {
+  const source = candidateFixture()
+  editSource(source, 'workflow', text =>
+    text.replace(
+      'runs-on: ubuntu-latest',
+      `runs-on: ubuntu-latest
+    steps:
+      - run: pnpm --dir ${projectPath} install --frozen-lockfile
+  on-mac:
+    runs-on: macos-latest`,
+    ),
+  )
+  assert.throws(() => buildCompilerConsumerEvidence(source), /must execute .*apps\/site build/)
+})
+
+test('requires an effective frozen install before the checks it qualifies', () => {
+  for (const install of [
+    'install',
+    'install --frozen-lockfile --no-frozen-lockfile',
+    'install --frozen-lockfile --lockfile-only',
+  ]) {
+    const source = candidateFixture()
+    editSource(source, 'workflow', text => text.replace('install --frozen-lockfile', install))
+    assert.throws(
+      () => buildCompilerConsumerEvidence(source),
+      /must execute .*install --frozen-lockfile/,
+    )
+  }
+  const reversed = candidateFixture()
+  editSource(reversed, 'workflow', text =>
+    text.replace(
+      `install --frozen-lockfile\n      - run: pnpm --dir ${projectPath} verify:compiler`,
+      `verify:compiler\n      - run: pnpm --dir ${projectPath} install --frozen-lockfile`,
+    ),
+  )
+  assert.throws(() => buildCompilerConsumerEvidence(reversed), /must execute .*verify:compiler/)
+})
+
 test('matches npm integrity only on the exact package and version in the pnpm lockfile', () => {
   for (const makeFixture of [fixture, candidateFixture]) {
     const source = makeFixture()

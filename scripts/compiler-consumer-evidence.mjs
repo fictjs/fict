@@ -48,6 +48,14 @@ const REQUIRED_CANDIDATE_PROJECT_SCRIPTS = [
   'test:ssr',
   'test:unit',
 ]
+const FROZEN_INSTALL_FLAGS = new Set([
+  '--frozen-lockfile',
+  '--ignore-workspace',
+  '--ignore-scripts',
+  '--strict-peer-dependencies',
+  '--prefer-offline',
+  '--offline',
+])
 
 function releaseProfile(version) {
   const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
@@ -184,6 +192,59 @@ function assertCandidateResolution(lockfile, packageName, version) {
   throw new Error(`Real consumer lockfile does not resolve ${packageName}@${version}`)
 }
 
+function isRequiredCheck(check) {
+  return (
+    check &&
+    (check.if === undefined || check.if === true) &&
+    (check['continue-on-error'] === undefined || check['continue-on-error'] === false)
+  )
+}
+
+// Only count explicit pnpm steps. Searching the whole workflow also finds
+// comments, step names and commands in unrelated or skipped jobs.
+function assertConsumerWorkflow(workflow, { projectPath, profile }, requiredScripts) {
+  const prefix = `pnpm --dir ${projectPath} `
+  const scripts = new Set()
+  let hasFrozenInstall = false
+  for (const job of Object.values(parseYaml(workflow)?.jobs ?? {})) {
+    if (!isRequiredCheck(job) || !Array.isArray(job.steps)) continue
+    if (profile === 'release-candidate' && !/^ubuntu-(?:latest|[0-9.]+)$/.test(job['runs-on'])) {
+      continue
+    }
+    let installed = false
+    for (const step of job.steps) {
+      if (!isRequiredCheck(step) || typeof step.run !== 'string') continue
+      const lines = step.run
+        .split('\n')
+        .map(line => line.trim())
+        .filter(line => line && !line.startsWith('#'))
+      // Avoid treating strings inside arbitrary shell constructs as invocations.
+      if (!lines.every(line => line.startsWith(prefix))) continue
+      for (const line of lines) {
+        const command = line.slice(prefix.length).trim()
+        if (/^install(?:\s|$)/.test(command)) {
+          const flags = command.split(/\s+/).slice(1)
+          installed =
+            flags.includes('--frozen-lockfile') &&
+            flags.every(flag => FROZEN_INSTALL_FLAGS.has(flag))
+          hasFrozenInstall ||= installed
+        } else if (installed) {
+          scripts.add(command.replace(/^run\s+/, ''))
+        }
+      }
+    }
+  }
+  if (!hasFrozenInstall) {
+    const lane = profile === 'release-candidate' ? ' on Ubuntu' : ''
+    throw new Error(`Real consumer workflow must execute ${prefix}install --frozen-lockfile${lane}`)
+  }
+  for (const script of requiredScripts) {
+    if (!scripts.has(script)) {
+      throw new Error(`Real consumer workflow must execute ${prefix}${script}`)
+    }
+  }
+}
+
 function assertConsumerSources(
   { manifest, lockfile, viteConfig, verification, workflow },
   options,
@@ -196,23 +257,10 @@ function assertConsumerSources(
     if (typeof manifest?.scripts?.[script] !== 'string' || !manifest.scripts[script].trim()) {
       throw new Error(`Real consumer package.json requires a ${script} script`)
     }
-    const command = `pnpm --dir ${options.projectPath} ${script}`
-    if (!workflow.includes(command)) {
-      throw new Error(`Real consumer workflow must execute ${command}`)
-    }
   }
-  const installCommand = `pnpm --dir ${options.projectPath} install --frozen-lockfile`
-  if (!workflow.includes(installCommand)) {
-    throw new Error(`Real consumer workflow must execute ${installCommand}`)
-  }
+  assertConsumerWorkflow(workflow, options, requiredScripts)
   if (/(?:specifier|version):\s*link:/.test(lockfile)) {
     throw new Error('Real consumer lockfile cannot use workspace links for released packages')
-  }
-  if (
-    options.profile === 'release-candidate' &&
-    !/^\s*runs-on:\s*ubuntu-(?:latest|[0-9.]+)\s*$/m.test(workflow)
-  ) {
-    throw new Error('Release-candidate consumer workflow must run its native lane on Ubuntu')
   }
   if (!/from\s+['"]@fictjs\/vite-plugin['"]/.test(viteConfig)) {
     throw new Error('Real consumer Vite config must import @fictjs/vite-plugin')

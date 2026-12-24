@@ -106,8 +106,18 @@ candidate can be called externally validated, the independent project must pin
 the exact Core prerelease, pin one exact SSR version, and resolve the Ubuntu x64
 GNU native compiler package from npm. Its default-branch workflow must perform a
 frozen install and run all of `verify:compiler`, `typecheck`, `build`,
-`test:unit`, `test:e2e`, `test:ssr`, and `test:hmr`. Record it with the same
-collector. This example assumes a verified run for `fictjs/shadcn`.
+`test:unit`, `test:e2e`, `test:ssr`, and `test:hmr`.
+
+Use a project-local pnpm lockfile (lockfile version 9). The collector checks
+the project importer, the compiler's native dependency and each package's npm
+integrity. In every Ubuntu job that contributes checks, use an unconditional
+`run: pnpm --dir apps/v4 install --ignore-workspace --frozen-lockfile` step
+before the checks. Use the actual project directory in place of `apps/v4`.
+Run each check directly, for example `run: pnpm --dir apps/v4 test:hmr`.
+The collector recognizes explicit pnpm invocations and excludes conditional or
+non-blocking steps. Review the job logs to confirm what the scripts exercised.
+
+Record the verified run with the collector. This example assumes `fictjs/shadcn`.
 
 ```bash
 pnpm release:evidence:consumer \
