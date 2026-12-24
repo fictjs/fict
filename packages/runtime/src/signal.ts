@@ -1906,10 +1906,10 @@ export function computed<T>(
     // it can be retired immediately without pulling in the callback runner.
     // Development disposal may invoke devtools and needs cleanup isolation.
     const dispose = () => {
-      // `onDestroy` runs after this list and can be the first code that reads the memo.
-      const readers = !c.flags && c.root?.destroying && c.root.destroyCallbacks
-      if (readers && readers.length) readers.unshift(() => disposeComputedPermanently(c))
-      else disposeComputedPermanently(c)
+      // An earlier effect or an onDestroy callback may be the first reader.
+      if (!c.flags && c.root?.destroying) {
+        ;(c.root.memoDisposals ??= []).push(() => disposeComputedPermanently(c))
+      } else disposeComputedPermanently(c)
     }
     if (isDev) registerRootCleanup(dispose)
     else if (c.root.destroyed) dispose()

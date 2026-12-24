@@ -49,6 +49,8 @@ export interface RootContext {
   deferredRefAssignments?: true | LifecycleFn[] | undefined
   cleanups: CleanupEntry[]
   destroyCallbacks?: Cleanup[]
+  /** Lazy memos stay readable until all cleanup and onDestroy callbacks have run. */
+  memoDisposals?: Cleanup[]
   errorHandlers?: ErrorHandler[]
   suspenseHandlers?: SuspenseHandler[]
   suspended?: boolean
@@ -354,28 +356,23 @@ export function clearRoot(root: RootContext): void {
 export function destroyRoot(root: RootContext): void {
   if (root.destroying || root.destroyed) return
   root.destroying = true
-  let error: unknown
-  let didThrow = false
+  let failure: { error: unknown } | undefined
+  let list: CleanupEntry[] | undefined = root.cleanups
   try {
     do {
       try {
-        clearRoot(root)
-      } catch (err) {
-        if (!didThrow) {
-          error = err
-          didThrow = true
-        }
+        if (list === root.cleanups) clearRoot(root)
+        else runCleanupList(list, root)
+      } catch (error) {
+        failure ??= { error }
       }
-
-      try {
-        if (root.destroyCallbacks) runCleanupList(root.destroyCallbacks, root)
-      } catch (err) {
-        if (!didThrow) {
-          error = err
-          didThrow = true
-        }
-      }
-    } while (root.cleanups.length > 0 || root.destroyCallbacks?.length)
+      // A callback or error handler can register more cleanup work.
+      list = root.cleanups.length
+        ? root.cleanups
+        : root.destroyCallbacks?.length
+          ? root.destroyCallbacks
+          : root.memoDisposals
+    } while (list?.length)
   } finally {
     if (runMount && root.onMountCallbacks) {
       root.onMountCallbacks.length = 0
@@ -399,7 +396,7 @@ export function destroyRoot(root: RootContext): void {
     }
   }
 
-  if (didThrow) throw error
+  if (failure) throw failure.error
 }
 
 /**
@@ -491,21 +488,18 @@ export function withEffectCleanups<T, S extends EffectCleanupScope>(
 
 /** Attach only effects created in the same reactive owner and root. */
 export function registerManagedEffectCleanup(fn: CleanupEntry): EffectCleanupScope | undefined {
-  if (
-    currentEffectCleanups &&
-    currentEffectCleanupOwner === activeSub &&
-    currentEffectCleanupRoot === currentRoot
-  ) {
-    const list = (currentEffectCleanups.cleanups ??= [])
-    list.push(fn)
-    return currentEffectCleanups
-  }
-  registerRootCleanup(fn)
-  return currentRoot?.destroyed ? undefined : currentRoot
+  return registerEffectCleanup(fn, true)
 }
 
-export function registerEffectCleanup(fn: CleanupEntry): EffectCleanupScope | undefined {
-  if (currentEffectCleanups && currentEffectCleanupRoot === currentRoot) {
+export function registerEffectCleanup(
+  fn: CleanupEntry,
+  managed = false,
+): EffectCleanupScope | undefined {
+  if (
+    currentEffectCleanups &&
+    currentEffectCleanupRoot === currentRoot &&
+    (!managed || currentEffectCleanupOwner === activeSub)
+  ) {
     ;(currentEffectCleanups.cleanups ??= []).push(fn)
     return currentEffectCleanups
   }

@@ -1360,6 +1360,45 @@ describe('Memory and Lifecycle Tests', () => {
       expect(() => owner.value()).toThrow('disposed before its first successful evaluation')
     })
 
+    it('lets an earlier effect cleanup be the first reader of later memos', () => {
+      const source = createSignal(3)
+      const read = vi.fn(() => source() * 5)
+      const unused = vi.fn(() => source())
+      const seen: number[] = []
+      const owner = createRoot(() => {
+        createEffect(() => {
+          source()
+          return () => {
+            seen.push(label())
+          }
+        })
+        const value = createMemo(read)
+        const label = createMemo(() => value() + 1)
+        return { label, unused: createMemo(unused) }
+      })
+      expect(read).not.toHaveBeenCalled()
+      owner.dispose()
+      expect(seen).toEqual([16])
+      source(4)
+      expect(owner.value.label()).toBe(16)
+      expect(read).toHaveBeenCalledOnce()
+      expect(owner.value.unused).toThrow('disposed before its first successful evaluation')
+      expect(unused).not.toHaveBeenCalled()
+    })
+
+    it('finishes memo disposal after a throwing first read in cleanup', () => {
+      const failure = new Error('failed on first read')
+      const owner = createRoot(() => {
+        createEffect(() => () => void later())
+        const later = createMemo(() => {
+          throw failure
+        })
+        return later
+      })
+      expect(owner.dispose).toThrow(failure)
+      expect(owner.value).toThrow('disposed before its first successful evaluation')
+    })
+
     it('lets onDestroy evaluate memos that nothing read before', () => {
       const source = createSignal(1)
       const read = vi.fn(() => source() * 2)
