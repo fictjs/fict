@@ -14,10 +14,12 @@ const fixtureFiles = [
   'packages/compiler/package.json',
   'packages/compiler/src/graph-host.ts',
   'packages/devtools/package.json',
+  'packages/eslint-plugin/package.json',
   'packages/fict/package.json',
   'packages/fict/src/advanced.ts',
   'packages/fict/src/index.ts',
   'packages/fict/src/lazy.ts',
+  'packages/router/package.json',
   'packages/runtime/package.json',
   'packages/runtime/src/effect.ts',
   'packages/runtime/src/index.ts',
@@ -59,6 +61,28 @@ test('API boundary check accepts a clean source archive without .git', () => {
     const result = runBoundaryCheck(root)
     assert.equal(result.status, 0, result.stderr)
     assert.match(result.stdout, /API boundary check passed/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('API boundary check rejects shadowed declarations and misplaced SSR conditions', () => {
+  const root = createSourceArchiveFixture()
+  try {
+    const file = path.join(root, 'packages/ssr/package.json')
+    const pkg = JSON.parse(readFileSync(file, 'utf8'))
+    const { node, ...generic } = pkg.exports['.']
+    pkg.exports['.'] = { ...generic, node }
+    pkg.exports['./experimental'].node.require.types = './dist/experimental.node.d.ts'
+    const stream = pkg.exports['./stream-runtime']
+    pkg.exports['./stream-runtime'] = { types: stream.import.types, ...stream }
+
+    writeFileSync(file, JSON.stringify(pkg))
+    const result = runBoundaryCheck(root)
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /must select the Node session carrier/)
+    assert.match(result.stderr, /experimental \(node\) must expose format-specific/)
+    assert.match(result.stderr, /stream-runtime must expose format-specific/)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

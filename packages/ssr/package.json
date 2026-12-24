@@ -17,27 +17,54 @@
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
       "node": {
-        "import": "./dist/index.node.js",
-        "require": "./dist/index.node.cjs"
+        "import": {
+          "types": "./dist/index.node.d.ts",
+          "default": "./dist/index.node.js"
+        },
+        "require": {
+          "types": "./dist/index.node.d.cts",
+          "default": "./dist/index.node.cjs"
+        }
       },
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./experimental": {
-      "types": "./dist/experimental.d.ts",
       "node": {
-        "import": "./dist/experimental.node.js",
-        "require": "./dist/experimental.node.cjs"
+        "import": {
+          "types": "./dist/experimental.node.d.ts",
+          "default": "./dist/experimental.node.js"
+        },
+        "require": {
+          "types": "./dist/experimental.node.d.cts",
+          "default": "./dist/experimental.node.cjs"
+        }
       },
-      "import": "./dist/experimental.js",
-      "require": "./dist/experimental.cjs"
+      "import": {
+        "types": "./dist/experimental.d.ts",
+        "default": "./dist/experimental.js"
+      },
+      "require": {
+        "types": "./dist/experimental.d.cts",
+        "default": "./dist/experimental.cjs"
+      }
     },
     "./stream-runtime": {
-      "types": "./dist/stream-runtime.d.ts",
-      "import": "./dist/stream-runtime.js",
-      "require": "./dist/stream-runtime.cjs"
+      "import": {
+        "types": "./dist/stream-runtime.d.ts",
+        "default": "./dist/stream-runtime.js"
+      },
+      "require": {
+        "types": "./dist/stream-runtime.d.cts",
+        "default": "./dist/stream-runtime.cjs"
+      }
     },
     "./fict-stream-runtime.js": "./dist/fict-stream-runtime.js"
   },

@@ -23,49 +23,94 @@
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./jsx-runtime": {
-      "types": "./dist/jsx-runtime.d.ts",
-      "import": "./dist/jsx-runtime.js",
-      "require": "./dist/jsx-runtime.cjs"
+      "import": {
+        "types": "./dist/jsx-runtime.d.ts",
+        "default": "./dist/jsx-runtime.js"
+      },
+      "require": {
+        "types": "./dist/jsx-runtime.d.cts",
+        "default": "./dist/jsx-runtime.cjs"
+      }
     },
     "./jsx-dev-runtime": {
-      "types": "./dist/jsx-dev-runtime.d.ts",
-      "import": "./dist/jsx-dev-runtime.js",
-      "require": "./dist/jsx-dev-runtime.cjs"
+      "import": {
+        "types": "./dist/jsx-dev-runtime.d.ts",
+        "default": "./dist/jsx-dev-runtime.js"
+      },
+      "require": {
+        "types": "./dist/jsx-dev-runtime.d.cts",
+        "default": "./dist/jsx-dev-runtime.cjs"
+      }
     },
     "./plus": {
-      "types": "./dist/plus.d.ts",
-      "import": "./dist/plus.js",
-      "require": "./dist/plus.cjs"
+      "import": {
+        "types": "./dist/plus.d.ts",
+        "default": "./dist/plus.js"
+      },
+      "require": {
+        "types": "./dist/plus.d.cts",
+        "default": "./dist/plus.cjs"
+      }
     },
     "./advanced": {
-      "types": "./dist/advanced.d.ts",
-      "import": "./dist/advanced.js",
-      "require": "./dist/advanced.cjs"
+      "import": {
+        "types": "./dist/advanced.d.ts",
+        "default": "./dist/advanced.js"
+      },
+      "require": {
+        "types": "./dist/advanced.d.cts",
+        "default": "./dist/advanced.cjs"
+      }
     },
     "./internal": {
-      "types": "./dist/internal.d.ts",
-      "import": "./dist/internal.js",
-      "require": "./dist/internal.cjs"
+      "import": {
+        "types": "./dist/internal.d.ts",
+        "default": "./dist/internal.js"
+      },
+      "require": {
+        "types": "./dist/internal.d.cts",
+        "default": "./dist/internal.cjs"
+      }
     },
     "./internal/list": {
-      "types": "./dist/internal-list.d.ts",
-      "import": "./dist/internal-list.js",
-      "require": "./dist/internal-list.cjs"
+      "import": {
+        "types": "./dist/internal-list.d.ts",
+        "default": "./dist/internal-list.js"
+      },
+      "require": {
+        "types": "./dist/internal-list.d.cts",
+        "default": "./dist/internal-list.cjs"
+      }
     },
     "./experimental/loader": {
-      "types": "./dist/experimental/loader.d.ts",
-      "import": "./dist/experimental/loader.js",
-      "require": "./dist/experimental/loader.cjs"
+      "import": {
+        "types": "./dist/experimental/loader.d.ts",
+        "default": "./dist/experimental/loader.js"
+      },
+      "require": {
+        "types": "./dist/experimental/loader.d.cts",
+        "default": "./dist/experimental/loader.cjs"
+      }
     },
     "./slim": {
-      "types": "./dist/slim.d.ts",
-      "import": "./dist/slim.js",
-      "require": "./dist/slim.cjs"
+      "import": {
+        "types": "./dist/slim.d.ts",
+        "default": "./dist/slim.js"
+      },
+      "require": {
+        "types": "./dist/slim.d.cts",
+        "default": "./dist/slim.cjs"
+      }
     }
   },
   "sideEffects": false,

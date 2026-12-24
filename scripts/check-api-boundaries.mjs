@@ -141,22 +141,33 @@ assertEqualSet('compiler package exports', packageExports('packages/compiler/pac
   './native',
 ])
 
+function checkFormatTargets(label, entry, basename) {
+  // Conditional exports resolve in key order. A shared types condition can shadow require.
+  if (
+    !entry ||
+    Object.hasOwn(entry, 'types') ||
+    Object.hasOwn(entry, 'default') ||
+    Object.keys(entry?.import ?? {})[0] !== 'types' ||
+    Object.keys(entry?.require ?? {})[0] !== 'types' ||
+    entry.import.types !== `./dist/${basename}.d.ts` ||
+    entry.import.default !== `./dist/${basename}.js` ||
+    entry.require.types !== `./dist/${basename}.d.cts` ||
+    entry.require.default !== `./dist/${basename}.cjs`
+  ) {
+    fail(`${label} must expose format-specific declarations and runtime files`)
+  }
+}
+
 const ssrPackage = readJson('packages/ssr/package.json')
 for (const [subpath, basename] of [
   ['.', 'index'],
   ['./experimental', 'experimental'],
 ]) {
   const entry = ssrPackage.exports?.[subpath]
-  if (
-    entry?.import !== `./dist/${basename}.js` ||
-    entry?.require !== `./dist/${basename}.cjs` ||
-    entry?.node?.import !== `./dist/${basename}.node.js` ||
-    entry?.node?.require !== `./dist/${basename}.node.cjs`
-  ) {
-    fail(
-      `@fictjs/ssr ${subpath} must keep edge-safe defaults and dedicated Node async-context entries`,
-    )
+  if (Object.keys(entry ?? {})[0] !== 'node') {
+    fail(`@fictjs/ssr ${subpath} must select the Node session carrier before edge-safe defaults`)
   }
+  checkFormatTargets(`@fictjs/ssr ${subpath} (node)`, entry?.node, `${basename}.node`)
 }
 
 for (const file of ['packages/ssr/src/index.ts', 'packages/ssr/src/experimental.ts']) {
@@ -181,42 +192,32 @@ assertEqualSet(
   ['.', './loader'],
 )
 
-for (const packagePath of [
-  'packages/compiler/package.json',
-  'packages/vite-plugin/package.json',
-  'packages/webpack-plugin/package.json',
-  'packages/testing-library/package.json',
+const exportBasenames = new Map([
+  ['./native', 'native-loader'],
+  ['./internal/list', 'internal-list'],
+])
+for (const directory of [
+  'compiler',
+  'eslint-plugin',
+  'fict',
+  'router',
+  'runtime',
+  'ssr',
+  'testing-library',
+  'vite-plugin',
+  'webpack-plugin',
 ]) {
-  const packageJson = readJson(packagePath)
-  const rootExport = packageJson.exports?.['.']
-  if (
-    rootExport?.import?.types !== './dist/index.d.ts' ||
-    rootExport?.import?.default !== './dist/index.js' ||
-    rootExport?.require?.types !== './dist/index.d.cts' ||
-    rootExport?.require?.default !== './dist/index.cjs'
-  ) {
-    fail(
-      `${packageJson.name ?? packagePath} must expose format-specific declarations for ESM and CJS consumers`,
-    )
+  const { name, exports } = readJson(`packages/${directory}/package.json`)
+  checkFormatTargets(name, exports?.['.'], 'index')
+  for (const [subpath, entry] of Object.entries(exports ?? {})) {
+    if (subpath === '.') continue
+    if (name === '@fictjs/ssr' && subpath === './fict-stream-runtime.js') continue
+    const basename = exportBasenames.get(subpath) ?? subpath.slice(2)
+    checkFormatTargets(`${name} ${subpath}`, entry, basename)
   }
 }
 
 const compilerPackage = readJson('packages/compiler/package.json')
-for (const [subpath, basename] of [
-  ['./graph-host', 'graph-host'],
-  ['./native', 'native-loader'],
-]) {
-  const entry = compilerPackage.exports?.[subpath]
-  if (
-    entry?.import?.types !== `./dist/${basename}.d.ts` ||
-    entry?.import?.default !== `./dist/${basename}.js` ||
-    entry?.require?.types !== `./dist/${basename}.d.cts` ||
-    entry?.require?.default !== `./dist/${basename}.cjs`
-  ) {
-    fail(`@fictjs/compiler ${subpath} must expose format-specific declarations and runtime files`)
-  }
-}
-
 const compilerGraphHost = readText('packages/compiler/src/graph-host.ts')
 if (
   compilerGraphHost.includes("from './index'") ||

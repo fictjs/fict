@@ -87,16 +87,24 @@ if (process.exitCode) {
 
 for (const [subpath, names] of exportChecks) {
   const entry = runtimePackageJson.exports?.[subpath]
-  if (!entry?.import || !entry?.require || !entry?.types) {
-    fail(`Package export ${subpath} must define import, require, and types targets.`)
+  if (
+    !entry?.import?.default ||
+    !entry?.require?.default ||
+    !entry.import.types ||
+    !entry.require.types
+  ) {
+    fail(
+      `Package export ${subpath} must define runtime and type targets for both import and require.`,
+    )
     continue
   }
 
-  const importTarget = path.join(runtimeDir, entry.import)
-  const requireTarget = path.join(runtimeDir, entry.require)
-  const typesTarget = path.join(runtimeDir, entry.types)
-  if (!existsSync(typesTarget)) {
-    fail(`Types target for ${subpath} is missing: ${path.relative(rootDir, typesTarget)}`)
+  const importTarget = path.join(runtimeDir, entry.import.default)
+  const requireTarget = path.join(runtimeDir, entry.require.default)
+  for (const target of [entry.import.types, entry.require.types]) {
+    if (!existsSync(path.join(runtimeDir, target))) {
+      fail(`Types target for ${subpath} is missing: ${target}`)
+    }
   }
 
   const esm = await import(pathToFileURL(importTarget).href)

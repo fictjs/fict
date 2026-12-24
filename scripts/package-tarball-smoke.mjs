@@ -774,6 +774,11 @@ async function main() {
     cpSync(path.join(repoRoot, 'scripts/fixtures/tarball-types'), tarballTypes, { recursive: true })
     run(typeScriptBin, ['--project', tarballTypes], { cwd: consumerDir })
     // NodeNext allows require(esm), which can hide broken CommonJS declarations.
+    const commonjsDir = path.join(consumerDir, 'commonjs')
+    mkdirSync(commonjsDir)
+    writeFileSync(path.join(commonjsDir, 'package.json'), JSON.stringify({ type: 'commonjs' }))
+    const commonjsJsx = path.join(commonjsDir, 'keyed-jsx.tsx')
+    cpSync(path.join(consumerDir, 'keyed-jsx.tsx'), commonjsJsx)
     run(
       typeScriptBin,
       [
@@ -785,7 +790,13 @@ async function main() {
         'ES2022',
         '--module',
         'Node16',
+        '--jsx',
+        'react-jsx',
+        '--jsxImportSource',
+        'fict',
+        commonjsJsx,
         path.join(tarballTypes, 'vite.cts'),
+        cjsTypesPath,
       ],
       { cwd: consumerDir },
     )

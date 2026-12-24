@@ -13,7 +13,8 @@ const tempDir = mkdtempSync(path.join(tmpdir(), 'fict-router-package-'))
 try {
   assert.equal(routerPackage.peerDependenciesMeta?.fict?.optional, true)
 
-  for (const target of [routerPackage.exports['.'].import, routerPackage.exports['.'].require]) {
+  const entry = routerPackage.exports['.']
+  for (const target of [entry.import.default, entry.require.default]) {
     const source = readFileSync(path.join(routerDir, target), 'utf8')
     assert.doesNotMatch(
       source,
