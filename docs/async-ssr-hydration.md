@@ -75,8 +75,12 @@ Content that fails only on the client is replaced by the fallback.
 releases attempted client ownership. ErrorBoundary does not convert that failure
 into an application fallback. With the default repair mode,
 `onHydrationIssue(issue)` can record repairs. Missing or damaged boundary ranges
-are rebuilt within their owning hydration range. Server and client still need
-compatible component structure and initial application data.
+are rebuilt within their owning hydration range, and an element whose content no
+longer fits its JSX is rebuilt as a whole. HTML parsers cause that when they move
+content that may not stand in its place, for example the rows of a `<table>`
+without a `<tbody>`, or a list inside a `<p>`. A proxy that removes comments has
+the same effect. Server and client still need compatible component structure and
+initial application data.
 
 ## Preview boundary
 

@@ -126,7 +126,7 @@ describe('compiled template lists', () => {
       const host = doc.createElement('section')
       doc.body.append(host)
       const markup = '<b></b><i></i>'
-      host.innerHTML = '<!--start-->' + (hydrate ? markup.repeat(3) : '') + '<!--end-->'
+      host.innerHTML = '<!---->' + (hydrate ? markup.repeat(3) : '') + '<!---->'
       const server = [...host.children]
       const start = host.firstChild as Comment
       const end = host.lastChild as Comment
@@ -352,7 +352,7 @@ describe('compiled template lists', () => {
     hydrate => {
       const doc = document.implementation.createHTMLDocument()
       const host = doc.createElement('section')
-      host.innerHTML = hydrate ? '<!--start--><b>A</b><b>B</b><!--end-->' : '<!--start--><!--end-->'
+      host.innerHTML = hydrate ? '<!----><b>A</b><b>B</b><!---->' : '<!----><!---->'
       const server = host.firstElementChild
       const start = host.firstChild as Comment
       const end = host.lastChild as Comment

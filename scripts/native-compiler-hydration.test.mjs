@@ -127,6 +127,7 @@ async function expectHydration(code, modules, ignored = /^$/) {
     ),
     [],
   )
+  return trace
 }
 
 for (const [use, { declare, child, expression }] of Object.entries(uses)) {
@@ -382,6 +383,72 @@ test('hydrates JSX in an object that is spread into a component', async () => {
       { fineGrainedDom },
     )
     await expectHydration(code)
+  }
+})
+
+// HTML parsing moves these nodes, or the way to the page drops or adds some.
+const moved = {
+  'block in a paragraph': '<div><p>text <Block>{n}</Block> end</p>{n}</div>',
+  'list in a paragraph': '<div><p>x<List n={n}/></p><i>{n}</i></div>',
+  'rows without a body': '<table><Row n={n}/><Row n={2}/></table>',
+  'row without a table': '<div><Row n={n}/>{n}</div>',
+  'nested links': '<div><Link>out <Link>{n}</Link></Link>{n}</div>',
+  'nested buttons': '<div>{n}<Press>out <Press>{n}</Press></Press></div>',
+  'nested forms': '<div><Form><Form><b>{n}</b></Form></Form>{n}</div>',
+  'nested items': '<ul><Item>a<Item>{n}</Item></Item></ul>',
+  'markup in an option': '<select><Choice>{n}</Choice><Choice>z</Choice></select>',
+  'fragment around a paragraph': '<div><Parts n={n}/>{n}</div>',
+}
+const damages = {
+  'no comments': 'html.replace(/<!--.*?-->/g, "")',
+  'no content': '""',
+  'empty elements': 'html.replace(/<b>.*?<\\/b>/g, "<b></b>")',
+  'missing elements': 'html.replace(/<b>.*?<\\/b>/g, "")',
+  'other elements': 'html.replace(/<(\\/?)b>/g, "<$1s>")',
+  'additional elements': 'html.replace(/<b>/g, "<b><s>x</s>")',
+}
+const damaged = {
+  elements: '<div>x<b>{n}</b>{n}</div>',
+  components: '<div>x<b><Leaf n={n}/></b><Leaf n={n}/></div>',
+  condition: '<div>{n > 0 ? <b><i>{n}</i></b> : null}{n}</div>',
+  list: '<ul>{items.slice(n - 1).map(i => <li key={i}><b>{i}</b>{n}</li>)}</ul>',
+  passed: '<div>{wrap(<b>{n}</b>)}</div>',
+}
+test('rebuilds server content that does not fit the templates', async () => {
+  const apps = [
+    ...Object.entries(moved).map(([name, jsx]) => [name, jsx, 'html']),
+    ...Object.entries(damages).flatMap(([damage, change]) =>
+      Object.entries(damaged).map(([name, jsx]) => [`${name} with ${damage}`, jsx, change]),
+    ),
+  ]
+  for (const fineGrainedDom of [true, false]) {
+    const code = compile(
+      `${lib} ${helpers.slice(helpers.indexOf(';') + 1)}
+      function Block(props){return <div>block {props.children}</div>}
+      function List(props){return <ul><li>{props.n}</li></ul>}
+      function Row(props){return <tr><td>{props.n}</td></tr>}
+      function Link(props){return <a>{props.children}</a>}
+      function Press(props){return <button>{props.children}</button>}
+      function Form(props){return <form><input/>{props.children}</form>}
+      function Item(props){return <li>{props.children}</li>}
+      function Choice(props){return <option><b>{props.children}</b></option>}
+      function Parts(props){return <><p>x<List n={props.n}/></p>{props.n}</>}
+      ${apps.map(([, jsx], i) => `function App${i}(){let n=$state(start);sets.push(v=>{n=v});return ${jsx}}`).join('\n')}
+      const damage=(App, change)=>{const page=pageOf(App);return {...page, server:()=>change(page.server())}};
+      ${run}
+      const apps={${apps.map(([name, , change], i) => `${JSON.stringify(name)}:damage(App${i}, html=>${change})`).join(',')}};`,
+      { fineGrainedDom },
+    )
+    const [{ value: reports }] = await expectHydration(
+      code,
+      undefined,
+      /replaced server elements|\[fict\/hydration\]/,
+    )
+    const silent = apps.filter(([name]) => !reports.some(report => report.startsWith(`${name}: [`)))
+    assert.deepEqual(
+      silent.map(([name]) => name),
+      [],
+    )
   }
 })
 

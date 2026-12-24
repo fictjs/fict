@@ -417,3 +417,75 @@ describe('hydration of JSX from a function whose callers are not known', () => {
     expect(root.textContent).toBe('a')
   })
 })
+
+describe('hydration of server content that does not fit', () => {
+  const page = template('<main><p>a<!----></p><i><!----></i></main>')
+  const n = createSignal(1)
+  const Page = () => {
+    const root = page() as ParentNode & Node
+    const text = resolvePath(root, [0], true) as ParentNode & Node
+    const footer = resolvePath(root, [1], true) as ParentNode & Node
+    const first = resolvePath(root, [0, 1], true)!
+    const second = resolvePath(root, [1, 0], true)!
+    insert(text, () => view(String(n())), first, createElement)
+    insert(footer, () => n(), second, createElement)
+    return root
+  }
+  const pages: Record<string, () => FictNode> = {
+    template: () => ({ type: Page, props: {} }),
+    element: () => ({
+      type: 'main',
+      props: {
+        children: [
+          { type: 'p', props: { children: ['a', reactive(() => view(String(n())))] } },
+          { type: 'i', props: { children: reactive(() => n()) } },
+        ],
+      },
+    }),
+  }
+  const damages: Record<string, (html: string) => string> = {
+    'without comments': html => html.replace(/<!--.*?-->/g, ''),
+    'without the comments of one element': html =>
+      html.replace(/<i>.*<\/i>/, part => part.replace(/<!--.*?-->/g, '')),
+    'without an element': html => html.replace(/<i>.*<\/i>/, ''),
+    'without the content of an element': html => html.replace(/<i>.*<\/i>/, '<i></i>'),
+    'with an additional element': html => html.replace('<i>', '<i><s>x</s>'),
+    'with a marker of a moved element': html => html.replace('</main>', '1<!----></main>'),
+    'with other elements': html => html.replace(/<(\/?)i>/g, '<$1em>'),
+  }
+  it.each(
+    Object.keys(pages).flatMap(kind =>
+      Object.keys(damages).map(damage => [kind, damage] as [string, string]),
+    ),
+  )('rebuilds a page (%s) %s', (kind, damage) => {
+    const app = pages[kind]!
+    n(1)
+    const html = damages[damage]!(serverHTML(app))
+    expect(() => hydrate(app, container(html), { strictHydration: true })).toThrow(
+      '[fict/hydration]',
+    )
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const root = container(html)
+    const onHydrationIssue = vi.fn()
+    disposers.push(hydrate(app, root, { onHydrationIssue }))
+    expect(onHydrationIssue).toHaveBeenCalled()
+    for (const value of [1, 2]) {
+      n(value)
+      flush()
+      expect(root.textContent).toBe(`a${value}${value}`)
+      expect(root.querySelectorAll('s,em')).toHaveLength(0)
+    }
+  })
+
+  it('keeps an element to which a browser extension added another one', () => {
+    n(1)
+    const app = pages.template!
+    const root = container(serverHTML(app).replace('</p>', '</p><grammar-check></grammar-check>'))
+    const server = Array.from(root.querySelectorAll('*'))
+    disposers.push(hydrate(app, root, { strictHydration: true }))
+    n(2)
+    flush()
+    expect(root.textContent).toBe('a22')
+    expect(server.filter(node => !root.contains(node)).map(node => node.localName)).toEqual(['b'])
+  })
+})

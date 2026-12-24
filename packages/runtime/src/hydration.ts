@@ -171,6 +171,7 @@ export function claimNodes(templateRoot: Node, fallback: () => Node): Node {
 
 function claimTemplate(ctx: HydrationContext, templateRoot: Node, fallback: () => Node): Node {
   const isFragment = templateRoot.nodeType === 11
+  const shape = (templateRoot as ShapedNode)[SHAPE] ?? shapeOf(templateRoot)
   const range =
     isFragment && !ctx.pendingRepair
       ? claimMarkers(ctx, SLOT_START, SLOT_END, 'fragment', false)
@@ -178,7 +179,9 @@ function claimTemplate(ctx: HydrationContext, templateRoot: Node, fallback: () =
   if (range) {
     const fragment = hydratedRangeFragment(range.start, range.end) as HydratedFragment
     const nodes = fragment[HYDRATED_FRAGMENT_NODES]!
-    if (matchesFragment(templateRoot, nodes)) return attachHydrationTemplate(fragment, templateRoot)
+    if (matchesChildren(shape[2], range.start.nextSibling, range.end, false)) {
+      return attachHydrationTemplate(fragment, templateRoot, shape)
+    }
     const repair = captureHydrationRepairPlan(ctx, range.start, nodes.length)
     emitHydrationIssue(ctx, {
       code: 'node_type_mismatch',
@@ -225,11 +228,12 @@ function claimTemplate(ctx: HydrationContext, templateRoot: Node, fallback: () =
       })
       return mountFallback(ctx, fallback(), repair)
     }
-    if (expected && !isCompatibleNode(expected, cursor)) {
+    const root = isFragment ? shape[2][i]! : shape
+    if (expected && !matchesChildren([root], cursor, cursor.nextSibling, false)) {
       const repair = captureHydrationRepairPlan(ctx, claimed[0] ?? cursor, count)
       emitHydrationIssue(ctx, {
         code: 'node_type_mismatch',
-        message: '[fict/hydration] Hydrated DOM node does not match the expected template node.',
+        message: '[fict/hydration] Hydrated DOM node does not match the expected template.',
         expected: describeNode(expected),
         actual: describeNode(cursor),
         node: cursor,
@@ -245,26 +249,67 @@ function claimTemplate(ctx: HydrationContext, templateRoot: Node, fallback: () =
   return attachHydrationTemplate(
     isFragment ? createHydratedFragment(ctx.owner, claimed) : claimed[0]!,
     templateRoot,
+    shape,
   )
 }
 
-/** Other nodes can only stand before an insertion marker or in a nested range. */
-function matchesFragment(templateRoot: Node, nodes: Node[]): boolean {
-  let expected: Node | null = templateRoot.firstChild
+/** The name, the text or comment data and the children of a node in a template. */
+type Shape = [name: string, value: string | null, children: Shape[]]
+const SHAPE = /* @__PURE__ */ Symbol()
+type ShapedNode = Node & { [SHAPE]?: Shape }
+
+function shapeOf(node: Node): Shape {
+  const children: Shape[] = []
+  for (let child = node.firstChild; child; child = child.nextSibling) children.push(shapeOf(child))
+  return [node.nodeName, node.nodeValue, children]
+}
+
+/** Static content is only compared until the server's nodes match it for the first time. */
+function keepsMarker(shape: Shape): boolean {
+  if (!shape[2].filter(keepsMarker).length) shape[2] = []
+  return shape[2].length > 0 || shape[0] === '#comment'
+}
+
+/**
+ * Whether the server nodes from `node` to `end` contain the children of a template. HTML parsing
+ * moves what may not stand in its place: a row gets a <tbody>, and a list ends the paragraph
+ * around it. Other nodes stand before an insertion marker or in a nested range. An element can
+ * contain additional ones, but no marker after the last child.
+ */
+function matchesChildren(
+  children: Shape[],
+  node: Node | null,
+  end: Node | null,
+  inElement: boolean,
+): boolean {
+  let index = 0
   let depth = 0
-  for (const node of nodes.slice(1, -1)) {
-    const data = node.nodeType === 8 ? (node as Comment).data : undefined
+  for (; node !== end; node = node!.nextSibling) {
+    const name = node!.nodeName
+    const data = name === '#comment' ? node!.nodeValue : undefined
     if (data === SLOT_END) depth--
-    else if (!depth) {
-      if (expected && isCompatibleNode(expected, node)) expected = expected.nextSibling
-      else if (expected?.nodeType !== 8) return false
+    if (!depth) {
+      const child = children[index]
+      if (child && child[0] === name && (data === undefined || data === child[1])) {
+        if (child[2].length && !matchesChildren(child[2], node!.firstChild, null, true))
+          return false
+        index++
+      } else if (inElement ? !child && data === '' : child?.[0] !== '#comment') return false
     }
     if (data === SLOT_START) depth++
   }
-  return !expected
+  return index === children.length
 }
 
-function attachHydrationTemplate<T extends Node>(node: T, templateRoot: Node): T {
+function attachHydrationTemplate<T extends Node>(
+  node: T,
+  templateRoot: ShapedNode,
+  shape: Shape,
+): T {
+  if (!templateRoot[SHAPE]) {
+    shape[2].filter(keepsMarker)
+    templateRoot[SHAPE] = shape
+  }
   Object.defineProperty(node as HydratedTemplateNode, HYDRATED_TEMPLATE_NODE, {
     configurable: true,
     value: templateRoot,
@@ -418,8 +463,14 @@ export function claimSuspenseRange(): { start: Comment; end: Comment } | null {
   return claimMarkerRange('fict:suspense-start', 'fict:suspense-end', 'Suspense', true)
 }
 
-export function claimChildRange(required: boolean): { start: Comment; end: Comment } | null {
-  return claimMarkerRange('fict:child-start', 'fict:child', 'reactive child', required)
+/** Server content has a range for each reactive child, but nodes that a repair creates do not. */
+export function claimChildRange(parent: Node): { start: Comment; end: Comment } | null {
+  return claimMarkerRange(
+    'fict:child-start',
+    'fict:child',
+    'reactive child',
+    parent.nodeType === 11 || currentHydration?.parent === parent,
+  )
 }
 
 export function claimVNodeRange(): { start: Comment; end: Comment } | null {
@@ -720,14 +771,6 @@ function emitHydrationIssue(
     ;(hydrationFailures ??= new WeakSet()).add(error)
     throw error
   }
-}
-
-function isCompatibleNode(expected: Node, actual: Node): boolean {
-  if (expected.nodeType !== actual.nodeType) return false
-  if (expected.nodeType === 1 && actual.nodeType === 1) {
-    return (expected as Element).tagName === (actual as Element).tagName
-  }
-  return expected.nodeType !== 8 || (expected as Comment).data === (actual as Comment).data
 }
 
 function describeNode(node: Node): string {
