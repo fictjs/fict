@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use fict_diagnostics::{GuaranteeClass, SourceSpan};
+use fict_emit::{EmitFunction, EmitSlotId};
 use oxc::{
     allocator::TakeIn,
     ast::{
@@ -12,11 +13,35 @@ use oxc::{
 };
 
 use super::{
-    AstRewriter, MutationRewrite, assignment_target_name, compound_binary_operator,
-    compound_logical_operator, emit_error, getter_call, logical_compound_update, reactive_update,
-    rewrite_pattern_assignment_target, rewrite_reactive_root, simple_assignment_target_name,
-    value_preserving_setter,
+    AstRewriter, CreationRewrites, MutationRewrite, assignment_target_name,
+    compound_binary_operator, compound_logical_operator, emit_error, getter_call,
+    logical_compound_update, reactive_update, rewrite_pattern_assignment_target,
+    rewrite_reactive_root, simple_assignment_target_name, value_preserving_setter,
 };
+
+impl CreationRewrites {
+    /// Inside an edit only the container being built is a plain value. Callbacks
+    /// stored in it can still write other signals, even in the same expression.
+    pub(super) fn is_container_edit(
+        &self,
+        function: &EmitFunction,
+        slot: EmitSlotId,
+        span: SourceSpan,
+    ) -> bool {
+        function
+            .slots
+            .iter()
+            .find(|s| s.id == slot)
+            .and_then(|s| s.binding)
+            .and_then(|id| self.derived_bindings.get(&id))
+            .is_some_and(|creation| {
+                creation
+                    .edits
+                    .iter()
+                    .any(|edit| edit.start() <= span.start() && span.end() <= edit.end())
+            })
+    }
+}
 
 impl<'a> AstRewriter<'a, '_> {
     pub(super) fn rewrite_mutation(

@@ -178,7 +178,7 @@ pub fn emit_program_with_trace(
         statement_effect_rewrites(emit, &helper_names);
     let props_rewrites = props_rewrites(emit, &helper_names);
     let (reads, read_diagnostics) = read_rewrites(emit);
-    let (mutations, mutation_diagnostics) = mutation_rewrites(emit);
+    let (mutations, mutation_diagnostics) = mutation_rewrites(emit, &creations);
     let (vnodes, vnode_diagnostics) = vnode_rewrites(emit, &helper_names);
     let (components, component_diagnostics) = component_rewrites(emit, &helper_names);
     let templates = template_rewrites(emit, &helper_names);
@@ -308,7 +308,6 @@ pub fn emit_program_with_trace(
         matched_prop_reads: BTreeSet::new(),
         matched_reads: BTreeSet::new(),
         matched_mutations: BTreeSet::new(),
-        authored_mutations: BTreeSet::new(),
         matched_vnodes: BTreeSet::new(),
         matched_components: BTreeSet::new(),
         matched_component_roots: BTreeSet::new(),
@@ -1697,15 +1696,26 @@ enum MutationRewrite {
 }
 fn mutation_rewrites(
     emit: &EmitProgram,
+    creations: &CreationRewrites,
 ) -> (BTreeMap<(u32, u32), MutationRewrite>, Vec<Diagnostic>) {
     let mut mutations = BTreeMap::new();
     let mut diagnostics = Vec::new();
-    for operation in emit
+    for (function, operation) in emit
         .functions
         .iter()
-        .flat_map(|function| &function.operations)
+        .flat_map(|f| f.operations.iter().map(move |op| (f, op)))
     {
+        let building = |slot, span| creations.is_container_edit(function, slot, span);
         let (origin, rewrite) = match operation {
+            EmitOperation::WriteReactive { slot, origin, .. }
+            | EmitOperation::UpdateReactive { slot, origin, .. }
+            | EmitOperation::DeleteReactive { slot, origin, .. }
+                if origin
+                    .primary_span
+                    .is_some_and(|span| building(*slot, span)) =>
+            {
+                continue;
+            }
             EmitOperation::WriteReactive {
                 origin,
                 projections,
@@ -1758,6 +1768,9 @@ fn mutation_rewrites(
                         ));
                         continue;
                     };
+                    if building(target.slot, span) {
+                        continue;
+                    }
                     if !locations.insert((span.start(), span.end())) {
                         diagnostics.push(
                             emit_error(
@@ -1768,6 +1781,9 @@ fn mutation_rewrites(
                             .with_primary_span(span),
                         );
                     }
+                }
+                if locations.is_empty() {
+                    continue;
                 }
                 (origin, MutationRewrite::Pattern { targets: locations })
             }
@@ -2861,8 +2877,6 @@ struct AstRewriter<'a, 'emit> {
     matched_prop_reads: BTreeSet<(u32, u32)>,
     matched_reads: BTreeSet<(u32, u32)>,
     matched_mutations: BTreeSet<(u32, u32)>,
-    /// Edits that run inside the derivation of their container, where it is a plain value.
-    authored_mutations: BTreeSet<(u32, u32)>,
     matched_vnodes: BTreeSet<(u32, u32)>,
     matched_components: BTreeSet<(u32, u32)>,
     matched_component_roots: BTreeSet<(u32, u32)>,
@@ -3491,8 +3505,7 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
             }
             return;
         }
-        if !self.authored_mutations.contains(&location)
-            && let Some(rewrite) = self.mutations.get(&location).cloned()
+        if let Some(rewrite) = self.mutations.get(&location).cloned()
             && self.rewrite_mutation(expression, rewrite)
         {
             self.matched_mutations.insert(location);
@@ -3690,15 +3703,11 @@ impl<'a> AstRewriter<'a, '_> {
         for edit in &mut edits {
             let span = edit.span();
             let within = |location: &(u32, u32)| span.start <= location.0 && location.1 <= span.end;
-            // Inside the derivation the name is the container itself, not its accessor. The
-            // statement edits nothing else.
+            // Inside the derivation the name is the container itself, not its accessor.
             self.matched_reads
                 .extend(self.reads.iter().filter_map(|(location, read)| {
                     (read.binding == Some(binding) && within(location)).then_some(*location)
                 }));
-            let edits = self.mutations.keys().copied().filter(within);
-            self.authored_mutations.extend(edits.clone());
-            self.matched_mutations.extend(edits);
             self.visit_statement(edit);
         }
         Some((identifier.name.to_string(), edits))

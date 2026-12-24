@@ -159,6 +159,47 @@ test('statements that edit a derived container run whenever it is rebuilt', asyn
     await assertLive(setup, output)
 })
 
+test('callbacks stored while building a derived container still write through state setters', async () => {
+  const scenario = {
+    mountExport: 'mount',
+    observeExport: 'observe',
+    steps: [
+      { kind: 'record', label: 'initial' },
+      { kind: 'click', selector: 'button' },
+      { kind: 'record', label: 'first' },
+      { kind: 'click', selector: 'button' },
+      { kind: 'record', label: 'second' },
+    ],
+  }
+  for (const [write, expected] of [
+    ['n++', ['1', '2', '3']],
+    ['n+=2', ['1', '3', '5']],
+    ['n=7', ['1', '7', '7']],
+    ['[n]=[n+1]', ['1', '2', '3']],
+  ]) {
+    const code = `import { $state, render } from 'fict'
+      let root
+      function App() {
+        let n = $state(1)
+        const actions = [{label: n, run: () => {}}]
+        actions.push({label: 'add', run: () => { ${write} }})
+        return <button onClick={actions[1].run}>{n}</button>
+      }
+      export function mount(host) { root = host; return render(() => <App/>, host) }
+      export function observe() { return root.textContent }`
+    for (const fineGrainedDom of [true, false]) {
+      const result = transform(code, { fineGrainedDom })
+      assert.deepEqual(errors(result), [], write)
+      const rows = await executeDomCommonJs(result.code, scenario)
+      assert.deepEqual(
+        rows.map(row => row.value),
+        expected,
+        write,
+      )
+    }
+  }
+})
+
 test('a function that reads a derived literal or a destructured default stays reactive', async () => {
   for (const [setup, output] of [
     ['const a=[n,1];const read=()=>a[0];const b=read()', 'b'],
