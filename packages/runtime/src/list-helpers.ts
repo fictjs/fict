@@ -427,6 +427,44 @@ function writeBlockRange<T>(
   nodes.push(container.endMarker)
 }
 
+function lastNode({ nodes }: RowBlock): Node | undefined {
+  return Array.isArray(nodes) ? nodes[nodes.length - 1] : nodes
+}
+
+/**
+ * Read the nodes that the rows have now. A component with `if (request.loading) return <Spinner/>`
+ * replaces its nodes later, for example. A marker ends each part that can change, so the last
+ * node of a row stays. Other nodes between two rows belong to the second one. Code that moves
+ * rows by itself, such as a drag and drop library, does not change which nodes a row has.
+ */
+function readRowNodes<T>(container: KeyedListContainer<T>): void {
+  const { startMarker, orderedBlocks } = container
+  let ends: Set<Node | undefined> | undefined
+  let previous: Node | undefined = startMarker
+  for (const block of orderedBlocks) {
+    const { nodes } = block
+    const last = lastNode(block)
+    if (last && Array.isArray(nodes)) {
+      let node: Node | null = last
+      let index = nodes.length
+      while (index && node === nodes[index - 1]) {
+        node = node!.previousSibling
+        index--
+      }
+      if (index || node !== previous) {
+        ends ??= new Set([startMarker, ...orderedBlocks.map(lastNode)])
+        const current = [last]
+        for (node = last.previousSibling; node && !ends.has(node); node = node.previousSibling) {
+          current.push(node)
+        }
+        if (node) block.nodes = current.reverse()
+      }
+    }
+    previous = last
+  }
+  if (ends) writeBlockRange(container, orderedBlocks, container.currentNodes)
+}
+
 function rollbackKeyedBlocks<T>(createdBlocks: KeyedBlock<T>[], committed?: Node[]): void {
   const failure = removeKeyedBlocks(createdBlocks, undefined, committed && new Set(committed))
   if (failure)
@@ -1273,6 +1311,7 @@ function createFineGrainedKeyedList<T>(
           currentNodes.push(container.endMarker)
         }
       } else {
+        readRowNodes(container)
         // Phase 2: Remove old blocks that are no longer in the list
         if (prevCount + createdBlocks.length > newCount) {
           // A renderer can transfer existing DOM to a new key. Reconciliation

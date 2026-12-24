@@ -1198,6 +1198,69 @@ describe('List Helpers', () => {
       }
     })
 
+    it('moves and removes the nodes that a row has now', () => {
+      const items = createSignal([1, 2, 3])
+      const ends: Comment[] = []
+      const list = createKeyedList<number>(
+        items,
+        id => id,
+        item => {
+          const id = untrack(item)
+          const row = document.createDocumentFragment()
+          row.append('loading', (ends[id] = document.createComment('')))
+          return row
+        },
+      )
+      try {
+        container.append(list.marker)
+        list.flush?.()
+        for (const id of [1, 2, 3]) {
+          ends[id]!.previousSibling!.remove()
+          const node = document.createElement('b')
+          node.textContent = String(id)
+          ends[id]!.before(node, '.')
+        }
+        const first = container.querySelector('b')
+        batch(() => items([3, 2, 1]))
+        expect(container.textContent).toBe('3.2.1.')
+        batch(() => items([1, 3, 4, 2]))
+        expect(container.textContent).toBe('1.3.loading2.')
+        expect(container.querySelector('b')).toBe(first)
+        batch(() => items([2, 4]))
+        expect(container.textContent).toBe('2.loading')
+        expect(first!.isConnected).toBe(false)
+      } finally {
+        list.dispose()
+      }
+    })
+
+    it('keeps the nodes of each row when other code has moved the rows', () => {
+      const items = createSignal([1, 2, 3])
+      const list = createKeyedList<number>(
+        items,
+        id => id,
+        item => {
+          const node = document.createElement('b')
+          node.textContent = String(item())
+          return [node]
+        },
+      )
+      try {
+        container.append(list.marker)
+        list.flush?.()
+        const nodes = Array.from(container.children)
+        // Like a drag and drop library, which reports the new order after the move.
+        list.startMarker.after(nodes[2]!)
+        batch(() => items([3, 1, 2]))
+        expect(Array.from(container.children)).toEqual([nodes[2], nodes[0], nodes[1]])
+        list.endMarker.before(nodes[2]!)
+        batch(() => items([1, 2]))
+        expect(Array.from(container.children)).toEqual([nodes[0], nodes[1]])
+      } finally {
+        list.dispose()
+      }
+    })
+
     it('creates list with initial items', async () => {
       const items = createSignal([
         { id: 1, name: 'Alice' },

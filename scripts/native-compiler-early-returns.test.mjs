@@ -187,3 +187,89 @@ for (const imported of [false, true]) {
     }
   })
 }
+
+// The body of a row component, and its nodes.
+const rows = {
+  'an early return': [
+    'if(!on)return <p>wait</p>;return <b>{id}</b>',
+    (id, on) => (on ? `<b>${id}</b>` : '<p>wait</p>'),
+  ],
+  'a condition': [
+    'return on?<b>{id}</b>:<p>wait</p>',
+    (id, on) => (on ? `<b>${id}</b>` : '<p>wait</p>'),
+  ],
+  'no content': ['if(!on)return null;return <b>{id}</b>', (id, on) => (on ? `<b>${id}</b>` : '')],
+  'a condition after an element': [
+    'return <><b>{id}</b>{on&&<i>on</i>}</>',
+    (id, on) => `<b>${id}</b>${on ? '<i>on</i>' : ''}`,
+  ],
+  'a condition before an element': [
+    'return <>{on&&<i>on</i>}<b>{id}</b></>',
+    (id, on) => `${on ? '<i>on</i>' : ''}<b>${id}</b>`,
+  ],
+  'text or an element': [
+    'return <>{on?<i>on</i>:id}<b>{id}</b></>',
+    (id, on) => `${on ? '<i>on</i>' : id}<b>${id}</b>`,
+  ],
+  'a list': [
+    'return <><b>{id}</b>{(on?[1,2]:[]).map(n=><i key={n}>{n}</i>)}</>',
+    (id, on) => `<b>${id}</b>${on ? '<i>1</i><i>2</i>' : ''}`,
+  ],
+  'a component': [
+    'return <Early id={id} on={on}/>',
+    (id, on) => (on ? `<b>${id}</b>` : '<p>wait</p>'),
+  ],
+  'a context value': [
+    'return <Mode.Provider value={on?id:0}><Read/></Mode.Provider>',
+    (id, on) => (on ? `<b>${id}</b>` : '<p>wait</p>'),
+  ],
+}
+const orders = [
+  { ids: [1, 2, 3], on: [] },
+  { ids: [1, 2, 3], on: [1, 3] },
+  { ids: [3, 2, 1], on: [1, 3] },
+  { ids: [3, 2, 1], on: [2] },
+  { ids: [2, 1, 4, 3], on: [2, 4] },
+  { ids: [2, 1, 4, 3], on: [1, 3] },
+  { ids: [4, 3], on: [3] },
+  { ids: [3, 4], on: [4] },
+]
+
+test('rows that have changed their nodes stay whole when the list changes its order', async () => {
+  const code = compile(
+    `import {$state,createContext,hydrate,render,useContext} from 'fict';
+    import {renderToString} from '@fictjs/ssr';${session}
+    const Mode=createContext(0);
+    function Read(){const id=useContext(Mode);if(!id)return <p>wait</p>;return <b>{id}</b>}
+    function Early({id,on}){if(!on)return <p>wait</p>;return <b>{id}</b>}
+    ${Object.values(rows)
+      .map(
+        ([body], i) => `function Row${i}({id,on}){${body}}
+        function App${i}(){let ids=$state(now.ids),on=$state(now.on);
+          follow(next=>{on=next.on;ids=next.ids});
+          return <section>{ids.map(id=><Row${i} key={id} id={id} on={on.includes(id)}/>)}</section>}`,
+      )
+      .join('\n')}
+    const apps=[${Object.keys(rows).map((name, i) => `[${JSON.stringify(name)},App${i}]`)}];
+    ${run}`,
+  ).code
+  const trace = await executeDomCommonJs(code, {
+    mountExport: 'mount',
+    observeExport: 'observe',
+    props: orders[0],
+    steps: orders.flatMap((next, i) => [
+      ...(i ? [{ kind: 'call', exportName: 'update', arguments: [next] }] : []),
+      { kind: 'record', label: JSON.stringify(next) },
+    ]),
+  })
+  assert.deepEqual(
+    trace,
+    orders.map(({ ids, on }) => ({
+      label: JSON.stringify({ ids, on }),
+      value: Object.entries(rows).map(([name, [, view]]) => {
+        const html = `<section>${ids.map(id => view(id, on.includes(id))).join('')}</section>`
+        return [name, html, html]
+      }),
+    })),
+  )
+})
