@@ -184,15 +184,18 @@ for (const fineGrainedDom of [true, false]) {
        const api = resource({ suspense: false, fetch: async (_, key) => JSON.stringify(key) })
        function usePage(state) {
          const alias = state
-         const current = () => alias.page
+         const source = alias
+         const current = () => source.page
          function label() { return 'p' + current() }
          const row = { get value() { return state.page + 1 } }
          return api.read({
            label: label(),
+           page: alias.page,
            value: row.value,
            indices: [0, 1].map(i => i + state.page),
            options: { [current()]: true },
            initial: untrack(() => current()),
+           firstPage: untrack(() => state.page),
            token: token()
          })
        }
@@ -218,10 +221,12 @@ for (const fineGrainedDom of [true, false]) {
       assert.deepEqual(step.value, [
         {
           label: 'p' + page,
+          page,
           value: page + 1,
           indices: [page, page + 1],
           options: { [page]: true },
           initial: 1,
+          firstPage: 1,
           token: 1,
         },
         1,
@@ -406,6 +411,25 @@ const compileRequests = (code, fineGrainedDom = true) => {
   )
   return result.code
 }
+
+test('only a stable hook parameter alias keeps the store live beside a snapshot', () => {
+  for (const [setup, key, live] of [
+    ['const alias = state', 'alias.page', true],
+    ['const ref = state; const alias = ref', 'alias.page', true],
+    ['let alias = state; alias = { page: 9 }', 'alias.page', false],
+    ['const alias = state.page', 'alias', false],
+    ['const { page: alias } = state', 'alias', false],
+  ]) {
+    const code = compileRequests(
+      `const api = resource(async (_, key) => key)
+       export function usePage(state) {
+         ${setup}
+         return api.read({ key: ${key}, initial: untrack(() => state.page) })
+       }`,
+    )
+    assert.equal(code.includes('__fictReadLive'), live, setup)
+  }
+})
 
 test('a known synchronous request getter cannot write its own dependencies', () => {
   const compile = (body, strictGuarantee) =>

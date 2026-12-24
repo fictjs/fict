@@ -730,11 +730,16 @@ impl Builder<'_, '_> {
             let live = |symbol: SymbolId, span: Span| {
                 let parameter_input = || {
                     let origin = aliases.resolve(&StaticAliasPath::root(symbol));
+                    let stored = hook_input_alias(semantic, symbol);
                     self.function_facts[owner]
                         .parameters
                         .iter()
                         .flat_map(|p| &p.bindings)
-                        .any(|&param| symbol == param || origin == StaticAliasPath::root(param))
+                        .any(|&param| {
+                            symbol == param
+                                || stored == Some(param)
+                                || origin == StaticAliasPath::root(param)
+                        })
                 };
                 analysis.reactive.contains(&symbol)
                     || derived.contains(&symbol)
@@ -790,6 +795,23 @@ impl Builder<'_, '_> {
         }
         snapshots
     }
+}
+
+/// A callback such as `untrack(() => state.page)` can invalidate the
+/// compiler's knowledge of the object's members. A local `const alias = state`
+/// still refers to the same object. Do not follow a copy of a member's value.
+fn hook_input_alias(semantic: &Semantic<'_>, symbol: SymbolId) -> Option<SymbolId> {
+    let scoping = semantic.scoping();
+    if !scoping.symbol_is_mutated(symbol)
+        && let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(symbol).kind()
+        && matches!(decl.id, BindingPattern::BindingIdentifier(_))
+        && let Expression::Identifier(id) = literal_members::stored(semantic, decl.init.as_ref()?)
+        && let Some(source) = identifier_symbol(scoping, id)
+        && !scoping.symbol_is_mutated(source)
+    {
+        return Some(source);
+    }
+    None
 }
 
 /// Follow immutable local aliases only. Computed keys, spreads, effectful

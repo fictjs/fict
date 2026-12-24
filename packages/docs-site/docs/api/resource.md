@@ -51,6 +51,10 @@ evaluated field by field. In `{ id: props.id, token: config.token }`, the ID sta
 live and the ordinary token getter runs once. Arrays and objects with spreads,
 computed keys, methods or accessors are evaluated as a whole when an input changes.
 
+Inside a hook, `const alias = state` still refers to the same store.
+In `users.read({ page: alias.page, first: untrack(() => state.page) })`
+only `first` keeps its initial value.
+
 An immutable named data object used by `read` follows the same field rules when its
 fields are plain reads. For example, `const args = { id: props.id, token: config.token }`
 captures the ordinary token when the object is first evaluated. Passing `args` or a const
