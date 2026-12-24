@@ -542,6 +542,14 @@ describe('native compiler loader', () => {
 
   it('rejects unsupported platforms before attempting a load', () => {
     const load = vi.fn()
+    expect(() => loadNativeCompilerBinding({ platform: 'aix', arch: 'x64', load })).toThrow(
+      /aix\/x64/,
+    )
+    for (const platform of ['darwin', 'win32'] as const) {
+      expect(() => loadNativeCompilerBinding({ platform, arch: 'ia32', load })).toThrow(
+        `${platform}/ia32`,
+      )
+    }
     expect(() => loadNativeCompilerBinding({ platform: 'aix', arch: 'ppc64', load })).toThrow(
       /aix\/ppc64/,
     )

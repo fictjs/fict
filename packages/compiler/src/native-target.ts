@@ -50,14 +50,10 @@ export function resolveNativeTarget(
   report?: unknown,
 ): string {
   const libc = platform === 'linux' ? detectLinuxLibc(report) : null
-  if (platform === 'darwin' && (arch === 'arm64' || arch === 'x64')) {
-    return `darwin-${arch}`
-  }
-  if (platform === 'linux' && (arch === 'arm64' || arch === 'x64')) {
-    return `linux-${arch}-${libc}`
-  }
-  if (platform === 'win32' && (arch === 'arm64' || arch === 'x64')) {
-    return `win32-${arch}-msvc`
+  if (arch === 'arm64' || arch === 'x64') {
+    if (platform === 'darwin') return `darwin-${arch}`
+    if (platform === 'linux') return `linux-${arch}-${libc}`
+    if (platform === 'win32') return `win32-${arch}-msvc`
   }
 
   throw new NativeCompilerLoadError(
