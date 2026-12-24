@@ -12,9 +12,10 @@ import {
   type EffectCleanupScope,
   type RootContext,
 } from './lifecycle'
+import { scopeHost } from './resume-context'
 import {
   attachEffect,
-  runInitialEffect,
+  initialPostEffect,
   startEffect,
   skipCommit,
   disposeEffectNode,
@@ -276,9 +277,7 @@ export function createPostEffect(fn: Effect, options?: EffectOptions): () => voi
   node.rank++
   attachEffect(node, options, true)
   const dispose = ownManagedEffect(node, false)
-  onMount(() => {
-    if (!node.disposed) runInitialEffect(node)
-  })
+  onMount(initialPostEffect(node, !scopeHost?.isSSR()))
   return dispose
 }
 

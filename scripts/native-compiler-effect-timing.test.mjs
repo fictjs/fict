@@ -153,7 +153,24 @@ test('state that an effect writes reaches the DOM before the next effect', async
     $effect(()=>{width=ref.current.title.length+n});
     $effect(()=>{log(width+'/'+ref.current.textContent)});
     return <p ref={ref} title="abc">{width}</p>`
-  assert.deepEqual(await run({ setup }, [n1]), ['3/0 [3]', '4/4 [4]'])
+  assert.deepEqual(await run({ setup }, [n1]), ['3/3 [3]', '4/4 [4]'])
+})
+
+test('a second mount effect sees the conditional ref enabled by the first one', async () => {
+  const setup = `const panel=createRef(); let open=$state(false);
+    $effect(()=>{open=n>=0});
+    $effect(()=>{if(!open||!panel.current)return;panel.current.title='ready'});
+    actions.inspect=()=>log(root.querySelector('button')?.title??'missing');
+    return <div>{open&&<button ref={panel}/>}</div>`
+  const inspect = ['inspect']
+  for (const fineGrainedDom of [true, false]) {
+    assert.deepEqual(
+      await run({ setup }, [inspect, n1, inspect, ['n', -1], inspect, n2, inspect], {
+        fineGrainedDom,
+      }),
+      ['[]', 'ready []', '[]', 'ready []', '[]', 'missing []', '[]', 'ready []'],
+    )
+  }
 })
 
 test('an effect that renders content disposes it before the content updates', async () => {
@@ -290,13 +307,14 @@ test('the server runs effects after it built the tree', () => {
       let n = $state(1)
       const ref = createRef()
       $effect(() => { seen.push(ref.current.textContent); n = 2 })
+      $effect(() => { seen.push(ref.current.textContent) })
       return <p ref={ref}>{n}</p>
     }`)
   const module = { exports: {} }
   const load = request => (request === 'fict' ? fict : internal)
   new Function('require', 'module', 'exports', code)(load, module, module.exports)
   const html = renderToString(() => ({ type: module.exports.App, props: {} }))
-  assert.deepEqual(module.exports.seen, ['1'])
+  assert.deepEqual(module.exports.seen, ['1', '1'])
   assert.match(html, /<p[^>]*>(<!--.*?-->)*1/)
 })
 

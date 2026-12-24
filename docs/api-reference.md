@@ -164,8 +164,9 @@ emitter requires its own lifetime contract.
   starts at once.
 - A change runs the effect again after the DOM shows that change. This happens in the same flush, before
   the browser paints.
-- State that an effect writes updates the DOM before the next effect runs. State that the first run
-  writes is not part of the first DOM. Compute a value that the first DOM needs during setup.
+- On the client, an effect's writes reach the DOM before the next effect runs, including during
+  mount. For example, if the first effect opens a panel, the next effect can read its ref.
+  The initial DOM and synchronous server HTML reflect setup values.
 - Effects of suspended content start when the content is shown.
 - Effects also run during server rendering, like `onMount`.
 

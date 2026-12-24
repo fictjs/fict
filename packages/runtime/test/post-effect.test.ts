@@ -111,7 +111,7 @@ describe('createPostEffect', () => {
   })
 
   it('shows what one effect writes before the next one runs', async () => {
-    const n = createSignal(0)
+    const n = createSignal(3)
     const doubled = createSignal(0)
     const seen: string[] = []
     mount(() => {
@@ -125,7 +125,107 @@ describe('createPostEffect', () => {
     await tick()
     n(2)
     await tick()
-    expect(seen).toEqual(['0:0:0', '1:2:2', '2:4:4'])
+    expect(seen).toEqual(['3:6:6', '1:2:2', '2:4:4'])
+  })
+
+  it('updates a ref before the next mount effect without flushing an unrelated batch', () => {
+    const outside = createSignal(0)
+    const shared = createSignal(0)
+    const seen: number[] = []
+    const watched: number[] = []
+    const { dispose } = createRoot(() => {
+      createEffect(() => void seen.push(outside()))
+      createEffect(() => void watched.push(shared()))
+    })
+    const visible = createSignal(false)
+    const ref = createRef<HTMLButtonElement>()
+    try {
+      batch(() => {
+        outside(1)
+        mount(() => {
+          createPostEffect(() => {
+            visible(true)
+            shared(1)
+          })
+          createPostEffect(() => {
+            if (visible() && ref.current) ref.current.title = 'ready'
+          })
+          return text(() => (visible() ? vnode('button', { ref }) : null))
+        })
+        expect(host.querySelector('button')?.title).toBe('ready')
+        expect(seen).toEqual([0])
+        expect(watched).toEqual([0])
+        outside(2)
+        shared(2)
+      })
+      expect(seen).toEqual([0, 2])
+      expect(watched).toEqual([0, 2])
+    } finally {
+      dispose()
+    }
+  })
+
+  it('commits the first write when a branch mounts during a flush', () => {
+    const show = createSignal(false)
+    const seen: string[] = []
+    const Child = () => {
+      const width = createSignal(0)
+      createPostEffect(() => width(3))
+      createPostEffect(() => void seen.push(`${width()}/${host.textContent}`))
+      return text(() => width())
+    }
+    mount(() => text(() => (show() ? vnode(Child) : null)))
+    batch(() => show(true))
+    expect(seen).toEqual(['3/3'])
+  })
+
+  it('keeps a write that follows a synchronous batch in the mount callback', () => {
+    const width = createSignal(0)
+    const seen: string[] = []
+    const outside = createSignal(0)
+    const dispose = createEffect(() => void outside())
+    try {
+      outside(1)
+      mount(() => {
+        createPostEffect(() => {
+          batch(() => outside(2))
+          width(3)
+        })
+        createPostEffect(() => void seen.push(`${width()}/${host.textContent}`))
+        return text(() => width())
+      })
+      expect(seen).toEqual(['3/3'])
+    } finally {
+      dispose()
+    }
+  })
+
+  it('finishes a newly mounted branch before starting the next queued sibling', () => {
+    const show = createSignal(false)
+    const log: string[] = []
+    const branch = (id: string) => {
+      const Child = () => {
+        createPostEffect(() => void log.push(id + ' first'))
+        onMount(() => void log.push(id + ' last'))
+        return id
+      }
+      return text(() => (show() ? vnode(Child) : null))
+    }
+    mount(() => vnode('section', { children: [branch('a'), branch('b')] }))
+    batch(() => show(true))
+    expect(log).toEqual(['a first', 'a last', 'b first', 'b last'])
+  })
+
+  it('commits an earlier pending binding when the mount effect writes it again', () => {
+    const width = createSignal(0)
+    const seen: string[] = []
+    mount(() => {
+      onMount(() => width(2))
+      createPostEffect(() => width(3))
+      createPostEffect(() => void seen.push(`${width()}/${host.textContent}`))
+      return text(() => width())
+    })
+    expect(seen).toEqual(['3/3'])
   })
 
   it('cleans up before the next run and when its root is disposed', async () => {

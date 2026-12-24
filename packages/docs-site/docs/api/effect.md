@@ -34,7 +34,7 @@ function Title({ name }: { name: string }) {
 
 - The first run starts after the DOM of the component is mounted and its refs are set. Effects and `onMount` callbacks run in source order, after those of child components.
 - A change re-runs the effect after all DOM bindings of that change, in the same flush.
-- State that an effect writes reaches the DOM before the next effect runs. It is not part of the first DOM when the first run writes it.
+- On the client, an effect's writes update the DOM and refs before the next effect runs, including during mount. The initial DOM and synchronous server HTML reflect setup values.
 - Effects of suspended content start when the content is shown.
 - An effect at module top level starts immediately.
 - Effects also run during server rendering, like `onMount`.

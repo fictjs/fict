@@ -129,8 +129,8 @@ return (
 - Effects and `onMount` callbacks run in source order, after those of child components.
 - Setup has finished when an effect starts, so the effect reads the last value that setup gave to a
   plain local.
-- State that the first run writes is not part of the first DOM or of synchronous server HTML. Compute
-  what JSX shows in a derived `const` instead of writing it in an effect.
+- The initial DOM and synchronous server HTML reflect setup values. On the client, changes made
+  by a mount effect update the DOM and refs before the next effect runs.
 - `createEffect` calls its callback at once, before the elements exist.
 
 An effect subscribes to what each run reads. A run that only finds no element reads no state, so nothing

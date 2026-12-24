@@ -1692,8 +1692,7 @@ function flush(): void {
   if (flushState === FlushState.Running || batchDepth) return
   // A nested batch cannot flush a writer that has not returned its cleanup.
   if (pendingSelfWrite) return scheduleFlush()
-  beginFlushGuard()
-  flushState = FlushState.Running
+  startFlush()
   try {
     flushScheduled = false
     if (!hasQueuedEffects()) return
@@ -1706,22 +1705,92 @@ function flush(): void {
       if (isDev) flushEndDevtools()
     }
   } finally {
-    // A preemption, an effect or a diagnostic can interrupt the drain.
-    // Unprocessed subscriptions still own their previous values until
-    // they run again or are disposed, even between the two flushes.
-    try {
-      endFlushGuard()
-    } finally {
-      if (hasQueuedEffects()) {
-        flushState = FlushState.Interrupted
-        scheduleFlush()
-      } else {
-        flushState = FlushState.Idle
-        settledCycle = cycle++
-        releaseCleanupSnapshots()
-      }
+    finishFlush()
+  }
+}
+
+function startFlush(): void {
+  beginFlushGuard()
+  flushState = FlushState.Running
+}
+
+function finishFlush(): void {
+  // A preemption, an effect or a diagnostic can interrupt the drain.
+  // Unprocessed subscriptions still own their previous values until
+  // they run again or are disposed, even between the two flushes.
+  try {
+    endFlushGuard()
+  } finally {
+    if (batchDepth || hasQueuedEffects()) {
+      flushState = FlushState.Interrupted
+      scheduleFlush()
+    } else {
+      flushState = FlushState.Idle
+      settledCycle = cycle++
+      releaseCleanupSnapshots()
     }
   }
+}
+
+function renderRoot(root: RootContext | undefined): RootContext | undefined {
+  while (root?.parent) root = root.parent
+  return root
+}
+
+/** Record the queue positions before any of the component's mount callbacks run. */
+export function initialPostEffect(node: EffectNode, client: boolean): () => void {
+  const high = highPriorityQueue.length
+  const low = transitions?.queue.length ?? 0
+  const settled = settledCycle
+  return () => {
+    if (node.disposed) return
+    runInitialEffect(node)
+    if (!client || node.disposed || !node.root) return
+    // A callback can complete a batch, retiring the original queue positions.
+    const reset = settled !== settledCycle
+    commitMountBindings(node, reset ? 0 : high, reset ? 0 : low)
+  }
+}
+
+// The surrounding drain still owns the queue. Pull only lower ranks of this
+// tree, leaving its cursors intact just as for a synchronous selector read.
+function commitMountBindings(node: EffectNode, high: number, low: number): void {
+  if (!highPriorityQueue[high] && !transitions?.queue[low]) return
+  const owner = renderRoot(node.root)
+  let started = false
+  try {
+    for (;;) {
+      const urgent = high < highPriorityQueue.length
+      const effect = urgent ? highPriorityQueue[high++] : transitions?.queue[low++]
+      if (!effect) break
+      if (
+        effect.queuedPriority !== (urgent ? Priority.High : Priority.Low) ||
+        (effect.rank || 0) >= node.rank! ||
+        effect.flags & Flags.Running ||
+        renderRoot(effect.root) !== owner
+      )
+        continue
+      if (flushState !== FlushState.Running) {
+        startFlush()
+        started = true
+      }
+      if (!checkCycleGuard(effect)) return
+      runScheduledEffect(effect)
+      runCycle = ++cycle
+    }
+  } finally {
+    if (started) {
+      // Many siblings can mount in one turn. Do not scan their consumed
+      // entries at each mount. A nested pull leaves this to the outer drain.
+      trimPulledBindings(highPriorityQueue)
+      if (transitions) trimPulledBindings(transitions.queue)
+      finishFlush()
+    }
+  }
+}
+
+function trimPulledBindings(queue: EffectNode[]): void {
+  while (queue.length && !queue[queue.length - 1]!.queuedPriority) queue.pop()
 }
 
 function drainQueue(queue: EffectNode[], priority: 1 | 2): void {
@@ -2221,7 +2290,7 @@ export function attachEffect(e: EffectNode, options?: EffectOptions, managed = f
   if (activeSub !== undefined) link(e, activeSub, cycle, true)
 }
 
-export function runInitialEffect(e: EffectNode, releaseUnobserved?: EffectCleanupScope): boolean {
+function runInitialEffect(e: EffectNode, releaseUnobserved?: EffectCleanupScope): boolean {
   e.flags = Flags.WatchingRunning
   const prevSub = activeSub
   activeSub = e
@@ -2231,17 +2300,14 @@ export function runInitialEffect(e: EffectNode, releaseUnobserved?: EffectCleanu
   ++initialDepth
   cleanupView = undefined
 
-  let didThrow = false
-  let thrown: unknown
+  let complete = false
   try {
     if (e.runCleanup || e.prepare) {
       withRootContext(e.root, startEffectInRoot, e)
     } else {
       withRootContext(e.root, e.fn)
     }
-  } catch (err) {
-    didThrow = true
-    thrown = err
+    complete = true
   } finally {
     activeSub = prevSub
     cleanupView = previousView
@@ -2249,16 +2315,15 @@ export function runInitialEffect(e: EffectNode, releaseUnobserved?: EffectCleanu
     runCycle = ++cycle
     if (e.disposed === true) {
       e.depsTail = undefined
-      if (didThrow) rollbackReactiveNode(e, purgeDeps)
-      else purgeDeps(e)
-    } else if (didThrow) {
+      if (complete) purgeDeps(e)
+      else rollbackReactiveNode(e, purgeDeps)
+    } else if (!complete) {
       // Initial execution failed: fully detach partially collected graph links.
       rollbackReactiveNode(e)
     } else {
       e.flags &= ~Flags.Running
     }
   }
-  if (didThrow) throw thrown
   if ((e.flags & Flags.SelfNotified) === Flags.SelfNotified) {
     requeueSelfNotifiedEffect(e, e.flags)
   }
