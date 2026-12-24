@@ -785,9 +785,13 @@ export interface BindingHandle {
 
 ### 5.3 Style and Class Names
 
+Import these types from `fict` or `@fictjs/runtime`.
+
 ```typescript
 export type StyleValue = string | number
-export type CSSStyleObject = Record<string, StyleValue | null | undefined>
+export type CSSStyleObject = {
+  [K in keyof CSSStyleDeclaration]?: StyleValue | null | undefined
+} & Record<string, StyleValue | null | undefined>
 export type StyleProp = string | CSSStyleObject | null | undefined
 
 export type ClassObject = Record<string, boolean | undefined | null>

@@ -11,6 +11,8 @@ import {
   createSelector,
   render,
   useTransition,
+  type CSSStyleObject,
+  type ClassObject,
   type ClassProp,
   type Component,
   type FictNode,
@@ -18,6 +20,7 @@ import {
   type Ref,
   type RefCallback,
   type StyleProp,
+  type StyleValue,
 } from 'fict'
 import { createAsyncMemo, createSignal, nonReactive, type AsyncContext } from 'fict/advanced'
 import type {} from 'fict/jsx-dev-runtime'
@@ -151,7 +154,19 @@ declare const maybeStyle: StyleProp
 declare const active: boolean
 declare const label: string | undefined
 
+const size: StyleValue = active ? 'auto' : 12
+const styles: CSSStyleObject = { '--size': 2, width: size, height: null }
+const classes: ClassObject = { active, disabled: undefined }
+expectTrue<Equal<StyleValue, import('@fictjs/runtime').StyleValue>>()
+expectTrue<Equal<CSSStyleObject, import('@fictjs/runtime').CSSStyleObject>>()
+expectTrue<Equal<ClassObject, import('@fictjs/runtime').ClassObject>>()
+// @ts-expect-error Style values must be strings, numbers or nullish.
+styles.width = false
+// @ts-expect-error Class entries are booleans or nullish.
+classes.active = 1
+
 export const attributes = [
+  <div class={classes} style={styles} />,
   <div innerHTML="<b>raw</b>" />,
   <div dangerouslySetInnerHTML={{ __html: '<b>raw</b>' }} />,
   <p textContent={1} />,
