@@ -809,7 +809,9 @@ impl<'a> LetSnapshots<'_, 'a> {
         &self,
         call: &'r CallExpression<'a>,
     ) -> Option<&'r Expression<'a>> {
-        if !self.requests.contains(&source_span(call.span)) {
+        if !self.requests.contains(&source_span(call.span))
+            || factory_callbacks::skipped_request(self.semantic, call.node_id())
+        {
             return None;
         }
         let input = call.arguments.first()?.as_expression()?;

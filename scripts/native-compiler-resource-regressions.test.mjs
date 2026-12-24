@@ -619,6 +619,67 @@ test('only a stable hook parameter alias keeps the store live beside a snapshot'
   }
 })
 
+test('a request that cannot execute does not report a stale key or a repeated write', () => {
+  const check = (input, body, active) => {
+    const result = native.transformSync({
+      filename: '/request-branches.tsx',
+      options: { dev: false, strictGuarantee: true },
+      code: `import { $state } from 'fict'
+        import { resource } from 'fict/plus'
+        import { reactive } from 'fict/advanced'
+        const api = resource(async (_, value) => value)
+        export function App(props) {
+          const disabled = false
+          let id = $state(1)
+          register(() => id++)
+          ${body.replace('REQUEST', 'api.read(' + input + ').data')}
+        }`,
+    })
+    const reports = result.diagnostics.filter(
+      d => ['FICT-R005', 'FICT-R006'].includes(d.code) && d.severity === 'error',
+    )
+    assert.deepEqual(
+      reports.map(d => d.code),
+      active ? [input === '() => id' ? 'FICT-R005' : 'FICT-R006'] : [],
+      input + body,
+    )
+    if (!active) assert.ok(result.code, JSON.stringify(result.diagnostics))
+  }
+  for (const input of ['() => 42', '() => id', 'id++', 'reactive(() => id++)']) {
+    for (const expr of [
+      'false && REQUEST',
+      'true || REQUEST',
+      '0 ?? REQUEST',
+      'disabled ?? REQUEST',
+      'true ? 0 : REQUEST',
+      'disabled ? REQUEST : 0',
+    ]) {
+      check(input, `const data = ${expr}; return <p>{data}</p>`, false)
+    }
+    for (const expr of [
+      'true && REQUEST',
+      'false || REQUEST',
+      'null ?? REQUEST',
+      'props.enabled ? REQUEST : 0',
+      'props.enabled && REQUEST',
+    ]) {
+      check(input, `const data = ${expr}; return <p>{data}</p>`, true)
+    }
+    if (input !== 'id++') check(input, 'if (disabled) return <p>{REQUEST}</p>; return <p/>', false)
+  }
+  check('id++', 'const data = flag || REQUEST; var flag = true; return <p>{data}</p>', true)
+  check(
+    'id++',
+    'let on = false; on = globalThis.run; const data = on && REQUEST; return <p>{data}</p>',
+    true,
+  )
+  check(
+    'get',
+    'const get = reactive(() => id++); false && api.read(get); return <p>{REQUEST}</p>',
+    true,
+  )
+})
+
 test('a known synchronous request getter cannot write its own dependencies', () => {
   const compile = (body, strictGuarantee) =>
     native.transformSync({

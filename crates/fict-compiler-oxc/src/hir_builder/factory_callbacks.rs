@@ -686,6 +686,52 @@ impl<'a> Visit<'a> for ImportedInputReads<'_> {
     }
 }
 
+/// Restrict branch proofs to literals and direct const bindings. In
+/// particular, a hoisted var can still be undefined at the request.
+pub(super) fn skipped_request<'a>(semantic: &Semantic<'a>, mut child: NodeId) -> bool {
+    let literal = |test: &'a Expression<'a>| {
+        if let Expression::Identifier(id) = test.get_inner_expression()
+            && let Some(symbol) = identifier_symbol(semantic.scoping(), id)
+            && let AstKind::VariableDeclarator(d) = semantic.symbol_declaration(symbol).kind()
+            && d.kind == VariableDeclarationKind::Const
+            && matches!(d.id, BindingPattern::BindingIdentifier(_))
+            && let Some(init) = &d.init
+        {
+            return init.get_inner_expression();
+        }
+        test.get_inner_expression()
+    };
+    let truth = |test| literal_members::known_truthiness(literal(test));
+    for parent in semantic.nodes().ancestors(child) {
+        let skipped = match parent.kind() {
+            AstKind::ArrowFunctionExpression(_) | AstKind::Function(_) => break,
+            AstKind::ConditionalExpression(branch) if branch.test.node_id() != child => {
+                truth(&branch.test).is_some_and(|yes| yes != (branch.consequent.node_id() == child))
+            }
+            AstKind::IfStatement(branch) if branch.test.node_id() != child => {
+                truth(&branch.test).is_some_and(|yes| yes != (branch.consequent.node_id() == child))
+            }
+            AstKind::LogicalExpression(branch) if branch.right.node_id() == child => {
+                match branch.operator {
+                    OxcLogicalOperator::And => truth(&branch.left) == Some(false),
+                    OxcLogicalOperator::Or => truth(&branch.left) == Some(true),
+                    OxcLogicalOperator::Coalesce => {
+                        let left = literal(&branch.left);
+                        !matches!(left, Expression::NullLiteral(_))
+                            && literal_members::known_truthiness(left).is_some()
+                    }
+                }
+            }
+            _ => false,
+        };
+        if skipped {
+            return true;
+        }
+        child = parent.id();
+    }
+    false
+}
+
 /// A resource evaluates a marked getter itself, even when no input rewrite
 /// is needed. Only proven synchronous getters have this contract. Check the
 /// same function once if several views use it.
@@ -716,6 +762,7 @@ fn resource_getter_effects<'a>(
             if !aliases
                 .request_getters
                 .contains(&(input.span().start, input.span().end))
+                || skipped_request(semantic, fact.node)
             {
                 return None;
             }
@@ -798,7 +845,8 @@ impl Builder<'_, '_> {
             if matches!(
                 self.functions[fact.owner.as_usize()].kind,
                 FunctionKind::Plain | FunctionKind::Module
-            ) {
+            ) || skipped_request(semantic, fact.node)
+            {
                 fact.reactive_kind = Some(ReactiveCallKind::Resource);
                 continue;
             }
