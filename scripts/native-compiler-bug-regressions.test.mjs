@@ -3536,6 +3536,63 @@ test('transparent default exports and ordered spread updates preserve their valu
   )
 })
 
+test('a derived spread restores static DOM properties when its overrides disappear', async () => {
+  for (const options of [
+    { optimize: false },
+    { optimize: true, optimizeLevel: 'safe' },
+    { optimize: true, optimizeLevel: 'full' },
+  ]) {
+    await checkDomUpdates(
+      `
+      import {$state} from 'fict'
+      function App() {
+        let active=$state(false)
+        const extra=active ? {disabled:false, title:'new', class:'extra', id:'ignored'} : {}
+        return <main>
+          <button disabled title="original" class="base" {...extra} id="save">Save</button>
+          <button id="toggle" onClick={()=>active=!active}/>
+        </main>
+      }`,
+      "(() => {const b=host.querySelector('#save');return [b.disabled,b.title,b.className]})()",
+      ['#toggle', '#toggle'],
+      [
+        [true, 'original', 'base'],
+        [false, 'new', 'extra'],
+        [true, 'original', 'base'],
+      ],
+      options,
+      ['FICT-J003'],
+    )
+  }
+})
+
+test('a forwarded component spread restores attributes after a key disappears', async () => {
+  await checkDomUpdates(
+    `
+    import { $state } from 'fict'
+    function Child(props) {
+      return <button disabled class="base" title="original" {...props} />
+    }
+    function App() {
+      let active = $state(false)
+      const extra = active ? { disabled: false, class: 'extra', title: 'new' } : {}
+      return <main>
+        <Child {...extra} />
+        <button id="toggle" onClick={() => active = !active} />
+      </main>
+    }`,
+    "(() => {const b=host.querySelector('button');return [b.disabled,b.className,b.title]})()",
+    ['#toggle', '#toggle'],
+    [
+      [true, 'base', 'original'],
+      [false, 'extra', 'new'],
+      [true, 'base', 'original'],
+    ],
+    {},
+    ['FICT-J003'],
+  )
+})
+
 test('pure optimization retains property coercion, receiver exceptions and valid statement bodies', () => {
   const code = compile(`"use pure";
     export function run(c){ if(c) var x=1; lbl: var y=2; while(false) var z=3; return 2 }

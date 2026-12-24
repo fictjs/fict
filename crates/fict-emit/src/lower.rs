@@ -3520,27 +3520,30 @@ fn serialize_node(
         }
     }
 }
-// With no authored child nodes, a later spread can replace an explicit children
-// property or omit it. Let ordinary JSX property merging select the final owner.
-// The same is true for an attribute before a spread that can lose the property again: in
-// `<a class="link" {...extra} />` the element has to return to `class="link"`.
+// Merge props in JSX order when a spread can replace explicit children or
+// drop an override, as in `<a class="link" {...extra} />` losing `extra.class`.
 fn requires_vnode(node: &JsxNode, reactive: &impl Fn(ValueId) -> bool) -> bool {
     let children = match node {
         JsxNode::Element(element) => {
             if matches!(element.name, JsxElementName::Intrinsic(_)) {
                 let mut spread_follows = false;
-                let mut changing_spread_follows = false;
+                let mut may_omit_key = false;
                 let explicit_children = !element.children.iter().any(renderable_child);
                 for attribute in element.attributes.iter().rev() {
                     match attribute {
-                        JsxAttribute::Spread { getter, .. } => {
+                        JsxAttribute::Spread {
+                            getter,
+                            value,
+                            stable_props,
+                            ..
+                        } => {
                             spread_follows = true;
-                            changing_spread_follows |= getter;
+                            may_omit_key |= !stable_props && (*getter || reactive(*value));
                         }
                         JsxAttribute::Named { name, value, .. } => {
                             let live = matches!(value, JsxAttributeValue::Expression { value, .. } if reactive(*value));
                             if (live && (name == "key" || spread_follows))
-                                || (changing_spread_follows && name != "key")
+                                || (may_omit_key && name != "key")
                                 || (spread_follows && name == "children" && explicit_children)
                             {
                                 return true;

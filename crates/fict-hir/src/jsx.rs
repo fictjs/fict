@@ -59,6 +59,8 @@ pub enum JsxAttribute {
         /// Preserve this spread as a lazy component-prop source. On a native element, the spread
         /// is read again and can lose a property that an earlier attribute also sets.
         getter: bool,
+        /// Only the keys of the native spread are fixed. Its values may still change.
+        stable_props: bool,
         /// Source provenance.
         origin: Origin,
     },

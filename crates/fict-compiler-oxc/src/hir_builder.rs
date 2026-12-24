@@ -3203,29 +3203,26 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         }
     }
 
-    /// Whether a local is the props object of a component, or the rest of it. The parent decides
-    /// which properties these have, and `FICT-P005` reports a parent that changes them later.
-    fn holds_component_props(&self, symbol: SymbolId) -> bool {
-        let declaration = self.semantic.symbol_declaration(symbol);
-        let AstKind::FormalParameter(parameter) = declaration.kind() else {
+    /// A change of value need not change the set of keys. Keep ordered DOM
+    /// bindings for simple records which are only ever used in JSX spreads.
+    fn has_fixed_spread_keys(&self, symbol: SymbolId) -> bool {
+        // Even a whole props object or rest can gain and lose keys when a
+        // parent forwards a derived spread. Only trust local, unescaped literals.
+        let AstKind::VariableDeclarator(decl) = self.semantic.symbol_declaration(symbol).kind()
+        else {
             return false;
         };
-        let whole = match &parameter.pattern {
-            BindingPattern::BindingIdentifier(id) => Some(id),
-            BindingPattern::ObjectPattern(pattern) => {
-                pattern.rest.as_ref().and_then(|rest| match &rest.argument {
-                    BindingPattern::BindingIdentifier(id) => Some(id),
-                    _ => None,
-                })
-            }
-            _ => None,
+        let Some(Expression::ObjectExpression(object)) =
+            decl.init.as_ref().map(Expression::get_inner_expression)
+        else {
+            return false;
         };
-        whole.is_some_and(|id| id.symbol_id() == symbol)
-            && invocation::owner(self.semantic, declaration.id()).is_some_and(|owner| {
-                let span = self.semantic.nodes().get_node(owner).kind().span();
-                self.function_by_span
-                    .get(&(span.start, span.end))
-                    .is_some_and(|id| self.functions[id.as_usize()].kind == FunctionKind::Component)
+        decl.kind == VariableDeclarationKind::Const
+            && decl.id.is_binding_identifier()
+            && object.properties.iter().all(|property| matches!(property,
+                OxcObjectPropertyKind::ObjectProperty(p) if !p.computed && !p.method && p.kind == PropertyKind::Init))
+            && self.semantic.scoping().get_resolved_references(symbol).all(|reference| {
+                matches!(self.semantic.nodes().parent_kind(reference.node_id()), AstKind::JSXSpreadAttribute(_))
             })
     }
 
@@ -6347,12 +6344,13 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                                     .with_guarantee_class(GuaranteeClass::Fallback),
                                 );
                             }
+                            let stable_props = !is_component && matches!(kind, RawJsxSpreadKind::Local(symbol)
+                                if self.has_fixed_spread_keys(*symbol));
                             JsxAttribute::Spread {
                                 value: self.syntax_value(owner, *expression, referenced),
                                 getter: (uses_reactive_value || accessor_is_reactive)
-                                    && (is_component
-                                        || !matches!(kind, RawJsxSpreadKind::Local(symbol)
-                                            if self.holds_component_props(*symbol))),
+                                    && !stable_props,
+                                stable_props,
                                 origin: Origin::source(*span),
                             }
                         }

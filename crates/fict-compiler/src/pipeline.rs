@@ -3251,7 +3251,11 @@ mod tests {
     #[test]
     fn preserves_authored_fine_grained_spread_and_static_prop_order() {
         let mut input = request(
-            "export function View(first, second) { return <div id=\"before\" {...first} class=\"after\" {...second}>child</div>; }",
+            r#"export function View(props) {
+                const first = { id: props.id };
+                const second = { class: props.label };
+                return <div id="before" {...first} class="after" {...second}>child</div>;
+            }"#,
             "spread-order.tsx",
         );
         input.options.strict_guarantee = false;
@@ -7125,10 +7129,25 @@ mod tests {
         fallback_request.options.strict_guarantee = false;
         let fallback = compile(fallback_request);
         assert_eq!(fallback.diagnostics, strict.diagnostics);
+        // A later spread of component props can stop overriding the title.
+        // Keep the authored order together so the earlier title comes back.
+        for output in [&strict, &fallback] {
+            let (before, after) = output.code.split_once("title: \"demo\"").expect("title");
+            assert!(
+                before.contains("...props") && after.contains("...props"),
+                "{}",
+                output.code
+            );
+        }
+        // A trailing explicit title cannot be lost and can keep a DOM binding.
+        let trailing = compile(request(
+            &source.replace("title='demo' {...props}", "title='demo'"),
+            "native-jsx-spread.tsx",
+        ));
         assert!(
-            fallback.code.contains("spread(__fict_node"),
+            trailing.code.contains("spread(__fict_node"),
             "{}",
-            fallback.code
+            trailing.code
         );
     }
 

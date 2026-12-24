@@ -253,16 +253,18 @@ fn print_jsx(output: &mut String, root: &JsxNode) {
                 JsxAttribute::Spread {
                     value,
                     getter,
+                    stable_props,
                     origin,
                 },
                 depth,
             ) => {
                 writeln!(
                     output,
-                    "{}attribute spread=value{} getter={} origin={}",
+                    "{}attribute spread=value{} getter={} stable_props={} origin={}",
                     indentation(depth),
                     value.index(),
                     getter,
+                    stable_props,
                     print_origin(*origin)
                 )
                 .expect("writing to String cannot fail");

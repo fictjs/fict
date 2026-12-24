@@ -19,6 +19,7 @@ fn spread(value: u32) -> JsxAttribute {
     JsxAttribute::Spread {
         value: ValueId::new(value),
         getter: false,
+        stable_props: false,
         origin: test_origin(),
     }
 }

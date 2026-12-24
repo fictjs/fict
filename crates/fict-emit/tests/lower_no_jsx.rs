@@ -510,6 +510,7 @@ fn lowers_intrinsic_templates_with_escaping_paths_and_static_bindings() {
                 JsxAttribute::Spread {
                     value: ValueId::new(0),
                     getter: false,
+                    stable_props: false,
                     origin: origin(),
                 },
                 JsxAttribute::Named {
@@ -853,6 +854,7 @@ fn lowers_binding_aware_component_props_spreads_and_children_in_source_order() {
                 JsxAttribute::Spread {
                     value: ValueId::new(0),
                     getter: false,
+                    stable_props: false,
                     origin: origin(),
                 },
                 JsxAttribute::Named {
