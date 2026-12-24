@@ -33,19 +33,30 @@ When the inputs change, the existing view switches to the matching cache entry.
 Loading, data and error then describe that entry. The fetcher receives the argument
 snapshot used to select its key.
 
-A mutable ordinary variable or a getter on an ordinary object is evaluated
-at the `read` call. A refresh reuses that value. In a plain object argument
-such as `{ id: props.id, token: config.token }`, the ID stays live and the
-ordinary token getter runs once. Calls, spreads and computed keys use
-JavaScript's normal argument evaluation.
+Expressions such as `users.read(id + 1)`, `users.read(selected ?? first)`,
+`search.read(toQuery(filters))` and `search.read({ ...filters, page })` follow their
+reactive inputs. A calculation can run again when an input changes. Keep it free
+of side effects. Strict builds report `FICT-R006` for writes such as `users.read(id++)`.
+Use `users.read(untrack(() => id))` to keep the first ID.
 
-An immutable named data object used by `read` follows the same field rules.
-For example, `const args = { id: props.id, token: config.token }` captures the
-ordinary token when the object is first evaluated. Passing `args` or a const
+A mutable ordinary variable or a getter on an ordinary object is evaluated
+at the `read` call. A refresh reuses that value. A plain object argument is
+evaluated field by field. In `{ id: props.id, token: config.token }`, the ID stays
+live and the ordinary token getter runs once. Arrays and objects with spreads,
+computed keys, methods or accessors are evaluated as a whole when an input changes.
+
+An immutable named data object used by `read` follows the same field rules when its
+fields are plain reads. For example, `const args = { id: props.id, token: config.token }`
+captures the ordinary token when the object is first evaluated. Passing `args` or a const
 alias to `read` keeps the ID live across refreshes and prop changes.
 
-Pass `reactive(() => computeArgs())` to evaluate a function under tracking. Passing
-an ordinary function as data preserves its identity for the fetcher.
+Pass `reactive(() => computeArgs())` when the compiler cannot see that a function reads
+state, for example because it is in another module. The runtime tracks what it reads.
+Passing an ordinary function as data preserves its identity for the fetcher.
+
+JSX can read a request directly, as in `<h1>{users.read(id).data?.name}</h1>`. It evaluates
+the expression again when the data arrives. Read the request in setup when its argument is
+different each time, such as `Date.now()` or a new function.
 
 ## Basic use
 

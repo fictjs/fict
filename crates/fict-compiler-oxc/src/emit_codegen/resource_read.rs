@@ -1,6 +1,7 @@
 //! Evaluate a certified handle once. Older resources understand the frozen v1
 //! reactive-getter ABI. Current resources also preserve mutable method dispatch.
 use super::*;
+use crate::hir_builder::factory_callbacks::has_request_fields;
 
 /// Certified reads indexed by call span, and named argument objects by object span.
 pub(super) struct Rewrites<'emit> {
@@ -162,10 +163,9 @@ pub(super) fn getter<'a>(
     names: &mut BTreeSet<String>,
     span: Span,
 ) -> Result<Expression<'a>, Expression<'a>> {
-    if !matches!(
-        value.get_inner_expression(),
-        Expression::ObjectExpression(_)
-    ) {
+    if !matches!(value.get_inner_expression(),
+        Expression::ObjectExpression(object) if has_request_fields(object))
+    {
         return Ok(memoized(allocator, memo, value));
     }
     if !fields
@@ -249,7 +249,9 @@ struct InputFields<'a, 's> {
 
 impl<'a> InputFields<'a, '_> {
     fn prepare(&mut self, expr: &mut Expression<'a>, path: &mut Vec<usize>) {
-        if let Expression::ObjectExpression(object) = expr.get_inner_expression_mut() {
+        if let Expression::ObjectExpression(object) = expr.get_inner_expression_mut()
+            && has_request_fields(object)
+        {
             for (index, entry) in object.properties.iter_mut().enumerate() {
                 if let ObjectPropertyKind::ObjectProperty(field) = entry {
                     path.push(index);

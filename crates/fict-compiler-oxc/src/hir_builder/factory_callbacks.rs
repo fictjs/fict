@@ -11,6 +11,7 @@ pub(super) struct FactoryCallbacks {
     runtime_paths: BTreeMap<StaticAliasPath, RuntimeBindingKind>,
     module_bindings: BTreeMap<SymbolId, RuntimeBindingKind>,
     signal_receivers: BTreeMap<StaticAliasPath, StateReceiverKind>,
+    /// The calls of `reactive` in `users.read(reactive(() => id))`.
     pub(super) resource_getters: BTreeSet<(u32, u32)>,
 }
 
@@ -387,44 +388,107 @@ impl<'a> Visit<'a> for ResourceGetters<'_> {
     }
 }
 
-// Inferring a live input can repeat a read, so leave effectful calls, computed
-// keys, spreads, writes and user getters on object literals at their authored site.
-pub(super) fn data_input(value: &Expression<'_>) -> bool {
+// A named request object keeps its fields apart only when the fields are plain reads. Calls and
+// other expressions in it run again with the object, like in every derived value.
+fn plain_input(value: &Expression<'_>) -> bool {
     match value.get_inner_expression() {
-        Expression::Identifier(_) | Expression::StringLiteral(_) | Expression::NullLiteral(_)
-        | Expression::BooleanLiteral(_) | Expression::NumericLiteral(_) | Expression::BigIntLiteral(_) => true,
-        Expression::StaticMemberExpression(member) => data_input(&member.object),
-        Expression::BinaryExpression(binary) => !matches!(binary.operator, OxcBinaryOperator::In | OxcBinaryOperator::Instanceof)
-            && data_input(&binary.left) && data_input(&binary.right),
-        Expression::ObjectExpression(object) => object.properties.iter().all(|entry| {
-            matches!(entry, OxcObjectPropertyKind::ObjectProperty(property) if !property.computed
-                && !property.method && property.kind == PropertyKind::Init && data_input(&property.value))
-        }),
+        Expression::Identifier(_)
+        | Expression::StringLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::BooleanLiteral(_)
+        | Expression::NumericLiteral(_)
+        | Expression::BigIntLiteral(_) => true,
+        Expression::StaticMemberExpression(member) => plain_input(&member.object),
+        Expression::BinaryExpression(binary) => {
+            !matches!(
+                binary.operator,
+                OxcBinaryOperator::In | OxcBinaryOperator::Instanceof
+            ) && plain_input(&binary.left)
+                && plain_input(&binary.right)
+        }
+        Expression::ObjectExpression(object) => {
+            has_request_fields(object)
+                && object.properties.iter().all(|entry| {
+                    matches!(entry, OxcObjectPropertyKind::ObjectProperty(field)
+                        if plain_input(&field.value))
+                })
+        }
         _ => false,
     }
 }
 
+/// Whether a request can follow the fields of an object literal one by one. A literal with a
+/// spread, a computed key, a method or an accessor is one value.
+pub(crate) fn has_request_fields(object: &ObjectExpression<'_>) -> bool {
+    object.properties.iter().all(|entry| {
+        matches!(entry, OxcObjectPropertyKind::ObjectProperty(field)
+            if !field.computed && !field.method && field.kind == PropertyKind::Init)
+    })
+}
+
+// Track direct reads, leaving functions to the same synchronous call analysis
+// as other derived values. Do not move an await, a write or JSX into a new arrow.
+struct InputReads<'s, Live> {
+    scoping: &'s Scoping,
+    live: &'s Live,
+    reads: bool,
+    once: bool,
+}
+
+impl<'a, Live: Fn(SymbolId, Span) -> bool> Visit<'a> for InputReads<'_, Live> {
+    fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
+        self.reads |= identifier_symbol(self.scoping, identifier)
+            .is_some_and(|symbol| (self.live)(symbol, identifier.span));
+    }
+
+    fn visit_expression(&mut self, expression: &Expression<'a>) {
+        self.once |= matches!(
+            expression,
+            Expression::AssignmentExpression(_)
+                | Expression::UpdateExpression(_)
+                | Expression::AwaitExpression(_)
+                | Expression::YieldExpression(_)
+                | Expression::ImportExpression(_)
+                | Expression::ClassExpression(_)
+                | Expression::JSXElement(_)
+                | Expression::JSXFragment(_)
+        ) || matches!(expression, Expression::UnaryExpression(unary) if unary.operator == OxcUnaryOperator::Delete);
+        walk_expression(self, expression);
+    }
+
+    fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
+    fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+}
+
+/// Only this call shape can use the live-input dispatcher.
+pub(super) fn is_request(call: &CallExpression<'_>) -> bool {
+    !call.optional
+        && call.arguments.len() == 1
+        && call.arguments[0].as_expression().is_some()
+        && matches!(call.callee.get_inner_expression(),
+            Expression::StaticMemberExpression(member)
+                if !member.optional && member.property.name == "read")
+}
+
 impl FactoryCallbacks {
-    pub(super) fn needs_live_resource_read(&self, call: &CallExpression<'_>) -> bool {
-        if call.optional
-            || call.arguments.len() != 1
-            || !matches!(call.callee.get_inner_expression(),
-            Expression::StaticMemberExpression(member) if !member.optional && member.property.name == "read")
-        {
-            return false;
+    /// How a known resource follows the argument of `call`. The compiler passes a changed value on,
+    /// see `refine_resource_inputs`. It leaves `users.read(reactive(() => id))` to the resource.
+    /// Any other form, such as `const { read } = users; read(id)`, is a call like all others.
+    pub(super) fn request(&self, call: &CallExpression<'_>) -> Option<ReactiveCallKind> {
+        if self.passes_getter(call) {
+            Some(ReactiveCallKind::Resource)
+        } else {
+            is_request(call).then_some(ReactiveCallKind::ResourceRead)
         }
-        let Some(value) = call.arguments[0]
-            .as_expression()
-            .map(Expression::get_inner_expression)
-        else {
-            return false;
-        };
-        match value {
-            Expression::ObjectExpression(_)
-            | Expression::Identifier(_)
-            | Expression::StaticMemberExpression(_) => data_input(value),
-            _ => false,
-        }
+    }
+
+    /// Whether the argument is already a marked resource getter.
+    pub(super) fn passes_getter(&self, call: &CallExpression<'_>) -> bool {
+        let argument = call.arguments.first().and_then(Argument::as_expression);
+        argument.is_some_and(|argument| {
+            let span = argument.get_inner_expression().span();
+            self.resource_getters.contains(&(span.start, span.end))
+        })
     }
 }
 
@@ -449,12 +513,13 @@ impl<'a> Visit<'a> for ImportedInputReads<'_> {
 
 impl Builder<'_, '_> {
     pub(super) fn refine_resource_inputs(
-        &self,
+        &mut self,
         program: &Program<'_>,
         calls: &mut [CallFact],
         analysis: &ReactiveSymbolAnalysis,
         imports: &RuntimeImports,
         aliases: &StaticHookAliases,
+        contracts: &memo_side_effects::RuntimeCallContracts,
     ) -> BTreeMap<SourceSpan, fict_hir::ResourceInputPlan> {
         let mut snapshots = BTreeMap::new();
         if !calls
@@ -480,6 +545,11 @@ impl Builder<'_, '_> {
             }
         }
         propagate_reactive_symbols(&mut derived, &analysis.dependencies, |_| true);
+        let severity = if self.strict_guarantee {
+            DiagnosticSeverity::Error
+        } else {
+            DiagnosticSeverity::Warning
+        };
         for fact in calls
             .iter_mut()
             .filter(|fact| fact.reactive_kind == Some(ReactiveCallKind::ResourceRead))
@@ -487,7 +557,16 @@ impl Builder<'_, '_> {
             let AstKind::CallExpression(call) = semantic.nodes().get_node(fact.node).kind() else {
                 continue;
             };
-            let Some(argument) = call.arguments[0].as_expression() else {
+            // A read in an event or a plain helper takes a value at call time.
+            // Only the functions that emit ReadResource install a live argument.
+            if matches!(
+                self.functions[fact.owner.as_usize()].kind,
+                FunctionKind::Plain | FunctionKind::Module
+            ) {
+                fact.reactive_kind = Some(ReactiveCallKind::Resource);
+                continue;
+            }
+            let Some(argument) = call.arguments.first().and_then(Argument::as_expression) else {
                 continue;
             };
             let named = named_input_object(semantic, argument);
@@ -511,25 +590,49 @@ impl Builder<'_, '_> {
                     || reads_import(span.start..span.end)
                     || (self.functions[owner].kind == FunctionKind::Hook && parameter_input())
             };
-            let mut fields = Vec::new();
-            let tracked = resource_input_fields(
-                semantic.scoping(),
-                input,
-                &live,
-                &mut Vec::new(),
-                &mut fields,
-            );
-            if !tracked
-                && !named.is_some_and(|_| {
-                    resource_input_fields(
-                        semantic.scoping(),
-                        argument,
-                        &live,
-                        &mut Vec::new(),
-                        &mut Vec::new(),
+            let mut follows = |value: &Expression<'_>| {
+                // Function data is passed intact. Only the explicit reactive marker
+                // lets the resource invoke an argument as a getter.
+                if value.is_literal() || literal_members::callable(semantic, value).is_some() {
+                    return false;
+                }
+                let mut reads = InputReads {
+                    scoping: semantic.scoping(),
+                    live: &live,
+                    reads: false,
+                    once: false,
+                };
+                reads.visit_expression(value);
+                if !reads.reads
+                    && implicit_reads::lexical_reads(
+                        semantic,
+                        aliases,
+                        &analysis.reactive,
+                        value,
+                        false,
                     )
-                })
-            {
+                    .is_empty()
+                {
+                    return false;
+                }
+                if reads.once || memo_side_effects::has_effects(value, semantic, contracts) {
+                    self.diagnostics.push(
+                        Diagnostic::new(
+                            DiagnosticCode::new("FICT-R006").expect("diagnostic literal"),
+                            severity,
+                            "This resource argument cannot be evaluated again safely when its dependencies change.",
+                        )
+                        .with_primary_span(source_span(value.span()))
+                        .with_help("move the side effect out of the request, or pass untrack(() => value) for an intentional snapshot")
+                        .with_guarantee_class(GuaranteeClass::Fallback),
+                    );
+                    return false;
+                }
+                true
+            };
+            let mut fields = Vec::new();
+            let tracked = resource_input_fields(input, &mut follows, &mut Vec::new(), &mut fields);
+            if !(tracked || named.is_some() && follows(argument)) {
                 fact.reactive_kind = Some(ReactiveCallKind::Resource);
             } else if tracked && (!fields.is_empty() || named.is_some()) {
                 snapshots.insert(
@@ -569,53 +672,39 @@ fn named_input_object<'a>(
         }
         value = declaration.init.as_ref()?.get_inner_expression();
     }
-    (!seen.is_empty() && matches!(value, Expression::ObjectExpression(_)) && data_input(value))
+    (!seen.is_empty() && matches!(value, Expression::ObjectExpression(_)) && plain_input(value))
         .then_some(value)
 }
 
-fn resource_input_fields(
-    scoping: &Scoping,
-    expr: &Expression<'_>,
-    live: &impl Fn(SymbolId, Span) -> bool,
+/// Whether a field of the input follows a value. `snapshots` receives the paths of the fields that
+/// setup reads once.
+fn resource_input_fields<'a>(
+    input: &Expression<'a>,
+    follows: &mut impl FnMut(&Expression<'a>) -> bool,
     path: &mut Vec<usize>,
     snapshots: &mut Vec<Vec<usize>>,
 ) -> bool {
-    let value = expr.get_inner_expression();
-    if let Expression::ObjectExpression(object) = value {
+    let value = input.get_inner_expression();
+    if let Expression::ObjectExpression(object) = value
+        && has_request_fields(object)
+    {
         let mut tracked = false;
         for (index, entry) in object.properties.iter().enumerate() {
             if let OxcObjectPropertyKind::ObjectProperty(field) = entry {
                 path.push(index);
-                tracked |= resource_input_fields(scoping, &field.value, live, path, snapshots);
+                tracked |= resource_input_fields(&field.value, follows, path, snapshots);
                 path.pop();
             }
         }
         return tracked;
     }
-    if resource_field_is_live(scoping, value, live) {
+    if follows(value) {
         return true;
     }
     if !value.is_literal() {
         snapshots.push(path.clone());
     }
     false
-}
-
-fn resource_field_is_live(
-    scoping: &Scoping,
-    value: &Expression<'_>,
-    live: &impl Fn(SymbolId, Span) -> bool,
-) -> bool {
-    let value = value.get_inner_expression();
-    if let Expression::BinaryExpression(binary) = value {
-        return resource_field_is_live(scoping, &binary.left, live)
-            || resource_field_is_live(scoping, &binary.right, live);
-    }
-    let mut root = value;
-    while let Expression::StaticMemberExpression(member) = root {
-        root = member.object.get_inner_expression();
-    }
-    matches!(root, Expression::Identifier(id) if identifier_symbol(scoping, id).is_some_and(|symbol| live(symbol, value.span())))
 }
 
 impl ReactiveEscapeCollector<'_, '_, '_> {
@@ -626,7 +715,8 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         if argument.spread {
             return false;
         }
-        if data_input(argument.expression) && self.callback_captures(*argument).is_empty() {
+        // A request keeps its input, but the compiler passes the next value to it.
+        if self.callback_captures(*argument).is_empty() {
             return true;
         }
         let Expression::CallExpression(getter) = argument.expression.get_inner_expression() else {

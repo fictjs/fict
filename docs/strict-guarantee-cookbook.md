@@ -107,8 +107,13 @@ An effect inside the component that renders the element needs no such check.
 
 `resource.read` distinguishes ordinary function data from reactive argument
 getters. A compiled call such as `users.read(id)` or `posts.read({ resource: props.name })`
-tracks changes to that input. Create the resource view once in its owning
-component. Use an explicit getter for inputs that call functions:
+tracks changes to that input. Expressions such as `users.read(id + 1)` and
+`search.read(toQuery(filters))` work the same way. Keep the calculation free of side
+effects. For example, `users.read(id++)` would update its own input and reports
+`FICT-R006`. Use `users.read(untrack(() => id))` to keep the initial ID.
+
+Create the resource view once in its owning component. An explicit getter can also
+track state read inside a function from another module.
 
 <!-- strict-example: resource-getter -->
 

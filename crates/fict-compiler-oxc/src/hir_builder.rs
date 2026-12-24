@@ -105,7 +105,7 @@ mod dangerous_html;
 mod dynamic_properties;
 mod execution_state;
 mod explicit_snapshots;
-mod factory_callbacks;
+pub(crate) mod factory_callbacks;
 mod factory_exposure;
 mod function_abi;
 mod function_partition;
@@ -2446,6 +2446,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &reactive_symbols,
             &runtime_imports,
             &static_hook_aliases,
+            &memo_contracts,
         );
         // Return accessors were previously known only to emit-time read rewrites.
         // Seed the core dependency graph with their existing runtime representation
@@ -9635,13 +9636,15 @@ impl<'a> Visit<'a> for CallCollector<'_, '_> {
         let factory_host =
             self.factory_callbacks
                 .host(self.scoping, self.static_aliases, &call.callee);
+        let request = (factory_host == Some(runtime_callbacks::RuntimeCallbackHost::ResourceRead))
+            .then(|| self.factory_callbacks.request(call))
+            .flatten();
         let binding = direct_binding
             .or(namespace_reactive.map(|(binding, _)| binding))
             .or(imported_hook_member_binding)
             .or_else(|| {
-                (factory_host == Some(runtime_callbacks::RuntimeCallbackHost::ResourceRead))
-                    .then(|| static_alias_source_path(self.scoping, &call.callee))
-                    .flatten()
+                request?;
+                static_alias_source_path(self.scoping, &call.callee)
                     .and_then(|path| path.binding_root())
                     .and_then(|symbol| self.symbol_to_binding.get(&symbol).copied())
             });
@@ -9662,17 +9665,10 @@ impl<'a> Visit<'a> for CallCollector<'_, '_> {
                 runtime_reactive_call_classification(source, &name)
             })
             .or_else(|| {
-                (factory_host == Some(runtime_callbacks::RuntimeCallbackHost::ResourceRead))
-                    .then_some(RuntimeReactiveClassification {
-                        reactive_kind: Some(
-                            if self.factory_callbacks.needs_live_resource_read(call) {
-                                ReactiveCallKind::ResourceRead
-                            } else {
-                                ReactiveCallKind::Resource
-                            },
-                        ),
-                        creation_kind: None,
-                    })
+                request.map(|kind| RuntimeReactiveClassification {
+                    reactive_kind: Some(kind),
+                    creation_kind: None,
+                })
             });
         let reactive_kind =
             runtime_reactive.and_then(|classification| classification.reactive_kind);

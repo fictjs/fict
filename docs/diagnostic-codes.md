@@ -615,6 +615,11 @@ branches around value-only returns that have no supported form, and every reacti
 consumer too: a returned expression that mixes its value with hook calls, assignments, deletion or
 suspension reports `FICT-R006`.
 
+**Resource arguments.** A request such as `users.read(id + 1)` can evaluate its argument again
+when `id` changes. A write such as `users.read(id++)` or a helper that changes external state
+during that calculation would replay the write. Move the write outside the request. To pass the
+initial value explicitly, use `users.read(untrack(() => id))`.
+
 **Reassigned locals.** A `let` or `var` that is assigned outside such a statement is ordinary
 storage. It is reported when an assignment reads reactive state (`p = Math.min(p, 100)`), or runs
 only under a reactive condition (`active && (cls = 'on')`). The same is true for assignments in

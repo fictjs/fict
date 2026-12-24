@@ -336,12 +336,13 @@ for (const fineGrainedDom of [true, false]) {
   })
 }
 
-const compileRequests = (code, fineGrainedDom) => {
+const compileRequests = (code, fineGrainedDom = true) => {
   const result = native.transformSync({
     filename: '/requests.tsx',
     moduleKind: 'commonjs',
     options: { dev: false, strictGuarantee: true, fineGrainedDom },
-    code: `import { $state, Suspense, render } from 'fict'
+    code: `import { $state, $store, Suspense, render, untrack } from 'fict'
+      import { reactive } from 'fict/advanced'
       import { resource } from 'fict/plus'
       ${code}`,
   })
@@ -351,6 +352,137 @@ const compileRequests = (code, fineGrainedDom) => {
   )
   return result.code
 }
+
+test('a resource argument that would replay writes requires an explicit snapshot', () => {
+  const compile = (
+    input,
+    strictGuarantee,
+    body = 'const view = api.read(INPUT); return <p>{view.data}</p>',
+  ) =>
+    native.transformSync({
+      filename: '/request-writes.tsx',
+      options: { dev: false, strictGuarantee },
+      code: `import { $state, untrack } from 'fict'
+        import { resource } from 'fict/plus'
+        let calls=0;const key=value=>{calls++;return value}
+        const api=resource(async(_,value)=>value)
+        export function App(){let id=$state(1);${body.replace('INPUT', input)}}`,
+    })
+  for (const input of [
+    'id++',
+    '(calls++,id)',
+    'key(id)',
+    '(() => { calls++; return id })()',
+    '{ nested: { value: key(id) } }',
+    '{ [id]: ++calls }',
+    '[id, ++calls]',
+  ]) {
+    for (const strict of [true, false]) {
+      const result = compile(input, strict)
+      const report = result.diagnostics.find(d => d.code === 'FICT-R006')
+      assert.equal(report?.severity, strict ? 'error' : 'warning', input)
+      assert.match(report.help, /untrack/, input)
+      assert.equal(Boolean(result.code), !strict, input)
+      if (!strict) assert.doesNotMatch(result.code, /__fictReadLive/, input)
+    }
+  }
+  for (const [input, body] of [
+    ['untrack(() => key(id))'],
+    ['key(id)', 'return <button onClick={() => api.read(INPUT)} />'],
+  ]) {
+    const result = compile(input, true, body)
+    assert.ok(result.code, JSON.stringify(result.diagnostics))
+    assert.doesNotMatch(result.code, /__fictReadLive/)
+  }
+})
+
+// The argument, and the key of the request for an `id` and a flag.
+const requestArguments = [
+  ['id', id => id],
+  ['id + 1', id => id + 1],
+  ['`${id}/${on}`', (id, on) => `${id}/${on}`],
+  ['on ? id : 0', (id, on) => (on ? id : 0)],
+  ['none ?? id', id => id],
+  ['-id', id => -id],
+  ['letters[id]', id => 'abcd'[id]],
+  ["row['k']", id => id * 7],
+  ['row?.k', id => id * 7],
+  ['settings.size', id => id * 3],
+  ['label(id)', id => `#${id}`],
+  ['String(id)', id => String(id)],
+  ['id.toFixed(1)', id => id.toFixed(1)],
+  ['current()', id => `now ${id}`],
+  ['new Number(id).toFixed(2)', id => id.toFixed(2)],
+  ['numbers.filter(n => n !== id)', id => [1, 2, 3].filter(n => n !== id)],
+  ['[id, 1]', id => [id, 1]],
+  ['[...numbers, id]', id => [1, 2, 3, id]],
+  ['{ id }', id => ({ id })],
+  ['{ id: label(id), on }', (id, on) => ({ id: `#${id}`, on })],
+  ['{ ...row, id }', id => ({ k: id * 7, id })],
+  ['{ ...settings }', id => ({ size: id * 3 })],
+  ['{ [name]: id }', id => ({ field: id })],
+  ['on ? { id } : null', (id, on) => (on ? { id } : null)],
+  ['reactive(() => id * 2)', id => id * 2],
+  // Other fields and arguments are read once, in the order of the source.
+  ['{ id, at: tick() }', id => ({ id, at: 1 })],
+  ['{ first: { at: tick() }, id: label(id) }', id => ({ first: { at: 2 }, id: `#${id}` })],
+  ['{ id, first: untrack(() => id * 10 + tick()) }', id => ({ id, first: 13 })],
+  ['tick()', () => 4],
+  ['untrack(() => id)', () => 1],
+]
+
+for (const fineGrainedDom of [true, false]) {
+  const backend = fineGrainedDom ? 'DOM' : 'VNode'
+  for (const place of ['setup', 'a hook'])
+    test(`requests of ${place} follow every value that their argument reads in ${backend}`, async () => {
+      const values = `let id=$state(1),on=$state(false),none=$state(null);const row={k:id*7},settings=$store({size:3});
+        const current=()=>'now '+id;change=(nextId,nextOn)=>{id=nextId;on=nextOn;settings.size=nextId*3};`
+      const reads = requestArguments.map(([argument]) => `load.read(${argument})`)
+      const names = reads.map((_, index) => `r${index}`)
+      const setup = reads.map((read, index) => `const ${names[index]}=${read}`).join('\n')
+      const code = compileRequests(
+        `let ticks=0;const tick=()=>++ticks,label=value=>'#'+value;
+        const letters=['a','b','c','d'],numbers=[1,2,3],name='field';let change;
+        const load=resource(async(_,key)=>JSON.stringify(key));
+        ${place === 'setup' ? '' : `function useRequests(){${values}\n${setup}\nreturn {${names}}}`}
+        function App(){${place === 'setup' ? `${values}\n${setup}` : `const {${names}}=useRequests()`}
+          return <ol>{[${names.map(name => `${name}.data`)}].join('\\n')}</ol>}
+        let host;export function mount(el){host=el;return render(()=><main><button id="b" onClick={()=>change(2,true)}/>
+          <button id="c" onClick={()=>change(3,false)}/><App/></main>,el)}
+        export function observe(){return [host.querySelector('ol').textContent.split('\\n'),ticks]}`,
+        fineGrainedDom,
+      )
+      const trace = await executeDomCommonJs(code, {
+        mountExport: 'mount',
+        observeExport: 'observe',
+        steps: [
+          { kind: 'record', label: 'first' },
+          { kind: 'click', selector: '#b' },
+          { kind: 'record', label: 'second' },
+          { kind: 'click', selector: '#c' },
+          { kind: 'record', label: 'third' },
+        ],
+      })
+      const expected = [
+        [1, false],
+        [2, true],
+        [3, false],
+      ]
+      for (const [step, values] of expected.entries()) {
+        const [keys, ticks] = trace[step].value
+        for (const [index, [argument, key]] of requestArguments.entries())
+          assert.equal(keys[index], JSON.stringify(key(...values)), `${argument} for ${values}`)
+        assert.equal(ticks, 4)
+      }
+    })
+}
+
+test('a getter that the request gets stays as it is, so that older runtimes can call it', () => {
+  const code = compileRequests(`const load=resource(async(_,id)=>id);
+    export function App(){let id=$state(1);const user=load.read(reactive(()=>id));return <p onClick={()=>id++}>{user.data}</p>}`)
+  assert.match(code, /load\.read\([^;]*reactive\)?\(\(\) => id\(\)\)\);/)
+  assert.doesNotMatch(code, /__fictReadLive/)
+})
 
 // `READ` is a request for the current id, and its data is a text.
 const requestPlaces = {
