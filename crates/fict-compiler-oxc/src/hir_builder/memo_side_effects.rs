@@ -181,7 +181,7 @@ pub(super) fn collect(
         .collect()
 }
 
-fn first_side_effectful_callback<'a>(
+pub(super) fn first_side_effectful_callback<'a>(
     expression: &Expression<'a>,
     semantic: &Semantic<'a>,
     runtime_calls: &RuntimeCallContracts,

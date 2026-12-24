@@ -329,6 +329,60 @@ const compileRequests = (code, fineGrainedDom = true) => {
   return result.code
 }
 
+test('a known synchronous request getter cannot write its own dependencies', () => {
+  const compile = (body, strictGuarantee) =>
+    native.transformSync({
+      filename: '/request-getter-effects.tsx',
+      options: { dev: false, strictGuarantee },
+      code: `import { $state, $store } from 'fict'
+        import { reactive, createSignal } from 'fict/advanced'
+        import { resource } from 'fict/plus'
+        const api = resource(async (_, key) => key)
+        const begin = api.read
+        export function App(props) {
+          let id = $state(1)
+          const state = $store({ page: 1 }), value = createSignal(1)
+          function next() { return ++id }
+          ${body}
+          return <p>{view.data}</p>
+        }`,
+    })
+  for (const body of [
+    'const view = api.read(reactive(() => id < 3 ? id++ : id))',
+    'const view = api.read(reactive(() => id += 1))',
+    'const view = api.read(reactive(() => next()))',
+    'const view = begin(reactive(next))',
+    'const get = reactive(() => state.page++); const view = api.read(get); api.read(get)',
+    'const view = api.read(reactive(() => value(value() + 1)))',
+  ]) {
+    for (const strict of [true, false]) {
+      const result = compile(body, strict)
+      const issues = result.diagnostics.filter(d => d.message.includes('resource getter'))
+      assert.deepEqual(
+        issues.map(d => d.code),
+        ['FICT-R006'],
+        body,
+      )
+      assert.equal(issues[0].severity, strict ? 'error' : 'warning')
+      assert.equal(Boolean(result.code), !strict, body)
+    }
+  }
+  for (const body of [
+    'const view = api.read(reactive(() => { let key = id; return ++key }))',
+    'const view = api.read(reactive(() => { const keys = [id]; keys.push(2); return keys }))',
+    'const view = api.read(reactive(() => [id].map(x => x + 1)))',
+    'const view = props.api.read(reactive(() => id++))',
+  ]) {
+    const result = compile(body, true)
+    assert.deepEqual(
+      result.diagnostics.filter(d => d.severity === 'error'),
+      [],
+      body,
+    )
+    assert.ok(result.code, body)
+  }
+})
+
 test('a resource argument that would replay writes requires an explicit snapshot', () => {
   const compile = (
     input,

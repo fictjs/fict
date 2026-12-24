@@ -559,6 +559,48 @@ impl<'a> Visit<'a> for ImportedInputReads<'_> {
     }
 }
 
+/// A resource evaluates a marked getter itself, even when no input rewrite
+/// is needed. Only proven synchronous getters have this contract. Check the
+/// same function once if several views use it.
+fn resource_getter_effects<'a>(
+    semantic: &Semantic<'a>,
+    calls: &[CallFact],
+    imports: &RuntimeImports,
+    aliases: &StaticHookAliases,
+    contracts: &memo_side_effects::RuntimeCallContracts,
+) -> Vec<SourceSpan> {
+    let mut checked = BTreeSet::new();
+    calls
+        .iter()
+        .filter_map(|fact| {
+            if !matches!(
+                fact.reactive_kind,
+                Some(ReactiveCallKind::Resource | ReactiveCallKind::ResourceRead)
+            ) {
+                return None;
+            }
+            let AstKind::CallExpression(call) = semantic.nodes().get_node(fact.node).kind() else {
+                return None;
+            };
+            let input = call.arguments.first()?.as_expression()?;
+            let Expression::CallExpression(marker) = literal_members::stored(semantic, input)
+            else {
+                return None;
+            };
+            if !marks_getter(semantic.scoping(), aliases, imports, marker) {
+                return None;
+            }
+            let getter = marker.arguments[0].as_expression()?;
+            let function = literal_members::callable(semantic, getter)?;
+            invocation::synchronous(function)?;
+            if !checked.insert(function.node_id()) {
+                return None;
+            }
+            memo_side_effects::first_side_effectful_callback(getter, semantic, contracts)
+        })
+        .collect()
+}
+
 impl Builder<'_, '_> {
     pub(super) fn refine_resource_inputs(
         &mut self,
@@ -570,13 +612,30 @@ impl Builder<'_, '_> {
         contracts: &memo_side_effects::RuntimeCallContracts,
     ) -> BTreeMap<SourceSpan, fict_hir::ResourceInputPlan> {
         let mut snapshots = BTreeMap::new();
+        let semantic = self.semantic;
+        let severity = if self.strict_guarantee {
+            DiagnosticSeverity::Error
+        } else {
+            DiagnosticSeverity::Warning
+        };
+        for span in resource_getter_effects(semantic, calls, imports, aliases, contracts) {
+            self.diagnostics.push(
+                Diagnostic::new(
+                    DiagnosticCode::new("FICT-R006").expect("diagnostic literal"),
+                    severity,
+                    "This resource getter has side effects. Writing a dependency can trigger the getter again.",
+                )
+                .with_primary_span(span)
+                .with_help("move the side effect into an event handler or effect and return only the request key from the getter")
+                .with_guarantee_class(GuaranteeClass::Fallback),
+            );
+        }
         if !calls
             .iter()
             .any(|fact| fact.reactive_kind == Some(ReactiveCallKind::ResourceRead))
         {
             return snapshots;
         }
-        let semantic = self.semantic;
         let mut imported = ImportedInputReads {
             scoping: semantic.scoping(),
             imports,
@@ -593,11 +652,6 @@ impl Builder<'_, '_> {
             }
         }
         propagate_reactive_symbols(&mut derived, &analysis.dependencies, |_| true);
-        let severity = if self.strict_guarantee {
-            DiagnosticSeverity::Error
-        } else {
-            DiagnosticSeverity::Warning
-        };
         for fact in calls
             .iter_mut()
             .filter(|fact| fact.reactive_kind == Some(ReactiveCallKind::ResourceRead))

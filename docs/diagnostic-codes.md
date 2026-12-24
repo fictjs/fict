@@ -625,7 +625,10 @@ suspension reports `FICT-R006`.
 **Resource arguments.** A request such as `users.read(id + 1)` can evaluate its argument again
 when `id` changes. A write such as `users.read(id++)` or a helper that changes external state
 during that calculation would replay the write. Move the write outside the request. To pass the
-initial value explicitly, use `users.read(untrack(() => id))`.
+initial value explicitly, use `users.read(untrack(() => id))`. A synchronous getter passed
+to a known resource must also be free of side effects. In `users.read(reactive(() => id++))`,
+changing the ID can trigger the same getter again. Update the ID in an event handler and
+return `id` from the getter. The getter can still build and modify local data.
 
 **Reassigned locals.** A `let` or `var` that is assigned outside such a statement is ordinary
 storage. It is reported when an assignment reads reactive state (`p = Math.min(p, 100)`), or runs
