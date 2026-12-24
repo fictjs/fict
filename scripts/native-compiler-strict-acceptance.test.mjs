@@ -391,6 +391,53 @@ test('effects and memos may not read state only after they stopped tracking', ()
   assert.deepEqual(verdict(callback), [])
 })
 
+test('tracking follows synchronous helper calls and stops at deferred callbacks and await', () => {
+  const effect = body => `export function A(){
+    let n=$state(1), label=$state(0)
+    const get=()=>n, twice=()=>get()*2
+    const reader={get value(){return n}, read(){return get()}}
+    $effect(${body.includes('await') ? 'async ' : ''}()=>{${body}})
+    return <button onClick={()=>n++}>{label}</button>
+  }`
+  for (const body of [
+    'Promise.resolve().then(()=>{label=get()})',
+    'queueMicrotask(()=>{label=twice()})',
+    'setTimeout(()=>{label=reader.read()},1)',
+    'queueMicrotask(()=>{label=reader.value})',
+    'const never=()=>get();queueMicrotask(()=>{label=get()})',
+    'untrack(()=>get());queueMicrotask(()=>{label=get()})',
+    '[].forEach(()=>get());queueMicrotask(()=>{label=get()})',
+    'await 0;label=get()',
+    'await 0;label=twice()',
+    'await 0;label=reader.value',
+    'const read=async()=>{await 0;label=get()};void read()',
+  ])
+    assert.ok(verdict(effect(body)).includes('FICT-R005'), body)
+  for (const body of [
+    'void get();Promise.resolve().then(()=>{label=get()})',
+    'void n;queueMicrotask(()=>{label=get()})',
+    '(()=>get())();queueMicrotask(()=>{label=get()})',
+    '[1].forEach(()=>get());queueMicrotask(()=>{label=get()})',
+    '[1].map(get);queueMicrotask(()=>{label=n})',
+    'const call=f=>f();call(get);queueMicrotask(()=>{label=n})',
+    'void reader.value;setTimeout(()=>{label=twice()},1)',
+    'const before=get();await 0;label=before',
+    'void get();await 0;label=twice()',
+    'await 0;label=untrack(get)',
+    'const read=async()=>{void get();await 0;label=get()};void read()',
+  ])
+    assert.deepEqual(verdict(effect(body)), [], body)
+  const named = `export function A(){
+    let n=$state(1),label=$state(0)
+    const get=()=>n
+    const schedule=()=>{Promise.resolve().then(()=>{label=get()})}
+    $effect(schedule)
+    return <button onClick={()=>n++}>{label}</button>
+  }`
+  assert.ok(verdict(named).includes('FICT-R005'))
+  assert.deepEqual(verdict(named.replace('Promise.resolve()', 'void get();Promise.resolve()')), [])
+})
+
 test('setup may not keep a value that other code read from state', async () => {
   for (const row of [
     ['', 'const v=lib.call(()=>n)', 'v', '1', '2'],

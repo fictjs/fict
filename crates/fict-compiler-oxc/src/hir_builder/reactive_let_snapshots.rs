@@ -191,6 +191,7 @@ impl Builder<'_, '_> {
             receivers: std::cell::OnceCell::new(),
             jumps: std::cell::OnceCell::new(),
             awaits: std::cell::OnceCell::new(),
+            tracked_bodies: std::cell::OnceCell::new(),
             ordered: &self.ordered_declarations,
             semantic: self.semantic,
             owned_calls,
@@ -515,6 +516,8 @@ struct LetSnapshots<'s, 'a> {
     jumps: std::cell::OnceCell<Vec<NodeId>>,
     /// The expressions and loops that suspend each async function.
     awaits: std::cell::OnceCell<BTreeMap<NodeId, Vec<NodeId>>>,
+    /// Tracked callback expressions by the function they invoke, including named callbacks.
+    tracked_bodies: std::cell::OnceCell<BTreeMap<NodeId, &'a Expression<'a>>>,
     /// Declarations that keep setup order instead of becoming derived values.
     ordered: &'s BTreeSet<NodeId>,
     semantic: &'s Semantic<'a>,

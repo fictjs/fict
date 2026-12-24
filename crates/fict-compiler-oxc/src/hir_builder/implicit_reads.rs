@@ -1220,6 +1220,8 @@ struct LexicalCaptures<'a, 's> {
     aliases: &'s StaticHookAliases,
     roots: &'s BTreeSet<SymbolId>,
     captured: BTreeSet<SymbolId>,
+    /// Late-read analysis needs the exact references reached by this invocation.
+    sites: Option<ReadSites<'s>>,
     arguments: invocation::Callbacks<'a>,
     followed: BTreeSet<(NodeId, invocation::Site)>,
     pending: Vec<(NodeId, invocation::Site)>,
@@ -1227,6 +1229,11 @@ struct LexicalCaptures<'a, 's> {
     /// Whether to skip the reads of JSX bindings, which stay live after the evaluation.
     skip_bindings: bool,
     invoked: bool,
+}
+
+struct ReadSites<'s> {
+    references: &'s mut Vec<(SymbolId, NodeId)>,
+    skip: &'s dyn Fn(NodeId) -> bool,
 }
 
 /// Collect reads at the evaluation site and/or inside the synchronous functions it calls.
@@ -1274,7 +1281,33 @@ pub(super) fn body_reads<'a>(
     roots: &BTreeSet<SymbolId>,
     function: AstKind<'a>,
 ) -> BTreeSet<SymbolId> {
-    scan_reads(semantic, aliases, roots, true, |scan| match function {
+    scan_reads(semantic, aliases, roots, true, |scan| {
+        visit_body(scan, function)
+    })
+}
+
+/// Follow only functions that the body invokes. Skipping an expression also
+/// excludes the helpers that would be called from it, wherever they are defined.
+pub(super) fn body_read_sites<'a>(
+    semantic: &Semantic<'a>,
+    aliases: &StaticHookAliases,
+    roots: &BTreeSet<SymbolId>,
+    function: AstKind<'a>,
+    skip: &dyn Fn(NodeId) -> bool,
+) -> Vec<(SymbolId, NodeId)> {
+    let mut references = Vec::new();
+    scan_reads(semantic, aliases, roots, true, |scan| {
+        scan.sites = Some(ReadSites {
+            references: &mut references,
+            skip,
+        });
+        visit_body(scan, function);
+    });
+    references
+}
+
+fn visit_body<'a>(scan: &mut LexicalCaptures<'a, '_>, function: AstKind<'a>) {
+    match function {
         AstKind::ArrowFunctionExpression(function) => {
             scan.visit_formal_parameters(&function.params);
             scan.visit_function_body(&function.body);
@@ -1286,21 +1319,22 @@ pub(super) fn body_reads<'a>(
             }
         }
         _ => {}
-    })
+    }
 }
 
-fn scan_reads<'a>(
-    semantic: &Semantic<'a>,
-    aliases: &StaticHookAliases,
-    roots: &BTreeSet<SymbolId>,
+fn scan_reads<'a, 's>(
+    semantic: &'s Semantic<'a>,
+    aliases: &'s StaticHookAliases,
+    roots: &'s BTreeSet<SymbolId>,
     include_direct: bool,
-    start: impl FnOnce(&mut LexicalCaptures<'a, '_>),
+    start: impl FnOnce(&mut LexicalCaptures<'a, 's>),
 ) -> BTreeSet<SymbolId> {
     let mut scan = LexicalCaptures {
         semantic,
         aliases,
         roots,
         captured: BTreeSet::new(),
+        sites: None,
         arguments: invocation::Callbacks::with_writes(&aliases.member_writes),
         followed: BTreeSet::new(),
         pending: Vec::new(),
@@ -1312,7 +1346,17 @@ fn scan_reads<'a>(
     scan.invoked = true;
     while let Some((node, site)) = scan.pending.pop() {
         let target = semantic.nodes().get_node(node).kind();
-        if let Some((params, body)) = invocation::synchronous(target) {
+        let body = match target {
+            // Async helpers run synchronously until they suspend.
+            AstKind::ArrowFunctionExpression(f) if scan.sites.is_some() => {
+                Some((&*f.params, &*f.body))
+            }
+            AstKind::Function(f) if scan.sites.is_some() && !f.generator => {
+                f.body.as_deref().map(|body| (&*f.params, body))
+            }
+            _ => invocation::synchronous(target),
+        };
+        if let Some((params, body)) = body {
             for (value, site) in invocation::parameters(
                 &mut scan,
                 |v| &mut v.arguments,
@@ -1448,7 +1492,11 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
             && let Some(symbol) = reference.symbol_id()
             && self.roots.contains(&symbol)
         {
-            self.captured.insert(symbol);
+            if let Some(sites) = &mut self.sites {
+                sites.references.push((symbol, identifier.node_id()));
+            } else {
+                self.captured.insert(symbol);
+            }
         }
     }
 
@@ -1511,6 +1559,13 @@ impl<'a> Visit<'a> for LexicalCaptures<'a, '_> {
     }
 
     fn visit_expression(&mut self, expression: &Expression<'a>) {
+        if self
+            .sites
+            .as_ref()
+            .is_some_and(|sites| (sites.skip)(expression.node_id()))
+        {
+            return;
+        }
         // An array inserts its elements again when it is shown again, but a fragment is empty by
         // then. Only reading the state that it depends on creates a new one.
         let skipped = self.skip_bindings;

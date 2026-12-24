@@ -94,24 +94,19 @@ impl<'a> LetSnapshots<'_, 'a> {
                 }
             }
         }
-        for &symbol in &self.roots {
-            let late: Vec<_> = self
-                .semantic
-                .symbol_references(symbol)
-                .map(|reference| (reference.is_read(), reference.node_id()))
-                .filter(|&(read, node)| {
-                    read && self.follows_await(node, &mut BTreeSet::new())
-                        && self.needs_value(symbol, node)
-                })
-                .collect();
-            if late.is_empty() || !self.can_change(symbol) {
-                continue;
-            }
-            for (_, node) in late {
-                let span = self.semantic.nodes().get_node(node).kind().span();
-                for tracked in self.tracking_callbacks(node) {
-                    let known = self.state_read_by(tracked, true);
-                    let state = self.state_behind([(symbol, self.member(symbol, node))].into());
+        // A helper may run before suspension in one effect and only after it
+        // in another. Check each tracked callback with and without its continuation.
+        if !self.awaits().is_empty() {
+            for callback in self.tracked_bodies().values() {
+                let early = self.read_sites(callback, true);
+                let all = self.read_sites(callback, false);
+                if all.is_subset(&early) {
+                    continue;
+                }
+                let known = self.states_at(early.iter().copied());
+                for &(symbol, node) in all.difference(&early) {
+                    let span = self.semantic.nodes().get_node(node).kind().span();
+                    let state = self.states_at([(symbol, node)]);
                     let missing = state.into_iter().filter(|state| !covers(&known, state));
                     let entry = found.entry((span.start, span.end)).or_default();
                     entry.0 = LatePlace::Continuation;
@@ -189,6 +184,25 @@ impl<'a> LetSnapshots<'_, 'a> {
             )
     }
 
+    fn tracked_bodies(&self) -> &BTreeMap<NodeId, &'a Expression<'a>> {
+        self.tracked_bodies.get_or_init(|| {
+            self.semantic
+                .nodes()
+                .iter()
+                .filter_map(|node| {
+                    let AstKind::CallExpression(call) = node.kind() else {
+                        return None;
+                    };
+                    let callback = call.arguments.first()?.as_expression()?;
+                    if !self.tracks_callback(call) {
+                        return None;
+                    }
+                    Some((callable(self.semantic, callback)?.node_id(), callback))
+                })
+                .collect()
+        })
+    }
+
     /// The effect and memo callbacks that run `node`, before or after an `await`.
     pub(super) fn tracking_callbacks(&self, node: NodeId) -> Vec<&'a Expression<'a>> {
         let mut found = Vec::new();
@@ -201,14 +215,8 @@ impl<'a> LetSnapshots<'_, 'a> {
             if !seen.insert(function) {
                 continue;
             }
-            let (value, parent) = outer(self.semantic, function);
-            if let AstKind::CallExpression(call) = parent
-                && let Some(callback) = call.arguments.first().and_then(Argument::as_expression)
-                && callback.node_id() == value
-                && self.tracks_callback(call)
-            {
+            if let Some(&callback) = self.tracked_bodies().get(&function) {
                 found.push(callback);
-                continue;
             }
             let calls = self.calls_of(function);
             pending.extend(calls.into_iter().map(|(call, _)| call.node_id()));
@@ -223,32 +231,32 @@ impl<'a> LetSnapshots<'_, 'a> {
         function: &Expression<'a>,
         tracked: bool,
     ) -> BTreeSet<State> {
-        let nodes = self.semantic.nodes();
-        let mut reads = BTreeSet::new();
-        for body in self.functions_run_by(function) {
-            let symbols =
-                implicit_reads::body_reads(self.semantic, self.aliases, &self.roots, body);
-            let references = symbols
+        self.states_at(self.read_sites(function, tracked))
+    }
+
+    fn read_sites(&self, function: &Expression<'a>, tracked: bool) -> BTreeSet<(SymbolId, NodeId)> {
+        let Some(body) = callable(self.semantic, function) else {
+            return BTreeSet::new();
+        };
+        let skip = |node| {
+            tracked
+                && !self.awaits().is_empty()
+                && owner(self.semantic, node)
+                    .is_some_and(|function| self.suspended_before(function, node))
+        };
+        implicit_reads::body_read_sites(self.semantic, self.aliases, &self.roots, body, &skip)
+            .into_iter()
+            .filter(|&(symbol, node)| self.can_change(symbol) && self.needs_value(symbol, node))
+            .collect()
+    }
+
+    fn states_at(&self, reads: impl IntoIterator<Item = (SymbolId, NodeId)>) -> BTreeSet<State> {
+        self.state_behind(
+            reads
                 .into_iter()
-                .filter(|&symbol| self.can_change(symbol))
-                .flat_map(|symbol| {
-                    self.semantic
-                        .symbol_references(symbol)
-                        .filter(|reference| reference.is_read())
-                        .map(move |reference| (symbol, reference.node_id()))
-                });
-            reads.extend(
-                references
-                    .filter(|&(symbol, node)| {
-                        body.span()
-                            .contains_inclusive(nodes.get_node(node).kind().span())
-                            && self.needs_value(symbol, node)
-                            && !(tracked && self.follows_await(node, &mut BTreeSet::new()))
-                    })
-                    .map(|(symbol, node)| (symbol, self.member(symbol, node))),
-            );
-        }
-        self.state_behind(reads)
+                .map(|(symbol, node)| (symbol, self.member(symbol, node)))
+                .collect(),
+        )
     }
 
     /// The state that decides the given values. A derived value changes only with its inputs.
@@ -284,6 +292,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         let nodes = self.semantic.nodes();
         implicit_reads::lexical_reads(self.semantic, self.aliases, &self.roots, init, true)
             .into_iter()
+            .filter(|&symbol| self.can_change(symbol))
             .flat_map(|symbol| {
                 let mut members: Vec<_> = self
                     .semantic
@@ -352,26 +361,10 @@ impl<'a> LetSnapshots<'_, 'a> {
         matches!(parent, AstKind::CallExpression(call) if call.callee.node_id() == value)
     }
 
-    /// The local functions that running `function` runs, itself included.
-    fn functions_run_by(&self, function: &Expression<'a>) -> Vec<AstKind<'a>> {
-        let nodes = self.semantic.nodes();
-        let mut functions: Vec<_> = callable(self.semantic, function).into_iter().collect();
-        let mut next = 0;
-        while let Some(function) = functions.get(next).copied() {
-            next += 1;
-            for node in nodes.iter() {
-                if let AstKind::CallExpression(call) = node.kind()
-                    && function.span().contains_inclusive(call.span)
-                    && let Some(callee) = callable(self.semantic, &call.callee)
-                    && !functions
-                        .iter()
-                        .any(|known| known.node_id() == callee.node_id())
-                {
-                    functions.push(callee);
-                }
-            }
-        }
-        functions
+    fn suspended_before(&self, function: NodeId, node: NodeId) -> bool {
+        self.awaits()
+            .get(&function)
+            .is_some_and(|awaits| awaits.iter().any(|&point| self.precedes(point, node)))
     }
 
     /// Whether an `await` always suspends the code before it reaches `node`.
@@ -382,11 +375,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         if !seen.insert(function) {
             return false;
         }
-        if self
-            .awaits()
-            .get(&function)
-            .is_some_and(|awaits| awaits.iter().any(|&point| self.precedes(point, node)))
-        {
+        if self.suspended_before(function, node) {
             return true;
         }
         // `rows.filter(row => row.name === query)` after the `await`
