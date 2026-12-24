@@ -102,7 +102,9 @@ export interface ResourceOptions<T, Args> {
    * Custom cache key. Can be a static value or a function that computes
    * the key from the args. If not provided, args are used as the key.
    */
-  key?: unknown | ((args: Args) => unknown)
+  // Spell out unknown so TypeScript retains the callback's contextual type
+  // while still accepting opaque static keys, including null and undefined.
+  key?: ((args: Args) => unknown) | NonNullable<unknown> | null | undefined
 
   /**
    * The fetcher function that performs the async data retrieval.

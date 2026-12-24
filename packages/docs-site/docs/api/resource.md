@@ -143,7 +143,7 @@ The fields are live getters. While stale-while-revalidate is fetching, cached da
 ```ts
 interface ResourceOptions<T, Args> {
   fetch: (ctx: { signal: AbortSignal }, args: Args) => Promise<T>
-  key?: unknown | ((args: Args) => unknown)
+  key?: ((args: Args) => unknown) | NonNullable<unknown> | null | undefined
   suspense?: boolean
   reset?: unknown | (() => unknown)
   cache?: ResourceCacheOptions
@@ -154,6 +154,16 @@ interface ResourceOptions<T, Args> {
 - `suspense` makes `data` throw a Suspense token while the initial value is pending.
 - `reset` clears the current value when its static value or explicitly reactive getter changes.
 - The fetcher's `AbortSignal` is aborted when superseded work must be cancelled.
+
+For TypeScript to infer the parameter of `key`, put the typed fetcher first.
+You can also specify `resource<User, number>({...})` to write the options in either order.
+
+```ts
+const labels = resource({
+  fetch: async (_, id: number) => String(id),
+  key: id => id.toFixed(),
+})
+```
 
 ## Cache options
 

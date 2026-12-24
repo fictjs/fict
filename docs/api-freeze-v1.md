@@ -1081,6 +1081,7 @@ with `declare module 'fict/jsx-runtime' { namespace JSX { … } }`.
 | Export     | Category  | Tier |
 | ---------- | --------- | ---- |
 | `$store`   | Store     | 1    |
+| `$memo`    | Memo      | 1    |
 | `resource` | Async     | 1    |
 | `lazy`     | Lazy load | 1    |
 
@@ -1116,17 +1117,21 @@ export interface ResourceResult<T> {
 export interface ResourceCacheOptions {
   /** Cache mode: 'memory' uses memory cache; 'none' disables cache */
   mode?: 'memory' | 'none'
+  /** SSR cache ownership. Defaults to a separate cache per request. */
+  scope?: 'request' | 'shared'
   /** Cache TTL in milliseconds */
   ttlMs?: number
   /** Serve stale data while refreshing in background */
   staleWhileRevalidate?: boolean
   /** Whether to cache error results */
   cacheErrors?: boolean
+  /** Maximum cached entries. Defaults to 256. */
+  maxEntries?: number
 }
 
 export interface ResourceOptions<T, Args> {
   /** Custom cache key (value or function) */
-  key?: unknown | ((args: Args) => unknown)
+  key?: ((args: Args) => unknown) | NonNullable<unknown> | null | undefined
   /** Async fetcher */
   fetch: (ctx: { signal: AbortSignal }, args: Args) => Promise<T>
   /** Enable Suspense mode */

@@ -22,7 +22,7 @@ export { createMemo as $memo } from '@fictjs/runtime'
 // ============================================================================
 
 export { resource } from './resource'
-export type { ResourceResult, ResourceOptions, ResourceCacheOptions } from './resource'
+export type { Resource, ResourceResult, ResourceOptions, ResourceCacheOptions } from './resource'
 
 // ============================================================================
 // Lazy Loading

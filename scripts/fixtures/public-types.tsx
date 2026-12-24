@@ -22,7 +22,7 @@ import {
 import { createAsyncMemo, createSignal, nonReactive, type AsyncContext } from 'fict/advanced'
 import type {} from 'fict/jsx-dev-runtime'
 import type {} from 'fict/jsx-runtime'
-import { lazy } from 'fict/plus'
+import { lazy, resource, type Resource, type ResourceOptions, type ResourceResult } from 'fict/plus'
 import { $async as slimAsync } from 'fict/slim'
 
 type Equal<A, B> =
@@ -286,6 +286,39 @@ export const definitions = [1, 2].map(id => (
 
 interface User {
   name: string
+}
+
+export function resourceTypes(staticKey: unknown) {
+  const users = resource({
+    fetch: async (_, id: number) => ({ name: String(id) }),
+    key: id => {
+      expectTrue<Equal<typeof id, number>>()
+      return id.toFixed()
+    },
+  })
+  const query: Resource<User, number> = users
+  const result: ResourceResult<User> = query.read(1)
+  expectTrue<Equal<typeof result.data, User | undefined>>()
+  // @ts-expect-error A parameterized resource needs its argument.
+  users.read()
+
+  const options: ResourceOptions<User, number> = {
+    key: id => id.toFixed(),
+    fetch: async (_, id) => ({ name: String(id) }),
+  }
+  resource<User, number>({
+    // @ts-expect-error The key callback receives a number, not a string.
+    key: id => id.toUpperCase(),
+    fetch: options.fetch,
+  })
+  for (const key of [null, undefined, 0, false, '', { id: 1 }, staticKey]) {
+    resource({ ...options, key })
+  }
+  const fixedKey = resource({ key: () => 1, fetch: async (_, id: number) => id })
+  fixedKey.read(2)
+  const health = resource(async () => true)
+  health.prefetch()
+  return health.read().data
 }
 
 // The next invocation receives this invocation's result as its previous value.
