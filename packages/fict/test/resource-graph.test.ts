@@ -13,6 +13,7 @@ import {
 } from '@fictjs/runtime'
 import { __resetReactiveState, createConditional } from '@fictjs/runtime/internal'
 import { resource, type ResourceResult } from '../src/resource'
+import { $store } from '../src/store'
 
 const disposers: (() => void)[] = []
 afterEach(() => {
@@ -253,6 +254,60 @@ describe('Resource async graph integration', () => {
     expect(owner.value.error).toBeUndefined()
     expect(calls).toBe(3)
   })
+
+  it('replaces a pending request when nested store fields change under a fixed cache key', async () => {
+    const args = $store({ filters: { page: 1 } })
+    const pages: number[] = []
+    const signals: AbortSignal[] = []
+    const first = deferred<number>()
+    const query = resource<number, typeof args>({
+      key: 'users',
+      fetch: async ({ signal }, input) => {
+        signals.push(signal)
+        pages.push(input.filters.page)
+        return input.filters.page === 1 ? first.promise : input.filters.page
+      },
+    })
+    const reader = createRoot(() => query.read(args))
+    disposers.push(reader.dispose)
+    args.filters.page = 2
+    await drain()
+    expect(pages).toEqual([1, 2])
+    expect(signals[0]!.aborted).toBe(true)
+    expect(reader.value.data).toBe(2)
+    first.resolve(1)
+    await drain()
+    expect(reader.value.data).toBe(2)
+  })
+
+  it.each(['read', 'prefetch', 'mutate'])(
+    'compares a custom key against the arguments saved at %s time',
+    async operation => {
+      const args = { id: 'users', pages: [1] }
+      const pages: number[] = []
+      const query = resource<number, typeof args>({
+        key: input => input.id,
+        fetch: async (_, input) => {
+          pages.push(input.pages[0]!)
+          return input.pages[0]!
+        },
+      })
+      if (operation === 'mutate') query.mutate(args, 1)
+      else if (operation === 'prefetch') query.prefetch(args)
+      else disposers.push(createRoot(() => query.read(args)).dispose)
+      await drain()
+      args.pages[0] = 2
+      const reader = createRoot(() => query.read(args))
+      disposers.push(reader.dispose)
+      await drain()
+      expect(reader.value.data).toBe(2)
+      const same = createRoot(() => query.read({ pages: [2], id: 'users' }))
+      disposers.push(same.dispose)
+      await drain()
+      expect(same.value.data).toBe(2)
+      expect(pages).toEqual(operation === 'mutate' ? [2] : [1, 2])
+    },
+  )
 
   it('replaces an in-flight generation when the explicit reset token changes', async () => {
     const requests = [deferred<string>(), deferred<string>()]

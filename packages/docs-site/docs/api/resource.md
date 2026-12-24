@@ -150,7 +150,9 @@ interface ResourceOptions<T, Args> {
 }
 ```
 
-- `key` overrides request identity. Plain-data keys are structurally normalized.
+- `key` selects a cache entry. When two reads share a custom key, a change to
+  plain-data arguments still starts a fresh request, even if you edited the same
+  object in place. Equal plain-data arguments reuse the current request.
 - `suspense` makes `data` throw a Suspense token while the initial value is pending.
 - `reset` clears the current value when its static value or explicitly reactive getter changes.
 - The fetcher's `AbortSignal` is aborted when superseded work must be cancelled.

@@ -193,7 +193,7 @@ export type ResourceStatus = 'idle' | 'pending' | 'success' | 'error'
  * @typeParam Args - The type of arguments passed to the fetcher
  * @internal
  */
-interface ResourceEntry<T, Args> {
+interface ResourceEntry<T> {
   /** Async graph state; cache policy owns its transport and lifetime. */
   source: AsyncSource<T>
   /** No-cache work is owned by readers, prefetches and suspended replay. */
@@ -209,8 +209,8 @@ interface ResourceEntry<T, Args> {
   revalidating: boolean
   /** Compatibility facade for synchronous setup reads using legacy replay. */
   legacyPending: { generation: number; token: PromiseLike<void> } | undefined
-  /** Last used arguments for change detection */
-  lastArgs: Args | undefined
+  /** Input identity at the time of the last custom-keyed request or mutation. */
+  lastArgsKey: unknown
   /** Last seen version for change detection */
   lastVersion: number
   /** Last reset token value for change detection */
@@ -254,7 +254,7 @@ function legacyCleanup(release: (() => void) | undefined): () => void {
 
 // Cached requests need no lease (undefined). Only a synchronously
 // revoked no-cache lease (null) should prevent the request.
-function ownPrefetch<T, Args>(entry: ResourceEntry<T, Args>): (() => void) | undefined | null {
+function ownPrefetch<T>(entry: ResourceEntry<T>): (() => void) | undefined | null {
   const release = entry.retain?.()
   if (!release) return
   let finish: (() => void) | undefined | null
@@ -282,8 +282,8 @@ function releasePrefetches(flight: ResourceFlight): void {
 
 // A disposed result or an externally retained abort signal may outlive
 // the last reader. Drop inputs needed only to compare live generations.
-function disposeEntry<T, Args>(entry: ResourceEntry<T, Args>): void {
-  entry.lastArgs = undefined
+function disposeEntry<T>(entry: ResourceEntry<T>): void {
+  entry.lastArgsKey = undefined
   entry.lastReset = undefined
   entry.legacyPending = undefined
   entry.source.dispose()
@@ -433,7 +433,7 @@ export function resource<T, Args = void>(
   const cacheOptions: ResourceCacheOptions =
     typeof optionsOrFetcher === 'object' ? (optionsOrFetcher.cache ?? {}) : {}
   const resolvedCacheOptions = { ...defaultCacheOptions, ...cacheOptions }
-  type Cache = Map<unknown, ResourceEntry<T, Args>>
+  type Cache = Map<unknown, ResourceEntry<T>>
   type SSRSession = NonNullable<ReturnType<typeof __fictGetCurrentSSRSession>>
 
   const sharedCache: Cache = new Map()
@@ -475,6 +475,11 @@ export function resource<T, Args = void>(
 
   const hasCustomKey = typeof optionsOrFetcher === 'object' && optionsOrFetcher.key !== undefined
 
+  // An argument object (including a store) may change in place. Comparing
+  // that object with itself on the next read would lose the previous input.
+  // The default cache key already captures this information.
+  const captureArgsKey = (args: Args) => (hasCustomKey ? structuralArgsKey(args) : undefined)
+
   const computeKey = (argsValue: Args): unknown => {
     if (hasCustomKey) {
       const key = (optionsOrFetcher as ResourceOptions<T, Args>).key
@@ -494,7 +499,7 @@ export function resource<T, Args = void>(
     return reset
   }
 
-  const evictOverflowEntries = (cache: Cache, protectedEntry?: ResourceEntry<T, Args>) => {
+  const evictOverflowEntries = (cache: Cache, protectedEntry?: ResourceEntry<T>) => {
     const maxEntries = resolvedCacheOptions.maxEntries
     if (!Number.isFinite(maxEntries) || maxEntries <= 0) return
     if (cache.size <= maxEntries) return
@@ -509,7 +514,7 @@ export function resource<T, Args = void>(
     }
   }
 
-  const ensureEntry = (cache: Cache, key: unknown): ResourceEntry<T, Args> => {
+  const ensureEntry = (cache: Cache, key: unknown): ResourceEntry<T> => {
     let state = cache.get(key)
     if (state) {
       // Refresh recency so eviction drops the least-recently-used entries.
@@ -523,7 +528,7 @@ export function resource<T, Args = void>(
       version: createSignal(0),
       revalidating: false,
       legacyPending: undefined,
-      lastArgs: undefined,
+      lastArgsKey: undefined,
       lastVersion: -1,
       lastReset: undefined,
       expiresAt: undefined,
@@ -557,14 +562,14 @@ export function resource<T, Args = void>(
     return state
   }
 
-  const isExpired = (entry: ResourceEntry<T, Args>): boolean => {
+  const isExpired = (entry: ResourceEntry<T>): boolean => {
     if (resolvedCacheOptions.mode === 'none') return true
     if (!Number.isFinite(resolvedCacheOptions.ttlMs)) return false
     if (entry.expiresAt === undefined) return false
     return entry.expiresAt <= Date.now()
   }
 
-  const markExpiry = (entry: ResourceEntry<T, Args>) => {
+  const markExpiry = (entry: ResourceEntry<T>) => {
     if (resolvedCacheOptions.mode === 'none') {
       entry.expiresAt = Date.now() - 1
       return
@@ -574,12 +579,12 @@ export function resource<T, Args = void>(
       : undefined
   }
 
-  const hasData = (entry: ResourceEntry<T, Args>) => {
+  const hasData = (entry: ResourceEntry<T>) => {
     const state = entry.source.peek()
     return state.hasValue && state.status !== 'errored'
   }
 
-  const legacyToken = (entry: ResourceEntry<T, Args>): PromiseLike<void> => {
+  const legacyToken = (entry: ResourceEntry<T>): PromiseLike<void> => {
     const snapshot = entry.source.peek()
     if (!snapshot.pending) throw new Error('[fict] Resource has no pending generation.')
     if (entry.legacyPending?.generation === snapshot.generation) return entry.legacyPending.token
@@ -616,7 +621,7 @@ export function resource<T, Args = void>(
 
   const startFetch = (
     cache: Cache,
-    entry: ResourceEntry<T, Args>,
+    entry: ResourceEntry<T>,
     args: Args,
     options: {
       isRevalidating?: boolean
@@ -683,7 +688,7 @@ export function resource<T, Args = void>(
     observeRequest(request, slot)
   }
 
-  const invalidateEntry = (entry: ResourceEntry<T, Args>) => {
+  const invalidateEntry = (entry: ResourceEntry<T>) => {
     entry.inFlight?.cancel()
     disposeEntry(entry)
     entry.version(untrack(() => entry.version()) + 1)
@@ -717,7 +722,7 @@ export function resource<T, Args = void>(
     if (!usableData) {
       const prefetch = ownPrefetch(entry)
       if (prefetch === null) return
-      entry.lastArgs = args
+      entry.lastArgsKey = untrack(() => captureArgsKey(args))
       entry.lastVersion = untrack(() => entry.version())
       startFetch(cache, entry, args, { prefetch })
     }
@@ -733,6 +738,7 @@ export function resource<T, Args = void>(
     const hasKeyOverride = !!options && Object.prototype.hasOwnProperty.call(options, 'key')
     const key = hasKeyOverride ? structuralArgsKey(options.key) : computeKey(args)
     const entry = ensureEntry(cache, key)
+    const argsKey = untrack(() => captureArgsKey(args))
     const previous = entry.source.peek()
     const prevValue =
       previous.hasValue && previous.status !== 'errored' ? previous.value : undefined
@@ -744,7 +750,7 @@ export function resource<T, Args = void>(
     entry.revalidating = false
     entry.source.resolve(generation, nextValue)
     markExpiry(entry)
-    entry.lastArgs = args
+    entry.lastArgsKey = argsKey
     entry.lastVersion = untrack(() => entry.version())
 
     if (options?.revalidate) {
@@ -758,7 +764,7 @@ export function resource<T, Args = void>(
       // after the synchronous SSR session stack has unwound, but they still
       // belong to the request that created this read.
       const cache = resolveCache()
-      const entryRef = createSignal<ResourceEntry<T, Args> | null>(null)
+      const entryRef = createSignal<ResourceEntry<T> | null>(null)
 
       createEffect(() => {
         const args = readArgs(argsAccessor)
@@ -777,9 +783,8 @@ export function resource<T, Args = void>(
         // under one key; compare those structurally, not by reference.
         const state = entry.source.peek()
         const neverFetched = state.status === 'uninitialized' && !entry.inFlight
-        const argsChanged = hasCustomKey
-          ? structuralArgsKey(args) !== structuralArgsKey(entry.lastArgs)
-          : false
+        const argsKey = captureArgsKey(args)
+        const argsChanged = argsKey !== entry.lastArgsKey
         const versionChanged = entry.lastVersion !== currentVersion
         const resetToken = readResetToken()
         const resetChanged = entry.lastReset !== resetToken
@@ -795,7 +800,7 @@ export function resource<T, Args = void>(
           resetChanged ||
           (state.status === 'errored' && !resolvedCacheOptions.cacheErrors)
 
-        entry.lastArgs = args
+        entry.lastArgsKey = argsKey
         entry.lastVersion = currentVersion
         entry.lastReset = resetToken
 
