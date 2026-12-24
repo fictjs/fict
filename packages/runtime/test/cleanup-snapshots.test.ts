@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { createSignal } from '../src/advanced'
+import { createPostEffect } from '../src/effect'
 import {
   batch,
   createEffect,
@@ -10,11 +11,51 @@ import {
   createRoot,
   onCleanup,
   onDestroy,
+  startTransition,
   untrack,
 } from '../src/index'
 import { endBatch, startBatch } from '../src/signal'
 
 describe('cleanup snapshots', () => {
+  it.each(['preempt', 'throw', 'dispose'])(
+    'keeps the subscription of a queued post effect across an interruption (%s)',
+    async interruption => {
+      const room = createSignal(1)
+      const urgent = createSignal(0)
+      const closed: number[][] = []
+      const owner = createRoot(() => {
+        createPostEffect(() => {
+          const opened = room()
+          return () => {
+            closed.push([opened, room()])
+          }
+        })
+        createEffect(() => {
+          if (room() !== 2) return
+          if (interruption === 'preempt') urgent(1)
+          else throw Error('interrupted')
+        })
+        createEffect(() => void urgent())
+      })
+      try {
+        if (interruption === 'preempt') startTransition(() => room(2))
+        else expect(() => batch(() => room(2))).toThrow('interrupted')
+        if (interruption === 'dispose') owner.dispose()
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(closed).toEqual([[1, 1]])
+        batch(() => room(3))
+      } finally {
+        owner.dispose()
+      }
+      if (interruption !== 'dispose')
+        expect(closed).toEqual([
+          [1, 1],
+          [2, 2],
+          [3, 3],
+        ])
+    },
+  )
+
   it.each(['signal', 'memo'])(
     'keeps the committed %s snapshot across multiple writers in one flush',
     kind => {
@@ -574,6 +615,34 @@ describe('cleanup snapshots', () => {
   })
 
   const collect = (globalThis as typeof globalThis & { gc?: () => void }).gc
+
+  it.skipIf(!collect)('releases a replaced object once the interrupted queue drains', async () => {
+    const room = createSignal({ id: 1 })
+    const previous = new WeakRef(room())
+    const closed: number[] = []
+    const owner = createRoot(() => {
+      createPostEffect(() => {
+        room()
+        return () => {
+          closed.push(room().id)
+        }
+      })
+      createEffect(() => {
+        if (room().id === 2) throw Error('interrupted')
+      })
+    })
+    try {
+      expect(() => batch(() => room({ id: 2 }))).toThrow('interrupted')
+      for (let i = 0; i < 4; i++) {
+        await new Promise(resolve => setTimeout(resolve, 0))
+        collect!()
+      }
+      expect(closed).toEqual([1])
+      expect(previous.deref()).toBeUndefined()
+    } finally {
+      owner.dispose()
+    }
+  })
 
   it.skipIf(!collect).each(['idle', 'batch', 'pending', 'same turn', 'detached'])(
     'releases the previous %s signal value without another read',

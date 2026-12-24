@@ -379,7 +379,12 @@ let settledCycle = 0
 export let batchDepth = 0
 export let activeSub: ReactiveNode | undefined
 let flushScheduled = false
-let isFlushing = false
+enum FlushState {
+  Idle,
+  Running,
+  Interrupted,
+}
+let flushState = FlushState.Idle
 /**
  * What a cleanup reads as its effect saw it. Undefined means current values.
  * The version of a dependency tells whether the effect ran before or after a
@@ -1273,11 +1278,7 @@ function disposeComputedPermanently<T>(node: ComputedNode<T>): void {
 }
 
 function recordCleanupSnapshot<T>(node: SignalNode<T> | ComputedNode<T>, value: T): void {
-  if (
-    !isFlushing &&
-    (node.subs === undefined ||
-      (highPriorityQueue.length === 0 && (!transitions || !transitions.queue.length)))
-  ) {
+  if (!flushState && (node.subs === undefined || !hasQueuedEffects())) {
     // An imperative read with no pending effects needs no previous value.
     node.prevCycle = undefined
     if (node.later) node.later = undefined
@@ -1313,7 +1314,7 @@ export function withCleanupView<A, T>(
     // A flush can remove an effect before it has run for the change. State that
     // the effect does not depend on, like a flag or a counter, stays current.
     cleanupView =
-      isFlushing && effect && effect.flags & (Flags.Dirty | Flags.Pending) ? { effect } : undefined
+      flushState && effect && effect.flags & (Flags.Dirty | Flags.Pending) ? { effect } : undefined
   } else if (effect && (effect.depsTail?.version ?? 0) > settledCycle && !effect.prepare) {
     // Most effects run once per flush. Preparation has replaced the versions.
     cleanupView = { effect, all: true }
@@ -1394,7 +1395,7 @@ function settleUnobservedSignal(node: SignalNode): void {
   if (node.equals || !needsRelease(node.currentValue)) return
   if (!unobservedSignal) {
     unobservedSignal = node
-    if (!batchDepth && !isFlushing && !flushScheduled) enqueueMicrotask(releaseIdleSignals)
+    if (!batchDepth && !flushState && !flushScheduled) enqueueMicrotask(releaseIdleSignals)
   } else if (node !== unobservedSignal) {
     ;(otherUnobservedSignals ??= new Set()).add(node)
   }
@@ -1650,13 +1651,12 @@ function prepareEffect(e: EffectNode): unknown {
     if (e.depsTail || value === skipCommit) purgeDeps(e)
   }
 }
-/**
- * Schedule a flush in a microtask to coalesce synchronous writes
- */
+function hasQueuedEffects() {
+  return highPriorityQueue.length || transitions?.queue.length
+}
+/** Schedule a flush in a microtask to coalesce synchronous writes. */
 export function scheduleFlush(): void {
-  const hasWork = highPriorityQueue.length || (transitions && transitions.queue.length)
-  if (flushScheduled || !hasWork) return
-  if (batchDepth > 0) return
+  if (flushScheduled || batchDepth || !hasQueuedEffects()) return
   flushScheduled = true
   enqueueMicrotask(flush)
 }
@@ -1667,31 +1667,35 @@ export function scheduleFlush(): void {
 function flush(): void {
   // A batch can finish while an effect is already being flushed. Let the
   // outer loop drain newly queued work so queue indices cannot invalidate one another.
-  if (isFlushing) return
+  if (flushState === FlushState.Running || batchDepth) return
   beginFlushGuard()
-  isFlushing = true
+  flushState = FlushState.Running
   try {
-    if (batchDepth > 0) return
     flushScheduled = false
-    if (highPriorityQueue.length === 0 && (!transitions || !transitions.queue.length)) return
+    if (!hasQueuedEffects()) return
 
     if (isDev) flushStartDevtools()
     try {
       drainQueue(highPriorityQueue, Priority.High)
       if (transitions && transitions.queue.length) drainQueue(transitions.queue, Priority.Low)
     } finally {
-      settledCycle = cycle++
       if (isDev) flushEndDevtools()
     }
   } finally {
-    // A diagnostic can throw. Always retire the snapshots and reschedule
-    // any unprocessed suffix even if reporting failed.
+    // A preemption, an effect or a diagnostic can interrupt the drain.
+    // Unprocessed subscriptions still own their previous values until
+    // they run again or are disposed, even between the two flushes.
     try {
       endFlushGuard()
     } finally {
-      releaseCleanupSnapshots()
-      isFlushing = false
-      scheduleFlush()
+      if (hasQueuedEffects()) {
+        flushState = FlushState.Interrupted
+        scheduleFlush()
+      } else {
+        flushState = FlushState.Idle
+        settledCycle = cycle++
+        releaseCleanupSnapshots()
+      }
     }
   }
 }
@@ -1741,7 +1745,6 @@ function drainQueue(queue: EffectNode[], priority: 1 | 2): void {
         queue.copyWithin(0, index)
         queue.length -= index
       }
-      scheduleFlush()
     }
   }
 }
@@ -2595,7 +2598,7 @@ export function __resetReactiveState(): void {
   batchDepth = 0
   activeSub = undefined
   flushScheduled = false
-  isFlushing = false
+  flushState = FlushState.Idle
   if (transitions) transitions.active = false
   cycle = runCycle = settledCycle = 0
   cleanupView = undefined
@@ -3090,7 +3093,7 @@ function hasPendingOwner(selector: EffectNode): boolean {
 
 function runPendingSelector(effect: EffectNode): void {
   if (effect.queuedPriority === undefined || effect.disposed) return
-  if (!isFlushing || checkCycleGuard(effect)) runScheduledEffect(effect)
+  if (flushState !== FlushState.Running || checkCycleGuard(effect)) runScheduledEffect(effect)
 }
 
 /**
