@@ -131,6 +131,38 @@ for (const fineGrainedDom of [true, false]) {
     }
   })
 
+  test(`a literal bracket read keeps ordinary fields and follows the key in ${backend}`, async () => {
+    const code = compileRequests(
+      `let stamps = 0
+       const stamp = () => ++stamps
+       const api = resource({ suspense: false, fetch: async (_, key) => key.id + ':' + key.stamp })
+       function App() {
+         let id = $state(1)
+         const view = api['read']({ id: id + 1, stamp: stamp() })
+         return <button onClick={() => id++}>{view.data}</button>
+       }
+       let host; export function mount(el) { host = el; return render(() => <App/>, el) }
+       export function observe() { return [host.textContent, stamps] }`,
+      fineGrainedDom,
+    )
+    const trace = await executeDomCommonJs(code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'mount' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'next' },
+      ],
+    })
+    assert.deepEqual(
+      trace.map(step => step.value),
+      [
+        ['2:1', 1],
+        ['3:1', 1],
+      ],
+    )
+  })
+
   test(`named resource objects preserve their first ordinary fields through aliases in ${backend}`, async () => {
     const result = native.transformSync({
       filename: '/named-input.tsx',
@@ -452,6 +484,30 @@ const compileRequests = (code, fineGrainedDom = true) => {
   return result.code
 }
 
+test('only intact, statically named read methods use the live receiver dispatcher', () => {
+  for (const [setup, method, live] of [
+    ['', 'api["read"]', true],
+    ['', 'api["read" as const]', true],
+    ['', 'api["read"]?.', false],
+    ['', 'api?.["read"]', false],
+    ['', 'api[(log(), "read")]', false],
+    ['api.read = other;', 'api["read"]', false],
+    ['', 'props.api["read"]', false],
+  ]) {
+    const code = compileRequests(
+      `const api = resource(async (_, key) => key)
+       ${setup}
+       export function App(props) {
+         let id = $state(1)
+         const view = ${method}(id + 1)
+         return <button onClick={() => id++}>{view.data}</button>
+       }`,
+    )
+    assert.equal(code.includes('__fictReadLive'), live, setup + method)
+    if (method.includes('log()')) assert.match(code, /log\(\)/)
+  }
+})
+
 test('only a stable hook parameter alias keeps the store live beside a snapshot', () => {
   for (const [setup, key, live] of [
     ['const alias = state', 'alias.page', true],
@@ -573,6 +629,13 @@ test('a resource argument that would replay writes requires an explicit snapshot
     assert.ok(result.code, JSON.stringify(result.diagnostics))
     assert.doesNotMatch(result.code, /__fictReadLive/)
   }
+  const bracket = compile(
+    'id++',
+    true,
+    'const view = api["read"](INPUT); return <p>{view.data}</p>',
+  )
+  assert.ok(bracket.diagnostics.some(d => d.code === 'FICT-R006' && d.severity === 'error'))
+  assert.ok(!bracket.code)
 })
 
 // The argument, and the key of the request for an `id` and a flag.

@@ -522,12 +522,14 @@ impl<'a, Live: Fn(SymbolId, Span) -> bool> Visit<'a> for InputReads<'_, Live> {
 
 /// Only this call shape can use the live-input dispatcher.
 pub(super) fn is_request(call: &CallExpression<'_>) -> bool {
+    let callee = call.callee.get_inner_expression();
     !call.optional
         && call.arguments.len() == 1
         && call.arguments[0].as_expression().is_some()
-        && matches!(call.callee.get_inner_expression(),
-            Expression::StaticMemberExpression(member)
-                if !member.optional && member.property.name == "read")
+        && matches!(literal_method_parts(callee), Some((_, "read")))
+        && callee
+            .as_member_expression()
+            .is_some_and(|member| !member.optional())
 }
 
 impl FactoryCallbacks {

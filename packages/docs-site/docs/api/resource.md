@@ -28,6 +28,7 @@ import { resource } from 'fict/plus'
 ## Reactive inputs
 
 A compiled `records.read({ resource: props.name, id: props.id })` follows both props.
+The same rules apply to a string literal such as `records['read'](props.id)`.
 An immutable resource exported from a module can also be imported through a barrel.
 When the inputs change, the existing view switches to the matching cache entry.
 Loading, data and error then describe that entry. The fetcher receives the argument
