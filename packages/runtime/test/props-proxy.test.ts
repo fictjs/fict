@@ -10,6 +10,7 @@ import {
   spread,
   createPropsProxy,
   isReactive,
+  mergeProps as mergePropsRaw,
 } from '../src/internal'
 
 const tick = () =>
@@ -802,6 +803,70 @@ describe('mergeProps advanced', () => {
 })
 
 describe('__fictPropsRest advanced', () => {
+  it('tracks added and removed keys and changing winners of a JSX spread', () => {
+    const token = Symbol('token')
+    const input = createSignal<Record<PropertyKey, unknown>>({})
+    const attrs = mergePropsRaw(
+      { title: 'base', skip: 0 },
+      __fictProp(() => input()),
+    )
+    const rest = __fictPropsRest(createPropsProxy(attrs), ['skip'])
+    const nested = __fictPropsRest(rest, ['title'])
+    expect({ ...rest }).toEqual({ title: 'base' })
+    input({ skip: 1, title: undefined, disabled: false, [token]: 'id' })
+    expect('skip' in rest).toBe(false)
+    expect({ ...rest }).toEqual({ title: undefined, disabled: false, [token]: 'id' })
+    expect(Reflect.ownKeys(nested)).toEqual(['disabled', token])
+    expect(Object.getOwnPropertyDescriptor(nested, 'disabled')?.value).toBe(false)
+    input({})
+    expect('disabled' in rest).toBe(false)
+    expect(rest.title).toBe('base')
+    expect({ ...nested }).toEqual({})
+  })
+
+  it('applies nested rest exclusions to their own layers when snapshotting', () => {
+    const token = Symbol('hidden')
+    const data = { ['__proto__']: 'own', a: 1, b: 2, c: 3, [token]: 4 }
+    const first = __fictPropsRest(mergePropsRaw(__fictProp(() => data)), ['a', token])
+    const second = __fictPropsRest(mergePropsRaw({ a: 'local' }, first), ['b'])
+    const snapshot = materializePropsForSnapshot(second)
+    expect(Reflect.ownKeys(snapshot)).toEqual(['a', '__proto__', 'c'])
+    expect(Object.getPrototypeOf(snapshot)).toBe(Object.prototype)
+    expect(snapshot['__proto__']).toBe('own')
+    expect({ ...second }).toEqual(snapshot)
+  })
+
+  it('keeps plain object rest independent from later additions', () => {
+    const source: Record<string, unknown> = { title: 'first' }
+    const rest = __fictPropsRest(source, [])
+    source.title = 'next'
+    source.extra = true
+    expect({ ...rest }).toEqual({ title: 'first' })
+  })
+
+  it('snapshots a forwarded rest once and skips excluded getters', () => {
+    let reads = 0
+    const dynamic = __fictProp(() => {
+      reads++
+      return {
+        title: 'ok',
+        label: 'save',
+        skip: __fictProp(() => {
+          throw new Error('excluded')
+        }),
+      }
+    })
+    const rest = __fictPropsRest(mergePropsRaw(dynamic), ['skip'])
+    const forwarded = mergePropsRaw({ skip: 'kept' }, rest)
+    reads = 0
+    expect(materializePropsForSnapshot(forwarded)).toEqual({
+      skip: 'kept',
+      title: 'ok',
+      label: 'save',
+    })
+    expect(reads).toBe(1)
+  })
+
   it('excludes multiple keys correctly', () => {
     const base = { a: 1, b: 2, c: 3, d: 4 }
     const rest = __fictPropsRest(base, ['a', 'c'])

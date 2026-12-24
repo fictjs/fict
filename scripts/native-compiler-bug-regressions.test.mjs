@@ -3566,11 +3566,12 @@ test('a derived spread restores static DOM properties when its overrides disappe
   }
 })
 
-test('a forwarded component spread restores attributes after a key disappears', async () => {
-  await checkDomUpdates(
-    `
+for (const parameter of ['props', '{id,...props}']) {
+  test(`a forwarded component spread restores attributes after a key disappears (${parameter})`, async () => {
+    await checkDomUpdates(
+      `
     import { $state } from 'fict'
-    function Child(props) {
+    function Child(${parameter}) {
       return <button disabled class="base" title="original" {...props} />
     }
     function App() {
@@ -3581,17 +3582,18 @@ test('a forwarded component spread restores attributes after a key disappears', 
         <button id="toggle" onClick={() => active = !active} />
       </main>
     }`,
-    "(() => {const b=host.querySelector('button');return [b.disabled,b.className,b.title]})()",
-    ['#toggle', '#toggle'],
-    [
-      [true, 'base', 'original'],
-      [false, 'extra', 'new'],
-      [true, 'base', 'original'],
-    ],
-    {},
-    ['FICT-J003'],
-  )
-})
+      "(() => {const b=host.querySelector('button');return [b.disabled,b.className,b.title]})()",
+      ['#toggle', '#toggle'],
+      [
+        [true, 'base', 'original'],
+        [false, 'extra', 'new'],
+        [true, 'base', 'original'],
+      ],
+      {},
+      ['FICT-J003'],
+    )
+  })
+}
 
 test('pure optimization retains property coercion, receiver exceptions and valid statement bodies', () => {
   const code = compile(`"use pure";

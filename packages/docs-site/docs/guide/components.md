@@ -32,6 +32,9 @@ function Greeting({ name, excited = false }: GreetingProps) {
 
 Destructuring props does not create a snapshot. The compiler lowers each reactive field to a getter and keeps derived expressions current.
 
+In `function Field({ label, ...rest })`, the rest tracks keys added or removed by a parent's JSX spread.
+With `<input disabled {...rest} />`, dropping a `disabled={false}` override makes the input disabled again.
+
 ```tsx
 function Price({ amount, currency }) {
   const formatted = `${currency} ${amount.toFixed(2)}`

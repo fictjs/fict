@@ -461,6 +461,10 @@ function Component(__props) {
 
 Destructuring props **does not** create snapshots. Each destructured field becomes a reactive getter that tracks the parent prop.
 
+When a parent adds or removes keys through a reactive JSX spread, the rest in
+`function Field({ label, ...rest })` follows those changes. Forwarding `rest` with
+`<input disabled {...rest} />` restores `disabled` when the parent drops its override.
+
 ---
 
 ## Rule 5: Property Granularity (Coarse for `$state` objects)
