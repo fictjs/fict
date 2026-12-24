@@ -579,11 +579,6 @@ export function resource<T, Args = void>(
       : undefined
   }
 
-  const hasData = (entry: ResourceEntry<T>) => {
-    const state = entry.source.peek()
-    return state.hasValue && state.status !== 'errored'
-  }
-
   const legacyToken = (entry: ResourceEntry<T>): PromiseLike<void> => {
     const snapshot = entry.source.peek()
     if (!snapshot.pending) throw new Error('[fict] Resource has no pending generation.')
@@ -624,22 +619,13 @@ export function resource<T, Args = void>(
     entry: ResourceEntry<T>,
     args: Args,
     options: {
-      isRevalidating?: boolean
-      clearValue?: boolean
-      prefetch?: (() => void) | undefined
-    } = {},
+      isRevalidating: boolean
+      clearValue: boolean
+      prefetch: (() => void) | undefined
+    },
   ) => {
-    const isRevalidating = options.isRevalidating === true
-    // The entry is keyed by request identity, so any in-flight fetch already
-    // serves these args - reuse it instead of abort/restart churn. Callers
-    // that genuinely need a fresh fetch (refresh, mutate) abort explicitly
-    // before calling startFetch.
-    if (entry.inFlight) {
-      if (options.prefetch) (entry.inFlight.prefetches ??= new Set()).add(options.prefetch)
-      return
-    }
     const controller = new AbortController()
-    entry.revalidating = isRevalidating
+    entry.revalidating = options.isRevalidating
     const currentGen = entry.source.begin(!options.clearValue)
     entry.legacyPending = undefined
 
@@ -713,27 +699,57 @@ export function resource<T, Args = void>(
     }
   }
 
+  const ensureRequest = (
+    cache: Cache,
+    entry: ResourceEntry<T>,
+    args: Args,
+    mode: 'read' | 'prefetch',
+  ) => {
+    if (mode === 'prefetch' && entry.inFlight) {
+      // A prefetch can join pending work but cannot change its inputs.
+      const release = ownPrefetch(entry)
+      if (release) (entry.inFlight.prefetches ??= new Set()).add(release)
+      return
+    }
+
+    const state = entry.source.peek()
+    const version = entry.version()
+    const argsKey = captureArgsKey(args)
+    const resetToken = readResetToken()
+    if (state.status === 'disposed' || entry.source.peek() !== state) return
+    const resetChanged = !Object.is(entry.lastReset, resetToken)
+    const changed = resetChanged || entry.lastVersion !== version || entry.lastArgsKey !== argsKey
+    if (entry.inFlight && !changed) return
+
+    // Legacy setup retries retain resolved values across Suspense waterfalls.
+    const hasData = state.hasValue && state.status !== 'errored'
+    const expired = isExpired(entry) && !(entry.replayOwners && hasData)
+    const cached = hasData || (state.status === 'errored' && resolvedCacheOptions.cacheErrors)
+    if (cached && !changed && !expired) return
+
+    // Snapshot potentially throwing inputs before acquiring a no-cache lease.
+    const prefetch = mode === 'prefetch' ? ownPrefetch(entry) : undefined
+    if (prefetch === null) return
+    entry.lastArgsKey = argsKey
+    entry.lastVersion = version
+    entry.lastReset = resetToken
+    entry.inFlight?.cancel()
+    // An abort listener can invalidate this entry or start a successor.
+    if (entry.source.peek() !== state) return
+    if (resetChanged) entry.expiresAt = Date.now() - 1
+    startFetch(cache, entry, args, {
+      clearValue: resetChanged,
+      isRevalidating: !changed && hasData && expired && resolvedCacheOptions.staleWhileRevalidate,
+      prefetch,
+    })
+  }
+
   function prefetch(args: Args, keyOverride?: unknown) {
     const cache = resolveCache()
-    const hasKeyOverride = arguments.length >= 2
-    const key = hasKeyOverride ? structuralArgsKey(keyOverride) : computeKey(args)
+    const key = arguments.length >= 2 ? structuralArgsKey(keyOverride) : computeKey(args)
     const entry = ensureEntry(cache, key)
-    const usableData = hasData(entry) && !isExpired(entry)
-    if (!usableData) {
-      // Snapshot reset before acquiring a no-cache lease. A throwing getter
-      // must not leave a lease behind. Only read() subscribes to reset.
-      const resetToken = entry.inFlight ? undefined : untrack(readResetToken)
-      const prefetch = ownPrefetch(entry)
-      if (prefetch === null) return
-      // Joining a pending transport adds a lease only. Its inputs still
-      // describe the request that actually ran, even under a shared key.
-      if (!entry.inFlight) {
-        entry.lastArgsKey = untrack(() => captureArgsKey(args))
-        entry.lastVersion = untrack(() => entry.version())
-        entry.lastReset = resetToken
-      }
-      startFetch(cache, entry, args, { prefetch })
-    }
+    // Only read() subscribes to reset, version and custom-keyed argument fields.
+    untrack(() => ensureRequest(cache, entry, args, 'prefetch'))
   }
 
   const mutate = (
@@ -787,52 +803,7 @@ export function resource<T, Args = void>(
         const release = entry.retain?.()
         if (release) onCleanup(release)
         entryRef(entry)
-        const currentVersion = entry.version()
-        // Legacy setup retries keep their resolved request values until the
-        // whole boundary commits, including waterfalls of pending reads.
-        const expired = isExpired(entry) && !(entry.replayOwners && hasData(entry))
-        // The cache key is the request identity: a fresh args object that maps
-        // to the same key is the same request, so default-keyed resources never
-        // treat it as a change. Custom-keyed resources can see different args
-        // under one key; compare those structurally, not by reference.
-        const state = entry.source.peek()
-        const neverFetched = state.status === 'uninitialized' && !entry.inFlight
-        const argsKey = captureArgsKey(args)
-        const argsChanged = argsKey !== entry.lastArgsKey
-        const versionChanged = entry.lastVersion !== currentVersion
-        const resetToken = readResetToken()
-        const resetChanged = !Object.is(entry.lastReset, resetToken)
-        // For stale-while-revalidate: if we have cached data, don't treat expired as requiring immediate refetch
-        // We'll handle the revalidation separately to show stale data without loading state
-        const canUseStaleData =
-          resolvedCacheOptions.staleWhileRevalidate && hasData(entry) && expired
-        const shouldRefetch =
-          neverFetched ||
-          (expired && !canUseStaleData) ||
-          argsChanged ||
-          versionChanged ||
-          resetChanged ||
-          (state.status === 'errored' && !resolvedCacheOptions.cacheErrors)
-
-        entry.lastArgsKey = argsKey
-        entry.lastVersion = currentVersion
-        entry.lastReset = resetToken
-
-        if (shouldRefetch) {
-          if (entry.inFlight && (argsChanged || versionChanged || resetChanged)) {
-            entry.inFlight.cancel()
-          }
-          // An abort listener can invalidate this entry or start a successor.
-          // Start work only if the original snapshot is still current.
-          if (entry.source.peek() === state) {
-            if (resetChanged) entry.expiresAt = Date.now() - 1
-            startFetch(cache, entry, args as Args, { clearValue: resetChanged })
-          }
-        } else if (canUseStaleData && entry.inFlight === undefined) {
-          // stale-while-revalidate: return stale data immediately, refresh in background
-          // Pass isRevalidating=true to avoid showing loading state
-          startFetch(cache, entry, args as Args, { isRevalidating: true })
-        }
+        ensureRequest(cache, entry, args, 'read')
         const releaseTransition = entry.source.trackTransitions()
         if (releaseTransition) onCleanup(releaseTransition)
       })

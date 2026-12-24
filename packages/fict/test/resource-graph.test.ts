@@ -436,6 +436,80 @@ describe('Resource async graph integration', () => {
     expect(reader.value.data).toBe(2)
   })
 
+  it.each(['args', 'reset', 'revalidate'])(
+    'prefetches new work for a settled custom key after a change to %s',
+    async change => {
+      const reset = createSignal(1)
+      const calls: string[] = []
+      const query = resource<string, string>({
+        key: 'shared',
+        reset: reactive(reset),
+        fetch: async (_, arg) => {
+          calls.push(arg)
+          return `${arg}:${calls.length}`
+        },
+      })
+      query.prefetch('first')
+      await drain()
+      query.prefetch('first')
+      expect(calls).toEqual(['first'])
+      if (change === 'reset') reset(2)
+      if (change === 'revalidate') query.mutate('first', 'draft', { revalidate: true })
+      const arg = change === 'args' ? 'second' : 'first'
+      query.prefetch(arg)
+      await drain()
+      expect(calls).toEqual(['first', arg])
+      const owner = createRoot(() => query.read(arg))
+      disposers.push(owner.dispose)
+      expect(owner.value.loading).toBe(false)
+      expect(owner.value.data).toBe(`${arg}:2`)
+      expect(calls).toHaveLength(2)
+    },
+  )
+
+  it.each([false, true])('honors cacheErrors=%s on repeated prefetches', async cacheErrors => {
+    let calls = 0
+    const error = new Error('failed')
+    const query = resource<string>({
+      cache: { cacheErrors },
+      fetch: async () => {
+        if (++calls === 1) throw error
+        return 'retried'
+      },
+    })
+    query.prefetch()
+    await drain()
+    query.prefetch()
+    await drain()
+    const owner = createRoot(() => query.read())
+    disposers.push(owner.dispose)
+    expect(calls).toBe(cacheErrors ? 1 : 2)
+    expect(owner.value.error).toBe(cacheErrors ? error : undefined)
+    if (cacheErrors) owner.value.refresh()
+    await drain()
+    expect(owner.value.data).toBe('retried')
+    expect(calls).toBe(2)
+  })
+
+  it('keeps a stale value visible without loading while prefetch revalidates it', async () => {
+    const next = deferred<string>()
+    let calls = 0
+    const query = resource<string>({
+      cache: { ttlMs: 0, staleWhileRevalidate: true },
+      fetch: () => (++calls === 1 ? Promise.resolve('old') : next.promise),
+    })
+    const owner = createRoot(() => query.read())
+    disposers.push(owner.dispose)
+    await drain()
+    query.prefetch()
+    expect(calls).toBe(2)
+    expect(owner.value.data).toBe('old')
+    expect(owner.value.loading).toBe(false)
+    next.resolve('new')
+    await drain()
+    expect(owner.value.data).toBe('new')
+  })
+
   it('replaces an in-flight generation when the explicit reset token changes', async () => {
     const requests = [deferred<string>(), deferred<string>()]
     const signals: AbortSignal[] = []

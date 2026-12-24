@@ -199,7 +199,9 @@ interface Resource<T, Args> {
 
 - `invalidate()` aborts and removes all entries. Passing a key limits it to that
   entry, including `invalidate(undefined)` for the `undefined` key.
-- `prefetch()` starts missing work without creating a Suspense token.
+- `prefetch()` starts missing work without suspending the caller. It shares a
+  pending request for the same key. Once that request settles, prefetch uses
+  the same arguments, reset token, expiry and error caching rules as `read()`.
 - `mutate()` writes an optimistic cached value and cancels obsolete in-flight work. Set `revalidate: true` to fetch again.
 
 ## Suspense
