@@ -91,6 +91,11 @@ in your application's `package.json`.
 }
 ```
 
+The aliases matter for the CLI. Installing `typescript@7` and
+`@typescript/typescript6` under their own names can cause npm to link `tsc`
+to the compatibility package's TypeScript 6 dependency. The plugin can still
+read project types in that installation.
+
 Reinstall dependencies and check that `npx tsc --version` reports 7.x and
 `npx tsc6 --version` reports 6.x. Restart Vite after changing the project service.
 
