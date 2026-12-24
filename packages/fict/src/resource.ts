@@ -217,6 +217,8 @@ interface ResourceEntry<T> {
   lastReset: unknown
   /** Timestamp when the cached value expires */
   expiresAt: number | undefined
+  /** Generation visible to reactive consumers woken by its settlement. */
+  publishing: number | undefined
   inFlight: ResourceFlight | undefined
 }
 
@@ -225,19 +227,15 @@ interface ResourceFlight {
   prefetches?: Set<() => void> | undefined
 }
 
-interface Delivery<T> {
-  resolve(value: T): void
-  reject(error: unknown): void
-  finish(): void
-}
+type Delivery<T> = (result: { ok: true; value: T } | { ok: false; error: unknown }) => void
 
 // A transport can ignore its AbortSignal indefinitely. Its promise reactions
 // may keep this slot, but must not retain the cache, arguments or readers.
 function observeRequest<T>(request: Promise<T>, slot: { current: Delivery<T> | undefined }): void {
-  void request
-    .then(value => slot.current?.resolve(value))
-    .catch(error => slot.current?.reject(error))
-    .finally(() => slot.current?.finish())
+  void request.then(
+    value => slot.current?.({ ok: true, value }),
+    error => slot.current?.({ ok: false, error }),
+  )
 }
 
 // Older v1 runtimes keep onCleanup registrations until teardown. Sever
@@ -506,7 +504,7 @@ export function resource<T, Args = void>(
     for (const [entryKey, entry] of cache) {
       if (cache.size <= maxEntries) break
       // Never evict entries with work in progress.
-      if (entry === protectedEntry || entry.inFlight) continue
+      if (entry === protectedEntry || entry.inFlight || entry.publishing !== undefined) continue
       cache.delete(entryKey)
       // Settled entries have no transport or upstream subscriptions to release.
       // Existing readers still own their snapshot, including a cached error;
@@ -532,6 +530,7 @@ export function resource<T, Args = void>(
       lastVersion: -1,
       lastReset: undefined,
       expiresAt: undefined,
+      publishing: undefined,
       inFlight: undefined,
     }
     if (resolvedCacheOptions.mode === 'none') {
@@ -630,26 +629,28 @@ export function resource<T, Args = void>(
     entry.legacyPending = undefined
 
     const slot: { current: Delivery<T> | undefined } = {
-      current: {
-        resolve(value) {
+      current(result) {
+        // Retire the transport in the same reaction that publishes its result.
+        // A retry can run before a chained catch/finally microtask would clear it.
+        slot.current = undefined
+        releasePrefetches(flight)
+        if (entry.inFlight !== flight) return
+        entry.inFlight = undefined
+        try {
           if (entry.source.peek().generation !== currentGen) return
-          markExpiry(entry)
-          entry.source.resolve(currentGen, value)
-        },
-        reject(error) {
-          if (entry.source.peek().generation !== currentGen) return
-          if (resolvedCacheOptions.cacheErrors) markExpiry(entry)
+          entry.publishing = currentGen
+          if (result.ok || resolvedCacheOptions.cacheErrors) markExpiry(entry)
           else entry.expiresAt = Date.now() - 1
-          entry.source.reject(currentGen, error)
-        },
-        finish() {
-          slot.current = undefined
-          releasePrefetches(flight)
-          if (entry.inFlight !== flight) return
-          entry.inFlight = undefined
-          // In-flight entries were protected from eviction.
-          evictOverflowEntries(cache)
-        },
+          if (result.ok) entry.source.resolve(currentGen, result.value)
+          else entry.source.reject(currentGen, result.error)
+        } finally {
+          // Let the scheduled reactive flush consume this snapshot before
+          // expiring or evicting it. Independent reads can already retry.
+          void Promise.resolve().then(() => {
+            if (entry.publishing === currentGen) entry.publishing = undefined
+            evictOverflowEntries(cache)
+          })
+        }
       },
     }
     const flight: ResourceFlight = {
@@ -703,7 +704,7 @@ export function resource<T, Args = void>(
     cache: Cache,
     entry: ResourceEntry<T>,
     args: Args,
-    mode: 'read' | 'prefetch',
+    mode: 'read' | 'prefetch' | 'consumer',
   ) => {
     if (mode === 'prefetch' && entry.inFlight) {
       // A prefetch can join pending work but cannot change its inputs.
@@ -719,7 +720,8 @@ export function resource<T, Args = void>(
     if (state.status === 'disposed' || entry.source.peek() !== state) return
     const resetChanged = !Object.is(entry.lastReset, resetToken)
     const changed = resetChanged || entry.lastVersion !== version || entry.lastArgsKey !== argsKey
-    if (entry.inFlight && !changed) return
+    const publishing = mode === 'consumer' && entry.publishing === state.generation
+    if (!changed && (entry.inFlight || publishing)) return
 
     // Legacy setup retries retain resolved values across Suspense waterfalls.
     const hasData = state.hasValue && state.status !== 'errored'
@@ -806,6 +808,8 @@ export function resource<T, Args = void>(
       // after the synchronous SSR session stack has unwound, but they still
       // belong to the request that created this read.
       const cache = resolveCache()
+      // Capture the caller before entering the resource's own tracking effect.
+      const consumer = __fictIsAsyncConsumer()
       const entryRef = createSignal<ResourceEntry<T> | null>(null)
 
       createEffect(() => {
@@ -815,7 +819,7 @@ export function resource<T, Args = void>(
         const release = entry.retain?.()
         if (release) onCleanup(release)
         entryRef(entry)
-        ensureRequest(cache, entry, args, 'read')
+        ensureRequest(cache, entry, args, consumer ? 'consumer' : 'read')
         const releaseTransition = entry.source.trackTransitions()
         if (releaseTransition) onCleanup(releaseTransition)
       })

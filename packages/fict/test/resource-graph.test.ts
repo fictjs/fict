@@ -179,6 +179,67 @@ describe('Resource async graph integration', () => {
     },
   )
 
+  it.each(['uncached rejection', 'zero TTL'])(
+    'retries on the first read after settlement with %s',
+    async mode => {
+      const first = deferred<string>()
+      let calls = 0
+      const query = resource<string>({
+        fetch: () => (++calls === 1 ? first.promise : Promise.resolve('next')),
+        cache: mode === 'zero TTL' ? { ttlMs: 0 } : {},
+      })
+      query.prefetch()
+      if (mode === 'zero TTL') first.resolve('expired')
+      else first.reject(new Error('retryable'))
+      // Read in the very next microtask, before any chained cleanup could run.
+      await Promise.resolve()
+
+      const owner = createRoot(() => query.read())
+      disposers.push(owner.dispose)
+      await drain()
+      expect(calls).toBe(2)
+      expect(owner.value.data).toBe('next')
+      expect(owner.value.error).toBeUndefined()
+    },
+  )
+
+  it.each(['no cache', 'zero TTL', 'failure'])(
+    'lets reactive readers observe the result that woke them with %s',
+    async mode => {
+      const first = deferred<string>()
+      const next = deferred<string>()
+      const error = new Error('first failed')
+      let calls = 0
+      const query = resource<string>({
+        fetch: () => (++calls === 1 ? first.promise : next.promise),
+        cache: mode === 'no cache' ? { mode: 'none' } : { ttlMs: 0 },
+      })
+      const values: unknown[] = []
+      const owner = createRoot(() => {
+        const primary = query.read()
+        createEffect(() => {
+          if (primary.loading) return
+          const view = query.read()
+          values.push(view.error ?? view.data)
+        })
+      })
+      disposers.push(owner.dispose)
+      if (mode === 'failure') first.reject(error)
+      else first.resolve('ready')
+      await drain()
+      expect(calls).toBe(1)
+      expect(values).toEqual([mode === 'failure' ? error : 'ready'])
+
+      const retry = createRoot(() => query.read())
+      disposers.push(retry.dispose)
+      expect(calls).toBe(2)
+      expect(retry.value.loading).toBe(true)
+      next.resolve('next')
+      await drain()
+      expect(retry.value.data).toBe('next')
+    },
+  )
+
   it('distinguishes an explicit undefined key from invalidating every key', async () => {
     const pending = deferred<string>()
     const requests: AbortSignal[] = []

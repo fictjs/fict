@@ -1034,8 +1034,14 @@ const requestUses = {
     `const page = { user: ${read} }; if (page.user.loading) return <i/>; return <p>{page.user.data}</p>`,
 }
 
+const requestCacheModes = Object.entries({
+  memory: { mode: 'memory' },
+  none: { mode: 'none' },
+  'zero TTL': { ttlMs: 0 },
+})
+
 for (const fineGrainedDom of [true, false])
-  for (const mode of ['memory', 'none'])
+  for (const [mode, cache] of requestCacheModes)
     test(`requests follow their argument wherever the resource comes from: ${mode} cache, ${
       fineGrainedDom ? 'DOM' : 'VNode'
     }`, async () => {
@@ -1052,7 +1058,7 @@ for (const fineGrainedDom of [true, false])
         const code = compileRequests(
           `let requests=0;const changes=[];const fetchUser=async(_,key)=>{
             if(++requests>500)await new Promise(()=>{});return JSON.stringify(key)};
-          const users=resource({fetch:fetchUser,cache:{mode:'${mode}'}});${module}
+          const users=resource({fetch:fetchUser,cache:${JSON.stringify(cache)}});${module}
           ${components.join('\n')}
           function App(){return <main><button onClick={()=>changes.forEach(change=>change())}/>
             ${cases.map((_, index) => `<section><Case${index} users={users}/></section>`).join('')}</main>}
@@ -1119,7 +1125,7 @@ const requestPlaces = {
 
 for (const fineGrainedDom of [true, false])
   for (const suspense of [false, true])
-    for (const mode of ['memory', 'none'])
+    for (const [mode, cache] of requestCacheModes)
       test(`JSX keeps a request that it reads until the next value: ${mode} cache, suspense ${suspense}, ${
         fineGrainedDom ? 'DOM' : 'VNode'
       }`, async () => {
@@ -1133,7 +1139,7 @@ for (const fineGrainedDom of [true, false])
             `<section><Suspense fallback="…"><Place${index} id={id}/></Suspense></section>`,
         )
         const code = compileRequests(
-          `const requests={};const load=resource({suspense:${suspense},cache:{mode:'${mode}'},fetch:async(_,{place,id})=>{
+          `const requests={};const load=resource({suspense:${suspense},cache:${JSON.stringify(cache)},fetch:async(_,{place,id})=>{
             const key=place+':'+id;requests[key]=(requests[key]??0)+1
             if(requests[key]>9)await new Promise(()=>{});return 'v'+id}});
           function Box(props){return <p>{props.children}</p>} function Text(props){return <p>{props.value}</p>}
