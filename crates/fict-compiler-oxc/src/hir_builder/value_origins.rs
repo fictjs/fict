@@ -76,11 +76,15 @@ type Key = Option<String>;
 
 /// Longer paths belong to recursive data, which has no last slot.
 const MAX_DEPTH: usize = 6;
+/// Even short paths can lead through a long chain of different functions.
+const MAX_SLOTS: usize = 256;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Source {
     Local(SymbolId),
     Function(NodeId),
+    Arguments(NodeId),
+    This(NodeId),
     Class(NodeId),
     /// A slot that an earlier statement replaced.
     Replaced(NodeId),
@@ -97,8 +101,14 @@ struct Seen {
 }
 
 impl Seen {
-    fn insert(&mut self, slot: (Source, Vec<Key>)) -> bool {
-        self.slots.insert(slot)
+    /// A recursive call can add a new property to the path on every visit. Bound the
+    /// search before copying that path, even if no exact slot has been seen twice.
+    fn stop_at(&mut self, source: Source, path: &[Key]) -> Option<Origin> {
+        if self.unknown || path.len() > MAX_DEPTH || self.slots.len() >= MAX_SLOTS {
+            self.unknown = true;
+            return Some(Origin::Unknown);
+        }
+        (!self.slots.insert((source, path.to_vec()))).then_some(Origin::Nothing)
     }
 }
 
@@ -429,7 +439,12 @@ impl<'a> ValueOrigins<'_, 'a> {
             return match (id.name.as_str(), self.plain_function(id.node_id())) {
                 ("undefined", _) => Origin::Nothing,
                 ("arguments", Some(_)) if path.is_empty() => Origin::New,
-                ("arguments", Some(function)) => self.received(function, Err(0), path, seen),
+                ("arguments", Some(function)) => {
+                    match seen.stop_at(Source::Arguments(function), path) {
+                        Some(origin) => origin,
+                        None => self.received(function, Err(0), path, seen),
+                    }
+                }
                 _ => Origin::Unknown,
             };
         };
@@ -634,8 +649,8 @@ impl<'a> ValueOrigins<'_, 'a> {
                 Origin::Unknown
             };
         }
-        if !seen.insert((Source::Function(function), path.to_vec())) {
-            return Origin::Nothing;
+        if let Some(origin) = seen.stop_at(Source::Function(function), path) {
+            return origin;
         }
         let mut origin = Origin::Nothing;
         for value in results_of(kind) {
@@ -1012,11 +1027,11 @@ impl<'a> ValueOrigins<'_, 'a> {
                 Origin::New
             };
         };
-        if class.super_class.is_some() || path.len() > MAX_DEPTH {
+        if class.super_class.is_some() {
             return Origin::Unknown;
         }
-        if !seen.insert((Source::Class(class.node_id()), path.to_vec())) {
-            return Origin::Nothing;
+        if let Some(origin) = seen.stop_at(Source::Class(class.node_id()), path) {
+            return origin;
         }
         let selected = |name: Option<&str>| {
             key.as_deref()
@@ -1169,8 +1184,8 @@ impl<'a> ValueOrigins<'_, 'a> {
         if let Some(key) = path.first_mut() {
             *key = element_key(key.take());
         }
-        if !seen.insert((Source::Local(symbol), path.clone())) {
-            return Origin::Nothing;
+        if let Some(origin) = seen.stop_at(Source::Local(symbol), &path) {
+            return origin;
         }
         let mut origin = self.binding(symbol, &path, seen);
         for reference in self.semantic.symbol_references(symbol) {
@@ -1448,9 +1463,13 @@ impl<'a> ValueOrigins<'_, 'a> {
 
     /// What `f.call(self)` passes as `this`.
     fn this_argument(&self, this: NodeId, path: &[Key], seen: &mut Seen) -> Origin {
-        let sites = self
-            .plain_function(this)
-            .map_or_else(Vec::new, |function| self.sites(function));
+        let Some(function) = self.plain_function(this) else {
+            return Origin::Unknown;
+        };
+        if let Some(origin) = seen.stop_at(Source::This(function), path) {
+            return origin;
+        }
+        let sites = self.sites(function);
         let mut origin = Origin::Nothing;
         for site in &sites {
             origin = origin.or(match site {
@@ -1905,8 +1924,8 @@ impl<'a> ValueOrigins<'_, 'a> {
         if !is_kept(symbol) || !slot.computed.iter().all(|key| keeps_key(key)) {
             return None;
         }
-        if !seen.insert((Source::Replaced(node), path.to_vec())) {
-            return Some(Origin::Nothing);
+        if let Some(origin) = seen.stop_at(Source::Replaced(node), path) {
+            return Some(origin);
         }
         let mut origin = self.at(slot.value, path, seen);
         let path = [&slot.keys, path].concat();

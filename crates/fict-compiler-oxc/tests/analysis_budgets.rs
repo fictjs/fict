@@ -223,6 +223,50 @@ fn origins_of_objects_do_not_visit_every_function_that_calls_lead_to() {
 }
 
 #[test]
+fn recursive_results_bound_the_search_even_when_each_call_adds_a_property() {
+    let started = std::time::Instant::now();
+    for body in [
+        "if (depth) return descend(node, depth - 1).child; return node;",
+        "return depth ? descend(node, depth - 1).child : node;",
+        "if (depth) return step(node, depth - 1).child; return node;",
+        "if (!depth) return node; return descend(node, depth - 1).child;",
+    ] {
+        let source = format!(
+            "function descend(node, depth) {{ {body} }}
+             function step(node, depth) {{ return descend(node, depth); }}
+             export function App() {{
+                const tree = {{name: 'root', child: {{name: 'leaf'}}}};
+                return <p>{{descend(tree, 1).name.toUpperCase()}}</p>;
+             }}"
+        );
+        let output = build_hir(
+            &source,
+            OxcCompileOptions {
+                language: OxcSourceLanguage::JavaScriptJsx,
+                ..options()
+            },
+            &HirBuildOptions::default(),
+        );
+        assert!(output.hir.is_some(), "{body}: {:?}", output.diagnostics);
+    }
+    let elapsed = started.elapsed();
+    assert!(elapsed.as_secs() < 5, "took {elapsed:?}");
+}
+
+#[test]
+fn recursive_calls_can_forward_their_own_receiver_and_arguments() {
+    for body in [
+        "if (depth) descend.call(this.child, depth - 1); this.name.toUpperCase();",
+        "if (depth) descend(arguments[0].child, depth - 1); arguments[0].name.toUpperCase();",
+        "if (depth) descend(arguments[0], depth - 1); arguments[0].name.toUpperCase();",
+    ] {
+        let source = format!("export function descend(node, depth) {{ {body} }}");
+        let output = build_hir(&source, options(), &HirBuildOptions::default());
+        assert!(output.hir.is_some(), "{body}: {:?}", output.diagnostics);
+    }
+}
+
+#[test]
 fn recursive_object_identities_preserve_ordinary_cursor_traversal() {
     let source = r#"
         export function visitParents(node, visit) {
