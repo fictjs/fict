@@ -840,22 +840,8 @@ impl<'a> LetSnapshots<'_, 'a> {
             .min()
     }
 
-    /// Whether `node` is evaluated exactly once by a statement directly in the owner body.
     fn is_unconditional_setup(&self, node: NodeId, owner: NodeId) -> bool {
-        let nodes = self.semantic.nodes();
-        for ancestor in nodes.ancestors(node) {
-            match ancestor.kind() {
-                AstKind::FunctionBody(_) => return nodes.parent_id(ancestor.id()) == owner,
-                kind if literal_members::transparent(kind) => {}
-                AstKind::SequenceExpression(_)
-                | AstKind::AssignmentExpression(_)
-                | AstKind::ExpressionStatement(_)
-                | AstKind::VariableDeclarator(_)
-                | AstKind::VariableDeclaration(_) => {}
-                _ => return false,
-            }
-        }
-        false
+        invocation::direct_body(self.semantic, node) == Some(owner)
     }
 
     /// Writes of a component under its own reactive control flow belong to the control-flow

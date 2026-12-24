@@ -268,6 +268,26 @@ test('a plain request function reports only the changing inputs a consumer would
       'if (globalThis.live) reactive(get); const view = api.read(get); return <p>{view.data}</p>',
       'get',
     ],
+    [
+      'const alias = get; if (globalThis.live) reactive(get); const view = api.read(alias); return <p>{view.data}</p>',
+      'alias',
+    ],
+    [
+      'let marked = globalThis.marked; marked ||= reactive(get); const view = api.read(get); return <p>{view.data}</p>',
+      'get',
+    ],
+    [
+      'const alias = get; const view = api.read(alias); reactive(get); return <p>{view.data}</p>',
+      'alias',
+    ],
+    [
+      'function mark() { reactive(get) } const view = api.read(get); return <p>{view.data}</p>',
+      'get',
+    ],
+    [
+      'const other = () => id; reactive(other); const view = api.read(get); return <p>{view.data}</p>',
+      'get',
+    ],
   ]
   for (const [body, input] of uses) {
     const code = setup(body)
@@ -295,6 +315,11 @@ test('a plain request function reports only the changing inputs a consumer would
     'const view = api.read(() => untrack(() => id)); return <p>{view.data}</p>',
     'const view = untrack(() => api.read(get)); return <p>{view.data}</p>',
     'reactive(get); const view = api.read(get); return <p>{view.data}</p>',
+    'const alias = get; reactive(get); const view = api.read(alias); return <p>{view.data}</p>',
+    'const alias = get; reactive(alias); const data = api.read(get).data; return <p>{data}</p>',
+    'const marked = reactive(get); const begin = api.read; const view = begin(marked); return <p>{view.data}</p>',
+    'const a = get, b = a; const marked = reactive(b); const view = api.read(a); return <p>{view.data}</p>',
+    'function key() { return id } const alias = key; reactive(key); return <p>{api.read(alias).data}</p>',
     'const view = api.read(reactive(get)); return <p>{view.data}</p>',
     '$effect(() => { log(id); log(api.read(get).data) }); return <p/>',
     'return <button onClick={() => api.read(get)}>{id}</button>',

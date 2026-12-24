@@ -2246,7 +2246,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         );
         let (factory_callbacks, request_getters) = factory_callbacks::FactoryCallbacks::collect(
             program,
-            self.semantic.scoping(),
+            self.semantic,
             &static_hook_aliases,
             &runtime_imports,
             &self.frontend.module_exports,

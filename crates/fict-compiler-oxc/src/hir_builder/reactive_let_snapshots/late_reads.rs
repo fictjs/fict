@@ -80,7 +80,7 @@ impl<'a> LetSnapshots<'_, 'a> {
                 && !self.only_acts(input)
             {
                 let read = self.state_read_by(input, false);
-                if !read.is_empty() && !self.marked_before(input) {
+                if !read.is_empty() {
                     let missing = self.missing_request_reads(call, read);
                     let span = input.span();
                     found.insert((span.start, span.end), (LatePlace::Request, missing));
@@ -154,35 +154,6 @@ impl<'a> LetSnapshots<'_, 'a> {
                 .is_some_and(|input| callable(self.semantic, input).is_some());
         }
         false
-    }
-
-    /// `reactive(get)` marks the function itself, even if setup discards
-    /// the return value and passes `get` to `read` afterwards.
-    fn marked_before(&self, input: &Expression<'a>) -> bool {
-        let Expression::Identifier(id) = input.get_inner_expression() else {
-            return false;
-        };
-        let Some(symbol) = identifier_symbol(self.semantic.scoping(), id) else {
-            return false;
-        };
-        let Some(home) = owner(self.semantic, input.node_id()) else {
-            return false;
-        };
-        self.semantic.symbol_references(symbol).any(|reference| {
-            let (value, AstKind::CallExpression(call)) = outer(self.semantic, reference.node_id())
-            else {
-                return false;
-            };
-            call.span.end <= id.span.start
-                && call.callee.node_id() != value
-                && factory_callbacks::marks_getter(
-                    self.semantic.scoping(),
-                    self.aliases,
-                    self.imports,
-                    call,
-                )
-                && self.is_unconditional_setup(call.node_id(), home)
-        })
     }
 
     /// A request passes a plain function to its fetcher as data. A setup

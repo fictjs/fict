@@ -430,6 +430,11 @@ test('a known synchronous request getter cannot write its own dependencies', () 
     'const view = api.read(reactive(() => id += 1))',
     'const view = api.read(reactive(() => next()))',
     'const view = begin(reactive(next))',
+    'reactive(next); const view = api.read(next)',
+    'const marked = reactive(next); const alias = marked; const view = begin(alias)',
+    'const alias = next; reactive(alias); const view = api.read(next); api.read(alias)',
+    'const get = () => id < 3 ? id++ : id; reactive(get); const view = api.read(get)',
+    'const get = () => ++state.page; const alias = get; const marked = reactive(get); const view = begin(alias)',
     'const get = reactive(() => state.page++); const view = api.read(get); api.read(get)',
     'const view = api.read(reactive(() => value(value() + 1)))',
   ]) {
@@ -450,6 +455,8 @@ test('a known synchronous request getter cannot write its own dependencies', () 
     'const view = api.read(reactive(() => { const keys = [id]; keys.push(2); return keys }))',
     'const view = api.read(reactive(() => [id].map(x => x + 1)))',
     'const view = props.api.read(reactive(() => id++))',
+    'reactive(next); const view = props.api.read(next)',
+    'const other = () => id; reactive(next); const view = api.read(reactive(other))',
   ]) {
     const result = compile(body, true)
     assert.deepEqual(
@@ -541,6 +548,43 @@ const requestArguments = [
 
 for (const fineGrainedDom of [true, false]) {
   const backend = fineGrainedDom ? 'DOM' : 'VNode'
+  test(`an earlier reactive mark follows the function across aliases in ${backend}`, async () => {
+    const code = compileRequests(
+      `const seen = []
+       const api = resource({ suspense: false, fetch: async (_, key) => {
+         seen.push(key)
+         return key
+       } })
+       function App() {
+         let id = $state(1)
+         const get = () => id
+         const alias = get
+         reactive(alias)
+         const data = api.read(get).data
+         return <button onClick={() => id++}>{data}</button>
+       }
+       let host; export function mount(el) { host = el; return render(() => <App/>, el) }
+       export function observe() { return [host.textContent, [...seen]] }`,
+      fineGrainedDom,
+    )
+    const trace = await executeDomCommonJs(code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'initial' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'next' },
+      ],
+    })
+    assert.deepEqual(
+      trace.map(step => step.value),
+      [
+        ['1', [1]],
+        ['2', [1, 2]],
+      ],
+    )
+  })
+
   test(`plain function request data keeps its identity until refresh in ${backend}`, async () => {
     const code = compileRequests(
       `const seen = []

@@ -3,6 +3,7 @@
 use super::*;
 use fict_hir::{RuntimeBindingFact, RuntimeBindingKind};
 use oxc::ast::ast::Argument;
+use oxc::syntax::node::NodeId;
 use runtime_callbacks::{RuntimeCallbackHost, RuntimeImports};
 
 #[derive(Default)]
@@ -18,13 +19,14 @@ pub(super) struct FactoryCallbacks {
 impl FactoryCallbacks {
     /// Return the proven callback contracts separately from all marked inputs.
     /// A prop can supply a resource whose ownership we cannot verify here.
-    pub(super) fn collect(
-        program: &Program<'_>,
-        scoping: &Scoping,
+    pub(super) fn collect<'a>(
+        program: &Program<'a>,
+        semantic: &Semantic<'a>,
         aliases: &StaticHookAliases,
         imports: &RuntimeImports,
         exports: &[ModuleExport],
     ) -> (Self, BTreeSet<(u32, u32)>) {
+        let scoping = semantic.scoping();
         let (exposed, external) = factory_exposure::collect(program, scoping, aliases, exports);
         let mut declarations = FactoryDeclarations {
             scoping,
@@ -52,10 +54,11 @@ impl FactoryCallbacks {
         };
         writes.visit_program(program);
         let mut getters = ResourceGetters {
-            scoping,
+            semantic,
             aliases,
             imports,
             facts: &declarations.facts,
+            marked: BTreeSet::new(),
             owned: BTreeSet::new(),
             inputs: BTreeSet::new(),
         };
@@ -359,17 +362,19 @@ impl<'a> Visit<'a> for FactoryDeclarations<'_> {
     }
 }
 
-struct ResourceGetters<'a> {
-    scoping: &'a Scoping,
-    aliases: &'a StaticHookAliases,
-    imports: &'a RuntimeImports,
-    facts: &'a FactoryCallbacks,
+struct ResourceGetters<'s, 'a> {
+    semantic: &'s Semantic<'a>,
+    aliases: &'s StaticHookAliases,
+    imports: &'s RuntimeImports,
+    facts: &'s FactoryCallbacks,
+    /// The enclosing function and the local function already marked in its body.
+    marked: BTreeSet<(NodeId, NodeId)>,
     owned: BTreeSet<(u32, u32)>,
     inputs: BTreeSet<(u32, u32)>,
 }
 
 /// A call of the runtime marker, including an import alias.
-pub(super) fn marks_getter(
+fn marks_getter(
     scoping: &Scoping,
     aliases: &StaticHookAliases,
     imports: &RuntimeImports,
@@ -385,22 +390,59 @@ pub(super) fn marks_getter(
             })
 }
 
-impl<'a> Visit<'a> for ResourceGetters<'_> {
-    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        let known = self.facts.host(self.scoping, self.aliases, &call.callee)
-            == Some(RuntimeCallbackHost::ResourceRead);
-        if call.arguments.len() == 1
-            && (known || is_request(call))
-            && let Some(Expression::CallExpression(getter)) = call.arguments[0]
-                .as_expression()
-                .map(Expression::get_inner_expression)
-            && marks_getter(self.scoping, self.aliases, self.imports, getter)
+impl<'a> ResourceGetters<'_, 'a> {
+    fn record(&mut self, call: &CallExpression<'a>, input: &Expression<'a>) {
+        let scoping = self.semantic.scoping();
+        // reactive(fn) marks the function itself, even if the return value
+        // is discarded. A conditional mark cannot establish that fact.
+        if matches!(input, Expression::Identifier(_))
+            && marks_getter(scoping, self.aliases, self.imports, call)
+            && let Some(owner) = invocation::direct_body(self.semantic, call.node_id())
+            && let Some(function) = literal_members::local_function(self.semantic, input)
         {
-            let span = (getter.span.start, getter.span.end);
+            self.marked.insert((owner, function.node_id()));
+            return;
+        }
+        let known = self.facts.host(scoping, self.aliases, &call.callee)
+            == Some(RuntimeCallbackHost::ResourceRead);
+        let value = if known {
+            literal_members::stored(self.semantic, input)
+        } else if is_request(call) {
+            // An opaque receiver only gets the dependency of an inline marker.
+            input
+        } else {
+            return;
+        };
+        let marked = match value {
+            Expression::CallExpression(marker) => {
+                marks_getter(scoping, self.aliases, self.imports, marker)
+            }
+            _ => {
+                known
+                    && !self.marked.is_empty()
+                    && invocation::owner(self.semantic, call.node_id()).is_some_and(|owner| {
+                        literal_members::local_function(self.semantic, input).is_some_and(
+                            |function| self.marked.contains(&(owner, function.node_id())),
+                        )
+                    })
+            }
+        };
+        if marked {
+            let span = (input.span().start, input.span().end);
             self.inputs.insert(span);
             if known {
                 self.owned.insert(span);
             }
+        }
+    }
+}
+
+impl<'a> Visit<'a> for ResourceGetters<'_, 'a> {
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if let [argument] = call.arguments.as_slice()
+            && let Some(input) = argument.as_expression()
+        {
+            self.record(call, input.get_inner_expression());
         }
         walk_call_expression(self, call);
     }
@@ -565,7 +607,6 @@ impl<'a> Visit<'a> for ImportedInputReads<'_> {
 fn resource_getter_effects<'a>(
     semantic: &Semantic<'a>,
     calls: &[CallFact],
-    imports: &RuntimeImports,
     aliases: &StaticHookAliases,
     contracts: &memo_side_effects::RuntimeCallContracts,
 ) -> Vec<SourceSpan> {
@@ -582,15 +623,23 @@ fn resource_getter_effects<'a>(
             let AstKind::CallExpression(call) = semantic.nodes().get_node(fact.node).kind() else {
                 return None;
             };
-            let input = call.arguments.first()?.as_expression()?;
-            let Expression::CallExpression(marker) = literal_members::stored(semantic, input)
-            else {
-                return None;
-            };
-            if !marks_getter(semantic.scoping(), aliases, imports, marker) {
+            let input = call
+                .arguments
+                .first()?
+                .as_expression()?
+                .get_inner_expression();
+            if !aliases
+                .request_getters
+                .contains(&(input.span().start, input.span().end))
+            {
                 return None;
             }
-            let getter = marker.arguments[0].as_expression()?;
+            // record() proved either a stored reactive(fn) call or an earlier
+            // unconditional mark of this local function.
+            let getter = match literal_members::stored(semantic, input) {
+                Expression::CallExpression(marker) => marker.arguments.first()?.as_expression()?,
+                _ => input,
+            };
             let function = literal_members::callable(semantic, getter)?;
             invocation::synchronous(function)?;
             if !checked.insert(function.node_id()) {
@@ -618,7 +667,7 @@ impl Builder<'_, '_> {
         } else {
             DiagnosticSeverity::Warning
         };
-        for span in resource_getter_effects(semantic, calls, imports, aliases, contracts) {
+        for span in resource_getter_effects(semantic, calls, aliases, contracts) {
             self.diagnostics.push(
                 Diagnostic::new(
                     DiagnosticCode::new("FICT-R006").expect("diagnostic literal"),

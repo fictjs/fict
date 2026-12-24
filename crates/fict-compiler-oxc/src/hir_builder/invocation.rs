@@ -1758,6 +1758,35 @@ fn bind<'a, V: Visit<'a>>(
     calls
 }
 
+/// The function whose body evaluates this expression directly. An enclosing
+/// branch or a short-circuit assignment can skip it.
+pub(super) fn direct_body(semantic: &Semantic<'_>, node: NodeId) -> Option<NodeId> {
+    let nodes = semantic.nodes();
+    for ancestor in nodes.ancestors(node) {
+        match ancestor.kind() {
+            AstKind::FunctionBody(_) => return Some(nodes.parent_id(ancestor.id())),
+            kind if literal_members::transparent(kind) => {}
+            AstKind::AssignmentExpression(assignment)
+                if matches!(
+                    assignment.operator,
+                    OxcAssignmentOperator::LogicalAnd
+                        | OxcAssignmentOperator::LogicalOr
+                        | OxcAssignmentOperator::LogicalNullish
+                ) =>
+            {
+                return None;
+            }
+            AstKind::SequenceExpression(_)
+            | AstKind::AssignmentExpression(_)
+            | AstKind::ExpressionStatement(_)
+            | AstKind::VariableDeclarator(_)
+            | AstKind::VariableDeclaration(_) => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
 pub(super) fn owner(semantic: &Semantic<'_>, node: NodeId) -> Option<NodeId> {
     semantic
         .nodes()

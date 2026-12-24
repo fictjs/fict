@@ -59,6 +59,9 @@ alias to `read` keeps the ID live across refreshes and prop changes.
 Pass `reactive(() => computeArgs())` when the compiler cannot see that a function reads
 state, for example because it is in another module. The runtime tracks what it reads.
 Keep the getter free of side effects. Writing an input in the getter can make it run again.
+Calling `reactive(get)` marks the function itself. When `const alias = get`,
+`users.read(alias)` also uses the getter. Mark it before the request on every path.
+
 Passing an ordinary function as data preserves its identity for the fetcher.
 For example, `users.read(() => id)` passes a function, so changing `id` does
 not start another request. A strict build reports `FICT-R005` when the UI

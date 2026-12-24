@@ -581,11 +581,14 @@ impl<'a> OpaqueReads<'_, '_, 'a> {
     /// reactive state, while nothing in this file shows when that function runs.
     fn answers_with_reader(&self, call: &CallExpression<'a>) -> bool {
         let analysis = self.analysis;
-        // A known resource passes a plain function through as data. Its
-        // untracked dependencies are checked at the function by late_reads.
-        if analysis
-            .request_argument(call)
-            .is_some_and(|input| literal_members::callable(analysis.semantic, input).is_some())
+        // A known resource runs a marked getter or passes a plain function
+        // through as data. late_reads checks the latter's untracked dependencies.
+        if analysis.requests.contains(&source_span(call.span))
+            && call
+                .arguments
+                .first()
+                .and_then(Argument::as_expression)
+                .is_some_and(|input| literal_members::callable(analysis.semantic, input).is_some())
             && analysis.setup_owner(call.node_id()).is_some()
         {
             return false;
