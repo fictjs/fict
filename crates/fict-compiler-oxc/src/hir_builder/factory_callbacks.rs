@@ -471,6 +471,35 @@ pub(super) fn is_request(call: &CallExpression<'_>) -> bool {
 }
 
 impl FactoryCallbacks {
+    /// A view can depend on a state object without being that object. The
+    /// resource's own refresh changes the cache, never the argument. A call
+    /// on the view's data, or a replacement method, has no such guarantee.
+    pub(super) fn refreshes_view(
+        &self,
+        semantic: &Semantic<'_>,
+        aliases: &StaticHookAliases,
+        fact: &CallFact,
+    ) -> bool {
+        let AstKind::CallExpression(call) = semantic.nodes().get_node(fact.node).kind() else {
+            return false;
+        };
+        let Some(method) = call.callee.get_member_expr() else {
+            return false;
+        };
+        if method.static_property_name() != Some("refresh") || !call.arguments.is_empty() {
+            return false;
+        }
+        let scoping = semantic.scoping();
+        if let Some(path) = static_alias_source_path(scoping, &call.callee)
+            && (!aliases.path_is_intact(&path) || !aliases.path_is_intact(&aliases.resolve(&path)))
+        {
+            return false;
+        }
+        matches!(literal_members::stored(semantic, method.object()),
+            Expression::CallExpression(read)
+                if self.host(scoping, aliases, &read.callee) == Some(RuntimeCallbackHost::ResourceRead))
+    }
+
     /// How a known resource follows the argument of `call`. The compiler passes a changed value on,
     /// see `refine_resource_inputs`. It leaves `users.read(reactive(() => id))` to the resource.
     /// Any other form, such as `const { read } = users; read(id)`, is a call like all others.

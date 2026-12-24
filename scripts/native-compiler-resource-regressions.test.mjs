@@ -433,6 +433,45 @@ const requestArguments = [
 
 for (const fineGrainedDom of [true, false]) {
   const backend = fineGrainedDom ? 'DOM' : 'VNode'
+  test(`resource arguments preserve ordinary fields and evaluate safe helpers on demand in ${backend}`, async () => {
+    const code = compileRequests(
+      `const seen=[];let ticks=0;const token=()=>++ticks
+       const api=resource({suspense:false,fetch:async(_,value)=>{
+         const text=JSON.stringify(value);seen.push(text);return text
+       }})
+       function App(){
+         let id=$state(1)
+         function select(){return id * 3}
+         const view=api.read({key:select(),first:token(),nested:{[id]:id+1},value:untrack(()=>id*2)})
+         return <main><button id="next" onClick={()=>id++}/><button id="refresh" onClick={()=>view.refresh()}/>{view.data}</main>
+       }
+       let host;export function mount(el){host=el;return render(()=><App/>,el)}
+       export function observe(){return [host.textContent,ticks,[...seen]]}`,
+      fineGrainedDom,
+    )
+    const trace = await executeDomCommonJs(code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'initial' },
+        { kind: 'click', selector: '#next' },
+        { kind: 'record', label: 'next' },
+        { kind: 'click', selector: '#refresh' },
+        { kind: 'record', label: 'refresh' },
+      ],
+    })
+    const first = JSON.stringify({ key: 3, first: 1, nested: { 1: 2 }, value: 2 })
+    const next = JSON.stringify({ key: 6, first: 1, nested: { 2: 3 }, value: 2 })
+    assert.deepEqual(
+      trace.map(step => step.value),
+      [
+        [first, 1, [first]],
+        [next, 1, [first, next]],
+        [next, 1, [first, next, next]],
+      ],
+    )
+  })
+
   for (const place of ['setup', 'a hook'])
     test(`requests of ${place} follow every value that their argument reads in ${backend}`, async () => {
       const values = `let id=$state(1),on=$state(false),none=$state(null);const row={k:id*7},settings=$store({size:3});

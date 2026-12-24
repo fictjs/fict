@@ -167,6 +167,40 @@ test('resource metadata travels through re-exports and keeps replaced methods ca
   assert.deepEqual(previous.readOnce('users'), [true, false, { name: 'users' }])
 })
 
+test('only an intact resource view can refresh without writing the input state', () => {
+  const read = 'const view = api.read(key)'
+  for (const [setup, call, safe] of [
+    [read, 'view.refresh()', true],
+    [read + '; const alias = view', 'alias.refresh()', true],
+    [read, "view['refresh']()", true],
+    ['', 'api.read(key).refresh()', true],
+    [read, 'view.data.refresh()', false],
+    [read, 'view.data.push(1)', false],
+    [read, 'view.invalidate()', false],
+    ['const view = key', 'view.refresh()', false],
+    ['api.read = v => v; ' + read, 'view.refresh()', false],
+    [read + '; const alias = view; alias.refresh = () => {}', 'view.refresh()', false],
+  ]) {
+    const code = `${imports} const api=resource(async (_, arg) => arg)
+      export function App(){ let key=$state([]); ${setup};
+        return <button onClick={()=>${call}}>{key.length}</button> }`
+    for (const profile of profiles) {
+      const result = compile(code, profile)
+      const errors = result.diagnostics.filter(d => d.severity === 'error')
+      if (safe) {
+        assert.deepEqual(errors, [], code)
+        assert.ok(result.code, code)
+      } else {
+        assert.ok(
+          errors.some(d => d.code === 'FICT-M' && d.primarySpan.start === code.lastIndexOf(call)),
+          code,
+        )
+        assert.ok(!result.code, code)
+      }
+    }
+  }
+})
+
 test('unknown, overwritten, escaped and asynchronous factory contracts are not certified', () => {
   const cases = [
     `${imports} const api = resource(async (_, id) => id); export function App() { let id=$state(0); api.read(() => id); return <p>{id}</p> }`,

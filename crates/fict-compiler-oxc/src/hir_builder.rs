@@ -2507,6 +2507,11 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             .private_edits()
             .into_iter()
             .chain(primitive_calls)
+            .chain(calls.calls.iter().filter_map(|fact| {
+                factory_callbacks
+                    .refreshes_view(self.semantic, &static_hook_aliases, fact)
+                    .then_some(fact.span)
+            }))
             .map(|span| (span, fict_hir::EditTarget::Private))
             .collect();
         memo_contracts.defined_states.extend(
