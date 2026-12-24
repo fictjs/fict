@@ -32,6 +32,7 @@ const contents = {
   text: '<>a{n}b</>',
   leading: '<>{n}<b>{n}</b></>',
   trailing: '<><b>s</b>{n}</>',
+  entities: '<>Q&amp;A {n}<b>x &lt; {n}</b> &copy; {n}</>',
   condition: '<>{n > 1 ? <b>{n}</b> : n}</>',
   empty: '<>{n > 1 && <b>{n}</b>}</>',
   list: '<>{items.slice(0, n).map(i => <i key={i}>{i}</i>)}</>',

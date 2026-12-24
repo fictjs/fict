@@ -7,7 +7,11 @@ import {
   __fictQrl,
   __fictUseContext,
   __fictUseSignal,
+  createElement,
+  insert,
+  resolvePath,
   setProp,
+  template,
 } from '@fictjs/runtime/internal'
 
 import {
@@ -23,6 +27,20 @@ describe('@fictjs/ssr', () => {
 
     expect(renderToString(view)).not.toContain('__FICT_SNAPSHOT__')
     expect(renderToString(view, { includeSnapshot: true })).toContain('__FICT_SNAPSHOT__')
+  })
+
+  it('counts text with entities as one node of a template', () => {
+    const page = template('<p>Q&amp;A <!----><b>a &lt; b <!----></b></p>')
+    const html = renderToString(() => {
+      const root = page() as ParentNode & Node
+      const marker = resolvePath(root, [1], true)!
+      const bold = resolvePath(root, [2], true) as ParentNode & Node
+      const nested = resolvePath(root, [2, 1], true)!
+      insert(root, () => 1, marker, createElement)
+      insert(bold, () => 2, nested, createElement)
+      return root
+    })
+    expect(html).toBe('<p>Q&amp;A 1<!----><b>a &lt; b 2<!----></b></p>')
   })
 
   describe('form property bindings', () => {

@@ -20,6 +20,8 @@ function templateBase(
   const t = ownerDocument.createElement('template')
   t.innerHTML = tag ? `<${tag}>${html}</${tag}>` : html
   const content = tag ? t.content.firstChild! : t.content
+  // The DOM of the server splits text at entities, but template paths count it as one node.
+  if (scopeHost) content.normalize()
   // A cached child otherwise keeps the parsing fragment, template and
   // namespace wrapper alive for the lifetime of its rendering document.
   const first = forceFragment ? null : content.firstChild
