@@ -722,8 +722,12 @@ export function resource<T, Args = void>(
     if (!usableData) {
       const prefetch = ownPrefetch(entry)
       if (prefetch === null) return
-      entry.lastArgsKey = untrack(() => captureArgsKey(args))
-      entry.lastVersion = untrack(() => entry.version())
+      // Joining a pending transport adds a lease only. Its inputs still
+      // describe the request that actually ran, even under a shared key.
+      if (!entry.inFlight) {
+        entry.lastArgsKey = untrack(() => captureArgsKey(args))
+        entry.lastVersion = untrack(() => entry.version())
+      }
       startFetch(cache, entry, args, { prefetch })
     }
   }

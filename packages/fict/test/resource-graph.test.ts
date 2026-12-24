@@ -309,6 +309,33 @@ describe('Resource async graph integration', () => {
     },
   )
 
+  it.each(['first', 'second'])(
+    'keeps the original arguments when prefetch joins a pending key before reading %s',
+    async page => {
+      const calls: string[] = []
+      const signals: AbortSignal[] = []
+      const first = deferred<string>()
+      const query = resource<string, string>({
+        key: 'users',
+        fetch: async ({ signal }, value) => {
+          signals.push(signal)
+          calls.push(value)
+          return value === 'first' ? first.promise : value
+        },
+      })
+      query.prefetch('first')
+      query.prefetch('second')
+      expect(calls).toEqual(['first'])
+      const reader = createRoot(() => query.read(page))
+      disposers.push(reader.dispose)
+      first.resolve('first')
+      await drain()
+      expect(reader.value.data).toBe(page)
+      expect(calls).toEqual(page === 'first' ? ['first'] : ['first', 'second'])
+      expect(signals[0]!.aborted).toBe(page === 'second')
+    },
+  )
+
   it('replaces an in-flight generation when the explicit reset token changes', async () => {
     const requests = [deferred<string>(), deferred<string>()]
     const signals: AbortSignal[] = []
