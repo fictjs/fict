@@ -369,9 +369,13 @@ enum Flags {
 
 // Global state
 let cycle = 0
-// The first cycle after the latest effect run: no effect can have seen a value
-// that was both set and replaced since then.
+// The first cycle after the last effect observation. A write to a dependency
+// of the running effect also ends an observation, before the body returns.
 let runCycle = 0
+// A self-notified initial effect joins the queue only after its body returns.
+// A nested effect can write the dependency on its parent's behalf.
+let initialDepth = 0
+let pendingSelfWrite = false
 // The last cycle of the previous flush. Snapshots up to it are out of date.
 let settledCycle = 0
 // These live bindings are read-only to lifecycle and DOM code. Keep writes
@@ -642,6 +646,14 @@ function createFirstLink(version: number, dep: ReactiveNode, sub: ReactiveNode):
   return link
 }
 
+function track(dep: ReactiveNode, sub: ReactiveNode): void {
+  const version = cycle
+  // A writer that reads again observes its latest value. Give any following
+  // commit a later cycle, without changing what other subscribers have seen.
+  if (sub.flags & Flags.Recursed) runCycle = ++cycle
+  link(dep, sub, version)
+}
+
 /**
  * Create a link between a dependency and a subscriber
  * @param dep - The dependency node
@@ -651,7 +663,10 @@ function createFirstLink(version: number, dep: ReactiveNode, sub: ReactiveNode):
  */
 function link(dep: ReactiveNode, sub: ReactiveNode, version: number, ownership = false): void {
   const prevDep = sub.depsTail
-  if (prevDep !== undefined && prevDep.dep === dep) return
+  if (prevDep !== undefined && prevDep.dep === dep) {
+    prevDep.version = version
+    return
+  }
 
   const nextDep = prevDep !== undefined ? prevDep.nextDep : sub.deps
   if (nextDep !== undefined && nextDep.dep === dep) {
@@ -807,8 +822,13 @@ function propagateGraph(firstLink: Link): void {
         vlink = vlink.prevDep
       }
       if (valid) {
-        sub.flags = flags | 40
+        sub.flags = flags | Flags.SelfNotified
         flags &= Flags.Mutable
+        if (!flags) {
+          // An untracked or nested read may commit this write immediately.
+          runCycle = ++cycle
+          if (initialDepth) pendingSelfWrite = true
+        }
       } else {
         flags = 0
       }
@@ -1315,8 +1335,8 @@ export function withCleanupView<A, T>(
     // the effect does not depend on, like a flag or a counter, stays current.
     cleanupView =
       flushState && effect && effect.flags & (Flags.Dirty | Flags.Pending) ? { effect } : undefined
-  } else if (effect && (effect.depsTail?.version ?? 0) > settledCycle && !effect.prepare) {
-    // Most effects run once per flush. Preparation has replaced the versions.
+  } else if (effect && !effect.prepare) {
+    // Preparation has already replaced the versions for render bindings.
     cleanupView = { effect, all: true }
   }
   try {
@@ -1336,15 +1356,17 @@ function readInCleanup<T, N extends SignalNode<T> | ComputedNode<T>>(
   readCurrent: (this: N) => T,
 ): T {
   const view = cleanupView!
-  // Follow the lists of both ends, because either of them can be long.
-  let link = view.effect?.deps
-  let subscription = node.subs
-  while (link && link.dep !== node) {
-    if (subscription?.sub === view.effect) link = subscription
-    else {
-      link = subscription && link.nextDep
-      subscription = subscription?.nextSub
+  // Walk the shorter list. Dependency order follows the latest reads, but
+  // subscriber order can differ when a run reuses links from an earlier run.
+  let link: Link | undefined
+  let read = view.effect?.depsTail
+  for (let edge = node.subs; read && edge; edge = edge.nextSub) {
+    if (read.dep === node) {
+      link = read
+      break
     }
+    if (edge.sub === view.effect && (!link || edge.version > link.version)) link = edge
+    read = read.prevDep
   }
   if (!view.all && !(link && (!node.getter || node.hasValue))) {
     // An update of a memo is for all readers and must not mix in earlier values.
@@ -1652,7 +1674,7 @@ function prepareEffect(e: EffectNode): unknown {
   }
 }
 function hasQueuedEffects() {
-  return highPriorityQueue.length || transitions?.queue.length
+  return pendingSelfWrite || highPriorityQueue.length || transitions?.queue.length
 }
 /** Schedule a flush in a microtask to coalesce synchronous writes. */
 export function scheduleFlush(): void {
@@ -1668,6 +1690,8 @@ function flush(): void {
   // A batch can finish while an effect is already being flushed. Let the
   // outer loop drain newly queued work so queue indices cannot invalidate one another.
   if (flushState === FlushState.Running || batchDepth) return
+  // A nested batch cannot flush a writer that has not returned its cleanup.
+  if (pendingSelfWrite) return scheduleFlush()
   beginFlushGuard()
   flushState = FlushState.Running
   try {
@@ -1849,7 +1873,7 @@ function signalOper<T>(this: SignalNode<T>, value?: T): T | void {
   }
 
   const sub = getSignalSubscriber()
-  if (sub !== undefined) link(this as any, sub, cycle)
+  if (sub !== undefined) track(this as any, sub)
   return this.currentValue
 }
 
@@ -1941,7 +1965,7 @@ export function createAsyncGraphNode<T>(
       node.flags = Flags.Mutable
       node.thrownError = undefined
       publish(value)
-      if (activeSub) link(node, activeSub, cycle)
+      if (activeSub) track(node, activeSub)
       return value
     }
   }
@@ -2079,7 +2103,7 @@ function computedOper<T>(this: ComputedNode<T>): T {
       purgeDeps(this)
       return this.getter(undefined)
     }
-    if (activeSub !== undefined) link(this, activeSub, cycle)
+    if (activeSub !== undefined) track(this, activeSub)
     if (this.thrownError !== undefined) throw this.thrownError.error
     return this.value
   } catch (error) {
@@ -2089,7 +2113,7 @@ function computedOper<T>(this: ComputedNode<T>): T {
     // A cached synchronous failure is also an observable dependency. A local
     // catch must remain subscribed so recovery to the previous value can retry.
     if (!isComputedDisposed(this) && this.thrownError !== undefined && activeSub) {
-      link(this, activeSub, cycle)
+      track(this, activeSub)
     }
     // Failed async reads still establish the edge needed to retry. Status reads
     // on an async node are deliberately nonblocking; its value accessor opts in.
@@ -2099,7 +2123,7 @@ function computedOper<T>(this: ComputedNode<T>): T {
       !this.retainDependencies &&
       this.asyncReads?.size
     ) {
-      if (activeSub) link(this, activeSub, cycle)
+      if (activeSub) track(this, activeSub)
       this.asyncReader ??= (computedOper as (this: ComputedNode<T>) => T).bind(this)
       trackAsyncRead(this.asyncReader)
     }
@@ -2204,6 +2228,7 @@ export function runInitialEffect(e: EffectNode, releaseUnobserved?: EffectCleanu
   // A fresh subscriber inside teardown must read current values and link
   // them normally, even though its caller still needs the old snapshot.
   const previousView = cleanupView
+  ++initialDepth
   cleanupView = undefined
 
   let didThrow = false
@@ -2220,6 +2245,7 @@ export function runInitialEffect(e: EffectNode, releaseUnobserved?: EffectCleanu
   } finally {
     activeSub = prevSub
     cleanupView = previousView
+    if (!--initialDepth) pendingSelfWrite = false
     runCycle = ++cycle
     if (e.disposed === true) {
       e.depsTail = undefined
@@ -2599,6 +2625,7 @@ export function __resetReactiveState(): void {
   activeSub = undefined
   flushScheduled = false
   flushState = FlushState.Idle
+  pendingSelfWrite = false
   if (transitions) transitions.active = false
   cycle = runCycle = settledCycle = 0
   cleanupView = undefined

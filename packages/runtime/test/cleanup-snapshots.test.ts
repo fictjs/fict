@@ -210,6 +210,140 @@ describe('cleanup snapshots', () => {
   })
 
   describe('of an effect that runs twice in one flush', () => {
+    for (const kind of ['signal', 'memo']) {
+      it.each(['untracked', 'nested', 'tracked'])(
+        `remembers the last tracked ${kind} read after a self-write (%s)`,
+        async reader => {
+          for (const register of [createEffect, createPostEffect]) {
+            for (const initial of [false, true]) {
+              const source = createSignal(initial ? 2 : 1)
+              const other = createSignal(0)
+              const log: number[][] = []
+              const owner = createRoot(() => {
+                const read = kind === 'signal' ? source : createMemo(() => source())
+                register(() => {
+                  let opened = read()
+                  if (opened === 2) {
+                    source(3)
+                    if (reader === 'untracked') untrack(read)
+                    else if (reader === 'nested') createEffect(() => void read())
+                    else {
+                      other()
+                      opened = read()
+                    }
+                  }
+                  return () => {
+                    log.push([opened, read()])
+                  }
+                })
+              })
+              try {
+                if (!initial) batch(() => source(2))
+                await Promise.resolve()
+              } finally {
+                owner.dispose()
+              }
+              const expected = reader === 'tracked' ? 3 : 2
+              expect(log).toEqual([...(initial ? [] : [[1, 1]]), [expected, expected], [3, 3]])
+            }
+          }
+        },
+      )
+    }
+
+    it.each(['writer', 'reader'])(
+      'keeps the initial subscription with a nested %s',
+      async child => {
+        const room = createSignal(1)
+        const log: number[][] = []
+        const owner = createRoot(() => {
+          createEffect(() => {
+            const opened = room()
+            if (opened === 1) {
+              if (child === 'writer') createEffect(() => room(2))
+              else {
+                createEffect(() => void room())
+                batch(() => room(2))
+              }
+              untrack(room)
+            }
+            return () => {
+              log.push([opened, room()])
+            }
+          })
+        })
+        try {
+          await Promise.resolve()
+        } finally {
+          owner.dispose()
+        }
+        expect(log).toEqual([
+          [1, 1],
+          [2, 2],
+        ])
+      },
+    )
+
+    it('uses the latest read when the writer reuses older links in a new order', () => {
+      const go = createSignal(false)
+      const room = createSignal(1)
+      const before = createSignal(0)
+      const after = createSignal(0)
+      const log: number[][] = []
+      const owner = createRoot(() => {
+        createEffect(() => {
+          const move = go()
+          if (move) room()
+          before()
+          if (move && untrack(room) === 1) room(2)
+          const opened = room()
+          after()
+          return () => {
+            log.push([opened, room()])
+          }
+        })
+      })
+      try {
+        batch(() => go(true))
+      } finally {
+        owner.dispose()
+      }
+      expect(log).toEqual([
+        [1, 1],
+        [2, 2],
+        [2, 2],
+      ])
+    })
+
+    it('advances the cleanup version only for the values read by the writer', () => {
+      const room = createSignal(0)
+      const log: number[][] = []
+      const owner = createRoot(() => {
+        createEffect(() => {
+          let opened = room()
+          if (opened === 1) {
+            room(2)
+            opened = room()
+            room(3)
+            untrack(room)
+          }
+          return () => {
+            log.push([opened, room()])
+          }
+        })
+      })
+      try {
+        batch(() => room(1))
+      } finally {
+        owner.dispose()
+      }
+      expect(log).toEqual([
+        [0, 0],
+        [2, 2],
+        [3, 3],
+      ])
+    })
+
     it.each(['signal', 'memo'])('reads the %s that each run saw', kind => {
       const filter = createSignal('a')
       const page = createSignal(1)
