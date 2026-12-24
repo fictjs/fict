@@ -2,6 +2,7 @@
 
 import { spawnSync } from 'node:child_process'
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -768,6 +769,10 @@ async function main() {
       process.platform === 'win32' ? 'tsc.cmd' : 'tsc',
     )
     checkGettingStarted(consumerDir, typeScriptBin)
+    // Check the Web entry without the Node globals installed for the tooling tests.
+    const tarballTypes = path.join(consumerDir, 'tarball-types')
+    cpSync(path.join(repoRoot, 'scripts/fixtures/tarball-types'), tarballTypes, { recursive: true })
+    run(typeScriptBin, ['--project', tarballTypes], { cwd: consumerDir })
     for (const jsxMode of ['react-jsx', 'react-jsxdev']) {
       run(
         typeScriptBin,
@@ -789,6 +794,7 @@ async function main() {
           path.join(consumerDir, 'frozen-api.mts'),
           path.join(consumerDir, 'keyed-jsx.tsx'),
           path.join(consumerDir, 'public-types.tsx'),
+          path.join(tarballTypes, 'node.mts'),
           esmTypesPath,
           cjsTypesPath,
         ],

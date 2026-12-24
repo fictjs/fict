@@ -189,8 +189,16 @@ export interface RenderToStreamOptions extends RenderToStringOptions {
   streamIdentifierPrefix?: string
 }
 
+// Use the destination of Node's Readable.pipe when Node types are in scope.
+// Web projects use renderToStream and need no ambient NodeJS namespace.
+type NodePipeDestination = typeof globalThis extends {
+  process: { stdin: { pipe(destination: infer Writable): unknown } }
+}
+  ? Writable
+  : never
+
 export interface PipeableStream {
-  pipe: (writable: NodeJS.WritableStream) => void
+  pipe: (writable: NodePipeDestination) => void
   abort: (reason?: unknown) => void
   shellReady: Promise<void>
   allReady: Promise<void>
