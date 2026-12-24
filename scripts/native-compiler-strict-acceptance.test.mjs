@@ -231,6 +231,14 @@ test('state, its elements and derived containers may not be changed in place', (
     ['same(rows).push({v:2})'],
     ['Object.assign(rows[0],{v:2})'],
     ['Array.prototype.push.call(rows,{v:2})'],
+    ['push.call(rows,{v:2})', 'const push=Array.prototype.push'],
+    ['append.apply(rows,[{v:2}])', 'const push=Array.prototype.push;const append=push'],
+    ['append.call(rows,{v:2})', 'const {push:append}=Array.prototype'],
+    ['push.call(rows,{v:2})', 'const key="push";const push=Array.prototype[key]'],
+    ['const push=Array.prototype.push;const add=push.bind(rows);add({v:2})'],
+    ['Reflect.apply(Array.prototype.push,rows,[{v:2}])'],
+    ['apply(reverse,rows,[])', 'const apply=Reflect.apply;const reverse=Array.prototype.reverse'],
+    ['Reflect.apply(push,open,[{v:2}])', 'const push=Array.prototype.push;const open=[...rows]'],
     ['rows.at(0).push(1)'],
     ['rows.find(row=>row.v).v=2'],
     ['rows.filter(Boolean).at(-1).refresh()'],
@@ -250,6 +258,12 @@ test('state, its elements and derived containers may not be changed in place', (
     ['rows=edit(rows,draft=>{draft.push({v:2})})'],
     ['rows=rows.slice().sort()'],
     ['const next=rows.slice();next.push({v:2});rows=next'],
+    ['const next=rows.slice();push.call(next,{v:2});rows=next', 'const push=Array.prototype.push'],
+    ['slice.call(rows)', 'const slice=Array.prototype.slice'],
+    ['Reflect.apply(Array.prototype.slice,rows,[])'],
+    ['Reflect.apply(Array.prototype.push,rows,[1])', 'const Reflect={apply(){}}'],
+    ['push.call(rows,1)', 'const Array={prototype:{push(){}}};const push=Array.prototype.push'],
+    ['push.call(rows,1)', 'let push=Array.prototype.push;push=Array.prototype.slice'],
     ['const next=rows.map(row=>({...row}));next[0].v=2;rows=next'],
     ['const next=rows.map(row=>({...row}));for(const row of next)row.v=2;rows=next'],
     ['const next=structuredClone(rows);next[0].v=2;rows=next'],
@@ -258,6 +272,21 @@ test('state, its elements and derived containers may not be changed in place', (
     ['groupBy(rows).set("a",1)'],
   ])
     assert.deepEqual(verdict(component(setup, handler)), [], `${setup} ${handler}`)
+})
+
+test('borrowed collection methods target the explicit receiver even when returning a value', () => {
+  for (const [init, method, args] of [
+    ['new Set()', 'Set.prototype.add', '2'],
+    ['new Map()', 'Map.prototype.set', '"x",2'],
+    ['new Date()', 'Date.prototype.setFullYear', '1998'],
+    ['new DataView(new ArrayBuffer(4))', 'DataView.prototype.setInt32', '0,2'],
+  ]) {
+    for (const call of [`write.call(value,${args})`, `Reflect.apply(write,value,[${args}])`]) {
+      const source = `export function A(){let value=$state(${init});const write=${method};
+        return <button onClick={()=>${call}}>{String(value)}</button>}`
+      assert.ok(verdict(source).includes('FICT-M'), method + call)
+    }
+  }
 })
 
 test('a new container does not make the state elements in it new', () => {

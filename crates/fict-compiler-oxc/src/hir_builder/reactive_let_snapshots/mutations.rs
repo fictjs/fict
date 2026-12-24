@@ -48,6 +48,8 @@ pub(super) struct Edit<'a> {
 pub(super) enum Method {
     /// `Object.assign(target, ...)` and similar standard writers.
     Global,
+    /// A built-in setter whose receiver is explicit even when its result is used.
+    BuiltinSetter,
     Own(String),
 }
 

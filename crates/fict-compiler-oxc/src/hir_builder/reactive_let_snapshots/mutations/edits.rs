@@ -130,6 +130,37 @@ impl<'a> LetSnapshots<'_, 'a> {
         })
     }
 
+    /// Resolve immutable aliases of an intact built-in prototype method. A local
+    /// function called `push` alone says nothing about what its receiver does.
+    fn prototype_writer(&self, target: &Expression<'a>) -> Option<Method> {
+        let scoping = self.semantic.scoping();
+        let target = stored(self.semantic, target);
+        let path = if let Some(member) = target.get_member_expr() {
+            static_alias_source_path(scoping, member.object())?
+                .with_property(literal_members::member_key(self.semantic, member)?)
+        } else {
+            static_alias_source_path(scoping, target)?
+        };
+        let resolved = self.aliases.resolve(&path);
+        let (StaticAliasRoot::UnresolvedGlobal(global), [prototype, name]) =
+            (resolved.root, resolved.properties.as_slice())
+        else {
+            return None;
+        };
+        if prototype != "prototype" || !self.aliases.path_is_intact(&path) {
+            return None;
+        }
+        let changes = match constructed(&global) {
+            Contents::Array => fict_hir::is_mutating_array_method(name),
+            Contents::Collection(edits) => edits(name),
+            _ => false,
+        };
+        changes.then(|| match global.as_str() {
+            "Date" | "DataView" => Method::BuiltinSetter,
+            _ => Method::Own(name.clone()),
+        })
+    }
+
     fn find_edit(&self, node: NodeId) -> Option<Edit<'a>> {
         let nodes = self.semantic.nodes();
         let written =
@@ -188,7 +219,8 @@ impl<'a> LetSnapshots<'_, 'a> {
                         .filter_map(Argument::as_expression)
                         .collect::<Vec<_>>()
                 };
-                if let Some((global, method)) = global_method(self.semantic, self.aliases, c)
+                let global = global_method(self.semantic, self.aliases, c);
+                if let Some((global, method)) = &global
                     && matches!(
                         (global.as_str(), method.as_str()),
                         (
@@ -200,41 +232,56 @@ impl<'a> LetSnapshots<'_, 'a> {
                     return Some(Edit {
                         site: node,
                         receiver: c.arguments.first()?.as_expression()?,
-                        keys: self.written_keys(c, &method),
+                        keys: self.written_keys(c, method),
                         inputs: inputs(1),
                         method: Some(Method::Global),
                     });
                 }
+                // Reflect.apply(target, receiver, args) passes its receiver second.
+                if matches!(&global, Some((g, m)) if g == "Reflect" && m == "apply")
+                    && let Some(method) =
+                        self.prototype_writer(c.arguments.first()?.as_expression()?)
+                {
+                    return Some(Edit {
+                        site: node,
+                        receiver: c.arguments.get(1)?.as_expression()?,
+                        keys: None,
+                        inputs: inputs(2),
+                        method: Some(method),
+                    });
+                }
+                let borrowed = |target: &Expression<'a>| {
+                    self.prototype_writer(target).or_else(|| {
+                        let name = target.get_member_expr()?.static_property_name()?;
+                        may_edit(name).then(|| Method::Own(name.to_owned()))
+                    })
+                };
                 // `const push = list.push.bind(list); push(n)`
                 if let Expression::CallExpression(bound) = stored(self.semantic, &c.callee)
                     && let Some(bind) = bound.callee.get_member_expr()
                     && bind.static_property_name() == Some("bind")
-                    && let Some(method) = bind.object().get_member_expr()
-                    && let Some(name) = method.static_property_name()
-                    && may_edit(name)
+                    && let Some(method) = borrowed(bind.object())
                 {
                     return Some(Edit {
                         site: node,
                         receiver: bound.arguments.first()?.as_expression()?,
                         keys: None,
                         inputs: inputs(0),
-                        method: Some(Method::Own(name.to_owned())),
+                        method: Some(method),
                     });
                 }
                 let member = c.callee.get_member_expr()?;
                 let method = literal_members::member_key(self.semantic, member).unwrap_or_default();
                 // `Array.prototype.push.call(list, n)`
                 if matches!(method.as_str(), "call" | "apply")
-                    && let Some(borrowed) = member.object().get_member_expr()
-                    && let Some(name) = borrowed.static_property_name()
-                    && may_edit(name)
+                    && let Some(method) = borrowed(member.object())
                 {
                     return Some(Edit {
                         site: node,
                         receiver: c.arguments.first()?.as_expression()?,
                         keys: None,
                         inputs: inputs(1),
-                        method: Some(Method::Own(name.to_owned())),
+                        method: Some(method),
                     });
                 }
                 Some(Edit {
