@@ -744,12 +744,23 @@ export function resource<T, Args = void>(
     })
   }
 
+  // An imperative operation may be the only owner of a no-cache entry.
+  // A reader or pending prefetch keeps its own lease beyond this call.
+  const withEntry = (cache: Cache, key: unknown, run: (entry: ResourceEntry<T>) => void) => {
+    const entry = ensureEntry(cache, key)
+    const release = entry.retain?.()
+    try {
+      run(entry)
+    } finally {
+      release?.()
+    }
+  }
+
   function prefetch(args: Args, keyOverride?: unknown) {
     const cache = resolveCache()
     const key = arguments.length >= 2 ? structuralArgsKey(keyOverride) : computeKey(args)
-    const entry = ensureEntry(cache, key)
     // Only read() subscribes to reset, version and custom-keyed argument fields.
-    untrack(() => ensureRequest(cache, entry, args, 'prefetch'))
+    withEntry(cache, key, entry => untrack(() => ensureRequest(cache, entry, args, 'prefetch')))
   }
 
   const mutate = (
@@ -761,31 +772,32 @@ export function resource<T, Args = void>(
     const args = readArgs(argsAccessor)
     const hasKeyOverride = !!options && Object.prototype.hasOwnProperty.call(options, 'key')
     const key = hasKeyOverride ? structuralArgsKey(options.key) : computeKey(args)
-    const entry = ensureEntry(cache, key)
-    const argsKey = untrack(() => captureArgsKey(args))
-    const resetToken = untrack(readResetToken)
-    const previous = entry.source.peek()
-    const prevValue =
-      previous.hasValue && previous.status !== 'errored' ? previous.value : undefined
-    const nextValue =
-      typeof value === 'function' ? (value as (prev: T | undefined) => T)(prevValue) : value
+    withEntry(cache, key, entry => {
+      const argsKey = untrack(() => captureArgsKey(args))
+      const resetToken = untrack(readResetToken)
+      const previous = entry.source.peek()
+      const prevValue =
+        previous.hasValue && previous.status !== 'errored' ? previous.value : undefined
+      const nextValue =
+        typeof value === 'function' ? (value as (prev: T | undefined) => T)(prevValue) : value
 
-    // Both the updater and abort listeners run synchronously. If either
-    // replaced or disposed this snapshot, the nested operation owns the key.
-    if (previous.status === 'disposed' || entry.source.peek() !== previous) return
-    entry.inFlight?.cancel()
-    if (entry.source.peek() !== previous) return
-    const generation = entry.source.begin()
-    entry.revalidating = false
-    entry.source.resolve(generation, nextValue)
-    markExpiry(entry)
-    entry.lastArgsKey = argsKey
-    entry.lastVersion = untrack(() => entry.version())
-    entry.lastReset = resetToken
+      // Both the updater and abort listeners run synchronously. If either
+      // replaced or disposed this snapshot, the nested operation owns the key.
+      if (previous.status === 'disposed' || entry.source.peek() !== previous) return
+      entry.inFlight?.cancel()
+      if (entry.source.peek() !== previous) return
+      const generation = entry.source.begin()
+      entry.revalidating = false
+      entry.source.resolve(generation, nextValue)
+      markExpiry(entry)
+      entry.lastArgsKey = argsKey
+      entry.lastVersion = untrack(() => entry.version())
+      entry.lastReset = resetToken
 
-    if (options?.revalidate) {
-      entry.version(untrack(() => entry.version()) + 1)
-    }
+      if (options?.revalidate) {
+        entry.version(untrack(() => entry.version()) + 1)
+      }
+    })
   }
 
   const api: Resource<T, Args> = {

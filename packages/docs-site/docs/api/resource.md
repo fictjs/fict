@@ -182,6 +182,10 @@ interface ResourceCacheOptions {
 
 Defaults are memory caching, request-scoped SSR entries, infinite TTL, no stale-while-revalidate, no cached errors, and at most 256 entries. In the browser, memory caching is scoped to the resource instance. Use `scope: 'shared'` during SSR only for data that is safe to share across requests.
 
+With `mode: 'none'`, active readers and Suspense retries can share work.
+An optimistic write updates live readers. Once the last reader or pending
+prefetch leaves, the next read starts without a cached value.
+
 ## Resource methods
 
 ```ts

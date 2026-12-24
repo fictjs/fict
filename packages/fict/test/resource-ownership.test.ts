@@ -193,6 +193,58 @@ it.each(['graph', 'legacy'])(
   },
 )
 
+it('only keeps no-cache mutations for active readers', () => {
+  const query = resource<string, string>({
+    cache: { mode: 'none' },
+    fetch: () => new Promise(() => {}),
+  })
+  query.mutate('key', 'unowned')
+  const first = createRoot(() => query.read('key'))
+  disposers.push(first.dispose)
+  expect(first.value.data).toBeUndefined()
+  query.mutate('key', 'active')
+  expect(first.value.data).toBe('active')
+  first.dispose()
+
+  query.mutate('key', 'after disposal')
+  const second = createRoot(() => query.read('key'))
+  disposers.push(second.dispose)
+  expect(second.value.data).toBeUndefined()
+  expect(second.value.loading).toBe(true)
+})
+
+it.skipIf(!collect).each(['mutate', 'updater', 'reset', 'prefetch'])(
+  'releases unowned no-cache inputs after %s',
+  async mode => {
+    const query = resource<Uint8Array, Map<string, number>>({
+      cache: { mode: 'none' },
+      fetch: async () => new Uint8Array(),
+      reset: reactive(() => {
+        if (mode === 'reset' || mode === 'prefetch') throw new Error('reset')
+      }),
+    })
+    const ref = (() => {
+      const key = new Map([['key', 1]])
+      const payload = new Uint8Array(1024)
+      if (mode === 'mutate') query.mutate(key, payload)
+      else if (mode === 'prefetch') expect(() => query.prefetch(key)).toThrow('reset')
+      else
+        expect(() =>
+          query.mutate(key, () => {
+            throw new Error('updater')
+          }),
+        ).toThrow(mode)
+      return new WeakRef(mode === 'mutate' ? payload : key)
+    })()
+    for (let i = 0; i < 4; i++) {
+      await new Promise(resolve => setTimeout(resolve, 0))
+      collect!()
+    }
+    expect(ref.deref() === undefined).toBe(true)
+    query.invalidate()
+  },
+)
+
 it.skipIf(!collect)(
   'releases completed no-cache prefetches while the caller stays mounted',
   async () => {
