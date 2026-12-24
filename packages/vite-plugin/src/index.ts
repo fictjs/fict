@@ -284,6 +284,7 @@ interface MetadataTransformState {
   environment: object | null
   moduleMetadata: Map<string, ModuleReactiveMetadata>
   graphBuildError?: NativeDiagnosticError
+  failedRolldownModules?: Map<string, NativeDiagnosticError>
   reportedWarnings: Map<string, Set<string>>
   incompleteModuleMetadata: Set<string>
   unresolvedModuleMetadataRequests: Map<string, string[]>
@@ -1589,6 +1590,11 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
       if (discovered.has(identity.key)) return
       discovered.add(identity.key)
 
+      // Rolldown can resolve load() after the dependency's transform failed.
+      // Stop at the same failure instead of compiling its input again in each importer.
+      const failure = state.failedRolldownModules?.get(identity.key)
+      if (failure) throw failure
+
       const pipelineCode = suppliedCode ?? state.pipelineCompilerInputs.get(identity.key)
       const code = pipelineCode ?? (await fs.readFile(identity.filename, 'utf8'))
       const node: MetadataGraphNode = {
@@ -2138,9 +2144,21 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
       // Rollup and Rolldown can rebind a nested load failure to an importer
       // (including Vite's HTML entry). This hook has no active module.
       const error = buildTransformState.graphBuildError
+      const reported = buildTransformState.failedRolldownModules
       delete buildTransformState.graphBuildError
-      if (!buildError || !error) return
-      if ('rolldownVersion' in this.meta) this.error(error.toPluginError())
+      delete buildTransformState.failedRolldownModules
+      if (!error) return
+      if ('rolldownVersion' in this.meta) {
+        // Only a failure discovered exclusively by graph preparation needs a
+        // buildEnd error. Rolldown already collected errors from their owners.
+        if (buildError && reported) {
+          for (const owner of reported.values()) {
+            if (owner.id === error.id && owner.code === error.code) return
+          }
+        }
+        this.error(error.toPluginError())
+      }
+      if (!buildError) return
       // Rollup rethrows this same error. Throwing here appends a second error
       // while leaving the HTML/importer location on the original.
       if (buildError.message.includes(error.message)) {
@@ -2692,10 +2710,21 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         if (error instanceof StaleMetadataRequestError) throw error
         // Preparation may compile a dependency before Vite transforms the importer.
         if (error instanceof NativeDiagnosticError) {
-          reportWarnings(error.warnings, error.id)
           if (config?.command === 'build') {
-            state.graphBuildError ??= error
+            if (this.meta && 'rolldownVersion' in this.meta) {
+              // A transform error is bound to its active module, even with an
+              // explicit id. Never attach a dependency's location to an importer.
+              if (error.id !== normalizedFilename) {
+                state.graphBuildError ??= error
+                return null
+              }
+              state.failedRolldownModules ??= new Map()
+              state.failedRolldownModules.set(metadataKey, error)
+            } else {
+              state.graphBuildError ??= error
+            }
           }
+          reportWarnings(error.warnings, error.id)
           this.error(error.toPluginError())
           return null
         }

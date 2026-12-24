@@ -1379,17 +1379,77 @@ describe('Rust compiler backend', () => {
         pluginCode: 'FICT-TEST',
         loc: { file: bad, line: 1, column: 13 },
       })
+      plugin.buildStart()
+      error.mockClear()
       const rolldown = { ...context(), meta: { rolldownVersion: '1.1.3' }, error }
-      await expect(plugin.transform?.call(rolldown as never, source, entry)).rejects.toMatchObject({
-        id: bad,
-      })
-      const failed = new Error('dependency transform failed')
-      expect(() => plugin.buildEnd.call(rolldown, failed)).toThrow()
+      // Metadata preparation may be the only visit to a failing dependency.
+      await expect(plugin.transform?.call(rolldown as never, source, entry)).resolves.toBeNull()
+      expect(error).not.toHaveBeenCalled()
+      expect(() => plugin.buildEnd.call(rolldown)).toThrow()
       expect(error.mock.lastCall?.[0]).toMatchObject({
         id: bad,
         loc: { file: bad, line: 1, column: 13 },
       })
+      expect(() => plugin.buildEnd.call(rolldown)).not.toThrow()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('reports a failed Rolldown preload once even when load resolves after a transform error', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'fict-rolldown-owner-'))
+    const bad = path.join(root, 'bad.ts')
+    const entry = path.join(root, 'main.ts')
+    const badSource = 'const ='
+    const source = "import './bad'"
+    await writeFile(bad, badSource)
+    await writeFile(entry, source)
+    native.scan.mockImplementation(async input => {
+      const request = input as ScanRequest
+      const result = scanAllStaticImports(request)
+      if (request.filename === bad) {
+        result.diagnostics.push({
+          code: 'FICT-PARSE',
+          severity: 'error',
+          message: 'unexpected token',
+          primarySpan: { start: 6, end: 7 },
+          secondaryLabels: [],
+          help: null,
+          notes: [],
+          guaranteeClass: 'unsupported',
+        })
+      }
+      return result
+    })
+    const plugin = createTestPlugin({ cache: false, useTypeScriptProject: false })
+    plugin.configResolved?.({ ...config, root } as never)
+    const error = vi.fn((diagnostic: unknown): never => {
+      throw diagnostic
+    })
+    const rolldown = {
+      ...context(),
+      meta: { rolldownVersion: '1.6.0' },
+      error,
+      async load({ id }: { id: string }) {
+        expect(id).toBe(bad)
+        await expect(plugin.transform.call(rolldown, badSource, id)).rejects.toMatchObject({
+          id: bad,
+          pluginCode: 'FICT-PARSE',
+          loc: { file: bad, line: 1, column: 6 },
+        })
+        return { id }
+      },
+    }
+    try {
+      await expect(plugin.transform.call(rolldown, source, entry)).resolves.toBeNull()
+      expect(native.scan.mock.calls.filter(([input]) => input.filename === bad)).toHaveLength(1)
+      const failed = Object.assign(new Error('Build failed'), {
+        errors: [error.mock.calls[0]?.[0]],
+      })
       expect(() => plugin.buildEnd.call(rolldown, failed)).not.toThrow()
+      expect(error).toHaveBeenCalledTimes(1)
+      plugin.buildStart()
+      expect(() => plugin.buildEnd.call(rolldown)).not.toThrow()
     } finally {
       await rm(root, { recursive: true, force: true })
     }
