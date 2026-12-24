@@ -804,10 +804,36 @@ impl<'a> LetSnapshots<'_, 'a> {
             .collect()
     }
 
+    /// An intact resource receives an ordinary value unless the argument is a marked getter.
+    pub(super) fn request_argument<'r>(
+        &self,
+        call: &'r CallExpression<'a>,
+    ) -> Option<&'r Expression<'a>> {
+        if !self.requests.contains(&source_span(call.span)) {
+            return None;
+        }
+        let input = call.arguments.first()?.as_expression()?;
+        let span = input.get_inner_expression().span();
+        (!self
+            .aliases
+            .request_getters
+            .contains(&(span.start, span.end)))
+        .then_some(input)
+    }
+
+    /// A plain helper such as `key => users.read(key)` cannot promise its
+    /// caller when a function in `key` runs, or which of its reads stay live.
+    fn requests_for_caller(&self, call: &CallExpression<'a>) -> bool {
+        self.request_argument(call).is_some()
+            && !owner(self.semantic, call.node_id())
+                .is_some_and(|home| self.owners.contains_key(&self.function_key(home)))
+    }
+
     /// Whether nothing in this file tells when the call runs the functions that it receives.
     pub(super) fn is_unknown_call(&self, call: &CallExpression<'a>) -> bool {
         !call.arguments.is_empty()
-            && !self.containers.contains(&source_span(call.span))
+            && (!self.containers.contains(&source_span(call.span))
+                || self.requests_for_caller(call))
             && !self.macros.contains(&source_span(call.span))
             && callable(self.semantic, &call.callee).is_none()
             && bound_function(call).is_none()

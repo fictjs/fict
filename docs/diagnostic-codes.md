@@ -646,6 +646,12 @@ const label = format(() => count) // FICT-R006 when `label` is rendered
 const label = $memo(() => format(() => count)) // live
 ```
 
+This also applies to a helper such as `const load = key => users.read(key)`.
+When the helper receives a closure, setup can keep the initial `undefined` from
+`load(reactive(() => id)).data` even after the request finishes. Pass the value
+to the helper with `load(id)` or mark the input at the resource call with
+`users.read(reactive(() => id))`.
+
 This covers functions that receive a closure over state, functions and getters taken from the result
 of a hook (`const { total } = useCart(); const sum = total()`) or from a
 [context value](./reactivity-semantics.md#context-values), local factories that cache what a

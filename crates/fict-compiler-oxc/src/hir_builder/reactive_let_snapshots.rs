@@ -235,6 +235,11 @@ impl Builder<'_, '_> {
                 })
                 .map(|call| call.span)
                 .collect(),
+            requests: calls
+                .iter()
+                .filter(|call| call.reactive_kind == Some(ReactiveCallKind::Resource))
+                .map(|call| call.span)
+                .collect(),
             accessors,
             imports,
             aliases,
@@ -535,6 +540,8 @@ struct LetSnapshots<'s, 'a> {
     macros: BTreeSet<SourceSpan>,
     /// Calls of hooks and of the reactive runtime.
     containers: BTreeSet<SourceSpan>,
+    /// Known resource views without a compiler-generated argument getter.
+    requests: BTreeSet<SourceSpan>,
     accessors: hook_results::HookResults<'s>,
     contexts: std::cell::OnceCell<context_values::ContextValues<'a>>,
     /// The calls whose results are being inspected.

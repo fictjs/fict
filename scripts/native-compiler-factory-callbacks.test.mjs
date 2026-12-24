@@ -201,6 +201,38 @@ test('only an intact resource view can refresh without writing the input state',
   }
 })
 
+test('request helpers cannot certify a setup snapshot of a forwarded closure', () => {
+  const cases = [
+    ['const view = load(() => id); return <p>{view.data}</p>', true],
+    ['const data = load(reactive(() => id)).data; return <p>{data}</p>', true],
+    ['const { data } = load(get); return <p>{data}</p>', true],
+    ['const view = load(get); if (view.loading) return <i/>; return <p>{view.data}</p>', true],
+    ['const view = load(id + 1); return <p>{view.data}</p>', false],
+    ['const view = load(() => 42); return <p>{view.data}</p>', false],
+    ['load(() => id); return <p>{id}</p>', false],
+    ['const data = api.read(reactive(get)).data; return <p>{data}</p>', false],
+  ]
+  for (const [body, stale] of cases) {
+    const code = `${imports}
+      const api = resource(async (_, key) => key)
+      const load = key => api.read(key)
+      export function App() {
+        let id = $state(1); const get = () => id; register(() => id++);
+        ${body}
+      }`
+    for (const profile of profiles) {
+      const result = compile(code, profile)
+      const errors = result.diagnostics.filter(d => d.severity === 'error')
+      assert.deepEqual(
+        errors.map(d => d.code),
+        stale ? ['FICT-R006'] : [],
+        body,
+      )
+      assert.equal(Boolean(result.code), !stale, body)
+    }
+  }
+})
+
 test('a request getter subscribes the view without subscribing its enclosing effect or selector', () => {
   const timer = '() => log(id)'
   const getter = 'api.read(reactive(() => id))'
