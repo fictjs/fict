@@ -285,6 +285,7 @@ interface MetadataTransformState {
   moduleMetadata: Map<string, ModuleReactiveMetadata>
   graphBuildError?: NativeDiagnosticError
   failedRolldownModules?: Map<string, NativeDiagnosticError>
+  rolldownWatchBuild?: symbol
   reportedWarnings: Map<string, Set<string>>
   incompleteModuleMetadata: Set<string>
   unresolvedModuleMetadataRequests: Map<string, string[]>
@@ -325,6 +326,7 @@ class StaleMetadataRequestError extends Error {
 }
 
 interface MetadataResolveContext {
+  meta?: { watchMode?: boolean; rolldownVersion?: string }
   resolve?: (
     source: string,
     importer?: string,
@@ -1952,6 +1954,45 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     }
   }
 
+  // Rolldown 1.0–1.2 can discard module info after a failed watch build
+  // without clearing the matching load() promises. There is no public
+  // invalidation API in these versions. Track only loads initiated here.
+  const watchLoadBuilds = new WeakMap<Promise<unknown>, symbol>()
+  const loadBuildDependency = async (
+    state: MetadataTransformState,
+    context: MetadataResolveContext,
+    options: MetadataLoadOptions,
+    moduleKey: string,
+  ) => {
+    const legacyWatch =
+      context.meta?.watchMode && /^1\.[012]\./.test(context.meta.rolldownVersion ?? '')
+    const cache = legacyWatch
+      ? (context as { data?: { loadModulePromiseMap?: Map<string, Promise<unknown>> } }).data
+          ?.loadModulePromiseMap
+      : undefined
+    if (!(cache instanceof Map)) return context.load!(options)
+
+    const build = (state.rolldownWatchBuild ??= Symbol())
+    const load = () => {
+      const before = cache.get(options.id)
+      const result = context.load!(options)
+      const created = cache.get(options.id)
+      if (!before && created instanceof Promise) watchLoadBuilds.set(created, build)
+      return result
+    }
+    const previous = cache.get(options.id)
+    const owner = previous && watchLoadBuilds.get(previous)
+    const info = await load()
+    if (info !== null || !owner || owner === build || state.pipelineCompilerInputs.has(moduleKey)) {
+      return info
+    }
+    assertTransformStateActive(state)
+    // A concurrent importer may have already replaced this stale promise.
+    // Join its load and always go through the full transformation pipeline.
+    if (cache.get(options.id) === previous) cache.delete(options.id)
+    return load()
+  }
+
   const preloadPipelineMetadata = async (
     state: MetadataTransformState,
     context: MetadataResolveContext,
@@ -1981,7 +2022,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         const node = graph.get(moduleKey)!
         const loadOptions = node.loadOptions ?? { id: node.id }
         if (config?.command === 'build') {
-          await context.load!(loadOptions)
+          await loadBuildDependency(state, context, loadOptions, moduleKey)
         } else {
           const environment = context.environment!
           const requestUrl =

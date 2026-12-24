@@ -1455,6 +1455,71 @@ describe('Rust compiler backend', () => {
     }
   })
 
+  it('retries only its stale Rolldown watch loads and uses the new pipeline input', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'fict-rolldown-watch-'))
+    const dep = path.join(root, 'dep.ts')
+    const entry = path.join(root, 'entry.ts')
+    const source = "import './dep'"
+    await writeFile(dep, 'export const value = "disk"')
+    await writeFile(entry, source)
+    native.scan.mockImplementation(async request => scanAllStaticImports(request as ScanRequest))
+    native.scanSync.mockImplementation(request => scanAllStaticImports(request as ScanRequest))
+    native.transform.mockResolvedValue(compileResult())
+    const plugin = createTestPlugin({ cache: false, useTypeScriptProject: false })
+    plugin.configResolved?.({ ...config, root } as never)
+    const loadModulePromiseMap = new Map<string, Promise<unknown>>()
+    let version = 0
+    const rolldown = {
+      ...context(),
+      meta: { watchMode: true, rolldownVersion: '1.1.3' },
+      data: { loadModulePromiseMap },
+      async load({ id }: { id: string }) {
+        // Older Rolldown keeps the promise after discarding the module info.
+        const cached = loadModulePromiseMap.get(id)
+        if (cached) {
+          await cached
+          return null
+        }
+        const input = `export const value = ${++version}`
+        const pending = plugin.transform.call(rolldown, input, id)
+        loadModulePromiseMap.set(id, pending)
+        await pending
+        return { id }
+      },
+    }
+    const build = () => {
+      plugin.buildStart()
+      return plugin.transform.call(rolldown, source, entry)
+    }
+    try {
+      await expect(build()).resolves.toBeTruthy()
+      plugin.buildEnd.call(rolldown, new Error('previous build failed'))
+      await expect(build()).resolves.toBeTruthy()
+      expect(version).toBe(2)
+      expect(native.transform).toHaveBeenCalledWith(
+        expect.objectContaining({ filename: dep, code: 'export const value = 2' }),
+      )
+      expect(native.transform).not.toHaveBeenCalledWith(
+        expect.objectContaining({ code: expect.stringContaining('disk') }),
+      )
+      const previous = loadModulePromiseMap.get(dep)
+      rolldown.meta.watchMode = false
+      await expect(build()).rejects.toThrow('did not provide compiler input')
+      expect(loadModulePromiseMap.get(dep)).toBe(previous)
+      rolldown.meta.watchMode = true
+      rolldown.meta.rolldownVersion = '1.3.4'
+      await expect(build()).rejects.toThrow('did not provide compiler input')
+      expect(loadModulePromiseMap.get(dep)).toBe(previous)
+      rolldown.meta.rolldownVersion = '1.1.3'
+      const other = Promise.resolve()
+      loadModulePromiseMap.set(dep, other)
+      await expect(build()).rejects.toThrow('did not provide compiler input')
+      expect(loadModulePromiseMap.get(dep)).toBe(other)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('fails before compilation when the native module scan reports a parser error', async () => {
     native.scan.mockImplementation(async request =>
       scanResult(request as ScanRequest, {
