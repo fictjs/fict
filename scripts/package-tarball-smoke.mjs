@@ -769,7 +769,7 @@ async function main() {
       process.platform === 'win32' ? 'tsc.cmd' : 'tsc',
     )
     checkGettingStarted(consumerDir, typeScriptBin)
-    // Check the Web entry without the Node globals installed for the tooling tests.
+    // Isolate portable declarations from the Node globals installed for the tooling tests.
     const tarballTypes = path.join(consumerDir, 'tarball-types')
     cpSync(path.join(repoRoot, 'scripts/fixtures/tarball-types'), tarballTypes, { recursive: true })
     run(typeScriptBin, ['--project', tarballTypes], { cwd: consumerDir })

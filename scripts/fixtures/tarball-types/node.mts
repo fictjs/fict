@@ -1,6 +1,13 @@
 import type { ServerResponse } from 'node:http'
 import { PassThrough } from 'node:stream'
+import { resolveNativeTarget, type NativeLoaderOptions } from '@fictjs/compiler/native'
 import { renderToPipeableStream, type PipeableStream } from '@fictjs/ssr'
+
+const options: NativeLoaderOptions = { platform: process.platform }
+const platform: NodeJS.Platform | undefined = options.platform
+resolveNativeTarget(platform)
+// @ts-expect-error Node projects still check platform names.
+resolveNativeTarget('linuz')
 
 declare const response: ServerResponse
 declare const writable: NodeJS.WritableStream

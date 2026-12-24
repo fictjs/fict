@@ -1,5 +1,13 @@
 export type NativeLibc = 'gnu' | 'musl' | 'unknown'
 
+// Preserve process.platform's literal union in Node projects. A consumer of
+// the compiler request types alone need not load the global Node namespace.
+export type NativePlatform = typeof globalThis extends {
+  process: { platform: infer Platform extends string }
+}
+  ? Platform
+  : string
+
 export class NativeCompilerLoadError extends Error {
   readonly code = 'FICT_NATIVE_COMPILER_LOAD_FAILED'
   readonly target: string
@@ -37,7 +45,7 @@ export function detectLinuxLibc(report: unknown = readProcessReport()): NativeLi
 }
 
 export function resolveNativeTarget(
-  platform: NodeJS.Platform = process.platform,
+  platform: NativePlatform = process.platform,
   arch: string = process.arch,
   report?: unknown,
 ): string {

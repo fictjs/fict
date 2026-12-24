@@ -10,6 +10,7 @@ import {
 } from './environment-policy'
 import {
   NativeCompilerLoadError,
+  type NativePlatform,
   nativeCompilerPackageName,
   nativeCompilerRustTarget,
   nativeTargetCandidates,
@@ -69,7 +70,7 @@ export interface NativeCompilerBinding {
 
 export interface NativeLoaderOptions {
   nativePath?: string
-  platform?: NodeJS.Platform
+  platform?: NativePlatform
   arch?: string
   report?: unknown
   load?: (id: string) => unknown

@@ -9,5 +9,5 @@
     "skipLibCheck": false,
     "types": []
   },
-  "files": ["web.mts"]
+  "files": ["web.mts", "compiler.mts"]
 }
