@@ -201,6 +201,48 @@ test('only an intact resource view can refresh without writing the input state',
   }
 })
 
+test('a repeated projection cannot create a fresh function key on every request', () => {
+  const source = body => `${imports}
+    const api = resource(async (_, fn) => fn())
+    export function App() { ${body} }`
+  for (const body of [
+    'return <p>{api.read(() => 42).data}</p>',
+    'const data = api.read(function key() { return 42 }).data; return <p>{data}</p>',
+    "const data = api.read(() => 42)['data']; return <p>{data}</p>",
+    'const { loading, data } = api.read(() => 42); return <p>{loading || data}</p>',
+    'if (api.read(() => 42).loading) return <i/>; return <p/>',
+    'return <p>{api.read(() => 42).error}</p>',
+  ]) {
+    for (const strictGuarantee of [true, false]) {
+      const result = compile(source(body), { strictGuarantee })
+      const issues = result.diagnostics.filter(d => d.message.includes('function key'))
+      assert.deepEqual(
+        issues.map(d => d.code),
+        ['FICT-R006'],
+        body,
+      )
+      assert.equal(issues[0].severity, strictGuarantee ? 'error' : 'warning')
+      assert.match(issues[0].help, /setup constant/)
+      assert.equal(Boolean(result.code), !strictGuarantee)
+    }
+  }
+  for (const body of [
+    'const view = api.read(() => 42); return <p>{view.data}</p>',
+    'const key = () => 42; return <p>{api.read(key).data}</p>',
+    'return <p>{api.read(reactive(() => 42)).data}</p>',
+    'const { refresh } = api.read(() => 42); return <button onClick={refresh}/>',
+    'return <button onClick={() => log(api.read(() => 42).data)}/>',
+  ]) {
+    const result = compile(source(body))
+    assert.deepEqual(
+      result.diagnostics.filter(d => d.severity === 'error'),
+      [],
+      body,
+    )
+    assert.ok(result.code, body)
+  }
+})
+
 test('a plain request function reports only the changing inputs a consumer would miss', () => {
   const setup = body => `${imports}
     import { $effect, untrack } from 'fict'

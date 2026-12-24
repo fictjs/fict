@@ -41,6 +41,80 @@ impl Cause {
 }
 
 impl<'a> LetSnapshots<'_, 'a> {
+    /// Whether a reactive consumer uses the request, or `None` outside setup.
+    pub(super) fn consumes_setup_request(&self, call: &CallExpression<'a>) -> Option<bool> {
+        let site = call.node_id();
+        let (home, hook) = self.setup_owner(site)?;
+        let consumed = self.find_stale(hook, || {
+            let mut pending = Vec::new();
+            (self.is_consumer_read(
+                site,
+                home,
+                hook,
+                None,
+                (call.span.start, u32::MAX),
+                &mut pending,
+            ) || self.follow_transfers(home, hook, pending))
+            .then_some(())
+        });
+        Some(consumed.is_some())
+    }
+
+    /// In `users.read(() => 42).data` resolving the entry runs the expression
+    /// again with a new function identity, so the next read misses the cache.
+    /// A view stored in its own local, or a stable function argument, is safe.
+    pub(super) fn validate_request_keys(
+        &self,
+        calls: &[CallFact],
+        late: &[late_reads::LateRead],
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        if self.requests.is_empty() {
+            return;
+        }
+        let projected = |name: &str| matches!(name, "data" | "loading" | "error");
+        for fact in calls
+            .iter()
+            .filter(|fact| fact.reactive_kind == Some(ReactiveCallKind::Resource))
+        {
+            let AstKind::CallExpression(call) = self.semantic.nodes().get_node(fact.node).kind()
+            else {
+                continue;
+            };
+            let Some(input) = self.request_argument(call) else {
+                continue;
+            };
+            if !matches!(
+                input.get_inner_expression(),
+                Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+            ) || late.iter().any(|issue| issue.span == input.span())
+            {
+                continue;
+            }
+            let (value, parent) = literal_members::outer(self.semantic, fact.node);
+            let reads_entry = match parent {
+                AstKind::StaticMemberExpression(member) => projected(&member.property.name),
+                AstKind::ComputedMemberExpression(member) if member.object.node_id() == value => {
+                    static_from_entries_key_name(&member.expression)
+                        .as_deref()
+                        .is_some_and(projected)
+                }
+                AstKind::VariableDeclarator(decl) => {
+                    matches!(&decl.id, BindingPattern::ObjectPattern(pattern)
+                    if pattern.properties.iter().any(|p| p.key.static_name().as_deref().is_some_and(projected)))
+                }
+                _ => false,
+            };
+            if reads_entry && self.consumes_setup_request(call) == Some(true) {
+                diagnostics.push(snapshot(
+                    "Reading this resource result again creates a new function key and can start another request on every update.".to_owned(),
+                    "store the function or the resource view in a setup constant before reading the result, or use reactive(() => id) to pass the value as the key",
+                    input.span(),
+                ));
+            }
+        }
+    }
+
     /// Report the declarations that a reactive consumer reads, and the values that hooks return.
     pub(super) fn validate_initializers(&self, diagnostics: &mut Vec<Diagnostic>) {
         let nodes = self.semantic.nodes();

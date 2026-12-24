@@ -194,24 +194,8 @@ impl<'a> LetSnapshots<'_, 'a> {
         read: BTreeSet<State>,
     ) -> BTreeSet<State> {
         let site = call.node_id();
-        if let Some((home, hook)) = self.setup_owner(site) {
-            let consumed = self.find_stale(hook, || {
-                let mut pending = Vec::new();
-                (self.is_consumer_read(
-                    site,
-                    home,
-                    hook,
-                    None,
-                    (call.span.start, u32::MAX),
-                    &mut pending,
-                ) || self.follow_transfers(home, hook, pending))
-                .then_some(())
-            });
-            return if consumed.is_some() {
-                read
-            } else {
-                BTreeSet::new()
-            };
+        if let Some(consumed) = self.consumes_setup_request(call) {
+            return if consumed { read } else { BTreeSet::new() };
         }
         let mut missing = BTreeSet::new();
         for tracked in self.tracking_callbacks(site) {

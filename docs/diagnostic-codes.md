@@ -633,6 +633,11 @@ only under a reactive condition (`active && (cls = 'on')`). The same is true for
 callbacks (`rows.forEach(row => { total += row.price })`) and in local functions that setup calls,
 for destructuring, and for a local whose reactive initial value setup replaces.
 
+**Function keys in a request.** A projection such as `const data = users.read(() => 42).data`
+creates a new function on every evaluation. When the request finishes, the next evaluation can
+miss the cache and start another request. Keep the view in a local such as
+`const view = users.read(() => 42)` and read `view.data`, or pass a stable function reference.
+
 **Containers that setup edits.** An array, object or collection is reported when an edit depends on
 reactive state but the container is created only once (`const seen = new Set(); seen.add(id)`), when
 setup changes a container that a derived value already read, and when a callback writes state into

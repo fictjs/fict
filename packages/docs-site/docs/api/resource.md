@@ -65,7 +65,9 @@ changes must read the ID itself.
 
 JSX can read a request directly, as in `<h1>{users.read(id).data?.name}</h1>`. It evaluates
 the expression again when the data arrives. Read the request in setup when its argument is
-different each time, such as `Date.now()` or a new function.
+different each time, such as `Date.now()` or a new function. A strict build reports
+`FICT-R006` for `users.read(() => 42).data` because each new function is a different
+key. Store the view first, then read `view.data`.
 
 ## Basic use
 

@@ -388,6 +388,7 @@ impl Builder<'_, '_> {
         analysis.validate_external_storage(&escapes.stored, &mut diagnostics);
         let state_edits = analysis.validate_state_edits(&mut diagnostics);
         let late_reads = analysis.late_reads();
+        analysis.validate_request_keys(calls, &late_reads, &mut diagnostics);
         let (kept_locals, stale) = analysis.later_writes(&owners);
         analysis.validate_replays(&owners, &stale, &mut diagnostics);
         for idle in analysis.idle_declarations(&owners, |init| {
