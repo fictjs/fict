@@ -197,7 +197,8 @@ interface Resource<T, Args> {
 }
 ```
 
-- `invalidate()` aborts and removes all entries; a key limits it to one normalized entry.
+- `invalidate()` aborts and removes all entries. Passing a key limits it to that
+  entry, including `invalidate(undefined)` for the `undefined` key.
 - `prefetch()` starts missing work without creating a Suspense token.
 - `mutate()` writes an optimistic cached value and cancels obsolete in-flight work. Set `revalidate: true` to fetch again.
 

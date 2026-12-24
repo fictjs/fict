@@ -179,6 +179,32 @@ describe('Resource async graph integration', () => {
     },
   )
 
+  it('distinguishes an explicit undefined key from invalidating every key', async () => {
+    const pending = deferred<string>()
+    const requests: AbortSignal[] = []
+    const query = resource<string, string | undefined>(({ signal }) => {
+      requests.push(signal)
+      return pending.promise
+    })
+    query.prefetch('first', undefined)
+    query.prefetch('second')
+    query.mutate('third', 'cached')
+
+    const { invalidate } = query
+    invalidate(undefined)
+    expect(requests.map(signal => signal.aborted)).toEqual([true, false])
+    const owner = createRoot(() => query.read('third'))
+    disposers.push(owner.dispose)
+    expect(owner.value.data).toBe('cached')
+    expect(requests).toHaveLength(2)
+    owner.dispose()
+
+    invalidate()
+    expect(requests[1]!.aborted).toBe(true)
+    pending.resolve('obsolete')
+    await drain()
+  })
+
   it('invalidates a pending graph generation and ignores its stale completion', async () => {
     const requests = [deferred<string>(), deferred<string>()]
     let calls = 0

@@ -153,7 +153,7 @@ export interface Resource<T, Args> {
   /**
    * Invalidate cached data, causing the next read to refetch.
    *
-   * @param key - Optional specific key to invalidate. If omitted, invalidates all.
+   * @param key - Invalidate one key, including explicit undefined. Omit to invalidate all.
    */
   invalidate(key?: unknown): void
 
@@ -695,9 +695,9 @@ export function resource<T, Args = void>(
     entry.expiresAt = Date.now() - 1
   }
 
-  const invalidate = (key?: unknown) => {
+  function invalidate(key?: unknown) {
     const cache = resolveCache()
-    if (key === undefined) {
+    if (arguments.length === 0) {
       // Aborting can synchronously start a new request for the same key.
       // Retire only the entries owned by this call.
       const entries = Array.from(cache.values())
