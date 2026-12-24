@@ -91,6 +91,46 @@ test('an event read captures the resource argument at the time of the click', ()
 
 for (const fineGrainedDom of [true, false]) {
   const backend = fineGrainedDom ? 'DOM' : 'VNode'
+  test(`a request without arguments starts before its first consumer in ${backend}`, async () => {
+    for (const read of ['api.read()', 'api["read"]()', 'api.read?.()', 'start()']) {
+      const code = compileRequests(
+        `let calls = 0
+         const api = resource({ suspense: false, fetch: async () => ++calls })
+         const start = api.read
+         function App() {
+           let show = $state(false)
+           const view = ${read}
+           return <main><button id="refresh" onClick={() => view.refresh()}/>
+             <button id="show" onClick={() => show = true}/>{show ? view.data : 'hidden'}</main>
+         }
+         let host; export function mount(el) { host = el; return render(() => <App/>, el) }
+         export function observe() { return [host.textContent, calls] }`,
+        fineGrainedDom,
+      )
+      assert.doesNotMatch(code, /__fictReadLive/)
+      const trace = await executeDomCommonJs(code, {
+        mountExport: 'mount',
+        observeExport: 'observe',
+        steps: [
+          { kind: 'record', label: 'mount' },
+          { kind: 'click', selector: '#refresh' },
+          { kind: 'record', label: 'refresh' },
+          { kind: 'click', selector: '#show' },
+          { kind: 'record', label: 'show' },
+        ],
+      })
+      assert.deepEqual(
+        trace.map(step => step.value),
+        [
+          ['hidden', 1],
+          ['hidden', 2],
+          ['2', 2],
+        ],
+        read,
+      )
+    }
+  })
+
   test(`named resource objects preserve their first ordinary fields through aliases in ${backend}`, async () => {
     const result = native.transformSync({
       filename: '/named-input.tsx',

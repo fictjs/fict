@@ -33,6 +33,9 @@ When the inputs change, the existing view switches to the matching cache entry.
 Loading, data and error then describe that entry. The fetcher receives the argument
 snapshot used to select its key.
 
+For a resource with no input, `const health = service.read()` starts the request
+during setup, even if the UI only reads `health.data` after a click.
+
 Expressions such as `users.read(id + 1)`, `users.read(selected ?? first)`,
 `search.read(toQuery(filters))` and `search.read({ ...filters, page })` follow their
 reactive inputs. A calculation can run again when an input changes. Keep it free

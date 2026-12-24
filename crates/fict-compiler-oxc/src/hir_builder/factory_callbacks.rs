@@ -562,9 +562,10 @@ impl FactoryCallbacks {
 
     /// How a known resource follows the argument of `call`. The compiler passes a changed value on,
     /// see `refine_resource_inputs`. It leaves `users.read(reactive(() => id))` to the resource.
-    /// Any other form, such as `const { read } = users; read(id)`, is a call like all others.
+    /// Without an argument there is no key to track, but the request must still
+    /// start in setup even when its first consumer is hidden.
     pub(super) fn request(&self, call: &CallExpression<'_>) -> Option<ReactiveCallKind> {
-        if self.passes_getter(call) {
+        if call.arguments.is_empty() || self.passes_getter(call) {
             Some(ReactiveCallKind::Resource)
         } else {
             is_request(call).then_some(ReactiveCallKind::ResourceRead)
