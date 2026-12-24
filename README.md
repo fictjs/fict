@@ -632,7 +632,7 @@ the earlier comparison.
 
 ## Status & Roadmap
 
-Fict 0.37.0 updates the compiler, runtime and integrations together. When upgrading from 0.36, update any installed SSR and Router packages in the same command so they share the application runtime. See [package compatibility](./SCOPE.md#using-core-with-satellites) and the [release guide](./.github/RELEASE.md).
+Keep the Core packages you use on the same version. When upgrading, update any installed SSR and Router packages in the same command and check that their peer ranges accept the shared runtime. See [package compatibility](./SCOPE.md#using-core-with-satellites) and the [release guide](./.github/RELEASE.md).
 
 ### ✅ Completed
 
@@ -659,7 +659,7 @@ Fict 0.37.0 updates the compiler, runtime and integrations together. When upgrad
 
 ## Documentation
 
-Match the guide to the packages in your lockfile. See [documentation versions](./packages/docs-site/docs/guide/versions.md) for the 0.36 and 0.37 snapshots.
+Use the [versions guide](./packages/docs-site/docs/guide/versions.md) to find the tagged README and API reference for the packages in your lockfile.
 
 | Doc                                                                      | Description                                                    |
 | :----------------------------------------------------------------------- | :------------------------------------------------------------- |
@@ -722,14 +722,14 @@ Key rules: nested component definitions (FICT-C003), missing list keys (FICT-J00
 <details>
 <summary><strong>Is Fict production-ready?</strong></summary>
 
-Fict is on the 0.37 line. Minor releases before 1.0 can introduce breaking changes. Test critical applications against the versions in your lockfile and review [Known Limitations](#known-limitations). The [API freeze](./docs/api-freeze-v1.md) describes the compatibility guarantees planned for Core 1.x.
+Check the [latest published version](https://www.npmjs.com/package/fict) and the [changelog](./packages/fict/CHANGELOG.md). Minor releases before 1.0 can introduce breaking changes. Test critical applications against the versions in your lockfile and review [Known Limitations](#known-limitations). The [API freeze](./docs/api-freeze-v1.md) describes the compatibility guarantees for Core 1.x.
 
 </details>
 
 <details>
 <summary><strong>Does Fict use a virtual DOM?</strong></summary>
 
-No. Fict compiles to direct DOM operations for surgical, fine-grained updates.
+By default the compiler emits direct DOM operations for fine-grained updates. Setting `fineGrainedDom: false` in the [Vite plugin](./packages/vite-plugin/README.md) selects the VNode path.
 
 </details>
 
