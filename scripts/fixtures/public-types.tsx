@@ -19,10 +19,11 @@ import {
   type RefCallback,
   type StyleProp,
 } from 'fict'
-import { createAsyncMemo, createSignal, nonReactive } from 'fict/advanced'
+import { createAsyncMemo, createSignal, nonReactive, type AsyncContext } from 'fict/advanced'
 import type {} from 'fict/jsx-dev-runtime'
 import type {} from 'fict/jsx-runtime'
 import { lazy } from 'fict/plus'
+import { $async as slimAsync } from 'fict/slim'
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
@@ -285,6 +286,26 @@ export const definitions = [1, 2].map(id => (
 
 interface User {
   name: string
+}
+
+// The next invocation receives this invocation's result as its previous value.
+export function previousValues() {
+  const wrong = (ctx: AsyncContext<string>) => (ctx.hasValue ? ctx.previous.trim().length : 7)
+  // @ts-expect-error A number cannot be passed back as a string.
+  createAsyncMemo(wrong)
+  // @ts-expect-error The resolved value must also be a valid previous value.
+  $async(async (ctx: AsyncContext<string>) => wrong(ctx))
+  // @ts-expect-error The slim macro has the same producer contract.
+  slimAsync(wrong)
+  // @ts-expect-error An explicit previous type cannot contradict the yielded type.
+  createAsyncMemo<number, string>(async function* () {
+    yield 1
+  })
+  const next = (ctx: AsyncContext<number | string>) => Number(ctx.previous ?? 0) + 1
+  const wider = createAsyncMemo(next)
+  const value = $async(next)
+  expectTrue<Equal<ReturnType<typeof wider>, number>>()
+  expectTrue<Equal<typeof value, number>>()
 }
 
 export function Reactive(props: { id: number }) {
