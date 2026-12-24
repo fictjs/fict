@@ -1,59 +1,70 @@
 # Release Process
 
-This document describes the release process for the Fict monorepo.
+Merging to `main` runs [CI](workflows/ci.yml). A maintainer prepares the
+version changes. Only a `v*` tag push can publish through the
+[Release workflow](workflows/release.yml). A manual dispatch verifies the
+checkout and certifies native packages without publishing them.
 
-## Workflow Overview
+## Prepare the versions
 
-### 1. Development Phase
+Run `pnpm changeset` for each user-facing change and include the resulting file
+in the pull request. On the release branch, check the proposed versions with
+`pnpm exec changeset status` **before** applying them. The fixed Core group
+includes the compiler and all eight native packages. A major bump to a
+Satellite such as the router does not select a major bump for Core.
 
-- Make changes to packages
-- Create changesets for your changes:
-  ```bash
-  pnpm changeset
-  ```
-- Commit and push to a feature branch
-- Create a Pull Request
+For Core 1.0, check that the proposal contains `@fictjs/compiler@1.0.0`.
+If it still targets a 0.x minor, prepare and review a major Changeset for a
+Core package such as `fict` describing the stability commitment and migration.
+A tag cannot change the versions in the manifests.
 
-### 2. Version management
+- To start a candidate train, run `pnpm exec changeset pre enter rc` **before**
+  consuming the pending Changesets. Keep `.changeset/pre.json` and the pending
+  Changesets in the candidate commit.
+- To prepare another candidate, add its Changesets in the active train.
+- To promote the tested candidate, start from that train's committed state and
+  run `pnpm exec changeset pre exit`.
 
-A maintainer runs `pnpm run version` on the release branch with its pending
-changesets. This updates package versions, changelogs, the lockfile, compiler
-capability bindings and the release identities used for corpus replay. It then
-runs the frozen Rust corpus and the native runtime and semantic oracles. Keep
-the recorded historical source revisions, audit digests, and expected outputs.
-Review and commit the generated changes together after verification passes.
-
-### 3. Release Phase (Manual)
-
-#### Step 1: Verify the release unit
-
-Use the exact compiler package version as the tag in the verification steps.
-The fixed Core group and independently versioned satellites can have different
-versions in the same release.
-
-#### Step 2: Run Release Verification
+For each step, run the repository script with the explicit `run` keyword.
 
 ```bash
-# Verify the full release gate locally before tagging.
-# BENCH_OUTPUT captures the raw optimizer benchmark JSON used as release evidence.
-export BENCH_OUTPUT="${TMPDIR:-/tmp}/fict-optimizer-bench.json"
-pnpm release:verify:clean
+pnpm run version
+pnpm install --frozen-lockfile --strict-peer-dependencies
+pnpm release:preflight
+```
 
-# Compare every allowlisted package version with the public registry. This must
-# report no `new-package` entries before a tag is pushed.
-pnpm release:plan --tag v0.27.0 --require-existing-packages
+The script updates versions, changelogs, the lockfile, compiler capability
+bindings and release identities used for corpus replay. It runs the frozen
+Rust corpus and native runtime and semantic oracles. Preserve historical
+source revisions, audit digests and expected outputs. Review the
+[release checklist](../docs/release-policy.md) and commit the complete result.
+
+## Verify the release commit
+
+Use the exact compiler version as the tag, including the prerelease suffix.
+Check the intended version and all pending Satellite versions. For example,
+the first Core 1.0 candidate uses `v1.0.0-rc.0` and its stable release uses
+`v1.0.0`. Run these commands in a Bash session from the clean release commit.
+
+```bash
+set -eu
+revision=$(git rev-parse --verify HEAD)
+tag=$(node -p "'v' + require('./packages/compiler/package.json').version")
+pnpm release:plan --offline --tag "$tag"
+FICT_COMPILER_BUILD_REVISION="$revision" pnpm release:verify:clean
+test "$(git rev-parse HEAD)" = "$revision"
+pnpm release:plan --tag "$tag" --require-existing-packages
 ```
 
 `release:verify:clean` refuses tracked or untracked changes, creates a detached
 temporary worktree at `HEAD`, installs the frozen lockfile, and runs the complete
-`release:verify` gate there. That gate includes the pinned Rust workspace
-format, Clippy, test, and boundary checks; the SSR runtime matrix; browser E2E;
-the focused repository-review regression suite; and install-and-consume checks
+`release:verify` gate there. That gate includes Rust formatting, Clippy, tests
+and boundary checks, the SSR matrix, browser E2E, repository regression tests and consumer checks
 for the actual package tarballs in Node ESM, generic ESM targets shadowed by
 `node` conditions, CJS, and TypeScript projects.
-Only pnpm's content-addressed download store is shared;
-`node_modules`, build output, and Turbo output remain isolated. The temporary
-checkout is always removed. The inner gate runs with `CI=true`, so Playwright
+The checkout shares pnpm's download store and isolates `node_modules`,
+build output and Turbo output. The temporary checkout is removed on completion.
+The inner gate runs with `CI=true`, so Playwright
 starts fresh fixture servers instead of reusing local listeners, forbids focused
 tests, and uses the same retry and worker behavior as CI.
 
@@ -64,108 +75,31 @@ Do not export `FICT_STRICT_GUARANTEE` around either verification command. The
 root release scripts scope it to the compiler contract, build, and bundler gates
 so behavior-first test suites keep their documented non-strict configuration.
 
-### Public release candidates
+## Tag the verified commit
 
-Before consuming the pending changesets, run `pnpm changeset pre enter rc` and
-`pnpm run version` on a release branch. Commit the resulting versions and
-check the exact tag with `pnpm release:plan --offline --tag v1.0.0-rc.0`.
-A candidate tag runs the same verification and native certification as a stable
-release. Every pending package must have a candidate version. The publisher uses
-the npm `next` dist-tag and creates a GitHub prerelease. Stable companions already
-available in npm are reused. In the candidate branch run `pnpm changeset pre exit`
-and `pnpm run version` to prepare the corresponding stable versions.
-
-### Rust compiler rollout evidence
-
-The `compiler-rollout` CI job first uploads raw privacy-safe shadow,
-performance/RSS, runtime parity, native package clean-install/size, and
-rollback-drill evidence. The `compiler-rollout-finalize` job can seal and upload
-the `compiler-rollout-candidate` artifact only after every required native,
-integration, lint, typecheck, strict-guarantee, performance, test, browser,
-real-app, SSR, opt-out, and build job passes. Candidate schema v5 binds all five
-evidence digests plus the canonical finalizer identity, workflow event/ref,
-compiled Git revision, and the exact required-job result map. Every evidence
-producer must report the revision embedded in its native binary, and it must
-equal the workflow source revision. Schema v4 and older candidates restart the
-chain. Pull-request and scheduled candidates remain useful diagnostics but
-record zero promotion-eligible builds. A successful main-branch run chains the
-previous green candidate digest when one exists. The chain is fail-closed: the
-immediately preceding main-branch push must be completed with an overall
-workflow conclusion of `success` and an unexpired candidate artifact. A failed
-or artifact-less intervening run resets the count instead of allowing CI to
-skip backward to an older green run. If the immediately preceding push is
-still running, the newer run also starts a fresh count rather than racing its
-unfinished evidence.
-
-Before changing the Vite default to Rust, download the latest candidate and
-confirm `consecutiveGreenCandidates >= 2`. Copy the reviewed candidate record
-to the candidate path named by `.github/compiler-rollout-state.json`. Manually
-dispatch `release.yml` for that exact candidate source revision, download its
-`fict-native-certification-<sha>` artifact, and copy the JSON record to the
-state's Rust-default certification path. That checked-in historical path must be
-`.github/compiler-native-certifications/v<packageVersion>-<compilerBuildRevision>.json`;
-there is no generic checked-in current-certification path. The certification
-digest, source revision,
-compiler build ID, 16 raw-evidence digests, and recorded Node versions must
-remain intact, and the source/build must match the candidate. Then
-have a maintainer bind every item in `.github/compiler-rollout-review.json` to
-both the exact `candidateDigest` and `nativeCertificationDigest`.
-`node scripts/compiler-rollout-readiness.mjs --require-default-ready` MUST pass
-before the state may enter `rust-default`. Review schema v3 includes an explicit
-`nativePackageSizeBudget` approval; the two bound digests make that approval
-cover both the candidate host measurement and the exact size gates for all
-eight release bundles.
-Rollout evidence/review paths are restricted to the repository, and CI validates
-the exact pending/approved checklist shape even during beta. Do not stage a
-partial approval: update both digests, reviewer, status, and all areas
-atomically. The state schema is v5; older state or review documents fail closed.
-
-Do not manufacture a second candidate by running the sealer twice locally.
-Controlled CI and release builds embed `github.sha`; a local binary without an
-embedded revision cannot be sealed. Injecting a value during a local contract
-smoke still does not turn that output into canonical CI evidence. Only distinct
-CI runs from committed source count. Likewise, a locally assembled native
-certification cannot replace the retained 8×2 Release workflow artifact. Raw
-benchmark values remain in CI artifacts and are not copied into release prose.
-
-Legacy removal is a later release operation, not part of candidate approval.
-Immediately after each Rust-default, compatibility, and final-legacy release is
-public and its tag workflow has succeeded, record its external evidence from
-the public GitHub and npm APIs:
+After the release commit is on the remote release branch and CI is green,
+confirm that the branch still points at the verified revision. Continue in
+the same shell. If the revision has changed, repeat verification. Never move
+an existing release tag.
 
 ```bash
-pnpm release:evidence:compiler --version 0.29.0
+branch=$(git branch --show-current)
+test -n "$branch"
+git fetch origin "refs/heads/$branch"
+test "$(git rev-parse FETCH_HEAD)" = "$revision"
+test "$(git rev-parse HEAD)" = "$revision"
+git tag "$tag" "$revision"
+git push origin "refs/tags/$tag"
 ```
 
-Commit each generated `.github/compiler-release-evidence/vX.Y.Z.json` in its
-own release-evidence commit. The collector fails unless the tag resolves to the
-successful Release workflow commit, the stable GitHub Release contains the
-three exact uploaded assets with sha256 digests, and the npm compiler version
-has integrity plus SLSA provenance metadata.
+Candidate and stable tags require the same clean verification and native
+certification. All pending packages must use the selected channel. Stable
+companions already available on npm can be reused. Candidates go to npm
+`next` and a GitHub prerelease. Stable releases go to `latest`. The workflow
+attaches the native certification, final npm plan and checksummed artifact
+manifest to the GitHub Release after registry visibility is confirmed.
 
-After the subsequent compatibility minor is public, validate it in a separate,
-public real project without workspace links or an explicit compiler backend.
-The project workflow must install its own frozen lockfile and run its compiler
-smoke, typecheck, and production build on the default branch. Record the exact
-successful commit and workflow run:
-
-```bash
-pnpm release:evidence:consumer \
-  --version 0.30.0 \
-  --repository fictjs/shadcn \
-  --commit <40-character-commit> \
-  --workflow .github/workflows/ci.yml \
-  --project apps/v4
-```
-
-Commit `.github/compiler-consumer-evidence/v0.30.0.json` separately. The
-collector requires the Core `fict`, runtime, Vite plugin, and compiler packages
-at the exact compatibility release. It also requires SSR at one exact published
-Satellite version without forcing it into Core lockstep. Every declared version
-is bound to its npm integrity and lockfile resolution; legacy, shadow, backend
-overrides, and local links are rejected. The record also binds file digests and
-the successful GitHub Actions run. M9 must embed the matching release,
-repository, commit, status, and evidence digest rather than a manual claim.
+## Validate a public release candidate
 
 Prerelease versions use the stricter schema-v2 candidate profile. Before a
 candidate can be called externally validated, the independent project must pin
@@ -173,13 +107,13 @@ the exact Core prerelease, pin one exact SSR version, and resolve the Ubuntu x64
 GNU native compiler package from npm. Its default-branch workflow must perform a
 frozen install and run all of `verify:compiler`, `typecheck`, `build`,
 `test:unit`, `test:e2e`, `test:ssr`, and `test:hmr`. Record it with the same
-collector, for example:
+collector. This example assumes a verified run for `fictjs/shadcn`.
 
 ```bash
 pnpm release:evidence:consumer \
-  --version 0.32.0-next.0 \
+  --version 1.0.0-rc.0 \
   --repository fictjs/shadcn \
-  --commit <40-character-commit> \
+  --commit "${CONSUMER_COMMIT:?Set the full consumer commit SHA}" \
   --workflow .github/workflows/ci.yml \
   --project apps/v4
 ```
@@ -189,82 +123,18 @@ root. Schema 1 names repository-relative files for every required feature
 (`customHooks`, `collections`, `propsDestructuring`, `wrapperRegistry`,
 `keyedLists`, `ssrResume`, `sourceMaps`, and `hmr`) and validation
 (`unit`, `browserE2E`, `ssrHydration`, and `devHmr`). The collector fetches every
-referenced file at the exact consumer commit and binds its digest. A local
-tarball run is useful prepublication evidence, but it cannot create this record:
-missing npm integrity, an unpublished native tarball, or a CI run that predates
-publication fails closed.
+referenced file at the exact consumer commit and binds its digest. Local
+tarball tests can start before publication. The external record requires npm
+integrity for the published packages and a CI run after publication.
 
-Before entering `legacy-removal`, update the four exact stable release fields
-in `.github/compiler-rollout-state.json`, replace the exact pending document in
-`.github/compiler-legacy-removal-evidence.json` with one digest-bound passing
-record, and complete `.github/compiler-legacy-removal-review.json`. The evidence
-record must identify the published Rust-default, compatibility, and final
-legacy tags, commits, Release workflow runs, GitHub Releases and their evidence
-asset digests, npm integrity and provenance; it also binds the final 8x2 native
-certification, real-consumer validation, rollback/source-map/performance
-artifacts, migration-guide digest, and final preset publication. The schema-v2
-removal review must approve that exact evidence digest and the same four release
-versions. The readiness check requires a completed subsequent `x.y.0`
-compatibility release and a final legacy release. A pre-1.0 migration may
-remove legacy only in the immediately following stable minor at patch zero;
-after 1.0, removal requires a later breaking major at `x.0.0`. Each embedded
-publication record must exactly match its
-previously committed per-release evidence file. It also rejects retained
-preset/legacy-IR paths, `./legacy`
-exports, production Babel or legacy-subpath imports, Vite shadow and dual-backend
-selectors or harnesses, old Webpack cache readers, and a compiler root missing
-the Rust request API, plus stale scope, maturity, Changesets, publish allowlist,
-CI, and API-boundary references.
+The [Rust-only transition](../docs/adr/0003-retire-babel-preset.md) is complete.
+Keep its historical rollout, review and certification records intact. The
+current release uses the [native certification](#native-compiler-release-unit)
+for its own revision. A local smoke test cannot replace that certification.
 
-For an emergency reversal, follow
-`docs/operations/runbooks/compiler-backend-rollback.md`. Roll back the whole
-build, purge compiler/metadata/bundler/generated caches, and retain the failing
-candidate artifact.
-
-#### Step 3: Create and Push a Tag
-
-```bash
-# Pull the latest main branch
-git checkout main
-git pull origin main
-
-# Create a version tag (e.g., v0.1.0)
-git tag v0.1.0
-
-# Push the tag to GitHub
-git push origin v0.1.0
-```
-
-#### Step 4: Automatic Publishing
-
-- Pushing the tag triggers the Release workflow
-- Eight native compiler packages are built and certified on Node 22.18/24
-- Native packages are published first; the facade and remaining packages follow
-- After every pending npm package is visible, an idempotent GitHub Release is
-  created for the exact tag revision. The native certification, final npm
-  publish plan, and checksummed release-artifact manifest are attached.
-
-## Important Notes
-
-- ✅ **Push commit** → Only runs CI tests
-- ✅ **Merge commit** → Runs CI tests + Creates Version PR
-- ✅ **Push tag** → Triggers release and publishes to NPM
-- ❌ **NO automatic release** on normal commits
-- CI and release workflows upload the raw optimizer benchmark JSON as an artifact
-  (`optimizer-benchmark-*` / `release-optimizer-benchmark-*`).
-
-## Changeset Commands
-
-```bash
-# Add a changeset for your changes
-pnpm changeset
-
-# Preview version bumps
-pnpm changeset status
-
-# Apply pending changesets and verify the resulting release unit
-pnpm run version
-```
+For an emergency reversal, follow the [compiler rollback runbook](../docs/operations/runbooks/compiler-backend-rollback.md).
+Roll back the complete build, purge derived caches and preserve the failing
+artifact.
 
 ## Security
 
@@ -295,8 +165,8 @@ The authoritative public-package allowlist is
 `.github/npm-publish-packages.json`. Every workspace package outside that list
 must set `private: true` and must not define `publishConfig`. The release plan
 queries the registry directly, records `already-published`, `pending`, and
-`new-package` states, and runs both before and immediately after the full release
-gate.
+`new-package` states, and runs twice in the publishing job. The second check refreshes registry
+state after the native artifact preflight.
 
 ### Native compiler release unit
 
@@ -387,32 +257,37 @@ gh attestation verify fict_compiler_napi.node -R fictjs/fict \
 
 ### First publication of a new package
 
-Trusted publishing cannot create a package: npm requires the package to exist
-before a trusted publisher can be configured. Bootstrap a new allowlisted
-package once with an authenticated maintainer account before pushing the release
-tag:
+Only bootstrap a name the plan reports as `new-package`. npm requires the
+package to exist before a trusted publisher can be configured. For a new
+non-native package, set `NEW_PACKAGE_DIR` to its directory from the repository
+root. Build and pack with pnpm so workspace ranges resolve to published
+versions. Check the tarball manifest before using an authenticated maintainer
+account to publish it.
 
 ```bash
-# npm trust requires npm 11.15 or newer; use the same pinned toolchain as CI.
-npm install -g npm@11.18.0
+set -eu
+test "$(npm --version)" = 11.18.0
+package=$(node -p "require('./' + process.argv[1] + '/package.json').name" "${NEW_PACKAGE_DIR:?Set the package directory}")
+pnpm --filter "$package..." build
+output=$(mktemp -d)
+pnpm --dir "$NEW_PACKAGE_DIR" pack --pack-destination "$output"
+tar -xOf "$output"/*.tgz package/package.json
+```
 
-# Build the package and all local workspace dependencies.
-pnpm --filter @fictjs/webpack-plugin... build
+The one-time bootstrap cannot carry CI provenance. Use the override only
+for this first publish, then configure the normal tokenless workflow.
 
-# Run from the package directory while logged in to npm with 2FA. The one-time
-# bootstrap cannot carry CI provenance, so override the manifest setting only
-# for this first publish.
-cd packages/webpack-plugin
-npm publish --access public --provenance=false
+```bash
+npm publish "$output"/*.tgz --access public --provenance=false
 
 # After the package exists, configure the normal tokenless release workflow.
-npm trust github @fictjs/webpack-plugin \
+npm trust github "$package" \
   --file release.yml \
   --repo fictjs/fict \
   --allow-publish
 ```
 
-Return to the repository root and rerun:
+Check the plan again from the repository root.
 
 ```bash
 pnpm release:plan --require-existing-packages
@@ -443,14 +318,14 @@ and registry state before publishing anything:
 pnpm release:bootstrap-native \
   --artifacts /path/to/native-artifacts \
   --certification /path/to/native-certification.json \
-  --expected-revision <40-character-workflow-sha>
+  --expected-revision "${WORKFLOW_SHA:?Set the full workflow commit SHA}"
 
 # npm trust requires npm >=11.15.0. Log in with a maintainer account and 2FA,
 # then explicitly publish missing names and configure release.yml trust.
 pnpm release:bootstrap-native \
   --artifacts /path/to/native-artifacts \
   --certification /path/to/native-certification.json \
-  --expected-revision <40-character-workflow-sha> \
+  --expected-revision "${WORKFLOW_SHA:?Set the full workflow commit SHA}" \
   --publish
 ```
 
