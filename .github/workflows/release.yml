@@ -197,7 +197,7 @@ jobs:
           CARGO_ZIGBUILD_PYTHON_PATH: ${{ runner.temp }}/fict-zig/bin/python
           # Rust's musl targets default to static CRT, which does not support cdylib output.
           RUSTFLAGS: '-C target-feature=-crt-static'
-        run: cargo zigbuild --release -p fict-compiler-napi --target ${{ matrix.rustTarget }}
+        run: node scripts/native-compiler-packages.mjs build --target ${{ matrix.target }}
 
       - name: Assemble checksummed platform tarball
         run: >-

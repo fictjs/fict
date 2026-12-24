@@ -488,12 +488,23 @@ test('rejects incomplete, duplicate, mixed-build, and mixed-bundle runtime evide
   )
 })
 
-test('uses the smaller release profile only for Windows x64, on host and in the matrix', () => {
-  const base = ['build', '--release', '-p', 'fict-compiler-napi']
+test('keeps native host and release size settings in sync, including Zig builds', () => {
+  const base = ['--release', '-p', 'fict-compiler-napi']
+  const sizeOptimized = new Set(['linux-x64-gnu', 'linux-x64-musl', 'win32-x64-msvc'])
   for (const { target, rustTarget } of NATIVE_COMPILER_TARGETS) {
     const overrides = target === 'win32-x64-msvc' ? ['--config', 'profile.release.opt-level=2'] : []
-    assert.deepEqual(nativeBuildArgs({ hostTarget: target }), [...base, ...overrides])
-    assert.deepEqual(nativeBuildArgs({ target }), [...base, '--target', rustTarget, ...overrides])
+    if (sizeOptimized.has(target)) {
+      overrides.push('--config', 'profile.release.package.fict-compiler-napi.opt-level="s"')
+    }
+    assert.deepEqual(nativeBuildArgs({ hostTarget: target }), ['build', ...base, ...overrides])
+    const command = target.endsWith('-musl') ? 'zigbuild' : 'build'
+    assert.deepEqual(nativeBuildArgs({ target }), [
+      command,
+      ...base,
+      '--target',
+      rustTarget,
+      ...overrides,
+    ])
   }
   assert.throws(() => nativeBuildArgs({ target: 'unknown' }), /Unsupported/)
 })

@@ -159,13 +159,20 @@ export function nativeHostTarget({
 
 export function nativeBuildArgs({ target, hostTarget } = {}) {
   const definition = nativeTargetDefinition(target ?? hostTarget ?? nativeHostTarget())
-  const args = ['build', '--release', '-p', 'fict-compiler-napi']
+  // The release matrix cross-compiles musl with Zig. Local musl hosts still
+  // use their native toolchain and the same optimization settings.
+  const command = target && definition.libc === 'musl' ? 'zigbuild' : 'build'
+  const args = [command, '--release', '-p', 'fict-compiler-napi']
   // Host smoke tests use target/release. Only a release matrix build needs
   // the explicit target triple and its target-specific output directory.
   if (target) args.push('--target', definition.rustTarget)
-  // At -O3 the Windows x64 addon exceeds the 20 MiB unpacked package budget.
+  // Keep Windows x64 dependencies at -O2. Limit the additional size
+  // optimization to the N-API crate on targets over the 20 MiB package cap.
   if (definition.target === 'win32-x64-msvc') {
     args.push('--config', 'profile.release.opt-level=2')
+  }
+  if (definition.arch === 'x64' && ['linux', 'win32'].includes(definition.platform)) {
+    args.push('--config', 'profile.release.package.fict-compiler-napi.opt-level="s"')
   }
   return args
 }
