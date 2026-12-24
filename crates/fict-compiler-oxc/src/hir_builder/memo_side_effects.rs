@@ -215,6 +215,23 @@ pub(super) fn has_effects<'a>(
     analyzer.finds_effect()
 }
 
+/// An edit moved into a derivation runs with a fresh container. Check the rest of
+/// its evaluation, including invoked functions but not the callbacks it stores.
+pub(super) fn edit_has_effects<'a>(
+    edit: &Expression<'a>,
+    container: SymbolId,
+    setup_only: &BTreeSet<(u32, u32)>,
+    semantic: &Semantic<'a>,
+    runtime_calls: &RuntimeCallContracts,
+) -> bool {
+    let mut analyzer = MemoSideEffectAnalyzer::new(semantic, runtime_calls);
+    analyzer.locals.0.insert(container);
+    analyzer.setup_only = Some(setup_only);
+    analyzer.origins.repeated = Some(semantic.symbol_declaration(container).kind().span());
+    analyzer.visit_expression(edit);
+    analyzer.finds_effect()
+}
+
 /// A control statement of a component or hook that runs again, together with the initial values
 /// of the locals that it assigns.
 pub(super) struct Repeated<'r, 'a> {
@@ -274,6 +291,8 @@ struct MemoSideEffectAnalyzer<'s, 'a> {
     runtime_calls: &'s RuntimeCallContracts,
     origins: ValueOrigins<'s, 'a>,
     locals: MemoLocals,
+    /// Calls hoisted out of a derived edit. Only their results are read again.
+    setup_only: Option<&'s BTreeSet<(u32, u32)>>,
     visited: BTreeSet<(NodeId, invocation::Site)>,
     pending: Vec<(
         &'a FormalParameters<'a>,
@@ -293,6 +312,7 @@ impl<'s, 'a> MemoSideEffectAnalyzer<'s, 'a> {
             runtime_calls,
             origins: runtime_calls.origins(semantic),
             locals: MemoLocals::default(),
+            setup_only: None,
             found: false,
             unused_calls: false,
             visited: BTreeSet::new(),
@@ -1139,7 +1159,11 @@ impl<'a> Visit<'a> for MemoSideEffectAnalyzer<'_, 'a> {
     }
 
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        if self.found {
+        if self.found
+            || self
+                .setup_only
+                .is_some_and(|calls| calls.contains(&(call.span.start, call.span.end)))
+        {
             return;
         }
         self.visit_expression(&call.callee);

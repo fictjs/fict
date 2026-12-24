@@ -920,6 +920,7 @@ impl<'a> LetSnapshots<'_, 'a> {
         &self,
         owners: &BTreeMap<(u32, u32), bool>,
         resource_inputs: &BTreeSet<SourceSpan>,
+        contracts: &memo_side_effects::RuntimeCallContracts,
     ) -> BTreeMap<SymbolId, Vec<Span>> {
         let nodes = self.semantic.nodes();
         let mut derived = BTreeMap::new();
@@ -981,7 +982,14 @@ impl<'a> LetSnapshots<'_, 'a> {
                 }
                 match next {
                     Statement::ExpressionStatement(edit)
-                        if self.repeats(&edit.expression, symbol, &container) =>
+                        if self.repeats(&edit.expression, symbol, &container)
+                            && !memo_side_effects::edit_has_effects(
+                                &edit.expression,
+                                symbol,
+                                self.setup_only,
+                                self.semantic,
+                                contracts,
+                            ) =>
                     {
                         edits.push(edit.expression.span());
                     }

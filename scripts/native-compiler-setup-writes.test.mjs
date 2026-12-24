@@ -200,6 +200,49 @@ test('callbacks stored while building a derived container still write through st
   }
 })
 
+test('rebuilding a derived container cannot repeat writes outside of it', async () => {
+  for (const edit of [
+    'rows.push(n++)',
+    'rows.push(n=4)',
+    'rows.push((()=>n++)())',
+    '[1].forEach(() => rows.push(n++))',
+    'rows.sort((a,b)=>{n++;return a-b})',
+    'rows.push(setTimeout(()=>{},5))',
+  ]) {
+    assertRejected(`const rows=[n,0];${edit}`, 'rows.join()+":"+n', ['component', 'hook'])
+  }
+  const source = program('component', 'const rows=[n];rows.push(nextId())', 'rows.join()')
+  const effects = 'let calls=0;function nextId(){return ++calls}'
+  const strict = transform(effects + source)
+  assert.ok(errors(strict).some(d => d.code === 'FICT-R006'))
+  assert.ok(!strict.code)
+  const once = `import {$effect} from 'fict'
+    function useOnce(){let own=$state(1);calls++;$effect(()=>{void own});return {value:2}}`
+  const withHook = extra =>
+    transform(
+      effects +
+        once +
+        program(
+          'component',
+          `const rows=[n];rows.push(useOnce().value${extra})`,
+          'rows.join()+":"+calls',
+        ),
+    )
+  const hoisted = withHook('')
+  assert.deepEqual(errors(hoisted), [])
+  assert.deepEqual(await render(hoisted.code, [{ n: 2 }]), ['1,2:1', '2,2:1'])
+  assert.ok(errors(withHook(',nextId()')).some(d => d.code === 'FICT-R006'))
+
+  // A side effect in setup still runs once when guarantees are off.
+  const loose = transform(
+    program('component', 'const rows=[n];rows.push(n++)', 'rows.join()+":"+n'),
+    { strictGuarantee: false },
+  )
+  assert.deepEqual(errors(loose), [])
+  assert.deepEqual(await render(loose.code, [{ n: 4 }, { n: 8 }]), ['2:2', '4:4', '8:8'])
+  await assertLive('const rows=[n];rows.push((x=>{x++;return x})(n))', 'rows.join()')
+})
+
 test('a function that reads a derived literal or a destructured default stays reactive', async () => {
   for (const [setup, output] of [
     ['const a=[n,1];const read=()=>a[0];const b=read()', 'b'],

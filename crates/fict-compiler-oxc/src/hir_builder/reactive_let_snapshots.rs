@@ -373,7 +373,8 @@ impl Builder<'_, '_> {
             .collect();
         analysis.validate_initializers(&mut diagnostics);
         analysis.validate_conditions(&mut diagnostics);
-        analysis.derived_edits = analysis.derived_edits(&owners, &resource_inputs);
+        analysis.derived_edits =
+            analysis.derived_edits(&owners, &resource_inputs, &self.runtime_contracts);
         analysis.answers = Default::default();
         analysis.validate_fields(&owners, &mut diagnostics);
         analysis.validate_mutations(&owners, &mut diagnostics);
