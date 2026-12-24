@@ -37,7 +37,7 @@ test('v1 compiler output and v1 runtimes share the frozen Core imports in both d
   assert.deepEqual(coreImports, baseline.coreImports)
 })
 
-test('the published freeze document describes the implemented hook and Suspense call signatures', async () => {
+test('the v1 freeze describes the implemented macro, hook and DOM call signatures', async () => {
   const document = await readFile(join(root, 'docs/api-freeze-v1.md'), 'utf8')
   const declarations = Array.from(
     document.matchAll(/```typescript\n([\s\S]*?)\n```/g),
@@ -46,21 +46,31 @@ test('the published freeze document describes the implemented hook and Suspense 
   function signatures(text) {
     const ast = ts.createSourceFile('api.ts', text, ts.ScriptTarget.Latest, true)
     const compact = node => node?.getText(ast).replace(/\s+/g, '')
-    return new Map(
-      ast.statements.filter(ts.isFunctionDeclaration).map(fn => [
-        fn.name?.text,
-        {
-          generics: fn.typeParameters?.map(compact) ?? [],
-          parameters: fn.parameters.map(parameter => ({
-            type:
-              compact(parameter.type) ??
-              (parameter.initializer?.kind === ts.SyntaxKind.FalseKeyword ? 'boolean' : undefined),
-            optional: !!(parameter.questionToken || parameter.initializer),
-          })),
-          result: compact(fn.type),
-        },
-      ]),
-    )
+    const result = new Map()
+    for (const fn of ast.statements.filter(ts.isFunctionDeclaration)) {
+      if (!fn.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) continue
+      const name = fn.name?.text
+      const overloads = result.get(name) ?? []
+      // A function with overloads exposes only the declarations above its body.
+      if (fn.body && overloads.length) continue
+      overloads.push({
+        generics: fn.typeParameters?.map(compact) ?? [],
+        parameters: fn.parameters.map(parameter => ({
+          type:
+            compact(parameter.type) ??
+            ([ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.TrueKeyword].includes(
+              parameter.initializer?.kind,
+            )
+              ? 'boolean'
+              : undefined),
+          optional: !!(parameter.questionToken || parameter.initializer),
+          rest: !!parameter.dotDotDotToken,
+        })),
+        result: compact(fn.type),
+      })
+      result.set(name, overloads)
+    }
+    return result
   }
   const documented = signatures(declarations)
   const contracts = {
@@ -78,16 +88,52 @@ test('the published freeze document describes the implemented hook and Suspense 
       '__fictUseEffect',
       '__fictUsePostEffect',
     ],
-    'props.ts': ['__fictProp'],
+    'props.ts': ['__fictProp', 'mergeProps', 'keyed', 'prop'],
     'props-copy.ts': ['__fictPropsRest'],
     'suspense.ts': ['createSuspenseToken'],
+    'async-memo.ts': ['createAsyncMemo'],
+    'async-effect.ts': ['createAsyncEffect'],
+    'memo.ts': ['createMemo'],
+    'effect.ts': ['createEffect', 'createPostEffect', 'createRenderEffect'],
+    'compiled-bindings.ts': ['bindText', 'bindAttribute', 'bindProperty'],
+    'compiled-children.ts': ['insert', 'createConditional'],
+    'compiled-props.ts': ['spread'],
+    'internal.ts': ['assign'],
+    'constants.ts': ['getPropAlias'],
+    'node-ops.ts': ['toNodeArray', 'insertNodesBefore'],
+    'list-helpers.ts': ['createKeyedList', 'moveNodesBefore'],
+    'reconcile.ts': ['reconcileArrays'],
+    'binding.ts': [
+      'bindClass',
+      'bindStyle',
+      'bindEvent',
+      'bindRef',
+      'callEventHandler',
+      'createPortal',
+      'delegateEvents',
+      'clearDelegatedEvents',
+      'addEventListener',
+      'classList',
+      'createShow',
+      'createTextBinding',
+      'createChildBinding',
+      'createAttributeBinding',
+      'createStyleBinding',
+      'createClassBinding',
+    ],
   }
-  for (const [file, names] of Object.entries(contracts)) {
-    const implemented = signatures(await readFile(join(root, 'packages/runtime/src', file), 'utf8'))
+  async function compare(file, names) {
+    const implemented = signatures(await readFile(join(root, file), 'utf8'))
     for (const name of names) {
-      assert.ok(documented.has(name) && implemented.has(name), name)
+      assert.ok(documented.has(name) && implemented.has(name), `${file}: ${name}`)
       assert.deepEqual(documented.get(name), implemented.get(name), name)
     }
+  }
+  for (const [file, names] of Object.entries(contracts)) {
+    await compare(`packages/runtime/src/${file}`, names)
+  }
+  for (const file of ['index.ts', 'slim.ts']) {
+    await compare(`packages/fict/src/${file}`, ['$state', '$effect', '$async'])
   }
 })
 

@@ -1,6 +1,9 @@
 # Fict v1.0 API Freeze Specification
 
-This document explicitly defines the Fict v1.0 public API surface, including runtime exports and compiler-dependent helpers. Once released, these APIs will remain backward compatible for at least one major version (v1.x → v2.0).
+This document defines the Fict v1.0 public API and the runtime helpers that
+compiled code calls. The Core compatibility commitment applies throughout
+the 1.x series. The stability levels below describe which changes each
+surface allows.
 
 ## Table of Contents
 
@@ -27,6 +30,9 @@ This document explicitly defines the Fict v1.0 public API surface, including run
 ---
 
 ## Package Surface Ownership
+
+In the signatures below, local types without `export` describe parameter and
+result shapes. You can use the APIs without importing these local types.
 
 Fict exposes multiple package subpaths because compiler output, library authors,
 and application code have different stability needs. v1.0 treats these as
@@ -79,7 +85,7 @@ value from its synchronous producer. See the [async declaration contract](./asyn
 ```typescript
 export function $state<T>(initial: T): T
 export function $effect(fn: () => void | (() => void)): void
-export function $async<T, Previous = T>(
+export function $async<T extends Previous, Previous = T>(
   produce: (context: AsyncContext<Previous>) => T | PromiseLike<T> | AsyncIterable<T>,
 ): T
 ```
@@ -93,11 +99,20 @@ DOM bindings of the change. `createEffect` calls its callback at once, during se
 // Source: @fictjs/runtime
 
 // Computed/derived values
-export function createMemo<T>(fn: () => T): Memo<T>
+interface MemoOptions<T> {
+  equals?: false | ((prev: T, next: T) => boolean)
+  name?: string
+  devToolsSource?: string
+}
+export function createMemo<T>(fn: () => T, options?: MemoOptions<T>): Memo<T>
 export type Memo<T> = () => T
 
 // Effects
-export function createEffect(fn: () => void | Cleanup): Cleanup
+interface EffectOptions {
+  name?: string
+  devToolsSource?: string
+}
+export function createEffect(fn: Effect, options?: EffectOptions): () => void
 export type Effect = () => void | Cleanup
 
 // Scheduling control
@@ -154,6 +169,27 @@ export function createRoot<T>(
 export function render(view: () => FictNode, container: HTMLElement): () => void
 
 // Eager hydration of completed, compatible server output
+type HydrationIssueCode =
+  | 'node_missing'
+  | 'node_extra'
+  | 'node_type_mismatch'
+  | 'scope_type_mismatch'
+  | 'text_mismatch'
+
+export interface HydrationIssue {
+  code: HydrationIssueCode
+  message: string
+  expected?: string
+  actual?: string
+  node?: Node | null
+}
+
+export type HydrationIssueHandler = (issue: HydrationIssue) => void
+export interface HydrationOptions {
+  onHydrationIssue?: HydrationIssueHandler | undefined
+  strictHydration?: boolean | undefined
+}
+
 export function hydrate(
   view: () => FictNode,
   container: HTMLElement,
@@ -208,10 +244,11 @@ export type Ref<T extends Element = HTMLElement> = RefCallback<T> | RefObject<T>
 
 ### 1.6 Reactive Scopes
 
+Import these helpers from `fict` or `fict/advanced`. The related `effectScope` helper is available from the advanced entry.
+
 ```typescript
 export function createScope(): ReactiveScope
 export function runInScope(flag: boolean | (() => boolean), fn: () => void): void
-export function effectScope(fn: () => void): () => void
 
 export interface ReactiveScope {
   run<T>(fn: () => T): T
@@ -222,21 +259,41 @@ export interface ReactiveScope {
 ### 1.7 Props Utilities
 
 ```typescript
-// Merge multiple props objects (preserves reactivity)
-export function mergeProps<T extends object[]>(...sources: T): MergedProps<T>
+// Later sources take precedence. An undefined value falls back to earlier sources.
+type MergeSource<T extends Record<string, unknown>> =
+  | T
+  | (() => unknown)
+  | string
+  | number
+  | boolean
+  | bigint
+  | symbol
 
-// Mark reactive prop getter (with memoization)
-export function prop<T>(getter: () => T, options?: { unwrap?: boolean }): () => T
+export function mergeProps<T extends readonly (object | null | undefined)[]>(
+  ...sources: T
+): MergedProps<T>
+export function mergeProps<T extends Record<string, unknown>>(
+  ...sources: (MergeSource<T> | null | undefined)[]
+): Record<string, unknown>
+
+// prop marks a reactive getter. keyed reads a property through a dynamic key.
+type PropGetter<T> = (() => T) & { __fictProp: true }
+interface PropOptions {
+  unwrap?: boolean
+}
+export function prop<T>(getter: () => T, options?: PropOptions): PropGetter<T>
+export function keyed<T, K extends string | number | symbol>(
+  target: T | PropGetter<T>,
+  key: K | (() => K),
+  options?: PropOptions,
+): PropGetter<unknown>
 ```
 
-> **Simplified**: Props utilities are reduced to two core functions:
->
-> - `mergeProps()` - merge props objects
-> - `prop()` - mark reactive getter (auto memoized)
->
-> `createPropsProxy` has moved to internal, `useProp` has been removed.
+Use `mergeProps`, `prop` and `keyed` from `fict` or `@fictjs/runtime`.
+The getter and options types above describe their signatures. Create a getter
+with `prop` instead of setting its marker by hand.
 
-### 1.9 Context API
+### 1.8 Context API
 
 ```typescript
 // Source: @fictjs/runtime (also exported from advanced)
@@ -254,6 +311,8 @@ export function useContextAccessor<T>(context: Context<T>): ContextAccessor<T>
 // Check whether a context exists
 export function hasContext<T>(context: Context<T>): boolean
 
+type ContextProvider<T> = (props: ProviderProps<T>) => FictNode
+
 export interface Context<T> {
   readonly id: symbol
   readonly defaultValue: T
@@ -270,27 +329,6 @@ export interface ProviderProps<T> extends BaseProps {
 > SSR isolation, multiple instances, and subtree overrides. `useContext`
 > preserves setup-time snapshot compatibility, while `useContextAccessor` is
 > the identity-preserving choice when a Provider value changes reactively.
-
-### 1.10 Versioned Signals
-
-```typescript
-export function createVersionedSignal<T>(
-  initial: T,
-  options?: VersionedSignalOptions<T>,
-): VersionedSignal<T>
-
-export interface VersionedSignal<T> {
-  read: () => T
-  write: (value: T) => void
-  force: () => void
-  peekVersion: () => number
-  peekValue: () => T
-}
-
-export interface VersionedSignalOptions<T> {
-  equals?: (a: T, b: T) => boolean
-}
-```
 
 ---
 
@@ -377,122 +415,190 @@ export function __fictPropsRest<T extends Record<string, unknown>>(
 
 ### 2.2 DOM Binding Functions
 
+The compiler passes accessors to the binding functions. The returned cleanup
+releases that binding. `createConditional` takes the element factory before the
+optional fallback. The first portal overload is also available on the main entry.
+
 ```typescript
-// ============================================================================
-// Core bindings (compiler-generated JSX transforms depend on these)
-// ============================================================================
+type CreateElementFn = (node: FictNode) => Node
+interface ConditionalBindingOptions {
+  preserveFalsy?: boolean
+  trackBranchReads?: boolean
+}
 
-// Text binding
-export function bindText(node: Text, accessor: MaybeReactive<any>): void
+export function bindText(textNode: Text, getValue: () => unknown, ownerOnly?: boolean): Cleanup
 
-// Attribute binding
-export function bindAttribute(el: Element, attr: string, accessor: MaybeReactive<any>): void
+export function bindAttribute(
+  el: Element,
+  key: string,
+  getValue: () => unknown,
+  ownerOnly?: boolean,
+): Cleanup
 
-// Property binding (e.g., value, checked)
-export function bindProperty(el: Element, prop: string, accessor: MaybeReactive<any>): void
+export function bindProperty(
+  el: Element,
+  key: string,
+  getValue: () => unknown,
+  ownerOnly?: boolean,
+): Cleanup
 
-// Class binding
-export function bindClass(el: Element, accessor: MaybeReactive<ClassProp>): void
+export function bindClass(
+  el: Element,
+  getValue: () => string | Record<string, boolean> | null | undefined,
+  ownerOnly?: boolean,
+): Cleanup
 
-// Style binding
-export function bindStyle(el: Element, accessor: MaybeReactive<StyleProp>): void
+export function bindStyle(
+  el: Element,
+  getValue: () => string | Record<string, string | number> | null | undefined,
+  ownerOnly?: boolean,
+): Cleanup
 
-// Event binding
 export function bindEvent(
   el: Element,
   eventName: string,
-  handler: EventHandler,
-  options?: AddEventListenerOptions,
-): void
+  handler: EventListenerOrEventListenerObject | null | undefined,
+  options?: boolean | AddEventListenerOptions,
+): Cleanup
 
-// Ref binding
-export function bindRef(el: Element, ref: Ref<any>): void
+export function bindRef(el: Element, ref: unknown, registerCleanup?: boolean): Cleanup
 
-// Event handler invocation (supports event delegation)
 export function callEventHandler(
-  handler: EventHandler | null | undefined,
+  handler: EventListenerOrEventListenerObject | null | undefined,
   event: Event,
   node?: EventTarget | null,
   data?: unknown,
+  dataOnly?: boolean,
+  plainThis?: boolean,
+  hasDataOverride?: boolean,
 ): void
 
-// ============================================================================
-// Advanced bindings
-// ============================================================================
-
-// Conditional rendering
 export function createConditional(
-  condition: () => boolean,
-  consequent: () => FictNode,
-  alternate?: () => FictNode,
+  condition: () => unknown,
+  renderTrue: () => FictNode,
+  createElementFn: CreateElementFn,
+  renderFalse?: () => FictNode,
+  startOverride?: Comment,
+  endOverride?: Comment,
+  options?: ConditionalBindingOptions,
 ): BindingHandle
 
-// Portal
 export function createPortal(children: () => FictNode, target: Element | string): BindingHandle
+export function createPortal(
+  container: ParentNode & Node,
+  render: () => FictNode,
+  createElementFn: CreateElementFn,
+): BindingHandle
 
-// Show (conditional rendering that preserves DOM)
-export function createShow(when: () => boolean, children: () => FictNode): BindingHandle
-
-// Child insertion
-export function insert(parent: Node, accessor: MaybeReactive<FictNode>, marker?: Node): void
+export function insert(
+  parent: ParentNode & Node,
+  getValue: () => FictNode,
+  markerOrCreateElement?: Node | CreateElementFn,
+  createElementFn?: CreateElementFn,
+): Cleanup
 ```
 
 ### 2.3 List Rendering
 
-```typescript
-// Keyed lists (compiler emits for array.map)
-export function createKeyedList(
-  accessor: () => any[],
-  mapFn: (item: any, index: () => number) => FictNode,
-  keyFn?: (item: any, index: number) => any,
-): BindingHandle
+The `internal/list` entry exports `createKeyedList`, `toNodeArray` and
+`KeyedListBinding`. The full internal entry also exports the DOM operations
+below. The key function receives values. The row renderer receives signals.
 
-export interface KeyedListBinding extends BindingHandle {
-  nodes: Node[][]
-  keys: any[]
+```typescript
+type ListKey = string | number
+type ListNamespaceContext =
+  | 'html'
+  | 'svg'
+  | 'mathml'
+  | 'mathmlTextIntegration'
+  | 'mathmlAnnotationXml'
+  | 'parent'
+  | null
+  | undefined
+type FineGrainedRenderItem<T> = (
+  itemSig: Signal<T>,
+  indexSig: Signal<number>,
+  key: ListKey,
+) => FictNode
+
+export function createKeyedList<T>(
+  getItems: () => T[],
+  keyFn: (item: T, index: number) => string | number,
+  renderItem: FineGrainedRenderItem<T>,
+  needsIndex?: boolean,
+  startMarker?: Comment,
+  endMarker?: Comment,
+  skipHoles?: boolean,
+  namespace?: ListNamespaceContext,
+  mapDispatch?: boolean,
+): KeyedListBinding
+
+export interface KeyedListBinding {
+  marker: Comment | DocumentFragment
+  startMarker: Comment
+  endMarker: Comment
+  flush?: () => void
+  dispose: () => void
 }
 
-// DOM primitives
-export function toNodeArray(nodes: FictNode): Node[]
-export function moveNodesBefore(nodes: Node[], target: Node): void
+export function toNodeArray(node: Node | Node[] | unknown, ownerDocument?: Document): Node[]
+export function moveNodesBefore(parent: Node, nodes: Node[], anchor: Node | null): void
 export function removeNodes(nodes: Node[]): void
-export function insertNodesBefore(nodes: Node[], target: Node): void
+export function insertNodesBefore(
+  parent: ParentNode & Node,
+  nodes: Node[],
+  anchor: Node | null,
+  hydrated?: boolean,
+): Node[]
+export function reconcileArrays(parent: ParentNode, previous: Node[], next: Node[]): void
 ```
 
 ### 2.4 Event Delegation
 
 ```typescript
-// Initialize event delegation (emitted at module top level)
-export function delegateEvents(eventNames: string[], document?: Document): void
-
-// Clean up delegated events
-export function clearDelegatedEvents(document?: Document): void
-
-// Low-level event listener
+type EventHandlerTuple = [EventListenerOrEventListenerObject, unknown, string?]
+export function delegateEvents(eventNames: string[], doc?: Document): void
+export function clearDelegatedEvents(doc?: Document): void
 export function addEventListener(
-  el: Element,
-  eventName: string,
-  handler: EventHandler,
-  options?: AddEventListenerOptions,
-): Cleanup
+  node: Element,
+  name: string,
+  handler: EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
+  delegate?: boolean,
+  options?: boolean | AddEventListenerOptions,
+): void
 ```
 
 ### 2.5 Spread Props
 
 ```typescript
-// Spread props onto element
-export function spread<T extends Element>(el: T, props: MaybeReactive<Record<string, any>>): void
+export function spread(
+  node: Element,
+  props?: Record<string, unknown> | (() => Record<string, unknown>),
+  namespace?: boolean | 'mathml',
+  skipChildren?: boolean,
+  exclude?: readonly string[],
+): Record<string, unknown>
 
-// Assign props to element (non-reactive)
-export function assign<T extends Element>(el: T, props: Record<string, any>): void
+export function assign(
+  node: Element,
+  props: Record<string, unknown>,
+  namespace?: boolean | 'mathml',
+  skipChildren?: boolean,
+  prevProps?: Record<string, unknown>,
+  skipRef?: boolean,
+  excludedProps?: ReadonlySet<string>,
+): void
 
-// classList helper
-export function classList(el: Element, classes: MaybeReactive<ClassProp>): void
+export function classList(
+  node: Element,
+  value: Record<string, boolean> | null | undefined,
+  prev?: Record<string, boolean>,
+): Record<string, boolean>
 ```
 
 ### 2.6 Constants Referenced by the Compiler
 
-These constants are shared between compiler and runtime for consistent DOM handling. **Only exported from `@fictjs/runtime/internal`**, not part of the public API:
+The compiler and runtime share these constants via `@fictjs/runtime/internal` and `fict/internal`.
 
 ```typescript
 // Source: @fictjs/runtime/internal
@@ -505,7 +611,7 @@ export const ChildProperties: Set<string>
 
 // Attribute name aliases (e.g., className -> class)
 export const Aliases: Record<string, string>
-export function getPropAlias(name: string): string
+export function getPropAlias(prop: string, tagName: string): string | undefined
 
 // Boolean attributes (presence implies true)
 export const BooleanAttributes: Set<string>
@@ -513,8 +619,8 @@ export const BooleanAttributes: Set<string>
 // SVG element names
 export const SVGElements: Set<string>
 
-// SVG namespace URI
-export const SVGNamespace: string
+// Namespace URIs for prefixed attributes
+export const SVGNamespace: Record<string, string>
 
 // Events using delegation
 export const DelegatedEvents: Set<string>
@@ -535,7 +641,12 @@ These APIs target advanced use cases. We aim to keep them stable but minor non-b
 // Source: @fictjs/runtime/advanced
 
 // Signals - shared scalar/lightweight values across components (escape hatch)
-export function createSignal<T>(initialValue: T): Signal<T>
+interface SignalOptions<T> {
+  equals?: false | ((prev: T, next: T) => boolean)
+  name?: string
+  devToolsSource?: string
+}
+export function createSignal<T>(initialValue: T, options?: SignalOptions<T>): Signal<T>
 export type Signal<T> = {
   (value: T): void
   (): T
@@ -551,12 +662,12 @@ export function createSelector<T, U = T>(
 export function effectScope(fn: () => void): () => void
 
 // Render effect - synchronous effect for DOM updates
-export function createRenderEffect(fn: () => void | Cleanup): () => void
+export function createRenderEffect(fn: Effect, options?: EffectOptions): () => void
 
 // Explicit async computation; ordinary createMemo Promise values are unchanged.
 // T is inferred from the result. `context.previous` has this type only when T is
 // given explicitly, because an inferred T is not known yet inside the producer.
-export function createAsyncMemo<T, Previous = T>(
+export function createAsyncMemo<T extends Previous, Previous = T>(
   produce: (context: AsyncContext<Previous>) => T | PromiseLike<T> | AsyncIterable<T>,
   options?: AsyncMemoOptions,
 ): AsyncMemo<T>
@@ -564,7 +675,7 @@ export function createAsyncMemo<T, Previous = T>(
 // Prepare all current inputs before replacing a committed effect.
 export function createAsyncEffect<T>(
   prepare: () => T,
-  commit: (value: T) => void | Cleanup,
+  commit: (value: T) => ReturnType<Effect>,
   options?: EffectOptions,
 ): () => void
 
@@ -595,31 +706,70 @@ and synchronous; its commit runs untracked after preparation succeeds. Each
 commit owns its nested work and cleanup. Pending or failed preparations preserve
 the previous commit until a current replacement or disposal.
 
-### 3.1 Binding Creation Helpers
+#### Versioned Signals
+
+Import these helpers from `fict/advanced` or `@fictjs/runtime/advanced`.
 
 ```typescript
-// Create text node binding (returns handle)
-export function createTextBinding(node: Text, accessor: MaybeReactive<any>): BindingHandle
+export function createVersionedSignal<T>(
+  initial: T,
+  options?: VersionedSignalOptions<T>,
+): VersionedSignal<T>
 
-// Create child binding
+export interface VersionedSignal<T> {
+  read: () => T
+  write: (value: T) => void
+  force: () => void
+  peekVersion: () => number
+  peekValue: () => T
+}
+
+export interface VersionedSignalOptions<T> {
+  equals?: (a: T, b: T) => boolean
+}
+```
+
+### 3.1 Binding Creation Helpers
+
+These helpers are available on the advanced entry. `createTextBinding` creates
+and returns a text node. `createShow` toggles the display of an existing element.
+
+```typescript
+type AttributeSetter = (el: Element, key: string, value: unknown) => void
+
+export function createTextBinding(
+  value: MaybeReactive<unknown>,
+  owner?: Document | Node | null,
+): Text
+
 export function createChildBinding(
-  parent: Node,
-  accessor: MaybeReactive<FictNode>,
-  marker?: Node,
+  parent: ParentNode & Node,
+  getValue: () => FictNode,
+  createElementFn: CreateElementFn,
 ): BindingHandle
 
-// Create attribute binding
 export function createAttributeBinding(
   el: Element,
-  attr: string,
-  accessor: MaybeReactive<any>,
-): BindingHandle
+  key: string,
+  value: MaybeReactive<unknown>,
+  setter: AttributeSetter,
+): void
 
-// Create style binding
-export function createStyleBinding(el: Element, accessor: MaybeReactive<StyleProp>): BindingHandle
+export function createStyleBinding(
+  el: Element,
+  value: MaybeReactive<string | Record<string, string | number> | null | undefined>,
+): void
 
-// Create class binding
-export function createClassBinding(el: Element, accessor: MaybeReactive<ClassProp>): BindingHandle
+export function createClassBinding(
+  el: Element,
+  value: MaybeReactive<string | Record<string, boolean> | null | undefined>,
+): void
+
+export function createShow(
+  el: Element & { style: CSSStyleDeclaration },
+  condition: () => boolean,
+  displayValue?: string,
+): void
 ```
 
 ### 3.2 Utility Functions
@@ -630,15 +780,6 @@ export function isReactive(value: unknown): value is () => unknown
 
 // Unwrap explicit reactive values; plain functions are returned as values
 export function unwrap<T>(value: MaybeReactive<T>): T
-
-// Array reconciliation algorithm
-export function reconcileArrays<T>(
-  parent: Node,
-  current: T[],
-  next: T[],
-  createFn: (item: T) => Node,
-  beforeNode?: Node,
-): void
 ```
 
 ### 3.3 Debug/Dev Tools
@@ -770,6 +911,8 @@ export type PropsWithChildren<P = unknown> = P & {
 ```
 
 ### 5.2 Reactive Types
+
+The compiler uses these types through the `internal` entries.
 
 ```typescript
 // Maybe reactive value
@@ -945,6 +1088,7 @@ export const $memo = createMemo
 | `hasContext`                         | Context    | 1    | No                 |
 | `mergeProps`                         | Props      | 1    | Yes                |
 | `prop`                               | Props      | 1    | Yes                |
+| `keyed`                              | Props      | 1    | No                 |
 | `__fictProp`                         | Internal   | 2    | Yes                |
 | `__fictPropsRest`                    | Internal   | 2    | Yes                |
 | `__fictUseContext`                   | Internal   | 2    | Yes                |
@@ -1061,6 +1205,7 @@ with `declare module 'fict/jsx-runtime' { namespace JSX { … } }`.
 | ---------- | -------- | ---- |
 | `jsx`      | JSX      | 1    |
 | `jsxs`     | JSX      | 1    |
+| `jsxDEV`   | JSX      | 1    |
 | `Fragment` | JSX      | 1    |
 
 ### `fict/jsx-dev-runtime`
@@ -1068,12 +1213,17 @@ with `declare module 'fict/jsx-runtime' { namespace JSX { … } }`.
 | Export     | Category | Tier |
 | ---------- | -------- | ---- |
 | `jsxDEV`   | JSX      | 1    |
+| `jsx`      | JSX      | 1    |
+| `jsxs`     | JSX      | 1    |
 | `Fragment` | JSX      | 1    |
 
 ### Additional `fict` Main Entry Exports
 
 | Export           | Category   | Tier | Notes                            |
 | ---------------- | ---------- | ---- | -------------------------------- |
+| `$state`         | Reactivity | 1    | Component state macro            |
+| `$effect`        | Reactivity | 1    | Post-mount effect macro          |
+| `$async`         | Reactivity | 1    | Async declaration macro          |
 | `$store`         | Store      | 1    | Deep reactive store              |
 | `$memo`          | Reactivity | 1    | Alias of createMemo              |
 | `createSelector` | Reactivity | 1    | Convenience from advanced        |
@@ -1201,6 +1351,9 @@ export function lazy<TProps = Record<string, unknown>>(
 
 ## Changelog
 
+- **2026-12-25** aligned the freeze with the distributed declarations for macros,
+  resource types, hydration, props, DOM bindings and keyed lists. The ABI tests
+  now check overloads and compile representative calls from installed packages.
 - **2026-12-23**: Corrected types that rejected documented uses
   - Handlers receive `JSX.TargetedEvent`; `JSX.IntrinsicElements` covers the DOM library
   - `$async` and `createAsyncMemo` infer their result from producers with a context

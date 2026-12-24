@@ -1,4 +1,6 @@
-import { $async, $effect, $state, createSuspenseToken } from 'fict'
+import { $async, $effect, $state, createElement, createSuspenseToken, keyed, prop } from 'fict'
+import { createShow, createTextBinding } from 'fict/advanced'
+import { createKeyedList } from 'fict/internal/list'
 import * as slim from 'fict/slim'
 import {
   __fictPopContext,
@@ -10,7 +12,13 @@ import {
   __fictUseMemo,
   __fictUsePostEffect,
   __fictUseSignal,
+  bindText,
+  createConditional,
   createPostEffect,
+  getPropAlias,
+  insertNodesBefore,
+  moveNodesBefore,
+  SVGNamespace,
 } from 'fict/internal'
 
 const slimMacros: [typeof $async, typeof $effect, typeof $state] = [
@@ -39,3 +47,30 @@ stop()
 const result: number = __fictRender(ctx, () => __fictProp(memo, true)())
 void __fictPropsRest({ result }, ['result'])
 __fictPopContext()
+
+// Check the documented call shapes through the installed package subpaths.
+const getLabel: () => unknown = keyed(
+  prop(() => ({ label: 'row' })),
+  () => 'label',
+)
+const text: Text = createTextBinding(getLabel, document)
+const unbind: () => void = bindText(text, getLabel)
+unbind()
+createShow(document.body, () => true)
+createConditional(
+  () => true,
+  () => text,
+  createElement,
+  () => null,
+).dispose()
+const list = createKeyedList(
+  () => [{ id: 1 }],
+  item => item.id,
+  (item, index, key) => [item().id, index(), key],
+)
+const inserted: Node[] = insertNodesBefore(document.body, [list.startMarker, list.endMarker], null)
+moveNodesBefore(document.body, inserted, null)
+list.dispose()
+const alias: string | undefined = getPropAlias('class', 'div')
+const namespaces: Record<string, string> = SVGNamespace
+void [alias, namespaces]
