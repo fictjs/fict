@@ -4,8 +4,10 @@ Thank you for your interest in contributing to Fict!
 
 ## Prerequisites
 
-- Node.js 20+
-- pnpm 9+
+- Node.js 22.18.0 or newer. CI tests the native compiler on Node 22.18.0 and 24.
+- pnpm 9.1.1, as pinned in `package.json`
+- Rust via rustup and a system linker. [rust-toolchain.toml](./rust-toolchain.toml)
+  selects the toolchain, Clippy and rustfmt.
 
 ## Development Setup
 
@@ -14,25 +16,27 @@ Thank you for your interest in contributing to Fict!
 git clone https://github.com/fictjs/fict.git
 cd fict
 
-# Install dependencies
-pnpm install
+# Install dependencies and Git hooks, then build the native compiler and workspace
+pnpm install --frozen-lockfile
+pnpm build
 
-# Install git hooks
-pnpm prepare
-
-# Start development
-pnpm dev
+# Run the counter example with the local compiler
+pnpm dev --filter=fict-example-counter-basic
 ```
 
 ## Project Structure
 
+- `packages/fict` - Public API and resource helpers
 - `packages/runtime` - Core reactive runtime
-- `packages/compiler` - Babel compiler
+- `crates/` - Rust compiler, including the OXC frontend and Node-API binding
+- `packages/compiler` - JavaScript compiler facade and native package loader
 - `packages/vite-plugin` - Vite integration
+- `packages/webpack-plugin` - Webpack integration
 - `packages/eslint-plugin` - ESLint rules
 - `packages/devtools` - Browser DevTools
 - `packages/docs-site` - Documentation website
 - `packages/testing-library` - Testing library
+- `packages/router` - Client and server routing
 - `packages/ssr` - Server-side rendering
 - `examples/` - Example applications
 
@@ -41,15 +45,21 @@ pnpm dev
 ### Running Tests
 
 ```bash
-pnpm test           # Run all tests
-pnpm test:watch     # Watch mode
-pnpm test:coverage  # With coverage
+pnpm test                          # Workspace tests
+pnpm test:watch                    # Packages with a watch script
+pnpm test:coverage                 # Coverage reports
+pnpm test:compiler:native-runtime   # Native compiler and runtime integration
+pnpm exec playwright install chromium
+pnpm test:e2e                      # Browser tests
 ```
 
-### Fine-grained DOM (only mode)
+For release checks, follow the [release guide](./.github/RELEASE.md) from a clean commit.
 
-- The TypeScript transformer emits fine-grained DOM bindings by default; set `fineGrainedDom: false` in your `tsconfig` plugin entry only when bisecting regressions.
-- The runtime uses fine-grained updates exclusively. All components benefit from surgical DOM updates and node reuse.
+### Testing rendering modes
+
+The compiler emits fine-grained DOM bindings by default. To reproduce an issue
+on the VNode path, pass `fict({ fineGrainedDom: false })` in `vite.config.ts`.
+Keep the same input and optimization settings when comparing the two paths.
 
 ### Code Quality
 
@@ -62,8 +72,8 @@ pnpm format        # Prettier
 ### Building
 
 ```bash
-pnpm build                    # Build all packages
-pnpm build --filter @fictjs/runtime  # Build specific package
+pnpm build                             # Build the native compiler and workspace
+pnpm --filter @fictjs/runtime build     # Rebuild the runtime alone
 ```
 
 Workspace commands run Turbo through `scripts/run-turbo.mjs`. The wrapper selects
