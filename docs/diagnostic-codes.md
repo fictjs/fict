@@ -1008,9 +1008,13 @@ the hook. Read members by name, take them out with a pattern, give the result an
 (`const same = cart`), or return it from another hook. H002 reports every place that passes on the
 whole object, because the receiver would get accessor functions instead of values: an argument of a
 function or hook, a component prop, a JSX spread, an element of an array or object, a result that a
-condition selects, a reassigned `let`, and a loop over the result. A computed key (`cart[key]`)
-reports it too, unless the expression is directly a child or attribute of a DOM element, which calls
-the accessor. Results that hold only functions, stores or plain values can be passed on.
+condition selects, a reassigned `let`, and a loop over the result.
+
+The compiler can resolve `cart[key]` when `key` is a `const` holding a string or numeric literal.
+With a runtime key, only direct DOM children and fragments unwrap the selected accessor. Using
+such a key for an attribute or a component's children reports H002. Select a member by name
+instead, for example `<input value={cart.total} />`. Results that hold only functions, stores
+or plain values can be passed on.
 
 ```tsx
 const cart = useCart() // { total, items, add }

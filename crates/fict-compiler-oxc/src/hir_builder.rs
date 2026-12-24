@@ -1721,6 +1721,7 @@ struct Builder<'source, 'semantic> {
     old_to_new: BTreeMap<u32, BindingId>,
     symbol_to_binding: BTreeMap<SymbolId, BindingId>,
     namespace_constant_keys: BTreeMap<SourceSpan, String>,
+    hook_constant_keys: BTreeMap<SourceSpan, String>,
     global_by_name: BTreeMap<String, GlobalId>,
     globals: Vec<HirGlobal>,
     functions: Vec<HirFunction>,
@@ -1969,6 +1970,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             old_to_new,
             symbol_to_binding,
             namespace_constant_keys,
+            hook_constant_keys: BTreeMap::new(),
             global_by_name: BTreeMap::new(),
             globals: Vec::new(),
             functions: Vec::new(),
@@ -2524,6 +2526,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         self.runtime_contracts = memo_contracts;
         self.validate_inline_jsx_functions(program, &runtime_imports, &static_hook_aliases);
         self.validate_native_jsx_spreads(program);
+        self.validate_hook_result_uses(&reactive_symbols, &static_hook_aliases);
         self.validate_dynamic_property_access(
             program,
             &reactive_symbols.reactive,
@@ -3643,7 +3646,6 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         collector.visit_program(program);
         let facts = collector.diagnostics;
         let escapes = collector.escapes;
-        self.validate_hook_result_uses(reactive, callback_aliases);
         let late_reads = self.validate_reactive_let_snapshots(reactive_let_snapshots::SetupFacts {
             calls,
             reactive: &reactive.reactive,
@@ -5648,7 +5650,12 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                     has_effects,
                     deferred,
                 } => {
-                    if namespace && let Some(property) = self.namespace_constant_keys.get(key) {
+                    let property = if namespace {
+                        self.namespace_constant_keys.get(key)
+                    } else {
+                        self.hook_constant_keys.get(key)
+                    };
+                    if let Some(property) = property {
                         projections.push(fict_hir::Projection::StaticProperty {
                             name: property.clone(),
                             optional: *optional,

@@ -58,6 +58,7 @@ impl<'a> Builder<'_, 'a> {
         fresh_locals.visit_program(program);
         let mut dynamic = DynamicReactivePropertyCollector {
             semantic: self.semantic,
+            hook_constant_keys: &self.hook_constant_keys,
             scoping: self.semantic.scoping(),
             reactive_symbols,
             receivers,
@@ -161,6 +162,7 @@ fn extend_store_aliases(
 }
 
 struct DynamicReactivePropertyCollector<'semantic, 'reactive> {
+    hook_constant_keys: &'reactive BTreeMap<SourceSpan, String>,
     semantic: &'reactive Semantic<'semantic>,
     scoping: &'reactive Scoping,
     reactive_symbols: &'reactive BTreeSet<SymbolId>,
@@ -226,7 +228,7 @@ impl<'a> Visit<'a> for FreshLocalContainerCollector<'_, '_> {
 }
 
 /// Whether an assignment, an update or `delete` changes the member or something inside it.
-fn is_write_target(semantic: &Semantic<'_>, node: oxc::syntax::node::NodeId) -> bool {
+pub(super) fn is_write_target(semantic: &Semantic<'_>, node: oxc::syntax::node::NodeId) -> bool {
     let mut current = node;
     loop {
         let (inner, parent) = literal_members::outer(semantic, current);
@@ -334,10 +336,15 @@ impl<'a> Visit<'a> for DynamicReactivePropertyCollector<'a, '_> {
             && !self.types.is_primitive(&member.object, self.aliases)
             && !self.origins.creates(&member.object)
         {
-            self.spans.insert(
-                (member.span.start, member.span.end),
-                is_write_target(self.semantic, member.node_id.get()),
-            );
+            let write = is_write_target(self.semantic, member.node_id.get());
+            if write
+                || !self
+                    .hook_constant_keys
+                    .contains_key(&source_span(property.get_inner_expression().span()))
+            {
+                self.spans
+                    .insert((member.span.start, member.span.end), write);
+            }
         }
         oxc::ast_visit::walk::walk_computed_member_expression(self, member);
     }

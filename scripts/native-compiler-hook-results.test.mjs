@@ -132,6 +132,13 @@ test('other names of a hook result and copies of its members stay live', async (
     const hook = `${state}const twice=n*2;`
     for (const [returned, caller, output] of [
       [`{value:${value}}`, 'const result=useValue();const same=result', 'same.value+1'],
+      [`{value:${value}}`, 'const result=useValue();const key="value"', 'result[key]+1'],
+      [
+        `{value:${value}}`,
+        'const result=useValue();const key="value";const other=key',
+        'result[other]+1',
+      ],
+      [`[0,${value}]`, 'const result=useValue();const key=1', 'result[key]+1'],
       [`{value:${value}}`, 'const result=useValue();let same=result', 'same.value+1'],
       [`{value:${value}}`, 'const a=useValue();const b=a;const c=b;const {value}=c', 'value+1'],
       [`{value:${value}}`, 'const a=useValue();const b=a;const read=()=>b.value+1', 'read()'],
@@ -598,7 +605,7 @@ test('code that receives a whole hook result cannot read its accessors', async (
     ['let result;result=useValue()', 'result.value+1'],
     ['const result=useValue();const read=()=>result', 'read().value+1'],
     // The compiler calls an accessor only where it sees the name of the member.
-    ['const result=useValue();const key="value"', 'result[key]+1'],
+    ['const result=useValue();const key=String("value")', 'result[key]+1'],
   ]) {
     const source = rendered(hook, caller, view)
     assertReported(source, 'FICT-H002')
@@ -631,9 +638,67 @@ test('code that receives a whole hook result cannot read its accessors', async (
     ['const result=usePair()', 'result.value+1', ['2', '3']],
     ['const result=useValue()', 'Object.keys(result).length+result.value', ['3', '4']],
     // The DOM calls the accessor that it receives.
-    ['const result=useValue();const key="value"', 'result[key]', ['1', '2']],
+    ['const result=useValue();const key=String("value")', 'result[key]', ['1', '2']],
   ])
     await assertLive(rendered(hook, caller, view), expected)
+})
+
+test('JSX attributes distinguish hook accessors from handlers behind literal keys', async () => {
+  const hook = `let checked=$state(false); let text=$state('A')
+    bump=()=>{checked=!checked;text=checked?'B':'A'}
+    return {checked,text,run:()=>bump()}`
+  for (const fineGrainedDom of [true, false]) {
+    const code = `import {$state,render} from 'fict'
+      let root,bump
+      function useValue(){${hook}}
+      function App(){
+        const h=useValue(), flag='checked', key='text' as const, action='run'
+        return <div title={h[key]}>
+          <input type="checkbox" checked={h[flag]}/><input value={h[key]}/>
+          <button onClick={h[action]}>{h[key]}</button>
+        </div>
+      }
+      export function mount(host){root=host;return render(()=><App/>,host)}
+      export function observe(){
+        const [box,input]=root.querySelectorAll('input')
+        return [box.checked,input.value,root.firstChild.title,root.textContent]
+      }`
+    const result = native.transformSync({
+      code,
+      filename: '/hook-fields.tsx',
+      moduleKind: 'commonjs',
+      options: { dev: false, strictGuarantee: true, fineGrainedDom },
+    })
+    assert.deepEqual(errors(result), [])
+    const rows = await executeDomCommonJs(result.code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'initial' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'on' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'off' },
+      ],
+    })
+    assert.deepEqual(
+      rows.map(row => row.value),
+      [
+        [false, 'A', 'A', 'A'],
+        [true, 'B', 'B', 'B'],
+        [false, 'A', 'A', 'A'],
+      ],
+    )
+  }
+  for (const key of ['const key=String("text")', 'let key="text";key="checked"']) {
+    const source = rendered(hook, `const h=useValue();${key}`, '<input value={h[key]}/>')
+    assertReported(source, 'FICT-H002')
+    const component = 'const Decorated=props=><b>{props.children+"!"}</b>'
+    assertReported(
+      rendered(hook, `const h=useValue();${key};${component}`, '<Decorated>{h[key]}</Decorated>'),
+      'FICT-H002',
+    )
+  }
 })
 
 test('a hook result that holds only functions or stores can be passed on', async () => {

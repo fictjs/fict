@@ -8803,6 +8803,11 @@
       "babelDiagnostics": [],
       "rustDiagnostics": [
         {
+          "code": "FICT-H002",
+          "severity": "warning",
+          "guaranteeClass": "fallback"
+        },
+        {
           "code": "FICT-H",
           "severity": "info",
           "guaranteeClass": "advisory"
@@ -8826,6 +8831,11 @@
       "rustStatus": "ok",
       "babelDiagnostics": [],
       "rustDiagnostics": [
+        {
+          "code": "FICT-H002",
+          "severity": "warning",
+          "guaranteeClass": "fallback"
+        },
         {
           "code": "FICT-H",
           "severity": "info",

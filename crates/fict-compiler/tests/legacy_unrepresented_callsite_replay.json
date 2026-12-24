@@ -47795,6 +47795,11 @@
         "status": "ok",
         "diagnostics": [
           {
+            "code": "FICT-H002",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          },
+          {
             "code": "FICT-H",
             "severity": "info",
             "guaranteeClass": "advisory"
@@ -47811,7 +47816,7 @@
           }
         ],
         "codeSha256": "ffeaf2dc1d785ef4febdb89c855e00fac1da631ea87b52f5ea413b432735aee8",
-        "deterministicResultSha256": "6d98805ca971ad0ce1db9d1758d170b03a8e968d543a5976a7ed202ef8ffd394"
+        "deterministicResultSha256": "404163ae6aa572b462e623666a674ada404594ae13fb819289feb6f799bb05a6"
       },
       "statusTransition": null,
       "transitionPolicy": null

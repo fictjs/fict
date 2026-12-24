@@ -83,7 +83,7 @@ impl ResultUses<'_, '_> {
             AstKind::ComputedMemberExpression(member) if member.object.span() == span => {
                 match member.expression.get_inner_expression() {
                     Expression::StringLiteral(_) | Expression::NumericLiteral(_) => Usage::Followed,
-                    _ if self.is_native_jsx_value(parent.node_id()) => Usage::Followed,
+                    _ if self.is_dom_child(parent.node_id()) => Usage::Followed,
                     _ => Usage::Computed,
                 }
             }
@@ -160,21 +160,20 @@ impl ResultUses<'_, '_> {
         }
     }
 
-    /// Whether the runtime receives the expression for a child or an attribute of a DOM element.
-    /// It calls accessors itself.
-    fn is_native_jsx_value(&self, node: NodeId) -> bool {
+    /// Child insertion unwraps accessors. An attribute must receive the value itself,
+    /// since a function there may also be an event handler.
+    fn is_dom_child(&self, node: NodeId) -> bool {
         let nodes = self.semantic.nodes();
         let (_, container) = outer(self.semantic, node);
         if !matches!(container, AstKind::JSXExpressionContainer(_)) {
             return false;
         }
         match nodes.parent_kind(container.node_id()) {
-            AstKind::JSXAttribute(attribute) => matches!(
-                nodes.parent_kind(attribute.node_id()),
-                AstKind::JSXOpeningElement(element)
-                    if matches!(element.name, OxcJsxElementName::Identifier(_))
+            AstKind::JSXElement(element) => matches!(
+                element.opening_element.name,
+                OxcJsxElementName::Identifier(_)
             ),
-            AstKind::JSXElement(_) | AstKind::JSXFragment(_) => true,
+            AstKind::JSXFragment(_) => true,
             _ => false,
         }
     }
@@ -211,6 +210,27 @@ impl ResultUses<'_, '_> {
                 )
             })
     }
+}
+
+/// Follow only immutable names of a literal. A mutable key or a getter can
+/// select a different kind of member the next time the expression runs.
+fn constant_key<'a>(semantic: &Semantic<'a>, mut key: &'a Expression<'a>) -> Option<String> {
+    let mut seen = BTreeSet::new();
+    while let Expression::Identifier(id) = key.get_inner_expression() {
+        let symbol = identifier_symbol(semantic.scoping(), id)?;
+        let AstKind::VariableDeclarator(decl) = semantic.symbol_declaration(symbol).kind() else {
+            return None;
+        };
+        if decl.kind != VariableDeclarationKind::Const
+            || !decl.id.is_binding_identifier()
+            || semantic.scoping().symbol_is_mutated(symbol)
+            || !seen.insert(symbol)
+        {
+            return None;
+        }
+        key = decl.init.as_ref()?;
+    }
+    static_from_entries_key_name(key)
 }
 
 impl Builder<'_, '_> {
@@ -272,6 +292,18 @@ impl Builder<'_, '_> {
                 _ => continue,
             };
             if shape.direct || shape.managed.is_empty() {
+                continue;
+            }
+            let (receiver, parent) = outer(self.semantic, node.id());
+            if let AstKind::ComputedMemberExpression(member) = parent
+                && receiver == member.object.node_id()
+                && let key = member.expression.get_inner_expression()
+                && matches!(key, Expression::Identifier(_))
+                && !dynamic_properties::is_write_target(self.semantic, member.node_id())
+                && let Some(name) = constant_key(self.semantic, key)
+            {
+                self.hook_constant_keys
+                    .insert(source_span(key.span()), name);
                 continue;
             }
             let usage = uses.usage(node.id());

@@ -47136,6 +47136,11 @@
         "status": "ok",
         "diagnostics": [
           {
+            "code": "FICT-H002",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          },
+          {
             "code": "FICT-H",
             "severity": "info",
             "guaranteeClass": "advisory"
@@ -47201,6 +47206,11 @@
       "expected": {
         "status": "ok",
         "diagnostics": [
+          {
+            "code": "FICT-H002",
+            "severity": "warning",
+            "guaranteeClass": "fallback"
+          },
           {
             "code": "FICT-H",
             "severity": "info",
