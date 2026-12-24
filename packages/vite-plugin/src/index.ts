@@ -40,16 +40,14 @@ import {
 import remapping, { type SourceMapInput as RemappingSourceMapInput } from '@jridgewell/remapping'
 import MagicString from 'magic-string'
 import type * as TS from 'typescript'
-import {
-  createFilter,
-  transformWithEsbuild,
-  type Plugin,
-  type ResolvedConfig,
-  type TransformResult,
-} from 'vite'
+import { createFilter, transformWithEsbuild, type ResolvedConfig, type TransformResult } from 'vite'
 
 import { createVitePluginCacheFingerprint } from './cache-fingerprint'
 import { typeFacts, type TypeFacts } from './type-facts'
+
+// tsdown drops the type modifier on a static import with attributes in index.d.cts.
+// eslint-disable-next-line @typescript-eslint/consistent-type-imports -- preserve ESM resolution for Vite
+type Plugin = import('vite', { with: { 'resolution-mode': 'import' } }).Plugin
 
 const requireFromVitePlugin = createRequire(import.meta.url)
 

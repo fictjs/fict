@@ -773,6 +773,22 @@ async function main() {
     const tarballTypes = path.join(consumerDir, 'tarball-types')
     cpSync(path.join(repoRoot, 'scripts/fixtures/tarball-types'), tarballTypes, { recursive: true })
     run(typeScriptBin, ['--project', tarballTypes], { cwd: consumerDir })
+    // NodeNext allows require(esm), which can hide broken CommonJS declarations.
+    run(
+      typeScriptBin,
+      [
+        '--noEmit',
+        '--strict',
+        '--skipLibCheck',
+        'false',
+        '--target',
+        'ES2022',
+        '--module',
+        'Node16',
+        path.join(tarballTypes, 'vite.cts'),
+      ],
+      { cwd: consumerDir },
+    )
     for (const jsxMode of ['react-jsx', 'react-jsxdev']) {
       run(
         typeScriptBin,
