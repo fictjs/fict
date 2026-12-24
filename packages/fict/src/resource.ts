@@ -720,6 +720,9 @@ export function resource<T, Args = void>(
     const entry = ensureEntry(cache, key)
     const usableData = hasData(entry) && !isExpired(entry)
     if (!usableData) {
+      // Snapshot reset before acquiring a no-cache lease. A throwing getter
+      // must not leave a lease behind. Only read() subscribes to reset.
+      const resetToken = entry.inFlight ? undefined : untrack(readResetToken)
       const prefetch = ownPrefetch(entry)
       if (prefetch === null) return
       // Joining a pending transport adds a lease only. Its inputs still
@@ -727,6 +730,7 @@ export function resource<T, Args = void>(
       if (!entry.inFlight) {
         entry.lastArgsKey = untrack(() => captureArgsKey(args))
         entry.lastVersion = untrack(() => entry.version())
+        entry.lastReset = resetToken
       }
       startFetch(cache, entry, args, { prefetch })
     }
@@ -743,6 +747,7 @@ export function resource<T, Args = void>(
     const key = hasKeyOverride ? structuralArgsKey(options.key) : computeKey(args)
     const entry = ensureEntry(cache, key)
     const argsKey = untrack(() => captureArgsKey(args))
+    const resetToken = untrack(readResetToken)
     const previous = entry.source.peek()
     const prevValue =
       previous.hasValue && previous.status !== 'errored' ? previous.value : undefined
@@ -756,6 +761,7 @@ export function resource<T, Args = void>(
     markExpiry(entry)
     entry.lastArgsKey = argsKey
     entry.lastVersion = untrack(() => entry.version())
+    entry.lastReset = resetToken
 
     if (options?.revalidate) {
       entry.version(untrack(() => entry.version()) + 1)
@@ -791,7 +797,7 @@ export function resource<T, Args = void>(
         const argsChanged = argsKey !== entry.lastArgsKey
         const versionChanged = entry.lastVersion !== currentVersion
         const resetToken = readResetToken()
-        const resetChanged = entry.lastReset !== resetToken
+        const resetChanged = !Object.is(entry.lastReset, resetToken)
         // For stale-while-revalidate: if we have cached data, don't treat expired as requiring immediate refetch
         // We'll handle the revalidation separately to show stale data without loading state
         const canUseStaleData =

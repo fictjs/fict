@@ -336,6 +336,80 @@ describe('Resource async graph integration', () => {
     },
   )
 
+  it.each(['prefetch', 'mutate'])('reuses %s work until the reset value changes', async mode => {
+    const reset = createSignal(1)
+    const calls: number[] = []
+    const query = resource<number, void>({
+      reset: reactive(reset),
+      fetch: async () => {
+        calls.push(reset())
+        return reset()
+      },
+    })
+    if (mode === 'prefetch') query.prefetch()
+    else query.mutate(undefined, 1)
+    const reader = createRoot(() => query.read())
+    disposers.push(reader.dispose)
+    await drain()
+    expect(reader.value.data).toBe(1)
+    expect(calls).toEqual(mode === 'prefetch' ? [1] : [])
+    reset(2)
+    await drain()
+    expect(reader.value.data).toBe(2)
+    expect(calls).toEqual(mode === 'prefetch' ? [1, 2] : [2])
+  })
+
+  it('does not subscribe imperative prefetch or mutate callers to reset', async () => {
+    const reset = createSignal(1)
+    let runs = 0
+    const query = resource<number, string>({ reset: reactive(reset), fetch: async () => 1 })
+    const owner = createRoot(() =>
+      createEffect(() => {
+        runs++
+        query.prefetch('first')
+        query.mutate('second', 2)
+      }),
+    )
+    disposers.push(owner.dispose)
+    await drain()
+    reset(2)
+    await drain()
+    expect(runs).toBe(1)
+  })
+
+  it('treats consecutive NaN reset values as the same token', async () => {
+    let calls = 0
+    const query = resource<number, void>({ reset: NaN, fetch: async () => ++calls })
+    const first = createRoot(() => query.read())
+    disposers.push(first.dispose)
+    await drain()
+    const second = createRoot(() => query.read())
+    disposers.push(second.dispose)
+    await drain()
+    expect(second.value.data).toBe(1)
+    expect(calls).toBe(1)
+  })
+
+  it('does not relabel pending work with a reset value from a later prefetch', async () => {
+    const reset = createSignal(1)
+    const calls: number[] = []
+    const query = resource<number, void>({
+      reset: reactive(reset),
+      fetch: async () => {
+        calls.push(reset())
+        return reset()
+      },
+    })
+    query.prefetch()
+    reset(2)
+    query.prefetch()
+    const reader = createRoot(() => query.read())
+    disposers.push(reader.dispose)
+    await drain()
+    expect(calls).toEqual([1, 2])
+    expect(reader.value.data).toBe(2)
+  })
+
   it('replaces an in-flight generation when the explicit reset token changes', async () => {
     const requests = [deferred<string>(), deferred<string>()]
     const signals: AbortSignal[] = []
