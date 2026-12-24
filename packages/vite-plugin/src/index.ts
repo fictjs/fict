@@ -162,7 +162,8 @@ export interface FictPluginOptions extends FictPluginCompilerOptions {
    */
   tsconfigPath?: string
   /**
-   * Enable TypeScript project integration when TypeScript is available.
+   * Use the project's TypeScript language service when available. Projects
+   * using TypeScript 7 can also install `@typescript/typescript6` for this API.
    * @default true
    */
   useTypeScriptProject?: boolean
@@ -4327,14 +4328,30 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function* typeScriptCandidates(from: string): Generator<Partial<TypeScriptApi>> {
+  const project = createRequire(from)
+  // TypeScript 7 no longer exposes createLanguageService at the package root.
+  // Prefer the project's optional compatibility package over a toolchain copy.
+  for (const [load, name] of [
+    [project, 'typescript'],
+    [project, '@typescript/typescript6'],
+    [requireFromVitePlugin, 'typescript'],
+  ] as const) {
+    try {
+      const candidate: unknown = load(name)
+      if (isObjectRecord(candidate)) yield candidate
+    } catch {
+      // Both packages are optional for JavaScript and syntax-only projects.
+    }
+  }
+}
+
 function parseTypeScriptConfigObject(
   configPath: string,
   source: string,
 ): Record<string, unknown> | null {
-  const loaders = [createRequire(configPath), requireFromVitePlugin]
-  for (const load of loaders) {
+  for (const ts of typeScriptCandidates(configPath)) {
     try {
-      const ts = load('typescript') as Partial<TypeScriptApi>
       const result = ts.parseConfigFileTextToJson?.(configPath, source)
       if (result && !result.error && isObjectRecord(result.config)) return result.config
     } catch {
@@ -5358,13 +5375,8 @@ function safeDebugString(value: unknown): string {
 function loadTypeScript(rootDir: string): TypeScriptApi | null {
   // TypeScript locates lib.d.ts relative to its own installed entry point.
   // A bundled copy would classify ordinary Array methods as unknown.
-  for (const load of [createRequire(path.join(rootDir, 'package.json')), requireFromVitePlugin]) {
-    try {
-      const ts: unknown = load('typescript')
-      if (isTypeScriptApi(ts)) return ts
-    } catch {
-      // A JavaScript-only consumer may omit this optional project service.
-    }
+  for (const ts of typeScriptCandidates(path.join(rootDir, 'package.json'))) {
+    if (isTypeScriptApi(ts)) return ts
   }
   return null
 }

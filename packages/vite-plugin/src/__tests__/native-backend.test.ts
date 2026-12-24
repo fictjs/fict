@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -352,6 +353,52 @@ describe('Rust compiler backend', () => {
     expect(result.code).toContain('selectedByDefault')
     expect(native.transform).toHaveBeenCalledOnce()
   })
+
+  it.each(['typescript', '@typescript/typescript6'])(
+    'prefers the project language service from %s for imported array types',
+    async provider => {
+      const root = await mkdtemp(path.join(tmpdir(), 'fict-project-service-'))
+      const require = createRequire(import.meta.url)
+      const file = path.join(root, 'app.ts')
+      const source =
+        "import type {Fields} from './types'; export function App(p:Fields){return p.items.map(x=>x)}"
+      const plugin = createTestPlugin({ cache: false, functionSplitting: false })
+      try {
+        await writeFile(file, source)
+        await writeFile(
+          path.join(root, 'types.d.ts'),
+          'export interface Fields { items: string[] }',
+        )
+        await writeFile(path.join(root, 'tsconfig.json'), '{"compilerOptions":{"strict":true}}')
+        for (const id of ['typescript', '@typescript/typescript6']) {
+          const dir = path.join(root, 'node_modules', id)
+          await mkdir(dir, { recursive: true })
+          const api = `const ts = require(${JSON.stringify(require.resolve('typescript'))})
+            module.exports = { ...ts, calls: 0, createLanguageService(...args) {
+              module.exports.calls++
+              return ts.createLanguageService(...args)
+            }}`
+          // TypeScript 7's root entry provides version info without the legacy service.
+          await writeFile(
+            path.join(dir, 'index.js'),
+            id === 'typescript' && id !== provider ? "module.exports = { version: '7.1.2' }" : api,
+          )
+        }
+        native.transform.mockResolvedValue(compileResult())
+        plugin.configResolved?.({ ...config, root } as never)
+        await plugin.transform.call(context(), source, file)
+        const load = createRequire(file)
+        expect(load(provider).calls).toBe(1)
+        if (provider === 'typescript') expect(load('@typescript/typescript6').calls).toBe(0)
+        const request = native.transform.mock.calls[0]![0] as CompileRequest
+        const start = source.indexOf('p.items')
+        expect(request.options?.arrayReceiverSpans).toEqual([[start, start + 'p.items'.length]])
+      } finally {
+        plugin.buildStart()
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
 
   it('forwards every native TypeScript lowering option', async () => {
     native.transform.mockResolvedValue(compileResult())

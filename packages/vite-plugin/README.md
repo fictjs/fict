@@ -67,6 +67,33 @@ compilation: register a target-compatible `enforce: 'pre'` transform before
 `FICT-TS-DECORATOR-STANDARD`; legacy TypeScript parameter decorators remain on
 Fict's explicit legacy lowering path.
 
+## TypeScript project analysis
+
+Fict compiles TypeScript syntax without a TypeScript language service. With
+`useTypeScriptProject` enabled and a `tsconfig.json`, the service can also
+identify standard array methods through imported types. Without that evidence,
+an array callback that captures reactive state may produce `FICT-R005`. This
+matters if you promote that advisory to an error.
+
+The plugin checks the project's `typescript` package first. If it lacks the
+language service API, as in TypeScript 7, the plugin also checks for
+`@typescript/typescript6`. To use the TypeScript 7 CLI alongside tools that
+need the TypeScript 6 API, use
+[Microsoft's package aliases](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/#running-side-by-side-with-typescript-60)
+in your application's `package.json`.
+
+```json
+{
+  "devDependencies": {
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
+  }
+}
+```
+
+Reinstall dependencies and check that `npx tsc --version` reports 7.x and
+`npx tsc6 --version` reports 6.x. Restart Vite after changing the project service.
+
 ## Preview resumability
 
 `resumable: true` enables compiler-owned structured handler artifacts that Vite
