@@ -754,7 +754,11 @@ export function resource<T, Args = void>(
     const nextValue =
       typeof value === 'function' ? (value as (prev: T | undefined) => T)(prevValue) : value
 
+    // Both the updater and abort listeners run synchronously. If either
+    // replaced or disposed this snapshot, the nested operation owns the key.
+    if (previous.status === 'disposed' || entry.source.peek() !== previous) return
     entry.inFlight?.cancel()
+    if (entry.source.peek() !== previous) return
     const generation = entry.source.begin()
     entry.revalidating = false
     entry.source.resolve(generation, nextValue)
@@ -818,10 +822,12 @@ export function resource<T, Args = void>(
           if (entry.inFlight && (argsChanged || versionChanged || resetChanged)) {
             entry.inFlight.cancel()
           }
-          if (resetChanged) {
-            entry.expiresAt = Date.now() - 1
+          // An abort listener can invalidate this entry or start a successor.
+          // Start work only if the original snapshot is still current.
+          if (entry.source.peek() === state) {
+            if (resetChanged) entry.expiresAt = Date.now() - 1
+            startFetch(cache, entry, args as Args, { clearValue: resetChanged })
           }
-          startFetch(cache, entry, args as Args, { clearValue: resetChanged })
         } else if (canUseStaleData && entry.inFlight === undefined) {
           // stale-while-revalidate: return stale data immediately, refresh in background
           // Pass isRevalidating=true to avoid showing loading state

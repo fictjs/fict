@@ -415,6 +415,75 @@ it('unowned no-cache prefetch releases its lease when the request settles', asyn
   expect(requests[1]!.signal!.aborted).toBe(true)
 })
 
+it.each(['read', 'mutate'])(
+  'allows an abort listener to invalidate a request during %s',
+  async operation => {
+    const first = request()
+    const calls: string[] = []
+    const query = resource<string, string>({
+      key: 'shared',
+      fetch({ signal }, arg) {
+        calls.push(arg)
+        if (calls.length > 1) return Promise.resolve(arg)
+        signal.addEventListener('abort', () => query.invalidate('shared'))
+        return first.promise
+      },
+    })
+    query.prefetch('old')
+    if (operation === 'mutate') query.mutate('new', 'obsolete')
+    const owner = createRoot(() => query.read('new'))
+    disposers.push(owner.dispose)
+    first.resolve('stale')
+    await drain()
+    expect(calls).toEqual(['old', 'new'])
+    expect(owner.value.data).toBe('new')
+    expect(owner.value.loading).toBe(false)
+  },
+)
+
+it.each(['read', 'mutate'])(
+  'preserves the value written by an abort listener during %s',
+  async operation => {
+    const first = request()
+    const calls: string[] = []
+    const query = resource<string, string>({
+      key: 'shared',
+      fetch({ signal }, arg) {
+        calls.push(arg)
+        signal.addEventListener('abort', () => query.mutate('new', 'successor'))
+        return first.promise
+      },
+    })
+    query.prefetch('old')
+    if (operation === 'mutate') query.mutate('new', 'obsolete')
+    const owner = createRoot(() => query.read('new'))
+    disposers.push(owner.dispose)
+    first.resolve('stale')
+    await drain()
+    expect(calls).toEqual(['old'])
+    expect(owner.value.data).toBe('successor')
+    expect(owner.value.loading).toBe(false)
+  },
+)
+
+it('does not cancel a replacement started inside a mutation updater', async () => {
+  const next = request()
+  const query = resource<string, string>(({ signal }) => {
+    next.signal = signal
+    return next.promise
+  })
+  query.mutate('key', () => {
+    query.prefetch('key')
+    return 'superseded'
+  })
+  const owner = createRoot(() => query.read('key'))
+  disposers.push(owner.dispose)
+  expect(next.signal?.aborted).toBe(false)
+  next.resolve('successor')
+  await drain()
+  expect(owner.value.data).toBe('successor')
+})
+
 it.each(['one', 'all'])(
   'preserves the same-key successor started during invalidate %s',
   async mode => {
