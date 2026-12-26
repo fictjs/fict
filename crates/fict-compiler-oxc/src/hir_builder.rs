@@ -11543,6 +11543,7 @@ struct ConstructorReplacementResultCollector<'collector, 'semantic> {
 
 #[derive(Debug, Clone, Default)]
 struct ExternalStorageFlowState {
+    optional_fields: BTreeSet<StaticAliasPath>,
     incomplete_projection: Arc<AtomicBool>,
     aliases: BTreeMap<StaticAliasPath, BTreeSet<StaticAliasPath>>,
     retained_identity_origins: BTreeMap<StaticAliasPath, BTreeSet<StaticAliasPath>>,
@@ -11949,6 +11950,7 @@ impl ExternalStorageFlowState {
 
     fn merge(left: Self, right: Self) -> Self {
         let mut merged = left;
+        merged.optional_fields.extend(right.optional_fields);
         if right.incomplete_projection.load(Ordering::Relaxed) {
             merged.incomplete_projection.store(true, Ordering::Relaxed);
         }
@@ -12157,6 +12159,7 @@ impl ExternalStorageFlowState {
     }
 
     fn clear_aliases(&mut self, path: &StaticAliasPath) {
+        self.optional_fields.retain(|p| !p.starts_with(path));
         let attached_parent_roots = if path.properties.is_empty() {
             BTreeSet::new()
         } else {
@@ -12881,15 +12884,62 @@ struct StoredSpreadAliasSource {
     source: StaticAliasPath,
 }
 
-// For a literal, remember which fields may supply a value even if they have
-// no alias source. A later `undefined` in a spread replaces a prior value.
-#[derive(Default)]
-struct ArgumentFields(BTreeMap<String, Option<Self>>);
+// Keep the shape of a supplied argument even for fields without an alias
+// source. An explicit undefined overwrites a previous value in a spread.
+enum ArgumentFields {
+    Object(BTreeMap<String, Self>),
+    Path(StaticAliasPath),
+    Either(Box<[Self; 2]>),
+    Undefined,
+    Other,
+}
+
+impl ArgumentFields {
+    fn missing(
+        &self,
+        path: &[String],
+        snapshot: Option<&ExternalStorageInvocationSnapshot>,
+    ) -> bool {
+        match self {
+            Self::Undefined => true,
+            Self::Either(pair) => pair.iter().any(|branch| branch.missing(path, snapshot)),
+            Self::Object(values) if !path.is_empty() => values
+                .get(&path[0])
+                .is_none_or(|v| v.missing(&path[1..], snapshot)),
+            Self::Path(base) => snapshot.is_some_and(|s| s.argument_missing(base, path)),
+            _ => false,
+        }
+    }
+}
+
+impl ExternalStorageInvocationSnapshot {
+    fn argument_missing(&self, base: &StaticAliasPath, path: &[String]) -> bool {
+        let mut property = base.clone();
+        property.properties.extend_from_slice(path);
+        StaticHookAliasCollector::invocation_snapshot_value_read_paths(self, &property)
+            .into_iter()
+            .any(|read| {
+                let mut slot = resolve_static_alias_slot_path(&self.aliases, &read);
+                if self.undefined_fields.contains(&slot)
+                    || self.flow.optional_fields.contains(&slot)
+                    || resolve_static_alias_path(&self.aliases, &slot)
+                        == StaticAliasPath::unresolved_global("undefined".into())
+                {
+                    return true;
+                }
+                slot.properties.pop().is_some_and(|key| {
+                    self.structured_own_properties
+                        .get(&slot)
+                        .is_some_and(|names| !names.contains(&key))
+                })
+            })
+    }
+}
 
 struct ParameterDefault {
     path: Vec<String>,
     sources: Vec<LocalInvocationArgument>,
-    fields: Option<ArgumentFields>,
+    fields: ArgumentFields,
 }
 
 impl StaticHookAliasCollector<'_> {
@@ -12916,50 +12966,93 @@ impl StaticHookAliasCollector<'_> {
         }
     }
 
-    fn argument_fields(&self, value: &Expression<'_>) -> Option<ArgumentFields> {
-        let mut fields = ArgumentFields::default();
-        let insert = |fields: &mut ArgumentFields, name: String, value: &Expression<'_>| {
-            if self.local_getter_expression_definedness(value)
-                == LocalGetterResultDefinedness::Undefined
-            {
-                fields.0.insert(name, None);
-            } else {
-                fields
-                    .0
-                    .insert(name, Some(self.argument_fields(value).unwrap_or_default()));
-            }
-        };
+    fn argument_fields(&self, value: &Expression<'_>) -> ArgumentFields {
+        use ArgumentFields as Field;
+        if let Some(inner) = Self::forwarded_value(value) {
+            return self.argument_fields(inner);
+        }
+        let mut fields = BTreeMap::new();
         match value.get_inner_expression() {
+            Expression::ConditionalExpression(e) => {
+                return match self.local_expression_truthiness(&e.test) {
+                    LocalValueTruthiness::Truthy => self.argument_fields(&e.consequent),
+                    LocalValueTruthiness::Falsy => self.argument_fields(&e.alternate),
+                    _ => Field::Either(Box::new([
+                        self.argument_fields(&e.consequent),
+                        self.argument_fields(&e.alternate),
+                    ])),
+                };
+            }
             Expression::ObjectExpression(object) => {
                 for property in &object.properties {
                     match property {
                         OxcObjectPropertyKind::ObjectProperty(p) => {
                             if let Some(name) = p.key.static_name() {
-                                insert(&mut fields, name.into_owned(), &p.value)
+                                let field = if p.kind == PropertyKind::Get
+                                    && let Expression::FunctionExpression(getter) = &p.value
+                                {
+                                    if self.local_getter_facts(getter).0
+                                        == LocalGetterResultDefinedness::Undefined
+                                    {
+                                        Field::Undefined
+                                    } else {
+                                        Field::Other
+                                    }
+                                } else {
+                                    self.argument_fields(&p.value)
+                                };
+                                fields.insert(name.into_owned(), field);
                             }
                         }
-                        OxcObjectPropertyKind::SpreadProperty(p) => {
-                            if let Some(more) = self.argument_fields(&p.argument) {
-                                fields.0.extend(more.0)
+                        OxcObjectPropertyKind::SpreadProperty(p) => match self
+                            .argument_fields(&p.argument)
+                        {
+                            Field::Object(more) => fields.extend(more),
+                            Field::Path(base) => {
+                                if let Some(names) = self.known_structured_own_properties(&base) {
+                                    for name in names {
+                                        fields.insert(
+                                            name.clone(),
+                                            Field::Path(base.with_property(name)),
+                                        );
+                                    }
+                                }
                             }
-                        }
+                            _ => {}
+                        },
                     }
                 }
             }
             Expression::ArrayExpression(array) => {
                 let mut values = Vec::new();
                 if !collect_static_array_destructuring_values(array, &mut values) {
-                    return None;
+                    return Field::Other;
                 }
                 for (i, value) in values.into_iter().enumerate() {
                     if let Some(value) = value {
-                        insert(&mut fields, i.to_string(), value);
+                        fields.insert(i.to_string(), self.argument_fields(value));
                     }
                 }
             }
-            _ => return None,
+            _ => {
+                if self.local_getter_expression_definedness(value)
+                    == LocalGetterResultDefinedness::Undefined
+                {
+                    return Field::Undefined;
+                }
+                let Some(p) = self.alias_source_path(value) else {
+                    return Field::Other;
+                };
+                return if self.resolved_local_value_definedness(&p)
+                    == Some(LocalGetterResultDefinedness::Undefined)
+                {
+                    Field::Undefined
+                } else {
+                    Field::Path(p)
+                };
+            }
         }
-        Some(fields)
+        Field::Object(fields)
     }
 
     fn selected_parameter_default<'a>(
@@ -12967,13 +13060,14 @@ impl StaticHookAliasCollector<'_> {
         invocation: &LocalInvocationFact,
         parameter: &'a LocalCallableParameter,
         target: usize,
+        actual: &[LocalInvocationArgument],
         missing: bool,
     ) -> Option<&'a [LocalInvocationArgument]> {
         if parameter.defaults.is_empty() {
             return None;
         }
-        let segment = invocation.arguments.get(target);
-        let mut fields = match segment {
+        let snapshot = invocation.external_storage_context.snapshot.as_deref();
+        let mut fields = match invocation.arguments.get(target) {
             Some(LocalInvocationArgumentSegment::Literal(_, fields)) => Some(&**fields),
             _ => None,
         };
@@ -12985,35 +13079,15 @@ impl StaticHookAliasCollector<'_> {
             let path = &default.path[depth..];
             let absent = if path.is_empty() {
                 missing
-            } else if let Some(entries) = fields {
-                let mut node = Some(entries);
-                for key in path {
-                    node = node.and_then(|fields| fields.0.get(key)?.as_ref());
-                }
-                node.is_none()
-            } else if let Some(LocalInvocationArgumentSegment::Fixed(values)) = segment
-                && let [value] = values.as_slice()
-            {
-                let mut property = value.resolved.clone();
-                let (key, parent) = path.split_last()?;
-                property.properties.extend_from_slice(parent);
-                let missing_property = invocation
-                    .external_storage_context
-                    .snapshot
-                    .as_ref()
-                    .and_then(|snap| snap.structured_own_properties.get(&property))
-                    .is_some_and(|fields| !fields.contains(key));
-                property.properties.push(key.clone());
-                missing_property
-                    || self
-                        .resolved_local_default_definedness(&property)
-                        .is_some_and(|(d, _)| d == LocalGetterResultDefinedness::Undefined)
+            } else if let Some(value) = fields {
+                value.missing(path, snapshot)
             } else {
-                false
+                snapshot
+                    .is_some_and(|s| actual.iter().any(|v| s.argument_missing(&v.resolved, path)))
             };
             if absent {
                 selected = Some(default.sources.as_slice());
-                fields = default.fields.as_ref();
+                fields = Some(&default.fields);
                 depth = default.path.len();
             }
         }
@@ -13673,6 +13747,7 @@ struct ExternalStorageInvocationContext {
 
 #[derive(Clone)]
 struct ExternalStorageInvocationSnapshot {
+    undefined_fields: BTreeSet<StaticAliasPath>,
     aliases: BTreeMap<StaticAliasPath, StaticAliasPath>,
     detached_aliases: BTreeMap<StaticAliasPath, StaticAliasPath>,
     flow: ExternalStorageFlowState,
@@ -13929,6 +14004,28 @@ impl<'semantic> StaticHookAliasCollector<'semantic> {
         }
     }
 
+    // Read fields at the call site. Subsequent writes cannot change which
+    // arguments were supplied to an earlier invocation.
+    fn undefined_argument_fields(&self) -> BTreeSet<StaticAliasPath> {
+        use LocalGetterResultDefinedness::Undefined;
+        let undefined = StaticAliasPath::unresolved_global("undefined".into());
+        let known = self
+            .local_value_definedness
+            .iter()
+            .chain(&self.local_getter_result_definedness)
+            .filter_map(|(p, d)| (*d == Undefined).then_some(p));
+        let possible = self.ambiguous_alias_targets.iter().filter(|p| {
+            self.alias_history
+                .get(*p)
+                .is_some_and(|v| v.contains(&undefined))
+                || self
+                    .local_value_definedness_history
+                    .get(*p)
+                    .is_some_and(|v| v.contains(&Undefined))
+        });
+        known.chain(possible).cloned().collect()
+    }
+
     fn external_storage_invocation_context(&self) -> ExternalStorageInvocationContext {
         let owner_callable_span = (self.function_depth > 1)
             .then(|| self.current_callable_effect_span())
@@ -13937,6 +14034,7 @@ impl<'semantic> StaticHookAliasCollector<'semantic> {
             owner_callable_span,
             snapshot: owner_callable_span.is_none().then(|| {
                 Arc::new(ExternalStorageInvocationSnapshot {
+                    undefined_fields: self.undefined_argument_fields(),
                     aliases: self.aliases.clone(),
                     detached_aliases: BTreeMap::new(),
                     flow: self.external_storage_flow.clone(),
@@ -18788,7 +18886,8 @@ impl StaticHookAliasCollector<'_> {
         };
         let (mut arguments, missing) =
             LocalInvocationFact::arguments_at(&invocation.arguments, target);
-        let Some(default) = self.selected_parameter_default(invocation, parameter, target, missing)
+        let Some(default) =
+            self.selected_parameter_default(invocation, parameter, target, &arguments, missing)
         else {
             return arguments;
         };
@@ -18842,11 +18941,11 @@ impl StaticHookAliasCollector<'_> {
                 value.source_projection = source.source_projection.clone();
                 Some(value)
             };
-            arguments.extend(actual.into_iter().filter_map(project));
             if let Some(default) = self.selected_parameter_default(
                 invocation,
                 previous,
                 index + invocation.argument_offset,
+                &actual,
                 omitted,
             ) {
                 pending.extend(
@@ -18857,6 +18956,7 @@ impl StaticHookAliasCollector<'_> {
                         .map(|arg| (arg, index)),
                 );
             }
+            arguments.extend(actual.into_iter().filter_map(project));
             if !self.storage_projection_fits(arguments.len() + pending.len()) {
                 break;
             }
@@ -18868,27 +18968,15 @@ impl StaticHookAliasCollector<'_> {
         &self,
         expression: &Expression<'_>,
     ) -> LocalInvocationArgumentSegment {
-        let may_default = |value: &Expression<'_>| {
-            self.local_getter_expression_definedness(value)
-                == LocalGetterResultDefinedness::Undefined
-                || self.alias_source_path(value).is_some_and(|p| {
-                    self.resolved_local_value_definedness(&p)
-                        == Some(LocalGetterResultDefinedness::Undefined)
-                })
-        };
-        let optional =
-            if let Expression::ConditionalExpression(e) = expression.get_inner_expression() {
-                let test = self.local_expression_truthiness(&e.test);
-                (test != LocalValueTruthiness::Falsy && may_default(&e.consequent))
-                    || (test != LocalValueTruthiness::Truthy && may_default(&e.alternate))
-            } else {
-                may_default(expression)
-            };
         let values = self.collect_local_invocation_value_arguments(expression);
-        if let Some(fields) = self.argument_fields(expression) {
-            LocalInvocationArgumentSegment::Literal(values, Arc::new(fields))
-        } else if optional {
+        let fields = self.argument_fields(expression);
+        if fields.missing(&[], None) {
             LocalInvocationArgumentSegment::MayDefault(values)
+        } else if matches!(
+            fields,
+            ArgumentFields::Either(_) | ArgumentFields::Object(_)
+        ) {
+            LocalInvocationArgumentSegment::Literal(values, Arc::new(fields))
         } else {
             LocalInvocationArgumentSegment::Fixed(values)
         }
@@ -35519,6 +35607,11 @@ impl StaticHookAliasCollector<'_> {
         let deferred_class_instance = self
             .deferred_class_instance_operation_span(&target)
             .map(|span| (span, target.clone()));
+        if !unconditional && deferred_class_instance.is_none() {
+            self.external_storage_flow
+                .optional_fields
+                .insert(resolve_static_alias_slot_path(&self.aliases, &target));
+        }
         if unconditional && deferred_class_instance.is_none() {
             if let Some(span) = self.deferred_callable_alias_capture_span(&target) {
                 let mutable_capture = target
@@ -40050,6 +40143,15 @@ impl<'a> Visit<'a> for StaticHookAliasCollector<'_> {
                 self.deferred_class_instance_operation_span(target)
                     .map(|span| (span, target.clone(), dynamic_target.is_some()))
             });
+            if conditional
+                && configurable
+                && deferred_class_instance_delete.is_none()
+                && let Some(target) = path.as_ref()
+            {
+                self.external_storage_flow
+                    .optional_fields
+                    .insert(resolve_static_alias_slot_path(&self.aliases, target));
+            }
             if !conditional
                 && configurable
                 && let Some(target) = operation_target
