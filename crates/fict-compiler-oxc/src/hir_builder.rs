@@ -8751,7 +8751,7 @@ struct StaticHookAliases {
     externally_storing_callable_targets: BTreeSet<StaticAliasPath>,
     externally_stored_roots: BTreeSet<SymbolId>,
     externally_stored_nested_roots: BTreeSet<SymbolId>,
-    assignment_target_aliases: BTreeMap<(u32, u32), BTreeSet<StaticAliasPath>>,
+    assignment_receiver_aliases: BTreeMap<(u32, u32), BTreeSet<StaticAliasPath>>,
     assignment_attached_parameter_roots: BTreeMap<(u32, u32), BTreeSet<SymbolId>>,
     unexecuted_expression_spans: BTreeSet<(u32, u32)>,
     unexecuted_class_initializer_spans: BTreeSet<(u32, u32)>,
@@ -11980,6 +11980,14 @@ impl ExternalStorageFlowState {
     }
 
     fn alias_candidates(&self, path: &StaticAliasPath) -> BTreeSet<StaticAliasPath> {
+        self.project_aliases(path, false)
+    }
+
+    fn project_aliases(
+        &self,
+        path: &StaticAliasPath,
+        read_value: bool,
+    ) -> BTreeSet<StaticAliasPath> {
         // With root-only aliases there are no projection or copy rules left to interpret.
         // `insert_alias` stores the complete flow-sensitive source snapshot, so projecting the
         // requested suffix over that set is both exact and linear in the number of candidates.
@@ -12049,9 +12057,14 @@ impl ExternalStorageFlowState {
                 }
             }
             for (target, copies) in &self.shallow_copies {
-                if !current.starts_with(target)
-                    || current.properties.len() < target.properties.len().saturating_add(2)
-                {
+                // A spread creates fresh slots whose values still point to
+                // the original objects. Reading a receiver follows that value.
+                let minimum =
+                    target
+                        .properties
+                        .len()
+                        .saturating_add(if read_value { 1 } else { 2 });
+                if !current.starts_with(target) || current.properties.len() < minimum {
                     continue;
                 }
                 let suffix = &current.properties[target.properties.len()..];
@@ -12467,7 +12480,7 @@ struct StaticHookAliasCollector<'semantic> {
     externally_stored_value_paths: BTreeSet<StaticAliasPath>,
     externally_stored_roots: BTreeSet<SymbolId>,
     externally_stored_nested_roots: BTreeSet<SymbolId>,
-    assignment_target_alias_snapshots: Vec<((u32, u32), StaticAliasPath, bool)>,
+    assignment_receiver_alias_snapshots: Vec<((u32, u32), StaticAliasPath, bool)>,
     assignment_attached_parameter_roots: BTreeMap<(u32, u32), BTreeSet<SymbolId>>,
     external_storage_flow: ExternalStorageFlowState,
     external_storage_function_flows: Vec<ExternalStorageFlowState>,
@@ -13804,7 +13817,7 @@ impl<'semantic> StaticHookAliasCollector<'semantic> {
             externally_stored_value_paths: BTreeSet::new(),
             externally_stored_roots: BTreeSet::new(),
             externally_stored_nested_roots: BTreeSet::new(),
-            assignment_target_alias_snapshots: Vec::new(),
+            assignment_receiver_alias_snapshots: Vec::new(),
             assignment_attached_parameter_roots: BTreeMap::new(),
             external_storage_flow: ExternalStorageFlowState::default(),
             external_storage_function_flows: Vec::new(),
@@ -14153,7 +14166,7 @@ impl StaticHookAliasCollector<'_> {
             if !candidates.contains(&resolved) {
                 pending.push_back(resolved);
             }
-            for candidate in flow.alias_candidates(&current) {
+            for candidate in flow.project_aliases(&current, true) {
                 if !candidates.contains(&candidate) {
                     pending.push_back(candidate);
                 }
@@ -14193,7 +14206,7 @@ impl StaticHookAliasCollector<'_> {
         candidates
     }
 
-    fn alias_path_targets_external_storage(&self, path: &StaticAliasPath) -> bool {
+    fn receiver_targets_external_storage(&self, path: &StaticAliasPath) -> bool {
         self.resolved_current_external_storage_alias_candidates(path)
             .into_iter()
             .any(|candidate| {
@@ -14204,18 +14217,15 @@ impl StaticHookAliasCollector<'_> {
                 {
                     return true;
                 }
-                let projection_depth =
-                    candidate.properties.len() + usize::from(candidate.element_wildcard);
                 match candidate.root {
                     StaticAliasRoot::Binding(root) => {
-                        projection_depth >= 1
-                            && (self.external_callable_parameters.contains(&root)
-                                || self
-                                    .scoping
-                                    .symbol_flags(root)
-                                    .contains(SymbolFlags::Import))
+                        self.external_callable_parameters.contains(&root)
+                            || self
+                                .scoping
+                                .symbol_flags(root)
+                                .contains(SymbolFlags::Import)
                     }
-                    StaticAliasRoot::UnresolvedGlobal(_) => projection_depth >= 1,
+                    StaticAliasRoot::UnresolvedGlobal(_) => true,
                     StaticAliasRoot::DynamicThis { .. } => false,
                 }
             })
@@ -14309,11 +14319,28 @@ impl StaticHookAliasCollector<'_> {
         }
     }
 
-    fn record_assignment_target_alias_snapshot(&mut self, span: Span, path: StaticAliasPath) {
+    // Storage follows the object that receives a write. A bare binding is
+    // rebound locally. Computed paths already stop before the unknown key.
+    fn assignment_receiver_path(place: &PlannedPlace) -> Option<StaticAliasPath> {
+        let mut path = static_alias_invalidation_path(place)?;
+        if !place
+            .projections
+            .iter()
+            .any(|p| matches!(p, PlannedProjection::Computed { .. }))
+        {
+            path.properties.pop()?;
+        }
+        Some(path)
+    }
+
+    fn record_assignment_receiver_alias_snapshot(&mut self, span: Span, path: StaticAliasPath) {
         let flow_candidates = self.resolved_current_external_storage_alias_candidates(&path);
         let attached_roots = flow_candidates
             .iter()
-            .flat_map(|candidate| self.external_storage_flow.attached_roots(candidate))
+            .flat_map(|candidate| {
+                self.external_storage_flow
+                    .storage_container_attached_roots(candidate)
+            })
             .collect::<BTreeSet<_>>();
         let historical = self.path_owner_depth(&path) < self.function_depth
             || self
@@ -14331,41 +14358,37 @@ impl StaticHookAliasCollector<'_> {
                 .or_default()
                 .extend(attached_roots);
         }
-        self.assignment_target_alias_snapshots
+        self.assignment_receiver_alias_snapshots
             .push(((span.start, span.end), path, historical));
-        self.assignment_target_alias_snapshots.extend(
+        self.assignment_receiver_alias_snapshots.extend(
             flow_candidates
                 .into_iter()
                 .map(|candidate| ((span.start, span.end), candidate, false)),
         );
     }
 
-    fn structured_assignment_target_alias_paths(
+    fn structured_assignment_receivers(
         &mut self,
         target: &AssignmentTarget<'_>,
     ) -> Vec<StaticAliasPath> {
         match target {
-            AssignmentTarget::StaticMemberExpression(member) if !member.optional => self
-                .structured_member_assignment_target_alias_paths(
-                    &member.object,
-                    Some(member.property.name.to_string()),
-                ),
-            AssignmentTarget::ComputedMemberExpression(member) if !member.optional => self
-                .structured_member_assignment_target_alias_paths(
-                    &member.object,
-                    static_member_name(&member.expression),
-                ),
+            AssignmentTarget::StaticMemberExpression(member) if !member.optional => {
+                self.structured_member_assignment_receivers(&member.object)
+            }
+            AssignmentTarget::ComputedMemberExpression(member) if !member.optional => {
+                self.structured_member_assignment_receivers(&member.object)
+            }
             AssignmentTarget::TSAsExpression(expression) => {
-                self.structured_expression_assignment_target_alias_paths(&expression.expression)
+                self.structured_expression_assignment_receivers(&expression.expression)
             }
             AssignmentTarget::TSSatisfiesExpression(expression) => {
-                self.structured_expression_assignment_target_alias_paths(&expression.expression)
+                self.structured_expression_assignment_receivers(&expression.expression)
             }
             AssignmentTarget::TSNonNullExpression(expression) => {
-                self.structured_expression_assignment_target_alias_paths(&expression.expression)
+                self.structured_expression_assignment_receivers(&expression.expression)
             }
             AssignmentTarget::TSTypeAssertion(expression) => {
-                self.structured_expression_assignment_target_alias_paths(&expression.expression)
+                self.structured_expression_assignment_receivers(&expression.expression)
             }
             AssignmentTarget::AssignmentTargetIdentifier(_)
             | AssignmentTarget::PrivateFieldExpression(_)
@@ -14579,10 +14602,9 @@ impl StaticHookAliasCollector<'_> {
         }
     }
 
-    fn structured_member_assignment_target_alias_paths(
+    fn structured_member_assignment_receivers(
         &mut self,
         object: &Expression<'_>,
-        property: Option<String>,
     ) -> Vec<StaticAliasPath> {
         let mut owners = match object.get_inner_expression() {
             Expression::CallExpression(call) => self.factory_assignment_result_paths(call),
@@ -14606,14 +14628,6 @@ impl StaticHookAliasCollector<'_> {
             }
         }
         owners
-            .into_iter()
-            .map(|owner| {
-                property.as_ref().map_or_else(
-                    || owner.with_element_wildcard(),
-                    |property| owner.with_property(property.clone()),
-                )
-            })
-            .collect()
     }
 
     fn factory_assignment_result_paths(
@@ -14679,21 +14693,17 @@ impl StaticHookAliasCollector<'_> {
         (!paths.is_empty()).then_some(paths)
     }
 
-    fn structured_expression_assignment_target_alias_paths(
+    fn structured_expression_assignment_receivers(
         &mut self,
         target: &Expression<'_>,
     ) -> Vec<StaticAliasPath> {
         match target.get_inner_expression() {
-            Expression::StaticMemberExpression(member) if !member.optional => self
-                .structured_member_assignment_target_alias_paths(
-                    &member.object,
-                    Some(member.property.name.to_string()),
-                ),
-            Expression::ComputedMemberExpression(member) if !member.optional => self
-                .structured_member_assignment_target_alias_paths(
-                    &member.object,
-                    static_member_name(&member.expression),
-                ),
+            Expression::StaticMemberExpression(member) if !member.optional => {
+                self.structured_member_assignment_receivers(&member.object)
+            }
+            Expression::ComputedMemberExpression(member) if !member.optional => {
+                self.structured_member_assignment_receivers(&member.object)
+            }
             _ => Vec::new(),
         }
     }
@@ -19782,18 +19792,9 @@ impl StaticHookAliasCollector<'_> {
             return LocalReflectSetOutcome::Reflective;
         }
         let target = data_target.expect("Reflect.set data target");
-        let storage_target = if property.is_some() {
-            target.clone()
-        } else {
-            receiver_owner.clone().with_element_wildcard()
-        };
         let raw_receiver = snapshots.receiver.as_ref().unwrap_or(&snapshots.target);
-        let raw_storage_target = property.as_ref().map_or_else(
-            || raw_receiver.clone().with_element_wildcard(),
-            |property| raw_receiver.clone().with_property(property.clone()),
-        );
-        if self.alias_path_targets_external_storage(&storage_target)
-            || self.alias_path_targets_external_storage(&raw_storage_target)
+        if self.receiver_targets_external_storage(&receiver_owner)
+            || self.receiver_targets_external_storage(raw_receiver)
             || self.local_reflect_set_owner_is_externally_stored(&receiver_owner)
             || self.local_reflect_set_owner_is_externally_stored(raw_receiver)
         {
@@ -38996,7 +38997,7 @@ impl StaticHookAliasCollector<'_> {
             externally_storing_callable_targets: BTreeSet::new(),
             externally_stored_roots: BTreeSet::new(),
             externally_stored_nested_roots: BTreeSet::new(),
-            assignment_target_aliases: BTreeMap::new(),
+            assignment_receiver_aliases: BTreeMap::new(),
             assignment_attached_parameter_roots: BTreeMap::new(),
             unexecuted_expression_spans: BTreeSet::new(),
             unexecuted_class_initializer_spans: BTreeSet::new(),
@@ -39088,15 +39089,15 @@ impl StaticHookAliasCollector<'_> {
                     !target.overlaps(invalidated) && !source.overlaps(invalidated)
                 })
         });
-        let mut assignment_target_aliases =
+        let mut assignment_receiver_aliases =
             BTreeMap::<(u32, u32), BTreeSet<StaticAliasPath>>::new();
-        for (span, path, historical) in self.assignment_target_alias_snapshots {
+        for (span, path, historical) in self.assignment_receiver_alias_snapshots {
             let candidates = if historical {
                 resolve_historical_alias_paths(&self.alias_history, &path)
             } else {
                 BTreeSet::from([path])
             };
-            assignment_target_aliases
+            assignment_receiver_aliases
                 .entry(span)
                 .or_default()
                 .extend(candidates);
@@ -39108,7 +39109,7 @@ impl StaticHookAliasCollector<'_> {
             externally_storing_callable_targets,
             externally_stored_roots: self.externally_stored_roots,
             externally_stored_nested_roots: self.externally_stored_nested_roots,
-            assignment_target_aliases,
+            assignment_receiver_aliases,
             assignment_attached_parameter_roots: self.assignment_attached_parameter_roots,
             unexecuted_expression_spans: self.unexecuted_expression_spans,
             unexecuted_class_initializer_spans,
@@ -39731,10 +39732,10 @@ impl<'a> Visit<'a> for StaticHookAliasCollector<'_> {
             &mut projected_targets,
         );
         for target in projected_targets {
-            let Some(path) = static_alias_invalidation_path(&target.place) else {
+            let Some(path) = Self::assignment_receiver_path(&target.place) else {
                 continue;
             };
-            self.record_assignment_target_alias_snapshot(assignment.span, path);
+            self.record_assignment_receiver_alias_snapshot(assignment.span, path);
         }
         let place = planned_assignment_target_place(self.scoping, &assignment.left);
         let computed_data_target = self.dynamic_computed_assignment_data_target(&assignment.left);
@@ -39781,18 +39782,12 @@ impl<'a> Visit<'a> for StaticHookAliasCollector<'_> {
                     Self::dynamic_data_property_key(&path).is_none()
                         && !self.local_property_is_writable(&path)
                 });
-        // Rebinding a local replaces the reference. A write through it can
-        // store a value in the previous object, even with a computed key.
         let stores_externally = assignment.operator == OxcAssignmentOperator::Assign
             && !static_descriptor_protected
             && place
                 .as_ref()
-                .filter(|place| {
-                    !matches!(place.base, PlannedPlaceBase::Binding(_))
-                        || !place.projections.is_empty()
-                })
-                .and_then(static_alias_invalidation_path)
-                .is_some_and(|path| self.alias_path_targets_external_storage(&path));
+                .and_then(Self::assignment_receiver_path)
+                .is_some_and(|receiver| self.receiver_targets_external_storage(&receiver));
         let dynamic_data_assignment = (assignment.operator == OxcAssignmentOperator::Assign
             && !stores_externally)
             .then(|| {
@@ -39867,8 +39862,8 @@ impl<'a> Visit<'a> for StaticHookAliasCollector<'_> {
             .and_then(static_alias_invalidation_path)
             .is_none()
         {
-            for path in self.structured_assignment_target_alias_paths(&assignment.left) {
-                self.record_assignment_target_alias_snapshot(assignment.span, path);
+            for path in self.structured_assignment_receivers(&assignment.left) {
+                self.record_assignment_receiver_alias_snapshot(assignment.span, path);
             }
         }
         let suppressed_getter_reads = if assignment.operator == OxcAssignmentOperator::Assign {
@@ -41972,11 +41967,11 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
                 return true;
             }
             let aliases =
-                span.and_then(|span| self.callback_aliases.assignment_target_aliases.get(&span));
+                span.and_then(|span| self.callback_aliases.assignment_receiver_aliases.get(&span));
             if aliases.is_some_and(|aliases| {
-                aliases
-                    .iter()
-                    .any(|alias| self.alias_path_is_external_storage(alias))
+                aliases.iter().any(|receiver| {
+                    self.alias_path_is_external_storage(&receiver.with_element_wildcard())
+                })
             }) || span.is_some_and(|span| {
                 self.callback_aliases
                     .assignment_attached_parameter_roots

@@ -41,8 +41,55 @@ fn rebinding_an_alias_does_not_store_into_its_previous_value() {
             true,
         ),
     ] {
-        let source = format!(
-            r#"
+        assert_callback_storage(body, escapes);
+    }
+}
+
+#[test]
+fn replacing_a_slot_only_exposes_the_value_if_its_receiver_escapes() {
+    for (body, escapes) in [
+        (
+            "const box = { item: holder.child }; box.item = local;",
+            false,
+        ),
+        ("const box = [holder.child]; box[0] = local;", false),
+        (
+            "const box = {}; box.item = holder.child; box.item = local;",
+            false,
+        ),
+        (
+            "const box = { item: holder.child }; const copy = box; copy.item = local;",
+            false,
+        ),
+        (
+            "const box = { item: holder.child }; Reflect.set(box, 'item', local);",
+            false,
+        ),
+        (
+            "const box = { item: holder.child }; box.item.data = local;",
+            true,
+        ),
+        ("const box = [holder.child]; box[0].data = local;", true),
+        (
+            "const box = { item: holder.child }; box.item[holder.key] = local;",
+            true,
+        ),
+        (
+            "const box = { item: holder.child }; Reflect.set(box.item, 'data', local);",
+            true,
+        ),
+        (
+            "const box = { item: holder.child }; const old = box.item; box.item = {}; old.data = local;",
+            true,
+        ),
+    ] {
+        assert_callback_storage(body, escapes);
+    }
+}
+
+fn assert_callback_storage(body: &str, escapes: bool) {
+    let source = format!(
+        r#"
                 import {{ $state }} from 'fict';
                 function App(holder) {{
                     const count = $state(0);
@@ -52,19 +99,18 @@ fn rebinding_an_alias_does_not_store_into_its_previous_value() {
                     return count;
                 }}
             "#
-        );
-        let output = build_hir(&source, options(), &HirBuildOptions::default());
-        if !escapes {
-            assert!(output.hir.is_some(), "{body}: {:?}", output.diagnostics);
-        }
-        let captured = output.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code.as_str() == "FICT-R005"
-                && diagnostic.primary_span.is_some_and(|span| {
-                    &source[span.start() as usize..span.end() as usize] == "() => count"
-                })
-        });
-        assert_eq!(captured, escapes, "{body}: {:?}", output.diagnostics);
+    );
+    let output = build_hir(&source, options(), &HirBuildOptions::default());
+    if !escapes {
+        assert!(output.hir.is_some(), "{body}: {:?}", output.diagnostics);
     }
+    let captured = output.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code.as_str() == "FICT-R005"
+            && diagnostic.primary_span.is_some_and(|span| {
+                &source[span.start() as usize..span.end() as usize] == "() => count"
+            })
+    });
+    assert_eq!(captured, escapes, "{body}: {:?}", output.diagnostics);
 }
 
 #[test]
