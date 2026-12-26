@@ -3997,22 +3997,89 @@ test('exponential projections across distinct calls stop before partial code is 
 })
 
 test('returning the result of another local call bounds repeated alternatives', () => {
-  const chain = depth => {
+  const chain = (depth, inline) => {
     let setup = 'function h0(value){return value}'
     for (let i = 1; i <= depth; i++) {
       setup += `function h${i}(x){return flag?h${i - 1}(x.left):h${i - 1}(x.right)}`
     }
-    return setup + `const node=h${depth}(tree); export {node}`
-  }
-  assert.ok(transform(chain(6)).code)
-  for (const strictGuarantee of [true, false]) {
-    const result = transform(chain(12), { strictGuarantee })
-    assert.ok(!result.code)
-    assert.ok(
-      result.diagnostics.some(d => d.code === 'FICT-PASS-BUDGET' && d.severity === 'error'),
-      JSON.stringify(result.diagnostics),
+    return (
+      setup +
+      (inline
+        ? `function use(x) { sink(x) } use(h${depth}(tree))`
+        : `const node=h${depth}(tree); export {node}`)
     )
   }
+  for (const inline of [true, false]) {
+    assert.ok(transform(chain(6, inline)).code)
+    for (const strictGuarantee of [true, false]) {
+      const result = transform(chain(12, inline), { strictGuarantee })
+      assert.ok(!result.code)
+      assert.ok(
+        result.diagnostics.some(d => d.code === 'FICT-PASS-BUDGET' && d.severity === 'error'),
+        JSON.stringify(result.diagnostics),
+      )
+    }
+  }
+})
+
+test('local return values passed to another call preserve only the referenced fields', () => {
+  for (const [action, callback] of [
+    ['n.data.forEach = null', 'values.forEach(() => count)'],
+    ['unknown(n.data)', 'values.forEach(() => count)'],
+    ['sink.kept = n.data', 'values.run = () => count'],
+  ]) {
+    for (const [call, escapes] of [
+      ['const node = get(); walk(node)', true],
+      ['walk(get())', true],
+      ['const replace = x => {x = {data: []}; return x}; walk(replace(tree))', false],
+      ['walk((x => {x = {data: []}; return x})(tree))', false],
+      ['walk((x => {const ref = {data: x}; return ref})(values))', true],
+      ['const replace = x => {x = {data: values}; return x}; walk(replace({}))', true],
+      ['const maybe = x => {if(flag) return x; x = {}; return x}; walk(maybe(tree))', true],
+      ['const drop = x => {if(false) return x; return {}}; walk(drop(tree))', false],
+      ['walk(id(get()))', true],
+      ['walk(get?.())', true],
+      ['walk((flag ? get : () => null)())', true],
+      ['walk((function () { return {data: values} })())', true],
+      ['walk(id.apply(null, [tree]))', true],
+      ['walk(id.call(null, tree))', true],
+      ['const first = obj => obj.child; walk(first({child: {data: values}}))', true],
+      ['const first = obj => obj.child; walk(first({other: {data: values}}))', false],
+      ['walk(id({ data: values }))', true],
+      ['walk((() => ({ data: values }))())', true],
+      ['const wrap = x => ({ data: x }); walk(wrap(values))', true],
+      ['const first = obj => obj.child; walk(first({child: tree}))', true],
+      ['const second = (x,y) => y; walk(second(tree, {data: []}))', false],
+      ['walk({ other: get() })', false],
+      ['const wrap = x => ({ other: x }); walk(wrap(values))', false],
+    ]) {
+      const code = `import { $state } from 'fict';
+        function App(sink) {
+          const count = $state(0), values = [];
+          const tree = { data: values }, get = () => tree, id = x => x;
+          function walk(n) { if (n) { ${action} } }
+          ${call};
+          ${callback};
+          return count;
+        }`
+      const { diagnostics } = native.analyzeSync({ filename: 'returned.ts', code })
+      assert.equal(
+        diagnostics.some(d => d.code === 'FICT-R005' && d.line === 7),
+        escapes,
+        JSON.stringify({ action, call, diagnostics }),
+      )
+    }
+  }
+  // Even one call per level can double the number of returned fields.
+  const nested = depth => `const pair = x => ({left:x,right:x});function use(x) { sink(x.left) }
+     use(${'pair('.repeat(depth)}values${')'.repeat(depth)})`
+  assert.ok(transform(nested(4)).code)
+  const result = transform(nested(13))
+  assert.ok(!result.code)
+  assert.ok(
+    result.diagnostics.some(d => d.code === 'FICT-PASS-BUDGET' && d.severity === 'error'),
+    JSON.stringify(result.diagnostics),
+  )
 })
 
 test('storage analysis bounds repeated spread projections before copying callable aliases', () => {

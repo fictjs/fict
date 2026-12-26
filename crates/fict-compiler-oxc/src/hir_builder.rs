@@ -115,6 +115,7 @@ mod hook_result_uses;
 mod projection_budget;
 mod prop_receivers;
 mod receiver_aliases;
+mod returned_arguments;
 use projection_budget::{
     MAX_SYNTHESIZED_ALIAS_STATES, alias_projection_diagnostic, resolve_storage_alias_paths,
 };
@@ -12378,6 +12379,18 @@ impl<'a> Visit<'a> for LocalCallableResultCollector<'_, '_> {
 
     fn visit_arrow_function_expression(&mut self, _function: &ArrowFunctionExpression<'a>) {}
 
+    fn visit_if_statement(&mut self, statement: &IfStatement<'a>) {
+        let test = self.owner.local_expression_truthiness(&statement.test);
+        if test != LocalValueTruthiness::Falsy {
+            self.visit_statement(&statement.consequent);
+        }
+        if test != LocalValueTruthiness::Truthy
+            && let Some(other) = &statement.alternate
+        {
+            self.visit_statement(other);
+        }
+    }
+
     fn visit_return_statement(&mut self, statement: &ReturnStatement<'a>) {
         if let Some(expression) = &statement.argument {
             self.results.extend(self.owner.local_callable_results(
@@ -14532,6 +14545,25 @@ impl StaticHookAliasCollector<'_> {
         owners
     }
 
+    fn call_result_candidates(
+        &self,
+        callee: &Expression<'_>,
+        invocation: &LocalInvocationFact,
+    ) -> Vec<LocalCallableResult> {
+        if invocation.callee.is_some() {
+            return self.local_callable_results_for_invocation(invocation).0;
+        }
+        let receiver = self.dynamic_this_roots.last().and_then(Option::as_ref);
+        let results = self
+            .callable_definition_results(
+                callee,
+                receiver,
+                invocation.function_depth.saturating_add(1),
+            )
+            .unwrap_or_else(|| vec![LocalCallableResult::Unknown]);
+        self.resolve_local_callable_result_invocations(results).0
+    }
+
     fn factory_assignment_result_paths(
         &mut self,
         call: &CallExpression<'_>,
@@ -14541,23 +14573,7 @@ impl StaticHookAliasCollector<'_> {
             .or_else(|| self.local_invocation_facts(&call.callee, &call.arguments))?;
         let mut paths = Vec::new();
         for invocation in invocations {
-            let (results, _) = if invocation.callee.is_none() {
-                let lexical_receiver = self
-                    .dynamic_this_roots
-                    .last()
-                    .and_then(Option::as_ref)
-                    .cloned();
-                let results = self
-                    .callable_definition_results(
-                        &call.callee,
-                        lexical_receiver.as_ref(),
-                        invocation.function_depth.saturating_add(1),
-                    )
-                    .unwrap_or_else(|| vec![LocalCallableResult::Unknown]);
-                self.resolve_local_callable_result_invocations(results)
-            } else {
-                self.local_callable_results_for_invocation(&invocation)
-            };
+            let results = self.call_result_candidates(&call.callee, &invocation);
             if results.is_empty()
                 && (invocation.callee.is_none() || invocation.parameters.is_some())
             {
@@ -15433,6 +15449,14 @@ impl StaticHookAliasCollector<'_> {
         if let Some(source) = self.alias_source_path(expression) {
             return vec![LocalCallableResult::Reference(source)];
         }
+        if let Some(branches) = Self::invocation_branches(expression) {
+            return branches
+                .into_iter()
+                .flat_map(|branch| {
+                    self.local_callable_results(branch, lexical_receiver, function_depth)
+                })
+                .collect();
+        }
         match expression.get_inner_expression() {
             Expression::FunctionExpression(function) => {
                 let span = (function.span.start, function.span.end);
@@ -15500,29 +15524,6 @@ impl StaticHookAliasCollector<'_> {
                 span: (array.span.start, array.span.end),
                 capture_invocations: Vec::new(),
             }],
-            Expression::ConditionalExpression(expression) => {
-                let mut results = self.local_callable_results(
-                    &expression.consequent,
-                    lexical_receiver,
-                    function_depth,
-                );
-                results.extend(self.local_callable_results(
-                    &expression.alternate,
-                    lexical_receiver,
-                    function_depth,
-                ));
-                results
-            }
-            Expression::LogicalExpression(expression) => {
-                let mut results =
-                    self.local_callable_results(&expression.left, lexical_receiver, function_depth);
-                results.extend(self.local_callable_results(
-                    &expression.right,
-                    lexical_receiver,
-                    function_depth,
-                ));
-                results
-            }
             Expression::SequenceExpression(expression) => expression
                 .expressions
                 .last()
@@ -16083,26 +16084,15 @@ impl StaticHookAliasCollector<'_> {
         value: &Expression<'_>,
         lexical_receiver_span: Span,
     ) -> Vec<LocalClassInstanceCallable> {
+        if let Some(branches) = Self::invocation_branches(value) {
+            return branches
+                .into_iter()
+                .flat_map(|branch| {
+                    self.local_class_instance_callables(branch, lexical_receiver_span)
+                })
+                .collect();
+        }
         match value.get_inner_expression() {
-            Expression::ConditionalExpression(expression) => {
-                let mut callables = self
-                    .local_class_instance_callables(&expression.consequent, lexical_receiver_span);
-                callables.extend(
-                    self.local_class_instance_callables(
-                        &expression.alternate,
-                        lexical_receiver_span,
-                    ),
-                );
-                return callables;
-            }
-            Expression::LogicalExpression(expression) => {
-                let mut callables =
-                    self.local_class_instance_callables(&expression.left, lexical_receiver_span);
-                callables.extend(
-                    self.local_class_instance_callables(&expression.right, lexical_receiver_span),
-                );
-                return callables;
-            }
             Expression::SequenceExpression(expression) => {
                 return expression
                     .expressions
@@ -18514,6 +18504,12 @@ impl StaticHookAliasCollector<'_> {
         if let Some(source) = static_alias_source_path(self.scoping, expression) {
             return self.default_derived_path_alternatives(source);
         }
+        if let Some(branches) = Self::invocation_branches(expression) {
+            return branches
+                .into_iter()
+                .flat_map(|branch| self.default_derived_constructor_alternatives(branch))
+                .collect();
+        }
         match expression.get_inner_expression() {
             Expression::FunctionExpression(function) if !function.generator => {
                 vec![DefaultDerivedConstructorAlternative::Resolved(
@@ -18547,20 +18543,6 @@ impl StaticHookAliasCollector<'_> {
                             self.default_derived_constructor_alternatives(super_class)
                         })
                 }
-            }
-            Expression::ConditionalExpression(expression) => {
-                let mut alternatives =
-                    self.default_derived_constructor_alternatives(&expression.consequent);
-                alternatives
-                    .extend(self.default_derived_constructor_alternatives(&expression.alternate));
-                alternatives
-            }
-            Expression::LogicalExpression(expression) => {
-                let mut alternatives =
-                    self.default_derived_constructor_alternatives(&expression.left);
-                alternatives
-                    .extend(self.default_derived_constructor_alternatives(&expression.right));
-                alternatives
             }
             Expression::SequenceExpression(expression) => expression
                 .expressions
@@ -18745,6 +18727,15 @@ impl StaticHookAliasCollector<'_> {
         arguments
     }
 
+    // Both the callee and each argument can select one of two values.
+    fn invocation_branches<'a, 'b>(value: &'b Expression<'a>) -> Option<[&'b Expression<'a>; 2]> {
+        match value.get_inner_expression() {
+            Expression::ConditionalExpression(e) => Some([&e.consequent, &e.alternate]),
+            Expression::LogicalExpression(e) => Some([&e.left, &e.right]),
+            _ => None,
+        }
+    }
+
     fn collect_local_invocation_value_sources(
         &self,
         value: &Expression<'_>,
@@ -18757,6 +18748,12 @@ impl StaticHookAliasCollector<'_> {
                 false,
                 LocalInvocationSourceProjection::Value(prefix.to_vec()),
             ));
+            return;
+        }
+        if let Some(branches) = Self::invocation_branches(value) {
+            for branch in branches {
+                self.collect_local_invocation_value_sources(branch, prefix, arguments);
+            }
             return;
         }
         match value.get_inner_expression() {
@@ -18817,29 +18814,14 @@ impl StaticHookAliasCollector<'_> {
                 );
                 arguments.extend(array_arguments);
             }
-            Expression::ConditionalExpression(expression) => {
-                let mut consequent = Vec::new();
-                self.collect_local_invocation_value_sources(
-                    &expression.consequent,
-                    prefix,
-                    &mut consequent,
-                );
-                let mut alternate = Vec::new();
-                self.collect_local_invocation_value_sources(
-                    &expression.alternate,
-                    prefix,
-                    &mut alternate,
-                );
-                arguments.extend(consequent);
-                arguments.extend(alternate);
+
+            Expression::CallExpression(call) => {
+                self.collect_returned_arguments(call, prefix, arguments)
             }
-            Expression::LogicalExpression(expression) => {
-                let mut left = Vec::new();
-                self.collect_local_invocation_value_sources(&expression.left, prefix, &mut left);
-                let mut right = Vec::new();
-                self.collect_local_invocation_value_sources(&expression.right, prefix, &mut right);
-                arguments.extend(left);
-                arguments.extend(right);
+            Expression::ChainExpression(chain) => {
+                if let ChainElement::CallExpression(call) = &chain.expression {
+                    self.collect_returned_arguments(call, prefix, arguments);
+                }
             }
             Expression::SequenceExpression(expression) => {
                 if let Some(value) = expression.expressions.last() {
@@ -18926,17 +18908,15 @@ impl StaticHookAliasCollector<'_> {
             }));
             return;
         }
+        if let Some(branches) = Self::invocation_branches(spread) {
+            for branch in branches {
+                self.collect_local_object_spread_sources(branch, prefix, arguments);
+            }
+            return;
+        }
         match spread.get_inner_expression() {
             Expression::ObjectExpression(_) => {
                 self.collect_local_invocation_value_sources(spread, prefix, arguments);
-            }
-            Expression::ConditionalExpression(expression) => {
-                self.collect_local_object_spread_sources(&expression.consequent, prefix, arguments);
-                self.collect_local_object_spread_sources(&expression.alternate, prefix, arguments);
-            }
-            Expression::LogicalExpression(expression) => {
-                self.collect_local_object_spread_sources(&expression.left, prefix, arguments);
-                self.collect_local_object_spread_sources(&expression.right, prefix, arguments);
             }
             Expression::SequenceExpression(expression) => {
                 if let Some(value) = expression.expressions.last() {
@@ -19057,6 +19037,14 @@ impl StaticHookAliasCollector<'_> {
                 .and_then(|index| index.checked_add(1))
                 .unwrap_or(0);
         }
+        if let Some(branches) = Self::invocation_branches(spread) {
+            let [left, right] = branches.map(|branch| {
+                self.collect_local_array_spread_sources(
+                    branch, prefix, position, uncertain, arguments,
+                )
+            });
+            return left.min(right);
+        }
         match spread.get_inner_expression() {
             Expression::ArrayExpression(array) => {
                 let mut branch_position = position;
@@ -19069,40 +19057,6 @@ impl StaticHookAliasCollector<'_> {
                     arguments,
                 );
                 branch_position.saturating_sub(position)
-            }
-            Expression::ConditionalExpression(expression) => {
-                let consequent = self.collect_local_array_spread_sources(
-                    &expression.consequent,
-                    prefix,
-                    position,
-                    uncertain,
-                    arguments,
-                );
-                let alternate = self.collect_local_array_spread_sources(
-                    &expression.alternate,
-                    prefix,
-                    position,
-                    uncertain,
-                    arguments,
-                );
-                consequent.min(alternate)
-            }
-            Expression::LogicalExpression(expression) => {
-                let left = self.collect_local_array_spread_sources(
-                    &expression.left,
-                    prefix,
-                    position,
-                    uncertain,
-                    arguments,
-                );
-                let right = self.collect_local_array_spread_sources(
-                    &expression.right,
-                    prefix,
-                    position,
-                    uncertain,
-                    arguments,
-                );
-                left.min(right)
             }
             Expression::SequenceExpression(expression) => expression
                 .expressions
@@ -21672,25 +21626,12 @@ impl StaticHookAliasCollector<'_> {
         callee: &Expression<'_>,
         arguments: Vec<LocalInvocationArgumentSegment>,
     ) -> Option<Vec<LocalInvocationFact>> {
+        if let Some([left, right]) = Self::invocation_branches(callee) {
+            let mut facts = self.local_invocation_facts_from_arguments(left, arguments.clone())?;
+            facts.extend(self.local_invocation_facts_from_arguments(right, arguments)?);
+            return Some(facts);
+        }
         match callee.get_inner_expression() {
-            Expression::ConditionalExpression(expression) => {
-                let mut facts = self.local_invocation_facts_from_arguments(
-                    &expression.consequent,
-                    arguments.clone(),
-                )?;
-                facts.extend(
-                    self.local_invocation_facts_from_arguments(&expression.alternate, arguments)?,
-                );
-                Some(facts)
-            }
-            Expression::LogicalExpression(expression) => {
-                let mut facts = self
-                    .local_invocation_facts_from_arguments(&expression.left, arguments.clone())?;
-                facts.extend(
-                    self.local_invocation_facts_from_arguments(&expression.right, arguments)?,
-                );
-                Some(facts)
-            }
             Expression::SequenceExpression(expression) => self
                 .local_invocation_facts_from_arguments(expression.expressions.last()?, arguments),
             Expression::AssignmentExpression(expression)
@@ -21760,45 +21701,26 @@ impl StaticHookAliasCollector<'_> {
         receiver: Vec<LocalInvocationArgument>,
         method: &str,
     ) -> Option<Vec<LocalInvocationFact>> {
+        if let Some([left, right]) = Self::invocation_branches(target) {
+            let mut facts = self.local_function_indirection_invocation_facts_from_target(
+                left,
+                arguments.clone(),
+                argument_offset,
+                receiver.clone(),
+                method,
+            )?;
+            facts.extend(
+                self.local_function_indirection_invocation_facts_from_target(
+                    right,
+                    arguments,
+                    argument_offset,
+                    receiver,
+                    method,
+                )?,
+            );
+            return Some(facts);
+        }
         match target.get_inner_expression() {
-            Expression::ConditionalExpression(expression) => {
-                let mut facts = self.local_function_indirection_invocation_facts_from_target(
-                    &expression.consequent,
-                    arguments.clone(),
-                    argument_offset,
-                    receiver.clone(),
-                    method,
-                )?;
-                facts.extend(
-                    self.local_function_indirection_invocation_facts_from_target(
-                        &expression.alternate,
-                        arguments,
-                        argument_offset,
-                        receiver,
-                        method,
-                    )?,
-                );
-                return Some(facts);
-            }
-            Expression::LogicalExpression(expression) => {
-                let mut facts = self.local_function_indirection_invocation_facts_from_target(
-                    &expression.left,
-                    arguments.clone(),
-                    argument_offset,
-                    receiver.clone(),
-                    method,
-                )?;
-                facts.extend(
-                    self.local_function_indirection_invocation_facts_from_target(
-                        &expression.right,
-                        arguments,
-                        argument_offset,
-                        receiver,
-                        method,
-                    )?,
-                );
-                return Some(facts);
-            }
             Expression::SequenceExpression(expression) => {
                 return self.local_function_indirection_invocation_facts_from_target(
                     expression.expressions.last()?,
@@ -29499,35 +29421,19 @@ impl StaticHookAliasCollector<'_> {
         target: &Expression<'_>,
         receiver: &[LocalInvocationArgument],
     ) -> Option<LocalBoundCallableAlternatives> {
+        if let Some([left, right]) = Self::invocation_branches(target) {
+            let mut alternatives = self.local_bound_callable_alternatives(left, receiver)?;
+            let alternate = self.local_bound_callable_alternatives(right, receiver)?;
+            alternatives.callables.extend(alternate.callables);
+            alternatives.exposures.extend(alternate.exposures);
+            alternatives.historical |= alternate.historical;
+            alternatives.results.extend(alternate.results);
+            alternatives
+                .effect_instances
+                .extend(alternate.effect_instances);
+            return Some(alternatives);
+        }
         match target.get_inner_expression() {
-            Expression::ConditionalExpression(expression) => {
-                let mut alternatives =
-                    self.local_bound_callable_alternatives(&expression.consequent, receiver)?;
-                let alternate =
-                    self.local_bound_callable_alternatives(&expression.alternate, receiver)?;
-                alternatives.callables.extend(alternate.callables);
-                alternatives.exposures.extend(alternate.exposures);
-                alternatives.historical |= alternate.historical;
-                alternatives.results.extend(alternate.results);
-                alternatives
-                    .effect_instances
-                    .extend(alternate.effect_instances);
-                return Some(alternatives);
-            }
-            Expression::LogicalExpression(expression) => {
-                let mut alternatives =
-                    self.local_bound_callable_alternatives(&expression.left, receiver)?;
-                let alternate =
-                    self.local_bound_callable_alternatives(&expression.right, receiver)?;
-                alternatives.callables.extend(alternate.callables);
-                alternatives.exposures.extend(alternate.exposures);
-                alternatives.historical |= alternate.historical;
-                alternatives.results.extend(alternate.results);
-                alternatives
-                    .effect_instances
-                    .extend(alternate.effect_instances);
-                return Some(alternatives);
-            }
             Expression::SequenceExpression(expression) => {
                 return self
                     .local_bound_callable_alternatives(expression.expressions.last()?, receiver);
@@ -30151,24 +30057,7 @@ impl StaticHookAliasCollector<'_> {
                     self.local_invocation_facts(&factory_call.callee, &factory_call.arguments)
                 })?;
             let has_structured_result = factory_invocations.iter().any(|invocation| {
-                let results = if invocation.callee.is_none() {
-                    let lexical_receiver = self
-                        .dynamic_this_roots
-                        .last()
-                        .and_then(Option::as_ref)
-                        .cloned();
-                    let results = self
-                        .callable_definition_results(
-                            &factory_call.callee,
-                            lexical_receiver.as_ref(),
-                            invocation.function_depth.saturating_add(1),
-                        )
-                        .filter(|results| !results.is_empty())
-                        .unwrap_or_else(|| vec![LocalCallableResult::Unknown]);
-                    self.resolve_local_callable_result_invocations(results).0
-                } else {
-                    self.local_callable_results_for_invocation(invocation).0
-                };
+                let results = self.call_result_candidates(&factory_call.callee, invocation);
                 results
                     .into_iter()
                     .flat_map(|result| self.bind_local_callable_results(result, invocation))
@@ -38647,12 +38536,8 @@ impl StaticHookAliasCollector<'_> {
         }
     }
 
-    fn propagate_local_external_storage_effects(&mut self) {
-        if self.local_callable_external_storage_effects.is_empty() {
-            return;
-        }
-        let invocations = self
-            .local_invocations
+    fn active_local_invocations(&self) -> Vec<LocalInvocationFact> {
+        self.local_invocations
             .clone()
             .into_iter()
             .flat_map(|invocation| self.specialize_returned_callable_invocation(invocation))
@@ -38661,7 +38546,14 @@ impl StaticHookAliasCollector<'_> {
                 !self.invocation_is_definitely_generator(invocation)
                     || (!invocation.result_discarded && !invocation.construct)
             })
-            .collect::<Vec<_>>();
+            .collect::<Vec<_>>()
+    }
+
+    fn propagate_local_external_storage_effects(&mut self) {
+        if self.local_callable_external_storage_effects.is_empty() {
+            return;
+        }
+        let invocations = self.active_local_invocations();
         let mut effects = self.local_callable_external_storage_effects.clone();
         let mut projections = InvocationProjections::default();
         let mut fields = invocation_projections::StoredFields::new(effects.values().flatten());
@@ -38759,17 +38651,7 @@ impl StaticHookAliasCollector<'_> {
     }
 
     fn propagate_local_invocation_invalidations(&mut self) {
-        let invocation_variants = self
-            .local_invocations
-            .clone()
-            .into_iter()
-            .flat_map(|invocation| self.specialize_returned_callable_invocation(invocation))
-            .flat_map(|invocation| self.bound_invocation_variants(invocation))
-            .filter(|invocation| {
-                !self.invocation_is_definitely_generator(invocation)
-                    || (!invocation.result_discarded && !invocation.construct)
-            })
-            .collect::<Vec<_>>();
+        let invocation_variants = self.active_local_invocations();
         let mut forced_exposures = Vec::new();
         for invocation in &invocation_variants {
             if !invocation.force_argument_exposure {
