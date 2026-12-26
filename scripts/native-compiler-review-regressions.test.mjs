@@ -3942,6 +3942,60 @@ test('repeated array spreads preserve positions and the number of reduction step
   }
 })
 
+test('recursive walks keep unrelated helpers and sibling storage independent', () => {
+  const helpers = Array.from({ length: 7 }, (_, i) => `function f${i}(x){return x} f${i}(0);`).join(
+    '',
+  )
+  for (const walk of [
+    'function walk(n){if(n){n.value=0;walk(n.left);walk(n.right)}} walk(input);',
+    'function walk(n){if(n){sink.kept=n.data;step(n.left);step(n.right)}} function step(n){walk(n)} walk(input);',
+    'function walk(){if(this){keep(this.data);walk.call(this.left);walk.call(this.right)}} walk.call(input);',
+  ]) {
+    const code = 'export function run(input,sink){' + walk + helpers + '}'
+    assert.deepEqual(native.analyzeSync({ filename: 'walk.ts', code }).diagnostics, [])
+    const result = transform(code)
+    assert.ok(result.code, JSON.stringify(result.diagnostics))
+  }
+  for (const [key, escapes] of [
+    ['data', true],
+    ['other', false],
+  ]) {
+    const code = `import {$state} from 'fict';
+    function App(sink){
+      const count=$state(0);
+      const values=[];
+      function walk(n){ if(n){sink.kept=n.data;walk(n.left);walk(n.right)} }
+      const leaf={${key}:values};const tree={left:{right:{left:{right:leaf}}}};walk(tree);
+      values.run=()=>count;
+      return count;
+    }`
+    const { diagnostics } = native.analyzeSync({ filename: 'walk.ts', code })
+    assert.equal(
+      diagnostics.some(d => d.code === 'FICT-R005' && d.line === 7),
+      escapes,
+      JSON.stringify(diagnostics),
+    )
+  }
+})
+
+test('exponential projections across distinct calls stop before partial code is emitted', () => {
+  for (const effect of ['n.value=0', 'sink.value=n.value', 'keep(n.value)']) {
+    let setup = 'function b0(n){' + effect + '}'
+    for (let i = 1; i <= 12; i++) {
+      setup += `function b${i}(n){b${i - 1}(n.left);b${i - 1}(n.right)}`
+    }
+    const code = 'export function outer(input, sink){' + setup + 'b12(input)}'
+    for (const strictGuarantee of [true, false]) {
+      const result = transform(code, { strictGuarantee })
+      assert.ok(!result.code)
+      assert.ok(
+        result.diagnostics.some(d => d.code === 'FICT-PASS-BUDGET' && d.severity === 'error'),
+        JSON.stringify(result.diagnostics),
+      )
+    }
+  }
+})
+
 test('storage analysis bounds repeated spread projections before copying callable aliases', () => {
   const chain = (value, depth) => {
     let setup = 'const a0=[' + value + '];'

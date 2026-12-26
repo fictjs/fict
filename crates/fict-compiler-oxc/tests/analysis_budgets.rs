@@ -300,3 +300,52 @@ fn explicitly_deep_member_paths_keep_their_full_precision() {
                     matches!(projection, fict_hir::Projection::StaticProperty { name, optional: false } if name == "child")))
         }), "the emitted read must retain all 48 authored projections");
 }
+
+#[test]
+fn recursive_calls_only_expose_arguments_they_forward() {
+    for (effect, check) in [
+        ("n.data.forEach = null", "values.forEach(() => count);"),
+        ("unknown(n.data)", "values.forEach(() => count);"),
+        ("sink.kept = n.data", "values.run = () => count;"),
+    ] {
+        for (branch, escapes) in [
+            (
+                "const leaf = { data: values }; walk({ left: { right: leaf } });",
+                true,
+            ),
+            (
+                "const tree = { left: { other: values } }; walk(tree);",
+                false,
+            ),
+            (
+                "function size(x) { return x.length; } size(values); walk(sink);",
+                false,
+            ),
+        ] {
+            let source = format!(
+                r#"
+                import {{ $state }} from 'fict';
+                function App(sink) {{
+                    const count = $state(0);
+                    const values = [];
+                    function walk(n) {{
+                        if (n) {{ {effect}; walk(n.left); walk(n.right); }}
+                    }}
+                    {branch}
+                    {check}
+                    return count;
+                }}
+            "#
+            );
+            let output = build_hir(&source, options(), &HirBuildOptions::default());
+            assert!(output.hir.is_some(), "{source}: {:?}", output.diagnostics);
+            let captured = output.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code.as_str() == "FICT-R005"
+                    && diagnostic
+                        .primary_span
+                        .is_some_and(|span| span.start() as usize >= source.rfind(check).unwrap())
+            });
+            assert_eq!(captured, escapes, "{source}: {:?}", output.diagnostics);
+        }
+    }
+}

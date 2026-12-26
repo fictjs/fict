@@ -128,6 +128,8 @@ use list_receivers::raw_jsx_list_expression;
 pub(crate) mod eager_jsx;
 mod implicit_reads;
 mod invocation;
+mod invocation_projections;
+use invocation_projections::InvocationProjections;
 mod local_derivations;
 mod local_projection;
 mod macro_policy;
@@ -2226,16 +2228,12 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 .clone_from(&collector.executed_descriptor_callable_spans);
             executed_setter_spans.clone_from(&collector.executed_setter_spans);
         };
-        let incomplete_projection = static_hook_aliases
-            .external_storage_flow
-            .incomplete_projection
-            .clone();
-        let mut static_hook_aliases = static_hook_aliases.finish(&mutable_alias_symbols);
-        if incomplete_projection.load(Ordering::Relaxed) {
+        let Some(mut static_hook_aliases) = static_hook_aliases.finish(&mutable_alias_symbols)
+        else {
             self.diagnostics
                 .push(alias_projection_diagnostic("storage"));
             return;
-        }
+        };
         static_hook_aliases
             .exclusive_json_replacer_arrays
             .clone_from(&exclusive_json_replacer_arrays);
@@ -13240,13 +13238,11 @@ enum LocalParameterInvalidationKind {
     Exposure,
 }
 
-type LocalInvocationEffectAdditions = BTreeMap<
-    StaticAliasPath,
-    (
-        LocalParameterInvalidationKind,
-        Option<LocalParameterInvalidationKind>,
-    ),
->;
+type InvocationEffect = (
+    LocalParameterInvalidationKind,
+    Option<LocalParameterInvalidationKind>,
+);
+type LocalInvocationEffectAdditions = BTreeMap<StaticAliasPath, InvocationEffect>;
 
 #[derive(Clone)]
 enum LocalInvocationSourceProjection {
@@ -36375,7 +36371,7 @@ impl StaticHookAliasCollector<'_> {
 
     fn merge_local_invocation_effect_additions(
         target: &mut LocalInvocationEffectAdditions,
-        additions: LocalInvocationEffectAdditions,
+        additions: impl IntoIterator<Item = (StaticAliasPath, InvocationEffect)>,
     ) {
         for (path, (kind, attached_kind)) in additions {
             target
@@ -38645,8 +38641,12 @@ impl StaticHookAliasCollector<'_> {
             })
             .collect::<Vec<_>>();
         let mut effects = self.local_callable_external_storage_effects.clone();
+        let mut projections = InvocationProjections::default();
+        let mut fields = invocation_projections::StoredFields::new(effects.values().flatten());
         for _ in 0..=invocations.len() {
-            let previous_len = effects.values().map(BTreeSet::len).sum::<usize>();
+            let previous_len = effects.values().map(BTreeSet::len).sum::<usize>()
+                + projections.wide_count()
+                + fields.size();
             for invocation in &invocations {
                 let mut instances = self.invocation_callable_effect_instances(invocation);
                 if let Some((start, end)) = invocation.external_storage_context.inline_callable_span
@@ -38671,11 +38671,17 @@ impl StaticHookAliasCollector<'_> {
                                 LocalParameterInvalidationKind::Exposure,
                                 &creators,
                             )
-                            .unwrap_or_else(|| BTreeSet::from([effect]));
+                            .unwrap_or_else(|| BTreeSet::from([effect.clone()]));
                         for capture in captures {
-                            mapped.extend(self.map_external_storage_effect_through_invocation(
+                            for path in self.map_external_storage_effect_through_invocation(
                                 invocation, &capture,
-                            ));
+                            ) {
+                                fields.forward(&effect, &path);
+                                mapped.insert(projections.project(&effect, path).0);
+                                if !projections.within_budget(self) {
+                                    return;
+                                }
+                            }
                         }
                     }
                     if let Some(owner) = invocation.external_storage_context.owner_callable_span {
@@ -38687,12 +38693,20 @@ impl StaticHookAliasCollector<'_> {
                             .clone()
                             .expect("top-level local invocation snapshot");
                         for path in mapped {
-                            self.record_invoked_external_storage_path(path, &snapshot);
+                            if projections.is_wide(&path) {
+                                self.record_storage_subtree(path, &snapshot, &fields);
+                            } else {
+                                self.record_invoked_external_storage_path(path, &snapshot);
+                            }
                         }
                     }
                 }
             }
-            if effects.values().map(BTreeSet::len).sum::<usize>() == previous_len {
+            if effects.values().map(BTreeSet::len).sum::<usize>()
+                + projections.wide_count()
+                + fields.size()
+                == previous_len
+            {
                 break;
             }
         }
@@ -38708,9 +38722,15 @@ impl StaticHookAliasCollector<'_> {
                         LocalParameterInvalidationKind::Exposure,
                         &creators,
                     )
-                    .unwrap_or_else(|| BTreeSet::from([effect]));
+                    .unwrap_or_else(|| BTreeSet::from([effect.clone()]));
                 for capture in captures {
-                    self.record_externally_stored_path(capture);
+                    if projections.is_wide(&effect) || projections.is_wide(&capture) {
+                        for source in self.expand_exposed_paths(BTreeSet::from([capture])) {
+                            self.record_externally_stored_path(source);
+                        }
+                    } else {
+                        self.record_externally_stored_path(capture);
+                    }
                 }
             }
         }
@@ -38751,6 +38771,8 @@ impl StaticHookAliasCollector<'_> {
         for (path, parameter_attached) in forced_exposures {
             self.insert_propagated_exposure(path, parameter_attached);
         }
+        let mut projections = InvocationProjections::default();
+        let mut processed = BTreeMap::new();
         for _ in 0..=self.local_invocations.len() {
             let previous_len = (
                 self.member_invalidated.len(),
@@ -38770,6 +38792,13 @@ impl StaticHookAliasCollector<'_> {
             for path in &self.parameter_exposed {
                 invalidated.insert(path.clone(), LocalParameterInvalidationKind::Exposure);
             }
+            invalidated.retain(|p, kind| {
+                processed.insert(p.clone(), *kind) != Some(*kind)
+                    && !projections.subsumes(p, &self.parameter_exposed)
+            });
+            if invalidated.is_empty() {
+                return;
+            }
             let mut additions = LocalInvocationEffectAdditions::new();
             for invocation in &invocation_variants {
                 for parameters in self.invocation_parameter_sets(invocation) {
@@ -38786,14 +38815,19 @@ impl StaticHookAliasCollector<'_> {
                             for invocation_argument in
                                 invocation.arguments_for_parameter(argument_index)
                             {
+                                let mut mapped = LocalInvocationEffectAdditions::new();
                                 self.map_local_invocation_effect(
                                     &invocation_argument,
                                     &properties,
                                     element_wildcard,
                                     *kind,
                                     invocation.function_depth,
-                                    &mut additions,
+                                    &mut mapped,
                                 );
+                                projections.merge(invalidated, mapped, &mut additions);
+                                if !projections.within_budget(self) {
+                                    return;
+                                }
                             }
                         }
                     }
@@ -38807,14 +38841,19 @@ impl StaticHookAliasCollector<'_> {
                             continue;
                         }
                         for invocation_receiver in &invocation.bound_receiver {
+                            let mut mapped = LocalInvocationEffectAdditions::new();
                             self.map_local_invocation_effect(
                                 invocation_receiver,
                                 &invalidated.properties,
                                 invalidated.element_wildcard,
                                 *kind,
                                 invocation.function_depth,
-                                &mut additions,
+                                &mut mapped,
                             );
+                            projections.merge(invalidated, mapped, &mut additions);
+                            if !projections.within_budget(self) {
+                                return;
+                            }
                         }
                     }
                 }
@@ -38840,10 +38879,17 @@ impl StaticHookAliasCollector<'_> {
         }
     }
 
-    fn finish(mut self, mutable_symbols: &BTreeSet<SymbolId>) -> StaticHookAliases {
+    fn finish(mut self, mutable_symbols: &BTreeSet<SymbolId>) -> Option<StaticHookAliases> {
+        let incomplete = self.external_storage_flow.incomplete_projection.clone();
+        if incomplete.load(Ordering::Relaxed) {
+            return None;
+        }
         self.activate_invoked_returned_callable_effects();
         let unexecuted_class_initializer_spans = self.unexecuted_class_initializer_spans();
         self.propagate_local_external_storage_effects();
+        if incomplete.load(Ordering::Relaxed) {
+            return None;
+        }
         for path in self.deferred_exposed_paths.clone() {
             for path in resolve_historical_exposed_paths(
                 &self.alias_history,
@@ -38988,6 +39034,9 @@ impl StaticHookAliasCollector<'_> {
             }
         }
         self.propagate_local_invocation_invalidations();
+        if incomplete.load(Ordering::Relaxed) {
+            return None;
+        }
         let mut invalidated = self.invalidated.clone();
         invalidated.extend(self.invalidated.iter().map(|path| {
             if self.resolving_invalidated.contains(path) {
@@ -39029,7 +39078,7 @@ impl StaticHookAliasCollector<'_> {
                 .or_default()
                 .extend(candidates);
         }
-        StaticHookAliases {
+        (!incomplete.load(Ordering::Relaxed)).then_some(StaticHookAliases {
             aliases: self.aliases,
             member_invalidated,
             externally_stored_value_paths: self.externally_stored_value_paths,
@@ -39050,7 +39099,7 @@ impl StaticHookAliasCollector<'_> {
             request_getters: BTreeSet::new(),
             exclusive_json_replacer_arrays: BTreeSet::new(),
             member_writes: Default::default(),
-        }
+        })
     }
 }
 
