@@ -111,6 +111,8 @@ pub fn verify_emit_program(
             continue;
         };
         let analysis = analyses.get(function.source.as_usize());
+        let mut sources =
+            fict_hir::AsyncSources::new(hir, function.source, &program.local_hook_returns);
         for (index, slot) in function.slots.iter().enumerate() {
             if slot.id.as_usize() != index
                 || slot.control_path.windows(2).any(|pair| pair[0] >= pair[1])
@@ -127,7 +129,7 @@ pub fn verify_emit_program(
                             if value == initializer && hir_function.locals[local.as_usize()].binding == slot.binding
                             && hir_function.locals[local.as_usize()].declaration_kind == fict_hir::DeclarationKind::Const)
                     })
-                    && fict_hir::async_value_kind(hir, function.source, initializer, Some(&program.local_hook_returns)) == Some(fict_hir::ImportedReactiveKind::AsyncAccessor);
+                    && sources.value_kind(initializer) == Some(fict_hir::ImportedReactiveKind::AsyncAccessor);
                 if !valid {
                     diagnostics.push(emit_error(
                         "FICT-EMIT-ASYNC-ALIAS",

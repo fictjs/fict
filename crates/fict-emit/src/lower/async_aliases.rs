@@ -11,6 +11,7 @@ pub(super) fn collect_async_alias_sites(
     sites: &mut BTreeMap<BindingId, ReactiveBindingSite>,
 ) {
     for function in &hir.functions {
+        let mut sources = fict_hir::AsyncSources::new(hir, function.id, local_hook_returns);
         for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
             let Some((initializer, local)) = declaration_initializer(function, instruction) else {
                 continue;
@@ -21,12 +22,7 @@ pub(super) fn collect_async_alias_sites(
             };
             if local.declaration_kind != fict_hir::DeclarationKind::Const
                 || sites.contains_key(&binding)
-                || fict_hir::async_value_kind(
-                    hir,
-                    function.id,
-                    initializer,
-                    Some(local_hook_returns),
-                ) != Some(ImportedReactiveKind::AsyncAccessor)
+                || sources.value_kind(initializer) != Some(ImportedReactiveKind::AsyncAccessor)
             {
                 continue;
             }

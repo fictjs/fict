@@ -107,6 +107,7 @@ pub fn derived_declarations(
         .iter()
         .map(|binding| binding.name.local)
         .collect();
+    let mut sources = fict_hir::AsyncSources::new(hir, function.id, local_hook_returns);
     let mut declarations = BTreeMap::new();
     for (local, site) in scopes.bindings.iter().filter_map(|fact| {
         let local = &function.locals[fact.name.local.as_usize()];
@@ -150,7 +151,7 @@ pub fn derived_declarations(
         if function
             .instruction_for_result(result)
             .is_some_and(|instruction| matches!(instruction.kind, K::Read { .. }))
-            && fict_hir::async_accessor_identity(hir, function.id, result, Some(local_hook_returns))
+            && sources.accessor_identity(result)
         {
             return None;
         }

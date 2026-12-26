@@ -16,30 +16,21 @@ pub fn async_dependent_locals(
     hooks: &BTreeMap<BindingId, ImportedHookReturn>,
 ) -> BTreeSet<LocalId> {
     let mut locals = BTreeSet::new();
-    for local in &function.locals {
-        if fict_hir::async_place_kind(
-            file,
-            function.id,
-            &Place {
-                base: PlaceBase::Local(local.id),
-                projections: Vec::new(),
-            },
-            Some(hooks),
-        )
-        .is_some()
-        {
-            locals.insert(local.id);
-        }
-    }
+    let mut sources = fict_hir::AsyncSources::new(file, function.id, hooks);
     for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
         if let HirInstructionKind::Declare {
             local,
             initializer: Some(value),
             ..
         } = instruction.kind
-            && fict_hir::async_value_kind(file, function.id, value, Some(hooks)).is_some()
+            && sources.value_kind(value).is_some()
         {
             locals.insert(local);
+        }
+    }
+    for local in &function.locals {
+        if !locals.contains(&local.id) && sources.place_kind(Place::local(local.id)).is_some() {
+            locals.insert(local.id);
         }
     }
     loop {
@@ -79,13 +70,7 @@ pub fn async_dependent_locals(
                         }
                     })
                     .collect();
-                fict_hir::async_place_kind(
-                    file,
-                    function.id,
-                    &Place { base, projections },
-                    Some(hooks),
-                )
-                .is_some()
+                sources.place_kind(Place { base, projections }).is_some()
             }) {
                 changed |= locals.insert(fact.name.local);
             }

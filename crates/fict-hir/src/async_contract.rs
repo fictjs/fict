@@ -3,41 +3,56 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    BinaryOperator, BindingId, CallHost, DeclarationKind, FictMacroKind, FunctionId, HirFile,
-    HirInstructionKind, ImportedHookReturn, ImportedReactiveKind, LocalKind, Place, PlaceBase,
-    Projection, ReactiveCallKind, ValueId,
+    BinaryOperator::{LogicalAnd, LogicalOr, NullishCoalescing},
+    BindingId, CallHost, DeclarationKind, FictMacroKind, FunctionId, HirFile, HirInstructionKind,
+    ImportedHookReturn, ImportedReactiveKind,
+    ImportedReactiveKind::{Async, AsyncAccessor},
+    LocalKind, Place, PlaceBase, Projection, ReactiveCallKind, ValueId,
 };
 
-/// Recover an explicit async source surface without inferring Promise semantics.
-/// The fact does not claim that an alias allocates a new async node.
-pub fn async_value_kind(
-    file: &HirFile,
-    function: FunctionId,
-    value: ValueId,
-    hooks: Option<&BTreeMap<BindingId, ImportedHookReturn>>,
-) -> Option<ImportedReactiveKind> {
-    query(file, function, Input::Value(value), hooks, true)
+/// Resolve explicit async sources for one function and immutable hook snapshot.
+pub struct AsyncSources<'a> {
+    file: &'a HirFile,
+    owner: FunctionId,
+    hooks: &'a BTreeMap<BindingId, ImportedHookReturn>,
+    kinds: BTreeMap<(ValueId, bool), Option<ImportedReactiveKind>>,
 }
 
-/// Recover the async source surface of a dependency path, including hook properties.
-pub fn async_place_kind(
-    file: &HirFile,
-    function: FunctionId,
-    place: &Place,
-    hooks: Option<&BTreeMap<BindingId, ImportedHookReturn>>,
-) -> Option<ImportedReactiveKind> {
-    query(file, function, Input::Place(place.clone()), hooks, true)
-}
+impl<'a> AsyncSources<'a> {
+    /// Reuse completed queries only while this function and its hook facts are fixed.
+    pub fn new(
+        file: &'a HirFile,
+        owner: FunctionId,
+        hooks: &'a BTreeMap<BindingId, ImportedHookReturn>,
+    ) -> Self {
+        Self {
+            file,
+            owner,
+            hooks,
+            kinds: BTreeMap::new(),
+        }
+    }
 
-/// Prove a direct immutable accessor identity, without a reactive selection.
-pub fn async_accessor_identity(
-    file: &HirFile,
-    function: FunctionId,
-    value: ValueId,
-    hooks: Option<&BTreeMap<BindingId, ImportedHookReturn>>,
-) -> bool {
-    query(file, function, Input::Value(value), hooks, false)
-        == Some(ImportedReactiveKind::AsyncAccessor)
+    /// Classify an async source, allowing aliases and matching selection arms.
+    pub fn value_kind(&mut self, value: ValueId) -> Option<ImportedReactiveKind> {
+        self.value(value, true)
+    }
+
+    /// Prove a direct immutable accessor identity without a reactive selection.
+    pub fn accessor_identity(&mut self, value: ValueId) -> bool {
+        self.value(value, false) == Some(AsyncAccessor)
+    }
+
+    fn value(&mut self, value: ValueId, selections: bool) -> Option<ImportedReactiveKind> {
+        let kind = query(self, Input::Value(value), selections);
+        self.kinds.insert((value, selections), kind);
+        kind
+    }
+
+    /// Recover the async source surface of a dependency path, including hook properties.
+    pub fn place_kind(&self, place: Place) -> Option<ImportedReactiveKind> {
+        query(self, Input::Place(place), true)
+    }
 }
 
 enum Input {
@@ -46,12 +61,12 @@ enum Input {
 }
 
 fn query(
-    file: &HirFile,
-    mut owner: FunctionId,
+    sources: &AsyncSources<'_>,
     mut input: Input,
-    hooks: Option<&BTreeMap<BindingId, ImportedHookReturn>>,
     selections: bool,
 ) -> Option<ImportedReactiveKind> {
+    let file = sources.file;
+    let mut owner = sources.owner;
     let mut seen = BTreeSet::new();
     let mut visited: BTreeMap<(FunctionId, ValueId), Vec<Vec<Projection>>> = BTreeMap::new();
     let mut projections: Vec<Projection> = Vec::new();
@@ -64,14 +79,10 @@ fn query(
                 return None;
             }
             result = Some(kind);
-            let Some((next_owner, next_input, next_projections, next_seen)) = alternatives.pop()
-            else {
+            let Some(next) = alternatives.pop() else {
                 return result;
             };
-            owner = next_owner;
-            input = next_input;
-            projections = next_projections;
-            seen = next_seen;
+            (owner, input, projections, seen) = next;
             continue;
         }};
     }
@@ -81,6 +92,13 @@ fn query(
             Input::Value(value) => {
                 if !seen.insert((owner, value)) {
                     return None;
+                }
+                // Only completed, unprojected roots can answer a subquery.
+                if owner == sources.owner
+                    && projections.is_empty()
+                    && let Some(kind) = sources.kinds.get(&(value, selections))
+                {
+                    finish!(*kind);
                 }
                 // Every queued branch must agree with the same result. Reuse a
                 // shared subgraph after its first branch completes; its remaining
@@ -95,13 +113,10 @@ fn query(
                     HirInstructionKind::Call(call) => {
                         match (call.macro_kind, call.reactive_kind) {
                             (Some(FictMacroKind::Async), _) => {
-                                finish!(projected(ImportedReactiveKind::Async, projections.len()));
+                                finish!(Some(Async));
                             }
                             (_, Some(ReactiveCallKind::AsyncMemo)) => {
-                                finish!(projected(
-                                    ImportedReactiveKind::AsyncAccessor,
-                                    projections.len()
-                                ));
+                                finish!(projected(AsyncAccessor, projections.len()));
                             }
                             _ => {}
                         }
@@ -118,7 +133,7 @@ fn query(
                         } else {
                             import
                                 .and_then(|import| import.hook_return.as_ref())
-                                .or_else(|| hooks?.get(&binding))
+                                .or_else(|| sources.hooks.get(&binding))
                         }?;
                         if let Some(kind) = info.direct_accessor {
                             finish!(projected(kind, projections.len()));
@@ -132,10 +147,7 @@ fn query(
                         ..
                     }
                     | HirInstructionKind::Binary {
-                        operator:
-                            BinaryOperator::LogicalAnd
-                            | BinaryOperator::LogicalOr
-                            | BinaryOperator::NullishCoalescing,
+                        operator: LogicalAnd | LogicalOr | NullishCoalescing,
                         left: consequent,
                         right: alternate,
                     } => {
@@ -176,10 +188,8 @@ fn query(
                         finish!(projected(kind, projections.len()));
                     }
                     let member = import.resolve_reactive_member(&projections)?;
-                    finish!(projected(
-                        member.kind,
-                        projections.len() - member.accessor_depth
-                    ));
+                    let depth = projections.len() - member.accessor_depth;
+                    finish!(projected(member.kind, depth));
                 }
                 let (source_owner, function, local) = if local.kind == LocalKind::Capture {
                     file.functions.iter().find_map(|function| {
@@ -215,11 +225,8 @@ fn query(
 
 fn projected(kind: ImportedReactiveKind, depth: usize) -> Option<ImportedReactiveKind> {
     match kind {
-        ImportedReactiveKind::Async => Some(ImportedReactiveKind::Async),
-        ImportedReactiveKind::AsyncAccessor if depth == 0 => {
-            Some(ImportedReactiveKind::AsyncAccessor)
-        }
-        ImportedReactiveKind::AsyncAccessor => Some(ImportedReactiveKind::Async),
+        AsyncAccessor if depth == 0 => Some(kind),
+        Async | AsyncAccessor => Some(Async),
         _ => None,
     }
 }

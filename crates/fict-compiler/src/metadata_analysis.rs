@@ -685,12 +685,10 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
         return facts;
     };
     let mut local_kinds = BTreeMap::new();
-    let async_locals = fict_reactivity::async_dependent_locals(
-        &core.hir,
-        root,
-        &analysis.scopes,
-        &BTreeMap::new(),
-    );
+    let hooks = BTreeMap::new();
+    let mut sources = fict_hir::AsyncSources::new(&core.hir, root.id, &hooks);
+    let async_locals =
+        fict_reactivity::async_dependent_locals(&core.hir, root, &analysis.scopes, &hooks);
     for local in &root.locals {
         if let Some(kind @ (ImportedReactiveKind::Async | ImportedReactiveKind::AsyncAccessor)) =
             local
@@ -725,7 +723,7 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
                 {
                     return None;
                 }
-                fict_hir::async_value_kind(&core.hir, root.id, value, None)
+                sources.value_kind(value)
             });
         match async_alias {
             // Module-level ordinary values are eager snapshots, not generated memos.

@@ -126,6 +126,28 @@ function compile(code, options = {}, extra = {}) {
   return result
 }
 
+test('async aliases keep projections, conflicting branches and captures distinct', () => {
+  const result = compile(`
+    import { createAsyncMemo } from 'fict/advanced'
+    const origin = createAsyncMemo(() => 1)
+    export const direct = origin
+    export const field = direct.state
+    export const selected = Math.random() ? origin : direct
+    export const mixed = Math.random() ? selected : field
+    export function useCaptured() {
+      const ordinary = 1
+      const copy = direct
+      const nested = copy.state
+      return { ordinary, copy, nested }
+    }
+  `)
+  assert.deepEqual(result.moduleMetadata.exports, {
+    direct: 'asyncAccessor',
+    selected: 'asyncAccessor',
+  })
+  assert.deepEqual(result.moduleMetadata.hooks.useCaptured.objectProps, { copy: 'asyncAccessor' })
+})
+
 const deferred = () => {
   let resolve, reject
   const promise = new Promise((yes, no) => {
