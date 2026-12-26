@@ -40,6 +40,22 @@ fn resolve_static_alias_path_with_mode(
     original: &StaticAliasPath,
     allow_exact_alias: bool,
 ) -> StaticAliasPath {
+    // Most local copies point to an earlier binding. Strictly decreasing
+    // roots prove the chain acyclic without allocating a path or visited set.
+    // Restart at the original path if projections or a cycle are possible.
+    let mut current = original;
+    while current.properties.is_empty() && !current.element_wildcard {
+        if !allow_exact_alias {
+            return current.clone();
+        }
+        let Some(source) = aliases.get(current) else {
+            return current.clone();
+        };
+        if source.root >= current.root {
+            break;
+        }
+        current = source;
+    }
     resolve_static_alias_path_chain_with_mode(aliases, original, allow_exact_alias)
         .into_iter()
         .last()
@@ -149,6 +165,19 @@ fn resolve_static_alias_path_chain_with_mode(
 mod tests {
     use super::*;
     use oxc::syntax::symbol::SymbolId;
+
+    #[test]
+    fn direct_aliases_restart_at_the_original_binding_on_cycles() {
+        let root = |index| StaticAliasPath::root(SymbolId::new(index));
+        let mut aliases = BTreeMap::from([(root(2), root(1)), (root(1), root(0))]);
+        assert_eq!(resolve_static_alias_path(&aliases, &root(2)), root(0));
+        assert_eq!(resolve_static_alias_slot_path(&aliases, &root(2)), root(2));
+        aliases.insert(root(0), root(2));
+        assert_eq!(resolve_static_alias_path(&aliases, &root(2)), root(0));
+        let projected = root(2).with_property("child".into());
+        aliases.insert(root(0), projected.clone());
+        assert_eq!(resolve_static_alias_path(&aliases, &root(2)), projected);
+    }
 
     #[test]
     fn indexed_wildcards_preserve_full_scan_resolution_and_cycle_order() {

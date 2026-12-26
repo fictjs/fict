@@ -9083,6 +9083,9 @@ fn static_alias_path_is_intact(
     member_invalidated: &BTreeSet<StaticAliasPath>,
     path: &StaticAliasPath,
 ) -> bool {
+    if member_invalidated.is_empty() {
+        return true;
+    }
     let path = path.clone().canonicalized();
     let resolved = resolve_static_alias_path(aliases, &path);
     // The paths are in the order of their roots, and only paths with the same root overlap.
@@ -24943,15 +24946,15 @@ impl StaticHookAliasCollector<'_> {
             return false;
         }
         let resolved = resolve_static_alias_path(&self.aliases, source);
+        if !self.local_callable_parameters.contains_key(&resolved)
+            && !self.local_bound_callables.contains_key(&resolved)
+        {
+            return false;
+        }
         if [source, &resolved].into_iter().any(|candidate| {
             self.path_requires_historical_aliases(candidate, self.function_depth)
                 || !self.path_is_currently_intact(candidate)
         }) {
-            return false;
-        }
-        if !self.local_callable_parameters.contains_key(&resolved)
-            && !self.local_bound_callables.contains_key(&resolved)
-        {
             return false;
         }
         let defer_replacement = self.local_callable_target_requires_deferred_replacement(&target);
@@ -33317,6 +33320,9 @@ impl StaticHookAliasCollector<'_> {
     }
 
     fn path_is_currently_intact(&self, path: &StaticAliasPath) -> bool {
+        if self.member_invalidated.is_empty() {
+            return true;
+        }
         let resolved = resolve_static_alias_path(&self.aliases, path);
         if self.local_class_instances.contains(&resolved) {
             return !self.member_invalidated.iter().any(|invalidated| {
