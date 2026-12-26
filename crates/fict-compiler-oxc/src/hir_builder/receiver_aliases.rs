@@ -239,7 +239,12 @@ impl StaticHookAliasCollector<'_> {
                 }
                 match candidate.root {
                     StaticAliasRoot::Binding(root) => {
-                        self.external_callable_parameters.contains(&root)
+                        // A parameter name can now hold a fresh container.
+                        // References retained before replacement have their
+                        // own attached roots and were checked above.
+                        (self.external_callable_parameters.contains(&root)
+                            && (self.attached_callable_parameters.contains(&root)
+                                || !self.structured_own_properties.contains_key(&candidate)))
                             || self
                                 .scoping
                                 .symbol_flags(root)

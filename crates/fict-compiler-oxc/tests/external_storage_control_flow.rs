@@ -191,6 +191,27 @@ fn a_self_assignment_reads_the_child_before_clearing_its_container() {
     }
 }
 
+#[test]
+fn storing_a_local_container_respects_definite_parameter_replacement() {
+    for (body, escapes) in [
+        ("holder = {}; holder.data = local;", false),
+        ("holder = []; holder[0] = local;", false),
+        (
+            "const old = holder; holder = {}; holder.data = local;",
+            false,
+        ),
+        ("const old = holder; holder = {}; old.data = local;", true),
+        ("if (flag) holder = {}; holder.data = local;", true),
+        (
+            "const old = holder; holder = {}; holder = old; holder.data = local;",
+            true,
+        ),
+        ("holder = { ...holder }; holder.child.data = local;", true),
+    ] {
+        assert_callback_storage(body, escapes);
+    }
+}
+
 fn assert_callback_storage(body: &str, escapes: bool) {
     let source = format!(
         r#"
