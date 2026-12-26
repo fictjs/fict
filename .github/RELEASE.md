@@ -10,13 +10,16 @@ checkout and certifies native packages without publishing them.
 Run `pnpm changeset` for each user-facing change and include the resulting file
 in the pull request. On the release branch, check the proposed versions with
 `pnpm exec changeset status` **before** applying them. The fixed Core group
-includes the compiler and all eight native packages. A major bump to a
-Satellite such as the router does not select a major bump for Core.
+includes the compiler and all eight native packages. Satellites have independent
+versions, though a peer dependency can still cause a major bump in a dependent.
 
 For Core 1.0, check that the proposal contains `@fictjs/compiler@1.0.0`.
-If it still targets a 0.x minor, prepare and review a major Changeset for a
-Core package such as `fict` describing the stability commitment and migration.
-A tag cannot change the versions in the manifests.
+If it still targets a 0.x minor, prepare and review a major Changeset for
+both `fict` and `@fictjs/runtime` describing the stability commitment and
+migration. Changesets checks peers before it aligns the fixed group. Naming
+only `fict` can temporarily put the runtime on a 0.x prerelease and trigger
+an unintended major for `@fictjs/testing-library`. Review each Satellite on
+its own release schedule. A tag cannot change versions in the manifests.
 
 - To start a candidate train, run `pnpm exec changeset pre enter rc` **before**
   consuming the pending Changesets. Keep `.changeset/pre.json` and the pending
@@ -24,6 +27,13 @@ A tag cannot change the versions in the manifests.
 - To prepare another candidate, add its Changesets in the active train.
 - To promote the tested candidate, start from that train's committed state and
   run `pnpm exec changeset pre exit`.
+
+Run `pnpm exec changeset status` again after entering prerelease mode and
+before each candidate. Compare the versions with the regular proposal.
+`pnpm run version` stops before writing if the candidate adds an unplanned
+major for a public package. Review the indicated Changesets and peer ranges,
+then rerun the checks. An unchanged Satellite can stay on its published
+version if its peers support the candidate.
 
 For each step, run the repository script with the explicit `run` keyword.
 
