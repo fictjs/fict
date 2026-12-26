@@ -159,6 +159,38 @@ fn a_cursor_write_follows_the_old_container_through_changing_aliases() {
     }
 }
 
+#[test]
+fn a_self_assignment_reads_the_child_before_clearing_its_container() {
+    for (body, escapes) in [
+        (
+            "let cur = { ...holder }; cur = cur; cur.child.data = local;",
+            true,
+        ),
+        (
+            "let cur = { ...holder }; cur = cur.child; cur.data = local;",
+            true,
+        ),
+        (
+            "let cur = [...holder]; cur = cur[0]; cur.data = local;",
+            true,
+        ),
+        (
+            "let { ignored, ...cur } = holder; cur = cur.child; cur.data = local;",
+            true,
+        ),
+        (
+            "let cur = { ...holder, child: {} }; cur = cur.child; cur.data = local;",
+            false,
+        ),
+        (
+            "let cur = { ...{ child: {} } }; cur = cur.child; cur.data = local;",
+            false,
+        ),
+    ] {
+        assert_callback_storage(body, escapes);
+    }
+}
+
 fn assert_callback_storage(body: &str, escapes: bool) {
     let source = format!(
         r#"

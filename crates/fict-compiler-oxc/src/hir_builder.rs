@@ -28767,6 +28767,25 @@ impl StaticHookAliasCollector<'_> {
             .local_reflect_get_access(value)
             .and_then(|(_, receiver)| receiver);
         let property_source = self.local_getter_source_path(value);
+        if target.properties.is_empty()
+            && !target.element_wildcard
+            && target.binding_root().is_some()
+            && property_source.as_ref() == Some(&target)
+            && value.get_identifier_reference().is_some()
+        {
+            return;
+        }
+        // Read an overlapping RHS against the old value. Rebinding the
+        // cursor removes the spread and slot mappings used by that read.
+        let previous = property_source
+            .as_ref()
+            .filter(|source| source.starts_with(&target) && **source != target)
+            .map(|source| {
+                let flow = &self.external_storage_flow;
+                let mut values = flow.value_alias_candidates(source);
+                values.retain(|p| !p.starts_with(&target));
+                (values, flow.storage_container_attached_roots(source))
+            });
         self.clear_overlapping_aliases(&target);
         self.record_local_value_definedness(target.clone(), value);
         if let Some(source) = property_source
@@ -28898,6 +28917,10 @@ impl StaticHookAliasCollector<'_> {
                     && !self.snapshot_local_callable_alias(target.clone(), &source)
                 {
                     self.insert_alias(target.clone(), source.clone());
+                    if let Some((values, attached)) = previous {
+                        self.external_storage_flow
+                            .insert_alias(target.clone(), values, attached);
+                    }
                     self.record_local_identity_capture(&source, &target);
                 }
             }
