@@ -28733,6 +28733,18 @@ impl StaticHookAliasCollector<'_> {
         if self.collect_callable_initializer(target.clone(), value) {
             return;
         }
+        if let Some([left, right]) = Self::invocation_branches(value) {
+            let baseline = self.external_storage_flow.clone();
+            self.collect_initializer(target.clone(), left);
+            let left = std::mem::replace(&mut self.external_storage_flow, baseline);
+            self.collect_initializer(target.clone(), right);
+            self.external_storage_flow = ExternalStorageFlowState::merge(
+                left,
+                std::mem::take(&mut self.external_storage_flow),
+            );
+            self.mark_alias_target_ambiguous(target);
+            return;
+        }
         match value.get_inner_expression() {
             Expression::NewExpression(expression) => {
                 if let Some(sources) = self.constructor_assignment_result_paths(expression) {
@@ -28797,26 +28809,6 @@ impl StaticHookAliasCollector<'_> {
                 if let ChainElement::CallExpression(call) = &chain.expression {
                     self.record_callable_result_initializer(target, call);
                 }
-            }
-            Expression::ConditionalExpression(expression) => {
-                let baseline = self.external_storage_flow.clone();
-                self.collect_initializer(target.clone(), &expression.consequent);
-                let consequent = self.external_storage_flow.clone();
-                self.external_storage_flow = baseline;
-                self.collect_initializer(target.clone(), &expression.alternate);
-                let alternate = self.external_storage_flow.clone();
-                self.external_storage_flow = ExternalStorageFlowState::merge(consequent, alternate);
-                self.mark_alias_target_ambiguous(target);
-            }
-            Expression::LogicalExpression(expression) => {
-                let baseline = self.external_storage_flow.clone();
-                self.collect_initializer(target.clone(), &expression.left);
-                let left = self.external_storage_flow.clone();
-                self.external_storage_flow = baseline;
-                self.collect_initializer(target.clone(), &expression.right);
-                let right = self.external_storage_flow.clone();
-                self.external_storage_flow = ExternalStorageFlowState::merge(left, right);
-                self.mark_alias_target_ambiguous(target);
             }
             Expression::SequenceExpression(expression) => {
                 if let Some(value) = expression.expressions.last() {
@@ -32609,24 +32601,15 @@ impl StaticHookAliasCollector<'_> {
         let inner = expression.get_inner_expression();
         self.handled_object_spread_getter_spans
             .insert((inner.span().start, inner.span().end));
-        let spread_source = self.stored_spread_source_path(expression);
-        let callable_signatures = spread_source
-            .as_ref()
-            .map(|source| self.stored_spread_callable_signatures(source));
-        let bound_callables = spread_source
-            .as_ref()
-            .map(|source| self.stored_spread_bound_callables(source));
-        let callable_exposures = spread_source
-            .as_ref()
-            .map(|source| self.stored_spread_callable_exposures(source));
-        if let Some(StoredSpreadAliasSources {
-            historical,
-            entries: sources,
-        }) = spread_source
-            .as_ref()
-            .map(|source| self.stored_spread_alias_sources(source))
-        {
-            let spread_source = spread_source.as_ref().expect("spread source");
+        if let Some(source) = self.stored_spread_source_path(expression) {
+            let spread_source = &source;
+            let mut callable_signatures = self.stored_spread_callable_signatures(spread_source);
+            let mut bound_callables = self.stored_spread_bound_callables(spread_source);
+            let mut callable_exposures = self.stored_spread_callable_exposures(spread_source);
+            let StoredSpreadAliasSources {
+                historical,
+                entries: sources,
+            } = self.stored_spread_alias_sources(spread_source);
             let own_properties =
                 self.known_structured_own_properties(spread_source)
                     .map(|properties| {
@@ -32676,24 +32659,15 @@ impl StaticHookAliasCollector<'_> {
                 .into_iter()
                 .filter(|source| copies_entry(&source.properties, source.element_wildcard))
                 .collect::<Vec<_>>();
-            let callable_signatures = callable_signatures.map(|mut signatures| {
-                signatures.entries.retain(|signature| {
-                    copies_entry(&signature.properties, signature.element_wildcard)
-                });
-                signatures
-            });
-            let bound_callables = bound_callables.map(|mut callables| {
-                callables.entries.retain(|callable| {
-                    copies_entry(&callable.properties, callable.element_wildcard)
-                });
-                callables
-            });
-            let callable_exposures = callable_exposures.map(|mut exposures| {
-                exposures.entries.retain(|exposure| {
-                    copies_entry(&exposure.properties, exposure.element_wildcard)
-                });
-                exposures
-            });
+            callable_signatures
+                .entries
+                .retain(|s| copies_entry(&s.properties, s.element_wildcard));
+            bound_callables
+                .entries
+                .retain(|s| copies_entry(&s.properties, s.element_wildcard));
+            callable_exposures
+                .entries
+                .retain(|s| copies_entry(&s.properties, s.element_wildcard));
             if let Some(own_properties) = &own_properties {
                 for property in own_properties {
                     let property_target = target.with_property(property.clone());
@@ -32733,20 +32707,26 @@ impl StaticHookAliasCollector<'_> {
                 }
                 self.insert_alias(property_target, source.source);
             }
-            if let Some(signatures) = callable_signatures {
-                self.record_stored_spread_callable_signatures(target, signatures, None);
-            }
-            if let Some(callables) = bound_callables {
-                self.record_stored_spread_bound_callables(target, callables, None);
-            }
-            if let Some(exposures) = callable_exposures {
-                self.record_stored_spread_callable_exposures(target, exposures, None);
-            }
+            self.record_stored_spread_callable_signatures(target, callable_signatures, None);
+            self.record_stored_spread_bound_callables(target, bound_callables, None);
+            self.record_stored_spread_callable_exposures(target, callable_exposures, None);
             self.record_enumerable_local_getter_copies(target, spread_source, &BTreeSet::new());
             self.record_external_storage_shallow_copy(
                 target.clone(),
                 spread_source,
                 BTreeSet::new(),
+            );
+            return;
+        }
+        if let Some(branches) = Self::invocation_branches(expression) {
+            for branch in branches {
+                self.collect_object_spread_initializer(target, branch);
+            }
+            self.ambiguous_alias_targets.extend(
+                self.alias_history
+                    .keys()
+                    .filter(|candidate| candidate.starts_with(target))
+                    .cloned(),
             );
             return;
         }
@@ -32759,26 +32739,6 @@ impl StaticHookAliasCollector<'_> {
                     .insert(source.clone(), BTreeSet::new());
                 self.collect_object(&source, object);
                 self.collect_structured_object_spread_path(target, &source);
-            }
-            Expression::ConditionalExpression(expression) => {
-                self.collect_object_spread_initializer(target, &expression.consequent);
-                self.collect_object_spread_initializer(target, &expression.alternate);
-                self.ambiguous_alias_targets.extend(
-                    self.alias_history
-                        .keys()
-                        .filter(|candidate| candidate.starts_with(target))
-                        .cloned(),
-                );
-            }
-            Expression::LogicalExpression(expression) => {
-                self.collect_object_spread_initializer(target, &expression.left);
-                self.collect_object_spread_initializer(target, &expression.right);
-                self.ambiguous_alias_targets.extend(
-                    self.alias_history
-                        .keys()
-                        .filter(|candidate| candidate.starts_with(target))
-                        .cloned(),
-                );
             }
             Expression::SequenceExpression(expression) => {
                 if let Some(value) = expression.expressions.last() {
@@ -32808,33 +32768,25 @@ impl StaticHookAliasCollector<'_> {
         offset: usize,
         expression: &Expression<'_>,
     ) {
-        let spread_source = self.stored_spread_source_path(expression);
-        if spread_source.is_some() && !self.storage_projection_fits(offset) {
-            return;
-        }
-        let callable_signatures = spread_source
-            .as_ref()
-            .map(|source| self.stored_spread_callable_signatures(source));
-        let bound_callables = spread_source
-            .as_ref()
-            .map(|source| self.stored_spread_bound_callables(source));
-        let callable_exposures = spread_source
-            .as_ref()
-            .map(|source| self.stored_spread_callable_exposures(source));
-        if let Some(StoredSpreadAliasSources {
-            historical,
-            entries: sources,
-        }) = spread_source
-            .as_ref()
-            .map(|source| self.stored_spread_alias_sources(source))
-        {
+        if let Some(source) = self.stored_spread_source_path(expression) {
+            let spread_source = &source;
+            if !self.storage_projection_fits(offset) {
+                return;
+            }
+            let callable_signatures = self.stored_spread_callable_signatures(spread_source);
+            let bound_callables = self.stored_spread_bound_callables(spread_source);
+            let callable_exposures = self.stored_spread_callable_exposures(spread_source);
+            let StoredSpreadAliasSources {
+                historical,
+                entries: sources,
+            } = self.stored_spread_alias_sources(spread_source);
             // Cloning an already spread array can double its aliases on
             // each line. Check before populating the next set of positions.
             let slots = sources
                 .len()
-                .max(callable_signatures.as_ref().map_or(0, |s| s.entries.len()))
-                .max(bound_callables.as_ref().map_or(0, |s| s.entries.len()))
-                .max(callable_exposures.as_ref().map_or(0, |s| s.entries.len()));
+                .max(callable_signatures.entries.len())
+                .max(bound_callables.entries.len())
+                .max(callable_exposures.entries.len());
             if !self.storage_projection_fits(offset.saturating_add(slots)) {
                 return;
             }
@@ -32869,45 +32821,35 @@ impl StaticHookAliasCollector<'_> {
                 }
                 self.insert_alias(property_target, source.source);
             }
-            if let Some(signatures) = callable_signatures {
-                self.record_stored_spread_callable_signatures(target, signatures, Some(offset));
-            }
-            if let Some(callables) = bound_callables {
-                self.record_stored_spread_bound_callables(target, callables, Some(offset));
-            }
-            if let Some(exposures) = callable_exposures {
-                self.record_stored_spread_callable_exposures(target, exposures, Some(offset));
-            }
+            self.record_stored_spread_callable_signatures(
+                target,
+                callable_signatures,
+                Some(offset),
+            );
+            self.record_stored_spread_bound_callables(target, bound_callables, Some(offset));
+            self.record_stored_spread_callable_exposures(target, callable_exposures, Some(offset));
             self.record_external_storage_shallow_copy(
                 target.clone(),
-                spread_source.as_ref().expect("spread source"),
+                spread_source,
                 (0..offset).map(|index| index.to_string()).collect(),
+            );
+            return;
+        }
+        if let Some(branches) = Self::invocation_branches(expression) {
+            for branch in branches {
+                self.collect_array_spread_initializer(target, offset, branch);
+            }
+            self.ambiguous_alias_targets.extend(
+                self.alias_history
+                    .keys()
+                    .filter(|candidate| candidate.starts_with(target))
+                    .cloned(),
             );
             return;
         }
         match expression.get_inner_expression() {
             Expression::ArrayExpression(array) => {
                 self.collect_array_at(target, array, BTreeSet::from([offset]));
-            }
-            Expression::ConditionalExpression(expression) => {
-                self.collect_array_spread_initializer(target, offset, &expression.consequent);
-                self.collect_array_spread_initializer(target, offset, &expression.alternate);
-                self.ambiguous_alias_targets.extend(
-                    self.alias_history
-                        .keys()
-                        .filter(|candidate| candidate.starts_with(target))
-                        .cloned(),
-                );
-            }
-            Expression::LogicalExpression(expression) => {
-                self.collect_array_spread_initializer(target, offset, &expression.left);
-                self.collect_array_spread_initializer(target, offset, &expression.right);
-                self.ambiguous_alias_targets.extend(
-                    self.alias_history
-                        .keys()
-                        .filter(|candidate| candidate.starts_with(target))
-                        .cloned(),
-                );
             }
             Expression::SequenceExpression(expression) => {
                 if let Some(value) = expression.expressions.last() {
@@ -32942,6 +32884,12 @@ impl StaticHookAliasCollector<'_> {
             }
             return self.known_array_length(&path).into_iter().collect();
         }
+        if let Some(branches) = Self::invocation_branches(expression) {
+            return branches
+                .into_iter()
+                .flat_map(|branch| self.possible_array_initializer_lengths(branch))
+                .collect();
+        }
         match expression.get_inner_expression() {
             Expression::ArrayExpression(array) => {
                 let mut lengths = BTreeSet::from([0usize]);
@@ -32968,16 +32916,6 @@ impl StaticHookAliasCollector<'_> {
                 }
                 lengths
             }
-            Expression::ConditionalExpression(expression) => {
-                let mut lengths = self.possible_array_initializer_lengths(&expression.consequent);
-                lengths.extend(self.possible_array_initializer_lengths(&expression.alternate));
-                lengths
-            }
-            Expression::LogicalExpression(expression) => {
-                let mut lengths = self.possible_array_initializer_lengths(&expression.left);
-                lengths.extend(self.possible_array_initializer_lengths(&expression.right));
-                lengths
-            }
             Expression::SequenceExpression(expression) => expression
                 .expressions
                 .last()
@@ -33001,15 +32939,13 @@ impl StaticHookAliasCollector<'_> {
             sources.insert(source);
             return;
         }
+        if let Some(branches) = Self::invocation_branches(expression) {
+            for branch in branches {
+                self.collect_uncertain_array_value_sources(branch, sources);
+            }
+            return;
+        }
         match expression.get_inner_expression() {
-            Expression::ConditionalExpression(expression) => {
-                self.collect_uncertain_array_value_sources(&expression.consequent, sources);
-                self.collect_uncertain_array_value_sources(&expression.alternate, sources);
-            }
-            Expression::LogicalExpression(expression) => {
-                self.collect_uncertain_array_value_sources(&expression.left, sources);
-                self.collect_uncertain_array_value_sources(&expression.right, sources);
-            }
             Expression::SequenceExpression(expression) => {
                 if let Some(value) = expression.expressions.last() {
                     self.collect_uncertain_array_value_sources(value, sources);
@@ -35691,6 +35627,12 @@ impl StaticHookAliasCollector<'_> {
             paths.extend(returned);
             return;
         }
+        if let Some(branches) = Self::invocation_branches(expression) {
+            for branch in branches {
+                self.collect_exposed_argument_paths(branch, paths);
+            }
+            return;
+        }
         match expression.get_inner_expression() {
             Expression::ObjectExpression(object) => {
                 for property in &object.properties {
@@ -35709,14 +35651,6 @@ impl StaticHookAliasCollector<'_> {
                         self.collect_exposed_argument_paths(element.to_expression(), paths);
                     }
                 }
-            }
-            Expression::ConditionalExpression(expression) => {
-                self.collect_exposed_argument_paths(&expression.consequent, paths);
-                self.collect_exposed_argument_paths(&expression.alternate, paths);
-            }
-            Expression::LogicalExpression(expression) => {
-                self.collect_exposed_argument_paths(&expression.left, paths);
-                self.collect_exposed_argument_paths(&expression.right, paths);
             }
             Expression::SequenceExpression(expression) => {
                 if let Some(value) = expression.expressions.last() {
@@ -35745,6 +35679,12 @@ impl StaticHookAliasCollector<'_> {
             }
             return;
         }
+        if let Some(branches) = Self::invocation_branches(expression) {
+            for branch in branches {
+                self.collect_spread_exposed_argument_paths(branch, paths);
+            }
+            return;
+        }
         match expression.get_inner_expression() {
             Expression::ArrayExpression(array) => {
                 for element in &array.elements {
@@ -35758,14 +35698,6 @@ impl StaticHookAliasCollector<'_> {
                         }
                     }
                 }
-            }
-            Expression::ConditionalExpression(expression) => {
-                self.collect_spread_exposed_argument_paths(&expression.consequent, paths);
-                self.collect_spread_exposed_argument_paths(&expression.alternate, paths);
-            }
-            Expression::LogicalExpression(expression) => {
-                self.collect_spread_exposed_argument_paths(&expression.left, paths);
-                self.collect_spread_exposed_argument_paths(&expression.right, paths);
             }
             Expression::SequenceExpression(expression) => {
                 if let Some(value) = expression.expressions.last() {
