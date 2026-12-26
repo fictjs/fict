@@ -4114,6 +4114,42 @@ test('local methods named call, apply and bind receive ordinary arguments', () =
   }
 })
 
+test('replacing a local alias keeps old references distinct from a fresh literal', () => {
+  for (const [effect, callback] of [
+    ['node.data.forEach=null', 'values.forEach(()=>count)'],
+    ['unknown(node.data)', 'values.forEach(()=>count)'],
+    ['sink.kept=node.data', 'values.run=()=>count'],
+  ]) {
+    for (const [body, escapes] of [
+      ['let n=tree;n={data:[]};visit(n)', false],
+      ['let n=tree;const other={data:[]};n=other;visit(n)', false],
+      ['let n=tree;visit(n);n={data:[]}', true],
+      ['let n=tree;const previous=n;n={data:[]};visit(previous)', true],
+      ['let n=tree;n={data:n.data};visit(n)', true],
+      ['let n=tree;n={...n};visit(n)', true],
+      ['let n=tree;n={data:[]};n.data=values;visit(n)', true],
+      ['let n=tree;if(flag)n={data:[]};visit(n)', true],
+      ['let n=values;n=[];visit({data:n})', false],
+      ['let n=values;const previous=n;n=[];visit({data:previous})', true],
+    ]) {
+      const code = `import {$state} from 'fict'
+        function App(sink,flag){
+          const count=$state(0),values=[],tree={data:values}
+          function visit(node){${effect}}
+          ${body};
+          ${callback};
+          return count
+        }`
+      const { diagnostics } = native.analyzeSync({ filename: 'replacement.ts', code })
+      assert.equal(
+        diagnostics.some(d => d.code === 'FICT-R005' && d.line === 6),
+        escapes,
+        JSON.stringify({ body, effect, diagnostics }),
+      )
+    }
+  }
+})
+
 test('storage analysis bounds repeated spread projections before copying callable aliases', () => {
   const chain = (value, depth) => {
     let setup = 'const a0=[' + value + '];'

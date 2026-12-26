@@ -34740,8 +34740,21 @@ impl StaticHookAliasCollector<'_> {
         }
         self.local_descriptor_value_captures
             .retain(|(_, _, target)| !target.starts_with(path));
+        // Moving a captured value can itself install an alias. Decide
+        // once, before detaching any of the siblings.
+        let replacing_alias = path.properties.is_empty()
+            && path.binding_root().is_some()
+            && self.aliases.contains_key(path);
         for (source, _, target) in captures {
             let current = resolve_static_alias_path(&self.aliases, &source);
+            if replacing_alias
+                && !current.overlaps(path)
+                && !self.path_requires_historical_aliases(&source, self.function_depth)
+            {
+                self.insert_alias(target.clone(), current.clone());
+                self.record_local_identity_capture(&current, &target);
+                continue;
+            }
             let getter = self.local_getter_properties.contains(&target);
             let enumerable_getter = self.enumerable_getter_properties.contains(&target);
             let setter = self.local_setter_properties.get(&target).cloned();
@@ -39982,6 +39995,32 @@ impl<'a> Visit<'a> for StaticHookAliasCollector<'_> {
                 self.apply_local_array_length_assignment(target, length_assignment, conditional);
             }
         }
+        // A new object has a different identity from the alias it replaces.
+        // Read its initializer while the previous binding is still available.
+        let replacement = if !conditional
+            && assignment.operator == OxcAssignmentOperator::Assign
+            && matches!(
+                assignment.right.get_inner_expression(),
+                Expression::ObjectExpression(_) | Expression::ArrayExpression(_)
+            )
+            && let Some(path) = place.as_ref().and_then(static_alias_invalidation_path)
+            && path.properties.is_empty()
+            && path
+                .binding_root()
+                .is_some_and(|root| !self.external_callable_parameters.contains(&root))
+            && self.path_owner_depth(&path) == self.function_depth
+            && self.alias_history.contains_key(&path)
+            && self.deferred_callable_alias_capture_span(&path).is_none()
+        {
+            let span = assignment.right.span();
+            let fresh = StaticAliasPath::dynamic_this(span);
+            self.dynamic_path_owner_depths
+                .insert((span.start, span.end), self.function_depth);
+            self.collect_initializer(fresh.clone(), &assignment.right);
+            Some(fresh)
+        } else {
+            None
+        };
         if local_array_length_assignment.is_none()
             && !auto_accessor_write
             && !descriptor_rejects_assignment
@@ -40056,7 +40095,11 @@ impl<'a> Visit<'a> for StaticHookAliasCollector<'_> {
                 if auto_accessor && definite && !conditional && deferred.is_none() {
                     self.clear_alias_target_history(&storage_path);
                 }
-                self.collect_initializer(storage_path.clone(), &assignment.right);
+                if let Some(fresh) = replacement {
+                    self.insert_alias(storage_path.clone(), fresh);
+                } else {
+                    self.collect_initializer(storage_path.clone(), &assignment.right);
+                }
                 if auto_accessor && let Some(span) = deferred {
                     self.mark_deferred_auto_accessor_alias(
                         span,
