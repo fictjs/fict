@@ -109,6 +109,36 @@ async function compileAndImport(source, name, settings = {}) {
   return importCompiledModule(result.code, name)
 }
 
+test('TypeScript lookahead preserves lexical errors across all public compiler paths', () => {
+  for (const filename of ['example.ts', 'example.tsx', 'example.cts', 'example.mts']) {
+    for (const [code, token] of [
+      ['\\i<<x', '\\i'],
+      ['const broken = "\\x"; a << 1', '"\\x"'],
+      ['const broken = 1_; a << 1', '1_'],
+    ]) {
+      const input = { filename, code }
+      const scan = binding.scanSync(input)
+      const analysis = binding.analyzeSync(input)
+      const start = code.indexOf(token)
+      assert.equal(scan.diagnostics[0]?.code, 'FICT-PARSE')
+      assert.deepEqual(scan.diagnostics[0].primarySpan, { start, end: start + token.length })
+      assert.equal(analysis.diagnostics[0]?.code, 'FICT-PARSE')
+      assert.equal(analysis.diagnostics[0].column, start + 1)
+      assert.equal(analysis.diagnostics[0].endColumn, start + token.length + 1)
+      for (const strictGuarantee of [false, true]) {
+        const result = binding.transformSync({
+          ...input,
+          options: { strictGuarantee, sourcemap: true },
+        })
+        assert.equal(result.code, '')
+        assert.equal(result.map, null)
+        assert.deepEqual(result.artifacts, [])
+        assert.deepEqual(result.diagnostics, scan.diagnostics)
+      }
+    }
+  }
+})
+
 test('untracked list snapshots and deferred untracked reads keep distinct lifetimes', async () => {
   const host = document.createElement('div')
   document.body.append(host)

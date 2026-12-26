@@ -5,8 +5,11 @@ use fict_diagnostics::{
 };
 use oxc::{
     allocator::Allocator,
-    ast::ast::{JSXAttribute, JSXAttributeValue, JSXText},
-    ast_visit::{Visit, walk::walk_jsx_attribute},
+    ast::{
+        AstKind,
+        ast::{JSXAttributeValue, JSXText},
+    },
+    ast_visit::{Visit, walk::walk_jsx_attribute_value},
     codegen::{Codegen, CodegenOptions},
     diagnostics::{OxcDiagnostic, Severity},
     parser::{ParseOptions, Parser, ParserReturn},
@@ -312,9 +315,11 @@ pub(crate) fn parse_source<'a>(
     {
         parsed.diagnostics.push(diagnostic);
     }
-    if requested_source_type.is_jsx() && parsed.diagnostics.is_empty() {
-        let mut collector = InvalidJsxEntityCollector {
+    let check_tokens = requested_source_type.is_typescript() && source.contains(['\\', '_']);
+    if parsed.diagnostics.is_empty() && (requested_source_type.is_jsx() || check_tokens) {
+        let mut collector = SourceDiagnostics {
             source,
+            check_tokens,
             diagnostics: Vec::new(),
         };
         collector.visit_program(&parsed.program);
@@ -323,13 +328,25 @@ pub(crate) fn parse_source<'a>(
     parsed
 }
 
-struct InvalidJsxEntityCollector<'s> {
+struct SourceDiagnostics<'s> {
     source: &'s str,
+    check_tokens: bool,
     diagnostics: Vec<OxcDiagnostic>,
 }
 
-impl InvalidJsxEntityCollector<'_> {
-    fn collect(&mut self, span: Span) {
+// Skip ordinary decimal separators, especially in large arrays. Leave prefixed
+// literals and separators at the edge of a digit run to the lexer.
+fn needs_number_probe(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    raw.match_indices('_').any(|(i, _)| {
+        raw.starts_with('0')
+            || !bytes[..i].last().is_some_and(u8::is_ascii_digit)
+            || !bytes.get(i + 1).is_some_and(u8::is_ascii_digit)
+    })
+}
+
+impl SourceDiagnostics<'_> {
+    fn check_entities(&mut self, span: Span) {
         let Some(value) = self.source.get(span.start as usize..span.end as usize) else {
             return;
         };
@@ -355,16 +372,64 @@ impl InvalidJsxEntityCollector<'_> {
     }
 }
 
-impl<'a> Visit<'a> for InvalidJsxEntityCollector<'_> {
-    fn visit_jsx_attribute(&mut self, attribute: &JSXAttribute<'a>) {
-        if let Some(JSXAttributeValue::StringLiteral(literal)) = &attribute.value {
-            self.collect(literal.span());
+impl<'a> Visit<'a> for SourceDiagnostics<'_> {
+    fn enter_node(&mut self, kind: AstKind<'a>) {
+        // OXC 0.139 can discard an earlier lexer error when speculative TypeScript
+        // parsing rewinds (e.g. \i << x). Recheck only the original token in
+        // isolation, before any consumer can use its recovered value.
+        if !self.check_tokens || !self.diagnostics.is_empty() {
+            return;
         }
-        walk_jsx_attribute(self, attribute);
+        let raw = || kind.span().source_text(self.source);
+        let probe;
+        let token = match kind {
+            AstKind::IdentifierName(_)
+            | AstKind::IdentifierReference(_)
+            | AstKind::BindingIdentifier(_)
+            | AstKind::LabelIdentifier(_)
+            | AstKind::PrivateIdentifier(_)
+                if raw().contains('\\') =>
+            {
+                // A property name may legally spell an escaped keyword.
+                probe = format!("o.{}", raw());
+                probe.as_str()
+            }
+            AstKind::JSXIdentifier(_) if raw().contains('\\') => {
+                // JSX names can also include hyphens.
+                probe = format!("<a {}/>", raw());
+                probe.as_str()
+            }
+            AstKind::StringLiteral(_) if raw().contains("\\u") || raw().contains("\\x") => raw(),
+            AstKind::NumericLiteral(_) | AstKind::BigIntLiteral(_) if needs_number_probe(raw()) => {
+                raw()
+            }
+            _ => return,
+        };
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, token, SourceType::jsx()).parse();
+        if let Some(error) = parsed.diagnostics.into_iter().next() {
+            // A trailing separator can look like EOF in the isolated probe.
+            let error = match kind {
+                AstKind::NumericLiteral(_) | AstKind::BigIntLiteral(_) => {
+                    OxcDiagnostic::error("Numeric separators must appear between digits")
+                }
+                _ => error,
+            };
+            self.diagnostics.push(error.with_label(kind.span()));
+        }
+    }
+
+    fn visit_jsx_attribute_value(&mut self, value: &JSXAttributeValue<'a>) {
+        if let JSXAttributeValue::StringLiteral(literal) = value {
+            // Quoted JSX attributes use character references instead of JS escapes.
+            self.check_entities(literal.span());
+        } else {
+            walk_jsx_attribute_value(self, value);
+        }
     }
 
     fn visit_jsx_text(&mut self, text: &JSXText<'a>) {
-        self.collect(text.span());
+        self.check_entities(text.span());
     }
 }
 
@@ -492,6 +557,75 @@ mod tests {
         assert!(output.code.is_empty());
         assert_eq!(output.diagnostics[0].code.as_str(), "FICT-PARSE");
         assert!(output.diagnostics[0].primary_span.is_some());
+    }
+
+    #[test]
+    fn rejects_lexical_errors_lost_during_typescript_lookahead() {
+        for language in [
+            OxcSourceLanguage::TypeScript,
+            OxcSourceLanguage::TypeScriptJsx,
+        ] {
+            for (source, invalid) in [
+                (r"\i<<x", r"\i"),
+                (r"let abc\q = 1; a << b;", r"abc\q"),
+                (r"const obj = { \u0030: 0 }; a << b;", r"\u0030"),
+                (r"class C { #\q; } a << 1;", r"#\q"),
+                (r#"const x = "\u"; a < (b, c);"#, r#""\u""#),
+                (r#"const x = "a\x"; a << b;"#, r#""a\x""#),
+                ("let x = 1_; a << 1;", "1_"),
+                ("let x = 1_n; a << 1;", "1_n"),
+                ("let x = 1_0e2_; a << 1;", "1_0e2_"),
+                ("let x = 1_.23; a << 1;", "1_.23"),
+            ] {
+                let output = compile_disabled(source, "input.ts", options(language));
+                assert!(output.code.is_empty(), "{source}: {}", output.code);
+                let error = &output.diagnostics[0];
+                assert_eq!(error.code.as_str(), "FICT-PARSE", "{source}");
+                if invalid.contains('_') {
+                    assert!(error.message.contains("Numeric separators"));
+                }
+                let span = error.primary_span.expect("invalid token");
+                assert_eq!(&source[span.start() as usize..span.end() as usize], invalid);
+            }
+        }
+    }
+
+    #[test]
+    fn checks_jsx_names_even_when_the_attribute_value_is_quoted() {
+        for source in [r"<bad\i/>; a << b;", r#"<div bad\i="ok"/>; a << b;"#] {
+            let output = compile_disabled(
+                source,
+                "input.tsx",
+                options(OxcSourceLanguage::TypeScriptJsx),
+            );
+            assert!(output.code.is_empty(), "{source}: {}", output.code);
+            let error = &output.diagnostics[0];
+            assert_eq!(error.code.as_str(), "FICT-PARSE");
+            let span = error.primary_span.expect("invalid JSX name");
+            assert_eq!(
+                &source[span.start() as usize..span.end() as usize],
+                r"bad\i"
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_valid_escapes_and_non_javascript_literal_contexts() {
+        let source = r#"
+            const \u0061 = [1_000, 1_000.00_1e1_0, 0xAB_CD, 0b10_10, 0o7_6];
+            const escaped = "\u0041\x42";
+            const text = tag`\x`;
+            const el = <span data-\u0061- title="\x">\u</span>;
+            const result = fn<<T>(v: T) => T>();
+            obj.\u0069f(a << 1, 1_000n, /\\x/);
+        "#;
+        let output = compile_disabled(
+            source,
+            "input.tsx",
+            options(OxcSourceLanguage::TypeScriptJsx),
+        );
+        assert!(output.diagnostics.is_empty(), "{:#?}", output.diagnostics);
+        assert!(!output.code.is_empty());
     }
 
     #[test]
