@@ -59,8 +59,9 @@ async function createServer() {
   })
 
   const port = Number(process.env.PORT || 3001)
-  app.listen(port, () => {
-    console.log(`SSR streaming example running at http://localhost:${port}`)
+  const host = process.env.FICT_SSR_HOST
+  app.listen(port, host).once('listening', () => {
+    console.log(`SSR streaming example running at http://${host ?? 'localhost'}:${port}`)
   })
 }
 

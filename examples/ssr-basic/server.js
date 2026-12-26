@@ -79,8 +79,9 @@ async function createServer() {
   })
 
   const port = process.env.PORT || 3000
-  app.listen(port, () => {
-    console.log(`Server running at http://localhost:${port}`)
+  const host = process.env.FICT_SSR_HOST
+  app.listen(port, host).once('listening', () => {
+    console.log(`Server running at http://${host ?? 'localhost'}:${port}`)
     console.log(`Mode: ${isProduction ? 'production' : 'development'}`)
   })
 }

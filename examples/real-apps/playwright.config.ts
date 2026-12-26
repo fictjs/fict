@@ -8,6 +8,8 @@ const soakMs = Math.min(
   Math.max(1_000, Number.parseInt(process.env.FICT_REAL_APP_SOAK_MS ?? '10000', 10) || 10_000),
 )
 
+const ssrEnv = { NODE_ENV: 'production', FICT_SSR_HOST: '127.0.0.1' }
+
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
@@ -40,7 +42,7 @@ export default defineConfig({
     {
       command: 'node server.js',
       cwd: fileURLToPath(new URL('../ssr-basic', import.meta.url)),
-      env: { NODE_ENV: 'production', PORT: String(realAppPorts.resumableSsr) },
+      env: { ...ssrEnv, PORT: String(realAppPorts.resumableSsr) },
       url: realAppOrigins.resumableSsr,
       reuseExistingServer: !process.env.CI,
       stdout: 'pipe',
@@ -50,7 +52,7 @@ export default defineConfig({
     {
       command: 'node server.js',
       cwd: fileURLToPath(new URL('../ssr-streaming', import.meta.url)),
-      env: { NODE_ENV: 'production', PORT: String(realAppPorts.streamingSsr) },
+      env: { ...ssrEnv, PORT: String(realAppPorts.streamingSsr) },
       url: realAppOrigins.streamingSsr,
       reuseExistingServer: !process.env.CI,
       stdout: 'pipe',

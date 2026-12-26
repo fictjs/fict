@@ -5,13 +5,14 @@ import { get as httpGet, createServer as createHttpServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 
 const exampleDir = fileURLToPath(new URL('..', import.meta.url))
+const host = '127.0.0.1'
 const startupTimeoutMs = 5_000
 const firstByteTimeoutMs = 1_500
 const responseTimeoutMs = 4_000
 
 async function findAvailablePort() {
   const probe = createHttpServer()
-  probe.listen(0, '127.0.0.1')
+  probe.listen(0, host)
   await once(probe, 'listening')
   const address = probe.address()
   if (!address || typeof address === 'string') {
@@ -74,7 +75,7 @@ function requestStreamedPage(port) {
 
     const request = httpGet(
       {
-        host: '127.0.0.1',
+        host,
         path: '/',
         port,
       },
@@ -158,6 +159,7 @@ async function run() {
     env: {
       ...process.env,
       NODE_ENV: 'production',
+      FICT_SSR_HOST: host,
       PORT: String(port),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -175,7 +177,7 @@ async function run() {
   })
 
   try {
-    await waitForServer(child, `http://localhost:${port}`)
+    await waitForServer(child, `http://${host}:${port}`)
     const response = await requestStreamedPage(port)
 
     assert.equal(response.statusCode, 200)
