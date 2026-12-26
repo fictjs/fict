@@ -62,28 +62,51 @@ fn resolve_static_alias_path_chain_with_mode(
     let mut visited = BTreeSet::new();
     visited.insert(current.clone());
     let mut chain = vec![current.clone()];
+    let mut root_chain = BTreeSet::new();
 
     while visited.len() <= aliases.len() {
         let max_length = allow_exact_alias
             .then_some(current.properties.len())
             .or_else(|| current.properties.len().checked_sub(1));
+        // A run of whole-binding rules can only prepend properties. Once
+        // the same binding recurs, repeating this run would keep growing a
+        // cursor like `p = p.next` until the unrelated alias count ran out.
+        // A more specific rule can consume the suffix and end a cycle.
+        let mut prefix = StaticAliasPath {
+            root: current.root.clone(),
+            properties: Vec::new(),
+            element_wildcard: false,
+        };
+        if let Some(binding) = current.binding_root()
+            && !current.element_wildcard
+            && let Some(source) = aliases.get(&prefix)
+            && source.binding_root().is_some()
+            && !source.element_wildcard
+            && aliases_with_root(aliases, &current.root).nth(1).is_none()
+        {
+            if !root_chain.insert(binding) {
+                break;
+            }
+        } else {
+            root_chain.clear();
+        }
+
         let replacement = max_length
             .and_then(|max_length| {
-                (0..=max_length).rev().find_map(|length| {
-                    let prefix = StaticAliasPath {
-                        root: current.root.clone(),
-                        properties: current.properties[..length].to_vec(),
-                        element_wildcard: false,
-                    };
-                    aliases.get(&prefix).map(|source| {
+                prefix
+                    .properties
+                    .extend_from_slice(&current.properties[..max_length]);
+                loop {
+                    if let Some(source) = aliases.get(&prefix) {
                         let mut resolved = source.clone();
                         resolved
                             .properties
-                            .extend_from_slice(&current.properties[length..]);
+                            .extend_from_slice(&current.properties[prefix.properties.len()..]);
                         resolved.element_wildcard |= current.element_wildcard;
-                        resolved.canonicalized()
-                    })
-                })
+                        return Some(resolved.canonicalized());
+                    }
+                    prefix.properties.pop()?;
+                }
             })
             .or_else(|| {
                 aliases_with_root(aliases, &current.root)
@@ -185,6 +208,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn cursor_cycles_do_not_expand_once_per_unrelated_alias() {
+        let root = |index| StaticAliasPath::root(SymbolId::new(index));
+        let (cursor, next) = (root(0), root(1));
+        let mut aliases = BTreeMap::from([
+            (cursor.clone(), next.clone()),
+            (next.clone(), cursor.with_property("child".into())),
+        ]);
+        let path = cursor.with_property("value".into());
+        let advanced = cursor
+            .with_property("child".into())
+            .with_property("value".into());
+        for count in [2, 65] {
+            for index in 2..count {
+                aliases.insert(root(index), root(index + 1));
+            }
+            for exact in [true, false] {
+                assert_eq!(
+                    resolve_static_alias_path_chain_with_mode(&aliases, &path, exact),
+                    [
+                        path.clone(),
+                        next.with_property("value".into()),
+                        advanced.clone()
+                    ]
+                );
+            }
+        }
+        // A longer, more specific target can still end the walk.
+        let deep = cursor
+            .with_property("child".into())
+            .with_property("child".into());
+        aliases.insert(deep, root(100));
+        assert_eq!(
+            resolve_static_alias_path(&aliases, &path),
+            root(100).with_property("value".into())
+        );
     }
 
     fn reference_chain(
