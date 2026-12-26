@@ -13481,6 +13481,12 @@ enum LocalInvocationArgumentSegment {
     },
 }
 
+#[derive(Default)]
+struct ReturnTraversal {
+    active: BTreeSet<StaticAliasPath>,
+    visits: usize,
+}
+
 #[derive(Clone)]
 struct LocalInvocationFact {
     raw_callee: Option<StaticAliasPath>,
@@ -14548,7 +14554,7 @@ impl StaticHookAliasCollector<'_> {
                         invocation.function_depth.saturating_add(1),
                     )
                     .unwrap_or_else(|| vec![LocalCallableResult::Unknown]);
-                self.resolve_local_callable_result_invocations(results, &mut BTreeSet::new(), None)
+                self.resolve_local_callable_result_invocations(results)
             } else {
                 self.local_callable_results_for_invocation(&invocation)
             };
@@ -14632,8 +14638,7 @@ impl StaticHookAliasCollector<'_> {
                         .cloned()
                 })
                 .collect::<Vec<_>>();
-            let (results, _) =
-                self.resolve_local_callable_result_invocations(results, &mut BTreeSet::new(), None);
+            let (results, _) = self.resolve_local_callable_result_invocations(results);
             let results = results
                 .into_iter()
                 .flat_map(|result| self.bind_local_callable_results(result, &invocation))
@@ -25422,13 +25427,27 @@ impl StaticHookAliasCollector<'_> {
         &self,
         invocation: &LocalInvocationFact,
     ) -> (Vec<LocalCallableResult>, bool) {
-        self.local_callable_results_for_invocation_inner(invocation, &mut BTreeSet::new())
+        self.local_callable_results_for_invocation_inner(
+            invocation,
+            &mut ReturnTraversal::default(),
+        )
     }
 
     fn resolve_local_callable_result_invocations(
         &self,
+        results: Vec<LocalCallableResult>,
+    ) -> (Vec<LocalCallableResult>, bool) {
+        self.resolve_local_callable_result_invocations_inner(
+            results,
+            &mut ReturnTraversal::default(),
+            None,
+        )
+    }
+
+    fn resolve_local_callable_result_invocations_inner(
+        &self,
         callable_results: Vec<LocalCallableResult>,
-        visiting: &mut BTreeSet<StaticAliasPath>,
+        search: &mut ReturnTraversal,
         returned_instance: Option<(&StaticAliasPath, bool)>,
     ) -> (Vec<LocalCallableResult>, bool) {
         let mut results = Vec::new();
@@ -25453,7 +25472,7 @@ impl StaticHookAliasCollector<'_> {
                         historical |= variants.len() > 1;
                         for invocation in variants {
                             let (nested_results, nested_historical) = self
-                                .local_callable_results_for_invocation_inner(&invocation, visiting);
+                                .local_callable_results_for_invocation_inner(&invocation, search);
                             historical |= nested_historical;
                             let nested_results = nested_results
                                 .into_iter()
@@ -25463,6 +25482,9 @@ impl StaticHookAliasCollector<'_> {
                                 .collect::<Vec<_>>();
                             historical |= nested_results.len() > 1;
                             results.extend(nested_results);
+                            if !self.storage_projection_fits(results.len()) {
+                                return (vec![LocalCallableResult::Unknown], true);
+                            }
                         }
                     }
                 }
@@ -25475,8 +25497,15 @@ impl StaticHookAliasCollector<'_> {
     fn local_callable_results_for_invocation_inner(
         &self,
         invocation: &LocalInvocationFact,
-        visiting: &mut BTreeSet<StaticAliasPath>,
+        search: &mut ReturnTraversal,
     ) -> (Vec<LocalCallableResult>, bool) {
+        // The active set stops a direct cycle. Even without one, two
+        // returns can recursively revisit the same callee on every level.
+        search.visits += 1;
+        if !self.storage_projection_fits(search.visits.saturating_sub(self.local_invocations.len()))
+        {
+            return (vec![LocalCallableResult::Unknown], true);
+        }
         let historical = self.invocation_requires_historical_callee(invocation);
         let callees = self.invocation_callees(invocation);
         if callees.is_empty() {
@@ -25485,7 +25514,7 @@ impl StaticHookAliasCollector<'_> {
         let mut results = Vec::new();
         let mut nested_historical = false;
         for callee in callees {
-            if !visiting.insert(callee.clone()) {
+            if !search.active.insert(callee.clone()) {
                 results.push(LocalCallableResult::Unknown);
                 continue;
             }
@@ -25501,14 +25530,15 @@ impl StaticHookAliasCollector<'_> {
             } else {
                 callable_results.push(LocalCallableResult::Unknown);
             }
-            let (resolved, resolved_historical) = self.resolve_local_callable_result_invocations(
-                callable_results,
-                visiting,
-                Some((&callee, historical)),
-            );
+            let (resolved, resolved_historical) = self
+                .resolve_local_callable_result_invocations_inner(
+                    callable_results,
+                    search,
+                    Some((&callee, historical)),
+                );
             nested_historical |= resolved_historical;
             results.extend(resolved);
-            visiting.remove(&callee);
+            search.active.remove(&callee);
         }
         (results, historical || nested_historical)
     }
@@ -26038,7 +26068,7 @@ impl StaticHookAliasCollector<'_> {
                     })
                     .unwrap_or_else(|| vec![LocalCallableResult::Unknown]);
                 self.register_returned_callable_spans(&results);
-                self.resolve_local_callable_result_invocations(results, &mut BTreeSet::new(), None)
+                self.resolve_local_callable_result_invocations(results)
             } else {
                 self.local_callable_results_for_invocation(&invocation)
             };
@@ -27177,10 +27207,7 @@ impl StaticHookAliasCollector<'_> {
                     .clone()
             }
         };
-        Some(
-            self.resolve_local_callable_result_invocations(results, &mut BTreeSet::new(), None)
-                .0,
-        )
+        Some(self.resolve_local_callable_result_invocations(results).0)
     }
 
     fn expression_is_deeply_local_literal(expression: &Expression<'_>) -> bool {
@@ -30138,12 +30165,7 @@ impl StaticHookAliasCollector<'_> {
                         )
                         .filter(|results| !results.is_empty())
                         .unwrap_or_else(|| vec![LocalCallableResult::Unknown]);
-                    self.resolve_local_callable_result_invocations(
-                        results,
-                        &mut BTreeSet::new(),
-                        None,
-                    )
-                    .0
+                    self.resolve_local_callable_result_invocations(results).0
                 } else {
                     self.local_callable_results_for_invocation(invocation).0
                 };

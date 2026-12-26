@@ -3996,6 +3996,25 @@ test('exponential projections across distinct calls stop before partial code is 
   }
 })
 
+test('returning the result of another local call bounds repeated alternatives', () => {
+  const chain = depth => {
+    let setup = 'function h0(value){return value}'
+    for (let i = 1; i <= depth; i++) {
+      setup += `function h${i}(x){return flag?h${i - 1}(x.left):h${i - 1}(x.right)}`
+    }
+    return setup + `const node=h${depth}(tree); export {node}`
+  }
+  assert.ok(transform(chain(6)).code)
+  for (const strictGuarantee of [true, false]) {
+    const result = transform(chain(12), { strictGuarantee })
+    assert.ok(!result.code)
+    assert.ok(
+      result.diagnostics.some(d => d.code === 'FICT-PASS-BUDGET' && d.severity === 'error'),
+      JSON.stringify(result.diagnostics),
+    )
+  }
+})
+
 test('storage analysis bounds repeated spread projections before copying callable aliases', () => {
   const chain = (value, depth) => {
     let setup = 'const a0=[' + value + '];'
