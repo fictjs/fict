@@ -22005,6 +22005,8 @@ impl StaticHookAliasCollector<'_> {
     ) -> Option<(StaticAliasPath, StaticAliasPath)> {
         if raw_callee.properties.last()? != method
             || callee.properties.last()? != method
+            // An own method named call, apply or bind takes ordinary arguments.
+            || self.local_callable_parameters.contains_key(callee)
             || !self.path_is_currently_intact(raw_callee)
             || !self.intact_function_method(method)
         {

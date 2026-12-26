@@ -4082,6 +4082,38 @@ test('local return values passed to another call preserve only the referenced fi
   )
 })
 
+test('local methods named call, apply and bind receive ordinary arguments', () => {
+  for (const name of ['call', 'apply', 'bind']) {
+    for (const [body, escapes] of [
+      [`const obj={${name}(x){x.data.forEach=null}};obj.${name}(tree, [])`, true],
+      [`const obj={${name}:x=>x};walk(obj.${name}(tree, []))`, true],
+      [`const obj={data:values,${name}(){this.data.forEach=null}};obj.${name}()`, true],
+      [`class Target{${name}(x){x.data.forEach=null}}const t=new Target(); t.${name}(tree)`, true],
+      [`const obj={${name}(x){x.data.forEach=null}};obj.${name}({data:[]}, tree)`, false],
+      [`const obj={${name}:x=>x};walk(obj.${name}({data:[]}, tree))`, false],
+      [
+        `walk.${name}(null, ${name === 'apply' ? '[tree]' : 'tree'})${name === 'bind' ? '()' : ''}`,
+        true,
+      ],
+    ]) {
+      const code = `import {$state} from 'fict';
+        function App(){
+          const count=$state(0), values=[], tree={data:values}
+          function walk(x){x.data.forEach=null}
+          ${body};
+          values.forEach(()=>count)
+          return count
+        }`
+      const { diagnostics } = native.analyzeSync({ filename: 'ordinary-method.ts', code })
+      assert.equal(
+        diagnostics.some(d => d.code === 'FICT-R005' && d.line === 6),
+        escapes,
+        JSON.stringify({ body, diagnostics }),
+      )
+    }
+  }
+})
+
 test('storage analysis bounds repeated spread projections before copying callable aliases', () => {
   const chain = (value, depth) => {
     let setup = 'const a0=[' + value + '];'
