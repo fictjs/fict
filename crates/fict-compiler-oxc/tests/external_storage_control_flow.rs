@@ -21,6 +21,53 @@ fn guarantee_codes(source: &str) -> Vec<String> {
 }
 
 #[test]
+fn rebinding_an_alias_does_not_store_into_its_previous_value() {
+    for (body, escapes) in [
+        ("let cur = holder; cur = local;", false),
+        ("let cur = holder.child; cur = local;", false),
+        ("let cur = holder.child; cur = { data: local };", false),
+        (
+            "let cur = holder.child; cur = cur.child; cur = cur.child; cur = local;",
+            false,
+        ),
+        (
+            "function step() { let cur = holder.child; cur = local; } step();",
+            false,
+        ),
+        ("let cur = holder.child; cur.data = local;", true),
+        ("let cur = holder.child; cur[holder.key] = local;", true),
+        (
+            "let cur = holder.child; const old = cur; cur = {}; old.data = local;",
+            true,
+        ),
+    ] {
+        let source = format!(
+            r#"
+                import {{ $state }} from 'fict';
+                function App(holder) {{
+                    const count = $state(0);
+                    const local = [];
+                    {body}
+                    local.run = () => count;
+                    return count;
+                }}
+            "#
+        );
+        let output = build_hir(&source, options(), &HirBuildOptions::default());
+        if !escapes {
+            assert!(output.hir.is_some(), "{body}: {:?}", output.diagnostics);
+        }
+        let captured = output.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code.as_str() == "FICT-R005"
+                && diagnostic.primary_span.is_some_and(|span| {
+                    &source[span.start() as usize..span.end() as usize] == "() => count"
+                })
+        });
+        assert_eq!(captured, escapes, "{body}: {:?}", output.diagnostics);
+    }
+}
+
+#[test]
 fn external_storage_follows_javascript_control_flow() {
     let cases = [
         (

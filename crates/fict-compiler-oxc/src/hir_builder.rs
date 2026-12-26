@@ -39781,10 +39781,16 @@ impl<'a> Visit<'a> for StaticHookAliasCollector<'_> {
                     Self::dynamic_data_property_key(&path).is_none()
                         && !self.local_property_is_writable(&path)
                 });
+        // Rebinding a local replaces the reference. A write through it can
+        // store a value in the previous object, even with a computed key.
         let stores_externally = assignment.operator == OxcAssignmentOperator::Assign
             && !static_descriptor_protected
             && place
                 .as_ref()
+                .filter(|place| {
+                    !matches!(place.base, PlannedPlaceBase::Binding(_))
+                        || !place.projections.is_empty()
+                })
                 .and_then(static_alias_invalidation_path)
                 .is_some_and(|path| self.alias_path_targets_external_storage(&path));
         let dynamic_data_assignment = (assignment.operator == OxcAssignmentOperator::Assign
