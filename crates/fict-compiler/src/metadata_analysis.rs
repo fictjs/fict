@@ -2,6 +2,7 @@ mod hook_branches;
 mod hook_constants;
 mod hook_layout;
 mod hook_snapshots;
+mod readers;
 use hook_branches::collect_hook_branch_shapes;
 mod reexports;
 use hook_constants::*;
@@ -140,8 +141,12 @@ pub(crate) fn run_core_with_hook_contracts(
                     continue;
                 }
                 let kind = match (member, shape.direct_accessor) {
+                    (None, Some(ReactiveExportKind::Reader)) => continue,
                     (None, Some(_)) => fict_hir::RuntimeBindingKind::Accessor,
-                    (None, None) => fict_hir::RuntimeBindingKind::Container,
+                    (None, None) if has_non_reader_member(&shape) => {
+                        fict_hir::RuntimeBindingKind::Container
+                    }
+                    (None, None) => continue,
                     (Some(_), Some(_)) => continue,
                     (Some(member), None) => {
                         let Some(property) =
@@ -149,6 +154,9 @@ pub(crate) fn run_core_with_hook_contracts(
                         else {
                             continue;
                         };
+                        if property.kind == ReactiveExportKind::Reader {
+                            continue;
+                        }
                         fict_hir::RuntimeBindingKind::HookBinding(property.kind)
                     }
                 };
@@ -303,9 +311,10 @@ fn hook_pattern_bindings(
                 continue;
             };
             if let Some(kind) = shape.direct_accessor {
-                if function
-                    .instruction_for_result(*input)
-                    .is_some_and(|i| matches!(i.kind, HirInstructionKind::Call(_)))
+                if kind != ReactiveExportKind::Reader
+                    && function
+                        .instruction_for_result(*input)
+                        .is_some_and(|i| matches!(i.kind, HirInstructionKind::Call(_)))
                 {
                     bindings.extend(pattern.declared_bindings.iter().map(|binding| {
                         fict_hir::RuntimeBindingFact {
@@ -316,7 +325,7 @@ fn hook_pattern_bindings(
                 }
                 continue;
             }
-            if hook_info_is_empty(&shape) {
+            if !has_non_reader_member(&shape) {
                 continue;
             }
             if !stable
@@ -346,6 +355,7 @@ fn hook_pattern_bindings(
                     binding: property.binding,
                     kind: properties
                         .get(&property.key)
+                        .filter(|kind| **kind != ReactiveExportKind::Reader)
                         .map_or(fict_hir::RuntimeBindingKind::SetupValue, |kind| {
                             fict_hir::RuntimeBindingKind::HookBinding(*kind)
                         }),
@@ -845,6 +855,18 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
         hooks = next;
     }
     facts.hooks = hooks;
+    for binding in readers::collect_reactive_readers(
+        &core.hir,
+        &facts.exports,
+        &facts.hooks,
+        &reassigned,
+        &aliases,
+    ) {
+        facts
+            .exports
+            .entry(binding)
+            .or_insert(ReactiveExportKind::Reader);
+    }
     for function in &core.hir.functions {
         let Some(binding) = function.binding else {
             continue;
@@ -1032,7 +1054,10 @@ fn classify_call_with_import(
         }
         Some(_) | None => import.hook_return.as_ref(),
     };
-    if let Some(kind) = hook.and_then(|hook| hook.direct_accessor) {
+    if let Some(kind) = hook
+        .and_then(|hook| hook.direct_accessor)
+        .filter(|kind| *kind != ReactiveExportKind::Reader)
+    {
         return Some(kind);
     }
     let imported = match &import.imported {
@@ -1355,7 +1380,7 @@ fn classify_hook_slot(
             // A literal that holds stores has live members, as a store does. A spread copies them.
             let mut live = false;
             let mut conflicts = |value, spread: bool| match slot(value) {
-                HookSlotShape::Plain => false,
+                HookSlotShape::Plain | HookSlotShape::Accessor(ReactiveExportKind::Reader) => false,
                 HookSlotShape::Accessor(ReactiveExportKind::Store) if !spread => {
                     live = true;
                     false
@@ -1456,7 +1481,7 @@ fn classify_hook_slot(
             if let Some(info) = hook_info_for_call(file, function, call, known_hooks) {
                 info.direct_accessor.map_or_else(
                     || {
-                        if hook_info_is_empty(&info) {
+                        if !has_non_reader_member(&info) {
                             HookSlotShape::Plain
                         } else {
                             HookSlotShape::Conflict
@@ -1484,7 +1509,23 @@ fn classify_hook_slot(
             value,
             &mut BTreeSet::new(),
         )
-        .map_or(HookSlotShape::Plain, HookSlotShape::Accessor),
+        .map_or_else(
+            || {
+                if readers::is_hook_reader_function(
+                    file,
+                    function,
+                    analysis,
+                    known_bindings,
+                    known_hooks,
+                    value,
+                ) {
+                    HookSlotShape::Accessor(ReactiveExportKind::Reader)
+                } else {
+                    HookSlotShape::Plain
+                }
+            },
+            HookSlotShape::Accessor,
+        ),
     };
     visiting.remove(&value);
     shape
@@ -1493,6 +1534,10 @@ fn classify_hook_slot(
 fn merge_hook_slots(left: HookSlotShape, right: HookSlotShape) -> HookSlotShape {
     match (left, right) {
         _ if left == right => left,
+        (HookSlotShape::Accessor(ReactiveExportKind::Reader), HookSlotShape::Plain)
+        | (HookSlotShape::Plain, HookSlotShape::Accessor(ReactiveExportKind::Reader)) => {
+            HookSlotShape::Accessor(ReactiveExportKind::Reader)
+        }
         (snapshot @ HookSlotShape::Snapshot(_), _) | (_, snapshot @ HookSlotShape::Snapshot(_)) => {
             snapshot
         }
@@ -1656,7 +1701,7 @@ fn consistent_hook_slot(
             }
         }
     }
-    if accessor.is_some() && saw_plain {
+    if accessor.is_some_and(|kind| kind != ReactiveExportKind::Reader) && saw_plain {
         conflict.get_or_insert(HookSlotShape::Conflict);
     }
     conflict.map_or(Ok(accessor), Err)
@@ -1900,6 +1945,13 @@ fn reactive_value_kind(kind: ReactiveValueKind) -> ReactiveExportKind {
 
 fn hook_info_is_empty(info: &HookReturnInfo) -> bool {
     info.object_props.is_empty() && info.array_props.is_empty() && info.direct_accessor.is_none()
+}
+
+fn has_non_reader_member(info: &HookReturnInfo) -> bool {
+    info.object_props
+        .values()
+        .chain(info.array_props.values())
+        .any(|kind| *kind != ReactiveExportKind::Reader)
 }
 
 fn imported_key(imported: &ImportedName) -> &str {

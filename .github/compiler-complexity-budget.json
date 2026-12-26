@@ -9,8 +9,8 @@
     "fileOverrideRatchetReductionLines": 10
   },
   "total": {
-    "reviewedLines": 1187,
-    "maxLines": 1210
+    "reviewedLines": 1216,
+    "maxLines": 1240
   },
   "defaultFileMaxLines": 100,
   "fileOverrides": {

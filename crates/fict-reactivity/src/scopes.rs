@@ -213,6 +213,10 @@ pub fn analyze_reactive_scopes(
                 | ImportedReactiveKind::AsyncAccessor,
             ) => Some(ReactiveBindingKind::Memo),
             ShapeSource::RuntimeBinding(fict_hir::RuntimeBindingKind::HookBinding(
+                ImportedReactiveKind::Reader,
+            ))
+            | ShapeSource::ImportedReactive(ImportedReactiveKind::Reader) => None,
+            ShapeSource::RuntimeBinding(fict_hir::RuntimeBindingKind::HookBinding(
                 ImportedReactiveKind::Store,
             ))
             | ShapeSource::ImportedReactive(ImportedReactiveKind::Store) => {
@@ -612,7 +616,9 @@ fn copies_imported_value(
                 .and_then(|import| import.resolve_reactive_member(&place.projections));
             place.projections.len() > member.map_or(1, |member| member.accessor_depth)
         }
-        ImportedReactiveKind::Resource | ImportedReactiveKind::AsyncAccessor => false,
+        ImportedReactiveKind::Resource
+        | ImportedReactiveKind::AsyncAccessor
+        | ImportedReactiveKind::Reader => false,
     }
 }
 

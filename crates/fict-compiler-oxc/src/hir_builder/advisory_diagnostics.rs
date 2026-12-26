@@ -142,8 +142,8 @@ impl Builder<'_, '_> {
         });
     }
 
-    /// The locals that hold something from the result of a hook, and the local functions that use
-    /// them. A function that a hook returns may read the state of the hook.
+    /// The locals that hold something from the result of a hook or an imported reactive reader,
+    /// and the local aliases/functions that use them.
     fn hook_result_symbols(&self, calls: &[CallFact]) -> BTreeSet<SymbolId> {
         let nodes = self.semantic.nodes();
         let mut pending: Vec<_> = calls
@@ -152,6 +152,29 @@ impl Builder<'_, '_> {
             .map(|call| (call.node, self.function_facts[call.owner.as_usize()].span))
             .collect();
         let mut symbols = BTreeSet::new();
+        let root_span = self.function_facts[0].span;
+        let reader_bindings: BTreeSet<_> = self
+            .frontend
+            .bindings
+            .iter()
+            .filter_map(|binding| {
+                let import = binding.import.as_ref()?;
+                let is_reader = import.reactive == Some(fict_hir::ImportedReactiveKind::Reader)
+                    || import
+                        .reactive_members
+                        .iter()
+                        .any(|member| member.kind == fict_hir::ImportedReactiveKind::Reader);
+                is_reader
+                    .then(|| self.old_to_new.get(&binding.id.index()).copied())
+                    .flatten()
+            })
+            .collect();
+        for (&symbol, &binding) in &self.symbol_to_binding {
+            if reader_bindings.contains(&binding) && symbols.insert(symbol) {
+                let references = self.semantic.symbol_references(symbol);
+                pending.extend(references.map(|reference| (reference.node_id(), root_span)));
+            }
+        }
         while let Some((node, home)) = pending.pop() {
             let holder = nodes
                 .ancestor_kinds(node)

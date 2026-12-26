@@ -534,7 +534,9 @@ fn local_hook_reactive_dependency(
         return false;
     };
     if path.segments.is_empty() {
-        return shape.direct_accessor.is_some();
+        return shape
+            .direct_accessor
+            .is_some_and(|kind| kind != fict_hir::ImportedReactiveKind::Reader);
     }
     if shape.direct_accessor.is_some() {
         return false;
@@ -550,7 +552,9 @@ fn local_hook_reactive_dependency(
         },
         DependencySegment::Dynamic { .. } => return false,
     };
-    shape.resolve_property(&projection).is_some()
+    shape
+        .resolve_property(&projection)
+        .is_some_and(|property| property.kind != fict_hir::ImportedReactiveKind::Reader)
 }
 
 fn initializer(function: &HirFunction, local: LocalId) -> Option<ValueId> {

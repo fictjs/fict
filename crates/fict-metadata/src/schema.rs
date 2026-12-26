@@ -108,7 +108,7 @@ impl ModuleReactiveMetadata {
         }
     }
 
-    pub(crate) fn has_resource_kind(&self) -> bool {
+    pub(crate) fn has_kind(&self, target: ReactiveExportKind) -> bool {
         self.exports
             .values()
             .chain(self.hooks.values().flat_map(|hook| {
@@ -117,7 +117,15 @@ impl ModuleReactiveMetadata {
                     .chain(hook.object_props.values())
                     .chain(hook.array_props.values())
             }))
-            .any(|kind| *kind == ReactiveExportKind::Resource)
+            .any(|kind| *kind == target)
+    }
+
+    pub(crate) fn has_resource_kind(&self) -> bool {
+        self.has_kind(ReactiveExportKind::Resource)
+    }
+
+    pub(crate) fn has_reader_kind(&self) -> bool {
+        self.has_kind(ReactiveExportKind::Reader)
     }
 
     /// Stamp each generated namespace with the earliest wire schema that can represent it.
@@ -125,14 +133,17 @@ impl ModuleReactiveMetadata {
         for child in self.namespaces.values_mut() {
             child.select_output_version();
         }
-        self.version = if !self.origins.is_empty()
-            || self.has_resource_kind()
-            || self.namespaces.values().any(|child| child.version > 1)
-        {
-            MODULE_REACTIVE_METADATA_VERSION
-        } else {
-            1
-        };
+        self.version =
+            if self.has_reader_kind() || self.namespaces.values().any(|child| child.version >= 3) {
+                MODULE_REACTIVE_METADATA_VERSION
+            } else if !self.origins.is_empty()
+                || self.has_resource_kind()
+                || self.namespaces.values().any(|child| child.version == 2)
+            {
+                2
+            } else {
+                1
+            };
     }
 
     /// Validate version, depth, and hook array-index invariants.

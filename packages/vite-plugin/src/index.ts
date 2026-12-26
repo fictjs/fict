@@ -29,6 +29,7 @@ import {
 } from '@fictjs/compiler'
 import {
   resolvePackageModuleMetadataState,
+  serializeCompatibleMetadata,
   serializeModuleReactiveMetadataV1,
   type PackageModuleMetadataResolution,
 } from '@fictjs/compiler/graph-host'
@@ -350,6 +351,7 @@ interface LibraryMetadataAsset {
   chunkFileName: string
   metadataFileName: string
   metadataV2FileName?: string
+  metadataV3FileName?: string
 }
 
 interface FictPackageMappingResult {
@@ -3675,12 +3677,20 @@ function emitLibraryMetadataAssets(
       chunkFileName: chunk.fileName,
       metadataFileName: fileName,
     }
+    if (metadata.version === 3) {
+      asset.metadataV3FileName = fileName.replace(/\.json$/, '.v3.json')
+      emitFile({
+        type: 'asset',
+        fileName: asset.metadataV3FileName,
+        source: JSON.stringify(metadata),
+      })
+    }
     if (metadata.version >= 2) {
       asset.metadataV2FileName = fileName.replace(/\.json$/, '.v2.json')
       emitFile({
         type: 'asset',
         fileName: asset.metadataV2FileName,
-        source: JSON.stringify(metadata),
+        source: serializeCompatibleMetadata(metadata, 2),
       })
     }
     assets.push(asset)
@@ -4077,6 +4087,7 @@ function applyFictPackageMappings(
   pkg: Record<string, unknown>,
   mappings: Map<string, string>,
   versionedPaths: Map<string, string>,
+  v3Paths = new Map<string, string>(),
 ): boolean {
   if (mappings.size === 0) return false
 
@@ -4117,15 +4128,20 @@ function applyFictPackageMappings(
     existingFict.exports = sortedExports(existingExports)
   }
 
-  // Remove a stale versioned entry when a rebuild no longer needs schema 2.
-  const versioned = new Map(Object.entries(publicMappings(existingFict.exportsV2)))
-  for (const [subpath, legacyPath] of mappings) {
-    const next = versionedPaths.get(legacyPath)
-    if (next) versioned.set(subpath, next)
-    else versioned.delete(subpath)
+  // Remove stale versioned entries when a rebuild no longer needs schema 2 or 3.
+  for (const [field, paths] of [
+    ['exportsV2', versionedPaths],
+    ['exportsV3', v3Paths],
+  ] as const) {
+    const versioned = new Map(Object.entries(publicMappings(existingFict[field])))
+    for (const [subpath, legacyPath] of mappings) {
+      const next = paths.get(legacyPath)
+      if (next) versioned.set(subpath, next)
+      else versioned.delete(subpath)
+    }
+    if (versioned.size) existingFict[field] = sortedExports(Object.fromEntries(versioned))
+    else delete existingFict[field]
   }
-  if (versioned.size) existingFict.exportsV2 = sortedExports(Object.fromEntries(versioned))
-  else delete existingFict.exportsV2
 
   pkg.fict = existingFict
   delete pkg.fictMetadata
@@ -4178,13 +4194,16 @@ async function writeLibraryPackageJson(
     throw new Error(message)
   }
   const versionedPaths = new Map<string, string>()
+  const v3Paths = new Map<string, string>()
   const packagePath = (file: string) =>
     toPackageJsonRelativePath(path.dirname(packageJsonPath), path.resolve(options.outDir, file))
   for (const asset of assets.values()) {
+    if (asset.metadataV3FileName)
+      v3Paths.set(packagePath(asset.metadataFileName), packagePath(asset.metadataV3FileName))
     if (asset.metadataV2FileName)
       versionedPaths.set(packagePath(asset.metadataFileName), packagePath(asset.metadataV2FileName))
   }
-  if (!applyFictPackageMappings(pkg, mappings, versionedPaths)) return
+  if (!applyFictPackageMappings(pkg, mappings, versionedPaths, v3Paths)) return
 
   await fs.writeFile(packageJsonPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8')
 }

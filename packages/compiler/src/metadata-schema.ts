@@ -16,7 +16,11 @@ function hasOnlyKeys(value: Record<string, unknown>, allowed: ReadonlySet<string
 const legacyKinds = new Set<unknown>(['signal', 'memo', 'store', 'async', 'asyncAccessor'])
 
 function isReactiveExportKind(value: unknown, version: number): boolean {
-  return legacyKinds.has(value) || (version >= 2 && value === 'resource')
+  return (
+    legacyKinds.has(value) ||
+    (version >= 2 && value === 'resource') ||
+    (version >= 3 && value === 'reader')
+  )
 }
 
 function isRecordOf(
@@ -78,17 +82,21 @@ export function isModuleReactiveMetadata(
   )
 }
 
-/** Serialize a package entry for readers of the original v1 ABI. */
-export function serializeModuleReactiveMetadataV1(metadata: ModuleReactiveMetadata): string {
-  // The only numbers in metadata are namespace envelope versions. Schema 1 has
-  // no origins, and its readers reject the resource kind.
+/** Serialize a package entry for readers of an older metadata schema ABI. */
+export function serializeCompatibleMetadata(
+  metadata: ModuleReactiveMetadata,
+  maxVersion: 1 | 2,
+): string {
   return JSON.stringify(metadata, function (key, value: unknown) {
-    if (key === 'origins' && typeof this.version === 'number' && typeof this.exports === 'object')
-      return undefined
-    if (key === 'version' && typeof value === 'number') return 1
-    return value === 'resource' ? undefined : value
+    if (maxVersion < 2 && key === 'origins' && typeof this.version === 'number') return undefined
+    if (key === 'version' && typeof value === 'number') return Math.min(value, maxVersion)
+    return value === 'reader' || (maxVersion < 2 && value === 'resource') ? undefined : value
   })
 }
+
+/** Serialize a package entry for readers of the original v1 ABI. */
+export const serializeModuleReactiveMetadataV1 = (metadata: ModuleReactiveMetadata): string =>
+  serializeCompatibleMetadata(metadata, 1)
 
 /** Parse the versioned Rust metadata protocol. Unversioned and unknown-schema payloads fail closed. */
 export function parseModuleReactiveMetadata(raw: string): ModuleReactiveMetadata | null {

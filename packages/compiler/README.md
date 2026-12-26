@@ -175,10 +175,12 @@ import {
 ```
 
 The graph host accepts only the versioned Rust metadata schema and package
-declarations under `package.json#fict`. It prefers `exportsV2` for schema 2 entries,
-which record resources and the origins of re-exported bindings. Two paths through a
-barrel then resolve to the same binding. Other entries use the original `exports` or
-`metadata` mappings.
+declarations under `package.json#fict`. It prefers `exportsV3` for schema 3 entries
+(which additionally record reactive `reader` functions so setup calls across modules
+fail closed with `FICT-R006` instead of silently freezing), then `exportsV2` for
+schema 2 entries (which record resources and the origins of re-exported bindings so
+two paths through a barrel resolve to the same binding), and falls back to `exports`
+or `metadata` for v1 entries.
 Unversioned payloads, unknown schema fields, paths outside the package, and the
 retired root `fictMetadata` declaration fail closed. It does not read or write
 source-adjacent Babel sidecars or `.fict-cache/metadata`.

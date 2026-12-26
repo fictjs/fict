@@ -279,9 +279,12 @@ same expression stays live: the hook still runs once, during setup, and JSX read
 
 Functions and getters are different from accessors. `const { total } = useCart()` with
 `total: () => sum(items)` gives you a function that reads the current value each time it runs, so
-`{total()}` in JSX is live and `const sum = total()` in setup keeps the first result (`FICT-R006`).
-Module metadata does not describe such functions, so for a hook of another module the compiler
-only reports this when the hook received a closure. Use JSX or `$memo(() => total())` there.
+`{total()}` in JSX, `$memo(() => total())`, `$effect`, event handlers, and `untrack(() => total())`
+work cleanly, while `const sum = total()` in setup keeps a one-time snapshot and reports `FICT-R006`.
+Module metadata schema 3 publishes these reactive reader functions—both for exported module helpers
+(such as `export function currentRoute() { return hash().slice(1) }`) and for hook-returned
+functions—so importing modules fail closed with the same `FICT-R006` diagnostic instead of silently
+freezing when a function is moved to another file.
 
 The result itself can have other names (`const same = cart`) and can be returned from another hook.
 It cannot be passed on as a whole, because the receiver would get accessor functions instead of

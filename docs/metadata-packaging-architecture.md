@@ -160,12 +160,16 @@ The metadata file itself uses the compiler-owned `ModuleReactiveMetadata` shape:
 }
 ```
 
-`version: 1` is the current package metadata ABI. A version is required; unknown
-versions or export kinds are rejected. Explicit async declarations add `async`
-(resolved-value surface) and `asyncAccessor` (manual callable object) kinds. A
-publisher and consumer need compatible readers for these kinds; they must not be
-relabeled as `memo`. See [async declarations](./async-declarations.md) for the call
-and alias contract. The packed Vite library smoke test exercises both kinds.
+`version: 1` is the original package metadata ABI; schema 2 adds `resource` and
+`origins` (`exportsV2`), and schema 3 adds `reader` (`exportsV3`) for exported
+functions and hook-returned functions that synchronously read reactive state so
+importing modules fail closed with `FICT-R006` instead of silently freezing
+setup snapshots. A version is required; unknown versions or export kinds are
+rejected. Explicit async declarations add `async` (resolved-value surface) and
+`asyncAccessor` (manual callable object) kinds. A publisher and consumer need
+compatible readers for these kinds; they must not be relabeled as `memo`. See
+[async declarations](./async-declarations.md) for the call and alias contract.
+The packed Vite library smoke test exercises these metadata kinds.
 
 ## Desired author experience
 

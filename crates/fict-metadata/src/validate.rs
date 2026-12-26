@@ -139,6 +139,7 @@ pub(crate) fn validate_module_metadata(
         }
 
         if (metadata.version == 1 && (metadata.has_resource_kind() || !metadata.origins.is_empty()))
+            || (metadata.version < 3 && metadata.has_reader_kind())
             || metadata
                 .namespaces
                 .values()

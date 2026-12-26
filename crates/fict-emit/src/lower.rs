@@ -624,7 +624,11 @@ fn collect_reactive_binding_sites(
                         Some(ImportedReactiveKind::AsyncAccessor) => {
                             ReactiveSlotKind::AsyncAccessor
                         }
-                        Some(ImportedReactiveKind::Store | ImportedReactiveKind::Resource)
+                        Some(
+                            ImportedReactiveKind::Store
+                            | ImportedReactiveKind::Resource
+                            | ImportedReactiveKind::Reader,
+                        )
                         | None => continue,
                     }
                 }
@@ -981,7 +985,9 @@ fn lower_function(
                 ImportedReactiveKind::Memo => ReactiveSlotKind::Memo,
                 ImportedReactiveKind::Async => ReactiveSlotKind::Async,
                 ImportedReactiveKind::AsyncAccessor => ReactiveSlotKind::AsyncAccessor,
-                ImportedReactiveKind::Store | ImportedReactiveKind::Resource => return None,
+                ImportedReactiveKind::Store
+                | ImportedReactiveKind::Resource
+                | ImportedReactiveKind::Reader => return None,
             };
             Some((
                 result,
@@ -1052,8 +1058,10 @@ fn lower_function(
                 ImportedReactiveKind::Memo => ReactiveSlotKind::Memo,
                 ImportedReactiveKind::Async => ReactiveSlotKind::Async,
                 ImportedReactiveKind::AsyncAccessor => ReactiveSlotKind::AsyncAccessor,
-                ImportedReactiveKind::Resource | ImportedReactiveKind::Store => {
-                    unreachable!("stores are not accessor slots")
+                ImportedReactiveKind::Resource
+                | ImportedReactiveKind::Store
+                | ImportedReactiveKind::Reader => {
+                    unreachable!("stores and readers are not accessor slots")
                 }
             },
             origin,
@@ -1110,8 +1118,10 @@ fn lower_function(
                     ImportedReactiveKind::Memo => ReactiveSlotKind::Memo,
                     ImportedReactiveKind::Async => ReactiveSlotKind::Async,
                     ImportedReactiveKind::AsyncAccessor => ReactiveSlotKind::AsyncAccessor,
-                    ImportedReactiveKind::Resource | ImportedReactiveKind::Store => {
-                        unreachable!("stores are not captured accessor slots")
+                    ImportedReactiveKind::Resource
+                    | ImportedReactiveKind::Store
+                    | ImportedReactiveKind::Reader => {
+                        unreachable!("stores and readers are not captured accessor slots")
                     }
                 },
                 origin,
@@ -1156,6 +1166,7 @@ fn lower_function(
                     ImportedReactiveKind::AsyncAccessor => ReactiveSlotKind::AsyncAccessor,
                     ImportedReactiveKind::Resource => ReactiveSlotKind::Resource,
                     ImportedReactiveKind::Store => ReactiveSlotKind::Store,
+                    ImportedReactiveKind::Reader => return None,
                 },
                 local.origin,
             ))
@@ -1171,6 +1182,9 @@ fn lower_function(
         else {
             continue;
         };
+        if resolved.kind == ImportedReactiveKind::Reader {
+            continue;
+        }
         imported_member_uses
             .entry((local, resolved.member_index))
             .or_insert((
@@ -1182,6 +1196,7 @@ fn lower_function(
                     ImportedReactiveKind::AsyncAccessor => ReactiveSlotKind::AsyncAccessor,
                     ImportedReactiveKind::Resource => ReactiveSlotKind::Resource,
                     ImportedReactiveKind::Store => ReactiveSlotKind::Store,
+                    ImportedReactiveKind::Reader => unreachable!("skipped above"),
                 },
                 resolved.accessor_depth,
                 instruction.origin,
@@ -4729,7 +4744,7 @@ fn reject_hook_property_mutation(
     place: &fict_hir::Place,
 ) -> Result<(), DiagnosticBundle> {
     match property.kind {
-        ImportedReactiveKind::Resource => Ok(()),
+        ImportedReactiveKind::Resource | ImportedReactiveKind::Reader => Ok(()),
         ImportedReactiveKind::Store if place.projections.len() > 1 => Ok(()),
         ImportedReactiveKind::Store => Err(DiagnosticBundle::new(vec![
             lower_error(

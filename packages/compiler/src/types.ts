@@ -74,8 +74,9 @@ export type ReactiveExportKind =
   | 'async'
   | 'asyncAccessor'
   | 'resource'
+  | 'reader'
 
-export type ModuleReactiveMetadataVersion = 1 | typeof MODULE_REACTIVE_METADATA_VERSION
+export type ModuleReactiveMetadataVersion = 1 | 2 | typeof MODULE_REACTIVE_METADATA_VERSION
 
 export interface HookReturnInfoSerializable {
   objectProps?: Record<string, ReactiveExportKind> | undefined

@@ -615,3 +615,173 @@ for (const fineGrainedDom of [true, false]) {
     })
   }
 }
+
+test('cross-module reactive reader functions and hook readers fail closed in setup instead of silently freezing', () => {
+  const router = native.transformSync({
+    filename: '/router-signal.ts',
+    options: { strictGuarantee: true },
+    code: `import { $store, $state } from 'fict'
+      import { createSignal } from 'fict/advanced'
+      export const hashSignal = createSignal('#/posts')
+      const theme = $store({ mode: 'light' })
+      export function currentRoute() { return hashSignal().slice(1) }
+      export const currentTheme = () => theme.mode
+      export function resetHash() { hashSignal('#/') }
+      export function useCart() {
+        let items = $state([1, 2])
+        return {
+          items,
+          total: () => items.length,
+          clear: () => { items = [] },
+        }
+      }
+      export function useReadOnlyCart() {
+        let items = $state([1, 2])
+        return { total: () => items.length }
+      }`,
+  })
+  assert.deepEqual(router.diagnostics, [])
+  assert.equal(router.moduleMetadata.version, 3)
+  assert.equal(router.moduleMetadata.exports.hashSignal, 'signal')
+  assert.equal(router.moduleMetadata.exports.currentRoute, 'reader')
+  assert.equal(router.moduleMetadata.exports.currentTheme, 'reader')
+  assert.equal(router.moduleMetadata.exports.resetHash, undefined)
+  assert.deepEqual(router.moduleMetadata.hooks.useCart, {
+    objectProps: { items: 'signal', total: 'reader' },
+  })
+  assert.deepEqual(router.moduleMetadata.hooks.useReadOnlyCart, {
+    objectProps: { total: 'reader' },
+  })
+
+  const barrel = native.transformSync({
+    filename: '/barrel.ts',
+    options: { strictGuarantee: true },
+    code: `export { currentRoute, useCart, useReadOnlyCart } from './router-signal'`,
+    metadata: [
+      {
+        request: './router-signal',
+        resolvedId: '/router-signal.ts',
+        status: 'resolved',
+        fingerprint: 'router-v1',
+        metadata: router.moduleMetadata,
+      },
+    ],
+  })
+  assert.deepEqual(barrel.diagnostics, [])
+  assert.equal(barrel.moduleMetadata.version, 3)
+  assert.equal(barrel.moduleMetadata.exports.currentRoute, 'reader')
+  assert.deepEqual(barrel.moduleMetadata.hooks.useCart, {
+    objectProps: { items: 'signal', total: 'reader' },
+  })
+  assert.deepEqual(barrel.moduleMetadata.hooks.useReadOnlyCart, {
+    objectProps: { total: 'reader' },
+  })
+
+  const metadata = [
+    {
+      request: './router-signal',
+      resolvedId: '/router-signal.ts',
+      status: 'resolved',
+      fingerprint: 'router-v1',
+      metadata: router.moduleMetadata,
+    },
+    {
+      request: './barrel',
+      resolvedId: '/barrel.ts',
+      status: 'resolved',
+      fingerprint: 'barrel-v1',
+      metadata: barrel.moduleMetadata,
+    },
+  ]
+
+  const compileConsumer = code =>
+    native.transformSync({
+      filename: '/Admin.tsx',
+      options: { strictGuarantee: true },
+      code,
+      metadata,
+    })
+
+  // Stale setup snapshots must fail closed with FICT-R006 across every import shape.
+  for (const [label, code] of [
+    [
+      'direct named reader',
+      `import { currentRoute } from './router-signal'
+       export function Admin() { const route = currentRoute(); return <div>{route}</div> }`,
+    ],
+    [
+      're-exported reader via barrel',
+      `import { currentRoute } from './barrel'
+       export function Admin() { const route = currentRoute(); return <div>{route}</div> }`,
+    ],
+    [
+      'aliased reader',
+      `import { currentTheme } from './router-signal'
+       export function Admin() { const read = currentTheme; const mode = read(); return <div>{mode}</div> }`,
+    ],
+    [
+      'namespace reader',
+      `import * as router from './router-signal'
+       export function Admin() { const route = router.currentRoute(); return <div>{route}</div> }`,
+    ],
+    [
+      'destructured hook reader',
+      `import { useCart } from './router-signal'
+       export function Admin() { const { total } = useCart(); const sum = total(); return <div>{sum}</div> }`,
+    ],
+    [
+      'member reader on reader-only hook via barrel',
+      `import { useReadOnlyCart } from './barrel'
+       export function Admin() { const cart = useReadOnlyCart(); const sum = cart.total(); return <div>{sum}</div> }`,
+    ],
+    [
+      'destructured reader on reader-only hook',
+      `import { useReadOnlyCart } from './router-signal'
+       export function Admin() { const { total } = useReadOnlyCart(); const sum = total(); return <div>{sum}</div> }`,
+    ],
+    [
+      'mutable snapshot of member hook reader',
+      `import { useCart } from './barrel'
+       export function Admin() { const cart = useCart(); let sum = cart.total(); sum = sum + 1; return <div>{sum}</div> }`,
+    ],
+  ]) {
+    const res = compileConsumer(code)
+    assert.ok(
+      res.diagnostics.some(d => d.code === 'FICT-R006' && d.severity === 'error'),
+      `${label}: expected FICT-R006 error, got ${JSON.stringify(res.diagnostics)}`,
+    )
+  }
+
+  // Member reader on a hook returning reactive accessors is auto-derived (stays live, never freezes).
+  const derivedMember = compileConsumer(`import { useCart } from './barrel'
+    export function Admin() { const cart = useCart(); const sum = cart.total(); return <div>{sum}</div> }`)
+  assert.deepEqual(derivedMember.diagnostics, [])
+  assert.match(derivedMember.code, /__fictUseMemo\(__fictCtx, \(\) => cart\.total\(\)\)/)
+
+  // Explicit reactive consumers, untrack snapshots, event handlers, and reader-only hook forwarding stay valid.
+  for (const [label, code] of [
+    [
+      'JSX, $memo, $effect, untrack and event handler',
+      `import { $memo, $effect, untrack } from 'fict'
+       import { currentRoute, resetHash, useCart } from './router-signal'
+       export function Admin() {
+         const { total, clear } = useCart()
+         const liveRoute = $memo(() => currentRoute())
+         const liveTotal = $memo(() => total())
+         const initial = untrack(() => currentRoute())
+         $effect(() => { console.log(currentRoute()) })
+         $effect(() => { console.log(total()) })
+         return <button onClick={() => { resetHash(); clear() }}>{currentRoute()}:{liveRoute()}:{liveTotal()}:{total()}:{initial}</button>
+       }`,
+    ],
+    [
+      'hook returning only reader functions can be forwarded as an object without false FICT-H002',
+      `import { useReadOnlyCart } from './router-signal'
+       function Summary(props: { cart: { total: () => number } }) { return <span>{props.cart.total()}</span> }
+       export function Admin() { const cart = useReadOnlyCart(); return <Summary cart={cart} /> }`,
+    ],
+  ]) {
+    const res = compileConsumer(code)
+    assert.deepEqual(res.diagnostics, [], `${label}: ${JSON.stringify(res.diagnostics)}`)
+  }
+})

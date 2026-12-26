@@ -118,6 +118,8 @@ pub enum ImportedReactiveKind {
     AsyncAccessor,
     /// Imported deep reactive store.
     Store,
+    /// Imported function or hook member that synchronously reads reactive state.
+    Reader,
 }
 
 /// One statically addressable reactive member below an imported namespace value.

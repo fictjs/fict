@@ -610,14 +610,28 @@ impl<'a> OpaqueReads<'_, '_, 'a> {
                     .any(|argument| analysis.may_hold_reader(self.alloc(argument)))
     }
 
-    /// Whether the call runs a generator, a function variable that is assigned later, or a
-    /// function taken out of a collection.
+    /// Whether the call runs a generator, a function variable that is assigned later, a
+    /// function taken out of a collection, or an imported reactive reader.
     fn runs_reader(&self, call: &CallExpression<'a>) -> bool {
         let analysis = self.analysis;
         let semantic = analysis.semantic;
+        if analysis
+            .imports
+            .is_imported_reader(semantic.scoping(), analysis.aliases, &call.callee)
+        {
+            return true;
+        }
         if let Expression::Identifier(id) = call.callee.get_inner_expression()
             && let Some(symbol) = identifier_symbol(semantic.scoping(), id)
         {
+            if analysis
+                .accessors
+                .names
+                .get(&symbol)
+                .is_some_and(|shape| shape.direct && shape.function)
+            {
+                return true;
+            }
             let declaration = semantic.symbol_declaration(symbol).kind();
             if semantic.scoping().symbol_is_mutated(symbol) {
                 return analysis.may_read(id.span)

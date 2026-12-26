@@ -51,7 +51,37 @@ impl RuntimeImports {
                     .resolve_reactive_member_path(&path.properties)
                     .map(|member| member.kind)
             })
-            .is_some_and(|kind| kind != ImportedReactiveKind::Resource)
+            .is_some_and(|kind| {
+                !matches!(
+                    kind,
+                    ImportedReactiveKind::Resource | ImportedReactiveKind::Reader
+                )
+            })
+    }
+
+    pub(super) fn is_imported_reader(
+        &self,
+        scoping: &Scoping,
+        aliases: &StaticHookAliases,
+        callee: &Expression<'_>,
+    ) -> bool {
+        let Some(raw) = static_alias_source_path(scoping, callee) else {
+            return false;
+        };
+        let path = aliases.resolve(&raw);
+        let Some(import) = path.binding_root().and_then(|root| self.0.get(&root)) else {
+            return false;
+        };
+        if path.properties.is_empty() {
+            import.reactive == Some(ImportedReactiveKind::Reader)
+        } else {
+            import
+                .resolve_reactive_member_path(&path.properties)
+                .is_some_and(|member| {
+                    member.kind == ImportedReactiveKind::Reader
+                        && member.accessor_depth == path.properties.len()
+                })
+        }
     }
 
     pub(super) fn resolve(

@@ -214,7 +214,7 @@ pub(super) fn collect_hook_branch_shapes(
                 let ObjectEntry::Property {
                     key,
                     value,
-                    kind: ObjectPropertyKind::Init,
+                    kind: ObjectPropertyKind::Init | ObjectPropertyKind::Method,
                     prototype_setter: false,
                     ..
                 } = entry
@@ -235,7 +235,8 @@ pub(super) fn collect_hook_branch_shapes(
                     PropertyKey::Index(index) => (index.to_string(), slot),
                     // Callers cannot learn which member holds the accessor.
                     PropertyKey::Computed(_) => match slot {
-                        HookSlotShape::Plain => continue,
+                        HookSlotShape::Plain
+                        | HookSlotShape::Accessor(ReactiveExportKind::Reader) => continue,
                         HookSlotShape::Accessor(_) => {
                             ("[computed key]".to_owned(), HookSlotShape::Conflict)
                         }

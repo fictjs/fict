@@ -2455,7 +2455,10 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         // before derived declarations and effect advisories are planned.
         let known: BTreeSet<_> = self.runtime_bindings.iter().map(|f| f.binding).collect();
         for (&symbol, shape) in &reactive_symbols.hook_return_shapes {
-            if shape.destructured || shape.direct && shape.imported.is_some() {
+            if !shape.has_live_accessor()
+                || shape.destructured
+                || shape.direct && shape.imported.is_some()
+            {
                 continue;
             }
             // `const session = useSession()` can be another name of a store of this module.
@@ -2658,7 +2661,9 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                     {
                         readonly_targets.push((name, resolved.kind, mutation.target_span));
                     }
-                    ImportedReactiveKind::Store | ImportedReactiveKind::Resource => {}
+                    ImportedReactiveKind::Store
+                    | ImportedReactiveKind::Resource
+                    | ImportedReactiveKind::Reader => {}
                 }
                 continue;
             }
@@ -2728,7 +2733,9 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                     {
                         readonly_targets.push((name, resolved.kind, target.span));
                     }
-                    ImportedReactiveKind::Store | ImportedReactiveKind::Resource => {}
+                    ImportedReactiveKind::Store
+                    | ImportedReactiveKind::Resource
+                    | ImportedReactiveKind::Reader => {}
                 }
             }
         }
@@ -2741,7 +2748,9 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             };
             if let Some((name, resolved)) = self.planned_imported_reactive_member(place) {
                 let exact_target = resolved.accessor_depth == place.projections.len();
-                if resolved.kind != ImportedReactiveKind::Store || exact_target {
+                if resolved.kind != ImportedReactiveKind::Reader
+                    && (resolved.kind != ImportedReactiveKind::Store || exact_target)
+                {
                     unsafe_member_operations.push((expression.span, name, "deleting"));
                 }
             }
@@ -2774,7 +2783,9 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                     "store",
                     "mutate a store property or replace the value in the exporting module",
                 ),
-                ImportedReactiveKind::Signal => unreachable!("signals remain writable"),
+                ImportedReactiveKind::Signal | ImportedReactiveKind::Reader => {
+                    unreachable!("signals remain writable and readers are not tracked here")
+                }
             };
             self.diagnostics.push(
                 Diagnostic::new(
@@ -3111,13 +3122,18 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 &source_reactive_symbols,
             ),
         );
-        reactive_symbols.extend(hook_return_shapes.keys().copied());
+        reactive_symbols.extend(
+            hook_return_shapes
+                .iter()
+                .filter(|(_, shape)| shape.has_live_accessor())
+                .map(|(&symbol, _)| symbol),
+        );
         propagate_reactive_symbols(&mut reactive_symbols, &dependencies.facts, |_| true);
         let mut escape_reactive_symbols = source_escape_reactive_symbols;
         escape_reactive_symbols.extend(
             hook_return_shapes
                 .iter()
-                .filter(|(_, shape)| shape.destructured)
+                .filter(|(_, shape)| shape.destructured && shape.has_live_accessor())
                 .map(|(symbol, _)| *symbol),
         );
         // Value snapshots passed as ordinary arguments retain the legacy props boundary.
@@ -10090,6 +10106,11 @@ impl LocalHookReturnShape {
     fn has_accessor(&self) -> bool {
         self.direct || !self.members.is_empty()
     }
+
+    fn has_live_accessor(&self) -> bool {
+        (self.direct && !self.function)
+            || self.members.iter().any(|key| !self.functions.contains(key))
+    }
 }
 
 struct LocalHookReturnCollector<'facts, 'semantic, 'reactive> {
@@ -10390,12 +10411,17 @@ fn collect_local_hook_return_shapes(
                     | fict_hir::ImportedReactiveKind::Async
             )
         };
+        let is_reader =
+            |kind: fict_hir::ImportedReactiveKind| kind == fict_hir::ImportedReactiveKind::Reader;
         Some(LocalHookReturnShape {
             direct: imported.direct_accessor.is_some(),
             imported: Some(imported.clone()),
             destructured: false,
-            function: false,
-            functions: BTreeSet::new(),
+            function: imported.direct_accessor.is_some_and(is_reader),
+            functions: members()
+                .filter(|member| is_reader(member.kind))
+                .map(|member| member.key.clone())
+                .collect(),
             value: imported.direct_accessor.is_some_and(is_value),
             members: members().map(|member| member.key.clone()).collect(),
             managed: members()
@@ -41520,7 +41546,7 @@ impl ReactiveEscapeCollector<'_, '_, '_> {
         if let Expression::Identifier(identifier) = call.callee.get_inner_expression()
             && identifier_symbol(self.scoping, identifier)
                 .and_then(|symbol| self.hook_return_shapes.get(&symbol))
-                .is_some_and(|shape| shape.direct && shape.destructured)
+                .is_some_and(|shape| shape.direct && shape.destructured && !shape.function)
             && arguments.iter().all(|argument| {
                 !argument.spread
                     && expression_primitive_result_dependencies(
@@ -43278,7 +43304,7 @@ impl ReactiveArgumentCollector<'_, '_> {
             && self
                 .hook_return_shapes
                 .get(&symbol)
-                .is_some_and(|shape| shape.members.contains(key))
+                .is_some_and(|shape| shape.members.contains(key) && !shape.functions.contains(key))
         {
             self.symbols.insert(symbol);
             return true;
@@ -43309,7 +43335,7 @@ impl<'a> Visit<'a> for ReactiveArgumentCollector<'_, '_> {
                 || self
                     .hook_return_shapes
                     .get(&symbol)
-                    .is_some_and(|shape| shape.direct))
+                    .is_some_and(|shape| shape.direct && !shape.function))
         {
             self.symbols.insert(symbol);
         }

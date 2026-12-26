@@ -12,25 +12,25 @@
     "fileOverrideRatchetReductionLines": 100
   },
   "total": {
-    "reviewedLines": 228258,
-    "maxLines": 232413,
-    "rationale": "Review at 8db04bba. Strict guarantees now follow a value from the state to the output instead of rejecting code by its syntax. That analysis lives in new OXC modules of less than 2000 lines each. Every reserve keeps its earlier size."
+    "reviewedLines": 232943,
+    "maxLines": 234500,
+    "rationale": "Added schema-3 reactive reader metadata analysis (crates/fict-compiler/src/metadata_analysis/readers.rs) and fail-closed cross-module reader checks so exported helper and hook reader functions cannot silently freeze in setup."
   },
   "defaultFileMaxLines": 2000,
   "crates": {
     "fict-compiler": {
-      "reviewedLines": 34206,
-      "maxLines": 34238,
-      "rationale": "Metadata records which hook results are computed once in setup, so importing modules see the same errors as the module itself. Control-flow diagnostics separate blocks that only assign locals from blocks with visible effects. Shallow-state validation follows state that a hook returns or a local helper changes."
+      "reviewedLines": 34629,
+      "maxLines": 34700,
+      "rationale": "Metadata records which hook results are computed once in setup and which exported or hook-returned functions synchronously read reactive state (readers.rs), so importing modules fail closed instead of silently freezing."
     },
     "fict-compiler-napi": {
       "reviewedLines": 1389,
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 154623,
-      "maxLines": 158778,
-      "rationale": "The frontend owns the sources, so it proves whether an output stays live: reassigned locals, containers that setup edits, closures that setup or other code keeps, late reads in effects, hook results that lose their accessors, and refs of missing elements. New modules, one per question, hold 11.9 of the 14.5 thousand added lines."
+      "reviewedLines": 158781,
+      "maxLines": 159000,
+      "rationale": "The frontend owns the sources, so it proves whether an output stays live: reassigned locals, containers that setup edits, closures that setup or other code keeps, late reads in effects, hook results that lose their accessors, refs of missing elements, and fail-closed imported reactive readers."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,
@@ -41,19 +41,19 @@
       "maxLines": 750
     },
     "fict-emit": {
-      "reviewedLines": 12990,
-      "maxLines": 13022,
-      "rationale": "Lowering repeats component blocks that only assign locals as one memo, checks which hook results keep their accessors, and emits the runtime helpers that start effects after the mount."
+      "reviewedLines": 13034,
+      "maxLines": 13070,
+      "rationale": "Lowering repeats component blocks that only assign locals as one memo, checks which hook results keep their accessors, emits post-mount effect helpers, and ignores non-slot reactive reader metadata entries."
     },
     "fict-hir": {
-      "reviewedLines": 7488,
-      "maxLines": 7520,
-      "rationale": "HIR carries the liveness facts of a file from the frontend to validation and lowering: derivation plans, live regions and known edits. It also classifies the built-in methods that only read their receiver."
+      "reviewedLines": 7520,
+      "maxLines": 7560,
+      "rationale": "HIR carries the liveness facts of a file from the frontend to validation and lowering, classifies built-in read-only methods, and includes the Reader imported metadata kind."
     },
     "fict-metadata": {
-      "reviewedLines": 610,
-      "maxLines": 648,
-      "rationale": "Reviewed source and tests to retain reactive bindings across same-origin star exports. Existing per-file ceilings and maintenance reserve are retained."
+      "reviewedLines": 657,
+      "maxLines": 695,
+      "rationale": "Reviewed source and tests for schema-3 reactive reader metadata and same-origin star exports. Existing per-file ceilings and maintenance reserve are retained."
     },
     "fict-reactivity": {
       "reviewedLines": 13848,
@@ -117,10 +117,10 @@
       "rationale": "Keep pass scheduling coverage bounded while stage contracts are moved beside their owning implementations."
     },
     "crates/fict-emit/src/lower.rs": {
-      "reviewedLines": 4694,
-      "maxLines": 4850,
+      "reviewedLines": 4860,
+      "maxLines": 4920,
       "owner": "EmitIR lowering",
-      "rationale": "Limit the central lowering dispatcher while syntax-family lowering is extracted into focused modules."
+      "rationale": "Limit the central lowering dispatcher while syntax-family lowering is extracted into focused modules; accounts for exhaustive Reader match arms."
     }
   }
 }

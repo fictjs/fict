@@ -40,7 +40,8 @@ describe('@fictjs/compiler/graph-host', () => {
     const { parseModuleReactiveMetadata } = await import('../src/graph-host')
 
     expect(parseModuleReactiveMetadata('{"exports":{}}')).toBeNull()
-    expect(parseModuleReactiveMetadata('{"version":3,"exports":{}}')).toBeNull()
+    expect(parseModuleReactiveMetadata('{"version":4,"exports":{}}')).toBeNull()
+    expect(parseModuleReactiveMetadata('{"version":2,"exports":{"read":"reader"}}')).toBeNull()
     expect(parseModuleReactiveMetadata('{"version":1,"exports":{},"legacy":true}')).toBeNull()
   })
 
@@ -91,6 +92,7 @@ describe('@fictjs/compiler/graph-host', () => {
         fict: {
           exports: { './hooks?raw': './plain.json', './hooks#typed': './plain.json' },
           exportsV2: { './hooks#typed': './resource.json', './hooks': './signal.json' },
+          exportsV3: { './hooks#v3': './reader.json' },
         },
       }),
     )
@@ -98,6 +100,7 @@ describe('@fictjs/compiler/graph-host', () => {
       plain: { version: 1, exports: {} },
       resource: { version: 2, exports: { value: 'resource' } },
       signal: { version: 2, exports: { value: 'signal' } },
+      reader: { version: 3, exports: { read: 'reader' } },
     }))
       await writeFile(path.join(pkg, file + '.json'), JSON.stringify(metadata))
 
@@ -106,6 +109,9 @@ describe('@fictjs/compiler/graph-host', () => {
       expect(resolve('library/hooks?raw', importer, options)?.exports).toEqual({})
       expect(resolve('library/hooks#typed', importer, options)?.exports).toEqual({
         value: 'resource',
+      })
+      expect(resolve('library/hooks#v3', importer, options)?.exports).toEqual({
+        read: 'reader',
       })
       expect(resolve('library/hooks?other', importer, options)?.exports).toEqual({
         value: 'signal',
@@ -427,7 +433,8 @@ describe('@fictjs/compiler/graph-host', () => {
   it.each([
     {},
     { exports: {} },
-    { version: 3, exports: {} },
+    { version: 4, exports: {} },
+    { version: 2, exports: { read: 'reader' } },
     { version: 1, exports: {}, unknown: true },
     { version: 1, exports: { count: 'unknown' } },
     { version: 1, exports: {}, hooks: { useCount: { arrayProps: { '01': 'signal' } } } },

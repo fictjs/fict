@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   parseModuleReactiveMetadata,
   resolvePackageModuleMetadata,
+  serializeCompatibleMetadata,
   serializeModuleReactiveMetadataV1,
 } from '../src/graph-host'
 
@@ -85,17 +86,33 @@ describe('native module metadata safety', () => {
     }
   })
 
-  it('projects only resource facts out of v1 namespaces, hook fields and tuple slots', () => {
+  it('projects v3 reader and v2 resource facts down for v2 and v1 readers', () => {
     const facts = {
+      version: 3,
+      exports: {
+        resource: 'signal',
+        api: 'resource',
+        currentRoute: 'reader',
+        ['__proto__']: 'memo',
+      },
+      hooks: {
+        useTuple: { arrayProps: { 0: 'resource', 1: 'store', 2: 'reader' } },
+        useObject: { objectProps: { version: 'async', api: 'resource', total: 'reader' } },
+        useApi: { directAccessor: 'resource' },
+        useReader: { directAccessor: 'reader' },
+      },
+    } as const
+    const full = { ...facts, namespaces: { library: facts } }
+    const v2 = {
       version: 2,
       exports: { resource: 'signal', api: 'resource', ['__proto__']: 'memo' },
       hooks: {
         useTuple: { arrayProps: { 0: 'resource', 1: 'store' } },
         useObject: { objectProps: { version: 'async', api: 'resource' } },
         useApi: { directAccessor: 'resource' },
+        useReader: {},
       },
-    } as const
-    const full = { ...facts, namespaces: { library: facts } }
+    }
     const legacy = {
       version: 1,
       exports: { resource: 'signal', ['__proto__']: 'memo' },
@@ -103,13 +120,19 @@ describe('native module metadata safety', () => {
         useTuple: { arrayProps: { 1: 'store' } },
         useObject: { objectProps: { version: 'async' } },
         useApi: {},
+        useReader: {},
       },
     }
     expect(parseModuleReactiveMetadata(JSON.stringify(full))).toEqual(full)
+    expect(parseModuleReactiveMetadata(serializeCompatibleMetadata(full, 2))).toEqual({
+      ...v2,
+      namespaces: { library: v2 },
+    })
     expect(parseModuleReactiveMetadata(serializeModuleReactiveMetadataV1(full))).toEqual({
       ...legacy,
       namespaces: { library: legacy },
     })
+    expect(parseModuleReactiveMetadata(JSON.stringify({ ...facts, version: 2 }))).toBeNull()
     expect(parseModuleReactiveMetadata(JSON.stringify({ ...facts, version: 1 }))).toBeNull()
   })
 
@@ -120,7 +143,7 @@ describe('native module metadata safety', () => {
       '[]',
       JSON.stringify({ exports: {} }),
       JSON.stringify({ version: null, exports: {} }),
-      JSON.stringify({ version: 3, exports: {} }),
+      JSON.stringify({ version: 4, exports: {} }),
       JSON.stringify({ version: 1, exports: {}, legacy: true }),
       JSON.stringify({ version: 1, exports: null }),
       JSON.stringify({ version: 1, exports: { value: 'effect' } }),
@@ -224,7 +247,8 @@ describe('native module metadata safety', () => {
 
     for (const payload of [
       { version: 1, exports: null },
-      { version: 3, exports: {} },
+      { version: 4, exports: {} },
+      { version: 2, exports: { read: 'reader' } },
       { version: 1, exports: { value: 'effect' } },
       {
         version: 1,

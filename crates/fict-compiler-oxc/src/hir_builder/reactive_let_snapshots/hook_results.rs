@@ -26,7 +26,8 @@ impl<'a> LetSnapshots<'_, 'a> {
                 || self
                     .accessors
                     .calls
-                    .contains_key(&(call.span.start, call.span.end)))
+                    .get(&(call.span.start, call.span.end))
+                    .is_some_and(LocalHookReturnShape::has_live_accessor))
     }
 
     /// Whether the call is a hook that runs once, whatever its setup reads. The compiler repeats a
@@ -181,12 +182,26 @@ impl<'a> LetSnapshots<'_, 'a> {
             || self.opaque_body(function)
     }
 
-    /// Whether the call gives a function that reads state to a hook of another file. The functions
-    /// and getters of its result can run that function.
+    /// Whether the call gives a function that reads state to a hook of another file, or returns a
+    /// reader function declared in module metadata.
     fn outside_hook_reads(&self, call: &'a CallExpression<'a>, keys: &[String]) -> bool {
-        self.hooks.contains(&source_span(call.span))
-            && !self.stays_live(call, keys)
-            && self.receives_readers(&call.arguments)
+        !self.stays_live(call, keys)
+            && (self.is_reader_member(call, keys)
+                || self.hooks.contains(&source_span(call.span))
+                    && self.receives_readers(&call.arguments))
+    }
+
+    fn is_reader_member(&self, call: &CallExpression<'a>, keys: &[String]) -> bool {
+        self.accessors
+            .calls
+            .get(&(call.span.start, call.span.end))
+            .is_some_and(|shape| {
+                if keys.is_empty() {
+                    shape.direct && shape.function
+                } else {
+                    keys.last().is_some_and(|key| shape.functions.contains(key))
+                }
+            })
     }
 
     pub(super) fn receives_readers(&self, arguments: &'a [Argument<'a>]) -> bool {
