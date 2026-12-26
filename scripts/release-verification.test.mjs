@@ -424,6 +424,14 @@ test('native bundler typechecks wait for compiler declarations in clean checkout
   }
 })
 
+test('Vite plugin tests build the fict package used by the declaration HMR fixture', () => {
+  for (const task of ['test', 'test:coverage']) {
+    const config = turboConfig.tasks[`@fictjs/vite-plugin#${task}`]
+    assert.ok(config?.dependsOn.includes('fict#build'), task)
+    assert.ok(config.dependsOn.includes('build'), task)
+  }
+})
+
 test('CI and release verification share the complete pinned Rust workspace gate', () => {
   assert.match(rootPackage.scripts.precommit, /pnpm test:strict-guarantee/)
   assert.equal(

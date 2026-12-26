@@ -59,6 +59,14 @@
       "dependsOn": ["@fictjs/compiler#build"],
       "outputs": []
     },
+    "@fictjs/vite-plugin#test": {
+      "dependsOn": ["build", "fict#build"],
+      "cache": false
+    },
+    "@fictjs/vite-plugin#test:coverage": {
+      "dependsOn": ["build", "fict#build"],
+      "outputs": ["coverage/**"]
+    },
     "@fictjs/webpack-plugin#typecheck": {
       "dependsOn": ["@fictjs/compiler#build"],
       "outputs": []
