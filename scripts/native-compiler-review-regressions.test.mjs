@@ -4222,6 +4222,60 @@ test('default arguments stop before emitting exponentially many nested field pat
   }
 })
 
+test('defaults inside destructured parameters follow the supplied fields at each call', () => {
+  for (const [effect, callback] of [
+    ['n.data.forEach=null', 'values.forEach(()=>count)'],
+    ['unknown(n.data)', 'values.forEach(()=>count)'],
+    ['sink.kept=n.data', 'values.run=()=>count'],
+  ]) {
+    for (const [params, body, escapes] of [
+      ['{n=tree}', 'visit({})', true],
+      ['{n=tree}', 'visit({n:undefined})', true],
+      ['{n=tree}', 'visit({n:null})', false],
+      ['{n=tree}', 'visit({n:{data:[]}})', false],
+      ['{n=tree}', 'visit({n:{data:[]},...{n:undefined}})', true],
+      ['{n=tree}', 'visit({...{n:undefined},n:{data:[]}})', false],
+      ['[n=tree]', 'visit([])', true],
+      ['[n=tree]', 'visit([undefined])', true],
+      ['[n=tree]', 'visit([,tree])', true],
+      ['[n=tree]', 'visit([... [{data:[]}]])', false],
+      ['[a,...[n=tree]]', 'visit([1])', true],
+      ['...[n=tree]', 'visit()', true],
+      ['{inner:{n=tree}}', 'visit({inner:{}})', true],
+      ['{inner:{n=tree}}', 'visit({inner:{n:{data:[]}}})', false],
+      ['{n=tree}={n:{data:[]}}', 'visit()', false],
+      ['{n=tree}={n:{data:[]}}', 'visit({})', true],
+      ['{child:n=tree}', 'visit({})', true],
+      ['{child:{n}={n:tree}}', 'visit({})', true],
+      ['x,{n=x}', 'visit(tree,{})', true],
+      ['x,{n=x}', 'visit(tree,{n:{data:[]}});visit({data:[]},{})', false],
+      ['{n=tree}', 'visit.call(null,{})', true],
+      ['{n=tree}', 'visit.apply(null,[{}])', true],
+      ['{n=tree}', 'const arg={n:{}};delete arg.n;visit(arg)', true],
+      ['{n=tree}', 'const arg={};arg.n={data:[]};visit(arg)', false],
+      ['{n=tree}', 'void visit', false],
+      ['n', 'function get({n=tree}){return n}visit(get({}))', true],
+      ['n', 'function get({n=tree}){return n}visit(get({n:{data:[]}}))', false],
+    ]) {
+      const code = `import {$state} from 'fict'
+        function App(sink,flag){
+          const count=$state(0),values=[],tree={data:values}
+          let current=tree
+          function visit(${params}){if(n){${effect}}}
+          ${body};
+          ${callback};
+          return count
+        }`
+      const { diagnostics } = native.analyzeSync({ filename: 'destructured-defaults.ts', code })
+      assert.equal(
+        diagnostics.some(d => d.code === 'FICT-R005' && d.line === 7),
+        escapes,
+        JSON.stringify({ params, body, effect, diagnostics }),
+      )
+    }
+  }
+})
+
 test('storage analysis bounds repeated spread projections before copying callable aliases', () => {
   const chain = (value, depth) => {
     let setup = 'const a0=[' + value + '];'

@@ -12881,9 +12881,149 @@ struct StoredSpreadAliasSource {
     source: StaticAliasPath,
 }
 
+// For a literal, remember which fields may supply a value even if they have
+// no alias source. A later `undefined` in a spread replaces a prior value.
+#[derive(Default)]
+struct ArgumentFields(BTreeMap<String, Option<Self>>);
+
+struct ParameterDefault {
+    path: Vec<String>,
+    sources: Vec<LocalInvocationArgument>,
+    fields: Option<ArgumentFields>,
+}
+
+impl StaticHookAliasCollector<'_> {
+    fn attach_parameter_default(
+        &self,
+        bindings: &mut [LocalCallableParameter],
+        path: &[String],
+        value: &Expression<'_>,
+    ) {
+        let mut sources = Vec::new();
+        let prefix = path
+            .iter()
+            .cloned()
+            .map(LocalInvocationSourceComponent::Exact)
+            .collect::<Vec<_>>();
+        self.collect_local_invocation_value_sources(value, &prefix, &mut sources);
+        let default = Arc::new(ParameterDefault {
+            path: path.to_vec(),
+            sources,
+            fields: self.argument_fields(value),
+        });
+        for binding in bindings {
+            binding.defaults.push(default.clone());
+        }
+    }
+
+    fn argument_fields(&self, value: &Expression<'_>) -> Option<ArgumentFields> {
+        let mut fields = ArgumentFields::default();
+        let insert = |fields: &mut ArgumentFields, name: String, value: &Expression<'_>| {
+            if self.local_getter_expression_definedness(value)
+                == LocalGetterResultDefinedness::Undefined
+            {
+                fields.0.insert(name, None);
+            } else {
+                fields
+                    .0
+                    .insert(name, Some(self.argument_fields(value).unwrap_or_default()));
+            }
+        };
+        match value.get_inner_expression() {
+            Expression::ObjectExpression(object) => {
+                for property in &object.properties {
+                    match property {
+                        OxcObjectPropertyKind::ObjectProperty(p) => {
+                            if let Some(name) = p.key.static_name() {
+                                insert(&mut fields, name.into_owned(), &p.value)
+                            }
+                        }
+                        OxcObjectPropertyKind::SpreadProperty(p) => {
+                            if let Some(more) = self.argument_fields(&p.argument) {
+                                fields.0.extend(more.0)
+                            }
+                        }
+                    }
+                }
+            }
+            Expression::ArrayExpression(array) => {
+                let mut values = Vec::new();
+                if !collect_static_array_destructuring_values(array, &mut values) {
+                    return None;
+                }
+                for (i, value) in values.into_iter().enumerate() {
+                    if let Some(value) = value {
+                        insert(&mut fields, i.to_string(), value);
+                    }
+                }
+            }
+            _ => return None,
+        }
+        Some(fields)
+    }
+
+    fn selected_parameter_default<'a>(
+        &self,
+        invocation: &LocalInvocationFact,
+        parameter: &'a LocalCallableParameter,
+        target: usize,
+        missing: bool,
+    ) -> Option<&'a [LocalInvocationArgument]> {
+        if parameter.defaults.is_empty() {
+            return None;
+        }
+        let segment = invocation.arguments.get(target);
+        let mut fields = match segment {
+            Some(LocalInvocationArgumentSegment::Literal(_, fields)) => Some(&**fields),
+            _ => None,
+        };
+        let mut selected = None;
+        let mut depth = 0;
+        // Binding patterns collect inner defaults first. Evaluate from the
+        // outside in, switching to the selected initializer for nested paths.
+        for default in parameter.defaults.iter().rev() {
+            let path = &default.path[depth..];
+            let absent = if path.is_empty() {
+                missing
+            } else if let Some(entries) = fields {
+                let mut node = Some(entries);
+                for key in path {
+                    node = node.and_then(|fields| fields.0.get(key)?.as_ref());
+                }
+                node.is_none()
+            } else if let Some(LocalInvocationArgumentSegment::Fixed(values)) = segment
+                && let [value] = values.as_slice()
+            {
+                let mut property = value.resolved.clone();
+                let (key, parent) = path.split_last()?;
+                property.properties.extend_from_slice(parent);
+                let missing_property = invocation
+                    .external_storage_context
+                    .snapshot
+                    .as_ref()
+                    .and_then(|snap| snap.structured_own_properties.get(&property))
+                    .is_some_and(|fields| !fields.contains(key));
+                property.properties.push(key.clone());
+                missing_property
+                    || self
+                        .resolved_local_default_definedness(&property)
+                        .is_some_and(|(d, _)| d == LocalGetterResultDefinedness::Undefined)
+            } else {
+                false
+            };
+            if absent {
+                selected = Some(default.sources.as_slice());
+                fields = default.fields.as_ref();
+                depth = default.path.len();
+            }
+        }
+        selected
+    }
+}
+
 #[derive(Clone)]
 struct LocalCallableParameter {
-    default: Option<Arc<[LocalInvocationArgument]>>,
+    defaults: Vec<Arc<ParameterDefault>>,
     index: usize,
     symbol: SymbolId,
     properties: Vec<String>,
@@ -13487,6 +13627,7 @@ fn exclude_invocation_source_property(
 
 #[derive(Clone)]
 enum LocalInvocationArgumentSegment {
+    Literal(Vec<LocalInvocationArgument>, Arc<ArgumentFields>),
     MayDefault(Vec<LocalInvocationArgument>),
     Fixed(Vec<LocalInvocationArgument>),
     Spread {
@@ -13591,7 +13732,8 @@ impl LocalInvocationFact {
         let mut matches = Vec::new();
         for segment in arguments {
             match segment {
-                LocalInvocationArgumentSegment::Fixed(arguments)
+                LocalInvocationArgumentSegment::Literal(arguments, _)
+                | LocalInvocationArgumentSegment::Fixed(arguments)
                 | LocalInvocationArgumentSegment::MayDefault(arguments) => {
                     if target == position || (uncertain && target > position) {
                         undefined |=
@@ -13646,7 +13788,8 @@ impl LocalInvocationFact {
         let mut arguments = Vec::new();
         for segment in &self.arguments {
             match segment {
-                LocalInvocationArgumentSegment::MayDefault(fixed)
+                LocalInvocationArgumentSegment::Literal(fixed, _)
+                | LocalInvocationArgumentSegment::MayDefault(fixed)
                 | LocalInvocationArgumentSegment::Fixed(fixed) => {
                     if remaining_offset > 0 {
                         remaining_offset -= 1;
@@ -16016,7 +16159,7 @@ impl StaticHookAliasCollector<'_> {
         let mut bindings = Vec::new();
         for (index, parameter) in parameters.items.iter().enumerate() {
             let start = bindings.len();
-            Self::collect_local_callable_parameter_bindings(
+            self.collect_local_callable_parameter_bindings(
                 &parameter.pattern,
                 index,
                 &[],
@@ -16024,15 +16167,11 @@ impl StaticHookAliasCollector<'_> {
                 &mut bindings,
             );
             if let Some(value) = &parameter.initializer {
-                let default: Arc<[LocalInvocationArgument]> =
-                    self.collect_local_invocation_value_arguments(value).into();
-                for binding in &mut bindings[start..] {
-                    binding.default = Some(default.clone());
-                }
+                self.attach_parameter_default(&mut bindings[start..], &[], value);
             }
         }
         if let Some(rest) = &parameters.rest {
-            Self::collect_local_callable_parameter_bindings(
+            self.collect_local_callable_parameter_bindings(
                 &rest.rest.argument,
                 parameters.items.len(),
                 &[],
@@ -18671,13 +18810,14 @@ impl StaticHookAliasCollector<'_> {
         };
         let (mut arguments, missing) =
             LocalInvocationFact::arguments_at(&invocation.arguments, target);
-        if !missing {
+        let Some(default) = self.selected_parameter_default(invocation, parameter, target, missing)
+        else {
             return arguments;
-        }
-        let mut pending = parameter
-            .default
+        };
+        let mut pending = default
             .iter()
-            .flat_map(|sources| sources.iter().cloned().map(|arg| (arg, index)))
+            .cloned()
+            .map(|arg| (arg, index))
             .collect::<Vec<_>>();
         let mut visits = 0usize;
         while let Some((mut source, before)) = pending.pop() {
@@ -18725,7 +18865,12 @@ impl StaticHookAliasCollector<'_> {
                 Some(value)
             };
             arguments.extend(actual.into_iter().filter_map(project));
-            if omitted && let Some(default) = &previous.default {
+            if let Some(default) = self.selected_parameter_default(
+                invocation,
+                previous,
+                index + invocation.argument_offset,
+                omitted,
+            ) {
                 pending.extend(
                     default
                         .iter()
@@ -18762,7 +18907,9 @@ impl StaticHookAliasCollector<'_> {
                 may_default(expression)
             };
         let values = self.collect_local_invocation_value_arguments(expression);
-        if optional {
+        if let Some(fields) = self.argument_fields(expression) {
+            LocalInvocationArgumentSegment::Literal(values, Arc::new(fields))
+        } else if optional {
             LocalInvocationArgumentSegment::MayDefault(values)
         } else {
             LocalInvocationArgumentSegment::Fixed(values)
@@ -22167,6 +22314,7 @@ impl StaticHookAliasCollector<'_> {
     // and formal-rest patterns. Only the first component after a rest needs
     // to be translated back into the original argument list or container.
     fn collect_local_callable_parameter_bindings(
+        &self,
         pattern: &BindingPattern<'_>,
         index: usize,
         properties: &[String],
@@ -22206,7 +22354,7 @@ impl StaticHookAliasCollector<'_> {
                     }
                 }
             }
-            Self::collect_local_callable_parameter_bindings(
+            self.collect_local_callable_parameter_bindings(
                 pattern,
                 index,
                 &path,
@@ -22218,7 +22366,7 @@ impl StaticHookAliasCollector<'_> {
             BindingPattern::BindingIdentifier(binding) => {
                 if let Some(symbol) = binding.symbol_id.get() {
                     bindings.push(LocalCallableParameter {
-                        default: None,
+                        defaults: Vec::new(),
                         index,
                         symbol,
                         properties: properties.to_vec(),
@@ -22227,13 +22375,15 @@ impl StaticHookAliasCollector<'_> {
                 }
             }
             BindingPattern::AssignmentPattern(value) => {
-                Self::collect_local_callable_parameter_bindings(
+                let start = bindings.len();
+                self.collect_local_callable_parameter_bindings(
                     &value.left,
                     index,
                     properties,
                     source,
                     bindings,
-                )
+                );
+                self.attach_parameter_default(&mut bindings[start..], properties, &value.right);
             }
             BindingPattern::ObjectPattern(object) => {
                 for field in &object.properties {
@@ -22250,7 +22400,7 @@ impl StaticHookAliasCollector<'_> {
                         .filter_map(|p| p.key.static_name())
                         .map(|name| name.into_owned())
                         .collect();
-                    Self::collect_local_callable_parameter_bindings(
+                    self.collect_local_callable_parameter_bindings(
                         &rest.argument,
                         index,
                         properties,
@@ -22283,7 +22433,7 @@ impl StaticHookAliasCollector<'_> {
                         Source::Direct => (index, Source::ArrayRest { offset: length }),
                         Source::ObjectRest { .. } => return,
                     };
-                    Self::collect_local_callable_parameter_bindings(
+                    self.collect_local_callable_parameter_bindings(
                         &rest.argument,
                         start,
                         properties,
@@ -31654,141 +31804,40 @@ impl StaticHookAliasCollector<'_> {
             })
     }
 
-    fn collect_binding_default_initializer(
-        &mut self,
-        pattern: &BindingPattern<'_>,
-        initializer: &Expression<'_>,
-    ) {
-        if let Some(target) = Self::binding_pattern_alias_target(pattern) {
-            self.collect_initializer(target, initializer);
-        } else if let Some(source) = self.alias_source_path(initializer) {
-            self.collect_pattern_initializer(pattern, &source);
-        }
-    }
-
-    fn collect_assignment_default_initializer(
-        &mut self,
-        target: &AssignmentTarget<'_>,
-        initializer: &Expression<'_>,
-    ) {
-        if let Some(target) = self.assignment_alias_target(target) {
-            self.collect_initializer(target, initializer);
-        } else if let Some(source) = self.alias_source_path(initializer) {
-            self.collect_assignment_target_initializer(target, &source);
-        }
-    }
-
-    fn collect_known_binding_default(
-        &mut self,
-        property: StaticAliasPath,
-        default: &AssignmentPattern<'_>,
-    ) -> bool {
-        let Some((definedness, getter)) = self.resolved_local_default_definedness(&property) else {
-            return false;
-        };
-        let target = Self::binding_pattern_alias_target(&default.left);
-        match definedness {
-            LocalGetterResultDefinedness::Defined => {
-                if getter {
-                    self.record_local_getter_read(property, target);
-                } else {
-                    self.collect_pattern_initializer(&default.left, &property);
-                }
-                self.record_unexecuted_expression(&default.right);
-            }
-            LocalGetterResultDefinedness::Undefined => {
-                if getter {
-                    self.record_local_getter_invocation(property);
-                }
-                self.collect_binding_default_initializer(&default.left, &default.right);
-            }
-            LocalGetterResultDefinedness::Unknown => {
-                if !getter {
-                    return false;
-                }
-                if let Some(target) = target {
-                    self.record_local_getter_read(property, Some(target.clone()));
-                    self.collect_binding_default_initializer(&default.left, &default.right);
-                    self.mark_alias_target_ambiguous(target);
-                } else {
-                    self.record_local_getter_invocation(property);
-                }
-            }
-        }
-        true
-    }
-
-    fn collect_known_assignment_default(
-        &mut self,
-        property: StaticAliasPath,
-        target: &AssignmentTarget<'_>,
-        default: &Expression<'_>,
-    ) -> bool {
-        let Some((definedness, getter)) = self.resolved_local_default_definedness(&property) else {
-            return false;
-        };
-        let alias_target = self.assignment_alias_target(target);
-        match definedness {
-            LocalGetterResultDefinedness::Defined => {
-                if getter {
-                    self.record_local_getter_read(property, alias_target);
-                } else {
-                    self.collect_assignment_target_initializer(target, &property);
-                }
-                self.record_unexecuted_expression(default);
-            }
-            LocalGetterResultDefinedness::Undefined => {
-                if getter {
-                    self.record_local_getter_invocation(property);
-                }
-                self.collect_assignment_default_initializer(target, default);
-            }
-            LocalGetterResultDefinedness::Unknown => {
-                if !getter {
-                    return false;
-                }
-                if let Some(alias_target) = alias_target {
-                    self.record_local_getter_read(property, Some(alias_target.clone()));
-                    self.collect_assignment_default_initializer(target, default);
-                    self.mark_alias_target_ambiguous(alias_target);
-                } else {
-                    self.record_local_getter_invocation(property);
-                }
-            }
-        }
-        true
-    }
-
-    fn collect_known_assignment_identifier_default(
+    // Outside a getter, bindings and assignment targets differ only in
+    // how to initialize the selected target from a known property.
+    fn collect_known_default(
         &mut self,
         property: StaticAliasPath,
         target: Option<StaticAliasPath>,
         default: &Expression<'_>,
+        assign: impl FnOnce(&mut Self, StaticAliasPath),
     ) -> bool {
+        use LocalGetterResultDefinedness as State;
         let Some((definedness, getter)) = self.resolved_local_default_definedness(&property) else {
             return false;
         };
         match definedness {
-            LocalGetterResultDefinedness::Defined => {
+            State::Defined => {
                 if getter {
                     self.record_local_getter_read(property, target);
-                } else if let Some(target) = target {
-                    self.insert_alias(target, property);
+                } else {
+                    assign(self, property);
                 }
                 self.record_unexecuted_expression(default);
             }
-            LocalGetterResultDefinedness::Undefined => {
+            State::Undefined => {
                 if getter {
                     self.record_local_getter_invocation(property);
                 }
                 if let Some(target) = target {
                     self.collect_initializer(target, default);
+                } else if let Some(source) = self.alias_source_path(default) {
+                    assign(self, source);
                 }
             }
-            LocalGetterResultDefinedness::Unknown => {
-                if !getter {
-                    return false;
-                }
+            State::Unknown if !getter => return false,
+            State::Unknown => {
                 if let Some(target) = target {
                     self.record_local_getter_read(property, Some(target.clone()));
                     self.collect_initializer(target.clone(), default);
@@ -31799,6 +31848,46 @@ impl StaticHookAliasCollector<'_> {
             }
         }
         true
+    }
+
+    fn collect_known_binding_default(
+        &mut self,
+        property: StaticAliasPath,
+        default: &AssignmentPattern<'_>,
+    ) -> bool {
+        self.collect_known_default(
+            property,
+            Self::binding_pattern_alias_target(&default.left),
+            &default.right,
+            |this, path| this.collect_pattern_initializer(&default.left, &path),
+        )
+    }
+
+    fn collect_known_assignment_default(
+        &mut self,
+        property: StaticAliasPath,
+        target: &AssignmentTarget<'_>,
+        default: &Expression<'_>,
+    ) -> bool {
+        self.collect_known_default(
+            property,
+            self.assignment_alias_target(target),
+            default,
+            |this, path| this.collect_assignment_target_initializer(target, &path),
+        )
+    }
+
+    fn collect_known_assignment_identifier_default(
+        &mut self,
+        property: StaticAliasPath,
+        target: Option<StaticAliasPath>,
+        default: &Expression<'_>,
+    ) -> bool {
+        self.collect_known_default(property, target.clone(), default, |this, path| {
+            if let Some(target) = target {
+                this.insert_alias(target, path);
+            }
+        })
     }
 
     fn record_unexecuted_known_assignment_defaults(
@@ -31856,14 +31945,7 @@ impl StaticHookAliasCollector<'_> {
                     }
                 }
             }
-            AssignmentTarget::AssignmentTargetIdentifier(_)
-            | AssignmentTarget::StaticMemberExpression(_)
-            | AssignmentTarget::ComputedMemberExpression(_)
-            | AssignmentTarget::PrivateFieldExpression(_)
-            | AssignmentTarget::TSAsExpression(_)
-            | AssignmentTarget::TSSatisfiesExpression(_)
-            | AssignmentTarget::TSNonNullExpression(_)
-            | AssignmentTarget::TSTypeAssertion(_) => {}
+            _ => {}
         }
     }
 
@@ -31892,14 +31974,7 @@ impl StaticHookAliasCollector<'_> {
                     {
                         continue;
                     }
-                    let getter_target = match &property.value {
-                        BindingPattern::BindingIdentifier(binding) => {
-                            binding.symbol_id.get().map(StaticAliasPath::root)
-                        }
-                        BindingPattern::ArrayPattern(_)
-                        | BindingPattern::ObjectPattern(_)
-                        | BindingPattern::AssignmentPattern(_) => None,
-                    };
+                    let getter_target = Self::binding_pattern_alias_target(&property.value);
                     if !self.record_local_getter_read(property_source.clone(), getter_target) {
                         self.collect_pattern_initializer(&property.value, &property_source);
                     }
@@ -36405,7 +36480,8 @@ impl StaticHookAliasCollector<'_> {
         creators: &[LocalInvocationFact],
     ) -> LocalInvocationArgumentSegment {
         match segment {
-            LocalInvocationArgumentSegment::Fixed(arguments)
+            LocalInvocationArgumentSegment::Literal(arguments, _)
+            | LocalInvocationArgumentSegment::Fixed(arguments)
             | LocalInvocationArgumentSegment::MayDefault(arguments) => {
                 let mapped = arguments
                     .iter()
@@ -36413,7 +36489,9 @@ impl StaticHookAliasCollector<'_> {
                         self.map_returned_callable_invocation_argument(argument, creators)
                     })
                     .collect();
-                if matches!(segment, LocalInvocationArgumentSegment::MayDefault(_)) {
+                if let LocalInvocationArgumentSegment::Literal(_, fields) = segment {
+                    LocalInvocationArgumentSegment::Literal(mapped, fields.clone())
+                } else if matches!(segment, LocalInvocationArgumentSegment::MayDefault(_)) {
                     LocalInvocationArgumentSegment::MayDefault(mapped)
                 } else {
                     LocalInvocationArgumentSegment::Fixed(mapped)
