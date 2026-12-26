@@ -123,6 +123,42 @@ fn an_extracted_value_survives_replacement_of_the_shallow_copy() {
     }
 }
 
+#[test]
+fn a_cursor_write_follows_the_old_container_through_changing_aliases() {
+    for (body, escapes) in [
+        (
+            "let cur = holder; const next = cur.child; cur = next; cur.data = local;",
+            true,
+        ),
+        (
+            "let a = holder; const b = a.left; const c = b.right; a = c; a.data = local;",
+            true,
+        ),
+        (
+            "let cur = { ...holder }; const next = cur.child; cur = next; cur.data = local;",
+            true,
+        ),
+        (
+            "const copy = { ...holder }; let cur = holder; const next = cur.child; cur = next; cur.data = local;",
+            true,
+        ),
+        (
+            "let cur = holder; const next = cur.child; cur = next; cur.data = {};",
+            false,
+        ),
+        (
+            "let cur = { child: {} }; const next = cur.child; cur = next; cur.data = local;",
+            false,
+        ),
+        (
+            "const copy = { ...holder }; let cur = { child: {} }; cur = cur.child; cur.data = local;",
+            false,
+        ),
+    ] {
+        assert_callback_storage(body, escapes);
+    }
+}
+
 fn assert_callback_storage(body: &str, escapes: bool) {
     let source = format!(
         r#"

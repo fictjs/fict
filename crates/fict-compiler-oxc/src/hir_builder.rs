@@ -114,9 +114,11 @@ mod hook_accessors;
 mod hook_result_uses;
 mod projection_budget;
 mod prop_receivers;
+mod receiver_aliases;
 use projection_budget::{
     MAX_SYNTHESIZED_ALIAS_STATES, alias_projection_diagnostic, resolve_storage_alias_paths,
 };
+use receiver_aliases::StorageQuery;
 mod inline_jsx_functions;
 mod jsx_spread_children;
 mod lifecycle_cleanup;
@@ -12047,9 +12049,26 @@ impl ExternalStorageFlowState {
             for alias in
                 resolve_storage_alias_paths(&self.aliases, &current, &self.incomplete_projection)
             {
-                if !resolved.contains(&alias) {
-                    pending.push_back(alias);
+                // The alias resolver already visited every reachable edge
+                // with its per-path history. Only another table can extend
+                // that closure. Replaying an alias alone would reapply e.g.
+                // cursor = cursor.next to the result of the same write.
+                if self
+                    .shallow_copies
+                    .keys()
+                    .chain(self.retained_identity_origins.keys())
+                    .any(|target| target.root == alias.root)
+                {
+                    if !resolved.contains(&alias) {
+                        pending.push_back(alias);
+                    }
+                } else {
+                    resolved.insert(alias);
                 }
+            }
+            if resolved.len() > state_limit {
+                self.incomplete_projection.store(true, Ordering::Relaxed);
+                break;
             }
             for origin in resolve_storage_alias_paths(
                 &self.retained_identity_origins,
@@ -14109,135 +14128,6 @@ impl StaticHookAliasCollector<'_> {
             .record_opaque_array_elements(target);
     }
 
-    fn resolved_external_storage_alias_candidates(
-        &self,
-        aliases: &BTreeMap<StaticAliasPath, StaticAliasPath>,
-        flow: &ExternalStorageFlowState,
-        path: &StaticAliasPath,
-    ) -> BTreeSet<StaticAliasPath> {
-        // Invocation snapshots must not be combined with returned instances created in a later
-        // collector state. Current-state callers use the wrapper below to bind those instances.
-        self.resolved_external_storage_alias_candidates_inner(aliases, flow, path, false)
-    }
-
-    fn resolved_current_external_storage_alias_candidates(
-        &self,
-        path: &StaticAliasPath,
-    ) -> BTreeSet<StaticAliasPath> {
-        self.resolved_external_storage_alias_candidates_inner(
-            &self.aliases,
-            &self.external_storage_flow,
-            path,
-            true,
-        )
-    }
-
-    fn resolved_external_storage_alias_candidates_inner(
-        &self,
-        aliases: &BTreeMap<StaticAliasPath, StaticAliasPath>,
-        flow: &ExternalStorageFlowState,
-        path: &StaticAliasPath,
-        bind_returned_structures: bool,
-    ) -> BTreeSet<StaticAliasPath> {
-        let growth = std::cell::OnceCell::new();
-        let mut candidates = BTreeSet::new();
-        let mut pending = VecDeque::from([path.clone()]);
-        while let Some(current) = pending.pop_front() {
-            if flow.projection_exhausted(&current, path, &growth, || {
-                let direct: usize = aliases.values().map(|source| source.properties.len()).sum();
-                if bind_returned_structures {
-                    direct.saturating_add(
-                        self.returned_structured_value_instances
-                            .values()
-                            .flatten()
-                            .map(|instance| instance.source.properties.len())
-                            .sum(),
-                    )
-                } else {
-                    direct
-                }
-            }) {
-                break;
-            }
-            if !candidates.insert(current.clone()) {
-                continue;
-            }
-            if candidates.len() >= MAX_PRECISE_ARRAY_PROVENANCE_SLOTS {
-                candidates.insert(
-                    StaticAliasPath::unresolved_global("<opaque-storage-alias>".to_string())
-                        .with_property("value".to_string()),
-                );
-                break;
-            }
-            let resolved = resolve_static_alias_path(aliases, &current);
-            if !candidates.contains(&resolved) {
-                pending.push_back(resolved);
-            }
-            for candidate in flow.value_alias_candidates(&current) {
-                if !candidates.contains(&candidate) {
-                    pending.push_back(candidate);
-                }
-            }
-            if bind_returned_structures {
-                for (source, capture_invocations) in
-                    self.returned_structured_instances_for_path(&current)
-                {
-                    let resolved_source = resolve_static_alias_path(aliases, &source);
-                    if !candidates.contains(&source) {
-                        pending.push_back(source);
-                    }
-                    if !candidates.contains(&resolved_source) {
-                        pending.push_back(resolved_source.clone());
-                    }
-                    if let Some(mapped) = self.mapped_returned_callable_capture_paths(
-                        &resolved_source,
-                        LocalParameterInvalidationKind::Member,
-                        std::slice::from_ref(&capture_invocations),
-                    ) {
-                        for candidate in mapped {
-                            if candidates.len() >= MAX_PRECISE_ARRAY_PROVENANCE_SLOTS {
-                                candidates.insert(
-                                    StaticAliasPath::unresolved_global(
-                                        "<opaque-storage-alias>".to_string(),
-                                    )
-                                    .with_property("value".to_string()),
-                                );
-                                return candidates;
-                            }
-                            candidates.insert(candidate);
-                        }
-                    }
-                }
-            }
-        }
-        candidates
-    }
-
-    fn receiver_targets_external_storage(&self, path: &StaticAliasPath) -> bool {
-        self.resolved_current_external_storage_alias_candidates(path)
-            .into_iter()
-            .any(|candidate| {
-                if !self
-                    .external_storage_flow
-                    .storage_container_attached_roots(&candidate)
-                    .is_empty()
-                {
-                    return true;
-                }
-                match candidate.root {
-                    StaticAliasRoot::Binding(root) => {
-                        self.external_callable_parameters.contains(&root)
-                            || self
-                                .scoping
-                                .symbol_flags(root)
-                                .contains(SymbolFlags::Import)
-                    }
-                    StaticAliasRoot::UnresolvedGlobal(_) => true,
-                    StaticAliasRoot::DynamicThis { .. } => false,
-                }
-            })
-    }
-
     fn record_externally_stored_value(&mut self, expression: &Expression<'_>) {
         if let Some(source) = self.alias_source_path(expression) {
             self.record_externally_stored_path(source);
@@ -14303,7 +14193,9 @@ impl StaticHookAliasCollector<'_> {
             .returned_structured_instances_for_path(&source)
             .is_empty()
         {
-            sources.extend(self.resolved_current_external_storage_alias_candidates(&source));
+            sources.extend(
+                self.resolved_external_storage_alias_candidates(&source, StorageQuery::Value),
+            );
         }
         for source in sources {
             self.record_resolved_externally_stored_path(source);
@@ -14341,7 +14233,8 @@ impl StaticHookAliasCollector<'_> {
     }
 
     fn record_assignment_receiver_alias_snapshot(&mut self, span: Span, path: StaticAliasPath) {
-        let flow_candidates = self.resolved_current_external_storage_alias_candidates(&path);
+        let flow_candidates =
+            self.resolved_external_storage_alias_candidates(&path, StorageQuery::Receiver);
         let attached_roots = flow_candidates
             .iter()
             .flat_map(|candidate| {
@@ -19522,7 +19415,8 @@ impl StaticHookAliasCollector<'_> {
     }
 
     fn local_reflect_set_owner_is_externally_stored(&self, owner: &StaticAliasPath) -> bool {
-        let mut candidates = self.resolved_current_external_storage_alias_candidates(owner);
+        let mut candidates =
+            self.resolved_external_storage_alias_candidates(owner, StorageQuery::Value);
         candidates.insert(owner.clone());
         candidates.insert(resolve_static_alias_path(&self.aliases, owner));
         candidates.into_iter().any(|candidate| {
@@ -38702,9 +38596,8 @@ impl StaticHookAliasCollector<'_> {
     ) {
         for path in Self::invocation_snapshot_value_read_paths(snapshot, &path) {
             let candidates = self.resolved_external_storage_alias_candidates(
-                &snapshot.aliases,
-                &snapshot.flow,
                 &path,
+                StorageQuery::Invocation(snapshot),
             );
             for candidate in candidates {
                 let detached = resolve_static_alias_path(&snapshot.detached_aliases, &candidate);
