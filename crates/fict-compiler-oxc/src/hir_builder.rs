@@ -14282,6 +14282,16 @@ impl StaticHookAliasCollector<'_> {
             self.record_externally_stored_path(source);
             return;
         }
+        if let Some(inner) = Self::forwarded_value(expression) {
+            self.record_externally_stored_value(inner);
+            return;
+        }
+        if let Some(branches) = Self::invocation_branches(expression) {
+            for branch in branches {
+                self.record_externally_stored_value(branch);
+            }
+            return;
+        }
         match expression.get_inner_expression() {
             Expression::ObjectExpression(object) => {
                 for property in &object.properties {
@@ -14308,24 +14318,6 @@ impl StaticHookAliasCollector<'_> {
                         element => self.record_externally_stored_value(element.to_expression()),
                     }
                 }
-            }
-            Expression::ConditionalExpression(expression) => {
-                self.record_externally_stored_value(&expression.consequent);
-                self.record_externally_stored_value(&expression.alternate);
-            }
-            Expression::LogicalExpression(expression) => {
-                self.record_externally_stored_value(&expression.left);
-                self.record_externally_stored_value(&expression.right);
-            }
-            Expression::SequenceExpression(expression) => {
-                if let Some(value) = expression.expressions.last() {
-                    self.record_externally_stored_value(value);
-                }
-            }
-            Expression::AssignmentExpression(expression)
-                if expression.operator == OxcAssignmentOperator::Assign =>
-            {
-                self.record_externally_stored_value(&expression.right);
             }
             _ => {}
         }
@@ -16236,22 +16228,8 @@ impl StaticHookAliasCollector<'_> {
                 })
                 .collect();
         }
-        match value.get_inner_expression() {
-            Expression::SequenceExpression(expression) => {
-                return expression
-                    .expressions
-                    .last()
-                    .map_or_else(Vec::new, |value| {
-                        self.local_class_instance_callables(value, lexical_receiver_span)
-                    });
-            }
-            Expression::AssignmentExpression(expression)
-                if expression.operator == OxcAssignmentOperator::Assign =>
-            {
-                return self
-                    .local_class_instance_callables(&expression.right, lexical_receiver_span);
-            }
-            _ => {}
+        if let Some(inner) = Self::forwarded_value(value) {
+            return self.local_class_instance_callables(inner, lexical_receiver_span);
         }
         if let Some(alternatives) = self.local_bound_callable_initializer(value) {
             return vec![LocalClassInstanceCallable {
@@ -18987,6 +18965,18 @@ impl StaticHookAliasCollector<'_> {
         arguments
     }
 
+    // Only the final operand supplies the value here. The visitor still
+    // observes effects from earlier operands and from writing the target.
+    fn forwarded_value<'a, 'b>(value: &'b Expression<'a>) -> Option<&'b Expression<'a>> {
+        match value.get_inner_expression() {
+            Expression::SequenceExpression(s) => s.expressions.last(),
+            Expression::AssignmentExpression(a) if a.operator == OxcAssignmentOperator::Assign => {
+                Some(&a.right)
+            }
+            _ => None,
+        }
+    }
+
     // Both the callee and each argument can select one of two values.
     fn invocation_branches<'a, 'b>(value: &'b Expression<'a>) -> Option<[&'b Expression<'a>; 2]> {
         match value.get_inner_expression() {
@@ -19014,6 +19004,10 @@ impl StaticHookAliasCollector<'_> {
             for branch in branches {
                 self.collect_local_invocation_value_sources(branch, prefix, arguments);
             }
+            return;
+        }
+        if let Some(inner) = Self::forwarded_value(value) {
+            self.collect_local_invocation_value_sources(inner, prefix, arguments);
             return;
         }
         match value.get_inner_expression() {
@@ -19082,16 +19076,6 @@ impl StaticHookAliasCollector<'_> {
                 if let ChainElement::CallExpression(call) = &chain.expression {
                     self.collect_returned_arguments(call, prefix, arguments);
                 }
-            }
-            Expression::SequenceExpression(expression) => {
-                if let Some(value) = expression.expressions.last() {
-                    self.collect_local_invocation_value_sources(value, prefix, arguments);
-                }
-            }
-            Expression::AssignmentExpression(expression)
-                if expression.operator == OxcAssignmentOperator::Assign =>
-            {
-                self.collect_local_invocation_value_sources(&expression.right, prefix, arguments);
             }
             _ => {}
         }
@@ -19174,21 +19158,12 @@ impl StaticHookAliasCollector<'_> {
             }
             return;
         }
-        match spread.get_inner_expression() {
-            Expression::ObjectExpression(_) => {
-                self.collect_local_invocation_value_sources(spread, prefix, arguments);
-            }
-            Expression::SequenceExpression(expression) => {
-                if let Some(value) = expression.expressions.last() {
-                    self.collect_local_object_spread_sources(value, prefix, arguments);
-                }
-            }
-            Expression::AssignmentExpression(expression)
-                if expression.operator == OxcAssignmentOperator::Assign =>
-            {
-                self.collect_local_object_spread_sources(&expression.right, prefix, arguments);
-            }
-            _ => {}
+        if let Some(inner) = Self::forwarded_value(spread) {
+            self.collect_local_object_spread_sources(inner, prefix, arguments);
+            return;
+        }
+        if let Expression::ObjectExpression(_) = spread.get_inner_expression() {
+            self.collect_local_invocation_value_sources(spread, prefix, arguments);
         }
     }
 
@@ -19305,6 +19280,10 @@ impl StaticHookAliasCollector<'_> {
             });
             return left.min(right);
         }
+        if let Some(inner) = Self::forwarded_value(spread) {
+            return self
+                .collect_local_array_spread_sources(inner, prefix, position, uncertain, arguments);
+        }
         match spread.get_inner_expression() {
             Expression::ArrayExpression(array) => {
                 let mut branch_position = position;
@@ -19317,26 +19296,6 @@ impl StaticHookAliasCollector<'_> {
                     arguments,
                 );
                 branch_position.saturating_sub(position)
-            }
-            Expression::SequenceExpression(expression) => expression
-                .expressions
-                .last()
-                .map(|value| {
-                    self.collect_local_array_spread_sources(
-                        value, prefix, position, uncertain, arguments,
-                    )
-                })
-                .unwrap_or(0),
-            Expression::AssignmentExpression(expression)
-                if expression.operator == OxcAssignmentOperator::Assign =>
-            {
-                self.collect_local_array_spread_sources(
-                    &expression.right,
-                    prefix,
-                    position,
-                    uncertain,
-                    arguments,
-                )
             }
             _ => {
                 let mut paths = BTreeSet::new();
@@ -20247,6 +20206,16 @@ impl StaticHookAliasCollector<'_> {
         if let Some(source) = self.stored_spread_source_path(expression) {
             return vec![source];
         }
+        if let Some(inner) = Self::forwarded_value(expression) {
+            return self.local_object_assign_value_paths(inner);
+        }
+        if let Some([left, right]) = Self::invocation_branches(expression) {
+            let mut paths = self.local_object_assign_value_paths(left);
+            paths.extend(self.local_object_assign_value_paths(right));
+            paths.sort();
+            paths.dedup();
+            return paths;
+        }
         match expression.get_inner_expression() {
             Expression::ObjectExpression(object) => {
                 let target = StaticAliasPath::dynamic_this(object.span);
@@ -20265,30 +20234,6 @@ impl StaticHookAliasCollector<'_> {
                     .insert(target.clone(), BTreeSet::new());
                 self.collect_array(&target, array);
                 vec![target]
-            }
-            Expression::ConditionalExpression(expression) => {
-                let mut paths = self.local_object_assign_value_paths(&expression.consequent);
-                paths.extend(self.local_object_assign_value_paths(&expression.alternate));
-                paths.sort();
-                paths.dedup();
-                paths
-            }
-            Expression::LogicalExpression(expression) => {
-                let mut paths = self.local_object_assign_value_paths(&expression.left);
-                paths.extend(self.local_object_assign_value_paths(&expression.right));
-                paths.sort();
-                paths.dedup();
-                paths
-            }
-            Expression::SequenceExpression(expression) => expression
-                .expressions
-                .last()
-                .map(|value| self.local_object_assign_value_paths(value))
-                .unwrap_or_default(),
-            Expression::AssignmentExpression(expression)
-                if expression.operator == OxcAssignmentOperator::Assign =>
-            {
-                self.local_object_assign_value_paths(&expression.right)
             }
             _ => Vec::new(),
         }
@@ -21891,18 +21836,11 @@ impl StaticHookAliasCollector<'_> {
             facts.extend(self.local_invocation_facts_from_arguments(right, arguments)?);
             return Some(facts);
         }
-        match callee.get_inner_expression() {
-            Expression::SequenceExpression(expression) => self
-                .local_invocation_facts_from_arguments(expression.expressions.last()?, arguments),
-            Expression::AssignmentExpression(expression)
-                if expression.operator == OxcAssignmentOperator::Assign =>
-            {
-                self.local_invocation_facts_from_arguments(&expression.right, arguments)
-            }
-            _ => self
-                .local_invocation_fact_from_arguments(callee, arguments)
-                .map(|fact| vec![fact]),
+        if let Some(inner) = Self::forwarded_value(callee) {
+            return self.local_invocation_facts_from_arguments(inner, arguments);
         }
+        self.local_invocation_fact_from_arguments(callee, arguments)
+            .map(|fact| vec![fact])
     }
 
     fn local_reflect_construct_invocation_facts(
@@ -25434,35 +25372,24 @@ impl StaticHookAliasCollector<'_> {
             self.record_enumerable_local_getter_invocations(&source, &BTreeSet::new());
             return;
         }
-        match expression {
-            Expression::ObjectExpression(object) => {
-                let source = StaticAliasPath::dynamic_this(object.span);
-                self.dynamic_path_owner_depths
-                    .insert(span, self.function_depth);
-                self.structured_own_properties
-                    .insert(source.clone(), BTreeSet::new());
-                self.collect_object(&source, object);
-                self.record_enumerable_local_getter_invocations(&source, &BTreeSet::new());
+        if let Some(inner) = Self::forwarded_value(expression) {
+            self.record_object_spread_getter_invocations(inner);
+            return;
+        }
+        if let Some(branches) = Self::invocation_branches(expression) {
+            for branch in branches {
+                self.record_object_spread_getter_invocations(branch);
             }
-            Expression::ConditionalExpression(expression) => {
-                self.record_object_spread_getter_invocations(&expression.consequent);
-                self.record_object_spread_getter_invocations(&expression.alternate);
-            }
-            Expression::LogicalExpression(expression) => {
-                self.record_object_spread_getter_invocations(&expression.left);
-                self.record_object_spread_getter_invocations(&expression.right);
-            }
-            Expression::SequenceExpression(expression) => {
-                if let Some(value) = expression.expressions.last() {
-                    self.record_object_spread_getter_invocations(value);
-                }
-            }
-            Expression::AssignmentExpression(expression)
-                if expression.operator == OxcAssignmentOperator::Assign =>
-            {
-                self.record_object_spread_getter_invocations(&expression.right);
-            }
-            _ => {}
+            return;
+        }
+        if let Expression::ObjectExpression(object) = expression {
+            let source = StaticAliasPath::dynamic_this(object.span);
+            self.dynamic_path_owner_depths
+                .insert(span, self.function_depth);
+            self.structured_own_properties
+                .insert(source.clone(), BTreeSet::new());
+            self.collect_object(&source, object);
+            self.record_enumerable_local_getter_invocations(&source, &BTreeSet::new());
         }
     }
 
@@ -28895,6 +28822,10 @@ impl StaticHookAliasCollector<'_> {
             self.mark_alias_target_ambiguous(target);
             return;
         }
+        if let Some(inner) = Self::forwarded_value(value) {
+            self.collect_initializer(target, inner);
+            return;
+        }
         match value.get_inner_expression() {
             Expression::NewExpression(expression) => {
                 if let Some(sources) = self.constructor_assignment_result_paths(expression) {
@@ -28959,16 +28890,6 @@ impl StaticHookAliasCollector<'_> {
                 if let ChainElement::CallExpression(call) = &chain.expression {
                     self.record_callable_result_initializer(target, call);
                 }
-            }
-            Expression::SequenceExpression(expression) => {
-                if let Some(value) = expression.expressions.last() {
-                    self.collect_initializer(target, value);
-                }
-            }
-            Expression::AssignmentExpression(expression)
-                if expression.operator == OxcAssignmentOperator::Assign =>
-            {
-                self.collect_initializer(target, &expression.right);
             }
             _ => {
                 if let Some(source) = self.alias_source_path(value)
@@ -32805,35 +32726,26 @@ impl StaticHookAliasCollector<'_> {
             );
             return;
         }
-        match expression.get_inner_expression() {
-            Expression::ObjectExpression(object) => {
-                let source = StaticAliasPath::dynamic_this(object.span);
-                self.dynamic_path_owner_depths
-                    .insert((object.span.start, object.span.end), self.function_depth);
-                self.structured_own_properties
-                    .insert(source.clone(), BTreeSet::new());
-                self.collect_object(&source, object);
-                self.collect_structured_object_spread_path(target, &source);
-            }
-            Expression::SequenceExpression(expression) => {
-                if let Some(value) = expression.expressions.last() {
-                    self.collect_object_spread_initializer(target, value);
-                }
-            }
-            Expression::AssignmentExpression(expression)
-                if expression.operator == OxcAssignmentOperator::Assign =>
-            {
-                self.collect_object_spread_initializer(target, &expression.right);
-            }
-            _ => {
-                self.ambiguous_alias_targets.extend(
-                    self.aliases
-                        .keys()
-                        .filter(|candidate| candidate.starts_with(target))
-                        .cloned(),
-                );
-                self.clear_overlapping_aliases(target);
-            }
+        if let Some(inner) = Self::forwarded_value(expression) {
+            self.collect_object_spread_initializer(target, inner);
+            return;
+        }
+        if let Expression::ObjectExpression(object) = expression.get_inner_expression() {
+            let source = StaticAliasPath::dynamic_this(object.span);
+            self.dynamic_path_owner_depths
+                .insert((object.span.start, object.span.end), self.function_depth);
+            self.structured_own_properties
+                .insert(source.clone(), BTreeSet::new());
+            self.collect_object(&source, object);
+            self.collect_structured_object_spread_path(target, &source);
+        } else {
+            self.ambiguous_alias_targets.extend(
+                self.aliases
+                    .keys()
+                    .filter(|candidate| candidate.starts_with(target))
+                    .cloned(),
+            );
+            self.clear_overlapping_aliases(target);
         }
     }
 
@@ -32922,21 +32834,12 @@ impl StaticHookAliasCollector<'_> {
             );
             return;
         }
-        match expression.get_inner_expression() {
-            Expression::ArrayExpression(array) => {
-                self.collect_array_at(target, array, BTreeSet::from([offset]));
-            }
-            Expression::SequenceExpression(expression) => {
-                if let Some(value) = expression.expressions.last() {
-                    self.collect_array_spread_initializer(target, offset, value);
-                }
-            }
-            Expression::AssignmentExpression(expression)
-                if expression.operator == OxcAssignmentOperator::Assign =>
-            {
-                self.collect_array_spread_initializer(target, offset, &expression.right);
-            }
-            _ => {}
+        if let Some(inner) = Self::forwarded_value(expression) {
+            self.collect_array_spread_initializer(target, offset, inner);
+            return;
+        }
+        if let Expression::ArrayExpression(array) = expression.get_inner_expression() {
+            self.collect_array_at(target, array, BTreeSet::from([offset]));
         }
     }
 
@@ -32965,6 +32868,9 @@ impl StaticHookAliasCollector<'_> {
                 .flat_map(|branch| self.possible_array_initializer_lengths(branch))
                 .collect();
         }
+        if let Some(inner) = Self::forwarded_value(expression) {
+            return self.possible_array_initializer_lengths(inner);
+        }
         match expression.get_inner_expression() {
             Expression::ArrayExpression(array) => {
                 let mut lengths = BTreeSet::from([0usize]);
@@ -32991,16 +32897,6 @@ impl StaticHookAliasCollector<'_> {
                 }
                 lengths
             }
-            Expression::SequenceExpression(expression) => expression
-                .expressions
-                .last()
-                .map(|value| self.possible_array_initializer_lengths(value))
-                .unwrap_or_default(),
-            Expression::AssignmentExpression(expression)
-                if expression.operator == OxcAssignmentOperator::Assign =>
-            {
-                self.possible_array_initializer_lengths(&expression.right)
-            }
             _ => BTreeSet::new(),
         }
     }
@@ -33020,18 +32916,8 @@ impl StaticHookAliasCollector<'_> {
             }
             return;
         }
-        match expression.get_inner_expression() {
-            Expression::SequenceExpression(expression) => {
-                if let Some(value) = expression.expressions.last() {
-                    self.collect_uncertain_array_value_sources(value, sources);
-                }
-            }
-            Expression::AssignmentExpression(expression)
-                if expression.operator == OxcAssignmentOperator::Assign =>
-            {
-                self.collect_uncertain_array_value_sources(&expression.right, sources);
-            }
-            _ => {}
+        if let Some(inner) = Self::forwarded_value(expression) {
+            self.collect_uncertain_array_value_sources(inner, sources);
         }
     }
 
@@ -35708,6 +35594,10 @@ impl StaticHookAliasCollector<'_> {
             }
             return;
         }
+        if let Some(inner) = Self::forwarded_value(expression) {
+            self.collect_exposed_argument_paths(inner, paths);
+            return;
+        }
         match expression.get_inner_expression() {
             Expression::ObjectExpression(object) => {
                 for property in &object.properties {
@@ -35726,16 +35616,6 @@ impl StaticHookAliasCollector<'_> {
                         self.collect_exposed_argument_paths(element.to_expression(), paths);
                     }
                 }
-            }
-            Expression::SequenceExpression(expression) => {
-                if let Some(value) = expression.expressions.last() {
-                    self.collect_exposed_argument_paths(value, paths);
-                }
-            }
-            Expression::AssignmentExpression(expression)
-                if expression.operator == OxcAssignmentOperator::Assign =>
-            {
-                self.collect_exposed_argument_paths(&expression.right, paths);
             }
             _ => {}
         }
