@@ -87,6 +87,42 @@ fn replacing_a_slot_only_exposes_the_value_if_its_receiver_escapes() {
     }
 }
 
+#[test]
+fn an_extracted_value_survives_replacement_of_the_shallow_copy() {
+    for (body, escapes) in [
+        (
+            "let copy = { ...holder }; const next = copy.child; copy = {}; next.data = local;",
+            true,
+        ),
+        (
+            "const copy = { ...holder }; const next = copy.child; copy.child = {}; next.data = local;",
+            true,
+        ),
+        (
+            "let copy = [ ...holder ]; const [next] = copy; copy = []; next.data = local;",
+            true,
+        ),
+        (
+            "let { ignored, ...copy } = holder; const { child: next } = copy; copy = {}; next.data = local;",
+            true,
+        ),
+        (
+            "let copy = { ...holder }; copy.child = {}; const next = copy.child; copy = {}; next.data = local;",
+            false,
+        ),
+        (
+            "let copy = { ...holder, child: {} }; const next = copy.child; copy = {}; next.data = local;",
+            false,
+        ),
+        (
+            "let copy = { ...{ child: {} } }; const next = copy.child; copy = {}; next.data = local;",
+            false,
+        ),
+    ] {
+        assert_callback_storage(body, escapes);
+    }
+}
+
 fn assert_callback_storage(body: &str, escapes: bool) {
     let source = format!(
         r#"

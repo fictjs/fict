@@ -11983,6 +11983,10 @@ impl ExternalStorageFlowState {
         self.project_aliases(path, false)
     }
 
+    fn value_alias_candidates(&self, path: &StaticAliasPath) -> BTreeSet<StaticAliasPath> {
+        self.project_aliases(path, true)
+    }
+
     fn project_aliases(
         &self,
         path: &StaticAliasPath,
@@ -14027,8 +14031,11 @@ impl StaticHookAliasCollector<'_> {
         let mut candidates = BTreeSet::new();
         let mut attached = BTreeSet::new();
         for source in sources {
-            candidates.extend(self.external_storage_flow.alias_candidates(&source));
-            attached.extend(self.external_storage_flow.attached_roots(&source));
+            candidates.extend(self.external_storage_flow.value_alias_candidates(&source));
+            attached.extend(
+                self.external_storage_flow
+                    .storage_container_attached_roots(&source),
+            );
         }
         self.external_storage_flow
             .insert_alias(target, candidates, attached);
@@ -14166,7 +14173,7 @@ impl StaticHookAliasCollector<'_> {
             if !candidates.contains(&resolved) {
                 pending.push_back(resolved);
             }
-            for candidate in flow.project_aliases(&current, true) {
+            for candidate in flow.value_alias_candidates(&current) {
                 if !candidates.contains(&candidate) {
                     pending.push_back(candidate);
                 }
@@ -15356,7 +15363,7 @@ impl StaticHookAliasCollector<'_> {
         let index = if method == "pop" { length - 1 } else { 0 };
         let element = source.clone().with_property(index.to_string());
         let resolved = resolve_static_alias_path(&self.aliases, &element);
-        let mut candidates = self.external_storage_flow.alias_candidates(&element);
+        let mut candidates = self.external_storage_flow.value_alias_candidates(&element);
         candidates.retain(|candidate| candidate != &element && !candidate.starts_with(source));
         if resolved != element && !resolved.starts_with(source) {
             candidates.insert(resolved);
@@ -23658,8 +23665,10 @@ impl StaticHookAliasCollector<'_> {
         let array_length = self.known_array_length(&source);
         let structured_instances = self.returned_structured_instances_for_path(&source);
         let mut external_storage_alias_candidates =
-            self.external_storage_flow.alias_candidates(&source);
-        let external_storage_attached_roots = self.external_storage_flow.attached_roots(&source);
+            self.external_storage_flow.value_alias_candidates(&source);
+        let external_storage_attached_roots = self
+            .external_storage_flow
+            .storage_container_attached_roots(&source);
         external_storage_alias_candidates.remove(&target);
         self.clear_overlapping_aliases(&target);
         if let Some(outer_cross_scope_targets) = outer_cross_scope_targets {
@@ -26152,8 +26161,10 @@ impl StaticHookAliasCollector<'_> {
                 match result {
                     LocalCallableResult::Reference(source) => {
                         alternatives = alternatives.saturating_add(1);
-                        external_candidates.extend(external_baseline.alias_candidates(&source));
-                        external_attached.extend(external_baseline.attached_roots(&source));
+                        external_candidates
+                            .extend(external_baseline.value_alias_candidates(&source));
+                        external_attached
+                            .extend(external_baseline.storage_container_attached_roots(&source));
                         self.insert_alias(target.clone(), source);
                     }
                     LocalCallableResult::Direct {
@@ -28686,7 +28697,7 @@ impl StaticHookAliasCollector<'_> {
             self.insert_alias(target.clone(), resolved_element);
             return true;
         }
-        let mut candidates = self.external_storage_flow.alias_candidates(&element);
+        let mut candidates = self.external_storage_flow.value_alias_candidates(&element);
         candidates.retain(|candidate| !candidate.starts_with(&source));
         let attached = self
             .external_storage_flow
