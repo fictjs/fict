@@ -68,8 +68,10 @@ impl StaticHookAliasCollector<'_> {
             {
                 return;
             }
-        } else if Self::inline_callable_parameters(&call.callee).is_none()
-            && Self::invocation_branches(&call.callee).is_none()
+        } else if !matches!(
+            call.callee.get_inner_expression(),
+            Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_)
+        ) && Self::invocation_branches(&call.callee).is_none()
         {
             return;
         }
@@ -183,16 +185,29 @@ impl StaticHookAliasCollector<'_> {
             else {
                 continue;
             };
-            for mut argument in invocation.arguments_for_parameter(index) {
-                let path = match &mut argument.source_projection {
-                    Projection::Value(path) if path.len() <= properties.len() => continue,
-                    Projection::Value(path) | Projection::ObjectSpread { prefix: path, .. } => path,
-                };
-                if invocation_source_prefix_contains_effect(path, &properties) {
-                    path.splice(..properties.len(), prefix.iter().cloned());
+            for mut argument in self.parameter_arguments(invocation, parameter, index) {
+                if argument.project_nested_argument(prefix, &properties) {
                     arguments.push(argument);
                 }
             }
         }
+    }
+}
+
+impl LocalInvocationArgument {
+    pub(super) fn project_nested_argument(
+        &mut self,
+        prefix: &[Component],
+        properties: &[String],
+    ) -> bool {
+        let path = match &mut self.source_projection {
+            Projection::Value(path) if path.len() <= properties.len() => return false,
+            Projection::Value(path) | Projection::ObjectSpread { prefix: path, .. } => path,
+        };
+        if !invocation_source_prefix_contains_effect(path, properties) {
+            return false;
+        }
+        path.splice(..properties.len(), prefix.iter().cloned());
+        true
     }
 }

@@ -12883,6 +12883,7 @@ struct StoredSpreadAliasSource {
 
 #[derive(Clone)]
 struct LocalCallableParameter {
+    default: Option<Arc<[LocalInvocationArgument]>>,
     index: usize,
     symbol: SymbolId,
     properties: Vec<String>,
@@ -13486,6 +13487,7 @@ fn exclude_invocation_source_property(
 
 #[derive(Clone)]
 enum LocalInvocationArgumentSegment {
+    MayDefault(Vec<LocalInvocationArgument>),
     Fixed(Vec<LocalInvocationArgument>),
     Spread {
         indexed: BTreeMap<usize, LocalInvocationArgument>,
@@ -13579,24 +13581,21 @@ enum LocalAliasInvocationTiming {
 }
 
 impl LocalInvocationFact {
-    fn arguments_for_parameter(&self, index: usize) -> Vec<LocalInvocationArgument> {
-        let Some(target) = index.checked_add(self.argument_offset) else {
-            return Vec::new();
-        };
-        Self::arguments_at(&self.arguments, target)
-    }
-
     fn arguments_at(
         arguments: &[LocalInvocationArgumentSegment],
         target: usize,
-    ) -> Vec<LocalInvocationArgument> {
+    ) -> (Vec<LocalInvocationArgument>, bool) {
+        let mut undefined = false;
         let mut position = 0usize;
         let mut uncertain = false;
         let mut matches = Vec::new();
         for segment in arguments {
             match segment {
-                LocalInvocationArgumentSegment::Fixed(arguments) => {
-                    if (!uncertain && target == position) || (uncertain && target >= position) {
+                LocalInvocationArgumentSegment::Fixed(arguments)
+                | LocalInvocationArgumentSegment::MayDefault(arguments) => {
+                    if target == position || (uncertain && target > position) {
+                        undefined |=
+                            matches!(segment, LocalInvocationArgumentSegment::MayDefault(_));
                         matches.extend(arguments.iter().cloned());
                     }
                     position = position.saturating_add(1);
@@ -13632,31 +13631,23 @@ impl LocalInvocationFact {
                 }
             }
         }
-        matches
+        (matches, undefined || target >= position)
     }
 
     fn all_arguments(&self) -> Vec<&LocalInvocationArgument> {
-        let mut arguments = Vec::new();
-        for segment in &self.arguments {
-            match segment {
-                LocalInvocationArgumentSegment::Fixed(fixed) => arguments.extend(fixed),
-                LocalInvocationArgumentSegment::Spread {
-                    indexed, ambiguous, ..
-                } => {
-                    arguments.extend(indexed.values());
-                    arguments.extend(ambiguous);
-                }
-            }
-        }
-        arguments
+        self.arguments_from(0)
     }
 
     fn target_arguments(&self) -> Vec<&LocalInvocationArgument> {
+        self.arguments_from(self.argument_offset)
+    }
+
+    fn arguments_from(&self, mut remaining_offset: usize) -> Vec<&LocalInvocationArgument> {
         let mut arguments = Vec::new();
-        let mut remaining_offset = self.argument_offset;
         for segment in &self.arguments {
             match segment {
-                LocalInvocationArgumentSegment::Fixed(fixed) => {
+                LocalInvocationArgumentSegment::MayDefault(fixed)
+                | LocalInvocationArgumentSegment::Fixed(fixed) => {
                     if remaining_offset > 0 {
                         remaining_offset -= 1;
                     } else {
@@ -14699,7 +14690,7 @@ impl StaticHookAliasCollector<'_> {
         target: StaticAliasPath,
         parameters: &FormalParameters<'_>,
     ) {
-        self.record_local_callable_signature(target, Self::local_callable_parameters(parameters));
+        self.record_local_callable_signature(target, self.local_callable_parameters(parameters));
     }
 
     fn record_local_callable_signature(
@@ -15464,7 +15455,7 @@ impl StaticHookAliasCollector<'_> {
                     span,
                     capture_invocations: Vec::new(),
                     class: false,
-                    parameters: Self::local_callable_parameters(&function.params),
+                    parameters: self.local_callable_parameters(&function.params),
                     dynamic_receiver: Some(StaticAliasPath::dynamic_this(function.span)),
                     bound_receiver: None,
                     lexical_receiver: false,
@@ -15487,7 +15478,7 @@ impl StaticHookAliasCollector<'_> {
                     span,
                     capture_invocations: Vec::new(),
                     class: false,
-                    parameters: Self::local_callable_parameters(&function.params),
+                    parameters: self.local_callable_parameters(&function.params),
                     dynamic_receiver: lexical_receiver.cloned(),
                     bound_receiver: None,
                     lexical_receiver: true,
@@ -15508,7 +15499,7 @@ impl StaticHookAliasCollector<'_> {
                 span: (class.span.start, class.span.end),
                 capture_invocations: Vec::new(),
                 class: true,
-                parameters: Self::class_constructor_parameters(class),
+                parameters: self.class_constructor_parameters(class),
                 dynamic_receiver: None,
                 bound_receiver: None,
                 lexical_receiver: false,
@@ -16018,27 +16009,41 @@ impl StaticHookAliasCollector<'_> {
         self.record_unreferenced_callable_span(target, span);
     }
 
-    fn local_callable_parameters(parameters: &FormalParameters<'_>) -> Vec<LocalCallableParameter> {
+    fn local_callable_parameters(
+        &self,
+        parameters: &FormalParameters<'_>,
+    ) -> Vec<LocalCallableParameter> {
         let mut bindings = Vec::new();
         for (index, parameter) in parameters.items.iter().enumerate() {
+            let start = bindings.len();
             Self::collect_local_callable_parameter_bindings(
                 &parameter.pattern,
                 index,
                 &[],
+                LocalCallableParameterSource::Direct,
                 &mut bindings,
             );
+            if let Some(value) = &parameter.initializer {
+                let default: Arc<[LocalInvocationArgument]> =
+                    self.collect_local_invocation_value_arguments(value).into();
+                for binding in &mut bindings[start..] {
+                    binding.default = Some(default.clone());
+                }
+            }
         }
         if let Some(rest) = &parameters.rest {
-            Self::collect_local_callable_rest_bindings(
+            Self::collect_local_callable_parameter_bindings(
                 &rest.rest.argument,
                 parameters.items.len(),
+                &[],
+                LocalCallableParameterSource::FormalRest,
                 &mut bindings,
             );
         }
         bindings
     }
 
-    fn class_constructor_parameters(class: &Class<'_>) -> Vec<LocalCallableParameter> {
+    fn class_constructor_parameters(&self, class: &Class<'_>) -> Vec<LocalCallableParameter> {
         class
             .body
             .body
@@ -16048,7 +16053,7 @@ impl StaticHookAliasCollector<'_> {
                     return None;
                 };
                 (method.kind == MethodDefinitionKind::Constructor)
-                    .then(|| Self::local_callable_parameters(&method.value.params))
+                    .then(|| self.local_callable_parameters(&method.value.params))
             })
             .unwrap_or_default()
     }
@@ -16130,7 +16135,7 @@ impl StaticHookAliasCollector<'_> {
             match value.get_inner_expression() {
                 Expression::FunctionExpression(function) => (
                     None,
-                    Self::local_callable_parameters(&function.params),
+                    self.local_callable_parameters(&function.params),
                     Some(StaticAliasPath::dynamic_this(function.span)),
                     false,
                     function.generator,
@@ -16138,7 +16143,7 @@ impl StaticHookAliasCollector<'_> {
                 ),
                 Expression::ArrowFunctionExpression(function) => (
                     None,
-                    Self::local_callable_parameters(&function.params),
+                    self.local_callable_parameters(&function.params),
                     Some(StaticAliasPath::dynamic_this(lexical_receiver_span)),
                     true,
                     false,
@@ -18514,7 +18519,7 @@ impl StaticHookAliasCollector<'_> {
             Expression::FunctionExpression(function) if !function.generator => {
                 vec![DefaultDerivedConstructorAlternative::Resolved(
                     LocalBoundCallable {
-                        parameters: Self::local_callable_parameters(&function.params),
+                        parameters: self.local_callable_parameters(&function.params),
                         arguments: Vec::new(),
                         receiver: Vec::new(),
                         dynamic_receiver: Some(StaticAliasPath::dynamic_this(function.span)),
@@ -18527,7 +18532,7 @@ impl StaticHookAliasCollector<'_> {
                 if Self::class_has_explicit_constructor(class) {
                     vec![DefaultDerivedConstructorAlternative::Resolved(
                         LocalBoundCallable {
-                            parameters: Self::class_constructor_parameters(class),
+                            parameters: self.class_constructor_parameters(class),
                             arguments: Vec::new(),
                             receiver: Vec::new(),
                             dynamic_receiver: None,
@@ -18624,16 +18629,17 @@ impl StaticHookAliasCollector<'_> {
     }
 
     fn inline_callable_parameters(
+        &self,
         expression: &Expression<'_>,
     ) -> Option<Vec<LocalCallableParameter>> {
         match unwrap_transparent_call_expression(expression) {
             Expression::FunctionExpression(function) => {
-                Some(Self::local_callable_parameters(&function.params))
+                Some(self.local_callable_parameters(&function.params))
             }
             Expression::ArrowFunctionExpression(function) => {
-                Some(Self::local_callable_parameters(&function.params))
+                Some(self.local_callable_parameters(&function.params))
             }
-            Expression::ClassExpression(class) => Some(Self::class_constructor_parameters(class)),
+            Expression::ClassExpression(class) => Some(self.class_constructor_parameters(class)),
             _ => None,
         }
     }
@@ -18654,6 +18660,115 @@ impl StaticHookAliasCollector<'_> {
         )
     }
 
+    fn parameter_arguments(
+        &self,
+        invocation: &LocalInvocationFact,
+        parameter: &LocalCallableParameter,
+        index: usize,
+    ) -> Vec<LocalInvocationArgument> {
+        let Some(target) = index.checked_add(invocation.argument_offset) else {
+            return Vec::new();
+        };
+        let (mut arguments, missing) =
+            LocalInvocationFact::arguments_at(&invocation.arguments, target);
+        if !missing {
+            return arguments;
+        }
+        let mut pending = parameter
+            .default
+            .iter()
+            .flat_map(|sources| sources.iter().cloned().map(|arg| (arg, index)))
+            .collect::<Vec<_>>();
+        let mut visits = 0usize;
+        while let Some((mut source, before)) = pending.pop() {
+            visits += 1;
+            if !self.storage_projection_fits(visits) {
+                break;
+            }
+            // Defaults can reference earlier parameters. Substitute values from
+            // this invocation only, and never revisit a later parameter.
+            let previous = invocation
+                .parameters
+                .iter()
+                .flatten()
+                .find(|p| p.index < before && Some(p.symbol) == source.raw.binding_root());
+            let Some(previous) = previous else {
+                if let Some(snapshot) = &invocation.external_storage_context.snapshot {
+                    source.resolved = resolve_static_alias_path(&snapshot.aliases, &source.raw);
+                }
+                arguments.push(source);
+                continue;
+            };
+            let Some((index, properties, false)) =
+                previous.map_invalidation(&source.raw, LocalParameterInvalidationKind::Member)
+            else {
+                continue;
+            };
+            let (actual, omitted) = LocalInvocationFact::arguments_at(
+                &invocation.arguments,
+                index + invocation.argument_offset,
+            );
+            let project = |mut value: LocalInvocationArgument| {
+                if let LocalInvocationSourceProjection::Value(prefix) = &source.source_projection
+                    && value.project_nested_argument(prefix, &properties)
+                {
+                    return Some(value);
+                }
+                let (suffix, _) = value.map_properties(
+                    &properties,
+                    false,
+                    LocalParameterInvalidationKind::Member,
+                )?;
+                value.raw.properties.extend_from_slice(&suffix);
+                value.resolved.properties.extend(suffix);
+                value.source_projection = source.source_projection.clone();
+                Some(value)
+            };
+            arguments.extend(actual.into_iter().filter_map(project));
+            if omitted && let Some(default) = &previous.default {
+                pending.extend(
+                    default
+                        .iter()
+                        .cloned()
+                        .filter_map(project)
+                        .map(|arg| (arg, index)),
+                );
+            }
+            if !self.storage_projection_fits(arguments.len() + pending.len()) {
+                break;
+            }
+        }
+        arguments
+    }
+
+    fn invocation_argument_segment(
+        &self,
+        expression: &Expression<'_>,
+    ) -> LocalInvocationArgumentSegment {
+        let may_default = |value: &Expression<'_>| {
+            self.local_getter_expression_definedness(value)
+                == LocalGetterResultDefinedness::Undefined
+                || self.alias_source_path(value).is_some_and(|p| {
+                    self.resolved_local_value_definedness(&p)
+                        == Some(LocalGetterResultDefinedness::Undefined)
+                })
+        };
+        let optional =
+            if let Expression::ConditionalExpression(e) = expression.get_inner_expression() {
+                let test = self.local_expression_truthiness(&e.test);
+                (test != LocalValueTruthiness::Falsy && may_default(&e.consequent))
+                    || (test != LocalValueTruthiness::Truthy && may_default(&e.alternate))
+            } else {
+                may_default(expression)
+            };
+        let values = self.collect_local_invocation_value_arguments(expression);
+        if optional {
+            LocalInvocationArgumentSegment::MayDefault(values)
+        } else {
+            LocalInvocationArgumentSegment::Fixed(values)
+        }
+    }
+
     fn collect_local_invocation_arguments(
         &self,
         arguments: &[oxc::ast::ast::Argument<'_>],
@@ -18661,9 +18776,7 @@ impl StaticHookAliasCollector<'_> {
         let mut collected = Vec::new();
         for argument in arguments {
             if let Some(argument) = argument.as_expression() {
-                collected.push(LocalInvocationArgumentSegment::Fixed(
-                    self.collect_local_invocation_value_arguments(argument),
-                ));
+                collected.push(self.invocation_argument_segment(argument));
             } else if let oxc::ast::ast::Argument::SpreadElement(spread) = argument {
                 if let Some(arguments) =
                     self.collect_exact_spread_invocation_arguments(&spread.argument)
@@ -19104,15 +19217,15 @@ impl StaticHookAliasCollector<'_> {
         for element in &array.elements {
             match element {
                 ArrayExpressionElement::Elision(_) => {
-                    arguments.push(LocalInvocationArgumentSegment::Fixed(Vec::new()));
+                    arguments.push(LocalInvocationArgumentSegment::MayDefault(Vec::new()));
                 }
                 ArrayExpressionElement::SpreadElement(spread) => {
                     arguments
                         .extend(self.collect_exact_spread_invocation_arguments(&spread.argument)?);
                 }
-                element => arguments.push(LocalInvocationArgumentSegment::Fixed(
-                    self.collect_local_invocation_value_arguments(element.to_expression()),
-                )),
+                element => {
+                    arguments.push(self.invocation_argument_segment(element.to_expression()))
+                }
             }
         }
         Some(arguments)
@@ -21762,7 +21875,7 @@ impl StaticHookAliasCollector<'_> {
             return Some(vec![self.with_current_bound_callable(invocation, &target)]);
         }
         Some(vec![LocalInvocationFact {
-            parameters: Some(Self::inline_callable_parameters(target)?),
+            parameters: Some(self.inline_callable_parameters(target)?),
             parameters_resolved: true,
             argument_offset,
             bound_receiver: receiver,
@@ -21786,7 +21899,7 @@ impl StaticHookAliasCollector<'_> {
         let target = self.function_indirection_target(callee, expected_method)?;
         let (local_arguments, argument_offset, receiver) = if expected_method == "call" {
             let local_arguments = self.collect_local_invocation_arguments(arguments);
-            let receiver = LocalInvocationFact::arguments_at(&local_arguments, 0);
+            let receiver = LocalInvocationFact::arguments_at(&local_arguments, 0).0;
             (local_arguments, 1, receiver)
         } else {
             let argument_list = arguments.get(1)?.as_expression()?;
@@ -21864,13 +21977,13 @@ impl StaticHookAliasCollector<'_> {
         callee: &Expression<'_>,
         arguments: Vec<LocalInvocationArgumentSegment>,
     ) -> Option<LocalInvocationFact> {
-        let call_receiver = LocalInvocationFact::arguments_at(&arguments, 0);
+        let call_receiver = LocalInvocationFact::arguments_at(&arguments, 0).0;
         if let Some(target) = self.function_indirection_target(callee, "call")
             && !matches!(
                 unwrap_transparent_call_expression(target),
                 Expression::ClassExpression(_)
             )
-            && let Some(parameters) = Self::inline_callable_parameters(target)
+            && let Some(parameters) = self.inline_callable_parameters(target)
         {
             return Some(LocalInvocationFact {
                 parameters: Some(parameters),
@@ -21922,19 +22035,22 @@ impl StaticHookAliasCollector<'_> {
             };
             return Some(self.with_current_bound_callable(invocation, &resolved_callee));
         }
-        Self::inline_callable_parameters(callee).map(|parameters| LocalInvocationFact {
-            parameters: Some(parameters),
-            parameters_resolved: true,
-            bound_receiver: self.invocation_reference_receiver(callee),
-            dynamic_receiver: LocalInvocationDynamicReceiver::Known(
-                Self::inline_callable_receiver(callee),
-            ),
-            generator: LocalInvocationGenerator::Known(Self::inline_callable_is_generator(callee)),
-            ..self.invocation_defaults(
-                arguments,
-                self.external_storage_inline_invocation_context(callee),
-            )
-        })
+        self.inline_callable_parameters(callee)
+            .map(|parameters| LocalInvocationFact {
+                parameters: Some(parameters),
+                parameters_resolved: true,
+                bound_receiver: self.invocation_reference_receiver(callee),
+                dynamic_receiver: LocalInvocationDynamicReceiver::Known(
+                    Self::inline_callable_receiver(callee),
+                ),
+                generator: LocalInvocationGenerator::Known(Self::inline_callable_is_generator(
+                    callee,
+                )),
+                ..self.invocation_defaults(
+                    arguments,
+                    self.external_storage_inline_invocation_context(callee),
+                )
+            })
     }
 
     fn with_current_bound_callable(
@@ -22047,281 +22163,134 @@ impl StaticHookAliasCollector<'_> {
             })
     }
 
+    // Follow the same property path through direct, array-rest, object-rest
+    // and formal-rest patterns. Only the first component after a rest needs
+    // to be translated back into the original argument list or container.
     fn collect_local_callable_parameter_bindings(
         pattern: &BindingPattern<'_>,
         index: usize,
         properties: &[String],
+        source: LocalCallableParameterSource,
         bindings: &mut Vec<LocalCallableParameter>,
     ) {
+        use LocalCallableParameterSource as Source;
+        let mut child = |pattern: &BindingPattern<'_>, mut property: String| {
+            let mut index = index;
+            let mut path = properties.to_vec();
+            match &source {
+                Source::Direct => path.push(property),
+                Source::ObjectRest { excluded } => {
+                    if excluded.contains(&property) {
+                        return;
+                    }
+                    path.push(property);
+                }
+                Source::FormalRest | Source::ArrayRest { .. } => {
+                    let Ok(position) = property.parse::<usize>() else {
+                        return;
+                    };
+                    if position.to_string() != property {
+                        return;
+                    }
+                    if let Source::ArrayRest { offset } = source {
+                        let Some(original) = offset.checked_add(position) else {
+                            return;
+                        };
+                        property = original.to_string();
+                        path.push(property);
+                    } else {
+                        let Some(original) = index.checked_add(position) else {
+                            return;
+                        };
+                        index = original;
+                    }
+                }
+            }
+            Self::collect_local_callable_parameter_bindings(
+                pattern,
+                index,
+                &path,
+                Source::Direct,
+                bindings,
+            );
+        };
         match pattern {
             BindingPattern::BindingIdentifier(binding) => {
                 if let Some(symbol) = binding.symbol_id.get() {
                     bindings.push(LocalCallableParameter {
+                        default: None,
                         index,
                         symbol,
                         properties: properties.to_vec(),
-                        source: LocalCallableParameterSource::Direct,
+                        source,
                     });
                 }
             }
+            BindingPattern::AssignmentPattern(value) => {
+                Self::collect_local_callable_parameter_bindings(
+                    &value.left,
+                    index,
+                    properties,
+                    source,
+                    bindings,
+                )
+            }
             BindingPattern::ObjectPattern(object) => {
-                for property in &object.properties {
-                    let Some(property_name) = property.key.static_name() else {
-                        continue;
-                    };
-                    let mut nested = properties.to_vec();
-                    nested.push(property_name.into_owned());
-                    Self::collect_local_callable_parameter_bindings(
-                        &property.value,
-                        index,
-                        &nested,
-                        bindings,
-                    );
+                for field in &object.properties {
+                    if let Some(name) = field.key.static_name() {
+                        child(&field.value, name.into_owned());
+                    }
                 }
-                if let Some(rest) = &object.rest {
+                if let Some(rest) = &object.rest
+                    && matches!(source, Source::Direct)
+                {
                     let excluded = object
                         .properties
                         .iter()
-                        .filter_map(|property| property.key.static_name())
-                        .map(|property| property.into_owned())
+                        .filter_map(|p| p.key.static_name())
+                        .map(|name| name.into_owned())
                         .collect();
-                    Self::collect_local_callable_object_rest_bindings(
+                    Self::collect_local_callable_parameter_bindings(
                         &rest.argument,
                         index,
                         properties,
-                        excluded,
+                        Source::ObjectRest { excluded },
                         bindings,
                     );
                 }
             }
             BindingPattern::ArrayPattern(array) => {
-                for (element_index, element) in array.elements.iter().enumerate() {
-                    let Some(element) = element else {
-                        continue;
-                    };
-                    let mut nested = properties.to_vec();
-                    nested.push(element_index.to_string());
-                    Self::collect_local_callable_parameter_bindings(
-                        element, index, &nested, bindings,
-                    );
+                for (i, element) in array.elements.iter().enumerate() {
+                    if let Some(element) = element {
+                        child(element, i.to_string());
+                    }
                 }
                 if let Some(rest) = &array.rest {
-                    Self::collect_local_callable_array_rest_bindings(
+                    let length = array.elements.len();
+                    let (start, source) = match source {
+                        Source::FormalRest => {
+                            let Some(start) = index.checked_add(length) else {
+                                return;
+                            };
+                            (start, Source::FormalRest)
+                        }
+                        Source::ArrayRest { offset } => {
+                            let Some(offset) = offset.checked_add(length) else {
+                                return;
+                            };
+                            (index, Source::ArrayRest { offset })
+                        }
+                        Source::Direct => (index, Source::ArrayRest { offset: length }),
+                        Source::ObjectRest { .. } => return,
+                    };
+                    Self::collect_local_callable_parameter_bindings(
                         &rest.argument,
-                        index,
+                        start,
                         properties,
-                        array.elements.len(),
+                        source,
                         bindings,
                     );
                 }
-            }
-            BindingPattern::AssignmentPattern(default) => {
-                Self::collect_local_callable_parameter_bindings(
-                    &default.left,
-                    index,
-                    properties,
-                    bindings,
-                );
-            }
-        }
-    }
-
-    fn collect_local_callable_array_rest_bindings(
-        pattern: &BindingPattern<'_>,
-        index: usize,
-        properties: &[String],
-        offset: usize,
-        bindings: &mut Vec<LocalCallableParameter>,
-    ) {
-        match pattern {
-            BindingPattern::BindingIdentifier(binding) => {
-                if let Some(symbol) = binding.symbol_id.get() {
-                    bindings.push(LocalCallableParameter {
-                        index,
-                        symbol,
-                        properties: properties.to_vec(),
-                        source: LocalCallableParameterSource::ArrayRest { offset },
-                    });
-                }
-            }
-            BindingPattern::ArrayPattern(array) => {
-                for (element_offset, element) in array.elements.iter().enumerate() {
-                    let (Some(element), Some(element_index)) =
-                        (element, offset.checked_add(element_offset))
-                    else {
-                        continue;
-                    };
-                    let mut nested = properties.to_vec();
-                    nested.push(element_index.to_string());
-                    Self::collect_local_callable_parameter_bindings(
-                        element, index, &nested, bindings,
-                    );
-                }
-                if let Some(rest) = &array.rest
-                    && let Some(offset) = offset.checked_add(array.elements.len())
-                {
-                    Self::collect_local_callable_array_rest_bindings(
-                        &rest.argument,
-                        index,
-                        properties,
-                        offset,
-                        bindings,
-                    );
-                }
-            }
-            BindingPattern::ObjectPattern(object) => {
-                for property in &object.properties {
-                    let Some(name) = property.key.static_name() else {
-                        continue;
-                    };
-                    let Ok(element_offset) = name.parse::<usize>() else {
-                        continue;
-                    };
-                    if element_offset.to_string() != name {
-                        continue;
-                    }
-                    let Some(element_index) = offset.checked_add(element_offset) else {
-                        continue;
-                    };
-                    let mut nested = properties.to_vec();
-                    nested.push(element_index.to_string());
-                    Self::collect_local_callable_parameter_bindings(
-                        &property.value,
-                        index,
-                        &nested,
-                        bindings,
-                    );
-                }
-            }
-            BindingPattern::AssignmentPattern(default) => {
-                Self::collect_local_callable_array_rest_bindings(
-                    &default.left,
-                    index,
-                    properties,
-                    offset,
-                    bindings,
-                );
-            }
-        }
-    }
-
-    fn collect_local_callable_object_rest_bindings(
-        pattern: &BindingPattern<'_>,
-        index: usize,
-        properties: &[String],
-        excluded: BTreeSet<String>,
-        bindings: &mut Vec<LocalCallableParameter>,
-    ) {
-        match pattern {
-            BindingPattern::BindingIdentifier(binding) => {
-                if let Some(symbol) = binding.symbol_id.get() {
-                    bindings.push(LocalCallableParameter {
-                        index,
-                        symbol,
-                        properties: properties.to_vec(),
-                        source: LocalCallableParameterSource::ObjectRest { excluded },
-                    });
-                }
-            }
-            BindingPattern::ObjectPattern(object) => {
-                for property in &object.properties {
-                    let Some(name) = property.key.static_name() else {
-                        continue;
-                    };
-                    if excluded.contains(name.as_ref()) {
-                        continue;
-                    }
-                    let mut nested = properties.to_vec();
-                    nested.push(name.into_owned());
-                    Self::collect_local_callable_parameter_bindings(
-                        &property.value,
-                        index,
-                        &nested,
-                        bindings,
-                    );
-                }
-            }
-            BindingPattern::ArrayPattern(array) => {
-                for (element_index, element) in array.elements.iter().enumerate() {
-                    let Some(element) = element else {
-                        continue;
-                    };
-                    let property = element_index.to_string();
-                    if excluded.contains(&property) {
-                        continue;
-                    }
-                    let mut nested = properties.to_vec();
-                    nested.push(property);
-                    Self::collect_local_callable_parameter_bindings(
-                        element, index, &nested, bindings,
-                    );
-                }
-            }
-            BindingPattern::AssignmentPattern(default) => {
-                Self::collect_local_callable_object_rest_bindings(
-                    &default.left,
-                    index,
-                    properties,
-                    excluded,
-                    bindings,
-                );
-            }
-        }
-    }
-
-    fn collect_local_callable_rest_bindings(
-        pattern: &BindingPattern<'_>,
-        start: usize,
-        bindings: &mut Vec<LocalCallableParameter>,
-    ) {
-        match pattern {
-            BindingPattern::BindingIdentifier(binding) => {
-                if let Some(symbol) = binding.symbol_id.get() {
-                    bindings.push(LocalCallableParameter {
-                        index: start,
-                        symbol,
-                        properties: Vec::new(),
-                        source: LocalCallableParameterSource::FormalRest,
-                    });
-                }
-            }
-            BindingPattern::ArrayPattern(array) => {
-                for (offset, element) in array.elements.iter().enumerate() {
-                    let (Some(element), Some(index)) = (element, start.checked_add(offset)) else {
-                        continue;
-                    };
-                    Self::collect_local_callable_parameter_bindings(element, index, &[], bindings);
-                }
-                if let Some(rest) = &array.rest
-                    && let Some(start) = start.checked_add(array.elements.len())
-                {
-                    Self::collect_local_callable_rest_bindings(&rest.argument, start, bindings);
-                }
-            }
-            BindingPattern::ObjectPattern(object) => {
-                for property in &object.properties {
-                    let Some(name) = property.key.static_name() else {
-                        continue;
-                    };
-                    let Ok(offset) = name.parse::<usize>() else {
-                        continue;
-                    };
-                    if offset.to_string() != name {
-                        continue;
-                    }
-                    let Some(index) = start.checked_add(offset) else {
-                        continue;
-                    };
-                    Self::collect_local_callable_parameter_bindings(
-                        &property.value,
-                        index,
-                        &[],
-                        bindings,
-                    );
-                }
-            }
-            BindingPattern::AssignmentPattern(default) => {
-                Self::collect_local_callable_rest_bindings(&default.left, start, bindings);
             }
         }
     }
@@ -25589,7 +25558,7 @@ impl StaticHookAliasCollector<'_> {
                 else {
                     continue;
                 };
-                for argument in invocation.arguments_for_parameter(argument_index) {
+                for argument in self.parameter_arguments(invocation, &parameter, argument_index) {
                     let whole_value = matches!(
                         &argument.source_projection,
                         LocalInvocationSourceProjection::Value(prefix)
@@ -29341,12 +29310,12 @@ impl StaticHookAliasCollector<'_> {
         let inner = value.get_inner_expression();
         let parameters = match inner {
             Expression::FunctionExpression(function) => {
-                Self::local_callable_parameters(&function.params)
+                self.local_callable_parameters(&function.params)
             }
             Expression::ArrowFunctionExpression(function) => {
-                Self::local_callable_parameters(&function.params)
+                self.local_callable_parameters(&function.params)
             }
-            Expression::ClassExpression(class) => Self::class_constructor_parameters(class),
+            Expression::ClassExpression(class) => self.class_constructor_parameters(class),
             _ => return false,
         };
         let lexical_receiver = self
@@ -29616,7 +29585,7 @@ impl StaticHookAliasCollector<'_> {
                 }
             }
         } else {
-            let parameters = Self::inline_callable_parameters(target)?;
+            let parameters = self.inline_callable_parameters(target)?;
             match unwrap_transparent_call_expression(target) {
                 Expression::FunctionExpression(function) => {
                     effect_instances.push(LocalCallableEffectResult {
@@ -30112,7 +30081,7 @@ impl StaticHookAliasCollector<'_> {
             if let Some((raw_target, target)) =
                 self.intact_function_target(&callee, &resolved_callee, "call")
             {
-                bound_receiver = LocalInvocationFact::arguments_at(&arguments, 0);
+                bound_receiver = LocalInvocationFact::arguments_at(&arguments, 0).0;
                 argument_offset = 1;
                 explicit_receiver = true;
                 callee = raw_target;
@@ -36378,7 +36347,9 @@ impl StaticHookAliasCollector<'_> {
                     else {
                         continue;
                     };
-                    for invocation_argument in invocation.arguments_for_parameter(argument_index) {
+                    for invocation_argument in
+                        self.parameter_arguments(&invocation, &parameter, argument_index)
+                    {
                         self.map_local_invocation_effect(
                             &invocation_argument,
                             &properties,
@@ -36502,15 +36473,19 @@ impl StaticHookAliasCollector<'_> {
         creators: &[LocalInvocationFact],
     ) -> LocalInvocationArgumentSegment {
         match segment {
-            LocalInvocationArgumentSegment::Fixed(arguments) => {
-                LocalInvocationArgumentSegment::Fixed(
-                    arguments
-                        .iter()
-                        .flat_map(|argument| {
-                            self.map_returned_callable_invocation_argument(argument, creators)
-                        })
-                        .collect(),
-                )
+            LocalInvocationArgumentSegment::Fixed(arguments)
+            | LocalInvocationArgumentSegment::MayDefault(arguments) => {
+                let mapped = arguments
+                    .iter()
+                    .flat_map(|argument| {
+                        self.map_returned_callable_invocation_argument(argument, creators)
+                    })
+                    .collect();
+                if matches!(segment, LocalInvocationArgumentSegment::MayDefault(_)) {
+                    LocalInvocationArgumentSegment::MayDefault(mapped)
+                } else {
+                    LocalInvocationArgumentSegment::Fixed(mapped)
+                }
             }
             LocalInvocationArgumentSegment::Spread {
                 indexed,
@@ -38497,7 +38472,7 @@ impl StaticHookAliasCollector<'_> {
                 else {
                     continue;
                 };
-                for argument in invocation.arguments_for_parameter(argument_index) {
+                for argument in self.parameter_arguments(invocation, &parameter, argument_index) {
                     self.map_local_invocation_effect(
                         &argument,
                         &properties,
@@ -38732,7 +38707,7 @@ impl StaticHookAliasCollector<'_> {
                                 continue;
                             };
                             for invocation_argument in
-                                invocation.arguments_for_parameter(argument_index)
+                                self.parameter_arguments(invocation, &parameter, argument_index)
                             {
                                 let mut mapped = LocalInvocationEffectAdditions::new();
                                 self.map_local_invocation_effect(
@@ -39435,7 +39410,7 @@ impl<'a> Visit<'a> for StaticHookAliasCollector<'_> {
                 .or_insert(self.function_depth);
             self.record_local_callable_signature(
                 target.clone(),
-                Self::class_constructor_parameters(class),
+                self.class_constructor_parameters(class),
             );
             self.record_local_callable_effect_span(target.clone(), class_span);
             self.record_default_derived_constructor(target.clone(), class);
@@ -39450,7 +39425,7 @@ impl<'a> Visit<'a> for StaticHookAliasCollector<'_> {
                 .insert(class_span, self.function_depth);
             self.record_local_callable_signature(
                 target.clone(),
-                Self::class_constructor_parameters(class),
+                self.class_constructor_parameters(class),
             );
             self.record_local_callable_effect_span(target.clone(), class_span);
             self.record_default_derived_constructor(target.clone(), class);
@@ -39469,7 +39444,7 @@ impl<'a> Visit<'a> for StaticHookAliasCollector<'_> {
                 .cloned()
         {
             self.local_callable_parameters
-                .insert(target.clone(), Self::class_constructor_parameters(class));
+                .insert(target.clone(), self.class_constructor_parameters(class));
             self.local_callable_effect_spans
                 .entry(target)
                 .or_default()
@@ -39483,7 +39458,7 @@ impl<'a> Visit<'a> for StaticHookAliasCollector<'_> {
         {
             let target = StaticAliasPath::root(symbol);
             self.local_callable_parameters
-                .insert(target.clone(), Self::class_constructor_parameters(class));
+                .insert(target.clone(), self.class_constructor_parameters(class));
             self.local_callable_effect_spans
                 .entry(target)
                 .or_default()

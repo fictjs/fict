@@ -4150,6 +4150,78 @@ test('replacing a local alias keeps old references distinct from a fresh literal
   }
 })
 
+test('omitted and undefined parameters propagate effects through the selected default', () => {
+  for (const [effect, callback] of [
+    ['n.data.forEach=null', 'values.forEach(()=>count)'],
+    ['unknown(n.data)', 'values.forEach(()=>count)'],
+    ['sink.kept=n.data', 'values.run=()=>count'],
+  ]) {
+    for (const [params, body, escapes] of [
+      ['n=tree', 'visit()', true],
+      ['n=tree', 'visit(undefined)', true],
+      ['n=tree', 'visit(void 0)', true],
+      ['n=tree', 'visit.apply(null,[,])', true],
+      ['n=tree', 'visit.call(null)', true],
+      ['n=tree', 'visit(...[undefined])', true],
+      ['n=tree', 'visit(flag ? undefined : {})', true],
+      ['n=tree', 'visit(false ? undefined : {})', false],
+      ['n=tree', 'visit(null)', false],
+      ['n=tree', 'visit(0)', false],
+      ['n=tree', 'visit({})', false],
+      ['n=tree', 'const undefined={data:[]};visit(undefined)', false],
+      ['n=tree', 'const call=visit.bind(null,{data:[]});call()', false],
+      ['n=tree', 'void visit', false],
+      ['{n}={n:tree}', 'visit()', true],
+      ['[n]=[tree]', 'visit()', true],
+      ['first,n=first', 'visit(tree)', true],
+      ['first,n=first', 'visit(tree,{});visit({})', false],
+      ['first=tree,second=first,n=second', 'visit()', true],
+      ['first,n={data:first}', 'visit(values)', true],
+      ['first,n=first.child', 'visit({child:tree})', true],
+      ['n=current', 'current={data:[]};visit()', false],
+      ['n=current', 'visit();current={data:[]}', true],
+      ['n', 'const get=(x=tree)=>x;visit(get())', true],
+    ]) {
+      const code = `import {$state} from 'fict'
+        function App(sink,flag){
+          const count=$state(0),values=[],tree={data:values}
+          let current=tree
+          function visit(${params}){if(n){${effect}}}
+          ${body};
+          ${callback};
+          return count
+        }`
+      const { diagnostics } = native.analyzeSync({ filename: 'defaults.ts', code })
+      assert.equal(
+        diagnostics.some(d => d.code === 'FICT-R005' && d.line === 7),
+        escapes,
+        JSON.stringify({ params, body, effect, diagnostics }),
+      )
+    }
+  }
+})
+
+test('default arguments stop before emitting exponentially many nested field paths', () => {
+  const source = (depth, branch) => {
+    let params = 'x0=tree'
+    for (let i = 1; i <= depth; i++) {
+      const input = 'x' + (i - 1)
+      params += ',x' + i + '=' + (branch ? `{left:${input},right:${input}}` : input)
+    }
+    return `const tree={data:[]};function visit(${params}){other(x${depth}.data)}visit()`
+  }
+  assert.ok(transform(source(96, false)).code)
+  assert.ok(transform(source(4, true)).code)
+  for (const strictGuarantee of [true, false]) {
+    const result = transform(source(18, true), { strictGuarantee })
+    assert.ok(!result.code)
+    assert.ok(
+      result.diagnostics.some(d => d.code === 'FICT-PASS-BUDGET' && d.severity === 'error'),
+      JSON.stringify(result.diagnostics),
+    )
+  }
+})
+
 test('storage analysis bounds repeated spread projections before copying callable aliases', () => {
   const chain = (value, depth) => {
     let setup = 'const a0=[' + value + '];'
