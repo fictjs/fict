@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises'
 import path from 'node:path'
 
 import { FictWebpackPlugin } from '../index'
+
 import { createFixture, runApp, runCompiler } from './fixture'
 
 describe('@fictjs/webpack-plugin optional runtime imports', () => {
