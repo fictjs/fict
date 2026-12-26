@@ -9,6 +9,7 @@ const soakMs = Math.min(
 )
 
 const ssrEnv = { NODE_ENV: 'production', FICT_SSR_HOST: '127.0.0.1' }
+const ssrCommand = 'node --import ../../scripts/exit-with-test-runner.mjs server.js'
 
 export default defineConfig({
   testDir: './e2e',
@@ -32,7 +33,8 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `pnpm preview --host 127.0.0.1 --port ${realAppPorts.operations} --strictPort`,
+      command: 'node preview-e2e.mjs',
+      env: { PORT: String(realAppPorts.operations) },
       url: realAppOrigins.operations,
       reuseExistingServer: !process.env.CI,
       stdout: 'pipe',
@@ -40,7 +42,7 @@ export default defineConfig({
       timeout: 15_000,
     },
     {
-      command: 'node server.js',
+      command: ssrCommand,
       cwd: fileURLToPath(new URL('../ssr-basic', import.meta.url)),
       env: { ...ssrEnv, PORT: String(realAppPorts.resumableSsr) },
       url: realAppOrigins.resumableSsr,
@@ -50,7 +52,7 @@ export default defineConfig({
       timeout: 15_000,
     },
     {
-      command: 'node server.js',
+      command: ssrCommand,
       cwd: fileURLToPath(new URL('../ssr-streaming', import.meta.url)),
       env: { ...ssrEnv, PORT: String(realAppPorts.streamingSsr) },
       url: realAppOrigins.streamingSsr,

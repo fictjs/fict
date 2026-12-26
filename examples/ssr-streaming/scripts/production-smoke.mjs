@@ -154,16 +154,20 @@ async function stopServer(child, exitPromise) {
 
 async function run() {
   const port = await findAvailablePort()
-  const child = spawn(process.execPath, ['server.js'], {
-    cwd: exampleDir,
-    env: {
-      ...process.env,
-      NODE_ENV: 'production',
-      FICT_SSR_HOST: host,
-      PORT: String(port),
+  const child = spawn(
+    process.execPath,
+    ['--import', '../../scripts/exit-with-test-runner.mjs', 'server.js'],
+    {
+      cwd: exampleDir,
+      env: {
+        ...process.env,
+        NODE_ENV: 'production',
+        FICT_SSR_HOST: host,
+        PORT: String(port),
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
+  )
   const exitPromise = new Promise(resolve => child.once('exit', resolve))
   let stdout = ''
   let stderr = ''
