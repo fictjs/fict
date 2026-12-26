@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { build } from 'vite'
+import { build, resolveConfig, type UserConfig } from 'vite'
 import { expect, it } from 'vitest'
 
 import fict from '..'
@@ -60,3 +60,28 @@ it.each(['nested', 'root', 'workspace'])(
     }
   },
 )
+
+it('lets Vite prebundle testing-library and its CommonJS dependencies without the runtime', async () => {
+  const adapter = '@fictjs/testing-library'
+  const runtime = '@fictjs/runtime'
+  const resolve = async (options: UserConfig = {}) => {
+    const config = await resolveConfig(
+      { configFile: false, logLevel: 'silent', plugins: [fict()], ...options },
+      'serve',
+    )
+    return config.optimizeDeps
+  }
+
+  const defaults = await resolve()
+  expect(defaults.exclude).not.toContain(adapter)
+  expect(defaults.exclude).toEqual(
+    expect.arrayContaining([runtime, runtime + '/internal', runtime + '/advanced']),
+  )
+  const explicit = await resolve({
+    optimizeDeps: { include: [adapter, runtime], noDiscovery: true },
+  })
+  expect(explicit.include).toEqual([adapter])
+  expect(explicit.noDiscovery).toBe(true)
+  const excluded = await resolve({ optimizeDeps: { exclude: [adapter] } })
+  expect(excluded.exclude).toContain(adapter)
+})

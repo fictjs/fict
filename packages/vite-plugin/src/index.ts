@@ -2314,8 +2314,8 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         hasUserOptimize && (userOptimize as { disabled?: boolean }).disabled === true
 
       // Avoid duplicate runtime instances between pre-bundled deps and /@fs modules.
-      // Exclude all workspace packages from prebundling to ensure changes take effect
-      // immediately without requiring node_modules reinstall.
+      // Let Vite optimize @fictjs/testing-library so browsers receive ESM for
+      // its CommonJS dependencies (e.g. aria-query). Its runtime stays external.
       const workspaceDeps = [
         'fict',
         'fict/plus',
@@ -2338,7 +2338,6 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         '@fictjs/devtools/vite',
         '@fictjs/router',
         '@fictjs/ssr',
-        '@fictjs/testing-library',
       ]
       // Vite 7 resolves deduped imports from the app root even when they
       // originate in a dependency. In an isolated install only fict may
