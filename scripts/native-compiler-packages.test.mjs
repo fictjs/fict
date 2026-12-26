@@ -488,13 +488,14 @@ test('rejects incomplete, duplicate, mixed-build, and mixed-bundle runtime evide
   )
 })
 
-test('keeps native host and release size settings in sync, including Zig builds', () => {
+test('preserves symbol stripping for size-optimized host, release and Zig builds', () => {
   const base = ['--release', '-p', 'fict-compiler-napi']
   const sizeOptimized = new Set(['linux-x64-gnu', 'linux-x64-musl', 'win32-x64-msvc'])
   for (const { target, rustTarget } of NATIVE_COMPILER_TARGETS) {
     const overrides = target === 'win32-x64-msvc' ? ['--config', 'profile.release.opt-level=2'] : []
     if (sizeOptimized.has(target)) {
       overrides.push('--config', 'profile.release.package.fict-compiler-napi.opt-level="s"')
+      overrides.push('--config', 'profile.release.package.fict-compiler-napi.strip="symbols"')
     }
     assert.deepEqual(nativeBuildArgs({ hostTarget: target }), ['build', ...base, ...overrides])
     const command = target.endsWith('-musl') ? 'zigbuild' : 'build'

@@ -173,6 +173,9 @@ export function nativeBuildArgs({ target, hostTarget } = {}) {
   }
   if (definition.arch === 'x64' && ['linux', 'win32'].includes(definition.platform)) {
     args.push('--config', 'profile.release.package.fict-compiler-napi.opt-level="s"')
+    // Cargo 1.97 defaults this package override to strip="debuginfo" even
+    // though the workspace release profile strips all local symbols.
+    args.push('--config', 'profile.release.package.fict-compiler-napi.strip="symbols"')
   }
   return args
 }
