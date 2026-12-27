@@ -2440,11 +2440,9 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         let setup_reads = implicit_reads::collect(
             &memo_contracts.origins(self.semantic),
             &reactive_symbols,
-            &self.settled_state,
-            &self.function_facts,
-            &self.functions,
+            self,
             &static_hook_aliases,
-            &self.symbol_to_binding,
+            &factory_callbacks,
         );
         self.synchronous_reads = setup_reads.expressions;
         self.returned_reads = setup_reads.returned;

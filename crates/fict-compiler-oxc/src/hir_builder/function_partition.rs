@@ -278,7 +278,12 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 kind: LocalKind::Capture,
                 declaration_kind: DeclarationKind::Generated,
                 debug_name: Some(source_binding.display_name.clone()),
-                origin: Origin::source(source_binding.declaration_span),
+                // This capture serves the recorded invocation only. It is not
+                // a reference that other callees may inherit from their caller.
+                origin: Origin::generated(
+                    Some(source_binding.declaration_span),
+                    fict_hir::GeneratedOrigin::Bookkeeping,
+                ),
             };
             function.blocks[0].instructions.push(HirInstruction {
                 result: None,

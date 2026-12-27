@@ -418,6 +418,17 @@ pub fn analyze_dependencies(
                                         .filter(|local| local.kind == LocalKind::Capture)
                                         .filter_map(|capture| capture.binding)
                                         .filter_map(|binding| local_by_binding.get(&binding))
+                                        // Access to a capture introduced solely for a
+                                        // synchronous read is granted at that exact
+                                        // expression above, never to sibling calls.
+                                        .filter(|local| {
+                                            !matches!(
+                                                function.locals[local.as_usize()].origin.kind,
+                                                fict_hir::OriginKind::Generated(
+                                                    fict_hir::GeneratedOrigin::Bookkeeping
+                                                )
+                                            )
+                                        })
                                         .filter_map(|local| current_versions[local.as_usize()])
                                         .map(|name| DependencyPath {
                                             base: DependencyBase::Ssa(name),

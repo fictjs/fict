@@ -1,6 +1,28 @@
 //! Preserve callable identities, not the apparent types of object properties.
 use super::*;
 use crate::FrontendReaderTarget;
+use oxc::ast::ast::{ObjectExpression, ObjectProperty};
+
+/// Last definition wins. An unknown key or spread may replace any earlier property.
+pub(super) fn properties<'r, 'a>(
+    object: &'r ObjectExpression<'a>,
+) -> impl Iterator<Item = (String, &'r ObjectProperty<'a>)> {
+    let mut seen = BTreeSet::new();
+    object
+        .properties
+        .iter()
+        .rev()
+        .map_while(|entry| {
+            let OxcObjectPropertyKind::ObjectProperty(prop) = entry else {
+                return None;
+            };
+            Some((prop.key.static_name()?.into_owned(), prop.as_ref()))
+        })
+        .filter(move |(key, prop)| {
+            seen.insert(key.clone())
+                && !(key == "__proto__" && !prop.computed && !prop.method && !prop.shorthand)
+        })
+}
 
 fn record_initializer<'a>(
     semantic: &Semantic<'a>,
@@ -56,20 +78,10 @@ impl<'a> Builder<'_, 'a> {
             let Some(Expression::ObjectExpression(object)) = init else {
                 continue;
             };
-            // Last definition wins. An unknown key or spread may replace any earlier property.
-            let mut seen = BTreeSet::new();
-            for entry in object.properties.iter().rev() {
-                let OxcObjectPropertyKind::ObjectProperty(prop) = entry else {
-                    break;
-                };
-                let Some(key) = prop.key.static_name() else {
-                    break;
-                };
-                if !seen.insert(key.clone())
-                    || prop.kind != PropertyKind::Init
-                    || (key == "__proto__" && !prop.computed && !prop.method && !prop.shorthand)
+            for (key, prop) in properties(object) {
+                if prop.kind != PropertyKind::Init
                     || root.as_ref().is_some_and(|path| {
-                        !aliases.path_is_intact(&path.with_property(key.to_string()))
+                        !aliases.path_is_intact(&path.with_property(key.clone()))
                     })
                 {
                     continue;
@@ -94,7 +106,7 @@ impl<'a> Builder<'_, 'a> {
                     .record_members
                     .entry(exported.clone())
                     .or_default()
-                    .insert(key.into_owned(), target);
+                    .insert(key, target);
             }
         }
     }

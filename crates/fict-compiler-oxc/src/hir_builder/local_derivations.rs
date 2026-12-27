@@ -1,7 +1,7 @@
 //! Infer a tracked read through small, synchronous, same-module data functions.
 //! Unknown calls and side effects end the proof. Nothing is evaluated at compile time.
 use super::*;
-use oxc::ast::ast::{Argument, TSType};
+use oxc::ast::ast::{Argument, FormalParameters, FunctionBody, TSType};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Value {
@@ -24,7 +24,9 @@ struct Evaluator<'s> {
     factories: &'s factory_callbacks::FactoryCallbacks,
     aliases: &'s StaticHookAliases,
     active: BTreeSet<SymbolId>,
-    tracked: bool,
+    tracked: BTreeSet<SymbolId>,
+    slots: Option<&'s SlotReaders>,
+    used_slot: bool,
     remaining: u16,
 }
 type Locals = BTreeMap<SymbolId, Value>;
@@ -50,15 +52,8 @@ pub(super) fn tracked_readers(
         if !candidate || is_hook_name(name) || name.starts_with(char::is_uppercase) {
             continue;
         }
-        let mut evaluator = Evaluator {
-            semantic,
-            factories,
-            aliases,
-            active: BTreeSet::new(),
-            tracked: false,
-            remaining: 256,
-        };
-        if evaluator.function(symbol, &[]).is_some() && evaluator.tracked {
+        let mut evaluator = Evaluator::new(semantic, factories, aliases);
+        if evaluator.function(symbol, &[]).is_some() && !evaluator.tracked.is_empty() {
             result.push(fict_hir::RuntimeBindingFact {
                 binding,
                 kind: fict_hir::RuntimeBindingKind::LocalReader,
@@ -104,19 +99,141 @@ pub(super) fn consumes_primitives(
             _ => return false,
         }
     }
-    Evaluator {
-        semantic,
-        factories,
-        aliases,
-        active: BTreeSet::new(),
-        tracked: false,
-        remaining: 256,
-    }
-    .function(symbol, &values)
-    .is_some()
+    Evaluator::new(semantic, factories, aliases)
+        .function(symbol, &values)
+        .is_some()
 }
 
-impl Evaluator<'_> {
+struct SlotReader {
+    kind: PropertyKind,
+    result: Value,
+    signals: BTreeSet<SymbolId>,
+}
+
+/// Prove the receiver stable once per literal, even if setup calls many
+/// different methods. Ordinary calls keep their existing binding analysis.
+#[derive(Default)]
+pub(super) struct SlotReaders(BTreeMap<oxc::syntax::node::NodeId, BTreeMap<String, SlotReader>>);
+
+impl SlotReaders {
+    pub(super) fn collect(
+        semantic: &Semantic<'_>,
+        factories: &factory_callbacks::FactoryCallbacks,
+        aliases: &StaticHookAliases,
+    ) -> Self {
+        let mut slots = Self::default();
+        if !factories.has_signals() {
+            return slots;
+        }
+        'records: for node in semantic.nodes().iter() {
+            let AstKind::VariableDeclarator(d) = node.kind() else {
+                continue;
+            };
+            let BindingPattern::BindingIdentifier(id) = &d.id else {
+                continue;
+            };
+            let Some(Expression::ObjectExpression(object)) =
+                d.init.as_ref().map(Expression::get_inner_expression)
+            else {
+                continue;
+            };
+            if d.kind != VariableDeclarationKind::Const {
+                continue;
+            }
+            let mut methods = BTreeMap::new();
+            let mut readers = BTreeMap::new();
+            for (key, prop) in record_members::properties(object) {
+                let Some(target) = literal_members::local_function(semantic, &prop.value) else {
+                    continue;
+                };
+                if prop.kind == PropertyKind::Init {
+                    methods.insert(key.clone(), target);
+                } else if prop.kind == PropertyKind::Get && literal_members::uses_this(target) {
+                    // Merely selecting another getter could replace the reader.
+                    continue 'records;
+                }
+                let Some((parameters, body)) = invocation::synchronous(target) else {
+                    continue;
+                };
+                let implicit =
+                    matches!(target, AstKind::ArrowFunctionExpression(f) if f.expression);
+                let mut evaluator = Evaluator::new(semantic, factories, aliases);
+                if let Some(result) = evaluator.body(parameters, body, implicit, &[])
+                    && !evaluator.tracked.is_empty()
+                {
+                    readers.insert(
+                        key,
+                        SlotReader {
+                            kind: prop.kind,
+                            result,
+                            signals: evaluator.tracked,
+                        },
+                    );
+                }
+            }
+            if !readers.is_empty()
+                && literal_members::only_reads_slots(semantic, id.symbol_id(), 1, |name| {
+                    methods.get(name).copied()
+                })
+            {
+                slots.0.insert(object.node_id.get(), readers);
+            }
+        }
+        slots
+    }
+
+    pub(super) fn reads(
+        &self,
+        semantic: &Semantic<'_>,
+        factories: &factory_callbacks::FactoryCallbacks,
+        aliases: &StaticHookAliases,
+        expression: &Expression<'_>,
+    ) -> Option<BTreeSet<SymbolId>> {
+        if self.0.is_empty() {
+            return None;
+        }
+        let mut evaluator = Evaluator::new(semantic, factories, aliases);
+        evaluator.slots = Some(self);
+        evaluator.expr(expression, &Locals::new())?;
+        evaluator.used_slot.then_some(evaluator.tracked)
+    }
+
+    fn select(&self, semantic: &Semantic<'_>, expression: &Expression<'_>) -> Option<&SlotReader> {
+        let (source, kind) = match expression.get_inner_expression() {
+            Expression::CallExpression(call) if call.arguments.is_empty() => {
+                (&call.callee, PropertyKind::Init)
+            }
+            member if member.is_member_expression() => (member, PropertyKind::Get),
+            _ => return None,
+        };
+        let mut keys = Vec::new();
+        let record = literal_members::base(semantic, source, &mut keys, &mut BTreeMap::new())?;
+        let [key] = keys.as_slice() else { return None };
+        self.0
+            .get(&record.node_id())?
+            .get(key)
+            .filter(|reader| reader.kind == kind)
+    }
+}
+
+impl<'s> Evaluator<'s> {
+    fn new(
+        semantic: &'s Semantic<'s>,
+        factories: &'s factory_callbacks::FactoryCallbacks,
+        aliases: &'s StaticHookAliases,
+    ) -> Self {
+        Self {
+            semantic,
+            factories,
+            aliases,
+            active: BTreeSet::new(),
+            tracked: BTreeSet::new(),
+            slots: None,
+            used_slot: false,
+            remaining: 256,
+        }
+    }
+
     fn function(&mut self, symbol: SymbolId, args: &[Value]) -> Option<Value> {
         if self.semantic.scoping().symbol_is_mutated(symbol)
             || self.active.len() >= 16
@@ -141,6 +258,18 @@ impl Evaluator<'_> {
             }
             _ => return None,
         };
+        let value = self.body(parameters, body, implicit, args);
+        self.active.remove(&symbol);
+        value
+    }
+
+    fn body(
+        &mut self,
+        parameters: &FormalParameters<'_>,
+        body: &FunctionBody<'_>,
+        implicit: bool,
+        args: &[Value],
+    ) -> Option<Value> {
         if parameters.items.len() != args.len() || parameters.rest.is_some() {
             return None;
         }
@@ -210,13 +339,16 @@ impl Evaluator<'_> {
             Statement::ExpressionStatement(s) if implicit => &s.expression,
             _ => return None,
         };
-        let value = self.expr(expression, &locals);
-        self.active.remove(&symbol);
-        value
+        self.expr(expression, &locals)
     }
 
     fn expr(&mut self, expression: &Expression<'_>, locals: &Locals) -> Option<Value> {
         self.remaining = self.remaining.checked_sub(1)?;
+        if let Some(slot) = self.slots.and_then(|s| s.select(self.semantic, expression)) {
+            self.tracked.extend(&slot.signals);
+            self.used_slot = true;
+            return Some(slot.result);
+        }
         let scoping = self.semantic.scoping();
         match expression.get_inner_expression() {
             Expression::StringLiteral(_) => Some(Value::String),
@@ -278,7 +410,9 @@ impl Evaluator<'_> {
             && self.factories.host(scoping, self.aliases, &call.callee)
                 == Some(runtime_callbacks::RuntimeCallbackHost::Signal)
         {
-            self.tracked = true;
+            let path = static_alias_source_path(scoping, &call.callee)?;
+            self.tracked
+                .insert(self.aliases.resolve(&path).binding_root()?);
             return Some(
                 match self
                     .factories

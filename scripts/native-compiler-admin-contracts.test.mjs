@@ -643,6 +643,126 @@ const readerAndConstant = `import {createSignal} from 'fict/advanced'
   export function pure() { return 1 }
   export const fixed = 1`
 
+test('only repeatable same-file signal readers behind intact slots are replayed', async () => {
+  for (const fineGrainedDom of [true, false]) {
+    const code = `${readerAndConstant}
+      import { render, untrack } from 'fict'
+      const other = createSignal(10)
+      let runs = 0, root
+      const api = {
+        read, renamed: read, inline: () => count(), method() { return count() + other() },
+        get current() { return count() },
+        once() { runs++; return count() },
+        later: () => () => count(),
+        pure
+      } as const
+      const { read: selected } = api
+      const saved = api.renamed
+      const key = "read"
+      const observer = { run() { runs++; return count() } }
+      function through() { return api[key]() + 1 }
+      export { api }
+      function View() {
+        const direct = read()
+        const a = api.read()
+        const b = api.inline()
+        const c = api.method()
+        const d = api.current
+        const e = selected()
+        const f = saved()
+        const doubled = api.read() * 2
+        const wrapped = through()
+        const separate = observer.run()
+        const initial = api.once()
+        const snapshot = untrack(() => api.read())
+        const unchanged = api.pure()
+        const later = api.later()
+        return <main>
+          <button onClick={() => count(2)}/>
+          <button id="other" onClick={() => other(20)}/>
+          <output>{direct},{a},{b},{c},{d},{e},{f},{doubled},{wrapped},{separate},{initial},{snapshot},{unchanged},{later()}</output>
+        </main>
+      }
+      export function mount(el) { root = el; return render(() => <View/>, el) }
+      export function observe() { return [root.querySelector('output').textContent, runs] }`
+    const result = native.transformSync({
+      code,
+      filename: 'local-slots.tsx',
+      moduleKind: 'commonjs',
+      options: { strictGuarantee: true, fineGrainedDom },
+    })
+    // A computed key can still receive the existing precision hint.
+    assert.deepEqual(
+      result.diagnostics.filter(d => d.code !== 'FICT-H' || d.severity !== 'info'),
+      [],
+    )
+    const trace = await executeDomCommonJs(result.code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'before' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'first' },
+        { kind: 'click', selector: '#other' },
+        { kind: 'record', label: 'second' },
+      ],
+    })
+    assert.deepEqual(
+      trace.map(t => t.value),
+      [
+        ['1,1,1,11,1,1,1,2,2,1,1,1,1,1', 2],
+        ['2,2,2,12,2,2,2,4,3,1,1,1,1,2', 2],
+        ['2,2,2,22,2,2,2,4,3,1,1,1,1,2', 2],
+      ],
+    )
+  }
+})
+
+test('setup keeps the original evaluation count when a record reader can be replaced', async () => {
+  const result = native.transformSync({
+    filename: 'replaced-slots.tsx',
+    moduleKind: 'commonjs',
+    options: { strictGuarantee: true },
+    code: `${readerAndConstant}
+      import {render} from 'fict'
+      let runs = 0, root
+      function replace() { runs++; return count() }
+      const first = {read}
+      const copy = first
+      copy.read = replace
+      const second = {read, switch() { this.read = replace }}
+      second.switch()
+      const third = {read, get switch() { this.read = replace; return true }}
+      const switched = third.switch
+      const fourth = {read}
+      Object.assign(fourth, {read: replace})
+      const fifth = {...{read}, read: replace}
+      function View() {
+        const a = first.read(), b = second.read(), c = third.read(), d = fourth.read(), e = fifth.read()
+        return <button onClick={() => count(2)}>{a}{b}{c}{d}{e}/{read()}</button>
+      }
+      export function mount(el) { root = el; return render(() => <View/>, el) }
+      export function observe() { return [root.querySelector('button').textContent, runs] }`,
+  })
+  assert.deepEqual(result.diagnostics, [])
+  const trace = await executeDomCommonJs(result.code, {
+    mountExport: 'mount',
+    observeExport: 'observe',
+    steps: [
+      { kind: 'record', label: 'before' },
+      { kind: 'click', selector: 'button' },
+      { kind: 'record', label: 'after' },
+    ],
+  })
+  assert.deepEqual(
+    trace.map(t => t.value),
+    [
+      ['11111/1', 5],
+      ['11111/2', 5],
+    ],
+  )
+})
+
 const recordLibrary = `${readerAndConstant}
   const alias = read
   const api = { read, renamed: alias, pure, inline: () => count() } as const

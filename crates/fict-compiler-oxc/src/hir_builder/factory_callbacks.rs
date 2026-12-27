@@ -115,6 +115,10 @@ impl FactoryCallbacks {
         facts
     }
 
+    pub(super) fn has_signals(&self) -> bool {
+        !self.signal_receivers.is_empty()
+    }
+
     pub(super) fn host(
         &self,
         scoping: &Scoping,

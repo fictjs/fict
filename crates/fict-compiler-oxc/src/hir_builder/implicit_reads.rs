@@ -51,13 +51,15 @@ pub(super) struct SetupReads {
 pub(super) fn collect<'a>(
     origins: &value_origins::ValueOrigins<'_, 'a>,
     symbols: &ReactiveSymbolAnalysis,
-    settled: &BTreeSet<SymbolId>,
-    functions: &[FunctionFact],
-    hir: &[HirFunction],
+    builder: &Builder<'_, 'a>,
     aliases: &StaticHookAliases,
-    bindings: &BTreeMap<SymbolId, BindingId>,
+    factories: &factory_callbacks::FactoryCallbacks,
 ) -> SetupReads {
     let semantic = origins.semantic;
+    let settled = &builder.settled_state;
+    let functions = &builder.function_facts;
+    let hir = &builder.functions;
+    let bindings = &builder.symbol_to_binding;
     let reactive = &symbols.reactive;
     let mut roots = symbols.state.clone();
     // Derived bindings, memos, stores and hook results are reactive values as well. A
@@ -102,7 +104,11 @@ pub(super) fn collect<'a>(
             literals.insert(id.symbol_id());
         }
     }
+    let slots = local_derivations::SlotReaders::collect(semantic, factories, aliases);
     let evaluate = |expr: &'a Expression<'a>, control| {
+        if let Some(reads) = slots.reads(semantic, factories, aliases, expr) {
+            return (reads, true);
+        }
         let mut eval = Evaluation {
             semantic,
             aliases,

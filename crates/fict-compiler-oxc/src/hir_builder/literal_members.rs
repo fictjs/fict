@@ -1619,7 +1619,9 @@ pub(super) fn lookup<'r, 'a: 'r>(
             return bindings
                 .into_iter()
                 .all(|(binding, depth)| {
-                    only_reads_slots(semantic, binding, depth, method, callable)
+                    only_reads_slots(semantic, binding, depth, |name| {
+                        callable.filter(|_| Some(name) == method)
+                    })
                 })
                 .then_some(current);
         }
@@ -1780,12 +1782,11 @@ fn static_bindings(
 
 // A const binding protects the container identity, but aliases, property writes and
 // receiver-mutating calls can still replace its slots.
-fn only_reads_slots(
-    semantic: &Semantic<'_>,
+pub(super) fn only_reads_slots<'a>(
+    semantic: &Semantic<'a>,
     symbol: SymbolId,
     depth: usize,
-    method: Option<&str>,
-    callable: Option<AstKind<'_>>,
+    method: impl Fn(&str) -> Option<AstKind<'a>>,
 ) -> bool {
     let mut pending = vec![(symbol, depth)];
     let mut seen = BTreeSet::new();
@@ -1816,7 +1817,8 @@ fn only_reads_slots(
                             break;
                         }
                         remaining = remaining.saturating_sub(1);
-                        property = static_from_entries_key_name(&member.expression);
+                        property =
+                            static_from_entries_key_name(stored(semantic, &member.expression));
                     }
                     AstKind::VariableDeclarator(decl)
                         if decl.init.as_ref().is_some_and(|init| init.span() == span) =>
@@ -1835,13 +1837,10 @@ fn only_reads_slots(
                         break;
                     }
                     AstKind::CallExpression(call)
-                        if call.callee.span() == span
-                            && remaining == 0
-                            && property.is_some()
-                            && property.as_deref() == method =>
+                        if call.callee.span() == span && remaining == 0 && property.is_some() =>
                     {
                         let mut receiver = UsesThis(false);
-                        match callable {
+                        match property.as_deref().and_then(&method) {
                             Some(AstKind::Function(f)) => {
                                 receiver.visit_function(f, oxc::syntax::scope::ScopeFlags::empty())
                             }
@@ -1855,6 +1854,7 @@ fn only_reads_slots(
                         }
                         break;
                     }
+                    AstKind::ExportSpecifier(_) if remaining == depth => break,
                     AstKind::JSXExpressionContainer(_)
                     | AstKind::ReturnStatement(_)
                     | AstKind::BinaryExpression(_)
