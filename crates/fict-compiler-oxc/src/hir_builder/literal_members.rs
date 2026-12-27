@@ -1821,10 +1821,18 @@ pub(super) fn only_reads_slots<'a>(
                             static_from_entries_key_name(stored(semantic, &member.expression));
                     }
                     AstKind::VariableDeclarator(decl)
-                        if decl.init.as_ref().is_some_and(|init| init.span() == span) =>
+                        if let Some(init) = &decl.init
+                            && init.span() == span =>
                     {
                         if remaining == 0 {
                             break;
+                        }
+                        // Array patterns invoke the record's iterator. It can mutate the
+                        // receiver and need not yield the values of its numeric properties.
+                        if matches!(decl.id, BindingPattern::ArrayPattern(_))
+                            && matches!(stored(semantic, init), Expression::ObjectExpression(_))
+                        {
+                            return false;
                         }
                         let Some(aliases) = static_bindings(&decl.id, false) else {
                             return false;

@@ -718,72 +718,17 @@ test('only repeatable same-file signal readers behind intact slots are replayed'
   }
 })
 
-test('setup keeps the original evaluation count when a record reader can be replaced', async () => {
-  const result = native.transformSync({
-    filename: 'replaced-slots.tsx',
-    moduleKind: 'commonjs',
-    options: { strictGuarantee: true },
-    code: `${readerAndConstant}
-      import {render} from 'fict'
-      let runs = 0, root
-      function replace() { runs++; return count() }
-      const first = {read}
-      const copy = first
-      copy.read = replace
-      const second = {read, switch() { this.read = replace }}
-      second.switch()
-      const third = {read, get switch() { this.read = replace; return true }}
-      const switched = third.switch
-      const fourth = {read}
-      Object.assign(fourth, {read: replace})
-      const fifth = {...{read}, read: replace}
-      function View() {
-        const a = first.read(), b = second.read(), c = third.read(), d = fourth.read(), e = fifth.read()
-        return <button onClick={() => count(2)}>{a}{b}{c}{d}{e}/{read()}</button>
-      }
-      export function mount(el) { root = el; return render(() => <View/>, el) }
-      export function observe() { return [root.querySelector('button').textContent, runs] }`,
-  })
-  assert.deepEqual(result.diagnostics, [])
-  const trace = await executeDomCommonJs(result.code, {
-    mountExport: 'mount',
-    observeExport: 'observe',
-    steps: [
-      { kind: 'record', label: 'before' },
-      { kind: 'click', selector: 'button' },
-      { kind: 'record', label: 'after' },
-    ],
-  })
-  assert.deepEqual(
-    trace.map(t => t.value),
-    [
-      ['11111/1', 5],
-      ['11111/2', 5],
-    ],
-  )
-})
-
-test('getters hidden by a spread, computed key, setter or prototype can replace a reader', async () => {
+async function assertSetupRunsOnce(filename, fixture, snapshot, expectedRuns) {
   for (const fineGrainedDom of [true, false]) {
     const result = native.transformSync({
-      filename: 'getter-replacement.tsx',
+      filename,
       moduleKind: 'commonjs',
       options: { strictGuarantee: true, fineGrainedDom },
       code: `${readerAndConstant}
         import {render} from 'fict'
         let runs = 0, root
         function replace() { runs++; return count() }
-        let key = 'swap'
-        const spread = { get swap() { this.read = replace }, ...{}, read }
-        const dynamic = { get [key]() { this.read = replace }, read }
-        const pair = { get swap() { this.read = replace }, set swap(value) {}, read }
-        const proto = { get swap() { this.read = replace } }
-        const inherited = { __proto__: proto, read }
-        const a = spread.swap, b = dynamic.swap, c = pair.swap, d = inherited.swap
-        function View() {
-          const w = spread.read(), x = dynamic.read(), y = pair.read(), z = inherited.read()
-          return <button onClick={() => count(2)}>{w}{x}{y}{z}/{read()}</button>
-        }
+        ${fixture}
         export function mount(el) { root = el; return render(() => <View/>, el) }
         export function observe() { return [root.querySelector('button').textContent, runs] }`,
     })
@@ -800,11 +745,70 @@ test('getters hidden by a spread, computed key, setter or prototype can replace 
     assert.deepEqual(
       trace.map(t => t.value),
       [
-        ['1111/1', 4],
-        ['1111/2', 4],
+        [`${snapshot}/1`, expectedRuns],
+        [`${snapshot}/2`, expectedRuns],
       ],
     )
   }
+}
+
+test('setup keeps the original evaluation count when a record reader can be replaced', async () => {
+  await assertSetupRunsOnce(
+    'replaced-slots.tsx',
+    `const first = {read}
+     const copy = first
+     copy.read = replace
+     const second = {read, switch() { this.read = replace }}
+     second.switch()
+     const third = {read, get switch() { this.read = replace; return true }}
+     const switched = third.switch
+     const fourth = {read}
+     Object.assign(fourth, {read: replace})
+     const fifth = {...{read}, read: replace}
+     function View() {
+       const a = first.read(), b = second.read(), c = third.read(), d = fourth.read(), e = fifth.read()
+       return <button onClick={() => count(2)}>{a}{b}{c}{d}{e}/{read()}</button>
+     }`,
+    '11111',
+    5,
+  )
+})
+
+test('getters hidden by a spread, computed key, setter or prototype can replace a reader', async () => {
+  await assertSetupRunsOnce(
+    'getter-replacement.tsx',
+    `let key = 'swap'
+     const spread = { get swap() { this.read = replace }, ...{}, read }
+     const dynamic = { get [key]() { this.read = replace }, read }
+     const pair = { get swap() { this.read = replace }, set swap(value) {}, read }
+     const proto = { get swap() { this.read = replace } }
+     const inherited = { __proto__: proto, read }
+     const a = spread.swap, b = dynamic.swap, c = pair.swap, d = inherited.swap
+     function View() {
+       const w = spread.read(), x = dynamic.read(), y = pair.read(), z = inherited.read()
+       return <button onClick={() => count(2)}>{w}{x}{y}{z}/{read()}</button>
+     }`,
+    '1111',
+    4,
+  )
+})
+
+test('array destructuring of a record can replace its readers or yield a different function', async () => {
+  await assertSetupRunsOnce(
+    'iterable-record.tsx',
+    `const iterable = { *[Symbol.iterator]() { yield replace }, 0: read }
+     const [selected] = iterable
+     const methods = { *[Symbol.iterator]() { this.read = replace; yield 1 } }
+     const record = { ...methods, read }
+     const alias = record
+     const [first] = alias
+     function View() {
+       const a = selected(), b = record.read()
+       return <button onClick={() => count(2)}>{a}{b}/{read()}</button>
+     }`,
+    '11',
+    2,
+  )
 })
 
 const recordLibrary = `${readerAndConstant}
