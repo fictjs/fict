@@ -12,9 +12,9 @@
     "fileOverrideRatchetReductionLines": 100
   },
   "total": {
-    "reviewedLines": 232397,
-    "maxLines": 233954,
-    "rationale": "Share JavaScript HIR fixture setup after adding schema-3 reader member analysis. Lower the workspace ceiling by 546 lines and retain the previous maintenance reserve."
+    "reviewedLines": 231815,
+    "maxLines": 233372,
+    "rationale": "Shared HIR array fixtures lower the workspace ceiling by 582 lines after local reader analysis, with the previous reserve intact."
   },
   "defaultFileMaxLines": 2000,
   "crates": {
@@ -28,9 +28,9 @@
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 158151,
-      "maxLines": 158370,
-      "rationale": "The frontend owns source-level liveness and intact object member checks. Shared HIR test setup reduces the crate ceiling by 630 lines while retaining the 219-line reserve."
+      "reviewedLines": 157559,
+      "maxLines": 157778,
+      "rationale": "The frontend proves which local record reads are repeatable. Shared array fixtures lower the ceiling by 592 lines while retaining the 219-line reserve."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,
@@ -81,10 +81,10 @@
       "rationale": "Share return traversal for callable definitions and generator bodies. Reduce the execution-state ceiling by 210 lines while retaining its prior reserve."
     },
     "crates/fict-compiler-oxc/tests/hir_builder.rs": {
-      "reviewedLines": 35008,
-      "maxLines": 35174,
+      "reviewedLines": 34243,
+      "maxLines": 34409,
       "owner": "OXC HIR compatibility tests",
-      "rationale": "Use one JavaScript HIR builder configuration at 211 call sites. Keep the same assertions, diagnostic checks and 166-line reserve."
+      "rationale": "Share the callback fixture at 63 call sites without changing source offsets or diagnostic assertions. Retain the 166-line reserve."
     },
     "crates/fict-compiler-preview/src/lib.rs": {
       "reviewedLines": 2333,

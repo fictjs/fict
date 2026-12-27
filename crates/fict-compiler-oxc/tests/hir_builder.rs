@@ -9294,6 +9294,24 @@ fn builtin_escape_exemptions_reject_overridden_methods() {
     );
 }
 
+/// Each statement starts at the same column as the callback. Keeping the
+/// original whitespace also preserves byte offsets in diagnostic assertions.
+fn array_callback_source(statements: &[&str]) -> String {
+    let body = statements.join("\n                    ");
+    format!(
+        r#"
+                import {{ $state }} from 'fict';
+                function App() {{
+                    const count = $state(0);
+                    const values = [];
+                    {body}
+                    values.forEach(() => count);
+                    return count;
+                }}
+            "#
+    )
+}
+
 #[track_caller]
 fn assert_rejected_array_callback(name: &str, source: &str) {
     let output = build_javascript(source);
@@ -11528,19 +11546,7 @@ fn direct_generator_results_in_non_consuming_arguments_remain_unadvanced() {
             "ignore(Reflect.apply(inspect, null, []));",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {call}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, call]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -11594,19 +11600,7 @@ fn consumed_direct_generator_results_propagate_local_effects() {
             "ignore(iterator = mutate()); iterator.next();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -11716,19 +11710,7 @@ fn observed_direct_generator_results_in_containers_propagate_local_effects() {
             "void [iterator = mutate()]; iterator.next();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {statement}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, statement]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -11777,19 +11759,7 @@ fn immediate_iterator_containers_remain_unadvanced_when_discarded() {
             "const iterator = inspect(); new Ignore([iterator]);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {statement}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, statement]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -12000,19 +11970,7 @@ fn discarded_generator_callback_results_remain_unexecuted() {
             "invoke(function* () { values.forEach = null; });",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, invocation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -12051,19 +12009,7 @@ fn advanced_or_overridden_generator_callbacks_propagate_local_effects() {
             "rows.forEach(function* () { values.forEach = null; });",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -12712,20 +12658,7 @@ fn unadvanced_destructured_generator_values_remain_unexecuted() {
             "void box.run;",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {binding}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, binding, observation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -12914,20 +12847,7 @@ fn selected_or_referenced_destructuring_default_calls_propagate_effects() {
             "fallback(); void run;",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {binding}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, binding, observation]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -13088,20 +13008,7 @@ fn reflect_delete_property_forgets_unconditionally_deleted_own_accessors() {
             "source.run?.();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {declaration}
-                    {deletion}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[declaration, deletion, observation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -13740,20 +13647,7 @@ fn define_property_replaces_accessors_with_data_properties() {
             "const copy = { ...source }; void copy.run;",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {declaration}
-                    {definition}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[declaration, definition, observation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -13911,20 +13805,7 @@ fn define_property_accessors_propagate_read_and_write_effects() {
             "void source.run;",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {declaration}
-                    {definition}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[declaration, definition, observation]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -14015,20 +13896,7 @@ fn unread_define_property_accessors_remain_unexecuted() {
             "const { ...copy } = source; copy.run?.();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {declaration}
-                    {definition}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[declaration, definition, observation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -14657,20 +14525,7 @@ fn object_create_preserves_descriptor_accessor_timing() {
             false,
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {creation}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, creation, observation]);
         let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
@@ -14937,20 +14792,7 @@ fn set_prototype_of_updates_local_accessor_lookup() {
             false,
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {mutation}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, mutation, observation]);
         let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
@@ -15252,20 +15094,7 @@ fn stored_define_property_descriptors_preserve_accessor_timing() {
             false,
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {declaration}
-                    {definition}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[declaration, definition, observation]);
         let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
@@ -15441,20 +15270,7 @@ fn stored_callable_initializers_snapshot_reassigned_source_bindings() {
             false,
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {declaration}
-                    {replacement}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[declaration, replacement, observation]);
         let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
@@ -15602,20 +15418,7 @@ fn stored_class_initializers_snapshot_reassigned_source_bindings() {
             false,
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {declaration}
-                    {replacement}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[declaration, replacement, observation]);
         let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
@@ -15756,20 +15559,7 @@ fn accessor_assignments_propagate_setter_and_retained_getter_effects() {
             "void 0;",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {declaration}
-                    {assignment}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[declaration, assignment, observation]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -15830,20 +15620,7 @@ fn replaced_or_unread_setters_remain_unexecuted() {
             "void source.run;",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {declaration}
-                    {assignment}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[declaration, assignment, observation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -15897,19 +15674,7 @@ fn later_static_properties_shadow_dynamic_accessors() {
             "void source.run;",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {declaration}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[declaration, observation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -15943,19 +15708,7 @@ fn later_dynamic_accessors_can_replace_static_properties() {
             "void source.run;",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {declaration}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[declaration, observation]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -16484,20 +16237,7 @@ fn advanced_or_overridden_destructured_generators_propagate_local_effects() {
             "void 0;",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {binding}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, binding, observation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -17962,20 +17702,7 @@ fn getter_returned_structured_callables_preserve_effects() {
             true,
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {binding}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, binding, observation]);
         let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
@@ -18175,19 +17902,7 @@ fn reflect_property_access_invokes_local_accessors() {
             "Reflect.get(source, 'run', receiver)();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {access}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, access]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -18350,19 +18065,7 @@ fn object_assign_invokes_local_accessors() {
             "Object.assign(target, source);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {assignment}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, assignment]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -18476,19 +18179,7 @@ fn object_value_enumeration_invokes_local_getters() {
             "Object.entries(values.length ? other : source);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {access}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, access]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -18514,19 +18205,7 @@ fn object_value_enumeration_invokes_local_getters() {
             "Object.entries(source);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {access}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, access]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -18630,20 +18309,7 @@ fn object_value_enumeration_preserves_callable_results() {
             "result[0].run();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {source_declaration}
-                    {enumeration}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[source_declaration, enumeration, invocation]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -18672,19 +18338,7 @@ fn object_value_enumeration_binds_callable_receiver_to_result() {
             "result[1]();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, invocation]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -18799,19 +18453,7 @@ fn object_value_enumeration_does_not_invoke_data_values() {
             "void enumerate(source);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {enumeration}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, enumeration]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -18832,19 +18474,7 @@ fn object_value_enumeration_does_not_invoke_data_values() {
             "Object.values(source);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {enumeration}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, enumeration]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -18933,19 +18563,7 @@ fn json_stringify_invokes_local_serialization_hooks() {
             "stringify(source);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {serialization}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, serialization]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -19189,19 +18807,7 @@ fn json_stringify_does_not_invoke_data_callables() {
             "JSON.stringify(source, ['safe']);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {serialization}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, serialization]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -19422,19 +19028,7 @@ fn json_stringify_does_not_invoke_data_callables() {
             "JSON.stringify(source, [[...keys()]]);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {serialization}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, serialization]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -19598,19 +19192,7 @@ fn own_property_descriptor_results_preserve_local_callable_identities() {
             "descriptors.run.value();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, invocation]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -19646,19 +19228,7 @@ fn own_property_descriptor_results_preserve_local_callable_identities() {
             "Reflect.getOwnPropertyDescriptor(source, 'run');",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {inspection}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, inspection]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -19822,19 +19392,7 @@ fn own_property_descriptor_inspection_does_not_invoke_local_callables() {
             "descriptor.value().next();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {inspection}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, inspection]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -20013,19 +19571,7 @@ fn object_from_entries_preserves_local_value_identities() {
             "external(result.run);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, invocation]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -20164,19 +19710,7 @@ fn object_from_entries_does_not_invoke_unselected_data_values() {
             "result.run();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {conversion}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, conversion]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -20260,19 +19794,7 @@ fn object_from_entries_executes_iteration_and_key_hooks() {
             "Object.fromEntries(entries).run();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {conversion}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, conversion]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -20321,19 +19843,7 @@ fn immediate_callable_assignments_preserve_unadvanced_iterator_arguments() {
             "const iterator = inspect(); new (Run = Ignore)(iterator);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, invocation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -20372,19 +19882,7 @@ fn immediate_consuming_callable_assignments_propagate_local_effects() {
             "const iterator = mutate(); new (Run = Consume)(iterator);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -21895,19 +21393,7 @@ fn observed_generator_iterators_propagate_local_effects() {
             "helper.mutate().next();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -21990,19 +21476,7 @@ fn class_method_invocations_propagate_local_effects() {
             "Helper.mutate(values);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, invocation]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -22146,19 +21620,7 @@ fn class_instance_method_invocations_propagate_local_effects() {
             "helper.mutate(values);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, invocation]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -22217,19 +21679,7 @@ fn class_instance_field_invocations_propagate_local_effects() {
             "mutate(values);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, invocation]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -22308,19 +21758,7 @@ fn invoked_callable_replacements_propagate_local_effects() {
             "run(values);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, invocation]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -22493,19 +21931,7 @@ fn inline_structured_invocations_propagate_nested_invalidations() {
             "mutate`${{ target: values }}`;",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -22534,19 +21960,7 @@ fn inline_structured_invocations_preserve_detached_and_sibling_values() {
             "mutate([values]);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, invocation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -22615,20 +22029,7 @@ fn computed_and_spread_object_arguments_propagate_nested_invalidations() {
             "mutate({ ...(true ? source : {}) });",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, helper, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -22667,20 +22068,7 @@ fn later_object_properties_and_fresh_spread_slots_preserve_values() {
             "mutate({ ...source });",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, helper, invocation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -22743,20 +22131,7 @@ fn spread_array_arguments_propagate_nested_invalidations() {
             "mutate([...prefix, values]);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, helper, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -22789,20 +22164,7 @@ fn spread_array_positions_and_fresh_slots_preserve_values() {
             "mutate([...source]);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, helper, invocation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -22871,20 +22233,7 @@ fn local_wrapper_exposures_invalidate_nested_values() {
             "expose(wrapper);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, helper, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -22929,20 +22278,7 @@ fn local_wrapper_mutations_preserve_unexposed_nested_values() {
             "expose({ ...source, target: [] });",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, helper, invocation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -23084,19 +22420,7 @@ fn local_calls_propagate_formal_rest_element_invalidations() {
             "mutate(values);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {call}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, call]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -23125,19 +22449,7 @@ fn formal_rest_container_mutations_preserve_arguments() {
             "mutate(values, []);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {call}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, call]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -26893,20 +26205,7 @@ fn nested_local_spread_invocations_propagate_element_invalidations() {
             "outer({ target: values });",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helpers}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, helpers, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -27011,20 +26310,7 @@ fn stored_ambiguous_structured_arguments_propagate_nested_invalidations() {
             "mutate(wrapper);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, helper, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -27057,20 +26343,7 @@ fn stored_ambiguous_structured_arguments_preserve_unmodified_values() {
             "mutate(...args);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, helper, invocation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -27247,20 +26520,7 @@ fn stored_spread_initializers_propagate_nested_invalidations() {
             "mutate(...wrapper);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, helper, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -27305,20 +26565,7 @@ fn stored_spread_initializers_preserve_unmodified_values() {
             "mutate(wrapper);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, helper, invocation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -27465,19 +26712,7 @@ fn stored_callable_spread_initializers_preserve_unmodified_values() {
             "wrapper.run(values);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, invocation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
