@@ -35,6 +35,9 @@ test('getting-started examples typecheck and run with the documented Vite config
   writeFileSync(path.join(cwd, 'package.json'), '{"private":true,"type":"module"}')
   const sources = {
     'vitest.config.ts': example(`${guide}/testing.md`, 'defineConfig'),
+    'hook.test.tsx': example(`${guide}/testing.md`, 'function useCounter'),
+    'readme-hook.test.tsx': example('testing-library/README.md', 'function useCounter'),
+    'signal-hook.test.tsx': example('testing-library/README.md', "it('handles state updates'"),
     'modal.tsx': example('docs-site/docs/api/render.md', 'function Modal'),
     'portal.test.tsx': `
       import {render, fireEvent} from '@fictjs/testing-library'

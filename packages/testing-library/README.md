@@ -82,6 +82,8 @@ it('increments counter on click', async () => {
 
 ```tsx
 import { renderHook } from '@fictjs/testing-library'
+import { $state } from 'fict'
+import { expect, it } from 'vitest'
 
 function useCounter(initial: number) {
   let count = $state(initial)
@@ -90,7 +92,7 @@ function useCounter(initial: number) {
 }
 
 it('increments counter', () => {
-  const { result } = renderHook(() => useCounter(0))
+  const { result } = renderHook(useCounter, { initialProps: [0] })
 
   expect(result.current.count()).toBe(0)
   result.current.increment()
@@ -130,7 +132,7 @@ it('second test', () => {
 Use `renderHook()` to test reactive hooks and custom logic:
 
 ```tsx
-const { result, rerender, cleanup } = renderHook(initial => useMyHook(initial), {
+const { result, rerender, cleanup } = renderHook(useMyHook, {
   initialProps: [10],
 })
 
@@ -278,7 +280,7 @@ function renderHook<Result, Props extends unknown[] = []>(
 
 ```tsx
 // Test a counter hook
-const { result } = renderHook((initial: number) => useCounter(initial), {
+const { result } = renderHook(useCounter, {
   initialProps: [10],
 })
 
@@ -287,7 +289,7 @@ result.current.increment()
 expect(result.current.count()).toBe(11)
 
 // Shorthand array syntax for initial props
-const { result } = renderHook((a, b) => useMyHook(a, b), ['foo', 42])
+const other = renderHook(useMyHook, ['foo', 42])
 ```
 
 ---
@@ -564,6 +566,8 @@ const { getByText } = render(() => <MyComponent />, {
 
 ```tsx
 import { renderHook, act } from '@fictjs/testing-library'
+import { createSignal } from 'fict/advanced'
+import { expect, it } from 'vitest'
 
 it('handles state updates', async () => {
   const { result } = renderHook(() => {
@@ -644,7 +648,7 @@ afterEach(() => {
 **Solution:** If you need persistent state, test it within a single hook execution:
 
 ```tsx
-const { result } = renderHook(() => useMyHook())
+const { result } = renderHook(useMyHook)
 result.current.increment() // State persists here
 result.current.increment() // And here
 // rerender() creates a fresh hook instance

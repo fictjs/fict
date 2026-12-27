@@ -51,11 +51,12 @@ describe('Counter', () => {
 
 ## Testing hooks and effects
 
-Use `renderHook`, `act`, and `testEffect` for reactive logic outside JSX:
+Pass the hook directly to `renderHook` and supply its arguments through `initialProps`. Use `act` to flush updates before asserting the result.
 
 ```tsx
 import { act, renderHook } from '@fictjs/testing-library'
 import { $state } from 'fict'
+import { expect, it } from 'vitest'
 
 function useCounter(initial = 0) {
   let count = $state(initial)
@@ -63,7 +64,7 @@ function useCounter(initial = 0) {
 }
 
 it('updates state inside hooks', async () => {
-  const { result } = renderHook(() => useCounter(1))
+  const { result } = renderHook(useCounter, { initialProps: [1] })
   await act(() => result.current.inc())
   expect(result.current.count()).toBe(2)
 })

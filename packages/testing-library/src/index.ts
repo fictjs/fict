@@ -295,7 +295,7 @@ export function cleanup(): void {
  * }
  *
  * test('counter increments', () => {
- *   const { result, cleanup } = renderHook(() => useCounter(0))
+ *   const { result, cleanup } = renderHook(useCounter, { initialProps: [0] })
  *   expect(result.current.count()).toBe(0)
  *   result.current.increment()
  *   expect(result.current.count()).toBe(1)
@@ -304,7 +304,7 @@ export function cleanup(): void {
  *
  * // With initial props
  * const { result, rerender } = renderHook(
- *   (initial) => useCounter(initial),
+ *   useCounter,
  *   { initialProps: [10] }
  * )
  * expect(result.current.count()).toBe(10)
