@@ -655,6 +655,23 @@ test('reader analysis follows forward calls, aliases and cycles with a reactive 
   assert.deepEqual(metadata.exports, { outer: 'reader', recursive: 'reader' })
 })
 
+test('reader metadata follows stable signal and store aliases without treating writes as reads', () => {
+  const { metadata, result } = compileReaderConsumer(
+    `import {createSignal} from 'fict/advanced'
+     import {$store} from 'fict'
+     const count = createSignal(1)
+     const box = $store({ value: 1 })
+     export default function () { const alias = count; return alias() }
+     export function read() { const a=count; const b=a; return b() }
+     export function fromBox() { const data=box; return data.value }
+     export function set() { const update=count; return update(2) }
+     export function changed() { let value=count; value=()=>1; return value() }`,
+    "import read from './lib';export function View(){const x=read();return <b>{x}</b>}",
+  )
+  assert.deepEqual(metadata.exports, { default: 'reader', read: 'reader', fromBox: 'reader' })
+  assert.ok(result.diagnostics.some(d => d.code === 'FICT-R006' && d.severity === 'error'))
+})
+
 test('anonymous default readers publish their own synchronous reads', () => {
   const prefix =
     "import {createSignal} from 'fict/advanced';const count=createSignal(1);export default "

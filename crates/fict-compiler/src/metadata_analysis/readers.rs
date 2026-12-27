@@ -205,14 +205,17 @@ fn function_reads_reactive(lookup: &ReaderLookup<'_>, function: &HirFunction) ->
     false
 }
 
-/// Top-level non-hook, non-component functions that synchronously read reactive state.
+/// Follow stable accessor aliases only for analyzing function bodies. Publishing
+/// these as new exports would misrepresent eager module-level snapshots.
 pub(super) fn collect_reactive_readers(
     file: &HirFile,
-    known_bindings: &BTreeMap<BindingId, ReactiveExportKind>,
-    known_hooks: &BTreeMap<BindingId, HookReturnInfo>,
+    facts: &mut LocalMetadataFacts,
     reassigned: &BTreeSet<BindingId>,
     aliases: &BTreeMap<BindingId, Vec<BindingId>>,
-) -> BTreeSet<BindingId> {
+) {
+    let known_bindings = &facts.exports;
+    let known_hooks = &facts.hooks;
+    let mut candidates = BTreeSet::new();
     let root = &file.functions[file.root_function.as_usize()];
     let mut binding_to_fn: BTreeMap<BindingId, FunctionId> = BTreeMap::new();
     for function in &file.functions {
@@ -222,6 +225,9 @@ pub(super) fn collect_reactive_readers(
             || function.flags.is_generator
         {
             continue;
+        }
+        if function.binding.is_none() && function.parent == file.root_function {
+            candidates.insert(function.id);
         }
         if let Some(binding) = function.binding
             && !reassigned.contains(&binding)
@@ -263,16 +269,19 @@ pub(super) fn collect_reactive_readers(
     // Point aliases at the same function before following calls. Record reverse
     // edges once so a deep chain of forward references needs no repeated scans.
     propagate_binding_aliases(aliases, &mut binding_to_fn);
+    candidates.extend(binding_to_fn.values().copied());
+    let mut inputs = known_bindings.clone();
+    propagate_binding_aliases(aliases, &mut inputs);
     let lookup = ReaderLookup {
         file,
-        known_bindings,
+        known_bindings: &inputs,
         known_hooks,
         extra_reactive: &BTreeSet::new(),
     };
     let mut callers = BTreeMap::<FunctionId, Vec<FunctionId>>::new();
     let mut readers = BTreeSet::new();
     let mut pending = Vec::new();
-    for id in binding_to_fn.values().copied().collect::<BTreeSet<_>>() {
+    for id in candidates {
         let function = &file.functions[id.as_usize()];
         if function.flags.is_async || function.flags.is_generator || !has_value_return(function) {
             continue;
@@ -304,35 +313,15 @@ pub(super) fn collect_reactive_readers(
             }
         }
     }
-    binding_to_fn
-        .into_iter()
-        .filter_map(|(binding, id)| {
-            (readers.contains(&id) && !known_hooks.contains_key(&binding)).then_some(binding)
-        })
-        .collect()
-}
-
-/// Anonymous default exports have no binding. Only the function that is itself
-/// the export qualifies, not a closure inside an exported array or object.
-pub(super) fn is_default_reader(
-    file: &HirFile,
-    origin: fict_hir::Origin,
-    facts: &LocalMetadataFacts,
-) -> bool {
-    file.functions.iter().any(|function| {
-        function.parent == file.root_function
-            && function.kind == FunctionKind::Plain
-            && function.origin.primary_span == origin.primary_span
-            && function_reads_reactive(
-                &ReaderLookup {
-                    file,
-                    known_bindings: &facts.exports,
-                    known_hooks: &facts.hooks,
-                    extra_reactive: &BTreeSet::new(),
-                },
-                function,
-            )
-    })
+    for (binding, id) in binding_to_fn {
+        if readers.contains(&id) && !known_hooks.contains_key(&binding) {
+            facts
+                .exports
+                .entry(binding)
+                .or_insert(ReactiveExportKind::Reader);
+        }
+    }
+    facts.reader_functions = readers;
 }
 
 /// Whether a nested function returned by a hook synchronously reads reactive state.

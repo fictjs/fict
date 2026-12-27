@@ -416,6 +416,7 @@ pub(crate) struct MetadataGeneration {
 
 #[derive(Debug, Default)]
 struct LocalMetadataFacts {
+    reader_functions: BTreeSet<FunctionId>,
     exports: BTreeMap<BindingId, ReactiveExportKind>,
     hooks: BTreeMap<BindingId, HookReturnInfo>,
     namespaces: BTreeMap<BindingId, ModuleReactiveMetadata>,
@@ -855,18 +856,7 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
         hooks = next;
     }
     facts.hooks = hooks;
-    for binding in readers::collect_reactive_readers(
-        &core.hir,
-        &facts.exports,
-        &facts.hooks,
-        &reassigned,
-        &aliases,
-    ) {
-        facts
-            .exports
-            .entry(binding)
-            .or_insert(ReactiveExportKind::Reader);
-    }
+    readers::collect_reactive_readers(&core.hir, &mut facts, &reassigned, &aliases);
     for function in &core.hir.functions {
         let Some(binding) = function.binding else {
             continue;
@@ -951,7 +941,13 @@ fn classify_default_expression(
     origin: fict_hir::Origin,
     facts: &LocalMetadataFacts,
 ) -> Option<ReactiveExportKind> {
-    if readers::is_default_reader(file, origin, facts) {
+    // Anonymous exports have no binding. A closure nested in a default
+    // expression must not confer its own behavior on the containing object.
+    if facts
+        .reader_functions
+        .iter()
+        .any(|id| file.functions[id.as_usize()].origin.primary_span == origin.primary_span)
+    {
         return Some(ReactiveExportKind::Reader);
     }
     function.blocks.iter().find_map(|block| {
