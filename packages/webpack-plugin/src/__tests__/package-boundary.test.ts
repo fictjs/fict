@@ -15,6 +15,7 @@ import type { NormalModule } from 'webpack'
 
 import {
   getPackageMetadataKeyFingerprint,
+  getPackageMetadataSubpaths,
   getPackageNonInvertibleRuntimeTargets,
   getPackageRuntimeMappingFingerprint,
   getPackageRuntimeTargets,
@@ -374,6 +375,59 @@ describe('Webpack package metadata boundaries', () => {
     expect(getPackageMetadataKeyFingerprint({})).not.toBe(
       getPackageMetadataKeyFingerprint({ fict: { metadata: './root.meta.json' } }),
     )
+  })
+
+  it('selects the newest declared metadata per subpath without falling back on invalid files', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'fict-webpack-versions-'))
+    const manifest = path.join(root, 'package.json')
+    const data = {
+      name: 'hook-lib',
+      fict: {
+        metadata: './v1.json',
+        exports: { '.': './v1.json', './legacy': './v1.json', './invalid': './v1.json' },
+        exportsV2: { '.': './v2.json', './resources': './v2.json' },
+        exportsV3: { '.': './v3.json', './missing': './absent.json', './invalid': '../escape' },
+      },
+    }
+    const v1 = { version: 1, exports: {} }
+    const v2 = { version: 2, exports: { handle: 'resource' } }
+    const v3 = { version: 3, exports: { read: 'reader' } }
+    const dependencies: string[] = []
+    const read = (subpath: PackagePublicSubpath) =>
+      readPackageMetadataAtBoundary(createResolution(manifest, subpath, data), file =>
+        dependencies.push(path.basename(file)),
+      )
+    try {
+      writeFileSync(manifest, JSON.stringify(data))
+      for (const value of [v1, v2, v3]) {
+        writeFileSync(path.join(root, `v${value.version}.json`), JSON.stringify(value))
+      }
+      expect(getPackageMetadataSubpaths(data)).toEqual([
+        '.',
+        './invalid',
+        './legacy',
+        './missing',
+        './resources',
+      ])
+      expect(read('.')).toEqual({ kind: 'resolved', metadata: v3 })
+      expect(read('./resources')).toEqual({ kind: 'resolved', metadata: v2 })
+      expect(read('./legacy')).toEqual({ kind: 'resolved', metadata: v1 })
+      expect(read('./invalid')).toEqual({ kind: 'unresolved' })
+      expect(read('./missing')).toEqual({ kind: 'unresolved' })
+      expect(dependencies).toEqual([
+        'package.json',
+        'v3.json',
+        'package.json',
+        'v2.json',
+        'package.json',
+        'v1.json',
+        'package.json',
+        'package.json',
+        'absent.json',
+      ])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('treats invalid-only configs and invalid declared entries as unresolved', () => {

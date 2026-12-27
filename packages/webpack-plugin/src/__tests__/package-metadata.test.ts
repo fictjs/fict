@@ -194,71 +194,109 @@ describe('@fictjs/webpack-plugin package metadata', () => {
     })
   })
 
-  it('watches package manifests and sidecars and rebuilds their importer', async () => {
+  it('rejects a setup snapshot of a reader published only in v3', async () => {
     const root = await createFixture({
-      'entry.ts': entrySource,
-      'node_modules/hook-lib/index.js': 'exports.useCounter = () => 1',
-      'node_modules/hook-lib/package.json': packageJson('./hook.fict.meta.json'),
-      'node_modules/hook-lib/hook.fict.meta.json': hookMetadata(true),
-      'node_modules/hook-lib/reactive-again.fict.meta.json': hookMetadata(true),
+      'entry.tsx': `import { read } from 'hook-lib'
+        export function App() { const x = read(); return <b>{x}</b> }`,
+      'node_modules/hook-lib/index.js': 'exports.read = () => 1',
+      'node_modules/hook-lib/package.json': JSON.stringify({
+        name: 'hook-lib',
+        version: '1.0.0',
+        main: './index.js',
+        fict: { metadata: './legacy.json', exportsV3: { '.': './v3.json' } },
+      }),
+      'node_modules/hook-lib/legacy.json': JSON.stringify({ version: 1, exports: {} }),
+      'node_modules/hook-lib/v3.json': JSON.stringify({ version: 3, exports: { read: 'reader' } }),
     })
-    const entryPath = path.join(root, 'entry.ts')
-    const packagePath = path.join(root, 'node_modules', 'hook-lib', 'package.json')
-    const sidecarPath = path.join(root, 'node_modules', 'hook-lib', 'hook.fict.meta.json')
-    const secondSidecarPath = path.join(
-      root,
-      'node_modules',
-      'hook-lib',
-      'reactive-again.fict.meta.json',
-    )
-    const compiler = webpack(excludeHookPackage(createWebpackConfiguration(root)))
-    const builds = createBuildQueue()
-    const firstBuild = builds.next()
-    const watching = compiler.watch(fixtureWatchOptions, (error, stats) => {
-      if (stats) captureStoredMetadata(stats)
-      builds.push(error, stats)
-    })!
-
     try {
-      const firstStats = await firstBuild
-      expect(await readBundle(root)).toMatch(/count\(\)\s*\*\s*2/)
-      const firstStored = storedMetadata(firstStats, entryPath)
-      expect(firstStored.metadataDependencies).toEqual([packagePath, sidecarPath].sort())
-      expect(firstStats.compilation.fileDependencies).toContain(packagePath)
-      expect(firstStats.compilation.fileDependencies).toContain(sidecarPath)
-      await waitForWatchingReady(watching, { files: [packagePath, sidecarPath] })
-
-      const sidecarBuild = builds.nextMatching(
-        stats => buildAssetMatches(stats, /\bcount\s*\*\s*2/),
-        { description: 'the plain sidecar bundle' },
+      const config = excludeHookPackage(
+        createWebpackConfiguration(root, { loaderOptions: { strictGuarantee: true } }),
       )
-      await replaceWatchedFile(sidecarPath, hookMetadata(false))
-      const sidecarStats = await sidecarBuild
-      const plainBundle = await readBundle(root)
-      expect(plainBundle).toMatch(/\bcount\s*\*\s*2/)
-      expect(plainBundle).not.toMatch(/count\(\)\s*\*\s*2/)
-      expect(builtFixtureFiles(sidecarStats, root)).toContain(entryPath)
-      const sidecarStored = storedMetadata(sidecarStats, entryPath)
-      expect(sidecarStored.dependencyFingerprint).not.toBe(firstStored.dependencyFingerprint)
-      await waitForWatchingReady(watching, { files: [packagePath, sidecarPath] })
-
-      const manifestBuild = builds.nextMatching(
-        stats => buildAssetMatches(stats, /count\(\)\s*\*\s*2/),
-        { description: 'the reactive manifest bundle' },
-      )
-      await replaceWatchedFile(packagePath, packageJson('./reactive-again.fict.meta.json'))
-      const manifestStats = await manifestBuild
-      expect(await readBundle(root)).toMatch(/count\(\)\s*\*\s*2/)
-      expect(builtFixtureFiles(manifestStats, root)).toContain(entryPath)
-      const manifestStored = storedMetadata(manifestStats, entryPath)
-      expect(manifestStored.metadataDependencies).toEqual([packagePath, secondSidecarPath].sort())
-      expect(manifestStored.dependencyFingerprint).not.toBe(sidecarStored.dependencyFingerprint)
-      expect(manifestStats.compilation.fileDependencies).toContain(secondSidecarPath)
+      config.entry = './entry.tsx'
+      await expect(runCompiler(config).then(() => undefined)).rejects.toThrow('FICT-R006')
     } finally {
-      await closeWatching(watching, compiler)
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  it.each([false, true])(
+    'watches package manifests and sidecars and rebuilds their importer (v3=%s)',
+    async versioned => {
+      const manifest = (filename: string) =>
+        versioned
+          ? JSON.stringify({
+              name: 'hook-lib',
+              version: '1.0.0',
+              main: './index.js',
+              fict: { metadata: './legacy.json', exportsV3: { '.': filename } },
+            })
+          : packageJson(filename)
+      const root = await createFixture({
+        'entry.ts': entrySource,
+        'node_modules/hook-lib/index.js': 'exports.useCounter = () => 1',
+        'node_modules/hook-lib/package.json': manifest('./hook.fict.meta.json'),
+        'node_modules/hook-lib/legacy.json': hookMetadata(false),
+        'node_modules/hook-lib/hook.fict.meta.json': hookMetadata(true),
+        'node_modules/hook-lib/reactive-again.fict.meta.json': hookMetadata(true),
+      })
+      const entryPath = path.join(root, 'entry.ts')
+      const packagePath = path.join(root, 'node_modules', 'hook-lib', 'package.json')
+      const sidecarPath = path.join(root, 'node_modules', 'hook-lib', 'hook.fict.meta.json')
+      const secondSidecarPath = path.join(
+        root,
+        'node_modules',
+        'hook-lib',
+        'reactive-again.fict.meta.json',
+      )
+      const compiler = webpack(excludeHookPackage(createWebpackConfiguration(root)))
+      const builds = createBuildQueue()
+      const firstBuild = builds.next()
+      const watching = compiler.watch(fixtureWatchOptions, (error, stats) => {
+        if (stats) captureStoredMetadata(stats)
+        builds.push(error, stats)
+      })!
+
+      try {
+        const firstStats = await firstBuild
+        expect(await readBundle(root)).toMatch(/count\(\)\s*\*\s*2/)
+        const firstStored = storedMetadata(firstStats, entryPath)
+        expect(firstStored.metadataDependencies).toEqual([packagePath, sidecarPath].sort())
+        expect(firstStats.compilation.fileDependencies).toContain(packagePath)
+        expect(firstStats.compilation.fileDependencies).toContain(sidecarPath)
+        await waitForWatchingReady(watching, { files: [packagePath, sidecarPath] })
+
+        const sidecarBuild = builds.nextMatching(
+          stats => buildAssetMatches(stats, /\bcount\s*\*\s*2/),
+          { description: 'the plain sidecar bundle' },
+        )
+        await replaceWatchedFile(sidecarPath, hookMetadata(false))
+        const sidecarStats = await sidecarBuild
+        const plainBundle = await readBundle(root)
+        expect(plainBundle).toMatch(/\bcount\s*\*\s*2/)
+        expect(plainBundle).not.toMatch(/count\(\)\s*\*\s*2/)
+        expect(builtFixtureFiles(sidecarStats, root)).toContain(entryPath)
+        const sidecarStored = storedMetadata(sidecarStats, entryPath)
+        expect(sidecarStored.dependencyFingerprint).not.toBe(firstStored.dependencyFingerprint)
+        await waitForWatchingReady(watching, { files: [packagePath, sidecarPath] })
+
+        const manifestBuild = builds.nextMatching(
+          stats => buildAssetMatches(stats, /count\(\)\s*\*\s*2/),
+          { description: 'the reactive manifest bundle' },
+        )
+        await replaceWatchedFile(packagePath, manifest('./reactive-again.fict.meta.json'))
+        const manifestStats = await manifestBuild
+        expect(await readBundle(root)).toMatch(/count\(\)\s*\*\s*2/)
+        expect(builtFixtureFiles(manifestStats, root)).toContain(entryPath)
+        const manifestStored = storedMetadata(manifestStats, entryPath)
+        expect(manifestStored.metadataDependencies).toEqual([packagePath, secondSidecarPath].sort())
+        expect(manifestStored.dependencyFingerprint).not.toBe(sidecarStored.dependencyFingerprint)
+        expect(manifestStats.compilation.fileDependencies).toContain(secondSidecarPath)
+      } finally {
+        await closeWatching(watching, compiler)
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
 
   it('invalidates a filesystem-cached importer from the sidecar content fingerprint', async () => {
     const signalMetadata = hookMetadata(true)

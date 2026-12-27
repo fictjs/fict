@@ -7,12 +7,6 @@ import { parseModuleReactiveMetadata } from '@fictjs/compiler/graph-host'
 
 export type PackagePublicSubpath = '.' | `./${string}`
 
-interface FictPackageConfig {
-  hasValidDeclaration: boolean
-  metadata?: string | null
-  exports?: Record<string, string | null>
-}
-
 export interface FictWebpackPackageResolution {
   packageJsonPath: string
   publicSubpath: PackagePublicSubpath | null
@@ -129,37 +123,30 @@ function normalizeMetadataDeclaration(value: unknown): string | null {
   return isCanonicalPackageRelativeTarget(packageTarget, false) ? value : null
 }
 
-function readFictPackageConfig(packageData: unknown): FictPackageConfig | undefined {
-  if (!packageData || typeof packageData !== 'object' || Array.isArray(packageData))
-    return undefined
-  const data = packageData as Record<string, unknown>
-  const config: FictPackageConfig = { hasValidDeclaration: false }
-  let hasConfig = false
-  if (data.fict && typeof data.fict === 'object' && !Array.isArray(data.fict)) {
-    const fict = data.fict as { metadata?: unknown; exports?: unknown }
-    if (Object.prototype.hasOwnProperty.call(fict, 'metadata')) {
-      hasConfig = true
-      if (typeof fict.metadata !== 'string') return { hasValidDeclaration: false }
-      config.metadata = normalizeMetadataDeclaration(fict.metadata)
-      if (config.metadata) config.hasValidDeclaration = true
-    }
-    if (Object.prototype.hasOwnProperty.call(fict, 'exports')) {
-      if (!fict.exports || typeof fict.exports !== 'object' || Array.isArray(fict.exports)) {
-        return { hasValidDeclaration: false }
-      }
-      hasConfig = true
-      const exportsConfig: Record<string, string | null> = {}
-      for (const [subpath, metadataPath] of Object.entries(fict.exports)) {
-        if (!isCanonicalPublicSubpath(subpath) || typeof metadataPath !== 'string') {
-          return { hasValidDeclaration: false }
-        }
-        exportsConfig[subpath] = normalizeMetadataDeclaration(metadataPath)
-        if (exportsConfig[subpath]) config.hasValidDeclaration = true
-      }
-      if (Object.keys(exportsConfig).length > 0) config.exports = exportsConfig
+function readFictPackageConfig(
+  packageData: unknown,
+): Map<PackagePublicSubpath, string | null> | undefined {
+  if (!packageData || typeof packageData !== 'object' || Array.isArray(packageData)) return
+  const { fict } = packageData as Record<string, unknown>
+  if (!fict || typeof fict !== 'object' || Array.isArray(fict)) return
+  const config = fict as Record<string, unknown>
+  const paths = new Map<PackagePublicSubpath, string | null>()
+  if (Object.prototype.hasOwnProperty.call(config, 'metadata')) {
+    if (typeof config.metadata !== 'string') return
+    paths.set('.', normalizeMetadataDeclaration(config.metadata))
+  }
+  // More recent declarations override only their own public subpath. Keep an
+  // invalid path as null so it cannot silently fall back to older metadata.
+  for (const field of ['exports', 'exportsV2', 'exportsV3']) {
+    if (!Object.prototype.hasOwnProperty.call(config, field)) continue
+    const entries = config[field]
+    if (!entries || typeof entries !== 'object' || Array.isArray(entries)) return
+    for (const [subpath, filename] of Object.entries(entries)) {
+      if (!isCanonicalPublicSubpath(subpath) || typeof filename !== 'string') return
+      paths.set(subpath, normalizeMetadataDeclaration(filename))
     }
   }
-  return hasConfig ? config : undefined
+  return [...paths.values()].some(Boolean) ? paths : undefined
 }
 
 function stableStringify(value: unknown): string {
@@ -188,13 +175,7 @@ export function getPackageRuntimeMappingFingerprint(packageData: unknown): strin
 
 export function getPackageMetadataSubpaths(packageData: unknown): PackagePublicSubpath[] {
   const config = readFictPackageConfig(packageData)
-  if (!config?.hasValidDeclaration) return []
-  const subpaths = new Set<PackagePublicSubpath>()
-  if (config.metadata !== undefined) subpaths.add('.')
-  for (const subpath of Object.keys(config.exports ?? {})) {
-    if (isCanonicalPublicSubpath(subpath)) subpaths.add(subpath)
-  }
-  return [...subpaths].sort()
+  return config ? [...config.keys()].sort() : []
 }
 
 export function getPackageMetadataKeyFingerprint(packageData: unknown): string {
@@ -544,7 +525,7 @@ export function readPackageMetadataAtBoundary(
       }
     }
     const config = readFictPackageConfig(packageData)
-    if (!config?.hasValidDeclaration) {
+    if (!config) {
       const explicitlyConfigured =
         !!packageData &&
         typeof packageData === 'object' &&
@@ -553,14 +534,7 @@ export function readPackageMetadataAtBoundary(
       return explicitlyConfigured ? { kind: 'unresolved' } : { kind: 'plain' }
     }
     if (resolution.publicSubpath === null) return { kind: 'plain' }
-    const metadataPath = Object.prototype.hasOwnProperty.call(
-      config.exports ?? {},
-      resolution.publicSubpath,
-    )
-      ? config.exports?.[resolution.publicSubpath]
-      : resolution.publicSubpath === '.'
-        ? config.metadata
-        : undefined
+    const metadataPath = config.get(resolution.publicSubpath)
     if (metadataPath === null) return { kind: 'unresolved' }
     if (metadataPath === undefined) return { kind: 'plain' }
 
