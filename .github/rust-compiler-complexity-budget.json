@@ -69,10 +69,10 @@
       "rationale": "Template step validation now lives in its own module. Shared import indexing and expression builders reduce the dispatcher. Keep the existing 190-line reserve."
     },
     "crates/fict-compiler-oxc/src/hir_builder.rs": {
-      "reviewedLines": 45523,
-      "maxLines": 45731,
+      "reviewedLines": 45288,
+      "maxLines": 45496,
       "owner": "OXC HIR construction",
-      "rationale": "The builder calls the new liveness modules, shares their results between hook metadata and diagnostics, and records why a hook slot is a snapshot. The analysis itself stays in modules of its own."
+      "rationale": "Import contracts, namespace aliases and missing hook metadata diagnostics now live in the import_metadata module. The builder reuses one runtime binding index. Preserve the prior 208-line reserve."
     },
     "crates/fict-compiler-oxc/src/hir_builder/execution_state.rs": {
       "reviewedLines": 9319,

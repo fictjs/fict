@@ -16,21 +16,20 @@ use fict_hir::{
     GeneratedOrigin, GlobalId, HirBlock, HirFile, HirFunction, HirGlobal, HirInstruction,
     HirInstructionKind, HirLocal, HirObjectParameterCheck, HirObjectParameterMode,
     HirObjectParameterProperty, HirObjectParameterRest, HirParameter, HirPatternWrite, HirScope,
-    HirTerminator, HirValue, ImportPhase, ImportedHookMember, ImportedHookReturn,
-    ImportedReactiveKind, ImportedReactiveMember, ImportedReactiveMemberMatch,
-    InstructionSemantics, IterationKind, JavaScriptString, JsxAttribute, JsxAttributeValue,
-    JsxChild, JsxElement, JsxElementName, JsxExpressionKind, JsxInsertion, JsxListExpression,
-    JsxListReceiver, JsxNode, JsxTemplate, LiteralValue, LocalId, LocalKind, ModuleExport,
-    ModuleLocalExport, ModulePlan, MutationEffect, NumberLiteral, ObjectEntry, ObjectPropertyKind,
-    Origin, PatternSummary, PropertyKey, Purity, ReactiveCallKind, ReactiveScopeHost,
-    ReactiveScopeKind, RegionId, ScopeId, ScopeKind, StateMethodCallSemantics, StateReceiverKind,
-    StructuredSourceHint, StructuredSourceKind, SyntaxFragment, SyntaxFragmentId,
-    SyntaxFragmentKind, SyntaxSummary, TaggedTemplateQuasi, TemplateId, TerminatorKind,
-    UnaryOperator, UpdateOperator, ValueId, ValueKind, assumed_read_method_message,
-    classify_state_method_call, classify_state_method_result, is_builtin_read_method,
-    is_mutating_array_method, verify_hir, verify_module_plan,
+    HirTerminator, HirValue, ImportPhase, ImportedReactiveKind, InstructionSemantics,
+    IterationKind, JavaScriptString, JsxAttribute, JsxAttributeValue, JsxChild, JsxElement,
+    JsxElementName, JsxExpressionKind, JsxInsertion, JsxListExpression, JsxListReceiver, JsxNode,
+    JsxTemplate, LiteralValue, LocalId, LocalKind, ModuleExport, ModuleLocalExport, ModulePlan,
+    MutationEffect, NumberLiteral, ObjectEntry, ObjectPropertyKind, Origin, PatternSummary,
+    PropertyKey, Purity, ReactiveCallKind, ReactiveScopeHost, ReactiveScopeKind, RegionId, ScopeId,
+    ScopeKind, StateMethodCallSemantics, StateReceiverKind, StructuredSourceHint,
+    StructuredSourceKind, SyntaxFragment, SyntaxFragmentId, SyntaxFragmentKind, SyntaxSummary,
+    TaggedTemplateQuasi, TemplateId, TerminatorKind, UnaryOperator, UpdateOperator, ValueId,
+    ValueKind, assumed_read_method_message, classify_state_method_call,
+    classify_state_method_result, is_builtin_read_method, is_mutating_array_method, verify_hir,
+    verify_module_plan,
 };
-use fict_metadata::{MetadataResolutionStatus, ModuleReactiveMetadata, ResolvedMetadataInput};
+use fict_metadata::ResolvedMetadataInput;
 use oxc::{
     allocator::Vec as ArenaVec,
     ast::{
@@ -128,6 +127,7 @@ mod literal_members;
 use list_receivers::raw_jsx_list_expression;
 pub(crate) mod eager_jsx;
 mod implicit_reads;
+mod import_metadata;
 mod invocation;
 mod invocation_projections;
 use invocation_projections::InvocationProjections;
@@ -135,7 +135,6 @@ mod local_derivations;
 mod local_projection;
 mod macro_policy;
 mod memo_side_effects;
-mod namespace_aliases;
 mod native_jsx_spreads;
 mod reactive_jsx_writes;
 mod reactive_let_snapshots;
@@ -1728,7 +1727,7 @@ struct Builder<'source, 'semantic> {
     symbol_to_binding: BTreeMap<SymbolId, BindingId>,
     // Runtime IDs are dense. Frontend symbols also include erased TypeScript declarations.
     binding_to_symbol: Vec<SymbolId>,
-    namespace_constant_keys: BTreeMap<SourceSpan, String>,
+    import_metadata: import_metadata::ImportMetadata,
     hook_constant_keys: BTreeMap<SourceSpan, String>,
     global_by_name: BTreeMap<String, GlobalId>,
     globals: Vec<HirGlobal>,
@@ -1757,8 +1756,6 @@ struct Builder<'source, 'semantic> {
     stateful_hook_calls: BTreeSet<(u32, u32)>,
     hook_calls: BTreeSet<SourceSpan>,
     reactive_namespace_sources: BTreeMap<BindingId, String>,
-    unavailable_metadata_sources: BTreeSet<String>,
-    reader_metadata_sources: BTreeSet<String>,
     configured_scope_names: BTreeSet<String>,
     configured_bindings: BTreeSet<BindingId>,
     reactive_value_bindings: BTreeSet<BindingId>,
@@ -1788,97 +1785,6 @@ fn exported_symbols(exports: &[ModuleExport]) -> BTreeSet<SymbolId> {
             Some(SymbolId::from_usize(binding.as_usize())),
         _ => None,
     }).collect()
-}
-
-fn apply_resolved_import_metadata(
-    frontend: &mut FrontendSummary,
-    resolved_metadata: &[ResolvedMetadataInput],
-    semantic: &Semantic<'_>,
-) -> (BTreeMap<SourceSpan, String>, BTreeSet<String>) {
-    let mut reader_sources = BTreeSet::new();
-    let snapshot: BTreeMap<_, _> = resolved_metadata
-        .iter()
-        .filter(|entry| {
-            matches!(
-                entry.status,
-                MetadataResolutionStatus::Resolved | MetadataResolutionStatus::IncompleteCycle
-            ) && entry.validate().is_ok()
-        })
-        .filter_map(|entry| {
-            let metadata = entry.metadata.as_ref()?;
-            if entry.status == MetadataResolutionStatus::Resolved && metadata.version >= 3 {
-                reader_sources.insert(entry.request.clone());
-            }
-            Some((entry.request.as_str(), metadata))
-        })
-        .collect();
-
-    let keys = namespace_aliases::propagate(frontend, semantic, &snapshot);
-    for binding in &mut frontend.bindings {
-        let Some(import) = binding.import.as_mut() else {
-            continue;
-        };
-        if import.kind != fict_hir::ImportKind::Value {
-            continue;
-        }
-        let Some(metadata) = snapshot.get(import.source.as_str()).copied() else {
-            continue;
-        };
-        let exported = match &import.imported {
-            fict_hir::ImportedName::Default | fict_hir::ImportedName::ImportEquals => {
-                Some("default")
-            }
-            fict_hir::ImportedName::Named(exported) => Some(exported.as_str()),
-            fict_hir::ImportedName::Namespace => None,
-        };
-        let Some(parent) = metadata.import_parent(import) else {
-            continue;
-        };
-        import.reactive = exported
-            .and_then(|exported| parent.exports.get(exported))
-            .copied();
-        import.hook_return = exported
-            .and_then(|exported| parent.hooks.get(exported))
-            .map(ImportedHookReturn::from);
-        (import.reactive_members, import.hook_members) = metadata
-            .import_namespace(import)
-            .map(namespace_members)
-            .unwrap_or_default();
-    }
-    (keys, reader_sources)
-}
-
-fn namespace_members(
-    metadata: &ModuleReactiveMetadata,
-) -> (Vec<ImportedReactiveMember>, Vec<ImportedHookMember>) {
-    let mut reactive = Vec::new();
-    let mut hooks = Vec::new();
-    let mut stack = vec![(Vec::new(), metadata)];
-    while let Some((path, metadata)) = stack.pop() {
-        let child_path = |key: &String| {
-            let mut result = path.clone();
-            result.push(key.clone());
-            result
-        };
-        for (name, kind) in &metadata.exports {
-            reactive.push(ImportedReactiveMember {
-                path: child_path(name),
-                kind: *kind,
-            });
-        }
-        for (name, shape) in &metadata.hooks {
-            hooks.push(ImportedHookMember {
-                path: child_path(name),
-                return_shape: shape.into(),
-            });
-        }
-        for (name, namespace) in &metadata.namespaces {
-            stack.push((child_path(name), namespace));
-        }
-    }
-    reactive.sort_unstable_by(|left, right| left.path.cmp(&right.path));
-    hooks.sort_unstable_by(|left, right| left.path.cmp(&right.path));
-    (reactive, hooks)
 }
 
 impl<'source, 'semantic> Builder<'source, 'semantic> {
@@ -1913,8 +1819,8 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             export.target = target;
             true
         });
-        let (namespace_constant_keys, reader_metadata_sources) =
-            apply_resolved_import_metadata(&mut frontend, &options.resolved_metadata, semantic);
+        let import_metadata =
+            import_metadata::apply(&mut frontend, &options.resolved_metadata, semantic);
         let macro_bindings: BTreeMap<BindingId, FictMacroKind> = frontend
             .macro_imports
             .iter()
@@ -1966,17 +1872,6 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             })
             .filter_map(|binding| old_to_new.get(&binding.id.index()).copied())
             .collect();
-        let unavailable_metadata_sources = options
-            .resolved_metadata
-            .iter()
-            .filter(|metadata| {
-                matches!(
-                    metadata.status,
-                    MetadataResolutionStatus::Missing | MetadataResolutionStatus::IncompleteCycle
-                )
-            })
-            .map(|metadata| metadata.request.clone())
-            .collect();
         Self {
             source,
             frontend,
@@ -1984,7 +1879,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             old_to_new,
             symbol_to_binding,
             binding_to_symbol,
-            namespace_constant_keys,
+            import_metadata,
             hook_constant_keys: BTreeMap::new(),
             global_by_name: BTreeMap::new(),
             globals: Vec::new(),
@@ -2012,8 +1907,6 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             stateful_hook_calls: BTreeSet::new(),
             hook_calls: BTreeSet::new(),
             reactive_namespace_sources,
-            unavailable_metadata_sources,
-            reader_metadata_sources,
             configured_scope_names: option_names,
             configured_bindings,
             reactive_value_bindings: BTreeSet::new(),
@@ -2851,69 +2744,6 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             .bindings
             .get(symbol.index())
             .filter(|binding| binding.is_runtime)
-    }
-
-    fn imported_reactive_kind(&self, binding: BindingId) -> Option<ImportedReactiveKind> {
-        self.runtime_binding(binding)
-            .and_then(|binding| binding.import.as_ref())
-            .and_then(|import| import.reactive)
-    }
-
-    fn imported_hook_direct_kind(
-        &self,
-        binding: BindingId,
-        callee_reference: Option<&PlannedPlace>,
-    ) -> Option<ImportedReactiveKind> {
-        let import = self.runtime_binding(binding)?.import.as_ref()?;
-        let shape = match callee_reference {
-            Some(place) if !place.projections.is_empty() => {
-                let path: Option<Vec<_>> = place
-                    .projections
-                    .iter()
-                    .map(|projection| match projection {
-                        PlannedProjection::Static { name, .. } => Some(name.clone()),
-                        PlannedProjection::Index { index, .. } => Some(index.to_string()),
-                        PlannedProjection::Computed { .. } => None,
-                    })
-                    .collect();
-                import.resolve_hook_member_path(&path?)
-            }
-            Some(_) | None => import.hook_return.as_ref(),
-        };
-        shape.and_then(|hook| hook.direct_accessor)
-    }
-
-    fn planned_imported_reactive_member(
-        &self,
-        place: &PlannedPlace,
-    ) -> Option<(String, ImportedReactiveMemberMatch)> {
-        let PlannedPlaceBase::Binding(symbol) = place.base else {
-            return None;
-        };
-        let frontend = self.runtime_binding_for_symbol(symbol)?;
-        let import = frontend.import.as_ref()?;
-        let mut path = Vec::new();
-        for projection in &place.projections {
-            match projection {
-                PlannedProjection::Static { name, .. } => path.push(name.clone()),
-                PlannedProjection::Index { index, .. } => path.push(index.to_string()),
-                PlannedProjection::Computed { key, .. } => {
-                    if let Some(name) = self.namespace_constant_keys.get(key) {
-                        path.push(name.clone());
-                    } else {
-                        break;
-                    }
-                }
-            }
-        }
-        let resolved = import.resolve_reactive_member_path(&path)?;
-        let member = import.reactive_members.get(resolved.member_index)?;
-        let mut name = frontend.display_name.clone();
-        for segment in &member.path {
-            name.push('.');
-            name.push_str(segment);
-        }
-        Some((name, resolved))
     }
 
     fn binding_display_name(&self, binding: BindingId) -> &str {
@@ -3978,68 +3808,6 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         dependencies
     }
 
-    fn validate_missing_hook_metadata(&mut self, calls: &[CallFact], aliases: &StaticHookAliases) {
-        if self.unavailable_metadata_sources.is_empty() {
-            return;
-        }
-        for call in calls {
-            let target = call
-                .callee_reference
-                .as_ref()
-                .and_then(|place| static_alias_path_from_place(place, true))
-                .or_else(|| {
-                    self.symbol_for_binding(call.binding?)
-                        .map(StaticAliasPath::root)
-                });
-            let Some(target) = target else {
-                continue;
-            };
-            let target_is_hook_like = call.hook.is_some()
-                || target
-                    .properties
-                    .last()
-                    .is_some_and(|name| is_hook_name(name))
-                || (target.properties.is_empty()
-                    && target
-                        .binding_root()
-                        .and_then(|root| self.runtime_binding_for_symbol(root))
-                        .is_some_and(|binding| is_hook_name(&binding.display_name)));
-            let resolved = aliases.resolve(&target);
-            let Some(frontend_binding) = resolved
-                .binding_root()
-                .and_then(|root| self.runtime_binding_for_symbol(root))
-            else {
-                continue;
-            };
-            let Some(import) = frontend_binding.import.as_ref() else {
-                continue;
-            };
-            if !self.unavailable_metadata_sources.contains(&import.source)
-                || (!target_is_hook_like
-                    && !requires_imported_hook_metadata(
-                        frontend_binding,
-                        import,
-                        call.hook.as_ref(),
-                    ))
-                || imported_hook_metadata_available(import, &resolved.properties)
-            {
-                continue;
-            }
-            self.diagnostics.push(
-                Diagnostic::new(
-                    DiagnosticCode::new("FICT-H003").expect("diagnostic literal"),
-                    DiagnosticSeverity::Warning,
-                    "imported hook metadata is unavailable or belongs to an unresolved module boundary",
-                )
-                .with_primary_span(call.callee_span)
-                .with_help(
-                    "provide an authoritative resolved metadata snapshot or make the bundler resolution unambiguous",
-                )
-                .with_guarantee_class(GuaranteeClass::Fallback),
-            );
-        }
-    }
-
     fn classify_stateful_hook_calls(
         &mut self,
         calls: &[CallFact],
@@ -4059,7 +3827,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             .filter(|binding| {
                 binding.import.as_ref().is_some_and(|import| {
                     import.hook_return.is_some()
-                        || requires_imported_hook_metadata(binding, import, None)
+                        || import_metadata::requires_imported_hook_metadata(binding, import)
                 })
             })
             .filter_map(|binding| self.old_to_new.get(&binding.id.index()).copied())
@@ -5657,7 +5425,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                     deferred,
                 } => {
                     let property = if namespace {
-                        self.namespace_constant_keys.get(key)
+                        self.import_metadata.constant_keys.get(key)
                     } else {
                         self.hook_constant_keys.get(key)
                     };
@@ -44800,33 +44568,6 @@ fn runtime_reactive_namespace_source(source: &str) -> bool {
             | "@fictjs/runtime/advanced"
             | "@fictjs/runtime/internal"
     )
-}
-
-fn requires_imported_hook_metadata(
-    binding: &FrontendBinding,
-    import: &fict_hir::ImportBinding,
-    hook: Option<&HookCall>,
-) -> bool {
-    if is_fict_runtime_source(&import.source) {
-        return false;
-    }
-    match &import.imported {
-        fict_hir::ImportedName::Named(imported) => {
-            is_hook_name(imported) || is_hook_name(&binding.display_name) || hook.is_some()
-        }
-        fict_hir::ImportedName::Default => is_hook_name(&binding.display_name) || hook.is_some(),
-        fict_hir::ImportedName::Namespace | fict_hir::ImportedName::ImportEquals => hook.is_some(),
-    }
-}
-
-fn imported_hook_metadata_available(
-    import: &fict_hir::ImportBinding,
-    properties: &[String],
-) -> bool {
-    if properties.is_empty() {
-        return import.hook_return.is_some();
-    }
-    import.resolve_hook_member_path(properties).is_some()
 }
 
 fn is_fict_runtime_source(source: &str) -> bool {

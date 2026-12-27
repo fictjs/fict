@@ -1,6 +1,5 @@
 //! Immutable aliases retain the identity of namespaces, reader functions and destructured accessors.
 use super::*;
-use fict_hir::ImportedName;
 use std::collections::VecDeque;
 
 pub(super) fn propagate(
@@ -8,17 +7,15 @@ pub(super) fn propagate(
     semantic: &Semantic<'_>,
     sources: &BTreeMap<&str, &ModuleReactiveMetadata>,
 ) -> BTreeMap<SourceSpan, String> {
-    let is_namespace = |import: &fict_hir::ImportBinding| {
+    let is_namespace = |import: &ImportBinding| {
         sources
             .get(import.source.as_str())
             .and_then(|metadata| metadata.import_namespace(import))
             .is_some()
     };
-    let is_reader = |import: &fict_hir::ImportBinding| {
-        let name = match &import.imported {
-            ImportedName::Named(name) => name.as_str(),
-            ImportedName::Default | ImportedName::ImportEquals => "default",
-            ImportedName::Namespace => return false,
+    let is_reader = |import: &ImportBinding| {
+        let Some(name) = export_name(import) else {
+            return false;
         };
         sources
             .get(import.source.as_str())
@@ -26,8 +23,7 @@ pub(super) fn propagate(
             .and_then(|parent| parent.exports.get(name))
             == Some(&ImportedReactiveKind::Reader)
     };
-    let preserves_identity =
-        |import: &fict_hir::ImportBinding| is_namespace(import) || is_reader(import);
+    let preserves_identity = |import: &ImportBinding| is_namespace(import) || is_reader(import);
     let mut queue = VecDeque::new();
     for binding in &frontend.bindings {
         if binding.import.as_ref().is_some_and(preserves_identity) {
@@ -118,7 +114,7 @@ pub(super) fn propagate(
     keys
 }
 
-fn select_member(import: &mut fict_hir::ImportBinding, name: String) {
+fn select_member(import: &mut ImportBinding, name: String) {
     match std::mem::replace(&mut import.imported, ImportedName::Named(name)) {
         ImportedName::Named(parent) => import.namespace_path.push(parent),
         ImportedName::Default => import.namespace_path.push("default".into()),

@@ -201,7 +201,10 @@ impl RuntimeImports {
                 // namespace is known, but its exported records need their own facts.
                 if let Some(import) = self.0.get(&root) {
                     if !is_fict_runtime_source(&import.source)
-                        && (!builder.reader_metadata_sources.contains(&import.source)
+                        && (!builder
+                            .import_metadata
+                            .reader_sources
+                            .contains(&import.source)
                             || !aliases.path_is_intact(&path)
                             || path.properties.split_last().is_some_and(|(_, receiver)| {
                                 !(receiver.is_empty()
