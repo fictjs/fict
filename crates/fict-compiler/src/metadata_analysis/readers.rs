@@ -314,6 +314,31 @@ pub(super) fn collect_reactive_readers(
     readers
 }
 
+/// Anonymous default exports have no binding. Only the function that is itself
+/// the export qualifies, not a closure inside an exported array or object.
+pub(super) fn is_default_reader(
+    file: &HirFile,
+    origin: fict_hir::Origin,
+    facts: &LocalMetadataFacts,
+) -> bool {
+    file.functions.iter().any(|function| {
+        function.parent == file.root_function
+            && function.kind == FunctionKind::Plain
+            && function.origin.primary_span == origin.primary_span
+            && function_reads_reactive(
+                &ReaderLookup {
+                    file,
+                    known_bindings: &facts.exports,
+                    known_hooks: &facts.hooks,
+                    readers: &BTreeSet::new(),
+                    reader_functions: &BTreeSet::new(),
+                    extra_reactive: &BTreeSet::new(),
+                },
+                function,
+            )
+    })
+}
+
 /// Whether a nested function returned by a hook synchronously reads reactive state.
 pub(super) fn is_hook_reader_function(
     file: &HirFile,

@@ -616,6 +616,49 @@ for (const fineGrainedDom of [true, false]) {
   }
 }
 
+function compileReaderConsumer(library, consumer, fineGrainedDom = true) {
+  const options = { strictGuarantee: true, fineGrainedDom }
+  const dependency = native.transformSync({ filename: '/lib.ts', options, code: library })
+  assert.deepEqual(dependency.diagnostics, [])
+  const result = native.transformSync({
+    filename: '/consumer.tsx',
+    options,
+    code: consumer,
+    metadata: [
+      {
+        request: './lib',
+        resolvedId: '/lib.ts',
+        status: 'resolved',
+        fingerprint: 'reader-lib',
+        metadata: dependency.moduleMetadata,
+      },
+    ],
+  })
+  return { metadata: dependency.moduleMetadata, result }
+}
+
+test('anonymous default readers publish their own synchronous reads', () => {
+  const prefix =
+    "import {createSignal} from 'fict/advanced';const count=createSignal(1);export default "
+  for (const expression of ['() => count()', 'function () { return count() }']) {
+    const { metadata, result } = compileReaderConsumer(
+      prefix + expression,
+      "import read from './lib';export function View(){const x=read();return <b>{x}</b>}",
+    )
+    assert.equal(metadata.exports.default, 'reader')
+    assert.ok(result.diagnostics.some(d => d.code === 'FICT-R006' && d.severity === 'error'))
+  }
+  for (const expression of [
+    '() => count(2)',
+    'async () => count()',
+    '[() => count()]',
+    '() => () => count()',
+  ]) {
+    const { metadata } = compileReaderConsumer(prefix + expression, "export {default} from './lib'")
+    assert.equal(metadata.exports.default, undefined)
+  }
+})
+
 test('cross-module reactive reader functions and hook readers fail closed in setup instead of silently freezing', () => {
   const router = native.transformSync({
     filename: '/router-signal.ts',

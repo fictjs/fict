@@ -620,7 +620,7 @@ pub(crate) fn generate_module_metadata(
                 }
                 ModuleLocalExport::DefaultExpression => builder.add_local(
                     exported,
-                    classify_default_expression(&core.hir, root, *origin),
+                    classify_default_expression(&core.hir, root, *origin, &local),
                     None,
                     None,
                 ),
@@ -949,7 +949,11 @@ fn classify_default_expression(
     file: &HirFile,
     function: &HirFunction,
     origin: fict_hir::Origin,
+    facts: &LocalMetadataFacts,
 ) -> Option<ReactiveExportKind> {
+    if readers::is_default_reader(file, origin, facts) {
+        return Some(ReactiveExportKind::Reader);
+    }
     function.blocks.iter().find_map(|block| {
         block.instructions.iter().find_map(|instruction| {
             (instruction.origin.primary_span == origin.primary_span)
