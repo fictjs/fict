@@ -35,14 +35,17 @@ import { createSignal } from 'fict/advanced'
 
 const count = createSignal(0)
 export const readCount = () => count()
+export function increment() {
+  count(count() + 1)
+}
 ```
 
 ```tsx
 // App.tsx
-import { untrack } from 'fict'
-import { readCount } from './counter'
+import { $memo, untrack } from 'fict'
+import { increment, readCount } from './counter'
 
-function App() {
+export function App() {
   // ❌ Fails closed with FICT-R006 instead of silently freezing:
   // const value = readCount()
 
@@ -54,6 +57,7 @@ function App() {
 
   return (
     <div>
+      <button onClick={increment}>Increment</button>
       <span>{live()}</span>
       <span>{readCount()}</span>
       <span>{initial}</span>

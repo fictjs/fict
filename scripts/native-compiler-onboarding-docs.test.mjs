@@ -35,6 +35,21 @@ test('getting-started examples typecheck and run with the documented Vite config
   writeFileSync(path.join(cwd, 'package.json'), '{"private":true,"type":"module"}')
   const sources = {
     'vitest.config.ts': example(`${guide}/testing.md`, 'defineConfig'),
+    'counter.ts': example(`${guide}/strict-guarantees.md`, '// counter.ts'),
+    'App.tsx': example(`${guide}/strict-guarantees.md`, '// App.tsx'),
+    'strict.test.tsx': `
+      import {render, fireEvent} from '@fictjs/testing-library'
+      import {expect, it} from 'vitest'
+      import {App} from './App'
+
+      it('keeps JSX and memo reads live and the explicit snapshot stable', () => {
+        const view = render(() => <App />)
+        const values = () => Array.from(view.container.querySelectorAll('span'), el => el.textContent)
+        expect(values()).toEqual(['0', '0', '0'])
+        fireEvent.click(view.getByRole('button'))
+        expect(values()).toEqual(['1', '1', '0'])
+      })
+    `,
     'router.tsx': example(`${guide}/router.md`, 'function Layout'),
     'quick-start.tsx': example('router/README.md', 'function Layout'),
     'router.test.tsx': `
