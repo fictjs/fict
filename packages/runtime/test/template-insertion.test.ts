@@ -69,6 +69,16 @@ describe('production literal template slots', () => {
     }
   })
 
+  it('only skips nested server ranges on logical walks', () => {
+    const el = template(
+      '<div><p><!--fict:slot:start--><!--fict:slot:start-->x<!--fict:slot:end--><!--fict:slot:end--><i></i></p></div>',
+    )()
+    const paragraph = el.firstChild!
+    expect(resolvePath(el, [0, 1])).toBe(paragraph.lastChild)
+    expect(resolvePath(el, [0, 1], true)).toBe(paragraph.childNodes[1])
+    expect(__fictTemplatePath(el, [0, 1])).toBe(paragraph.childNodes[1])
+  })
+
   it('preserves claimed nodes after the hydration frame ends', () => {
     const host = document.createElement('section')
     host.innerHTML = '<b>first</b><i>second</i>'

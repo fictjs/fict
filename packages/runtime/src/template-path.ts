@@ -128,10 +128,10 @@ function resolveLogicalChild(parent: Node, template: Node | null, index: number)
  * while all resolutions still precede the clone's dynamic bindings.
  */
 export function resolvePath(root: Node, path: number[], freshTemplate = false): Node | null {
-  if (!claims) return resolveClientPath(root, path, freshTemplate)
+  if (!claims) return resolveClientPath(root, path, freshTemplate ? undefined : getSlotEnd)
   let expectedNode = (root as HydratedTemplateNode)[HYDRATED_TEMPLATE_NODE] ?? null
   if (freshTemplate && !expectedNode && !getHydratedFragmentNodes(root)) {
-    return resolveClientPath(root, path, true)
+    return resolveClientPath(root, path)
   }
   let current: Node | null = root
   for (const index of path) {
@@ -145,10 +145,12 @@ export function resolvePath(root: Node, path: number[], freshTemplate = false): 
 
 /** @internal Only for nodes just returned by this runtime's template factory. */
 export function __fictTemplatePath(root: Node, path: number[]): Node | null {
-  return resolvePath(root, path, true)
+  return claims ? resolvePath(root, path, true) : resolveClientPath(root, path)
 }
 
-function resolveClientPath(root: Node, path: number[], freshTemplate: boolean): Node | null {
+// A fresh client clone has no populated slots to scan. Keep the repair walk
+// reachable only from the general resolver and hydration.
+function resolveClientPath(root: Node, path: number[], skipSlot?: typeof getSlotEnd): Node | null {
   let current: Node | null = root
   for (let i = 0; i < path.length; i++) {
     const index = path[i]!
@@ -162,7 +164,7 @@ function resolveClientPath(root: Node, path: number[], freshTemplate: boolean): 
       current = current.nextSibling
     }
     for (let offset = 0; current && offset < index; offset++) {
-      if (!freshTemplate && isSlotStart(current)) current = getSlotEnd(current)
+      if (skipSlot && isSlotStart(current)) current = skipSlot(current)
       current = current.nextSibling
     }
     if (!current) return null
