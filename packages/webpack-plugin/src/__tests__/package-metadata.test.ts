@@ -194,30 +194,38 @@ describe('@fictjs/webpack-plugin package metadata', () => {
     })
   })
 
-  it('rejects a setup snapshot of a reader published only in v3', async () => {
-    const root = await createFixture({
-      'entry.tsx': `import { read } from 'hook-lib'
-        export function App() { const x = read(); return <b>{x}</b> }`,
-      'node_modules/hook-lib/index.js': 'exports.read = () => 1',
-      'node_modules/hook-lib/package.json': JSON.stringify({
-        name: 'hook-lib',
-        version: '1.0.0',
-        main: './index.js',
-        fict: { metadata: './legacy.json', exportsV3: { '.': './v3.json' } },
-      }),
-      'node_modules/hook-lib/legacy.json': JSON.stringify({ version: 1, exports: {} }),
-      'node_modules/hook-lib/v3.json': JSON.stringify({ version: 3, exports: { read: 'reader' } }),
-    })
-    try {
-      const config = excludeHookPackage(
-        createWebpackConfiguration(root, { loaderOptions: { strictGuarantee: true } }),
-      )
-      config.entry = './entry.tsx'
-      await expect(runCompiler(config).then(() => undefined)).rejects.toThrow('FICT-R006')
-    } finally {
-      await rm(root, { recursive: true, force: true })
-    }
-  })
+  it.each(['read', 'counters.read'])(
+    'rejects a setup snapshot of %s published only in v3',
+    async reader => {
+      const root = await createFixture({
+        'entry.tsx': `import { read, counters } from 'hook-lib'
+        export function App() { const x = ${reader}(); return <b>{x}</b> }`,
+        'node_modules/hook-lib/index.js':
+          'exports.read = () => 1; exports.counters = { read: exports.read }',
+        'node_modules/hook-lib/package.json': JSON.stringify({
+          name: 'hook-lib',
+          version: '1.0.0',
+          main: './index.js',
+          fict: { metadata: './legacy.json', exportsV3: { '.': './v3.json' } },
+        }),
+        'node_modules/hook-lib/legacy.json': JSON.stringify({ version: 1, exports: {} }),
+        'node_modules/hook-lib/v3.json': JSON.stringify({
+          version: 3,
+          exports: { read: 'reader' },
+          namespaces: { counters: { version: 3, exports: { read: 'reader' } } },
+        }),
+      })
+      try {
+        const config = excludeHookPackage(
+          createWebpackConfiguration(root, { loaderOptions: { strictGuarantee: true } }),
+        )
+        config.entry = './entry.tsx'
+        await expect(runCompiler(config).then(() => undefined)).rejects.toThrow('FICT-R006')
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
 
   it.each([false, true])(
     'watches package manifests and sidecars and rebuilds their importer (v3=%s)',

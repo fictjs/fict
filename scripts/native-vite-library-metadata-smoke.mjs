@@ -64,7 +64,10 @@ try {
         version: '0.0.0-smoke',
         type: 'module',
         files: ['dist'],
-        exports: { '.': { import: './dist/index.js' } },
+        exports: {
+          '.': { import: './dist/index.js' },
+          './counters': { import: './dist/counters.js' },
+        },
       }),
     ),
     writeFile(
@@ -83,35 +86,45 @@ try {
         }
       `,
     ),
+    writeFile(
+      path.join(libraryRoot, 'src', 'counters.ts'),
+      `
+        import { createSignal } from 'fict/advanced'
+        const count = createSignal(0)
+        export const counters = { read: () => count(), constant: () => 42 }
+      `,
+    ),
   ])
 
-  await build({
-    root: libraryRoot,
-    logLevel: 'silent',
-    plugins: [
-      fict({
-        nativeCompilerPath,
-        library: true,
-        cache: false,
-        functionSplitting: false,
-        useTypeScriptProject: false,
-      }),
-    ],
-    build: {
-      emptyOutDir: true,
-      outDir: 'dist',
-      minify: false,
-      lib: {
-        entry: path.join(libraryRoot, 'src', 'index.ts'),
-        formats: ['es'],
-        fileName: () => 'index.js',
+  const buildLibrary = entry =>
+    build({
+      root: libraryRoot,
+      logLevel: 'silent',
+      plugins: [
+        fict({
+          nativeCompilerPath,
+          library: true,
+          cache: false,
+          functionSplitting: false,
+          useTypeScriptProject: false,
+        }),
+      ],
+      build: {
+        emptyOutDir: entry === 'index',
+        outDir: 'dist',
+        minify: false,
+        lib: {
+          entry: path.join(libraryRoot, 'src', `${entry}.ts`),
+          formats: ['es'],
+          fileName: () => `${entry}.js`,
+        },
+        rollupOptions: {
+          external: id => id === 'fict' || id.startsWith('fict/'),
+        },
       },
-      rollupOptions: {
-        external: id => id === 'fict' || id.startsWith('fict/'),
-      },
-    },
-  })
+    })
 
+  await buildLibrary('index')
   const libraryPackage = JSON.parse(await readFile(path.join(libraryRoot, 'package.json'), 'utf8'))
   assert.deepEqual(libraryPackage.fict, { metadata: './dist/index.fict.meta.json' })
   const metadataPath = path.join(libraryRoot, 'dist', 'index.fict.meta.json')
@@ -123,6 +136,17 @@ try {
     request: 'asyncAccessor',
   })
 
+  await buildLibrary('counters')
+  const { fict: mappings } = JSON.parse(
+    await readFile(path.join(libraryRoot, 'package.json'), 'utf8'),
+  )
+  const sidecar = './dist/counters.fict.meta.v3.json'
+  assert.equal(mappings.metadata, libraryPackage.fict.metadata)
+  assert.equal(mappings.exportsV3?.['./counters'], sidecar)
+  const readers = JSON.parse(await readFile(path.join(libraryRoot, sidecar), 'utf8'))
+  assert.equal(readers.version, 3)
+  assert.deepEqual(readers.namespaces?.counters?.exports, { read: 'reader' })
+
   const packed = parsePackEntry(
     (
       await execFileAsync(
@@ -133,6 +157,7 @@ try {
     ).stdout,
   )
   assert.ok(packed.files.some(file => file.path === 'dist/index.fict.meta.json'))
+  assert.ok(packed.files.some(file => file.path === sidecar.slice(2)))
   const tarballPath = path.join(packDirectory, packed.filename)
 
   await writeFile(
@@ -156,41 +181,75 @@ try {
     `,
   )
 
-  const consumerBuild = await build({
-    root: consumerRoot,
-    logLevel: 'silent',
-    plugins: [
-      fict({
-        nativeCompilerPath,
-        cache: false,
-        functionSplitting: false,
-        useTypeScriptProject: false,
-      }),
-    ],
-    build: {
-      write: false,
-      minify: false,
-      lib: {
-        entry: path.join(consumerRoot, 'src', 'main.ts'),
-        formats: ['es'],
-        fileName: () => 'consumer.js',
+  const buildConsumer = entry =>
+    build({
+      root: consumerRoot,
+      logLevel: 'silent',
+      plugins: [
+        fict({
+          nativeCompilerPath,
+          strictGuarantee: true,
+          cache: false,
+          functionSplitting: false,
+          useTypeScriptProject: false,
+        }),
+      ],
+      build: {
+        write: false,
+        minify: false,
+        lib: {
+          entry: path.join(consumerRoot, 'src', entry),
+          formats: ['es'],
+          fileName: () => 'consumer.js',
+        },
+        rollupOptions: {
+          external: id =>
+            id === 'fict-native-hook-lib' ||
+            id === 'fict-native-hook-lib/counters' ||
+            id === 'fict' ||
+            id.startsWith('fict/'),
+        },
       },
-      rollupOptions: {
-        external: id => id === 'fict-native-hook-lib' || id === 'fict' || id.startsWith('fict/'),
-      },
-    },
-  })
-  const consumerCode = outputCode(consumerBuild)
+    })
+  const consumerCode = outputCode(await buildConsumer('main.ts'))
   assert.match(consumerCode, /api\.count\(\)/)
   assert.match(consumerCode, /pending\.value\(\)/)
   assert.match(consumerCode, /pending\.request\(\)/)
   assert.match(consumerCode, /pending\.request\.state\(\)/)
   assert.doesNotMatch(consumerCode, /pending\.request\(\)\.state/)
 
+  await writeFile(
+    path.join(consumerRoot, 'src', 'stale.tsx'),
+    `
+      import { counters } from 'fict-native-hook-lib/counters'
+      export function App() {
+        const value = counters.read()
+        return <b>{value}</b>
+      }
+    `,
+  )
+  await assert.rejects(buildConsumer('stale.tsx'), /FICT-R006/)
+  await writeFile(
+    path.join(consumerRoot, 'src', 'live.tsx'),
+    `
+      import { $memo } from 'fict'
+      import { counters } from 'fict-native-hook-lib/counters'
+      export function App() {
+        const label = counters.constant()
+        const live = $memo(() => counters.read())
+        return <b>{label} / {live()}</b>
+      }
+    `,
+  )
+  const liveCode = outputCode(await buildConsumer('live.tsx'))
+  assert.match(liveCode, /counters\.read\(\)/)
+  assert.match(liveCode, /counters\.constant\(\)/)
+
   process.stdout.write(
     `${JSON.stringify({
       backend: 'rust',
       metadata: libraryPackage.fict.metadata,
+      readerMetadata: mappings.exportsV3['./counters'],
       packedFiles: packed.files.length,
       consumerOutputBytes: consumerCode.length,
     })}\n`,
