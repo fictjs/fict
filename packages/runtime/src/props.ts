@@ -85,16 +85,24 @@ function normalizePropsFunction(value: unknown): unknown {
 }
 
 function createInvariantSafePropsTarget<T extends Record<string, unknown>>(props: T): T {
-  let target: T | undefined
-  const descriptors = Object.getOwnPropertyDescriptors(props) as PropertyDescriptorMap
-  for (const prop of Reflect.ownKeys(descriptors)) {
-    const d = descriptors[prop as string]
-    if (d && 'value' in d && isPropGetter(d.value) && (!d.configurable || !d.writable)) {
-      target ??= Object.create(Object.getPrototypeOf(props)) as T
-      descriptors[prop as string] = { ...d, configurable: true, writable: true }
+  // Avoid building a descriptor map on every component mount. Only constrained
+  // prop getters need a separate target for the proxy's unwrapped values.
+  const keys = Reflect.ownKeys(props)
+  for (const key of keys) {
+    const d = Object.getOwnPropertyDescriptor(props, key)
+    if (!d || (d.configurable && d.writable) || !('value' in d) || !isPropGetter(d.value)) continue
+    const target = Object.create(Object.getPrototypeOf(props)) as T
+    for (const name of keys) {
+      const descriptor = Object.getOwnPropertyDescriptor(props, name)
+      if (!descriptor) continue
+      if ('value' in descriptor && isPropGetter(descriptor.value)) {
+        descriptor.configurable = descriptor.writable = true
+      }
+      Object.defineProperty(target, name, descriptor)
     }
+    return target
   }
-  return target ? Object.defineProperties(target, descriptors) : props
+  return props
 }
 
 export function createPropsProxy<T extends Record<string, unknown>>(props: T): T {

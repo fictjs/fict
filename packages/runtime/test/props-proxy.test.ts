@@ -193,6 +193,27 @@ describe('Props proxy', () => {
     })
   })
 
+  it('copies constrained symbol props without eagerly reading other accessors', () => {
+    const key = Symbol('count')
+    const count = createSignal(1)
+    let reads = 0
+    const raw = Object.freeze({
+      get label() {
+        reads++
+        return 'count'
+      },
+      [key]: __fictProp(() => count()),
+    })
+    const proxy = createPropsProxy(raw)
+    expect(reads).toBe(0)
+    expect(proxy[key]).toBe(1)
+    count(2)
+    expect(proxy[key]).toBe(2)
+    expect(proxy.label).toBe('count')
+    expect(reads).toBe(1)
+    expect(createPropsProxy(raw)).toBe(proxy)
+  })
+
   it('unwraps frozen prop-getter data properties without violating proxy invariants', () => {
     const count = createSignal(1)
     const raw = Object.freeze({ value: __fictProp(() => count()) })
