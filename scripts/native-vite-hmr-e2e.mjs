@@ -83,7 +83,8 @@ function boundedText(value, limit = 8_000) {
 
 function mainSource(revision) {
   return `
-    import { render } from 'fict'
+    import { $state, render } from 'fict'
+    import './counter.css'
     import { useLabel } from './use-label'
     import { PreviewProbe } from './preview'
 
@@ -91,8 +92,10 @@ function mainSource(revision) {
 
     function App() {
       const api = useLabel()
+      let count = $state(0)
       return (
         <main>
+          <button id="counter" onClick={() => count++}>{count}</button>
           <p id="revision">{revision}</p>
           <p id="hook-value">{api.label}</p>
           <PreviewProbe />
@@ -167,6 +170,7 @@ function handlerUrl(specifier) {
 const fixtureRoot = await mkdtemp(path.join(tmpdir(), 'fict-native-vite-hmr-'))
 const sourceRoot = path.join(fixtureRoot, 'src')
 const mainPath = path.join(sourceRoot, 'main.tsx')
+const stylePath = path.join(sourceRoot, 'counter.css')
 const hookPath = path.join(sourceRoot, 'use-label.ts')
 const previewPath = path.join(sourceRoot, 'preview.tsx')
 let delayRequest = null
@@ -312,7 +316,7 @@ async function captureBrowserState() {
 
 async function captureFixtureSources() {
   const entries = await Promise.all(
-    [mainPath, hookPath, previewPath].map(async filename => {
+    [mainPath, stylePath, hookPath, previewPath].map(async filename => {
       try {
         return [path.relative(fixtureRoot, filename), boundedText(await readFile(filename, 'utf8'))]
       } catch (error) {
@@ -422,6 +426,7 @@ try {
         </html>`,
     ),
     writeFile(mainPath, mainSource('main-one')),
+    writeFile(stylePath, '#counter { color: rgb(1, 2, 3) }'),
     writeFile(hookPath, reactiveHookSource('hook-one')),
     writeFile(previewPath, previewSource('preview-one', 'handler-one')),
   ])
@@ -616,7 +621,28 @@ try {
   assert.equal(servedMain.status, 200)
   assert.match(servedMain.headers.get('content-type') ?? '', /javascript/)
 
+  currentPhase = 'update-imported-css'
+  const counter = page.locator('#counter')
+  assert.equal(await counter.evaluate(el => getComputedStyle(el).color), 'rgb(1, 2, 3)')
+  await counter.click()
+  assert.equal(await counter.textContent(), '1')
+  const styleChange = await writeAndObserve(stylePath, '#counter { color: rgb(4, 5, 6) }')
+  await page.waitForFunction(
+    () => {
+      const el = document.querySelector('#counter')
+      return el && getComputedStyle(el).color === 'rgb(4, 5, 6)'
+    },
+    undefined,
+    { timeout: 15_000 },
+  )
+  await waitForWatcherQuietPeriod(styleChange)
+  assert.equal(await loadCount(), loads, 'a plain CSS edit must keep the current document')
+  assert.equal(await counter.textContent(), '1')
+  await counter.click()
+  assert.equal(await counter.textContent(), '2')
+
   loads = await writeAndWait(mainPath, mainSource('main-two'), '#revision', 'main-two')
+  assert.equal(await counter.textContent(), '0', 'a source edit still remounts the application')
 
   loads = await writeAndWait(hookPath, plainHookSource('hook-two'), '#hook-value', 'hook-two')
   const plainImporter = await server.transformRequest('/src/main.tsx')
@@ -770,6 +796,7 @@ try {
       backend: 'rust',
       browser: 'chromium',
       fullReloads: loads - 1,
+      importedCssPreservedState: true,
       expectedConsoleErrors: expectedConsoleErrors.length,
       expectedPageErrors: expectedPageErrors.length,
       metadataTransitions: ['reactive-to-plain', 'plain-to-reactive'],

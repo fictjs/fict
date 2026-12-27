@@ -1760,6 +1760,68 @@ describe('Rust compiler backend', () => {
     expect(JSON.parse(loaded.map as string)).toMatchObject({ sources: ['/sources/App.tsx'] })
   })
 
+  it('leaves only self-accepting plain CSS updates to Vite without resetting Fict', () => {
+    const file = '/project/src/style.css'
+    const app = { id: '/project/src/App.tsx' }
+    const style = {
+      file,
+      id: file,
+      type: 'js',
+      isSelfAccepting: true,
+      importers: new Set([app]),
+    }
+    const update = (type: string, modules: unknown[], include?: string[], changed = file) => {
+      const plugin = createTestPlugin({ include, cache: false, useTypeScriptProject: false })
+      plugin.configResolved?.({ ...config, command: 'serve' } as never)
+      const send = vi.fn()
+      const invalidateAll = vi.fn()
+      const environment = { hot: { send }, moduleGraph: { invalidateAll } }
+      const result = plugin.hotUpdate.call(
+        { environment },
+        { type, file: changed, modules, timestamp: 1 },
+      )
+      return { result, send, invalidateAll }
+    }
+
+    for (const modules of [[style], [style, { ...style, type: 'css', id: file + '?direct' }]]) {
+      const { result, send, invalidateAll } = update('update', modules)
+      expect(result).toBeUndefined()
+      expect(send).not.toHaveBeenCalled()
+      expect(invalidateAll).not.toHaveBeenCalled()
+    }
+
+    function expectReload({ result, send, invalidateAll }: ReturnType<typeof update>) {
+      expect(result).toEqual([])
+      expect(send).toHaveBeenCalledWith({ type: 'full-reload', path: '*' })
+      expect(invalidateAll).toHaveBeenCalledOnce()
+    }
+
+    for (const query of ['?raw', '?inline', '?url', '?custom']) {
+      expectReload(update('update', [style, { ...style, id: file + query }]))
+    }
+    for (const type of ['create', 'delete']) expectReload(update(type, [style]))
+    for (const change of [
+      { isSelfAccepting: false },
+      { isSelfAccepting: undefined },
+      { id: null },
+      { id: '/project/src/other.css' },
+    ]) {
+      expectReload(update('update', [{ ...style, ...change }]))
+    }
+    for (const changed of ['/project/src/style.module.css', '/project/src/shared.scss']) {
+      expectReload(update('update', [{ ...style, file: changed, id: changed }], undefined, changed))
+    }
+    expectReload(update('update', [style], ['**/*.css']))
+
+    const importers = new Set<object>()
+    const dependency = { id: '/project/src/data.json', importers }
+    importers.add(dependency)
+    expect(update('update', [dependency], undefined, dependency.id).send).not.toHaveBeenCalled()
+    importers.add(app)
+    expectReload(update('update', [dependency], undefined, dependency.id))
+    expect(native.load).not.toHaveBeenCalled()
+  })
+
   it('preserves the Vite full-reload contract without loading the native compiler', () => {
     const plugin = createTestPlugin({
       cache: false,

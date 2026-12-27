@@ -4,7 +4,9 @@ This file tracks the P2 items that are intentionally out of scope for the v1.0 R
 
 ## State-Preserving HMR
 
-Goal: update Fict-transformed modules during development without forcing a full reload when the compiler can prove the reactive graph shape is compatible.
+Vite already applies edits to self-accepting plain stylesheets imported by TSX without reloading the document. [The browser test](../scripts/native-vite-hmr-e2e.mjs) checks that the style changes and the existing counter keeps responding. Editing the TSX source still resets component state.
+
+The goal is to update Fict-transformed modules in place when the compiler can prove the reactive graph shape is compatible.
 
 Acceptance criteria:
 

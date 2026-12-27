@@ -164,8 +164,12 @@ by 0.31. See [Third-party Fict libraries](https://github.com/fictjs/fict/blob/ma
 ## Runtime behavior
 
 - `__DEV__` is defined automatically from the Vite command/mode.
-- Fict-transformed modules trigger a full reload during development so the
-  generated reactive graph starts from a clean module instance.
+- Editing an existing plain `.css` file imported by a component preserves
+  state when Vite can accept every representation of that stylesheet in place.
+  CSS Modules, preprocessors, value imports such as `?inline` and `?raw`,
+  and file creation or deletion keep the usual dependency invalidation rules.
+- Editing a Fict-transformed module still reloads the document and resets
+  component state, including edits to text or inline styles in TSX.
 - tsconfig changes reset the TypeScript project and transform cache.
 - extracted Preview handlers keep compiler-provided source maps and explicit
   imports for captured module bindings.

@@ -44,6 +44,7 @@ import type * as TS from 'typescript'
 import { createFilter, transformWithEsbuild, type ResolvedConfig, type TransformResult } from 'vite'
 
 import { createVitePluginCacheFingerprint } from './cache-fingerprint'
+import { affectsFictImporter } from './hot-update'
 import { typeFacts, type TypeFacts } from './type-facts'
 
 // tsdown drops the type modifier on a static import with attributes in index.d.cts.
@@ -1163,32 +1164,6 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
   const isPackageMetadataDependency = (state: MetadataTransformState, file: string): boolean =>
     state.packageMetadataDependencies.has(normalizeFileName(file, config?.root)) ||
     state.packageMetadataDependencies.has(normalizeTypeScriptConfigDependency(file, config?.root))
-
-  const affectsFictTransform = (
-    file: string,
-    modules: {
-      id?: string | null
-      importers?: Iterable<unknown>
-    }[],
-  ): boolean => {
-    if (shouldTransform(file, transformFilter, config?.root)) return true
-    const queue: unknown[] = [...modules]
-    const seen = new Set<object>()
-    while (queue.length > 0) {
-      const candidate = queue.shift()
-      if (!candidate || typeof candidate !== 'object' || seen.has(candidate)) continue
-      seen.add(candidate)
-      const module = candidate as {
-        id?: string | null
-        importers?: Iterable<unknown>
-      }
-      if (module.id && shouldCompileModule(stripQuery(module.id, { root: config?.root }))) {
-        return true
-      }
-      if (module.importers) queue.push(...module.importers)
-    }
-    return false
-  }
 
   const hasMetadataPipelineLoader = (context: MetadataResolveContext): boolean =>
     (config?.command === 'build' && typeof context.load === 'function') ||
@@ -2767,12 +2742,17 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
       }
     },
 
-    hotUpdate({ file, modules, timestamp }) {
+    hotUpdate(update) {
+      const { file, timestamp } = update
       const environment = this.environment
       const state = getEnvironmentTransformState(environment)
       const tsConfigChanged = isTypeScriptConfigDependency(state, file)
       const packageMetadataChanged = isPackageMetadataDependency(state, file)
-      const affectsTransform = affectsFictTransform(file, modules)
+      const affectsTransform =
+        shouldTransform(file, transformFilter, config?.root) ||
+        affectsFictImporter(update, id =>
+          shouldCompileModule(stripQuery(id, { root: config?.root })),
+        )
       if (!tsConfigChanged && !packageMetadataChanged && !affectsTransform) return undefined
 
       if (tsConfigChanged || packageMetadataChanged) resetCache()
