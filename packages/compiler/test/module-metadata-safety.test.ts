@@ -86,6 +86,20 @@ describe('native module metadata safety', () => {
     }
   })
 
+  it.each([2, 3] as const)('preserves names matching kinds in v%i origin tuples', version => {
+    const entry = {
+      version,
+      exports: { count: 'signal', reader: 'signal' } as const,
+      origins: { count: ['', 'reader'] as [string, string] },
+    }
+    const full = { ...entry, namespaces: { reader: entry } }
+    const compatible = { ...entry, version: 2 }
+    expect(parseModuleReactiveMetadata(serializeCompatibleMetadata(full, 2))).toEqual({
+      ...compatible,
+      namespaces: { reader: compatible },
+    })
+  })
+
   it('projects v3 reader and v2 resource facts down for v2 and v1 readers', () => {
     const facts = {
       version: 3,

@@ -110,7 +110,10 @@ describe('vite-plugin library publishing e2e', () => {
         path.join(libraryRoot, 'src', 'index.ts'),
         `
           import { $state } from 'fict'
+          import { createSignal } from 'fict/advanced'
           import { resource } from 'fict/plus'
+          export const reader = createSignal(1)
+          export { reader as counter }
           export const records = resource({ fetch: async (_ctx, key) => key })
           export { records as entries }
 
@@ -159,8 +162,8 @@ describe('vite-plugin library publishing e2e', () => {
       expect(legacy.hooks.useCounter).toEqual({ directAccessor: 'signal' })
       expect(current).toMatchObject({
         version: 2,
-        origins: { entries: ['', 'records'] },
-        exports: { entries: 'resource', records: 'resource' },
+        origins: { entries: ['', 'records'], counter: ['', 'reader'] },
+        exports: { entries: 'resource', records: 'resource', counter: 'signal' },
         hooks: legacy.hooks,
       })
 

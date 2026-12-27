@@ -87,7 +87,11 @@ export function serializeCompatibleMetadata(
   metadata: ModuleReactiveMetadata,
   maxVersion: 1 | 2,
 ): string {
+  if (metadata.version <= maxVersion) return JSON.stringify(metadata)
   return JSON.stringify(metadata, function (key, value: unknown) {
+    // Strings in origin tuples are module and export names. Only object
+    // fields can hold reactive kinds, including in nested namespaces.
+    if (Array.isArray(this)) return value
     if (maxVersion < 2 && key === 'origins' && typeof this.version === 'number') return undefined
     if (key === 'version' && typeof value === 'number') return Math.min(value, maxVersion)
     return value === 'reader' || (maxVersion < 2 && value === 'resource') ? undefined : value
