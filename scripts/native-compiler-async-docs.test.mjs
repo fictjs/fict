@@ -169,12 +169,12 @@ test('the list examples show the request while it loads and what it returned', a
 
 test('the profile examples follow the id, failures and a retry with one request each', async () => {
   const loading = '<p>Loading…</p>'
-  const read = 'const user = users.read(reactive(() => id))'
-  for (const [file, retry] of [
-    ['packages/docs-site/docs/guide/async.md', '<button>Try again</button>'],
-    ['packages/docs-site/docs/api/resource.md', '<button>Retry</button>'],
+  for (const [file, retry, args, hookArgs] of [
+    ['guide/async.md', '<button>Try again</button>', '{ id }', '{ id: id() }'],
+    ['api/resource.md', '<button>Retry</button>', 'reactive(() => id)', 'reactive(id)'],
   ]) {
-    const source = example(file, read)
+    const read = `const user = users.read(${args})`
+    const source = example(`packages/docs-site/docs/${file}`, read)
     const component = source.slice(source.indexOf('function UserProfile'))
     const request = source.slice(0, -component.length)
     const page =
@@ -200,7 +200,7 @@ test('the profile examples follow the id, failures and a retry with one request 
       ['user', 'const {loading,error,data,refresh}=useUser(()=>id)', ''],
     ]) {
       const hook = `${request}
-        export function useUser(id: () => string){const user=users.read(reactive(id));return ${returned}}`
+        export function useUser(id: () => string){const user=users.read(${hookArgs});return ${returned}}`
       const consumer = component.replace(read, setup).replaceAll('user.', prefix)
       await assertFollows(`${hook}\n${consumer}\n${page}`, '<Page/>', expected)
       const app = `import {useUser} from './users';\n${consumer}\n${page}`
