@@ -1771,7 +1771,11 @@ describe('Rust compiler backend', () => {
       importers: new Set([app]),
     }
     const update = (type: string, modules: unknown[], include?: string[], changed = file) => {
-      const plugin = createTestPlugin({ include, cache: false, useTypeScriptProject: false })
+      const plugin = createTestPlugin({
+        ...(include ? { include } : {}),
+        cache: false,
+        useTypeScriptProject: false,
+      })
       plugin.configResolved?.({ ...config, command: 'serve' } as never)
       const send = vi.fn()
       const invalidateAll = vi.fn()
