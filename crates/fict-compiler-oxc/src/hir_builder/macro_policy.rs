@@ -76,30 +76,30 @@ impl Builder<'_, '_> {
             if let (Some(kind), Some(callback)) =
                 (self.call_reactive_scope_kind(call), call.callback)
             {
-                self.functions[callback.as_usize()].kind =
-                    if kind == ReactiveScopeKind::AsyncCallback {
-                        FunctionKind::RuntimeScope
-                    } else {
-                        FunctionKind::ReactiveScope
-                    };
+                // Only configured hosts supply render slots. A memo or effect
+                // executes its body anew on each run, including local reads.
+                self.functions[callback.as_usize()].kind = match kind {
+                    ReactiveScopeKind::Configured => FunctionKind::ReactiveScope,
+                    _ => FunctionKind::RuntimeScope,
+                };
                 self.reactive_functions.insert(callback, kind);
             }
         }
-        for fact in self.function_facts.iter().skip(1) {
-            if self.functions[fact.id.as_usize()].kind != FunctionKind::ReactiveScope
-                || self.reactive_functions.get(&fact.id) == Some(&ReactiveScopeKind::Configured)
-            {
-                continue;
-            }
-            let mut parent = fact.parent;
-            while parent != fict_hir::FunctionId::new(0) {
-                if self.functions[parent.as_usize()].kind == FunctionKind::RuntimeScope {
-                    self.functions[fact.id.as_usize()].kind = FunctionKind::RuntimeScope;
-                    break;
-                }
-                parent = self.function_facts[parent.as_usize()].parent;
-            }
+    }
+
+    // Async placement rules also cover computations nested in a producer,
+    // but do not apply to ordinary effects and memos.
+    fn in_async_generation(&self, mut owner: fict_hir::FunctionId) -> bool {
+        if self.functions[owner.as_usize()].kind != FunctionKind::RuntimeScope {
+            return false;
         }
+        while owner != fict_hir::FunctionId::new(0) {
+            if self.reactive_functions.get(&owner) == Some(&ReactiveScopeKind::AsyncCallback) {
+                return true;
+            }
+            owner = self.function_facts[owner.as_usize()].parent;
+        }
+        false
     }
 
     pub(super) fn validate_macro_placement(&mut self, calls: &[CallFact]) {
@@ -278,8 +278,7 @@ impl Builder<'_, '_> {
                     if call.inside_jsx
                         || !call.immediate_statement
                         || (self.is_placement_nested(call.owner)
-                            && self.functions[call.owner.as_usize()].kind
-                                != FunctionKind::RuntimeScope)
+                            && !self.in_async_generation(call.owner))
                         || (call.direct_variable != Some(true) && !call.immediate_default_export)
                     {
                         self.diagnostics.push(
@@ -298,16 +297,15 @@ impl Builder<'_, '_> {
 
     pub(super) fn validate_runtime_reactive_placement(&mut self, calls: &[CallFact]) {
         for call in calls {
-            if self.functions[call.owner.as_usize()].kind == FunctionKind::RuntimeScope
-                && matches!(
-                    call.reactive_kind,
-                    Some(
-                        fict_hir::ReactiveCallKind::AsyncMemo
-                            | fict_hir::ReactiveCallKind::ResourceHandle
-                            | fict_hir::ReactiveCallKind::Resource
-                            | fict_hir::ReactiveCallKind::ResourceRead
-                    )
+            if matches!(
+                call.reactive_kind,
+                Some(
+                    fict_hir::ReactiveCallKind::AsyncMemo
+                        | fict_hir::ReactiveCallKind::ResourceHandle
+                        | fict_hir::ReactiveCallKind::Resource
+                        | fict_hir::ReactiveCallKind::ResourceRead
                 )
+            ) && self.in_async_generation(call.owner)
             {
                 self.diagnostics.push(error(
                     "FICT-ASYNC-NESTED",

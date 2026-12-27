@@ -66,6 +66,64 @@ async function run(source, calls = [], options = {}) {
 const n1 = ['n', 1]
 const n2 = ['n', 2]
 
+test('effect and memo callbacks keep per-run locals without allocating component hooks', async () => {
+  for (const [memo, effect] of [
+    ['createMemo', 'createEffect'],
+    ['$memo', '$effect'],
+  ]) {
+    const source = {
+      module: `import {createMemo, $memo} from 'fict'
+               import {createSignal} from 'fict/advanced'
+               const source = createSignal(1)`,
+      setup: `
+        actions.set = x => source(x)
+        const doubled = ${memo}(() => {
+          const current = source()
+          return current * 2
+        })
+        ${effect}(() => {
+          const value = source()
+          if (value > 0) log('read' + value)
+          return () => log('cleanup' + value)
+        })
+        return <p>{doubled()}</p>
+      `,
+    }
+    for (const fineGrainedDom of [true, false]) {
+      assert.deepEqual(
+        await run(
+          source,
+          [
+            ['set', 2],
+            ['set', 3],
+          ],
+          { fineGrainedDom },
+        ),
+        ['read1 [2]', 'cleanup1 read2 [4]', 'cleanup2 read3 [6]'],
+      )
+    }
+  }
+})
+
+test('editor traces keep runtime-owned effects and memos visible', () => {
+  const result = native.analyzeSync({
+    filename: '/computation.tsx',
+    code: `import { $state, $memo, $effect } from 'fict'
+      export function App() {
+        let n = $state(0)
+        const double = $memo(() => n * 2)
+        $effect(() => console.log(n))
+        return <p>{double()}</p>
+      }`,
+  })
+  assert.equal(
+    result.components.filter(component =>
+      component.trace[0]?.markers[0]?.label.startsWith('Runtime-owned computation'),
+    ).length,
+    2,
+  )
+})
+
 test('an effect starts when the elements of its component are mounted', async () => {
   const report = "$effect(()=>{log(name+':'+ref.current?.isConnected+ref.current?.textContent)});"
   const module = `function Child({name}){const ref=createRef();${report}return <b ref={ref}>{name}</b>}

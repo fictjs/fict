@@ -686,7 +686,10 @@ const fn tooling_function_setup_label(kind: FunctionKind) -> &'static str {
 fn is_tooling_function(function: &HirFunction) -> bool {
     matches!(
         function.kind,
-        FunctionKind::Component | FunctionKind::Hook | FunctionKind::ReactiveScope
+        FunctionKind::Component
+            | FunctionKind::Hook
+            | FunctionKind::ReactiveScope
+            | FunctionKind::RuntimeScope
     ) || function.blocks.iter().any(|block| {
         block.instructions.iter().any(|instruction| {
             matches!(instruction.kind, HirInstructionKind::Jsx { .. })

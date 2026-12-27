@@ -397,7 +397,7 @@ pub enum FunctionKind {
     Hook,
     /// Callback selected by a configured reactive-scope host.
     ReactiveScope,
-    /// Computation callback owned by a runtime generation rather than render slots.
+    /// Computation callback owned by an effect, memo, or async generation.
     RuntimeScope,
 }
 
