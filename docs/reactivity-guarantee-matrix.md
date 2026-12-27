@@ -12,6 +12,22 @@ must have an explicit default behavior plus a diagnostic that is blocked by
 - `Unsupported`: compile-time rejected patterns.
 - `Out of model`: runtime/external behavior outside compiler guarantees.
 
+## v1.0 inference freeze
+
+Through the v1.0 release, keep the set of implicit reactive forms fixed. In
+particular, defer new rules that infer subscriptions through aliases, escaping
+callbacks, mutations or dynamic dispatch. Keep explicit reactive primitives
+available when a program falls outside this matrix.
+
+Continue to fix violations of the existing contract, including stale output,
+repeated side effects and misleading diagnostics. An optimization may choose
+a smaller implementation of an existing binding if it preserves its observable
+behavior and keeps the general path for uncertain inputs. Development tooling
+may describe existing bindings without changing which expressions subscribe.
+
+Revisit extensions after v1.0 through an RFC describing the author-visible
+rule, counterexamples, fallback, diagnostics and cost.
+
 ## Enforce In CI
 
 ```bash

@@ -42,6 +42,14 @@ pnpm dev --filter=fict-example-counter-basic
 
 ## Development Workflow
 
+### Reviewing compiler changes for v1.0
+
+Follow the [inference freeze](./docs/reactivity-guarantee-matrix.md#v10-inference-freeze).
+For a correctness fix, name the existing guarantee and include a failing example.
+For a code generation optimization, compare the same program on both paths
+and include a case that must retain the general behavior. Keep development-only
+metadata out of production builds.
+
 ### Running Tests
 
 ```bash
