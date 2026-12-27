@@ -451,17 +451,14 @@ export function resource<T, Args = void>(
     return argsAccessor as Args
   }
 
-  const customKey = opts?.key
-  const hasCustomKey = customKey !== undefined
+  // A getter can change between operations, even when initially undefined.
+  // Read it inside the consumer's tracking effect, once per key resolution.
+  const hasCustomKey = opts && 'key' in opts
   const captureArgsKey = (args: Args) => (hasCustomKey ? structuralArgsKey(args) : undefined)
-  const computeKey = (argsValue: Args): unknown =>
-    structuralArgsKey(
-      hasCustomKey
-        ? typeof customKey === 'function'
-          ? (customKey as (args: Args) => unknown)(argsValue)
-          : customKey
-        : argsValue,
-    )
+  const computeKey = (args: Args): unknown => {
+    const key = opts?.key
+    return structuralArgsKey(typeof key === 'function' ? key(args) : key === undefined ? args : key)
+  }
 
   const readResetToken = (): unknown => {
     const reset = opts?.reset

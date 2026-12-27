@@ -367,6 +367,40 @@ describe('Resource async graph integration', () => {
     expect(reader.value.data).toBe(2)
   })
 
+  it('tracks a key getter while reading, prefetching and mutating the same arguments', async () => {
+    const owner = createSignal<string | undefined>(undefined)
+    const calls: string[] = []
+    const query = resource<string, string>({
+      get key() {
+        return owner()
+      },
+      fetch: async (_, id) => {
+        const value = owner() ?? id
+        calls.push(value)
+        return value
+      },
+    })
+    query.prefetch('item')
+    await drain()
+    owner('A')
+    query.mutate('item', 'for-A')
+    const reader = createRoot(() => query.read('item'))
+    disposers.push(reader.dispose)
+    expect(reader.value.data).toBe('for-A')
+    owner('B')
+    await drain()
+    expect(reader.value.data).toBe('B')
+    query.mutate('item', prev => `for-${prev}`)
+    expect(reader.value.data).toBe('for-B')
+    owner('A')
+    await drain()
+    expect(reader.value.data).toBe('for-A')
+    owner(undefined)
+    await drain()
+    expect(reader.value.data).toBe('item')
+    expect(calls).toEqual(['item', 'B'])
+  })
+
   it.each(['read', 'prefetch', 'mutate'])(
     'compares a custom key against the arguments saved at %s time',
     async operation => {
