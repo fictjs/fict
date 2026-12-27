@@ -35,6 +35,27 @@ test('getting-started examples typecheck and run with the documented Vite config
   writeFileSync(path.join(cwd, 'package.json'), '{"private":true,"type":"module"}')
   const sources = {
     'vitest.config.ts': example(`${guide}/testing.md`, 'defineConfig'),
+    'save.tsx': example(`${guide}/async.md`, 'function SaveButton'),
+    'transition.test.tsx': `
+      import {render, fireEvent} from '@fictjs/testing-library'
+      import {expect, it, vi} from 'vitest'
+      import {SaveButton} from './save'
+
+      it('blocks duplicate saves and recovers after a failed request', async () => {
+        let rejectSave!: (error: Error) => void
+        const save = vi.fn(() => Promise.resolve())
+          .mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectSave = reject }))
+        const view = render(() => <SaveButton saveDraft={save} />)
+        const button = view.getByRole('button', {name: 'Save'})
+        fireEvent.click(button)
+        expect(button.hasAttribute('disabled')).toBe(true)
+        expect(button.textContent).toBe('Saving…')
+        rejectSave(new Error('offline'))
+        fireEvent.click(await view.findByRole('button', {name: 'Retry'}))
+        expect((await view.findByRole('button', {name: 'Save'})).hasAttribute('disabled')).toBe(false)
+        expect(save).toHaveBeenCalledTimes(2)
+      })
+    `,
     'effect.test.tsx': example('testing-library/README.md', "it('observes the last update'"),
     'deferred.test.tsx': example('testing-library/README.md', "it('observes a deferred update'"),
     'async.test.tsx': example('testing-library/README.md', "it('loads data asynchronously'"),

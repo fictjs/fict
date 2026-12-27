@@ -102,21 +102,35 @@ The synchronous `preferences()` read is tracked. Cleanup aborts obsolete work be
 
 ## Async transitions
 
-`useTransition` keeps its pending accessor true until a returned PromiseLike settles:
+Call `useTransition` in a component or custom hook. The pending accessor stays true until the promise returned by the callback settles.
 
 ```tsx
-import { useTransition } from 'fict'
+import { $state, useTransition } from 'fict'
 
-const [isPending, start] = useTransition()
+export function SaveButton(props: { saveDraft: () => Promise<void> }) {
+  const [isPending, start] = useTransition()
+  let failed = $state(false)
 
-const save = () => {
-  start(async () => {
-    await saveDraft()
-  })
+  function save() {
+    failed = false
+    start(async () => {
+      try {
+        await props.saveDraft()
+      } catch {
+        failed = true
+      }
+    })
+  }
+
+  return (
+    <button disabled={isPending()} onClick={save}>
+      {isPending() ? 'Saving…' : failed ? 'Retry' : 'Save'}
+    </button>
+  )
 }
 ```
 
-The transition schedules reactive updates at low priority; it does not make CPU-heavy synchronous JavaScript run on another thread.
+The transition schedules reactive updates at low priority. CPU-heavy synchronous JavaScript still runs on the main thread.
 
 ## Error handling
 
