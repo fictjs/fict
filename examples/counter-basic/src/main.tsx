@@ -3,7 +3,8 @@ import { $state, $effect, render } from 'fict'
 function App() {
   let count = $state(0)
   const double = count * 2
-  return <Counter count={count} inc={() => count++} double={double} />
+  const inc = () => count++
+  return <Counter count={count} inc={inc} double={double} />
 }
 
 function Counter({ count, inc, double }: { count: number; inc: () => void; double: number }) {

@@ -10,6 +10,21 @@ The repository examples are runnable reference applications. From a repository c
 - `examples/async-data`: resource loading with Suspense and ErrorBoundary.
 - `examples/real-apps`: form-heavy procurement flow, dashboard, nested router, and auth/error/loading surfaces.
 
+## Standalone counter
+
+The source example links to workspace packages. To try it outside the repository, start at the root of a checkout whose Fict package versions are published on npm. `pnpm pack` replaces the workspace references with those versions.
+
+```bash
+mkdir ../fict-counter
+pnpm --dir examples/counter-basic pack --pack-destination "$PWD/../fict-counter"
+cd ../fict-counter
+tar -xzf fict-example-counter-basic-*.tgz --strip-components=1
+pnpm install
+pnpm dev
+```
+
+For an unreleased checkout, use the workspace instructions above or follow [Getting Started](../guide/getting-started) for the public packages.
+
 ## SSR and Resumability
 
 - `examples/ssr-basic`: resumable SSR page with lazy event handlers.

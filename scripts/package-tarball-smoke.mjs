@@ -319,6 +319,25 @@ function packPackage(packageInfo, packsDir) {
   return { manifest: packed, tarballPath }
 }
 
+function verifyCounterStarter(packages, packsDir) {
+  const starter = packages.get('fict-example-counter-basic')
+  const { manifest, tarballPath } = packPackage(starter, packsDir)
+  const entries = archiveEntries(tarballPath)
+  for (const file of ['src/main.tsx', 'tsconfig.json', 'index.html', 'vite.config.ts']) {
+    if (!entries.has(file)) throw new Error(`Counter starter is missing ${file}`)
+  }
+  for (const file of entries) {
+    if (/^(?:dist|node_modules|\.turbo)\//.test(file)) {
+      throw new Error(`Counter starter contains a generated file: ${file}`)
+    }
+  }
+  for (const name of ['fict', '@fictjs/runtime', '@fictjs/vite-plugin']) {
+    if (manifest.dependencies?.[name] !== packages.get(name).manifest.version) {
+      throw new Error(`Counter starter must pin the workspace version of ${name}`)
+    }
+  }
+}
+
 function writeRuntimeConsumer(filePath, mode, specifiers) {
   const body =
     mode === 'esm'
@@ -651,6 +670,7 @@ async function main() {
   mkdirSync(consumerDir)
 
   try {
+    verifyCounterStarter(packages, packsDir)
     const archives = selected.map(packageInfo => packPackage(packageInfo, packsDir))
     const packedPackages = archives.map(archive => archive.manifest)
     await verifyCompanionRanges(packedPackages)

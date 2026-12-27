@@ -181,7 +181,7 @@ Merge these options into the application tsconfig.
 
 `@fictjs/compiler` runs as a native Rust N-API addon (see [ADR-0002](./docs/adr/0002-native-compiler-support-matrix.md)), so browser WebContainers sandboxes (such as StackBlitz) cannot execute it directly. To try Fict in under a minute on Node.js 22.18+ or 24+:
 
-- Run the minimal Vite starter in [`examples/counter-basic`](./examples/counter-basic) (`pnpm --dir examples/counter-basic dev`), or
+- Run the [Vite counter](./examples/counter-basic) in an installed workspace with `pnpm --dir examples/counter-basic dev`. To install the example separately, follow the [standalone counter instructions](./packages/docs-site/docs/examples/index.md#standalone-counter).
 - Follow [Getting Started](https://fictjs.github.io/fict/guide/getting-started) in the docs site.
 
 ---

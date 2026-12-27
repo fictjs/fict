@@ -136,7 +136,7 @@ In commit `6a2cffcc`, we audited the emitted CSR chunks under both Rollup (Vite 
 Commit `16946e68` addresses the storefront and onboarding gaps raised in the review:
 
 - **Docs site deployment:** Added a SHA-pinned Node 24 GitHub Pages workflow (`.github/workflows/docs.yml`) and configurable `DOCS_BASE` handling in VitePress, plus expanded API pages (`$async`, `Suspense` & `ErrorBoundary`, `lazy`, `render`/`hydrate`/`createPortal`) and ecosystem guides (`strict-guarantees`, `ssr`, `router`, `testing`, `tooling`).
-- **Clean starter:** Removed the private unpublished `@fictjs/devtools` dependency from `examples/counter-basic` so the starter builds with published npm packages alone.
+- **Counter starter** — The source in `examples/counter-basic` uses workspace dependencies. [Pack the starter](../packages/docs-site/docs/examples/index.md#standalone-counter) to resolve them to exact versions. Standalone installs require those versions on npm.
 - **Documentation accuracy:** Fixed broken relative `../../docs/` links across all published package READMEs, upgraded ESLint docs to ESLint 9+ flat config (`eslint.config.js`), fixed `const` `$state` reassignment snippets in `@fictjs/testing-library`, expanded `@fictjs/router`'s README, clarified DevTools repository-build status, and documented local Node.js 22.18+/24 setup (explaining clearly why native Rust N-API compiler binaries do not execute in browser WebContainers).
 
 ---
