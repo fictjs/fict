@@ -1,7 +1,7 @@
 ---
 type: report
 title: v1.0 RC real-world validation and response to external feedback
-description: Reproducible v1.0 RC verification results against the Marmelab admin evaluation, keyed list benchmarks, cross-module reader guarantees, CSR bundle audit, and RC soak criteria.
+description: Local results for v1.0 release preparation against the Marmelab admin evaluation, keyed list benchmarks, cross-module reader diagnostics, CSR bundle audit, and RC soak criteria.
 owner: Fict maintainers
 status: active
 tags: [release, v1-rc, validation, reactivity, performance, bundle-size]
@@ -9,23 +9,23 @@ tags: [release, v1-rc, validation, reactivity, performance, bundle-size]
 
 # v1.0 RC Real-World Validation
 
-Before tagging `1.0.0`, we turned the most concrete external evaluation of Fict — Guillaume Pierson's October 22, 2026 review on the Marmelab blog ([_"What Fict's Compiler Can't See"_](https://marmelab.com/blog/2026/10/22/what-ficts-compiler-cant-see.html), evaluated on `fict@0.36.0` using [`marmelab/fict-exploration@79e17591`](https://github.com/marmelab/fict-exploration/tree/79e1759168c0c3337972628805d987ad6958e3ce/admin)) and the follow-up discussion on Reddit (`r/javascript/comments/1yq6fui`) — into a permanent, automated release gate (`pnpm test:external-admin`).
+We turned cases from [Guillaume Pierson's evaluation of Fict 0.36.0](https://marmelab.com/blog/2026/10/22/what-ficts-compiler-cant-see.html) into a release check. The [admin source](https://github.com/marmelab/fict-exploration/tree/79e1759168c0c3337972628805d987ad6958e3ce/admin) is pinned at `79e17591`.
 
-This note records what is verified fixed in the **v1.0 RC**, what remains intentionally explicit by design, exact bundle-size and runtime numbers reproduced from packed candidate tarballs, and the soak criteria we are using before promoting RC to `1.0.0`.
+We tested **locally packed workspace packages at `7ae1f402`** with version `0.38.0` in their manifests. The native compiler reported the same Git revision. Validation of published `1.0.0-rc.*` packages and downstream applications is still required.
 
 ---
 
-## 1. Every `0.36.0` Workaround Removed and Verified in Chromium
+## 1. Admin application checks
 
-`pnpm test:external-admin` builds and packs the candidate tarballs (`fict`, `@fictjs/runtime`, `@fictjs/compiler`, `@fictjs/vite-plugin`, and the host native addon), installs them into a clean Vite 8.1.0 + Rolldown 1.1.3 + TypeScript 6.0.3 consumer, and exercises both the **original** `79e17591` admin and a **direct-authoring ("natural")** version with every `0.36.0` workaround stripped out (`scripts/lib/external-admin-source.mjs`) across 8 configurations (`original`/`natural` × `DOM`/`VNode` × `development`/`production`).
+`pnpm test:external-admin` installs the local `fict`, runtime, compiler, Vite plugin and host native addon tarballs into a clean consumer using Vite 8.1.0, Rolldown 1.1.3 and TypeScript 6.0.3. The original application and the [direct-authoring variant](../scripts/lib/external-admin-source.mjs) (`natural`) both passed on Chromium 145 with DOM and VNode output, in development and production. The report in `test-results/external-admin.json` includes revisions, tarball digests, request traces and browser results.
 
-| `0.36.0` friction reported by Marmelab                                                                                                                                       | v1.0 RC status                                                                                                                                              | Automated proof                                                                                 |
+| `0.36.0` friction reported by Marmelab                                                                                                                                       | Result at `7ae1f402`                                                                                                                                        | Automated proof                                                                                 |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Hash router with `let hash = $state(window.location.hash)` + `window.addEventListener('hashchange', ...)` failed with `FICT-R005`                                            | **Fixed.** Event listeners with matching cleanup can write component `$state` directly; no module-level `createSignal` or `$store` workaround required.     | `pnpm test:external-admin` (`natural`), `scripts/native-compiler-admin-contracts.test.mjs`      |
-| `getList.read({ resource: resource.name })` failed with `FICT-R002`; moving `resource()` into the same file vs another file changed whether a named argument stayed reactive | **Fixed.** Inline objects, named variables, and `reactive(() => ...)` track consistently across local, imported, and re-exported `resource()` declarations. | `pnpm test:external-admin` (`natural`), `scripts/native-compiler-resource-regressions.test.mjs` |
+| Hash router with `let hash = $state(window.location.hash)` + `window.addEventListener('hashchange', ...)` failed with `FICT-R005`                                            | **Fixed.** Event listeners with matching cleanup can write component `$state` directly.                                                                     | `pnpm test:external-admin` (`natural`), `scripts/native-compiler-admin-contracts.test.mjs`      |
+| `getList.read({ resource: resource.name })` failed with `FICT-R002`. Moving `resource()` into the same file vs another file changed whether a named argument stayed reactive | **Fixed.** Inline objects, named variables, and `reactive(() => ...)` track consistently across local, imported, and re-exported `resource()` declarations. | `pnpm test:external-admin` (`natural`), `scripts/native-compiler-resource-regressions.test.mjs` |
 | Reading `resource.listFields`, `resource.name`, or `resource.showFields` directly inside `.map()` failed and required hoisting into local `const` copies                     | **Fixed.** Direct prop reads inside `.map()` callbacks work naturally using TypeScript array type facts.                                                    | `pnpm test:external-admin` (`natural`)                                                          |
 | Dynamic record lookup `data[field.source]` in JSX failed with `FICT-H` and required extracting a helper function                                                             | **Fixed.** `String(data[f.source] ?? "")` compiles and updates reactively when either `data` or `f.source` changes.                                         | `pnpm test:external-admin` (`natural`)                                                          |
-| Named `ErrorBoundary` fallback `function ErrorFallback(err)` produced an empty `<div class="error"></div>` or threw `Invalid hook call` on async fetch errors                | **Fixed.** `ErrorBoundary` invokes fallbacks inside a live component render root; async 404 errors display their message and recover cleanly on navigation. | `pnpm test:external-admin` (`original` & `natural`)                                             |
+| Named `ErrorBoundary` fallback `function ErrorFallback(err)` produced an empty `<div class="error"></div>` or threw `Invalid hook call` on async fetch errors                | **Fixed.** `ErrorBoundary` invokes fallbacks inside a live component render root. Async 404 errors display their message and recover cleanly on navigation. | `pnpm test:external-admin` (`original` & `natural`)                                             |
 | `isSelected(row.id)` selector inside keyed lists required `+row.id` cast                                                                                                     | **Fixed.** Selectors accept the original row ID (including string IDs) without manual coercion.                                                             | `scripts/native-compiler-admin-contracts.test.mjs`                                              |
 | Vite plugin hid compiler warnings unless `onWarn` was passed, and misattributed compile errors across files                                                                  | **Fixed.** Warnings are emitted by default and dependency filenames are verified on both fresh and cached builds.                                           | `scripts/lib/external-vite-diagnostics.mjs`                                                     |
 
@@ -33,22 +33,17 @@ All 8 browser runs execute the full navigation trace (`/posts` → `/posts/1` �
 
 ---
 
-## 2. Keyed List Performance: `$store` `2,240 ms` → `0.3 ms`
+## 2. Keyed list identity and update time
 
-On `0.36.0`, Marmelab reported two severe regressions in list rendering:
+The [keyed list check](../scripts/lib/external-keyed-rows.mjs) updates every tenth label in a 1,000-row DOM list, then swaps rows 1 and 998. It checks node identity, focus, text selection and unsaved edits. All three data sources kept the same nodes through both operations.
 
-1. A `.map()` over a `$store` rebuilt all 1,000 rows on every update (`2,240 ms` for updating every 10th row), and deep indexed writes could hit `FICT-H`.
-2. A `.map()` over a manual `createSignal` list silently dropped keyed DOM identity (`0 / 1,000` nodes retained, `69.2 ms`).
+| Data source                                 | Nodes retained after update | Nodes retained after swap | Median update time |
+| ------------------------------------------- | --------------------------: | ------------------------: | -----------------: |
+| Nested `$store` with indexed writes         |                       1,000 |                     1,000 |             0.3 ms |
+| Manual `createSignal` with a replaced array |                       1,000 |                     1,000 |             0.9 ms |
+| Component `$state` with a replaced array    |                       1,000 |                     1,000 |             0.9 ms |
 
-In the v1.0 RC qualification gate (Chromium 145, Apple M1 Max, 1,000 DOM rows, updating every 10th row and swapping rows `1` and `998` while asserting DOM node identity, `<input>` focus, and unsaved draft text):
-
-| Data source                               |             `0.36.0` retained (update / swap) | v1.0 RC retained (update / swap) | Local median (`0.36.0` → v1.0 RC) |
-| ----------------------------------------- | --------------------------------------------: | -------------------------------: | --------------------------------: |
-| Nested `$store` with deep indexed writes  | Build stopped (`FICT-H`) / `2,240 ms` unkeyed |                **1,000 / 1,000** |                    — → **0.3 ms** |
-| Manual `createSignal` with replaced array |                                       `0 / 0` |                **1,000 / 1,000** |            `69.2 ms` → **1.0 ms** |
-| Component `$state` with replaced array    |                               `1,000 / 1,000` |                **1,000 / 1,000** |             `1.3 ms` → **0.9 ms** |
-
-In all three cases, focus and unsaved input text survive both updates and swaps with zero page errors. (As noted in `docs/testing/external-admin.md`, Marmelab's original `js-framework-benchmark` run used CPU throttling on a Ryzen 5 PRO 4650U; the table above compares `0.36.0` and the v1.0 RC on the same unthrottled M1 Max Chromium harness.)
+We measured eleven updates after two warmups on Chromium 145 and an unthrottled Apple M1 Max at `7ae1f402`. Each sample starts at a programmatic click and ends after the DOM update and microtask flush, before painting. The check enforces behavior and records timing for reference. The original evaluation used a different benchmark and hardware, so its timings cannot establish a speedup here.
 
 ---
 
@@ -94,48 +89,39 @@ For packaged libraries, the Vite publisher writes `fict.exportsV3`. Both Vite an
 
 ---
 
-## 4. Honest CSR Bundle-Size Audit
+## 4. Client bundle measurements
 
-Marmelab measured the `0.36.0` admin at `111.15 kB` minified / `35.83 kB` gzipped (`original | DOM` on Vite 8). Between `0.36.0` and our pre-RC branch, runtime correctness additions (keyed VNode reconciliation, eager hydration, SSR form/media reflection, cleanup snapshots, rollback guards, and async graph nodes) pushed the Vite 8.1.0 + Rolldown 1.1.3 build up to `~134.8 kB` minified (`~45.0 kB` gzip) on `original | DOM` (and `128.71 kB` / `41.02 kB` at the earlier `78b84e0d` checkpoint).
+Both revisions used the same pinned admin, tooling and packaging procedure. The table totals all emitted production JavaScript assets in bytes. Each file was compressed separately. `fineGrainedDom` selects the default DOM output when enabled and VNode output when disabled.
 
-In commit `6a2cffcc`, we audited the emitted CSR chunks under both Rollup (Vite 7) and Rolldown 1.1.3 (Vite 8) and found that CSR builds were retaining eager hydration helpers, SSR marker/form-property reflection, and async transition lease tracking:
+| Admin and output        | Minified at `7ae1f402` | Gzip at `77984aac` | Gzip at `7ae1f402` | Gzip saved |
+| ----------------------- | ---------------------: | -----------------: | -----------------: | ---------: |
+| `original`, default DOM |                124,733 |             44,269 |             42,156 |      2,113 |
+| `original`, VNode       |                102,478 |             36,831 |             35,029 |      1,802 |
+| `natural`, default DOM  |                118,931 |             42,328 |             40,235 |      2,093 |
+| `natural`, VNode        |                 97,070 |             35,084 |             33,270 |      1,814 |
 
-- Split hydration dispatch into `hydration-claims.ts` and `hydrate()` / `hydrateComponent()` into `hydrate.ts` so client-only builds drop `hydration.ts` under both Rollup and Rolldown.
-- Moved SSR component/child/error-boundary markers and SSR form/media property reflection onto `scopeHost` in `resumable-host.ts` so CSR retains zero SSR markup or property code, guarded by `scripts/runtime-bundler-smoke.mjs`.
-- Installed async transition lease tracking lazily from `TransitionScope` so apps without `useTransition` drop transition-lease machinery.
-- Deduplicated DOM prop dispatch, boundary attempt lifecycles, keyed list append/recovery paths, and `resource` structural key serialization.
+These builds saved 1,802–2,113 gzip bytes relative to `77984aac`. Client-only entry points can omit eager hydration, SSR reflection and unused transition tracking. The [bundler smoke test](../scripts/runtime-bundler-smoke.mjs) checks what ships in sample bundles. The application totals include all changes between the two revisions. See the [external admin test plan](./testing/external-admin.md) for the historical `0.36.0` figures.
 
-### Verified v1.0 RC production bundle sizes (`Vite 8.1.0 + Rolldown 1.1.3`)
+### Package entry budgets
 
-| Configuration                                          | Minified kB | Gzip kB (decimal) | Gzip KiB |
-| ------------------------------------------------------ | ----------: | ----------------: | -------: |
-| `original` admin, default DOM (`fineGrainedDom: true`) |      124.23 |             42.00 |    41.02 |
-| `original` admin, VNode (`fineGrainedDom: false`)      |      101.98 |             34.89 |    34.07 |
-| `natural` (direct authoring) admin, default DOM        |      118.43 |             40.10 |    39.16 |
-| `natural` (direct authoring) admin, VNode              |       96.58 |             33.14 |    32.36 |
+`pnpm size` checks individual entry points with esbuild and Brotli against [the configured limits](../.size-limit.mjs). The full ESM entry had 99 bytes of headroom at `7ae1f402`. These measurements use a different compressor and input from the application table.
 
-### Verified package entry size budgets (`.size-limit.mjs`, esbuild + Brotli)
-
-| Entry point                                      |     Measured |  Budget |
-| ------------------------------------------------ | -----------: | ------: |
-| `fict` full ESM (`packages/fict/dist/index.js`)  | **33.18 kB** | 33.4 kB |
-| `fict` full CJS (`packages/fict/dist/index.cjs`) | **42.29 kB** | 43.0 kB |
-| `fict` `{ createMemo }` (ESM)                    |  **3.05 kB** |  5.0 kB |
-| `fict` `{ $store, batch }` (ESM)                 |  **5.58 kB** |  8.0 kB |
-| `fict/advanced` `{ createAsyncMemo }` (ESM)      |  **7.74 kB** |  8.5 kB |
-| `fict/plus` `{ resource }` (ESM)                 | **10.45 kB** | 12.0 kB |
-
-**Where we are candid about bundle size:** CSR builds now drop 100% of `hydration.ts`, `resumable-host.ts`, `resume.ts`, `ssr-session.ts`, and `TransitionScope` (recovering ~10.5 kB minified / ~3.0 kB gzip vs pre-fix `HEAD` and ~5.2–6.1 kB minified vs `78b84e0d`). However, the full admin app (`40.10 kB` gzip natural DOM / `33.14 kB` gzip natural VNode) is still larger than Solid (`8.44 kB`) or Svelte (`16.47 kB`) because Fict's default build carries both the compiled fine-grained DOM template engine (`createKeyedList`, `insert`, `createConditional`) and the full keyed VNode reconciler + namespace fallback + built-in `resource()` cache/abort/SWR/SSR-isolation + graph-based `Suspense`/`ErrorBoundary` + rollback/cleanup-snapshot guarantees. Continuing to narrow the dual-path DOM + VNode footprint toward the 25–30 kB range remains a top post-RC optimization priority rather than something we pretend is already solved.
+| Entry                                 | Brotli bytes | Limit in bytes |
+| ------------------------------------- | -----------: | -------------: |
+| `fict` full ESM                       |       33,301 |         33,400 |
+| `fict` full CJS                       |       42,365 |         43,000 |
+| `fict/advanced` `{ createAsyncMemo }` |        7,742 |          8,500 |
+| `fict` `{ createMemo }`               |        3,052 |          5,000 |
+| `fict` `{ $store, batch }`            |        5,581 |          8,000 |
+| `fict/plus` `{ resource }`            |       10,450 |         12,000 |
 
 ---
 
-## 5. Docs Site, Starter, and Onboarding DX
+## 5. Documentation and starter
 
-Commit `16946e68` addresses the storefront and onboarding gaps raised in the review:
-
-- **Docs site deployment:** Added a SHA-pinned Node 24 GitHub Pages workflow (`.github/workflows/docs.yml`) and configurable `DOCS_BASE` handling in VitePress, plus expanded API pages (`$async`, `Suspense` & `ErrorBoundary`, `lazy`, `render`/`hydrate`/`createPortal`) and ecosystem guides (`strict-guarantees`, `ssr`, `router`, `testing`, `tooling`).
-- **Counter starter** — The source in `examples/counter-basic` uses workspace dependencies. [Pack the starter](../packages/docs-site/docs/examples/index.md#standalone-counter) to resolve them to exact versions. Standalone installs require those versions on npm.
-- **Documentation accuracy:** Fixed broken relative `../../docs/` links across all published package READMEs, upgraded ESLint docs to ESLint 9+ flat config (`eslint.config.js`), fixed `const` `$state` reassignment snippets in `@fictjs/testing-library`, expanded `@fictjs/router`'s README, clarified DevTools repository-build status, and documented local Node.js 22.18+/24 setup (explaining clearly why native Rust N-API compiler binaries do not execute in browser WebContainers).
+- The [documentation workflow](../.github/workflows/docs.yml) builds and tests the site on relevant changes to `main`. Deployment requires [GitHub Pages configured for GitHub Actions](../packages/docs-site/README.md).
+- The source in `examples/counter-basic` depends on the workspace. [Pack the starter](../packages/docs-site/docs/examples/index.md#standalone-counter) to resolve those dependencies. The packed starter installed outside the workspace with both npm and pnpm 9.1.1, using published `0.38.0` dependencies. Both builds passed type checking and Chromium displayed `0 → 2 → 4` after two clicks.
+- The [onboarding tests](../scripts/native-compiler-onboarding-docs.test.mjs) extract examples from the docs, type-check them and run a Vite consumer. They cover router links, portal teardown, hook and effect tests, transitions and setup snapshots. The [async examples](../scripts/native-compiler-async-docs.test.mjs) exercise both plain and accessor resource arguments.
 
 ---
 
@@ -150,6 +136,6 @@ The checks above cover the documented static forms. Keep these boundaries explic
 
 ### Criteria to promote `1.0.0-rc.*` to `1.0.0`
 
-1. **External application soak:** Run `pnpm test:external-admin` plus real downstream consumers (including `fictjs/hooks` and `fictjs/shadcn` ecosystems) against published RC tarballs with zero unaddressed silent-stale-UI or lifecycle-leak issues.
-2. **Release gate parity:** Full green pass on `pnpm release:verify` (security audits, Rust + JS tests, native compiler matrix, package tarball smoke, SSR matrix, browser E2E, runtime ABI, `.size-limit.mjs`, and `external-admin`).
-3. **Explicit post-v1 roadmap:** State-preserving HMR, npm-published DevTools with signal/branch graph inspection, compiler explain visualization, and further CSR dual-path bundle reductions remain tracked cleanly in [`docs/post-v1-roadmap.md`](./post-v1-roadmap.md).
+1. Run `pnpm test:external-admin` on the candidate source. Repeat the consumer checks with published RC tarballs, including downstream applications using `fictjs/hooks` and `fictjs/shadcn`. Resolve stale UI and lifecycle leaks before promotion.
+2. Pass `pnpm release:verify` locally and check the [CI platform matrix](../.github/workflows/ci.yml) for the release revision. A local host build covers only its own native target.
+3. Keep the [post-v1 roadmap](./post-v1-roadmap.md) up to date for state-preserving HMR, published DevTools, compiler visualization and further client bundle reductions.
