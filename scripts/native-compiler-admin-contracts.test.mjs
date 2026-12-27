@@ -775,6 +775,76 @@ test('a record can forward a known imported reader without classifying its sibli
   }
 })
 
+test('reader copies and wrapper exports carry their contract into the next module', () => {
+  for (const [statement, reactive] of [
+    ['export const next = dict.read', true],
+    ['export const next = ns.dict.renamed', true],
+    ['export const next = ns.read', true],
+    ['export const next = read', true],
+    ['const load = dict.read; export const next = load', true],
+    ['const {read: get} = dict; export const next = get', true],
+    ['export const next = () => dict.read()', true],
+    ['export function next() { return ns.dict.read() }', true],
+    ['const load = dict.read; export const next = () => load()', true],
+    ['export const next = dict.pure', false],
+    ['export const next = () => dict.pure()', false],
+    ['export const next = () => dict.read', false],
+    ['export const next = () => dict.read.toString()', false],
+    ['export const next = () => () => dict.read()', false],
+    ['export const next = dict.read()', false],
+    ['export const next = dict.read.name', false],
+    ['let next = dict.read; next = dict.pure; export {next}', false],
+  ]) {
+    const { result } = compileReaderConsumer(
+      recordLibrary,
+      `import {dict, read} from './lib'; import * as ns from './lib'; ${statement}`,
+    )
+    assert.deepEqual(result.diagnostics, [], statement)
+    const metadata = result.moduleMetadata
+    assert.deepEqual(metadata.exports, reactive ? { next: 'reader' } : {}, statement)
+    if (statement === 'export const next = ns.read' || statement === 'export const next = read') {
+      assert.deepEqual(metadata.origins.next, ['', 'next'])
+    }
+    if (!reactive) continue
+    const consumer = native.transformSync({
+      filename: '/page.tsx',
+      code: "import {next} from './barrel'; export function Page(){const x = next();return <p>{x}</p>}",
+      options: { strictGuarantee: true },
+      metadata: [
+        {
+          request: './barrel',
+          resolvedId: '/barrel.ts',
+          status: 'resolved',
+          fingerprint: 'barrel',
+          metadata,
+        },
+      ],
+    })
+    assert.deepEqual(
+      consumer.diagnostics.map(d => d.code),
+      ['FICT-R006'],
+      statement,
+    )
+  }
+})
+
+test('a default export preserves the selected reader but not the value of calling it', () => {
+  for (const [expression, expected] of [
+    ['dict.read', 'reader'],
+    ['ns.dict.renamed', 'reader'],
+    ['dict.read()', undefined],
+    ['dict.read.name', undefined],
+    ['dict.pure', undefined],
+  ]) {
+    const { result } = compileReaderConsumer(
+      recordLibrary,
+      `import { dict } from './lib'; import * as ns from './lib'; export default ${expression}`,
+    )
+    assert.deepEqual(result.diagnostics, [])
+    assert.equal(result.moduleMetadata.exports.default, expected, expression)
+  }
+})
+
 test('setup snapshots follow synchronous wrappers of imported readers', () => {
   for (const fineGrainedDom of [true, false]) {
     for (const [body, snapshot] of [

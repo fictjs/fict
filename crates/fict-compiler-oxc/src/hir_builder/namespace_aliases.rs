@@ -1,4 +1,4 @@
-//! Immutable namespace aliases retain their actual module object or destructured accessor.
+//! Immutable aliases retain the identity of namespaces, reader functions and destructured accessors.
 use super::*;
 use fict_hir::ImportedName;
 use std::collections::VecDeque;
@@ -14,9 +14,23 @@ pub(super) fn propagate(
             .and_then(|metadata| metadata.import_namespace(import))
             .is_some()
     };
+    let is_reader = |import: &fict_hir::ImportBinding| {
+        let name = match &import.imported {
+            ImportedName::Named(name) => name.as_str(),
+            ImportedName::Default | ImportedName::ImportEquals => "default",
+            ImportedName::Namespace => return false,
+        };
+        sources
+            .get(import.source.as_str())
+            .and_then(|metadata| metadata.import_parent(import))
+            .and_then(|parent| parent.exports.get(name))
+            == Some(&ImportedReactiveKind::Reader)
+    };
+    let preserves_identity =
+        |import: &fict_hir::ImportBinding| is_namespace(import) || is_reader(import);
     let mut queue = VecDeque::new();
     for binding in &frontend.bindings {
-        if binding.import.as_ref().is_some_and(is_namespace) {
+        if binding.import.as_ref().is_some_and(preserves_identity) {
             queue.push_back(binding.id.as_usize());
         }
     }
@@ -87,15 +101,15 @@ pub(super) fn propagate(
             for name in path {
                 select_member(&mut alias, name);
             }
-            // A scalar member expression evaluates to a snapshot. Only namespace
-            // objects can carry their member contracts into another binding.
-            if !is_namespace(&alias) {
+            // Copying a reader preserves a callable. Calling it or copying a
+            // scalar member evaluates a value and cannot forward that contract.
+            if !is_namespace(&alias) && (member.is_some() || !is_reader(&alias)) {
                 continue;
             }
             if let Some(name) = member {
                 select_member(&mut alias, name);
             }
-            if is_namespace(&alias) {
+            if preserves_identity(&alias) {
                 queue.push_back(target);
             }
             frontend.bindings[target].import = Some(alias);

@@ -610,9 +610,11 @@ pub(crate) fn generate_module_metadata(
                             .filter(|i| !is_fict_runtime_source(&i.source))
                             && let Some(upstream) = builder.resolve(&import.source)
                         {
-                            // Destructuring declares a new local export binding, even when
-                            // the selected member holds the same accessor object.
-                            let origin = if !import.namespace_path.is_empty() {
+                            // A copied function or destructured member has its own export binding.
+                            let origin = if !import.namespace_path.is_empty()
+                                || (symbol.kind == fict_hir::BindingKind::Const
+                                    && import.reactive == Some(ReactiveExportKind::Reader))
+                            {
                                 Some((String::new(), symbol.display_name.clone()))
                             } else if import.imported == ImportedName::Namespace {
                                 builder.origin(
@@ -965,18 +967,23 @@ fn classify_default_expression(
     {
         return Some(ReactiveExportKind::Reader);
     }
-    function.blocks.iter().find_map(|block| {
-        block.instructions.iter().find_map(|instruction| {
-            (instruction.origin.primary_span == origin.primary_span)
-                .then(|| match &instruction.kind {
-                    HirInstructionKind::Call(call) => {
-                        classify_call_with_import(file, function, call)
-                    }
-                    _ => None,
-                })
-                .flatten()
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter(|inst| inst.origin.primary_span == origin.primary_span)
+        .find_map(|inst| match &inst.kind {
+            HirInstructionKind::Call(call) => classify_call_with_import(file, function, call),
+            HirInstructionKind::Read { place } => {
+                let root = readers::place_root_binding(function, place)?;
+                let import = file.bindings[root.as_usize()].import.as_ref()?;
+                let member = import.resolve_reactive_member(&place.projections)?;
+                (member.kind == ReactiveExportKind::Reader
+                    && member.accessor_depth == place.projections.len())
+                .then_some(member.kind)
+            }
+            _ => None,
         })
-    })
 }
 
 fn classify_call(call: &fict_hir::CallInstruction) -> Option<ReactiveExportKind> {

@@ -15,7 +15,10 @@ fn has_value_return(function: &HirFunction) -> bool {
     })
 }
 
-fn place_root_binding(function: &HirFunction, place: &fict_hir::Place) -> Option<BindingId> {
+pub(super) fn place_root_binding(
+    function: &HirFunction,
+    place: &fict_hir::Place,
+) -> Option<BindingId> {
     let local = match place.base {
         PlaceBase::Local(local) => local,
         PlaceBase::Ssa(name) => name.local,
@@ -60,6 +63,9 @@ fn callee_binding(
     function: &HirFunction,
     call: &fict_hir::CallInstruction,
 ) -> Option<BindingId> {
+    if let Some(place) = &call.callee_reference {
+        return place_root_binding(function, place);
+    }
     match call.host {
         CallHost::Binding(binding) => Some(binding),
         CallHost::Function(target) => file
@@ -102,6 +108,7 @@ fn call_reads_reactive(
     if let Some(import) = &lookup.file.bindings[binding.as_usize()].import {
         if let Some(member) = import.resolve_reactive_member(path) {
             let reads = match member.kind {
+                ReactiveExportKind::Reader => path.len() == member.accessor_depth,
                 ReactiveExportKind::Signal => call.arguments.is_empty(),
                 ReactiveExportKind::Store => path.len() > member.accessor_depth,
                 ReactiveExportKind::Resource => reads_resource(member.accessor_depth),
@@ -176,37 +183,22 @@ fn function_reads_reactive(lookup: &ReaderLookup<'_>, function: &HirFunction) ->
                 let Some(binding) = place_root_binding(function, place) else {
                     continue;
                 };
-                if lookup.extra_reactive.contains(&binding) {
-                    return true;
-                }
-                if let Some(import) = lookup
-                    .file
-                    .bindings
-                    .get(binding.as_usize())
-                    .and_then(|item| item.import.as_ref())
-                    && !place.projections.is_empty()
-                    && let Some(member) = import.resolve_reactive_member(&place.projections)
+                // Calling a reader is handled above. A plain read is live for an
+                // async value or for a projection below a store's own path.
+                let live = |kind, depth| match kind {
+                    ReactiveExportKind::Async => true,
+                    ReactiveExportKind::Store => place.projections.len() > depth,
+                    _ => false,
+                };
+                if lookup.extra_reactive.contains(&binding)
+                    || binding_kind(lookup, binding).is_some_and(|kind| live(kind, 0))
+                    || lookup.file.bindings[binding.as_usize()]
+                        .import
+                        .as_ref()
+                        .and_then(|import| import.resolve_reactive_member(&place.projections))
+                        .is_some_and(|member| live(member.kind, member.accessor_depth))
                 {
-                    let is_read = match member.kind {
-                        ReactiveExportKind::Async => true,
-                        ReactiveExportKind::Store => {
-                            place.projections.len() > member.accessor_depth
-                        }
-                        _ => false,
-                    };
-                    if is_read {
-                        return true;
-                    }
-                }
-                if let Some(kind) = binding_kind(lookup, binding) {
-                    let is_read = match kind {
-                        ReactiveExportKind::Async => true,
-                        ReactiveExportKind::Store => !place.projections.is_empty(),
-                        _ => false,
-                    };
-                    if is_read {
-                        return true;
-                    }
+                    return true;
                 }
             }
             _ => {}
