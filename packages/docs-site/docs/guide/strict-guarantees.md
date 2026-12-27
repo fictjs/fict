@@ -27,7 +27,7 @@ Key fail-closed checks:
 
 ## Cross-module boundaries (Metadata Schema v3)
 
-When a module exports a function or custom hook that reads reactive state (`createSignal`, `$store`, `createMemo`, or another reactive reader), Fict records it in module metadata (`exportsV3`):
+Schema 3 metadata marks functions that the compiler can identify as synchronous reactive readers. In the example below, `readCount` calls a signal. With that metadata available, the compiler reports `FICT-R006` if a component captures its result once in setup and renders the stale value.
 
 ```ts
 // counter.ts
@@ -66,8 +66,12 @@ export function App() {
 }
 ```
 
+The compiler follows named and default exports, static aliases, known namespace members, and simple synchronous wrappers. It also recognizes reader functions returned by hooks. For example, a hook can return both a reader and a button handler. Destructuring those functions preserves their identities. Calling the reader during setup can capture an outdated value.
+
+Dynamic property selection, callbacks invoked by unknown code, and reads after `await` can fall outside this analysis. A package that ships only schema 1 or 2 metadata cannot describe a reader. Keep live reads inside JSX, `$memo`, or `$effect` even when compilation produces no diagnostic.
+
 ## Publishing third-party Fict hook libraries
 
-Libraries that export custom Fict hooks or reactive readers enable `library: true` in `@fictjs/vite-plugin` so build output emits `*.fict.meta.json` and populates `package.json#fict.metadata` or `package.json#fict.exports`. Downstream apps consume that metadata automatically without extra configuration.
+Enable `library: true` in `@fictjs/vite-plugin` and ship the generated metadata files with the package manifest. Vite and Webpack consumers in this checkout select `fict.exportsV3`, then `fict.exportsV2`, then `fict.exports` for each public subpath. The package root can also use `fict.metadata`. See [Third-party library metadata](https://github.com/fictjs/fict/blob/main/docs/third-party-libraries.md).
 
 For the full list of diagnostic codes and rewrites, see the [Diagnostic Codes](https://github.com/fictjs/fict/blob/main/docs/diagnostic-codes.md) and [Strict Guarantee Cookbook](https://github.com/fictjs/fict/blob/main/docs/strict-guarantee-cookbook.md) in the repository.

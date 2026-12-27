@@ -52,13 +52,9 @@ In all three cases, focus and unsaved input text survive both updates and swaps 
 
 ---
 
-## 3. Closing Cross-Module "Silent Freeze" Bugs (Metadata Schema v3)
+## 3. Cross-module setup snapshots
 
-The sharpest critique in both the Marmelab post and Reddit `1yq6fui` was not about compiler diagnostics — it was about **silent behavioral drift**:
-
-> _"Same component, same line, and whether it stays reactive depends on the file where the function is declared."_
-
-In commit `9f913753`, we extended Fict's module metadata protocol to **schema version 3 (`exportsV3`)** so exported plain functions and custom-hook return accessors that synchronously read reactive state (`createSignal`, `$store`, `createMemo`, or another reactive reader) are recorded as `reader` entries:
+Moving a function to another module can hide its reactive reads from the consumer. Schema 3 metadata records statically recognized synchronous functions as `reader` entries. The example below uses an exported function that reads a signal.
 
 ```ts
 // state.ts
@@ -90,9 +86,11 @@ export function App() {
 }
 ```
 
-- Direct imports, aliases, re-export barrels, namespace imports (`* as ns`), and hook-returned reader methods all propagate through `exportsV3`.
-- Reading an imported reader inside `$memo` or `$effect` suppresses false `FICT-M001`/`FICT-E001` "no reactive dependencies" warnings.
-- Reading an imported reader into a setup `const` used by a reactive consumer fails closed with `FICT-R006` rather than silently freezing on mount.
+The [compiler consumer tests](../scripts/native-compiler-admin-contracts.test.mjs) cover named and anonymous default exports, static aliases, re-export barrels, namespace members, store destructuring and synchronous helper chains. For a known reader, a setup snapshot that would stay stale in JSX produces `FICT-R006`. A read inside `$memo` or `$effect` counts as a dependency. Calling a pure sibling export still produces the corresponding missing-dependency advisory.
+
+Hook results can mix reader functions, live accessors and event handlers. Destructuring a function keeps it callable. A hook that returns a computed setup snapshot of mutable state can instead produce `FICT-H002`. Some expressions can be compiled as live derivations and need no error.
+
+For packaged libraries, the Vite publisher writes `fict.exportsV3`. Both Vite and Webpack consumers in this checkout select the newest declared metadata per public subpath. Older schemas omit readers. Arbitrary callback dispatch, dynamic getters and computed keys can hide reads. Use a reactive consumer when the value should stay live, even if the compiler emits no diagnostic.
 
 ---
 
@@ -143,12 +141,12 @@ Commit `16946e68` addresses the storefront and onboarding gaps raised in the rev
 
 ## 6. Explicit Compiler Boundaries and v1.0 RC Soak Criteria
 
-Fict's promise is **not** "100% invisible magic for arbitrary dynamic JavaScript." Its promise is **plain TypeScript/JSX for reactive UI with fail-closed guarantees whenever static proof ends**:
+The checks above cover the documented static forms. Keep these boundaries explicit in applications.
 
-- **No tracking across native `await`:** Synchronous reads before `await` are tracked; model async values with `$async` or `resource`.
-- **Deep mutation requires `$store` (or immutable `$state` replacement):** `$state` tracks assignments; `$store` tracks nested object/array mutations at property granularity.
-- **Explicit snapshots use `untrack()`:** Calling a reactive reader in setup without `untrack()` fails closed (`FICT-R006`) instead of silently freezing.
-- **Preview features stay isolated:** Resumable SSR (`resumable: true`), `renderToPartial` (`@fictjs/ssr/experimental`), and `fict/experimental/loader` remain outside the Core 1.0 SemVer promise.
+- Synchronous reads before `await` are tracked. Use `$async` or `resource` for UI-facing async values.
+- Use `$store` for deep mutation, or assign a new value to `$state`.
+- Use `untrack(() => readCount())` for a deliberate one-time snapshot. The compiler needs a known reader and a visible consumer to diagnose stale setup values.
+- Resumable SSR (`resumable: true`), `renderToPartial` (`@fictjs/ssr/experimental`) and `fict/experimental/loader` remain outside the Core 1.0 SemVer promise.
 
 ### Criteria to promote `1.0.0-rc.*` to `1.0.0`
 

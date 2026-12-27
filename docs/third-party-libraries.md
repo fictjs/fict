@@ -80,14 +80,15 @@ For packages with subpath exports or separate ESM/CJS entrypoints, use `fict.exp
 }
 ```
 
-A library exporting a resource or re-exporting reactive bindings publishes two assets
-for that entry. The usual `fict.metadata` or `fict.exports` asset uses schema 1 and
-retains every hook and export kind understood by older compilers. `fict.exportsV2`
-maps the same public subpath (including `.` for the root) to the schema 2 asset with
-resource and re-export origin facts.
-The Vite library plugin writes both assets and their mappings. Custom publishers
-can create the schema 1 asset with `serializeModuleReactiveMetadataV1` from
-`@fictjs/compiler/graph-host`.
+The Vite library plugin emits the metadata each entry needs and includes compatible files for older consumers.
+
+| Manifest field                           | Schema | Information available                                                                        |
+| ---------------------------------------- | ------ | -------------------------------------------------------------------------------------------- |
+| `fict.metadata` (root) or `fict.exports` | 1      | Basic reactive exports and hook results                                                      |
+| `fict.exportsV2`                         | 2      | Also includes resources and re-export origins                                                |
+| `fict.exportsV3`                         | 3      | Also identifies statically recognized synchronous `reader` functions, including hook members |
+
+Package consumers in Vite and Webpack select the newest declared mapping for each public subpath, including `.` for the root. An entry with readers ships `*.fict.meta.v3.json`, `*.fict.meta.v2.json`, and `*.fict.meta.json`. Include all three files in the package. A missing or invalid selected file leaves metadata unresolved. Older schemas cannot tell the compiler that a setup call to a reader might capture a stale value.
 
 The retired root `fictMetadata` shorthand is not read by Fict 0.31. Publish the
 versioned asset under `fict.metadata` or `fict.exports` before upgrading
@@ -134,7 +135,7 @@ export default defineConfig({
 })
 ```
 
-When `library: true` is enabled, the plugin compiles TypeScript and JSX source, collects compiler metadata for entry chunks, emits `*.fict.meta.json` files into `dist`, and updates the package `package.json` with `fict.metadata` or `fict.exports`.
+With `library: true`, the plugin compiles TypeScript and JSX, collects metadata for entry chunks, emits the files into `dist`, and updates the mappings under `package.json#fict`.
 
 The package should already declare its public JavaScript entries through `exports`, `module`, or `main`; the plugin uses those fields to choose the public metadata subpaths. Set `library.packageJson: false` if a separate release script should handle package.json updates.
 

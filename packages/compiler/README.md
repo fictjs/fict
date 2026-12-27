@@ -174,13 +174,12 @@ import {
 } from '@fictjs/compiler/graph-host'
 ```
 
-The graph host accepts only the versioned Rust metadata schema and package
-declarations under `package.json#fict`. It prefers `exportsV3` for schema 3 entries
-(which additionally record reactive `reader` functions so setup calls across modules
-fail closed with `FICT-R006` instead of silently freezing), then `exportsV2` for
-schema 2 entries (which record resources and the origins of re-exported bindings so
-two paths through a barrel resolve to the same binding), and falls back to `exports`
-or `metadata` for v1 entries.
+The graph host reads versioned metadata under `package.json#fict`. For each public subpath
+it prefers `exportsV3`, then `exportsV2`, then `exports` or the root `metadata` field.
+Schema 2 records resources and re-export origins so two paths through a barrel can resolve
+to the same binding. Schema 3 adds `reader` entries. They let the compiler diagnose a
+setup snapshot of a known synchronous reader with `FICT-R006`. Older metadata and dynamic
+calls can leave the dependency unknown.
 Unversioned payloads, unknown schema fields, paths outside the package, and the
 retired root `fictMetadata` declaration fail closed. It does not read or write
 source-adjacent Babel sidecars or `.fict-cache/metadata`.

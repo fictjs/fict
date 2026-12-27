@@ -21,9 +21,9 @@ Every workaround required to build the pinned Marmelab hash-routed admin (`marme
 - **Named `ErrorBoundary` fallbacks:** Named fallback functions execute inside a live component render root, rendering async fetch error messages reliably and recovering on navigation.
 - **Keyed `$store` & `createSignal` lists:** Updating every 10th row in a 1,000-row DOM table and swapping two rows retains **1,000 / 1,000 DOM nodes**, keeps input focus and unsaved drafts intact, and completes in **0.3 ms median** for nested `$store` writes (down from `2,240 ms` unkeyed rebuilds in `0.36.0`), **1.0 ms** for manual `createSignal`, and **0.9 ms** for `$state` (Chromium 145, Apple M1 Max).
 
-## Eliminating cross-module silent freezes
+## Cross-module setup snapshots
 
-Fict's module metadata protocol (schema v3, `exportsV3`) now records exported functions and hook-returned functions that synchronously read reactive state as `reader` entries. Calling an imported reactive reader into a setup `const` consumed by JSX or `$effect` fails closed with `FICT-R006` instead of silently freezing on mount:
+With schema 3 metadata, the compiler can diagnose `FICT-R006` when a setup variable captures a known reader's result and JSX would keep rendering its initial value. Coverage includes named and default imports, static namespace members, simple synchronous wrappers and reader functions returned by hooks. Package consumers need the library's `fict.exportsV3` mapping for that entry. Dynamic calls and missing metadata may leave a read undetected.
 
 - Read inside JSX, `$memo(() => ...)`, or `$effect(() => ...)` to stay live.
 - Wrap in `untrack(() => ...)` when a one-time initial snapshot is intentional.

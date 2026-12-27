@@ -44,9 +44,10 @@ path.
 
 Local reactive metadata and importer dependency fingerprints are persisted in Webpack module build
 information, so watch rebuilds and filesystem-cache restores keep unchanged importers correct.
-Bare package imports can consume published `fict.metadata` / `fict.exports` declarations; every
-consulted package manifest and metadata sidecar is registered as a Webpack dependency and included
-in the importer fingerprint. See [Third-party library metadata](https://github.com/fictjs/fict/blob/main/docs/third-party-libraries.md).
+For each public package subpath, Webpack prefers `fict.exportsV3` (including readers), then
+`fict.exportsV2`, then `fict.exports`. The root can also use `fict.metadata`. Webpack tracks the
+manifest and the selected metadata file as dependencies and includes them in the importer
+fingerprint. See [Third-party library metadata](https://github.com/fictjs/fict/blob/main/docs/third-party-libraries.md).
 For legacy packages without `exports`, entry proof follows Webpack's effective `mainFields`,
 `mainFiles`, and `extensions` order and accepts only a uniquely matched file contained by the
 package. Active package `aliasFields`, directory targets, and ambiguous public spellings fail
