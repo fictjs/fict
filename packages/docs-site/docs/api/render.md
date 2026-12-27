@@ -46,13 +46,20 @@ const unmount = hydrate(() => <App />, document.getElementById('app')!, {
 
 ## `createPortal`
 
-Renders reactive children into a different DOM container while preserving component ownership, context, and cleanup.
+Mount the portal after the component reaches the DOM. Read `open` inside its render callback so the modal follows prop updates. The portal handle provides a disposer that `onMount` runs on teardown.
 
 ```tsx
-import { createPortal } from 'fict'
+import { createPortal, onMount, type FictNode } from 'fict'
 
-export function Modal({ open, children }: { open: boolean; children: unknown }) {
-  return open ? createPortal(() => <div class="modal">{children}</div>, document.body) : null
+export function Modal(props: { open: boolean; children: FictNode }) {
+  onMount(() => {
+    const portal = createPortal(
+      () => (props.open ? <div class="modal">{props.children}</div> : null),
+      document.body,
+    )
+    return portal.dispose
+  })
+  return null
 }
 ```
 

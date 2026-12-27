@@ -35,6 +35,35 @@ test('getting-started examples typecheck and run with the documented Vite config
   writeFileSync(path.join(cwd, 'package.json'), '{"private":true,"type":"module"}')
   const sources = {
     'vitest.config.ts': example(`${guide}/testing.md`, 'defineConfig'),
+    'modal.tsx': example('docs-site/docs/api/render.md', 'function Modal'),
+    'portal.test.tsx': `
+      import {render, fireEvent} from '@fictjs/testing-library'
+      import {$state} from 'fict'
+      import {expect, it} from 'vitest'
+      import {Modal} from './modal'
+
+      function App() {
+        let open = $state(false)
+        return <><button onClick={() => { open = !open }}>Toggle</button>
+          <Modal open={open}>Details</Modal></>
+      }
+
+      it('opens and closes in the target and removes an open portal on unmount', () => {
+        const view = render(() => <App />)
+        const toggle = view.getByRole('button')
+        const modal = () => document.body.querySelector('.modal')
+        expect(modal()).toBeNull()
+        fireEvent.click(toggle)
+        expect(modal()?.textContent).toBe('Details')
+        expect(view.container.querySelector('.modal')).toBeNull()
+        fireEvent.click(toggle)
+        expect(modal()).toBeNull()
+        fireEvent.click(toggle)
+        expect(modal()?.textContent).toBe('Details')
+        view.unmount()
+        expect(modal()).toBeNull()
+      })
+    `,
     'counter.ts': example(`${guide}/strict-guarantees.md`, '// counter.ts'),
     'App.tsx': example(`${guide}/strict-guarantees.md`, '// App.tsx'),
     'strict.test.tsx': `
