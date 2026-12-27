@@ -1032,6 +1032,154 @@ test('only calls to the selected reactive export suppress dependency advisories'
   }
 })
 
+test('opaque calls withhold dependency advice without becoming setup errors', () => {
+  const options = { strictGuarantee: true }
+  const library = {
+    version: 3,
+    exports: { read: 'reader' },
+    namespaces: { api: { version: 3, exports: { read: 'reader' } } },
+  }
+  const entry = (status, metadata) => [
+    {
+      request: 'third-party',
+      resolvedId: status === 'missing' ? null : '/third-party.js',
+      fingerprint: 'third-party',
+      status,
+      metadata,
+    },
+  ]
+  const source = expression => `import { $memo, $effect } from 'fict'
+    import { api, read } from 'third-party'
+    import * as lib from 'third-party'
+    const copy = api.read
+    const {read: selected} = api
+    function wrap() { return copy() }
+    const through = () => wrap()
+    const getters = { get value() { return read() } }
+    class Model { get value() {return read()} }
+    const instance = new Model()
+    declare const maybe: (() => number) | undefined
+    const local = { value: 42, pure() { return 1 } }
+    function pure() { return local.pure() }
+    export function View() {
+      const v = $memo(() => ${expression})
+      $effect(() => { console.log(${expression}) })
+      return <p>{v()}</p>
+    }`
+  function check(metadata, expression, expected = []) {
+    const request = { filename: '/uncertain.tsx', code: source(expression), metadata }
+    const transform = native.transformSync({ ...request, options })
+    const analysis = native.analyzeSync({
+      ...request,
+      options: { compilerOptions: options, includeDiagnostics: true },
+    })
+    for (const result of [transform, analysis]) {
+      assert.deepEqual(
+        result.diagnostics.map(d => d.code),
+        expected,
+        `${expression} with ${JSON.stringify(metadata)}`,
+      )
+    }
+  }
+  const advice = ['FICT-M001', 'FICT-E001']
+  for (const metadata of [
+    [],
+    entry('opaque', null),
+    entry('missing', null),
+    entry('resolved', { version: 1, exports: {} }),
+    entry('resolved', { version: 2, exports: {} }),
+    entry('incompleteCycle', { version: 3, exports: {} }),
+  ]) {
+    for (const expr of [
+      'read()',
+      'api.read()',
+      'lib.api.read()',
+      'copy()',
+      'selected()',
+      'through()',
+      'api.value',
+    ])
+      check(metadata, expr)
+    for (const expr of ['pure()', 'local.value', '() => api.read()', '42'])
+      check(metadata, expr, advice)
+    const output = native.transformSync({
+      filename: '/unknown.tsx',
+      options,
+      metadata,
+      code: `import {api} from 'third-party'
+         export function View() { const value = api.read(); return <p>{value}</p> }`,
+    })
+    assert.deepEqual(output.diagnostics, [])
+  }
+  const resolved = entry('resolved', library)
+  for (const expr of [
+    'api[key]()',
+    'lib.api[key]()',
+    'api.value',
+    'getters.value',
+    'instance.value',
+    'maybe?.()',
+    'unresolved()',
+    'getApi().read()',
+    'local[key]()',
+  ])
+    check(resolved, expr)
+  for (const expr of ['api.fixed()', 'lib.fixed', 'read.name', '() => api[key]()'])
+    check(resolved, expr, advice)
+})
+
+test('memo and effect follow a real dependency inside an opaque package', async () => {
+  const dependency = `const { createSignal } = require('fict/advanced')
+    const count = createSignal(1)
+    exports.api = { get value() {return count()}, read() {return count()} }
+    exports.increment = () => count(count() + 1)`
+  for (const fineGrainedDom of [true, false]) {
+    const result = native.transformSync({
+      filename: '/consumer.tsx',
+      moduleKind: 'commonjs',
+      options: { strictGuarantee: true, fineGrainedDom },
+      metadata: [
+        {
+          request: 'third-party',
+          status: 'opaque',
+          resolvedId: '/third-party.cjs',
+          metadata: null,
+          fingerprint: 'opaque',
+        },
+      ],
+      code: `import {render, $memo, $effect} from 'fict'
+        import {api, increment} from 'third-party'
+        let root
+        const seen = []
+        function View() {
+          const n = $memo(() => api.read())
+          $effect(() => { seen.push(api.value) })
+          return <button onClick={increment}>{n()}</button>
+        }
+        export function mount(el) { root = el; return render(() => <View/>, el) }
+        export function observe() { return [root.querySelector('button').textContent, [...seen]] }`,
+    })
+    assert.deepEqual(result.diagnostics, [])
+    const trace = await executeDomCommonJs(result.code, {
+      modules: { 'third-party': dependency },
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'before' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'after' },
+      ],
+    })
+    assert.deepEqual(
+      trace.map(t => t.value),
+      [
+        ['1', [1]],
+        ['2', [1, 2]],
+      ],
+    )
+  }
+})
+
 test('reader analysis follows forward calls, aliases and cycles with a reactive leaf', () => {
   const { metadata } = compileReaderConsumer(
     `import {createSignal} from 'fict/advanced'

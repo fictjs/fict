@@ -43276,15 +43276,9 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-M001",
-            "severity": "info",
-            "guaranteeClass": "advisory"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "0d69b445821fb4e973f6e2dccb476552d711d1684381655cc35bed01e075f7a6",
-        "deterministicResultSha256": "4140abf642ae28eb186f4aaaccee327a59cc6d8621b236497b33d7cfac61e46b"
+        "deterministicResultSha256": "ae3cb5af0ba13dead906a437f5262208b1e4d4e13419430e85dc0240417bfd5c"
       },
       "statusTransition": null,
       "transitionPolicy": null

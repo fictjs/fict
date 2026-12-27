@@ -11,12 +11,12 @@
   },
   "policyCounts": {
     "rust-structured-rejection-diagnostics": 165,
-    "diagnostic-severity-reclassification": 76,
+    "diagnostic-severity-reclassification": 75,
     "rust-warning-addition": 119,
-    "rust-warning-removal": 117,
+    "rust-warning-removal": 119,
     "rust-warning-set-change": 33
   },
-  "deviationCount": 510,
+  "deviationCount": 511,
   "deviations": [
     {
       "id": "packages/compiler/test/alias-reactivity.test.ts:48:transform",
@@ -2168,6 +2168,19 @@
       "babelDiagnostics": [
         {
           "code": "FICT-R002",
+          "severity": "warning"
+        }
+      ],
+      "rustDiagnostics": [],
+      "policy": "rust-warning-removal"
+    },
+    {
+      "id": "packages/compiler/test/cross-module.test.ts:673:transform",
+      "babelStatus": "ok",
+      "rustStatus": "ok",
+      "babelDiagnostics": [
+        {
+          "code": "FICT-E001",
           "severity": "warning"
         }
       ],
@@ -5909,19 +5922,8 @@
           "severity": "warning"
         }
       ],
-      "rustDiagnostics": [
-        {
-          "code": "FICT-E001",
-          "severity": "warning",
-          "guaranteeClass": "advisory"
-        },
-        {
-          "code": "FICT-M001",
-          "severity": "info",
-          "guaranteeClass": "advisory"
-        }
-      ],
-      "policy": "diagnostic-severity-reclassification"
+      "rustDiagnostics": [],
+      "policy": "rust-warning-removal"
     },
     {
       "id": "packages/compiler/test/spec-rules.test.ts:1920:transform",

@@ -186,11 +186,11 @@ See the [hook input example](./compiler-spec.md#state--component-only) and the
 
 **Severity:** Warning
 
-**Why:** An `$effect` body contains no reactive reads. It will only run once on mount.
+**Why:** The compiler found no reactive reads in the effect's synchronous work.
 
-**Impact:** The effect never re-runs, which is usually unintentional.
+**Impact:** Without a tracked dependency the effect runs once. A synchronous call can subscribe even when its implementation is outside the compiler's view.
 
-**Fix:** Ensure the effect reads at least one reactive value, or use `onMount` if one-time execution is intended.
+**Fix:** Check which values the callback actually reads, including calls into other packages. Use `onMount` only for intentional one-time work.
 
 ```js
 // Triggers FICT-E001
@@ -210,11 +210,13 @@ $effect(() => {
 
 **Severity:** Info
 
-**Why:** An explicit `$memo` callback doesn't depend on any reactive sources.
+**Why:** The compiler found no reactive reads in the memo callback.
 
-**Impact:** The memo is effectively a constant. This may indicate a logic error.
+**Impact:** Without tracked reads, a memo has no source of updates. A getter or a call into another module can still read a signal synchronously.
 
-**Fix:** Verify the computation should depend on reactive values, or replace the explicit `$memo` with a plain constant.
+**Fix:** Check the callback and the functions it invokes before replacing a memo with a constant. Keep `$memo` if it subscribes to a signal.
+
+The compiler withholds both `FICT-M001` and `FICT-E001` for calls into packages without completed schema 3 reader metadata, and for dynamic calls whose target it cannot establish. Missing metadata alone does not trigger `FICT-R006`. When a third-party reader should update the UI, call it in JSX or inside an explicit reactive callback.
 
 ### FICT-M003: Memo contains side effects
 

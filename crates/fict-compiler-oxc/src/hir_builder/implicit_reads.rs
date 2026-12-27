@@ -1152,7 +1152,7 @@ const PURE_MATH_FUNCTIONS: &[&str] = &[
 ];
 
 /// Name an unshadowed global function whose result depends only on its arguments.
-fn pure_global_call(scoping: &Scoping, callee: &Expression<'_>) -> Option<String> {
+pub(super) fn pure_global_call(scoping: &Scoping, callee: &Expression<'_>) -> Option<String> {
     let unresolved = |expression: &Expression<'_>| match expression.get_inner_expression() {
         Expression::Identifier(id) if identifier_symbol(scoping, id).is_none() => {
             Some(id.name.as_str().to_string())

@@ -32,9 +32,15 @@ impl Builder<'_, '_> {
         calls: &[CallFact],
         reactive_symbols: &BTreeSet<SymbolId>,
         runtime_calls: &memo_side_effects::RuntimeCallContracts,
+        possible_readers: &BTreeSet<FunctionId>,
     ) {
         self.validate_component_advisories();
-        self.validate_callback_dependencies(calls, reactive_symbols, runtime_calls);
+        self.validate_callback_dependencies(
+            calls,
+            reactive_symbols,
+            runtime_calls,
+            possible_readers,
+        );
         self.diagnostics
             .extend(jsx_list_advisories(program, self.semantic.scoping()));
     }
@@ -76,6 +82,7 @@ impl Builder<'_, '_> {
         calls: &[CallFact],
         reactive_symbols: &BTreeSet<SymbolId>,
         runtime_calls: &memo_side_effects::RuntimeCallContracts,
+        possible_readers: &BTreeSet<FunctionId>,
     ) {
         let memo_calls: BTreeSet<_> = calls
             .iter()
@@ -84,11 +91,6 @@ impl Builder<'_, '_> {
             .collect();
         let accessor_parameters = self.hook_accessors(calls).parameter_symbols();
         let hook_results = self.hook_result_symbols(calls);
-        let reader_owners: BTreeSet<_> = calls
-            .iter()
-            .filter(|call| call.runs_imported_reader)
-            .map(|call| call.owner)
-            .collect();
         let side_effectful_memos =
             memo_side_effects::collect(self.semantic, &memo_calls, runtime_calls);
 
@@ -101,7 +103,7 @@ impl Builder<'_, '_> {
             let Some(callback) = call.callback else {
                 continue;
             };
-            if reader_owners.contains(&callback)
+            if possible_readers.contains(&callback)
                 || self.callback_has_reactive_read(callback, reactive_symbols)
                 || self.callback_has_reactive_read(callback, &accessor_parameters)
                 || self.callback_calls(callback, &hook_results)

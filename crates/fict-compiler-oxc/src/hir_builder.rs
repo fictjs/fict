@@ -1756,6 +1756,7 @@ struct Builder<'source, 'semantic> {
     hook_calls: BTreeSet<SourceSpan>,
     reactive_namespace_sources: BTreeMap<BindingId, String>,
     unavailable_metadata_sources: BTreeSet<String>,
+    reader_metadata_sources: BTreeSet<String>,
     configured_scope_names: BTreeSet<String>,
     configured_bindings: BTreeSet<BindingId>,
     reactive_value_bindings: BTreeSet<BindingId>,
@@ -1791,7 +1792,8 @@ fn apply_resolved_import_metadata(
     frontend: &mut FrontendSummary,
     resolved_metadata: &[ResolvedMetadataInput],
     semantic: &Semantic<'_>,
-) -> BTreeMap<SourceSpan, String> {
+) -> (BTreeMap<SourceSpan, String>, BTreeSet<String>) {
+    let mut reader_sources = BTreeSet::new();
     let snapshot: BTreeMap<_, _> = resolved_metadata
         .iter()
         .filter(|entry| {
@@ -1801,10 +1803,11 @@ fn apply_resolved_import_metadata(
             ) && entry.validate().is_ok()
         })
         .filter_map(|entry| {
-            entry
-                .metadata
-                .as_ref()
-                .map(|metadata| (entry.request.as_str(), metadata))
+            let metadata = entry.metadata.as_ref()?;
+            if entry.status == MetadataResolutionStatus::Resolved && metadata.version >= 3 {
+                reader_sources.insert(entry.request.clone());
+            }
+            Some((entry.request.as_str(), metadata))
         })
         .collect();
 
@@ -1840,7 +1843,7 @@ fn apply_resolved_import_metadata(
             .map(namespace_members)
             .unwrap_or_default();
     }
-    keys
+    (keys, reader_sources)
 }
 
 fn namespace_members(
@@ -1905,7 +1908,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             export.target = target;
             true
         });
-        let namespace_constant_keys =
+        let (namespace_constant_keys, reader_metadata_sources) =
             apply_resolved_import_metadata(&mut frontend, &options.resolved_metadata, semantic);
         let macro_bindings: BTreeMap<BindingId, FictMacroKind> = frontend
             .macro_imports
@@ -2004,6 +2007,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             hook_calls: BTreeSet::new(),
             reactive_namespace_sources,
             unavailable_metadata_sources,
+            reader_metadata_sources,
             configured_scope_names: option_names,
             configured_bindings,
             reactive_value_bindings: BTreeSet::new(),
@@ -2291,12 +2295,8 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             concise_arrow_functions: BTreeSet::new(),
         };
         calls.visit_program(program);
-        runtime_imports.mark_reader_calls(
-            self.semantic,
-            &static_hook_aliases,
-            &self.function_facts,
-            &mut calls.calls,
-        );
+        let possible_readers =
+            runtime_imports.mark_reader_calls(self, &static_hook_aliases, &mut calls.calls);
         for (function, statements) in &calls.effect_statements {
             self.functions[function.as_usize()].effect_statements =
                 statements.iter().copied().map(Origin::source).collect();
@@ -2538,6 +2538,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &calls.calls,
             &reactive_symbols.reactive,
             &memo_contracts,
+            &possible_readers,
         );
         self.validate_memo_side_effects(&calls.calls, &memo_contracts);
         self.runtime_contracts = memo_contracts;
@@ -41171,11 +41172,12 @@ fn promise_callback(call: Option<&CallExpression<'_>>, callback: &Expression<'_>
         Expression::FunctionExpression(function) => function.r#async,
         _ => false,
     };
-    asynchronous
-        || call.is_some_and(|call| {
-            matches!(call.callee.get_inner_expression(), Expression::StaticMemberExpression(member)
-                if matches!(member.property.name.as_str(), "then" | "catch" | "finally"))
-        })
+    asynchronous || call.is_some_and(is_promise_continuation)
+}
+
+fn is_promise_continuation(call: &CallExpression<'_>) -> bool {
+    matches!(call.callee.get_inner_expression(), Expression::StaticMemberExpression(member)
+        if matches!(member.property.name.as_str(), "then" | "catch" | "finally"))
 }
 
 #[derive(Debug)]

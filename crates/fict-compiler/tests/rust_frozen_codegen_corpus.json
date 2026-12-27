@@ -15392,13 +15392,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-E001",
-            "severity": "warning",
-            "guaranteeClass": "advisory"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "836aaf004a3cb7a324a526dccfdc5551492effba402a2ed50a425c98c6bd2011"
       },
       "deviationPolicy": null
@@ -36355,18 +36349,7 @@
       },
       "expected": {
         "status": "ok",
-        "diagnostics": [
-          {
-            "code": "FICT-E001",
-            "severity": "warning",
-            "guaranteeClass": "advisory"
-          },
-          {
-            "code": "FICT-M001",
-            "severity": "info",
-            "guaranteeClass": "advisory"
-          }
-        ],
+        "diagnostics": [],
         "codeSha256": "27d6ab08a53e811e593226ce743831bcfc1d1019085af5010b211cc6edf82dd8"
       },
       "deviationPolicy": null
