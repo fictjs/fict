@@ -534,6 +534,31 @@ test('values read through functions follow module stores', async () => {
   }
 })
 
+test('returning a module reader preserves its identity but calling it snapshots its result', async () => {
+  const module = 'const box=$store({v:1});function read(){return box.v}const alias=read;'
+  for (const reader of ['read', 'alias']) {
+    const setup = 'bump=()=>{box.v++};'
+    await assertLive(
+      {
+        module,
+        hook: setup + `return {value:${reader}}`,
+        caller: 'const c=useValue()',
+        output: 'c.value()',
+      },
+      ['1', '2'],
+    )
+    assertReported(
+      {
+        module,
+        hook: setup + `return {value:${reader}()}`,
+        caller: '',
+        output: 'useValue().value',
+      },
+      'FICT-H002',
+    )
+  }
+})
+
 test('setup cannot keep the result of code that the compiler does not follow', async () => {
   for (const [setup, value, expected] of [
     ['class Box{get v(){return n}}const box=new Box();', 'box.v', ['1', '2']],

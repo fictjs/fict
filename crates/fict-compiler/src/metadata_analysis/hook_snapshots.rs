@@ -329,36 +329,47 @@ fn is_explicit_read(
     });
     let Some(Place { base, projections }) = callee else {
         return hook_result(file, function, known_hooks, call.callee)
-            .is_some_and(|shape| shape.direct_accessor.is_some());
+            .and_then(|shape| shape.direct_accessor)
+            .is_some_and(|kind| kind != ReactiveExportKind::Reader);
     };
     let local = match *base {
         PlaceBase::Local(local) => local,
         PlaceBase::Ssa(name) => name.local,
         PlaceBase::Value(value) => {
             return hook_result(file, function, known_hooks, value).is_some_and(|shape| {
-                matches!(projections.as_slice(), [member] if shape.resolve_property(member).is_some())
+                matches!(projections.as_slice(), [member] if shape.resolve_property(member)
+                    .is_some_and(|property| property.kind != ReactiveExportKind::Reader))
             });
         }
         PlaceBase::Global(_) => return false,
     };
-    let import = function.locals[local.as_usize()]
-        .binding
-        .and_then(|binding| file.bindings[binding.as_usize()].import.as_ref());
+    let binding = function.locals[local.as_usize()].binding;
+    let import = binding.and_then(|binding| file.bindings[binding.as_usize()].import.as_ref());
     match (runtime_kind(file, function, local), projections.as_slice()) {
         // The call runs a local function, which reads state on its own.
         (Some(RuntimeBindingKind::LocalReader), _) => false,
         (Some(RuntimeBindingKind::Container), [member]) => {
-            is_reactive_member(file, function, known_hooks, local, member)
+            initializer(function, local).is_none_or(|value| {
+                hook_result(file, function, known_hooks, value)
+                    .and_then(|shape| shape.resolve_property(member))
+                    .is_some_and(|property| property.kind != ReactiveExportKind::Reader)
+            })
         }
         (_, []) => {
-            !is_manual_accessor(function, local)
+            // A reader is a plain function. Calling it inside a return expression
+            // computes a snapshot, even when the function is a known export.
+            binding.and_then(|id| known_bindings.get(&id)) != Some(&ReactiveExportKind::Reader)
+                && !is_manual_accessor(function, local)
                 && (is_reactive_local(file, function, analysis, known_bindings, local)
                     || import.is_some_and(|import| import.reactive.is_some()))
         }
         (_, projections) => import.is_some_and(|import| {
             import
                 .resolve_reactive_member(projections)
-                .is_some_and(|member| member.accessor_depth == projections.len())
+                .is_some_and(|member| {
+                    member.kind != ReactiveExportKind::Reader
+                        && member.accessor_depth == projections.len()
+                })
         }),
     }
 }
