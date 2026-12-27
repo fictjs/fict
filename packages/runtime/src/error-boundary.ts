@@ -236,7 +236,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
     })
   })
 
-  watchResetKeys(props.resetKeys, () => {
+  watchResetKeys(props, () => {
     renderingFallback = false
     renderValue(readBoundaryChildren(props))
   })

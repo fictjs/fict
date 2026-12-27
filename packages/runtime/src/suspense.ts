@@ -494,7 +494,7 @@ export function Suspense(props: SuspenseProps): FictNode {
   renderView(readBoundaryChildren(props))
   if (!parked) flushDeferredMounts(mountBoundary)
 
-  watchResetKeys(props.resetKeys, () => {
+  watchResetKeys(props, () => {
     const resetEpoch = ++epoch
     revokeReplay()
     releaseLegacyLeases()

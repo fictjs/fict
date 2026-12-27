@@ -88,18 +88,19 @@ export function finishBoundaryOutput(
     : fragment
 }
 
-export function watchResetKeys(resetKeys: unknown | (() => unknown), onChange: () => void): void {
-  if (resetKeys === undefined) return
-  const getter = isReactive(resetKeys) ? resetKeys : undefined
-  let prev = getter ? getter() : resetKeys
+export function watchResetKeys(props: { resetKeys?: unknown }, onChange: () => void): void {
+  if (!('resetKeys' in props)) return
+  // Reading a compiled prop through the proxy is itself a tracked operation.
+  const read = () => {
+    const keys = props.resetKeys
+    return isReactive(keys) ? keys() : keys
+  }
+  let prev = read()
   createEffect(() => {
-    const next = getter ? getter() : resetKeys
-    if (resetKeysChanged(prev, next)) {
-      prev = next
-      onChange()
-    } else {
-      prev = next
-    }
+    const next = read()
+    const changed = resetKeysChanged(prev, next)
+    prev = next
+    if (changed) onChange()
   })
 }
 
