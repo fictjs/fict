@@ -59,6 +59,24 @@ impl RuntimeImports {
             })
     }
 
+    pub(super) fn is_reader(&self, path: &StaticAliasPath) -> bool {
+        if path.element_wildcard {
+            return false;
+        }
+        let Some(import) = path.binding_root().and_then(|root| self.0.get(&root)) else {
+            return false;
+        };
+        if path.properties.is_empty() {
+            return import.reactive == Some(ImportedReactiveKind::Reader);
+        }
+        import
+            .resolve_reactive_member_path(&path.properties)
+            .is_some_and(|member| {
+                member.kind == ImportedReactiveKind::Reader
+                    && member.accessor_depth == path.properties.len()
+            })
+    }
+
     /// A wrapper runs the reads of its synchronous callees. Follow actual calls,
     /// never a reference passed as a callback or held in a deferred closure.
     pub(super) fn mark_reader_calls(
@@ -110,19 +128,9 @@ impl RuntimeImports {
                 && let Some(&target) = wrappers.get(&root)
             {
                 callers.entry(target).or_default().push(index);
-            } else if let Some(import) = self.0.get(&root) {
-                fact.runs_imported_reader = if path.properties.is_empty() {
-                    import.reactive == Some(reader)
-                } else {
-                    import
-                        .resolve_reactive_member_path(&path.properties)
-                        .is_some_and(|member| {
-                            member.kind == reader && member.accessor_depth == path.properties.len()
-                        })
-                };
-                if fact.runs_imported_reader {
-                    pending.push(fact.owner);
-                }
+            } else if self.is_reader(&path) {
+                fact.runs_imported_reader = true;
+                pending.push(fact.owner);
             }
         }
         while let Some(target) = pending.pop() {

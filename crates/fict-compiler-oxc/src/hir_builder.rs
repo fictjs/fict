@@ -139,6 +139,7 @@ mod namespace_aliases;
 mod native_jsx_spreads;
 mod reactive_jsx_writes;
 mod reactive_let_snapshots;
+mod record_members;
 mod registrations;
 mod resource_declarations;
 mod runtime_callbacks;
@@ -2239,6 +2240,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             .exclusive_json_replacer_arrays
             .clone_from(&exclusive_json_replacer_arrays);
         let runtime_imports = runtime_callbacks::RuntimeImports::new(&self.frontend.bindings);
+        self.collect_record_members(program, &static_hook_aliases, &runtime_imports);
         static_hook_aliases.list_receivers = list_receivers::collect(
             self.semantic,
             &runtime_imports,

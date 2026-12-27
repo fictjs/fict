@@ -643,6 +643,138 @@ const readerAndConstant = `import {createSignal} from 'fict/advanced'
   export function pure() { return 1 }
   export const fixed = 1`
 
+const recordLibrary = `${readerAndConstant}
+  const alias = read
+  const api = { read, renamed: alias, pure, inline: () => count() } as const
+  export const dict = api
+  export { api as other }
+  export default { read }`
+
+test('record reader contracts survive exports, aliases and barrels without changing callable values', () => {
+  const { metadata, result: barrel } = compileReaderConsumer(
+    recordLibrary,
+    "export { dict as tools, default as actions } from './lib'",
+  )
+  const members = { version: 3, exports: { read: 'reader', renamed: 'reader', inline: 'reader' } }
+  assert.deepEqual(metadata.namespaces.dict, members)
+  assert.deepEqual(metadata.namespaces.other, members)
+  assert.deepEqual(metadata.namespaces.default, { version: 3, exports: { read: 'reader' } })
+  assert.deepEqual(barrel.moduleMetadata.namespaces.tools, members)
+  assert.deepEqual(barrel.moduleMetadata.namespaces.actions, metadata.namespaces.default)
+  assert.deepEqual(metadata.exports, { read: 'reader' })
+  for (const fineGrainedDom of [true, false]) {
+    for (const [expression, stale] of [
+      ['dict.read()', true],
+      ['dict["renamed"]()', true],
+      ['lib.other.inline()', true],
+      ['def.read()', true],
+      ['call()', true],
+      ['wrap()', true],
+      ['dict.pure()', false],
+      ['dict.read.name', false],
+      ['untrack(() => dict.read())', false],
+    ]) {
+      const { result } = compileReaderConsumer(
+        recordLibrary,
+        `import { untrack } from 'fict'
+         import * as lib from './lib'
+         import def, { dict } from './lib'
+         const { read: call } = dict
+         const wrap = () => dict.read()
+         export function View() { const x = ${expression}; return <p>{x}</p> }`,
+        fineGrainedDom,
+      )
+      assert.deepEqual(
+        result.diagnostics.map(d => d.code),
+        stale ? ['FICT-R006'] : [],
+        expression,
+      )
+    }
+    const { result } = compileReaderConsumer(
+      recordLibrary,
+      `import { $memo, $effect } from 'fict'
+       import { dict } from './lib'
+       export function View() {
+         const value = $memo(() => dict.read())
+         $effect(() => { document.title = String(dict.renamed()) })
+         return <p>{value()} / {dict.read()}</p>
+       }`,
+      fineGrainedDom,
+    )
+    assert.deepEqual(result.diagnostics, [])
+    assert.match(result.code, /dict\.read\(\)/)
+  }
+})
+
+test('only intact data properties publish reader metadata', () => {
+  for (const [definition, expected] of [
+    ['{ read, read: pure }', undefined],
+    ['{ read, ...unknown }', undefined],
+    ['{ read, [key]: pure }', undefined],
+    ['{ get read() { return read } }', undefined],
+    ['{ read: async () => count() }', undefined],
+    ['{ read: () => () => count() }', undefined],
+    ['{ read }; dict.read = pure', undefined],
+    ['{ read }; const a = dict; a.read = pure', undefined],
+    ['{ read }; Object.assign(dict, {read: pure})', undefined],
+    ['{ read }; mutate(dict)', undefined],
+    ['{ ...unknown, read }', 'reader'],
+    ['{ read, pure }; dict.pure = () => 0', 'reader'],
+  ]) {
+    const { metadata } = compileReaderConsumer(
+      `${readerAndConstant}; export const dict = ${definition}`,
+      "export * from './lib'",
+    )
+    assert.equal(metadata.namespaces?.dict?.exports.read, expected, definition)
+  }
+})
+
+test('a record can forward a known imported reader without classifying its siblings', () => {
+  const { result } = compileReaderConsumer(
+    readerAndConstant,
+    `import { read } from './lib'
+     import * as lib from './lib'
+     export const api = { read, other: lib.read, fixed: lib.pure, name: lib.read.name }`,
+  )
+  const metadata = result.moduleMetadata
+  assert.deepEqual(metadata.namespaces.api.exports, { read: 'reader', other: 'reader' })
+  for (const fineGrainedDom of [true, false]) {
+    for (const [body, expected] of [
+      ['const n = api.read()', ['FICT-R006']],
+      ['const n = $memo(() => api.other())', []],
+      ['const n = $memo(() => api.fixed())', ['FICT-M001']],
+    ]) {
+      const compilerOptions = { strictGuarantee: true, fineGrainedDom }
+      const request = {
+        filename: '/app.tsx',
+        code: `import { $memo } from 'fict'; import { api } from './api'
+          export function View() { ${body}; return <p>{n}</p> }`,
+        metadata: [
+          {
+            request: './api',
+            resolvedId: '/api.ts',
+            status: 'resolved',
+            fingerprint: 'api',
+            metadata,
+          },
+        ],
+      }
+      const analysis = native.analyzeSync({
+        ...request,
+        options: { compilerOptions, includeDiagnostics: true },
+      })
+      const output = native.transformSync({ ...request, options: compilerOptions })
+      for (const { diagnostics } of [analysis, output]) {
+        assert.deepEqual(
+          diagnostics.map(d => d.code),
+          expected,
+          body,
+        )
+      }
+    }
+  }
+})
+
 test('setup snapshots follow synchronous wrappers of imported readers', () => {
   for (const fineGrainedDom of [true, false]) {
     for (const [body, snapshot] of [

@@ -178,8 +178,11 @@ The graph host reads versioned metadata under `package.json#fict`. For each publ
 it prefers `exportsV3`, then `exportsV2`, then `exports` or the root `metadata` field.
 Schema 2 records resources and re-export origins so two paths through a barrel can resolve
 to the same binding. Schema 3 adds `reader` entries. They let the compiler diagnose a
-setup snapshot of a known synchronous reader with `FICT-R006`. Older metadata and dynamic
-calls can leave the dependency unknown.
+setup snapshot of a known synchronous reader with `FICT-R006`. This includes a static
+member such as `dict.read()` when the library exports `const dict = { read }` and the
+compiler can prove the property still holds that reader. The compiler records the
+member under `namespaces.dict.exports.read`. Rebuild the library to include the fact.
+Older metadata, property replacement and dynamic dispatch can leave a read unknown.
 Unversioned payloads, unknown schema fields, paths outside the package, and the
 retired root `fictMetadata` declaration fail closed. It does not read or write
 source-adjacent Babel sidecars or `.fict-cache/metadata`.

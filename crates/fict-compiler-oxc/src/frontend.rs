@@ -249,6 +249,15 @@ pub struct FrontendNamespaceExport {
     pub origin: SourceSpan,
 }
 
+/// A callable stored in an intact data property of an exported object literal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrontendReaderTarget {
+    /// Resolve the function's reads after the call graph has converged.
+    Local(fict_hir::FunctionId),
+    /// An imported function already identified by the dependency's metadata.
+    ImportedReader,
+}
+
 /// Complete owned frontend summary. No arena-backed AST or OXC ID escapes this value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrontendSummary {
@@ -268,6 +277,8 @@ pub struct FrontendSummary {
     pub module_exports: Vec<ModuleExport>,
     /// Local TypeScript namespace exports in deterministic source order.
     pub namespace_exports: Vec<FrontendNamespaceExport>,
+    /// Potential readers, keyed by module export and static property name.
+    pub record_members: BTreeMap<String, BTreeMap<String, FrontendReaderTarget>>,
     /// Binding-confirmed macro imports.
     pub macro_imports: Vec<FrontendMacroImport>,
     /// Binding-confirmed macro calls in source order.
@@ -518,6 +529,7 @@ fn build_summary(
         runtime_family: detect_runtime_family(program),
         module_exports,
         namespace_exports: namespace_collector.exports,
+        record_members: BTreeMap::new(),
         macro_imports,
         macro_calls: macro_collector.calls,
         macro_value_uses,
@@ -673,6 +685,17 @@ impl<'a> Visit<'a> for NamespaceBindingCollector {
     }
 }
 
+pub(super) fn default_export_expression<'a>(
+    program: &'a oxc::ast::ast::Program<'a>,
+) -> Option<&'a Expression<'a>> {
+    program.body.iter().find_map(|statement| {
+        let Statement::ExportDefaultDeclaration(decl) = statement else {
+            return None;
+        };
+        Some(decl.declaration.as_expression()?.get_inner_expression())
+    })
+}
+
 fn build_module_exports(
     program: &oxc::ast::ast::Program<'_>,
     module_record: &ModuleRecord<'_>,
@@ -695,12 +718,7 @@ fn build_module_exports(
         });
     }
 
-    let default_expression = program.body.iter().find_map(|statement| {
-        let Statement::ExportDefaultDeclaration(decl) = statement else {
-            return None;
-        };
-        Some(decl.declaration.as_expression()?.get_inner_expression())
-    });
+    let default_expression = default_export_expression(program);
     for entry in &module_record.local_export_entries {
         if entry.is_type {
             continue;

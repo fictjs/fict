@@ -35,8 +35,8 @@ pub use facts::{
 };
 pub use frontend::{
     FrontendBinding, FrontendBindingKind, FrontendMacroCall, FrontendMacroImport,
-    FrontendMacroValueUse, FrontendNamespaceExport, FrontendOutput, FrontendScope,
-    FrontendScopeKind, FrontendSourceSummary, FrontendSummary, NamespaceMacroCall,
+    FrontendMacroValueUse, FrontendNamespaceExport, FrontendOutput, FrontendReaderTarget,
+    FrontendScope, FrontendScopeKind, FrontendSourceSummary, FrontendSummary, NamespaceMacroCall,
     analyze_frontend,
 };
 pub use hir_builder::{

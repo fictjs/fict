@@ -546,6 +546,23 @@ pub(crate) fn generate_module_metadata(
         let _ = builder.resolve(&import.source);
     }
 
+    // The existing namespace wire shape already represents static paths. Publish only
+    // known readers so other properties retain ordinary JavaScript semantics.
+    let mut records = BTreeMap::<_, ModuleReactiveMetadata>::new();
+    for (name, members) in &frontend.record_members {
+        for (key, target) in members {
+            if let fict_compiler_oxc::FrontendReaderTarget::Local(id) = target
+                && !local.reader_functions.contains(id)
+            {
+                continue;
+            }
+            records
+                .entry(name)
+                .or_default()
+                .exports
+                .insert(key.clone(), ReactiveExportKind::Reader);
+        }
+    }
     for export in &module_plan.exports {
         match export {
             ModuleExport::Local {
@@ -574,13 +591,13 @@ pub(crate) fn generate_module_metadata(
                     let namespace = local
                         .namespaces
                         .get(binding)
-                        .cloned()
-                        .or(imported_namespace);
+                        .or_else(|| records.get(exported))
+                        .or(imported_namespace.as_ref());
                     builder.add_local(
                         exported,
                         local.exports.get(binding).copied(),
                         local.hooks.get(binding),
-                        namespace.as_ref(),
+                        namespace,
                     );
                     let symbol = &core.hir.bindings[binding.as_usize()];
                     if builder.metadata.exports.contains_key(exported)
@@ -623,7 +640,7 @@ pub(crate) fn generate_module_metadata(
                     exported,
                     classify_default_expression(&core.hir, root, *origin, &local),
                     None,
-                    None,
+                    records.get(exported),
                 ),
             },
             ModuleExport::ReExport {
