@@ -151,6 +151,25 @@ fn call_reads_reactive(
     false
 }
 
+fn destructures_store(lookup: &ReaderLookup<'_>, function: &HirFunction, value: ValueId) -> bool {
+    let Some(HirInstructionKind::Read { place }) =
+        function.instruction_for_result(value).map(|i| &i.kind)
+    else {
+        return false;
+    };
+    let Some(binding) = place_root_binding(function, place) else {
+        return false;
+    };
+    if place.projections.is_empty() {
+        return binding_kind(lookup, binding) == Some(ReactiveExportKind::Store);
+    }
+    lookup.file.bindings[binding.as_usize()]
+        .import
+        .as_ref()
+        .and_then(|import| import.resolve_reactive_member(&place.projections))
+        .is_some_and(|member| member.kind == ReactiveExportKind::Store)
+}
+
 fn function_reads_reactive(lookup: &ReaderLookup<'_>, function: &HirFunction) -> bool {
     if function.flags.is_async || function.flags.is_generator || !has_value_return(function) {
         return false;
@@ -161,6 +180,29 @@ fn function_reads_reactive(lookup: &ReaderLookup<'_>, function: &HirFunction) ->
                 if call_reads_reactive(lookup, function, call) {
                     return true;
                 }
+            }
+            // A pattern reads properties even though its input is a bare store
+            // reference, which by itself would preserve the store's identity.
+            HirInstructionKind::SyntaxFragment { fragment, inputs }
+                if let [input] = inputs.as_slice()
+                    && lookup.file.syntax_fragments[fragment.as_usize()]
+                        .summary
+                        .pattern
+                        .as_ref()
+                        .is_some_and(|pattern| !pattern.declared_bindings.is_empty())
+                    && destructures_store(lookup, function, *input) =>
+            {
+                return true;
+            }
+            HirInstructionKind::PatternAssignment {
+                value,
+                writes,
+                projected_writes,
+                ..
+            } if (!writes.is_empty() || !projected_writes.is_empty())
+                && destructures_store(lookup, function, *value) =>
+            {
+                return true;
             }
             HirInstructionKind::Read { place } => {
                 let Some(binding) = place_root_binding(function, place) else {

@@ -672,6 +672,21 @@ test('reader metadata follows stable signal and store aliases without treating w
   assert.ok(result.diagnostics.some(d => d.code === 'FICT-R006' && d.severity === 'error'))
 })
 
+test('store destructuring reads properties in declarations and assignments', () => {
+  const { metadata, result } = compileReaderConsumer(
+    `import {$store} from 'fict'
+     const box = $store({ value: 1 })
+     export function read() { const {value: n} = box; return n }
+     export function assign() { let n; ({value: n}=box); return n }
+     export function fromAlias() { const alias=box; const {value}=alias; return value }
+     export function identity() { return box }
+     export function plain() { const {value}={value:1}; return value }`,
+    "import {read} from './lib';export function View(){const x=read();return <b>{x}</b>}",
+  )
+  assert.deepEqual(metadata.exports, { read: 'reader', assign: 'reader', fromAlias: 'reader' })
+  assert.ok(result.diagnostics.some(d => d.code === 'FICT-R006' && d.severity === 'error'))
+})
+
 test('anonymous default readers publish their own synchronous reads', () => {
   const prefix =
     "import {createSignal} from 'fict/advanced';const count=createSignal(1);export default "
