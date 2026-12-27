@@ -675,6 +675,41 @@ test('setup snapshots follow synchronous wrappers of imported readers', () => {
   }
 })
 
+test('only calls to the selected reactive export suppress dependency advisories', () => {
+  for (const [expression, reactive] of [
+    ['lib.pure()', false],
+    ['lib.fixed', false],
+    ['read.name', false],
+    ['lib.read()', true],
+    ['read()', true],
+    ['alias()', true],
+    ['wrap()', true],
+    ['pureWrap()', false],
+    ['() => lib.read()', false],
+  ]) {
+    const { result } = compileReaderConsumer(
+      readerAndConstant,
+      `
+      import { $memo, $effect } from 'fict'
+      import * as lib from './lib'
+      import { read } from './lib'
+      const alias = lib.read
+      const wrap = () => alias()
+      function pureWrap() { return lib.pure() }
+      export function View() {
+        const value = $memo(() => ${expression})
+        $effect(() => { console.log(${expression}) })
+        return <p>{value}</p>
+      }`,
+    )
+    assert.deepEqual(
+      result.diagnostics.map(d => d.code),
+      reactive ? [] : ['FICT-M001', 'FICT-E001'],
+      expression,
+    )
+  }
+})
+
 test('reader analysis follows forward calls, aliases and cycles with a reactive leaf', () => {
   const { metadata } = compileReaderConsumer(
     `import {createSignal} from 'fict/advanced'
