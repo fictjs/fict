@@ -3393,8 +3393,13 @@ fn serialize_node(
                                 GuaranteeClass::Unsupported,
                             )]));
                         }
-                        let binding =
-                            dom_binding_plan(&name, tag, element_namespace, custom_element);
+                        let binding = dom_binding_plan(
+                            &name,
+                            tag,
+                            element_namespace,
+                            custom_element,
+                            &element.attributes,
+                        );
                         match value {
                             JsxAttributeValue::ImplicitTrue => {
                                 if seen_spread || binding.force {
@@ -4290,6 +4295,7 @@ fn dom_binding_plan(
     tag: &str,
     namespace: DomNamespace,
     custom_element: bool,
+    attributes: &[JsxAttribute],
 ) -> DomBindingPlan {
     if let Some((prefix, name)) = parse_forced_binding_name(name) {
         let kind = match prefix {
@@ -4300,6 +4306,23 @@ fn dom_binding_plan(
         return DomBindingPlan { kind, force: true };
     }
     let kind = match name {
+        // Static class text lives in the template. Only a second writer can
+        // share the class cache, so keep the ordinary row fast path otherwise.
+        "classList"
+            if attributes.iter().any(|attr| match attr {
+                JsxAttribute::Spread { .. } => true,
+                JsxAttribute::Named {
+                    name,
+                    value: JsxAttributeValue::Expression { .. },
+                    ..
+                } => {
+                    matches!(name.as_str(), "class" | "className")
+                }
+                _ => false,
+            }) =>
+        {
+            DomBindingKind::ClassList
+        }
         "class" | "className" | "classList" => DomBindingKind::Class,
         "style" => DomBindingKind::Style,
         "value" if namespace == DomNamespace::Html && tag.eq_ignore_ascii_case("option") => {
@@ -4410,8 +4433,8 @@ fn dom_binding_helper(kind: &DomBindingKind, reactive: bool) -> RuntimeHelper {
         (DomBindingKind::Property(_), false) => RuntimeHelper::SetProp,
         (DomBindingKind::CustomElement(_), true) => RuntimeHelper::BindCustomElementProp,
         (DomBindingKind::CustomElement(_), false) => RuntimeHelper::SetCustomElementProp,
-        (DomBindingKind::Class, true) => RuntimeHelper::BindClass,
-        (DomBindingKind::Class, false) => RuntimeHelper::SetClass,
+        (DomBindingKind::Class | DomBindingKind::ClassList, true) => RuntimeHelper::BindClass,
+        (DomBindingKind::Class | DomBindingKind::ClassList, false) => RuntimeHelper::SetClass,
         (DomBindingKind::Style, true) => RuntimeHelper::BindStyle,
         (DomBindingKind::Style, false) => RuntimeHelper::SetStyle,
         (DomBindingKind::Spread, _) => RuntimeHelper::Spread,

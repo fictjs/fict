@@ -3299,6 +3299,7 @@ mod tests {
                         <audio defaultMuted muted={1} />
                         <select multiple={0}><option>one</option></select>
                         <div innerText="label" classList={{ active: true }} />
+                        <div class={{ base: true }} classList={{ active: true }} />
                         <div attr:title="forced" bool:data-active={true} prop:textContent="forced text" />
                         <my-widget config={{ ready: true }} some-prop="custom" />
                         <button is="fancy-button" custom-prop="value" />
@@ -3354,6 +3355,7 @@ mod tests {
                 result.code
             );
         }
+        assert_emission_count(&result, "__fictBindClassList : bindClass)", 1);
         assert_emitted(
             &result,
             &[

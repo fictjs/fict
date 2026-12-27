@@ -2,6 +2,7 @@
 // caches and property semantics in binding.ts without loading the compiler ABI.
 import {
   attributeCache,
+  classList,
   writeStringClass,
   setAttr,
   setProp,
@@ -15,7 +16,7 @@ import { assertSimpleAttribute } from './dom-names'
 import { createRenderBinding, createTargetBinding } from './effect'
 import { syncSelectValue } from './select-value'
 import { createSnapshotBinding } from './snapshot-effect'
-import type { Cleanup } from './types'
+import type { Cleanup, MaybeReactive } from './types'
 
 /**
  * Bind a reactive value to an existing text node.
@@ -52,6 +53,29 @@ export function bindBooleanAttribute(
     undefined,
     ownerOnly,
   )
+}
+
+/** @internal Compiled classList expressions use unmarked getters. Keep their previous
+ * tokens separate from the element cache shared by class and className.
+ */
+export function __fictBindClassList(
+  el: Element,
+  value: MaybeReactive<Record<string, boolean> | null | undefined>,
+  ownerOnly = false,
+): void {
+  if (typeof value === 'function') {
+    let prev: Record<string, boolean> = {}
+    createRenderBinding(
+      value,
+      next => {
+        prev = classList(el, next, prev)
+      },
+      undefined,
+      ownerOnly,
+    )
+  } else {
+    classList(el, value)
+  }
 }
 
 /** @internal A closed HTML leaf reads a string literal from its props.

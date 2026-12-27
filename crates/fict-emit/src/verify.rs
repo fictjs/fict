@@ -1472,8 +1472,12 @@ fn verify_helper_semantics(
                     (crate::DomBindingKind::CustomElement(_), false) => {
                         *helper == RuntimeHelper::SetCustomElementProp
                     }
-                    (crate::DomBindingKind::Class, true) => *helper == RuntimeHelper::BindClass,
-                    (crate::DomBindingKind::Class, false) => *helper == RuntimeHelper::SetClass,
+                    (crate::DomBindingKind::Class | crate::DomBindingKind::ClassList, true) => {
+                        *helper == RuntimeHelper::BindClass
+                    }
+                    (crate::DomBindingKind::Class | crate::DomBindingKind::ClassList, false) => {
+                        *helper == RuntimeHelper::SetClass
+                    }
                     (crate::DomBindingKind::Style, true) => *helper == RuntimeHelper::BindStyle,
                     (crate::DomBindingKind::Style, false) => *helper == RuntimeHelper::SetStyle,
                     (crate::DomBindingKind::Spread, _) => *helper == RuntimeHelper::Spread,

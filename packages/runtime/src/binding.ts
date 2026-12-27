@@ -1040,23 +1040,6 @@ export function createClassBinding(
 }
 
 /**
- * Apply a classList object with independent incremental state.
- */
-export function createClassListBinding(
-  el: Element,
-  value: MaybeReactive<Record<string, boolean> | null | undefined>,
-): void {
-  if (isReactive(value)) {
-    let prev: Record<string, boolean> = {}
-    createRenderBinding(value as () => Record<string, boolean> | null | undefined, next => {
-      prev = applyClass(el, next, prev)
-    })
-  } else {
-    applyClass(el, value, {})
-  }
-}
-
-/**
  * Bind a reactive class value to an existing element.
  */
 export function bindClass(

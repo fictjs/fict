@@ -176,6 +176,7 @@ pub enum DomBindingKind {
     Property(String),
     CustomElement(String),
     Class,
+    ClassList,
     Style,
     Spread,
 }

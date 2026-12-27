@@ -1119,6 +1119,44 @@ test('later explicit JSX props keep precedence when an earlier spread reruns', a
   container.remove()
 })
 
+for (const fineGrainedDom of [true, false]) {
+  test(`class maps and classList keep independent tokens in both orders (DOM=${fineGrainedDom})`, async () => {
+    const compiled = await compileAndImport(
+      `
+        import { $state, render } from 'fict'
+        function App() {
+          let step = $state(0)
+          return <div>
+            <button onClick={() => step++}>next</button>
+            <i classList={{ base: true }} class={step === 1 ? null : { active: true }} />
+            <i className={step === 1 ? null : { active: true }} classList={{ base: true }} />
+            <i class={{ base: true }} classList={step === 1 ? null : { active: true }} />
+            <i class={{ base: true }} classList={null} />
+          </div>
+        }
+        export function mount(host) { return render(() => <App />, host) }
+      `,
+      'mixed-class-' + fineGrainedDom,
+      { options: { fineGrainedDom } },
+    )
+    const host = document.createElement('div')
+    document.body.append(host)
+    const dispose = compiled.mount(host)
+    try {
+      for (let step = 0; step < 3; step++) {
+        if (step) host.querySelector('button').click()
+        await flushRuntime()
+        const classes = [...host.querySelectorAll('i')].map(node => [...node.classList].sort())
+        const expected = step === 1 ? ['base'] : ['active', 'base']
+        assert.deepEqual(classes, [expected, expected, expected, ['base']])
+      }
+    } finally {
+      dispose()
+      host.remove()
+    }
+  })
+}
+
 test('legacy DOM binding targets and forced prefixes update through native output', async () => {
   const compiled = await compileAndImport(
     `

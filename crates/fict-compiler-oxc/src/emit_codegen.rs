@@ -4430,11 +4430,14 @@ impl<'a> AstRewriter<'a, '_> {
                         value = zero_parameter_expression_arrow(self.allocator, value, span);
                     }
                     let callee = self.local_ref(span, &helper);
-                    let callee = if reactive
+                    let callee = if matches!(kind, DomBindingKind::ClassList) {
+                        self.template_method("__fictBindClassList", callee)
+                    } else if reactive
                         && matches!(kind, DomBindingKind::Attribute(_))
                         && value_origin.is_some_and(|v| {
                             self.template_calls.strings.contains(&(v.start(), v.end()))
-                        }) {
+                        })
+                    {
                         self.template_method("__fictBindStringAttribute", callee)
                     } else {
                         callee
@@ -4452,6 +4455,7 @@ impl<'a> AstRewriter<'a, '_> {
                         DomBindingKind::Text
                         | DomBindingKind::TextContent
                         | DomBindingKind::Class
+                        | DomBindingKind::ClassList
                         | DomBindingKind::Style => {}
                         DomBindingKind::Spread => {
                             let mut diagnostic = emit_error(
