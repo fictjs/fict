@@ -3,6 +3,30 @@ use super::*;
 use crate::FrontendReaderTarget;
 use oxc::ast::ast::{ObjectExpression, ObjectProperty};
 
+/// Slot replay requires a stronger proof than finding the final data property.
+/// An earlier getter can survive a spread, a computed key or a matching setter.
+/// A custom prototype can supply a getter with the record as its receiver.
+pub(super) fn may_replace_slots(semantic: &Semantic<'_>, object: &ObjectExpression<'_>) -> bool {
+    object.properties.iter().any(|entry| {
+        let OxcObjectPropertyKind::ObjectProperty(prop) = entry else {
+            return false;
+        };
+        if prop.kind == PropertyKind::Get {
+            return literal_members::local_function(semantic, &prop.value)
+                .is_none_or(literal_members::uses_this);
+        }
+        !prop.computed
+            && !prop.method
+            && !prop.shorthand
+            && prop.kind == PropertyKind::Init
+            && prop.key.static_name().as_deref() == Some("__proto__")
+            && !matches!(
+                prop.value.get_inner_expression(),
+                Expression::NullLiteral(_)
+            )
+    })
+}
+
 /// Last definition wins. An unknown key or spread may replace any earlier property.
 pub(super) fn properties<'r, 'a>(
     object: &'r ObjectExpression<'a>,

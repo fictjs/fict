@@ -125,7 +125,7 @@ impl SlotReaders {
         if !factories.has_signals() {
             return slots;
         }
-        'records: for node in semantic.nodes().iter() {
+        for node in semantic.nodes().iter() {
             let AstKind::VariableDeclarator(d) = node.kind() else {
                 continue;
             };
@@ -148,9 +148,6 @@ impl SlotReaders {
                 };
                 if prop.kind == PropertyKind::Init {
                     methods.insert(key.clone(), target);
-                } else if prop.kind == PropertyKind::Get && literal_members::uses_this(target) {
-                    // Merely selecting another getter could replace the reader.
-                    continue 'records;
                 }
                 let Some((parameters, body)) = invocation::synchronous(target) else {
                     continue;
@@ -172,6 +169,7 @@ impl SlotReaders {
                 }
             }
             if !readers.is_empty()
+                && !record_members::may_replace_slots(semantic, object)
                 && literal_members::only_reads_slots(semantic, id.symbol_id(), 1, |name| {
                     methods.get(name).copied()
                 })

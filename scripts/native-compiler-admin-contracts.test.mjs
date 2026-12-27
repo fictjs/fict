@@ -763,6 +763,50 @@ test('setup keeps the original evaluation count when a record reader can be repl
   )
 })
 
+test('getters hidden by a spread, computed key, setter or prototype can replace a reader', async () => {
+  for (const fineGrainedDom of [true, false]) {
+    const result = native.transformSync({
+      filename: 'getter-replacement.tsx',
+      moduleKind: 'commonjs',
+      options: { strictGuarantee: true, fineGrainedDom },
+      code: `${readerAndConstant}
+        import {render} from 'fict'
+        let runs = 0, root
+        function replace() { runs++; return count() }
+        let key = 'swap'
+        const spread = { get swap() { this.read = replace }, ...{}, read }
+        const dynamic = { get [key]() { this.read = replace }, read }
+        const pair = { get swap() { this.read = replace }, set swap(value) {}, read }
+        const proto = { get swap() { this.read = replace } }
+        const inherited = { __proto__: proto, read }
+        const a = spread.swap, b = dynamic.swap, c = pair.swap, d = inherited.swap
+        function View() {
+          const w = spread.read(), x = dynamic.read(), y = pair.read(), z = inherited.read()
+          return <button onClick={() => count(2)}>{w}{x}{y}{z}/{read()}</button>
+        }
+        export function mount(el) { root = el; return render(() => <View/>, el) }
+        export function observe() { return [root.querySelector('button').textContent, runs] }`,
+    })
+    assert.deepEqual(result.diagnostics, [])
+    const trace = await executeDomCommonJs(result.code, {
+      mountExport: 'mount',
+      observeExport: 'observe',
+      steps: [
+        { kind: 'record', label: 'before' },
+        { kind: 'click', selector: 'button' },
+        { kind: 'record', label: 'after' },
+      ],
+    })
+    assert.deepEqual(
+      trace.map(t => t.value),
+      [
+        ['1111/1', 4],
+        ['1111/2', 4],
+      ],
+    )
+  }
+})
+
 const recordLibrary = `${readerAndConstant}
   const alias = read
   const api = { read, renamed: alias, pure, inline: () => count() } as const
