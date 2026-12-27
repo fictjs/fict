@@ -9297,11 +9297,15 @@ fn builtin_escape_exemptions_reject_overridden_methods() {
 /// Each statement starts at the same column as the callback. Keeping the
 /// original whitespace also preserves byte offsets in diagnostic assertions.
 fn array_callback_source(statements: &[&str]) -> String {
+    array_callback_with_parameters("", statements)
+}
+
+fn array_callback_with_parameters(parameters: &str, statements: &[&str]) -> String {
     let body = statements.join("\n                    ");
     format!(
         r#"
                 import {{ $state }} from 'fict';
-                function App() {{
+                function App({parameters}) {{
                     const count = $state(0);
                     const values = [];
                     {body}
@@ -9310,6 +9314,16 @@ fn array_callback_source(statements: &[&str]) -> String {
                 }}
             "#
     )
+}
+
+#[track_caller]
+fn assert_preserved_array_callback(name: &str, source: &str) {
+    let output = build_javascript(source);
+    assert!(
+        compiles_without_escape(&output),
+        "{name}: expected receiver integrity to be preserved, got {:?}",
+        output.diagnostics
+    );
 }
 
 #[track_caller]
@@ -9746,18 +9760,7 @@ fn external_calls_invalidate_receivers_returned_by_factories() {
             "let expose = () => []; function pass() { configure(expose); } expose = () => values; pass();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(configure) {{
-                    const count = $state(0);
-                    const values = [];
-                    {exposure}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("configure", &[exposure]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -9810,31 +9813,8 @@ fn function_declaration_factories_preserve_hidden_receivers() {
             "function inspect() { function nested() { return values; } return 1; } configure(inspect);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(configure) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        let source = array_callback_with_parameters("configure", &[setup]);
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -9890,31 +9870,8 @@ fn unreferenced_deferred_factory_replacements_preserve_receivers() {
             "const expose = () => values; function pass() { configure(expose); }",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(configure, choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        let source = array_callback_with_parameters("configure, choose", &[setup]);
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -9946,18 +9903,7 @@ fn invoked_deferred_factory_replacements_invalidate_receivers() {
             "let expose = () => []; function replace() { expose = () => values; } schedule(replace); configure(expose);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(configure, schedule) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("configure, schedule", &[setup]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -10031,19 +9977,7 @@ fn local_calls_propagate_parameter_method_invalidations() {
             "mutate(values);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(sink) {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {call}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("sink", &[helper, call]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -11432,19 +11366,7 @@ fn pure_local_calls_preserve_receiver_methods() {
             "new Second().inspect();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(sink) {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {call}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("sink", &[helper, call]);
         let output = build_javascript(&source);
         let labels = output
             .diagnostics
@@ -11654,19 +11576,7 @@ fn direct_generator_results_in_discarded_containers_remain_unadvanced() {
             "const holder = [(function* () { values.forEach = null; })()]; void holder;",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {statement}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("choose", &[helper, statement]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -11798,19 +11708,7 @@ fn consumed_immediate_iterator_containers_propagate_local_effects() {
             "const iterator = mutate(); void [retained = iterator]; retained.next();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(externalConsume) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {statement}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("externalConsume", &[setup, statement]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -11909,19 +11807,7 @@ fn unobserved_inline_generator_values_remain_unexecuted() {
             "const box = { run: function* () { values.forEach = null; } }; void box.run;",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {statement}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("choose", &[helper, statement]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -12068,19 +11954,7 @@ fn consumed_inline_generator_values_propagate_local_effects() {
             "void [...[iterator]]; iterator.next();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(externalConsume) {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {statement}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("externalConsume", &[helper, statement]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -12139,19 +12013,7 @@ fn unadvanced_object_generator_methods_remain_unexecuted() {
             "box.run();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("choose", &[helper, invocation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -12205,19 +12067,8 @@ fn advanced_or_exposed_object_generator_methods_propagate_local_effects() {
             "box.run();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(externalConsume, choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source =
+            array_callback_with_parameters("externalConsume, choose", &[helper, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -12742,20 +12593,7 @@ fn unselected_destructuring_default_calls_remain_unexecuted() {
             "([run = fallback()] = [1]);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {binding}
-                    void run;
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[helper, binding, "void run;"]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -13083,20 +12921,7 @@ fn reflect_delete_property_preserves_accessors_when_deletion_is_uncertain() {
             "Reflect.deleteProperty(source, 'run', Object.freeze(source));",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {declaration}
-                    {deletion}
-                    void source.run;
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[declaration, deletion, "void source.run;"]);
         let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
@@ -13139,24 +12964,15 @@ fn define_property_attribute_only_data_descriptors_preserve_values_and_flags() {
             false,
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    const fallback = () => {{
-                        values.forEach = null;
-                        return 0;
-                    }};
-                    {setup}
-                    const {{ item = fallback() }} = source;
-                    void item;
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[
+            "const fallback = () => {",
+            "    values.forEach = null;",
+            "    return 0;",
+            "};",
+            setup,
+            "const { item = fallback() } = source;",
+            "void item;",
+        ]);
         let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
@@ -14195,21 +14011,7 @@ fn define_properties_installs_local_accessors() {
             false,
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    const source = {{}};
-                    {setup}
-                    {definition}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&["const source = {};", setup, definition, observation]);
         let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
@@ -17725,21 +17527,12 @@ fn typescript_wrapped_immediate_structured_setters_preserve_effects() {
         ("as update", "(create(values).run as number)++;"),
         ("non-null update", "create(values).run!++;"),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    function create(target: unknown[]) {{
-                        return {{ set run(value: unknown) {{ target.forEach = value; }} }};
-                    }}
-                    {assignment}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[
+            "function create(target: unknown[]) {",
+            "    return { set run(value: unknown) { target.forEach = value; } };",
+            "}",
+            assignment,
+        ]);
         let output = build_hir(
             &source,
             options(OxcSourceLanguage::TypeScript),
@@ -20284,20 +20077,7 @@ fn reflect_construct_preserves_unadvanced_iterator_arguments() {
             "const iterator = inspect(); construct(choose ? First : Second, [iterator]);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {constructor}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("choose", &[setup, constructor, invocation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -20377,20 +20157,8 @@ fn consuming_reflect_construct_arguments_propagate_local_effects() {
             "const iterator = mutate(); Reflect.construct(choose ? Ignore : External, [iterator]);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(External, choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {constructor}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source =
+            array_callback_with_parameters("External, choose", &[setup, constructor, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -20439,19 +20207,7 @@ fn discarded_generator_result_member_reads_remain_unadvanced() {
             "ignore(inspect().value);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("choose", &[helper, observation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -21796,19 +21552,7 @@ fn alias_slot_replacements_preserve_previous_receiver_methods() {
             "function replace(wrapper) { Object.defineProperty(wrapper, 'target', { value: [] }); } replace(box);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    const box = {{ target: values }};
-                    {operation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&["const box = { target: values };", operation]);
         let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
@@ -21850,19 +21594,7 @@ fn alias_slot_nested_mutations_still_invalidate_receivers() {
             "function mutate(wrapper) { Object.assign(wrapper.target, { forEach: null }); } mutate(box);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    const box = {{ target: values }};
-                    {operation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&["const box = { target: values };", operation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -21961,19 +21693,7 @@ fn inline_structured_invocations_preserve_detached_and_sibling_values() {
         ),
     ] {
         let source = array_callback_source(&[helper, invocation]);
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -22069,19 +21789,7 @@ fn later_object_properties_and_fresh_spread_slots_preserve_values() {
         ),
     ] {
         let source = array_callback_source(&[setup, helper, invocation]);
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -22165,19 +21873,7 @@ fn spread_array_positions_and_fresh_slots_preserve_values() {
         ),
     ] {
         let source = array_callback_source(&[setup, helper, invocation]);
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -22279,19 +21975,7 @@ fn local_wrapper_mutations_preserve_unexposed_nested_values() {
         ),
     ] {
         let source = array_callback_source(&[setup, helper, invocation]);
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -22324,20 +22008,7 @@ fn local_calls_propagate_destructured_parameter_invalidations() {
             "function inner(target) { target.forEach = null; } function mutate({ target }) { inner(target); }",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    mutate(box);
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, helper, "mutate(box);"]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -22356,33 +22027,8 @@ fn detached_and_sibling_destructured_parameters_preserve_receiver_methods() {
             "function mutate({ target }) { target.forEach = null; }",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    mutate(box);
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        let source = array_callback_source(&[setup, helper, "mutate(box);"]);
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -22450,19 +22096,7 @@ fn formal_rest_container_mutations_preserve_arguments() {
         ),
     ] {
         let source = array_callback_source(&[helper, call]);
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -22495,20 +22129,7 @@ fn local_calls_propagate_nested_rest_value_invalidations() {
             "function mutate([...tail]) { Object.defineProperty(tail[0], 'forEach', { value: null }); }",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    mutate(box);
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[setup, helper, "mutate(box);"]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -22542,33 +22163,8 @@ fn nested_rest_container_mutations_preserve_source_values() {
             "function mutate({ ...rest }) { rest.other.forEach = null; }",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    mutate(box);
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        let source = array_callback_source(&[setup, helper, "mutate(box);"]);
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -22631,19 +22227,7 @@ fn immediately_invoked_functions_propagate_parameter_invalidations() {
             "(choose ? inspect : External)(values);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(External, choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {call}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("External, choose", &[setup, call]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -22673,22 +22257,13 @@ fn iife_initializers_preserve_nested_callable_result_effects() {
         ("uninvoked nested result", "void run;", true),
         ("invoked nested result", "run();", false),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    function create() {{
-                        return () => {{ values.forEach = null; }};
-                    }}
-                    const run = (() => create())();
-                    {observation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_source(&[
+            "function create() {",
+            "    return () => { values.forEach = null; };",
+            "}",
+            "const run = (() => create())();",
+            observation,
+        ]);
         let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
@@ -22720,31 +22295,8 @@ fn pure_immediately_invoked_functions_preserve_receiver_methods() {
             "(choose ? target => target.length : target => target[0])(values);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {call}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        let source = array_callback_with_parameters("choose", &[call]);
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -22887,19 +22439,7 @@ fn local_constructors_propagate_parameter_invalidations() {
             "new Mutate(values);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(External, choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {constructor}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("External, choose", &[constructor, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -22938,32 +22478,8 @@ fn pure_local_constructors_preserve_receiver_methods() {
             "new (choose ? class { constructor(target) { this.length = target.length; } } : class { constructor(target) { this.target = target; } })(values);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {constructor}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        let source = array_callback_with_parameters("choose", &[constructor, invocation]);
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -22992,32 +22508,8 @@ fn pure_default_derived_constructors_preserve_receiver_methods() {
             "function Base(target) { target.forEach = null; } class Inspect extends Base { constructor(target) { super([]); this.length = target.length; } }",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App() {{
-                    const count = $state(0);
-                    const values = [];
-                    {constructor}
-                    new Inspect(values);
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        let source = array_callback_source(&[constructor, "new Inspect(values);"]);
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -23107,19 +22599,7 @@ fn local_template_tags_propagate_substitution_invalidations() {
             "holder.tag``;",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(External, choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {tag}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("External, choose", &[tag, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -23163,32 +22643,8 @@ fn pure_local_template_tags_preserve_receiver_methods() {
             "(choose ? first : second)`${inspect()}`;",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {tag}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        let source = array_callback_with_parameters("choose", &[tag, invocation]);
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -23311,19 +22767,7 @@ fn local_function_call_indirections_propagate_parameter_invalidations() {
             "mutate.call(values);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(External, choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("External, choose", &[helper, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -23397,32 +22841,8 @@ fn pure_and_overridden_function_call_indirections_preserve_receivers() {
             "(choose ? first : second).call(null, inspect());",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        let source = array_callback_with_parameters("choose", &[helper, invocation]);
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -23508,20 +22928,8 @@ fn local_function_apply_indirections_propagate_parameter_invalidations() {
             "mutate.apply(values, []);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(External, choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source =
+            array_callback_with_parameters("External, choose", &[setup, helper, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -23570,32 +22978,8 @@ fn pure_and_overridden_function_apply_indirections_preserve_receivers() {
             "(choose ? first : second).apply(null, args);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        let source = array_callback_with_parameters("choose", &[helper, invocation]);
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -23687,20 +23071,8 @@ fn local_reflect_apply_invocations_propagate_parameter_invalidations() {
             "Reflect.apply(mutate, values, []);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(external, choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source =
+            array_callback_with_parameters("external, choose", &[setup, helper, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -23800,19 +23172,7 @@ fn pure_reflect_apply_invocations_preserve_receivers() {
                 }}
             "#
         );
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -23880,20 +23240,8 @@ fn local_reflect_construct_invocations_propagate_parameter_invalidations() {
             "Reflect.construct(External, [values]);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(External, choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {constructor}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source =
+            array_callback_with_parameters("External, choose", &[setup, constructor, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -23972,19 +23320,7 @@ fn pure_reflect_construct_invocations_preserve_receivers() {
                 }}
             "#
         );
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -25024,20 +24360,8 @@ fn bound_local_invocations_propagate_parameter_invalidations() {
             "run();",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(External, choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source =
+            array_callback_with_parameters("External, choose", &[setup, helper, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -25832,33 +25156,9 @@ fn pure_bound_local_invocations_preserve_receivers() {
             "Reflect.construct(Bound, []);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(External, choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {helper}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        let source =
+            array_callback_with_parameters("External, choose", &[setup, helper, invocation]);
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -25911,19 +25211,7 @@ fn bound_callable_exposures_invalidate_returned_values() {
             "configure(wrapper[0]);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(configure, choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {exposure}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("configure, choose", &[setup, exposure]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -25952,32 +25240,8 @@ fn hidden_bound_callable_exposures_preserve_values() {
             "configure(bound);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(configure) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {exposure}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        let source = array_callback_with_parameters("configure", &[setup, exposure]);
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -26087,19 +25351,7 @@ fn local_spread_invocation_positions_preserve_unmodified_receivers() {
                 }}
             "#
         );
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -26344,19 +25596,7 @@ fn stored_ambiguous_structured_arguments_preserve_unmodified_values() {
         ),
     ] {
         let source = array_callback_source(&[setup, helper, invocation]);
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -26399,19 +25639,7 @@ fn ambiguous_callable_initializers_preserve_all_parameter_effects() {
             "new Mutate(values);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("choose", &[setup, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -26566,19 +25794,7 @@ fn stored_spread_initializers_preserve_unmodified_values() {
         ),
     ] {
         let source = array_callback_source(&[setup, helper, invocation]);
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -26646,19 +25862,7 @@ fn stored_callable_spread_initializers_propagate_parameter_invalidations() {
             "new wrapper[0](values);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {invocation}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("choose", &[setup, invocation]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -26713,19 +25917,7 @@ fn stored_callable_spread_initializers_preserve_unmodified_values() {
         ),
     ] {
         let source = array_callback_source(&[setup, invocation]);
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        assert_preserved_array_callback(name, &source);
     }
 }
 
@@ -26773,19 +25965,7 @@ fn stored_callable_spread_initializers_propagate_returned_exposures() {
             "configure(wrapper.expose);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(configure, choose) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {exposure}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
+        let source = array_callback_with_parameters("configure, choose", &[setup, exposure]);
         assert_rejected_array_callback(name, &source);
     }
 }
@@ -26819,32 +25999,8 @@ fn stored_callable_spread_initializers_preserve_hidden_exposures() {
             "configure(wrapper.expose);",
         ),
     ] {
-        let source = format!(
-            r#"
-                import {{ $state }} from 'fict';
-                function App(configure) {{
-                    const count = $state(0);
-                    const values = [];
-                    {setup}
-                    {exposure}
-                    values.forEach(() => count);
-                    return count;
-                }}
-            "#
-        );
-        let output = build_javascript(&source);
-        assert!(
-            compiles_without_escape(&output),
-            "{name}: {:?}",
-            output.diagnostics
-        );
-        assert!(
-            output.diagnostics.iter().all(|diagnostic| {
-                !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
-            }),
-            "{name}: expected receiver integrity to be preserved, got {:?}",
-            output.diagnostics
-        );
+        let source = array_callback_with_parameters("configure", &[setup, exposure]);
+        assert_preserved_array_callback(name, &source);
     }
 }
 
