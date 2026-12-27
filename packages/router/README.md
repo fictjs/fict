@@ -19,12 +19,16 @@ pnpm add @fictjs/router
 ```tsx
 import { Router, Route, Link, Outlet, useParams, useNavigate } from '@fictjs/router'
 
+function Home() {
+  return <p>Home</p>
+}
+
 function Layout() {
   return (
     <div>
       <nav>
-        <Link href="/">Home</Link>
-        <Link href="/users/42">User 42</Link>
+        <Link to="/">Home</Link>
+        <Link to="/users/42">User 42</Link>
       </nav>
       <main>
         <Outlet />
@@ -48,7 +52,7 @@ export function App() {
   return (
     <Router>
       <Route path="/" component={Layout}>
-        <Route path="" component={() => <p>Home</p>} />
+        <Route path="" component={Home} />
         <Route path="users/:id" component={UserProfile} />
       </Route>
     </Router>

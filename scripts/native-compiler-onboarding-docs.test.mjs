@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import test from 'node:test'
+
+import ts from 'typescript'
+
+const root = path.resolve(import.meta.dirname, '..')
+const guide = 'docs-site/docs/guide'
+
+function example(document, marker) {
+  const contents = readFileSync(path.join(root, 'packages', document), 'utf8')
+  const blocks = [...contents.matchAll(/^```tsx?\n([\s\S]*?)\n```/gm)]
+    .map(match => match[1])
+    .filter(code => code.includes(marker))
+  assert.equal(blocks.length, 1, `Expected one ${marker} example in ${document}`)
+  return blocks[0]
+}
+
+test('getting-started examples typecheck and run with the documented Vite configuration', t => {
+  const parent = path.join(root, 'test-results')
+  mkdirSync(parent, { recursive: true })
+  const cwd = mkdtempSync(path.join(parent, 'onboarding-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  mkdirSync(path.join(cwd, 'node_modules', '@fictjs'), { recursive: true })
+  for (const name of ['fict', 'runtime', 'router', 'testing-library', 'vite-plugin']) {
+    const target = name === 'fict' ? name : `@fictjs/${name}`
+    symlinkSync(
+      path.join(root, 'packages', name),
+      path.join(cwd, 'node_modules', target),
+      'junction',
+    )
+  }
+  writeFileSync(path.join(cwd, 'package.json'), '{"private":true,"type":"module"}')
+  const sources = {
+    'vitest.config.ts': example(`${guide}/testing.md`, 'defineConfig'),
+    'router.tsx': example(`${guide}/router.md`, 'function Layout'),
+    'quick-start.tsx': example('router/README.md', 'function Layout'),
+    'router.test.tsx': `
+      import {render, cleanup, fireEvent} from '@fictjs/testing-library'
+      import {afterEach, expect, it} from 'vitest'
+      import {App as Guide} from './router'
+      import {App as Readme} from './quick-start'
+
+      afterEach(cleanup)
+      for (const App of [Guide, Readme]) {
+        it('navigates to a parameterized route', async () => {
+          window.history.replaceState(null, '', '/')
+          const view = render(() => <App />)
+          const link = await view.findByRole('link', {name:'User 42'})
+          expect(link.getAttribute('href')).toBe('/users/42')
+          fireEvent.click(link)
+          expect(await view.findByRole('heading', {name:'User 42'})).toBeTruthy()
+        })
+      }
+    `,
+  }
+  const files = Object.entries(sources).map(([name, code]) => {
+    const filename = path.join(cwd, name)
+    writeFileSync(filename, code + '\n')
+    return filename
+  })
+  const program = ts.createProgram(files, {
+    noEmit: true,
+    strict: true,
+    skipLibCheck: true,
+    types: [],
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    jsx: ts.JsxEmit.Preserve,
+    jsxImportSource: 'fict',
+  })
+  const errors = ts.getPreEmitDiagnostics(program)
+  assert.equal(
+    errors.length,
+    0,
+    ts.formatDiagnostics(errors, {
+      getCanonicalFileName: name => name,
+      getCurrentDirectory: () => cwd,
+      getNewLine: () => '\n',
+    }),
+  )
+  const result = spawnSync(
+    process.execPath,
+    [path.join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--maxWorkers=1'],
+    { cwd, encoding: 'utf8', timeout: 60000 },
+  )
+  assert.ifError(result.error)
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+})
