@@ -680,6 +680,7 @@ Use the [versions guide](./packages/docs-site/docs/guide/versions.md) to find th
 | [Compiler Spec](./docs/compiler-spec.md)                                 | Formal semantics                                               |
 | [Reactive Graph Trace](./docs/reactive-graph-trace.md)                   | Source plans and final helper calls                            |
 | [Reactivity Qualification](./docs/reactivity-review-fixes-2026-09-14.md) | Implementation status and local validation evidence            |
+| [v1.0 RC Real-World Validation](./docs/v1-rc-real-world-validation.md)   | Marmelab admin verification, keyed list perf, CSR bundle audit |
 | [Async Declarations](./docs/async-declarations.md)                       | Owned resolved values and continuations                        |
 | [Async Graph Contract](./docs/async-graph-contract.md)                   | Readiness, stale values and cleanup                            |
 | [Async SSR and Hydration](./docs/async-ssr-hydration.md)                 | Request ownership and client handoff                           |

@@ -41,6 +41,7 @@ export default defineConfig({
             { text: 'What is Fict?', link: '/guide/' },
             { text: 'Getting Started', link: '/guide/getting-started' },
             { text: 'Versions and support', link: '/guide/versions' },
+            { text: 'v1.0 RC Validation', link: '/guide/v1-rc-validation' },
             { text: 'Fiction UI Philosophy', link: '/guide/fiction-ui' },
           ],
         },

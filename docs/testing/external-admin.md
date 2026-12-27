@@ -27,6 +27,7 @@ Each version passes the application's TypeScript check. Chromium opens the list 
 | Case                       | Earlier behavior observed locally                                                                                                                                                                                      | Candidate behavior checked                                                                                                                                                                                  |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Hash router                | 0.36.0 rejected the component-state listener. Reading a manual signal through the local route parser into a component `const` left the route on Posts.                                                                 | A listener with matching cleanup can write component state. A local data parser that reads a signal updates the displayed route. Unknown callbacks still receive an ownership diagnostic.                   |
+| Cross-module readers       | Importing a plain function or hook method that read a signal into a component setup `const` could silently freeze across module boundaries.                                                                            | Module metadata schema v3 (`exportsV3`) marks synchronous reactive readers so setup snapshots fail closed with `FICT-R006` unless read inside JSX/`$memo`/`$effect` or wrapped with `untrack()`.            |
 | Resource arguments         | In 0.36.0 a named argument in the same module displayed Posts after switching to Users. The imported-resource variant updated. Inline objects and an imported resource's marked accessor triggered strict diagnostics. | Inline values, named values and `reactive(() => …)` track changes for locally declared, imported and re-exported resources. A read inside an ordinary event handler captures that event's argument.         |
 | Configured rows and fields | 0.36.0 rejected the direct prop read in a row callback and the computed record read in JSX. A type annotation or an extracted helper changed the result.                                                               | The project's array type supplies the synchronous map contract. Changing either the record or the displayed key updates a computed JSX field. A selector accepts the original row ID, including string IDs. |
 | Async error message        | On 0.36.0 the lowercase named fallback produced an empty error box, and the capitalized helper could fail while acquiring its render context. An inline callback and a component wrapper displayed the message.        | The boundary renders the named fallback in a live component context. The admin displays the failed request's message and recovers on navigation.                                                            |
@@ -45,19 +46,19 @@ The table gives production JavaScript in decimal kB for the same admin. The publ
 | Vue 3.6.0-rc.9 Vapor                          |       76.12 |   28.31 |
 | Fict 0.36.0, default                          |      111.15 |   35.83 |
 | React 19.3.0                                  |      224.21 |   69.93 |
-| Fict candidate, original admin, default DOM   |      128.71 |   41.02 |
-| Fict candidate, original admin, VNode         |      108.77 |   35.18 |
-| Fict candidate, direct authoring, default DOM |      123.81 |   39.60 |
-| Fict candidate, direct authoring, VNode       |      104.03 |   33.83 |
+| Fict candidate, original admin, default DOM   |      124.23 |   42.00 |
+| Fict candidate, original admin, VNode         |      101.98 |   34.89 |
+| Fict candidate, direct authoring, default DOM |      118.43 |   40.10 |
+| Fict candidate, direct authoring, VNode       |       96.58 |   33.14 |
 
-The candidate's default output still costs 5.19 kB more gzip than 0.36.0 on the original application. These totals include the admin's router, async boundary and resource workload. The package-level Brotli limits use different entry points and compression settings.
+CSR builds drop eager hydration (`hydration.ts`), SSR marker/form-property reflection (`resumable-host.ts`), and unused async transition lease tracking across both Rollup and Rolldown. Compared with `0.36.0`, the remaining delta on the default DOM output reflects keyed VNode reconciliation, cleanup snapshots, rollback guards, and async graph semantics added since `0.36.0`. See [v1.0 RC real-world validation](../v1-rc-real-world-validation.md) for the full breakdown.
 
 The release gate also updates every tenth label in a 1,000-row DOM list and swaps two rows. It checks all DOM identities, field focus and the unsaved value. It records eleven click-to-microtask samples after two warmups. The check compares visible behavior and does not enforce a wall-clock threshold.
 
 | Data source                           | Fict 0.36.0, retained after update / swap | Candidate, retained after update / swap | Local median ms, 0.36.0 / candidate |
 | ------------------------------------- | ----------------------------------------: | --------------------------------------: | ----------------------------------: |
-| Manual signal with replaced array     |                                     0 / 0 |                           1,000 / 1,000 |                          69.2 / 1.4 |
-| Nested store with deep indexed writes |                   Build stopped at FICT-H |                           1,000 / 1,000 |                             — / 0.4 |
-| State with replaced array             |                             1,000 / 1,000 |                           1,000 / 1,000 |                           1.3 / 1.6 |
+| Manual signal with replaced array     |                                     0 / 0 |                           1,000 / 1,000 |                          69.2 / 1.0 |
+| Nested store with deep indexed writes |                   Build stopped at FICT-H |                           1,000 / 1,000 |                             — / 0.3 |
+| State with replaced array             |                             1,000 / 1,000 |                           1,000 / 1,000 |                           1.3 / 0.9 |
 
 These samples use Chromium 145 on an Apple M1 Max, with no CPU throttling. The other frameworks' admin sizes above do not provide runtime measurements for this workload. The author's [js-framework-benchmark measurements](https://marmelab.com/blog/2026/10/22/what-ficts-compiler-cant-see.html) use a different harness, computer and framework versions.

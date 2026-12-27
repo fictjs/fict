@@ -90,6 +90,8 @@ boundary lives in [SCOPE.md](../SCOPE.md); Preview policy lives in
 
 ## Testing
 
+- `v1-rc-real-world-validation.md` — Public v1.0 RC real-world validation report and response to the Marmelab admin evaluation
+- `testing/external-admin.md` — Automated browser qualification of the pinned Marmelab admin application and 1,000-row keyed list gate
 - `testing/review-regressions.md` — Focused regression gate for confirmed high- and medium-risk review findings
 - `testing/release-verification.md` — Clean-checkout and publishable-tarball release verification contract
 - `testing/real-application-validation.md` — Production-shaped application, SSR, concurrency, and scheduled soak gate
