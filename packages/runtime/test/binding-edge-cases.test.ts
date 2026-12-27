@@ -1891,6 +1891,24 @@ describe('Binding Edge Cases', () => {
       dispose()
     })
 
+    it('restores a spread class map after clearing it', async () => {
+      const el = document.createElement('div')
+      const classes = { active: true }
+      const props = createSignal<Record<string, unknown>>({ class: classes })
+      const { dispose } = createRoot(() => spread(el, () => props()))
+      try {
+        expect(el.className).toBe('active')
+        props({})
+        await tick()
+        expect(el.hasAttribute('class')).toBe(false)
+        props({ class: classes })
+        await tick()
+        expect(el.className).toBe('active')
+      } finally {
+        dispose()
+      }
+    })
+
     it('transitions spread class values from object to string and null', async () => {
       const el = document.createElement('div')
       const props = createSignal<Record<string, unknown>>({ class: { active: true } })

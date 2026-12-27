@@ -2422,8 +2422,9 @@ export function assignProp(
   }
   if (prop === 'classList') return applyClass(node, value, prev)
   if (prop === 'class' || prop === 'className') {
-    if (value == null) node.removeAttribute('class')
-    else setClass(node, value as string | Record<string, boolean>)
+    // Clear the cached map too, preserving tokens owned by classList.
+    setClass(node, value as string | Record<string, boolean> | null | undefined)
+    if (value == null && !node.classList.length) node.removeAttribute('class')
     return value
   }
   if (prop === 'dangerouslySetInnerHTML') {

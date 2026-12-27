@@ -2210,6 +2210,34 @@ describe('DOM Module', () => {
         expect((result as HTMLDivElement).classList.contains('disabled')).toBe(false)
       })
 
+      it.each(['class', 'className'])('restores an object %s after clearing it', async key => {
+        const host = document.createElement('div')
+        const visible = createSignal(true)
+        const classes = { active: true }
+        const dispose = render(
+          () => ({
+            type: 'div',
+            props: {
+              classList: { base: true },
+              [key]: reactive(() => (visible() ? classes : null)),
+            },
+          }),
+          host,
+        )
+        try {
+          const node = host.firstElementChild!
+          expect(node.className).toBe('base active')
+          visible(false)
+          await tick()
+          expect(node.className).toBe('base')
+          visible(true)
+          await tick()
+          expect(node.className).toBe('base active')
+        } finally {
+          dispose()
+        }
+      })
+
       it('keeps class and classList props independent', async () => {
         const active = createSignal(true)
         const result = createElement({
