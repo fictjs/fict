@@ -128,13 +128,12 @@ function resolveLogicalChild(parent: Node, template: Node | null, index: number)
  * while all resolutions still precede the clone's dynamic bindings.
  */
 export function resolvePath(root: Node, path: number[], freshTemplate = false): Node | null {
-  const expected = claims ? ((root as HydratedTemplateNode)[HYDRATED_TEMPLATE_NODE] ?? null) : null
-  if (freshTemplate && !expected && !getHydratedFragmentNodes(root)) {
+  if (!claims) return resolveClientPath(root, path, freshTemplate)
+  let expectedNode = (root as HydratedTemplateNode)[HYDRATED_TEMPLATE_NODE] ?? null
+  if (freshTemplate && !expectedNode && !getHydratedFragmentNodes(root)) {
     return resolveClientPath(root, path, true)
   }
-  if (!claims) return resolveClientPath(root, path, freshTemplate)
   let current: Node | null = root
-  let expectedNode = expected
   for (const index of path) {
     if (index < 0 || !Number.isInteger(index)) return null
     current = resolveLogicalChild(current, expectedNode, index)
@@ -154,7 +153,10 @@ function resolveClientPath(root: Node, path: number[], freshTemplate: boolean): 
   for (let i = 0; i < path.length; i++) {
     const index = path[i]!
     if (index < 0 || !Number.isInteger(index)) return null
-    const childRoot: Node = getTemplateContentRoot(current) ?? current
+    // Most path steps can skip both DOM getters. Only a real template may
+    // expose its children through content, which can be a user-defined getter.
+    const childRoot: Node =
+      'content' in current ? (getTemplateContentRoot(current) ?? current) : current
     current = childRoot.firstChild
     if (scopeHost && childRoot.nodeType === 11 && isSlotStart(current)) {
       current = current.nextSibling

@@ -52,6 +52,23 @@ describe('production literal template slots', () => {
     expect(__fictTemplatePath(ordinary, [1])).toBe(ordinary.childNodes[1])
   })
 
+  it('walks ordinary client rows without reading tag names at every path step', () => {
+    const row = template('<div><span></span><span><b></b></span></div>')()
+    const cell = row.lastChild as Element
+    const child = cell.firstChild
+    const rootName = vi.spyOn(row as Element, 'localName', 'get')
+    const cellName = vi.spyOn(cell, 'localName', 'get')
+    try {
+      expect(__fictTemplatePath(row, [1, 0])).toBe(child)
+      expect(resolvePath(row, [1, 0], true)).toBe(child)
+      expect(rootName).not.toHaveBeenCalled()
+      expect(cellName).not.toHaveBeenCalled()
+    } finally {
+      rootName.mockRestore()
+      cellName.mockRestore()
+    }
+  })
+
   it('preserves claimed nodes after the hydration frame ends', () => {
     const host = document.createElement('section')
     host.innerHTML = '<b>first</b><i>second</i>'
