@@ -2492,13 +2492,15 @@ export function assignProp(
   // Check if custom element
   const isCE = !isForeign && (node.nodeName.includes('-') || 'is' in props)
 
-  if (!isForeign) {
+  // Content properties own the child range in SVG and MathML as well as HTML.
+  const content = ChildProperties.has(prop)
+  if (content || !isForeign) {
     const setter = reflectedAttributeSetter(node, prop)
     if (setter) {
       setter(node, prop, value)
       return value
     }
-    const propName = ChildProperties.has(prop) ? prop : domPropertyName(prop)
+    const propName = content ? prop : domPropertyName(prop)
     if (!propName && isCE) {
       setCustomElementProp(node, prop, value)
       return value

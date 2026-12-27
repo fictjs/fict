@@ -2778,6 +2778,42 @@ describe('DOM Module', () => {
     })
   })
 
+  it.each([
+    ['svg', 'text', 'textContent'],
+    ['svg', 'g', 'innerHTML'],
+    ['math', 'mi', 'textContent'],
+  ] as const)('sets and updates %s %s.%s as a property', async (type, child, key) => {
+    const step = createSignal(0)
+    const host = document.createElement('div')
+    const dispose = render(
+      () => ({
+        type,
+        props: {
+          children: {
+            type: child,
+            props: {
+              [key]: reactive(() =>
+                key === 'innerHTML' ? `<title>${step()}</title>` : String(step()),
+              ),
+            },
+          },
+        },
+      }),
+      host,
+    )
+    try {
+      const node = host.querySelector(child)!
+      expect(node.hasAttribute(key)).toBe(false)
+      expect(node.textContent).toBe('0')
+      step(1)
+      await tick()
+      expect(node.textContent).toBe('1')
+      if (key === 'innerHTML') expect(node.querySelector('title')?.textContent).toBe('1')
+    } finally {
+      dispose()
+    }
+  })
+
   describe('MathML Elements', () => {
     it('creates MathML elements in math namespace', () => {
       const result = createElement({
