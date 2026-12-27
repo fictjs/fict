@@ -40,31 +40,36 @@ struct ReaderLookup<'a> {
     file: &'a HirFile,
     known_bindings: &'a BTreeMap<BindingId, ReactiveExportKind>,
     known_hooks: &'a BTreeMap<BindingId, HookReturnInfo>,
-    readers: &'a BTreeSet<BindingId>,
-    reader_functions: &'a BTreeSet<FunctionId>,
     extra_reactive: &'a BTreeSet<BindingId>,
 }
 
 fn binding_kind(lookup: &ReaderLookup<'_>, binding: BindingId) -> Option<ReactiveExportKind> {
-    lookup
-        .known_bindings
-        .get(&binding)
-        .copied()
-        .or_else(|| {
-            lookup
-                .readers
-                .contains(&binding)
-                .then_some(ReactiveExportKind::Reader)
-        })
-        .or_else(|| {
-            lookup
-                .file
-                .bindings
-                .get(binding.as_usize())?
-                .import
-                .as_ref()?
-                .reactive
-        })
+    lookup.known_bindings.get(&binding).copied().or_else(|| {
+        lookup
+            .file
+            .bindings
+            .get(binding.as_usize())?
+            .import
+            .as_ref()?
+            .reactive
+    })
+}
+
+fn callee_binding(
+    file: &HirFile,
+    function: &HirFunction,
+    call: &fict_hir::CallInstruction,
+) -> Option<BindingId> {
+    match call.host {
+        CallHost::Binding(binding) => Some(binding),
+        CallHost::Function(target) => file
+            .functions
+            .get(target.as_usize())
+            .and_then(|f| f.binding),
+        CallHost::ReactiveScope(host) => host.callee,
+        CallHost::Unknown | CallHost::ReflectApply => None,
+    }
+    .or_else(|| binding_for_value(function, call.callee))
 }
 
 fn call_reads_reactive(
@@ -75,23 +80,7 @@ fn call_reads_reactive(
     if call.reactive_kind == Some(ReactiveCallKind::Resource) {
         return true;
     }
-    if let CallHost::Function(target) = call.host
-        && lookup.reader_functions.contains(&target)
-    {
-        return true;
-    }
-    let callee_binding = match call.host {
-        CallHost::Binding(binding) => Some(binding),
-        CallHost::Function(target) => lookup
-            .file
-            .functions
-            .get(target.as_usize())
-            .and_then(|f| f.binding),
-        CallHost::ReactiveScope(host) => host.callee,
-        CallHost::Unknown | CallHost::ReflectApply => None,
-    }
-    .or_else(|| binding_for_value(function, call.callee));
-    if let Some(binding) = callee_binding {
+    if let Some(binding) = callee_binding(lookup.file, function, call) {
         if let Some(reference) = call.callee_reference.as_ref() {
             if let Some(import) = lookup
                 .file
@@ -271,47 +260,56 @@ pub(super) fn collect_reactive_readers(
         }
     }
 
+    // Point aliases at the same function before following calls. Record reverse
+    // edges once so a deep chain of forward references needs no repeated scans.
+    propagate_binding_aliases(aliases, &mut binding_to_fn);
+    let lookup = ReaderLookup {
+        file,
+        known_bindings,
+        known_hooks,
+        extra_reactive: &BTreeSet::new(),
+    };
+    let mut callers = BTreeMap::<FunctionId, Vec<FunctionId>>::new();
     let mut readers = BTreeSet::new();
-    let mut reader_functions = BTreeSet::new();
-    let empty = BTreeSet::new();
-    for _ in 0..=binding_to_fn.len() {
-        let mut changed = false;
-        for (&binding, &fn_id) in &binding_to_fn {
-            if readers.contains(&binding) {
+    let mut pending = Vec::new();
+    for id in binding_to_fn.values().copied().collect::<BTreeSet<_>>() {
+        let function = &file.functions[id.as_usize()];
+        if function.flags.is_async || function.flags.is_generator || !has_value_return(function) {
+            continue;
+        }
+        if function_reads_reactive(&lookup, function) {
+            readers.insert(id);
+            pending.push(id);
+            continue;
+        }
+        for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+            let HirInstructionKind::Call(call) = &instruction.kind else {
                 continue;
-            }
-            let lookup = ReaderLookup {
-                file,
-                known_bindings,
-                known_hooks,
-                readers: &readers,
-                reader_functions: &reader_functions,
-                extra_reactive: &empty,
             };
-            if function_reads_reactive(&lookup, &file.functions[fn_id.as_usize()]) {
-                readers.insert(binding);
-                reader_functions.insert(fn_id);
-                changed = true;
+            let target = match call.host {
+                CallHost::Function(target) => Some(target),
+                _ if call.callee_reference.is_none() => callee_binding(file, function, call)
+                    .and_then(|binding| binding_to_fn.get(&binding).copied()),
+                _ => None,
+            };
+            if let Some(target) = target {
+                callers.entry(target).or_default().push(id);
             }
-        }
-        for (&source, targets) in aliases {
-            if !readers.contains(&source) {
-                continue;
-            }
-            for &alias in targets {
-                if !known_bindings.contains_key(&alias)
-                    && !known_hooks.contains_key(&alias)
-                    && readers.insert(alias)
-                {
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            break;
         }
     }
-    readers
+    while let Some(id) = pending.pop() {
+        for &caller in callers.get(&id).into_iter().flatten() {
+            if readers.insert(caller) {
+                pending.push(caller);
+            }
+        }
+    }
+    binding_to_fn
+        .into_iter()
+        .filter_map(|(binding, id)| {
+            (readers.contains(&id) && !known_hooks.contains_key(&binding)).then_some(binding)
+        })
+        .collect()
 }
 
 /// Anonymous default exports have no binding. Only the function that is itself
@@ -330,8 +328,6 @@ pub(super) fn is_default_reader(
                     file,
                     known_bindings: &facts.exports,
                     known_hooks: &facts.hooks,
-                    readers: &BTreeSet::new(),
-                    reader_functions: &BTreeSet::new(),
                     extra_reactive: &BTreeSet::new(),
                 },
                 function,
@@ -369,14 +365,10 @@ pub(super) fn is_hook_reader_function(
         .iter()
         .filter_map(|fact| hook.locals.get(fact.name.local.as_usize())?.binding)
         .collect();
-    let empty_readers = BTreeSet::new();
-    let empty_fns = BTreeSet::new();
     let lookup = ReaderLookup {
         file,
         known_bindings,
         known_hooks,
-        readers: &empty_readers,
-        reader_functions: &empty_fns,
         extra_reactive: &extra_reactive,
     };
     function_reads_reactive(&lookup, &file.functions[inner_id.as_usize()])

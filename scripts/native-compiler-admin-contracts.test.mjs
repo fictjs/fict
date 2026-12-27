@@ -637,6 +637,24 @@ function compileReaderConsumer(library, consumer, fineGrainedDom = true) {
   return { metadata: dependency.moduleMetadata, result }
 }
 
+test('reader analysis follows forward calls, aliases and cycles with a reactive leaf', () => {
+  const { metadata } = compileReaderConsumer(
+    `import {createSignal} from 'fict/advanced'
+     const count = createSignal(0)
+     export function outer(){return alias()}
+     const alias = middle
+     function middle(){return leaf()}
+     function leaf(){return count()}
+     export function recursive(n){return n ? mutual(n-1) : 0}
+     function mutual(n){return n ? recursive(n-1) : outer()}
+     export function pure(n){return n ? pure(n-1) : 0}
+     export function deferred(){return () => outer()}
+     export async function eventual(){return outer()}`,
+    "export * from './lib'",
+  )
+  assert.deepEqual(metadata.exports, { outer: 'reader', recursive: 'reader' })
+})
+
 test('anonymous default readers publish their own synchronous reads', () => {
   const prefix =
     "import {createSignal} from 'fict/advanced';const count=createSignal(1);export default "
