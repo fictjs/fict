@@ -85,7 +85,11 @@ The [compiler consumer tests](../scripts/native-compiler-admin-contracts.test.mj
 
 Hook results can mix reader functions, live accessors and event handlers. Destructuring a function keeps it callable. A hook that returns a computed setup snapshot of mutable state can instead produce `FICT-H002`. Some expressions can be compiled as live derivations and need no error.
 
-For packaged libraries, the Vite publisher writes `fict.exportsV3`. Both Vite and Webpack consumers in this checkout select the newest declared metadata per public subpath. Older schemas omit readers. Arbitrary callback dispatch, dynamic getters and computed keys can hide reads. Use a reactive consumer when the value should stay live, even if the compiler emits no diagnostic.
+The RC checks also cover calls through a fixed property of an exported object literal. With `export const counters = { readCount }` in the example above, a consumer calling `counters.readCount()` gets the same protection as a direct import. Within one file the compiler can keep a proven pure signal read live as a derivation. It must avoid replaying unrelated side effects.
+
+For packaged libraries, the Vite publisher writes `fict.exportsV3`. Both Vite and Webpack consumers select the newest declared metadata per public subpath. Rebuild and republish the library to include newly recognized members. Upgrading only the consumer cannot recover missing information from an older package.
+
+Missing reader metadata, arbitrary callback dispatch, dynamic getters and runtime keys can hide reads. The compiler can withhold the [missing-dependency advisories](./diagnostic-codes.md) `FICT-M001` and `FICT-E001` when it cannot identify the callee. Silence gives no guarantee that a setup snapshot will update. Call the reader in JSX or inside an explicit reactive callback when its value should stay live.
 
 ---
 
@@ -130,9 +134,14 @@ These builds saved 1,802–2,113 gzip bytes relative to `77984aac`. Client-only 
 The checks above cover the documented static forms. Keep these boundaries explicit in applications.
 
 - Synchronous reads before `await` are tracked. Use `$async` or `resource` for UI-facing async values.
-- Use `$store` for deep mutation, or assign a new value to `$state`.
+- Use [`$store`](./store-api.md) for deep mutation of plain records and arrays. Replace properties holding maps, sets, dates or class instances to notify readers. Use stable IDs or the same proxy for reference lookups.
 - Use `untrack(() => readCount())` for a deliberate one-time snapshot. The compiler needs a known reader and a visible consumer to diagnose stale setup values.
-- Resumable SSR (`resumable: true`), `renderToPartial` (`@fictjs/ssr/experimental`) and `fict/experimental/loader` remain outside the Core 1.0 SemVer promise.
+
+### Development and deployment boundaries
+
+- **Vite updates.** Vite can replace a self-accepting plain stylesheet while preserving the current document and component state. [Editing Fict component source](./post-v1-roadmap.md#state-preserving-hmr) still reloads the document. Save form data before editing TSX.
+- **Compiler host.** The [playground](../packages/playground/README.md) runs Vite on a server. The compiler requires a supported native Node host, with no in-browser WASM backend. [ADR-0002](./adr/0002-native-compiler-support-matrix.md) requires eight native targets on both Node 22 and 24 for a stable release.
+- **SSR and hydration.** Use eager rendering and hydration for Core applications. Resumable SSR (`resumable: true`), `renderToPartial` (`@fictjs/ssr/experimental`) and `fict/experimental/loader` remain Preview. The [snapshot compatibility window and hosted deployment checks](./preview-degradation-audit.md#remaining-graduation-work) are still open. Preview serialization rejects async graph slots with `FICT-PREVIEW-ASYNC`. [Core async rendering and hydration](./async-ssr-hydration.md) remain available.
 
 ### Criteria to promote `1.0.0-rc.*` to `1.0.0`
 
