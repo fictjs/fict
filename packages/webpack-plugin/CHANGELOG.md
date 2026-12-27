@@ -1,5 +1,21 @@
 # @fictjs/webpack-plugin
 
+## 0.39.0
+
+### Breaking Changes
+
+- Use the 0.39 runtime with the bundled compiler. Webpack now reads versioned package metadata, so strict builds can report `FICT-R006` for stale reader snapshots. Read live values inside JSX or `$memo` and use `untrack` for explicit snapshots.
+
+### Minor Changes
+
+- Read versioned metadata for each package export with the 0.39 compiler. Webpack now checks setup snapshots of known reactive readers in libraries that publish `fict.exportsV3` and tracks metadata changes in watch mode and the filesystem cache.
+
+### Patch Changes
+
+- fa2edab: Preserve optional access to imported runtime state in Webpack 5.61–5.70. This prevents client startup and hydration from throwing when the optional SSR host is absent.
+- Updated dependencies [02ce1b0, a251fbe, 7a61c53, 2caeef7, fae2343, 747c708, fa5e146, 274f39c, e7c375a, 03291f2, ca4b756, 8c522ce, aaab7a0, 9878fdf, 1047403, 2788e50, d9b67be, 8348636, e5fcf47, 1fc5abe, 0f343f1, c4ea002, 8b51723, adff265, a8acdcb, c15e768, 1f29617, ab61a46, e0512f8, 9f91375, 7379678, abbc6dd, 4c62757, 150a495, be665df, 5affeb3, 1ff9879, 10f9e77, af486ff, 8d6389e, 58798aa, 9a0ccab, 0148eab, c9b8deb, c79a1c1, 23c5c23, 229ddff, 2e667fb, 47bc5a7, 918cc7c, 039874e, 246d70e, 371ad47, 1485978, 3f040f1, 0f030af]
+  - @fictjs/compiler@0.39.0
+
 ## 0.38.0
 
 ### Minor Changes

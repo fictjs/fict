@@ -1,5 +1,155 @@
 # @fictjs/compiler
 
+## 0.39.0
+
+### Breaking Changes
+
+- Upgrade the runtime alongside the compiler. Newly compiled `$effect` callbacks use post-mount helpers. Move computations needed for initial HTML into setup.
+- Strict builds can now reject stale setup values, reactive reads that occur only after a suspension, and snapshots returned by hooks. Keep live reads inside JSX or `$memo` and use `untrack` for deliberate snapshots.
+- Rebuild server and client assets together to align fragment hydration boundaries. Resumability remains a Preview feature.
+
+### Minor Changes
+
+- 02ce1b0: Accept ordinary code under the default `strictGuarantee` and report only code whose output would keep an old value.
+
+  These shapes compile now, because they stay live:
+  - Reactive values and closures passed to functions the compiler does not follow: `formatPrice(props.price)`, `save(user)`, `localStorage.setItem(key, theme)`, `subscribe(() => count)`. `FICT-S002`, `FICT-R002` and the escape form of `FICT-R005` are hints with the severity `info`. Proven primitives report nothing, and the Vite plugin passes on which expressions TypeScript knows to be primitive.
+  - Native element spreads such as `<input {...rest} />`, reads through dynamic keys, and methods whose built-in name only reads (`text.trim()`, `rows.map(...)`). `FICT-J003`, `FICT-H` and `FICT-M` are hints for them.
+  - `$memo` callbacks and derived values that call unknown functions, throw, read `localStorage` or edit containers they create. `FICT-M003` reports visible side effects only.
+  - A top-level `if`, `switch`, loop or `try` that only assigns `let` locals. The locals stay live in JSX, closures, `$memo` and `$effect`, and cleanup code reads their current value.
+  - Helpers of the same file that are called several times, with plain and with reactive arguments.
+  - Other names of a hook result (`const same = cart`) and copies of its members.
+
+  These shapes report an error now, because they show an old or a wrong value:
+  - `FICT-R005`: an `$effect`, `$memo` or `$async` callback reads a state only after an `await` or in a deferred callback, or the comparison of `createSelector` reads it.
+  - `FICT-R006`: setup keeps the result of code that received a closure over state (`const label = format(() => count)`), or of a function taken from a hook result. Use `$memo(() => ...)`, call it in JSX, or take a snapshot with `untrack`.
+  - `FICT-R006`: functions of the same file that store what a closure over state answers, as a cache does, and closures that setup runs after such a function stored them.
+  - `FICT-R006`: values and closures that setup stores in an object or a class instance and reads back through a method.
+  - `FICT-R006`: callbacks that write state into the items they receive, setup statements that repeat or undo a change when they run again, and objects with a one-time reactive field that are passed on as a whole.
+  - `FICT-H002`: a hook result with accessors that is passed on as a whole, as in `<Summary cart={cart} />`. Pass the members, or return a `$store`.
+  - `FICT-M`: in-place changes of state that a hook returned.
+  - `FICT-M003`: a derived declaration that should start a timer, a connection or a subscription, but never runs, because only cleanup code or an event handler reads it: `const timer = setInterval(tick, delay); onDestroy(() => clearInterval(timer))`. Make the call in `$effect`.
+
+  `warningsAsErrors: true` covers warnings but not hints. Name a code to enforce it: `warningLevels: { 'FICT-S002': 'error' }`.
+
+- 246d70e: Run `$effect` after the DOM. The first run now starts when the component's DOM is mounted and its refs are set, in one order with `onMount`. After a change, the effect runs again once the DOM shows that change. Before, the first run was part of setup. Refs were empty then, so an effect that starts with `if (!ref.current) return` subscribed to nothing and never ran again.
+
+  What changes for existing code:
+  - State that the first run writes is not part of the first DOM or of synchronously rendered server HTML. It appears right after the mount. Compute such values during setup.
+  - An effect reads the last value that setup gave to a plain local, not the value at the place of the effect.
+  - Effects of suspended content start when the content is shown.
+  - `createEffect`, and setup statements that read state such as `console.log(count)`, still run at once.
+
+  The compiler calls two new runtime helpers, `__fictUsePostEffect` and `createPostEffect`, so update `fict`, `@fictjs/runtime` and the compiler together. Packages that an older compiler built keep running with their old timing.
+
+  `FICT-R005` now also reports an error when an `$effect` reads state only after it found the element of a `ref`, and state decides whether that element is rendered. Read the condition first: `if (!open || !panel.current) return`. For `createEffect`, which runs before the elements exist, it reports every such ref of the component.
+
+- 3f040f1: Compile `onDoubleClick` to the browser’s `dblclick` event. Emit the correct attribute names for SVG presentation properties such as `letterSpacing` and `pointerEvents`, as well as `tabIndex` and `crossOrigin`.
+
+### Patch Changes
+
+- a251fbe: Report in-place edits of shallow state through aliases of built-in methods and through `Reflect.apply`. For example, `const push = Array.prototype.push` followed by `push.call(rows, item)` now reports `FICT-M` just like `rows.push(item)`.
+- 7a61c53: Compile time no longer doubles with every `if`, `switch`, loop and `try` statement at the top level of a component or hook. A component with 20 of them failed with `FICT-PASS-BUDGET` before.
+- 2caeef7: Bound the compiler's search for the origin of a value when recursive functions select properties of their own results. Compiling a traversal such as `return descend(node, depth - 1).child` now terminates regardless of branch order.
+- fae2343: Keep early returns live wherever their condition comes from. The documented `const user = users.read(id); if (user.loading) return <p>Loading…</p>` failed with `FICT-R006` under the default `strictGuarantee`, and stayed at its first branch in opt-out builds. The same happened with a `$store` that the component creates and with a store or request that a hook returns, whole, in an object or in an array, also from another module. A `return` that chooses, as in `if (loading) return <Spinner />; return error ? <Failure /> : <Page />`, is supported too; it was reported, and opt-out builds kept the first choice or failed with `FICT-OXC-EMIT-CONDITIONAL-RETURN`.
+
+  Do not evaluate a memo again when the only view that reads it renders again. A component that branches on the state of a `query` sent its failed request over and over, and never showed the error.
+
+  Report `FICT-R006` in more places where setup keeps the first value of a hook result:
+  - `const busy = usePosts().loading` takes a member of a store or request, which the hook creates, in the expression that calls the hook. Write `const posts = usePosts()` first.
+  - A getter or function of a hook result that setup calls, as in `const total = cart.total()`, when the hook itself reads the state during its setup.
+  - `let`, element and field writes with a value that is destructured from a hook result (`const { total } = useCart(); let next = 0; next = total + 1`).
+
+  Fix the internal error `FICT-HIR-RUNTIME-BINDING` for a hook that returns a `$store` of its module when nothing in the file writes this store.
+
+- 747c708: Call a hook once when the expression around it is computed again. `const label = usePrefix() + props.name` and `<p>{usePrefix() + props.name}</p>` called the hook again after setup when the hook had state of its own. That stopped with "Invalid hook call" (`FICT:E_HOOK_OUTSIDE_RENDER`), and the page kept the old text. Setup now runs each of these calls once, in source order, and only the reads of the result are repeated.
+
+  JSX follows the accessors of such a result: `<p>{useCart().total}</p>` kept its first value before, and it is live now. Outside JSX, `const next = useCart().total + 1` still reports `FICT-R006`.
+
+- fa5e146: Report `FICT-R006` when setup keeps a result from a helper that forwards a closure over changing state to a resource. Pass a value to the helper or use `reactive(() => id)` directly at the resource's `read` call.
+- 274f39c: Report `FICT-R005` when a view depends on changing state captured only by a plain request function. Use `users.read(id)` or `users.read(reactive(() => id))` to request each new ID. Plain functions still reach the fetcher unchanged.
+- e7c375a: Skip resource key and getter diagnostics in branches that cannot execute, including short-circuited expressions. Requests behind conditions that may change still receive the usual checks.
+- 03291f2: Check synchronous getters passed to known resources for side effects. Strict builds report `FICT-R006` for `users.read(reactive(() => id++))`, which can repeatedly trigger its own request.
+- ca4b756: Report `FICT-R006` when an optional call, a conditional expression or a selected literal field hides a fresh function key that could restart a resource request on each update. A saved view or a stable function key remains valid.
+- 8c522ce: Read a cursor's previous value before replacing it in assignments like `cursor = cursor.child`. Assigning a variable to itself also preserves its existing references.
+- aaab7a0: Reuse async source checks when compiling long chains of local aliases. Accessor identities, property reads, and conditional branches retain their distinct behavior.
+- 9878fdf: Import compiler request and result types without loading ambient Node declarations. Projects with Node types still check the platform names accepted by the native loader.
+- 1047403: Stop expanding a cursor assignment such as `node = node.next` once its binding cycle repeats. Adding unrelated variables no longer makes the compiler walk more links in that cycle.
+- 2788e50: Check callback escapes through linked objects without enumerating every path around a cycle. Traversing a cursor and writing to a node no longer exhausts the storage analysis budget for ordinary property aliases.
+- d9b67be: Use the declared receiver and argument positions for local methods named `call`, `apply`, or `bind` when checking whether a mutation can invalidate a reactive callback.
+- 8348636: Account for omitted and explicitly undefined arguments when following local function effects. Parameter defaults now use the captured references and earlier arguments selected by that call.
+- e5fcf47: Track writes and escapes through default values in destructured helper parameters when an object property or array element is missing or undefined.
+- 1fc5abe: Reduce allocation when resolving long sequences of local copies. Keep the original lookup order when aliases loop back to an earlier value or pass through a property.
+- 0f343f1: Track references returned by local functions when passed directly to another call. Writes and escapes through the selected fields now invalidate unsafe reactive callbacks just as they do when the result is assigned to a variable first.
+- c4ea002: Keep references captured before a local object or array is replaced. Passing the replacement to a helper no longer exposes the old receiver unless the replacement still shares its contents.
+- 8b51723: Keep callbacks local when a variable that previously pointed to a property or parameter is reassigned. Writes through the previous reference still trigger escape checks.
+- adff265: Bound the analysis of recursive calls that walk several branches of an object. A recursive helper no longer makes unrelated calls expose their arguments. If distinct calls still generate too many paths, the compiler reports `FICT-PASS-BUDGET` before emitting code.
+- a8acdcb: Avoid reporting an escaping callback when a parameter has been replaced with a fresh local container. A reference saved before the replacement still points to the original object.
+- c15e768: Limit the work needed to follow branching chains of local return values. If the compiler cannot complete that analysis within its existing projection budget, it stops with `FICT-PASS-BUDGET`.
+- 1f29617: Preserve the identity of objects read from shallow copies when the copy or one of its fields is later replaced. Callbacks saved through those objects still receive escape checks.
+- ab61a46: Check the object receiving an assignment or `Reflect.set` when diagnosing escaping callbacks. Replacing a local field that held an external reference now stays local. Writes into shared objects reached through shallow copies still receive escape checks.
+- e0512f8: Report invalid identifier escapes, string escapes and numeric separators as source errors when TypeScript lookahead would otherwise drop the diagnostic. Scanning, analysis and compilation now agree on these inputs.
+- 9f91375: Record exported functions and hook-returned functions that synchronously read reactive state as `reader` entries in module metadata schema 3 (`exportsV3`), and fail closed with `FICT-R006` when an importing component or hook stores their call result in setup for a reactive consumer instead of reading them inside JSX, `$memo`, `$effect`, or `untrack`.
+- 7379678: Report `FICT-R005` when an effect or memo first reads state through a helper in a deferred callback or after `await`. Synchronous reads through helpers, getters and array callbacks still count as tracked dependencies.
+- abbc6dd: Preserve state setters in callbacks stored in a derived container. An event handler added with `actions.push({ run: () => count++ })` now updates subscribers when invoked.
+- 4c62757: Keep setup edits that write outside a derived container out of its memo. Strict builds report `FICT-R006` when a consumer would depend on replaying an unsafe edit, including a write inside a helper or a sort comparator.
+- 150a495: Keep marked getters and computed keys live for a local resource accessed through an optional receiver, a constant `'read'` key or a template without substitutions. Preserve short-circuiting and evaluate the original method lookup.
+- be665df: Keep resource views live when a component reads a marked getter through a prop, context, object, class, or function. Both `const data = users.read(reactive(() => id)).data` and early returns on the view's loading state now follow the input. The getter does not subscribe a surrounding effect to the resource's dependencies.
+- 5affeb3: Treat `users['read'](key)` like `users.read(key)` for a known resource. An ordinary field alongside a reactive key is evaluated once, and strict mode checks the key for repeated writes.
+- 1ff9879: Keep resource inputs such as `users.read(id + 1)`, `search.read(toQuery(filters))`, arrays, and object spreads live in components and hooks. A plain object literal tracks each field separately, so changing the ID in `{ id: toKey(id), at: Date.now() }` keeps the original timestamp.
+
+  Strict builds report `FICT-R006` when following a changing argument would repeat a write. Use `untrack(() => value)` for an intentional snapshot.
+
+- 10f9e77: Keep a resource request up to date when a local helper, getter, or synchronous array callback reads a store passed to a hook or imported from another module.
+- af486ff: Report `FICT-R006` when a reactive projection such as `users.read(() => 42).data` can start another request on every update. Store the function or the view in a setup constant to keep the key stable.
+- 8d6389e: Read hook accessors through constant string and number keys while preserving event handlers. Strict builds report `FICT-H002` for unresolved keys in JSX attributes and component children where the receiver could get an accessor in place of its value.
+- 58798aa: Hydrate components and render helpers whose JSX has no single root element. With `return <>{user ? children : <p>Log in</p>}</>`, `<main><Guard>...</Guard></main>` showed its content twice after hydration, or stopped with "Cannot read properties of null". A helper that was called in component children, in a prop or between array items, as in `<Card>Status: {badge()}</Card>`, took over the server nodes in front of it. Components with `<><button onClick$={...}>...</button></>` did not update after they resumed in Preview mode.
+
+  The server puts every such fragment between two comments now, which adds 42 bytes of HTML for each, and the client claims it as one range. Deploy the server and the client build together.
+
+  Content that waits for `$async` data, such as `{user ? <b>{user.name}</b> : null}`, hydrates on runtimes without `AsyncLocalStorage`, too. The edge build of `@fictjs/ssr` left out some markers there, and the element was empty after hydration.
+
+- 9a0ccab: Hydrate JSX that follows other content in a list, and JSX that a function receives. After hydration, their content was missing, appeared twice or stood in the wrong order:
+  - Lists that mix text and JSX, or JSX from several places, when a function returns them: `const highlight = text => split(text).map(part => part.hit ? <mark>{part.text}</mark> : part.text)`. This also applies to `flatMap`, `reduce`, `concat`, `reverse`, spreads and loops that call `push`.
+  - JSX that is passed to a function: `quote(<em>{name}</em>)`, `join(<b>{a}</b>, <i>{b}</i>)`, `each(rows, row => <li>{row.name}</li>)`.
+  - JSX from exported functions, which the compiler cannot follow to where it is inserted.
+
+  Such JSX claims its server nodes when it is inserted. The server's HTML contains more comments for that, so deploy the server and the client build together.
+
+- 0148eab: Hydrate JSX that exists before its place in the page is reached. These shapes showed their content twice, in the wrong order or not at all after hydration:
+  - JSX that setup keeps from a function which the file cannot see through: an imported or returned function, a prop, or a member of a context value. `const badge = renderBadge(user); return <Card>Hello {badge}</Card>` is an example, and so are such values in an object, an array, a branch or a derived `const`, and JSX that a hook returns.
+  - Props that a wrapper tests, splits or passes on: `{props.icon && <span>{props.icon}</span>}`, `const { icon, ...rest } = props` and `<section {...props} />`.
+  - An `ErrorBoundary` whose content fails on the server, in the browser or in both, also in streamed HTML. The fallback appeared twice or next to the content.
+
+  The server puts a comment in front of the fallback of a boundary that failed. Deploy the server and the client build together.
+
+- c9b8deb: Keep `alias.page` live in a resource request when `const alias = state` refers to a hook parameter and another field uses `untrack(() => state.page)`. Only the untracked field keeps its initial value.
+- c79a1c1: Call the accessor for every read of a derived value. An expression that read the same derived value twice, such as `size * size` or `Math.max(size, size)`, compiled the second read as the accessor function itself and rendered `NaN` or function source.
+- 23c5c23: Reduce the native compiler download and installed size on Linux x64 (glibc and musl) and Windows x64. Host and release builds use the same size optimizations.
+- 229ddff: Use the field values at each helper call to decide which destructuring defaults can run. Account for conditional deletion, inherited fields, and fields supplied by aliases or spreads.
+- Trace static reader aliases, store destructuring, local helpers and anonymous default exports. Keep hook readers callable when destructuring them and preserve export names in schema 2 metadata. Keep local values in each memo or effect evaluation and track independent `classList` tokens in DOM templates.
+- 2e667fb: Recognize a resource getter when setup marks the function with `reactive(get)` and passes a const alias to `read`. The same side effect checks now apply to the original function and its aliases.
+- 47bc5a7: Allow `view.refresh()` on an intact resource view created with a reactive key. Refreshing the view does not mutate the state used as its input. Writes through the view's data still undergo mutation checks.
+- 918cc7c: Stop accepting setup code whose result silently stays at its first value under the default `strictGuarantee`. These shapes now stay live or report an error:
+  - Assignments that read the local itself (`let p = n * 60; p = Math.min(p, 100)`), short-circuit and ternary assignments (`active && (cls = 'on')`), and a `const` initialized by an assignment report `FICT-R006`. Returning such a local from a hook no longer crashes the caller in opt-out builds.
+  - Setup edits of arrays, objects, `Set`, `Map` and `Date` run again with the derived container that they edit. Edits that cannot do so report `FICT-R006`, also when the consumer reads the container through another local, a helper function, a class, a factory or a module variable. Caches that return the same value with and without an earlier call are accepted.
+  - `props = { size: 'md', ...props }` reports `FICT-R006`; `props = mergeProps({ size: 'md' }, props)` stays live.
+  - A hook result that the `return` computes from reactive state, or that a reactive condition selects, reports `FICT-H002`. Return a derived `const` instead. `const total = useCart().total` is now live, and an expression that calls a hook and reads its accessor in one step reports `FICT-R006`.
+  - A loop whose head calls a function that reads state follows the rules of a loop that reads it directly: `for (const item of visible()) rows.push(<Row item={item} />)` reports `FICT-R006`, and `for (const item of visible()) total += item.price` stays live in JSX.
+  - A local alias of a callback prop calls the callback (`const run = onRun; run(value)`); it called the prop accessor before in opt-out builds.
+  - A derived value keeps the plain locals that it read during setup, and values that a local function reads from a module `$store` stay live.
+
+- 039874e: Restore earlier JSX attributes when a reactive spread stops providing a property. This works both for derived locals such as `<button disabled {...extra} />` and when a child forwards the spread through its props.
+- 371ad47: Start a resource request without arguments during setup even when the result is initially hidden. Clicking `refresh` before showing the result now adds just one request.
+- 1485978: Track the key and preserve ordinary fields when calling a local resource through a stable method alias, a destructured `read`, or `users.read?.(key)`. Strict builds also detect writes that would run again. Methods that may have been replaced outside the module keep their original arguments.
+- 0f030af: Update every component that reads a context during setup. `const theme = useContext(Theme)` kept its first value when the component was in a list row, in a condition inside an element (`<div>{open && <Panel />}</div>`), in the children that a provider component puts into an element, or created through a variable (`<Is />`). The Provider renders its children again for these components now, as it did for all others. That creates their DOM nodes and state anew, so use `useContextAccessor()` or a `$store` for a value that changes often.
+
+  Keep what setup takes from `useContextAccessor()` live. After `const theme = useContextAccessor(Theme)`, a component kept the first value of `const { color } = theme()`, `const color = theme().color` and `const label = () => theme().name; const text = label()`. The text `{useContextAccessor(Theme)()}` did not update either. The same holds for accessors that a hook creates in its `return` or takes from another hook, as in `const useTheme = () => useContextAccessor(Theme)`. `if (!theme()) return null` is accepted for the accessor of a custom hook and for `createMemo`.
+
+  Report `FICT-R006` when setup keeps what a function or getter of a context value answered, as in `const total = cart.total()`, or a member of a `$store` that is the value. State that only such a function reads does not change the value, so the result stayed at its first value. Call the function in JSX or `$memo`. The Provider or the default value has to be in the same file, and a value that changes together with that state is accepted. The same report now covers functions that a hook takes from another hook, `useCart() ?? empty`, and an accessor that setup creates and reads in one step (`useContextAccessor(Theme)().color`). It checks hooks that are one expression, such as `const useBeta = () => useContext(Flags).beta`, and computed members, too. A hook that returns `theme()` instead of `theme` reports `FICT-H002`.
+
+  Accept `useContext` from `fict/advanced` after an early return and in `$memo` and `$effect`, as from `fict`.
+
 ## 0.38.0
 
 ### Minor Changes

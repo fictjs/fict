@@ -1,5 +1,26 @@
 # @fictjs/ssr
 
+## 0.39.0
+
+### Breaking Changes
+
+- Install `fict` and `@fictjs/runtime` on the 0.39 line. Deploy server HTML, hydration code and any external `fict-stream-runtime.js` together, then refresh cached HTML and stream assets. Suspense patches and compiled fragments now include additional boundary comments.
+
+### Minor Changes
+
+- Use SSR 0.39 with the matching client runtime for fragment hydration and streamed Suspense updates. Resumability and partial prerendering remain Preview features.
+
+### Patch Changes
+
+- 7858e87: Select CommonJS declarations for `require` and ESM declarations for `import` across all typed entry points, including the automatic JSX runtimes. This fixes TypeScript errors in CommonJS projects using Node16 or Node18 module resolution.
+- edd20cd: Keep Suspense fallbacks visible until an entire streamed patch has arrived in observer mode. If you serve `fict-stream-runtime.js` separately, update the asset and refresh its cache before deploying the server.
+- 5a2d781: Expose `canvas` as an optional peer so `createSSRDocument()` can use an application's installed drawing library under strict Yarn Plug'n'Play. SSR still works without `canvas`.
+- 46f28f2: Ship the SSR DOM implementation with a current HTML parser so fresh installs no longer pull in domutils 3. Keep the optional Node canvas integration and the edge entry free of static Node imports.
+- 514efe4: Use `renderToString()` and `renderToStream()` in Web projects without installing Node type declarations. `renderToPipeableStream()` continues to accept Node writable streams and HTTP responses.
+- Updated dependencies [fae2343, a76f601, 5add539, 261d492, 7858e87, 6a2cffc, 9e32d51, 58798aa, 9a0ccab, 0148eab, 3c4d127, 598b731, 40a6144, 1bf9f44, 569ac42, ad12e79, 8994585, 48042d7, f5d019a, 77adac6, dcdfc7f, 2419e42, a2d5efa, 43fef24, a896cd9, f68cac9, ee22c52, 47a0ef8, 13a27e0, 3a3ab9d, 24d0d55, bfe3112, 246d70e, 8ed3f19, 3f040f1, 0f030af]
+  - @fictjs/runtime@0.39.0
+  - fict@0.39.0
+
 ## 0.38.0
 
 ### Minor Changes

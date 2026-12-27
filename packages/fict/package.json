@@ -1,6 +1,6 @@
 {
   "name": "fict",
-  "version": "0.38.0",
+  "version": "0.39.0",
   "description": "Main package for the Fict framework",
   "publishConfig": {
     "access": "public",
@@ -129,7 +129,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@fictjs/runtime": "workspace:^0.38.0"
+    "@fictjs/runtime": "workspace:^0.39.0"
   },
   "devDependencies": {
     "@fictjs/vite-plugin": "workspace:*",
@@ -139,8 +139,8 @@
   "author": "unadlib",
   "license": "MIT",
   "peerDependencies": {
-    "@fictjs/router": "workspace:>=0.38.0",
-    "@fictjs/ssr": "workspace:>=0.38.0"
+    "@fictjs/router": "workspace:>=0.39.0",
+    "@fictjs/ssr": "workspace:>=0.39.0"
   },
   "peerDependenciesMeta": {
     "@fictjs/router": {

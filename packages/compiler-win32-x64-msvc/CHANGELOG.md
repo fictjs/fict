@@ -1,5 +1,12 @@
 # @fictjs/compiler-win32-x64-msvc
 
+## 0.39.0
+
+### Patch Changes
+
+- c58a15f: Ship the native binding that matches this Core compiler release. Generated effects run after mount, and strict compilation reports stale setup values and hook returns. Upgrade the runtime and compiler together and keep optional dependencies enabled so `@fictjs/compiler` installs the binding for your platform.
+- 23c5c23: Reduce the native compiler download and installed size on Linux x64 (glibc and musl) and Windows x64. Host and release builds use the same size optimizations.
+
 ## 0.38.0
 
 ### Minor Changes

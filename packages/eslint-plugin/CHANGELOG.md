@@ -1,5 +1,12 @@
 # @fictjs/eslint-plugin
 
+## 0.39.0
+
+### Patch Changes
+
+- 7858e87: Select CommonJS declarations for `require` and ESM declarations for `import` across all typed entry points, including the automatic JSX runtimes. This fixes TypeScript errors in CommonJS projects using Node16 or Node18 module resolution.
+- c58a15f: Keep the ESLint plugin on the same version as the compiler and runtime for this Core release. Existing rules and recommended settings are unchanged.
+
 ## 0.38.0
 
 ### Minor Changes

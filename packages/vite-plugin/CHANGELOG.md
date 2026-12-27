@@ -1,5 +1,47 @@
 # @fictjs/vite-plugin
 
+## 0.39.0
+
+### Breaking Changes
+
+- Use the 0.39 runtime with the bundled compiler. Strict builds can reject setup snapshots of reactive readers imported from source or from a library with schema 3 metadata. Read the value inside JSX or `$memo`, or use `untrack` for a one-time read.
+
+### Minor Changes
+
+- 02ce1b0: Accept ordinary code under the default `strictGuarantee` and report only code whose output would keep an old value.
+
+  These shapes compile now, because they stay live:
+  - Reactive values and closures passed to functions the compiler does not follow: `formatPrice(props.price)`, `save(user)`, `localStorage.setItem(key, theme)`, `subscribe(() => count)`. `FICT-S002`, `FICT-R002` and the escape form of `FICT-R005` are hints with the severity `info`. Proven primitives report nothing, and the Vite plugin passes on which expressions TypeScript knows to be primitive.
+  - Native element spreads such as `<input {...rest} />`, reads through dynamic keys, and methods whose built-in name only reads (`text.trim()`, `rows.map(...)`). `FICT-J003`, `FICT-H` and `FICT-M` are hints for them.
+  - `$memo` callbacks and derived values that call unknown functions, throw, read `localStorage` or edit containers they create. `FICT-M003` reports visible side effects only.
+  - A top-level `if`, `switch`, loop or `try` that only assigns `let` locals. The locals stay live in JSX, closures, `$memo` and `$effect`, and cleanup code reads their current value.
+  - Helpers of the same file that are called several times, with plain and with reactive arguments.
+  - Other names of a hook result (`const same = cart`) and copies of its members.
+
+  These shapes report an error now, because they show an old or a wrong value:
+  - `FICT-R005`: an `$effect`, `$memo` or `$async` callback reads a state only after an `await` or in a deferred callback, or the comparison of `createSelector` reads it.
+  - `FICT-R006`: setup keeps the result of code that received a closure over state (`const label = format(() => count)`), or of a function taken from a hook result. Use `$memo(() => ...)`, call it in JSX, or take a snapshot with `untrack`.
+  - `FICT-R006`: functions of the same file that store what a closure over state answers, as a cache does, and closures that setup runs after such a function stored them.
+  - `FICT-R006`: values and closures that setup stores in an object or a class instance and reads back through a method.
+  - `FICT-R006`: callbacks that write state into the items they receive, setup statements that repeat or undo a change when they run again, and objects with a one-time reactive field that are passed on as a whole.
+  - `FICT-H002`: a hook result with accessors that is passed on as a whole, as in `<Summary cart={cart} />`. Pass the members, or return a `$store`.
+  - `FICT-M`: in-place changes of state that a hook returned.
+  - `FICT-M003`: a derived declaration that should start a timer, a connection or a subscription, but never runs, because only cleanup code or an event handler reads it: `const timer = setInterval(tick, delay); onDestroy(() => clearInterval(timer))`. Make the call in `$effect`.
+
+  `warningsAsErrors: true` covers warnings but not hints. Name a code to enforce it: `warningLevels: { 'FICT-S002': 'error' }`.
+
+### Patch Changes
+
+- 9f91375: Record exported functions and hook-returned functions that synchronously read reactive state as `reader` entries in module metadata schema 3 (`exportsV3`), and fail closed with `FICT-R006` when an importing component or hook stores their call result in setup for a reactive consumer instead of reading them inside JSX, `$memo`, `$effect`, or `untrack`.
+- 85174d1: Resolve Vite's ESM plugin type correctly in CommonJS TypeScript configurations that use Node16 or Node18 module resolution.
+- 59e044b: Fix Vite 7 development and production builds when pnpm installs `@fictjs/runtime` only as a dependency of `fict`. Projects that install the runtime directly still use the application copy.
+- 62de24b: Report a failed dependency once at its own source location in Vite 8 builds, including nested imports and parser errors.
+- a9ac59a: Let Vite prebundle `@fictjs/testing-library` during development. This fixes missing named exports from CommonJS dependencies such as `aria-query` while keeping the runtime shared with the application.
+- 5e3488f: Use the project's optional `@typescript/typescript6` language service when the main TypeScript package lacks the required API. This restores imported type information for diagnostics such as `FICT-R005` in TypeScript 7 projects with the compatibility package installed.
+- 8adeaaf: Recover dependency transforms after a failed `vite build --watch` with Rolldown 1.0–1.2. The plugin retries its own stale preloads through the bundler so preceding transforms still run.
+- Updated dependencies [02ce1b0, a251fbe, 7a61c53, 2caeef7, fae2343, 747c708, fa5e146, 274f39c, e7c375a, 03291f2, ca4b756, 8c522ce, aaab7a0, 9878fdf, 1047403, 2788e50, d9b67be, 8348636, e5fcf47, 1fc5abe, 0f343f1, c4ea002, 8b51723, adff265, a8acdcb, c15e768, 1f29617, ab61a46, e0512f8, 9f91375, 7379678, abbc6dd, 4c62757, 150a495, be665df, 5affeb3, 1ff9879, 10f9e77, af486ff, 8d6389e, 58798aa, 9a0ccab, 0148eab, c9b8deb, c79a1c1, 23c5c23, 229ddff, 2e667fb, 47bc5a7, 918cc7c, 039874e, 246d70e, 371ad47, 1485978, 3f040f1, 0f030af]
+  - @fictjs/compiler@0.39.0
+
 ## 0.38.0
 
 ### Minor Changes

@@ -1,5 +1,69 @@
 # fict
 
+## 0.39.0
+
+### Breaking Changes
+
+- Recompile with the 0.39 compiler and runtime together. Compiled `$effect` callbacks first run after mount. Compute any values needed in the initial HTML during setup. `createEffect` still runs immediately.
+- Use `resource.invalidate()` to invalidate all keys. Passing `undefined` explicitly now invalidates only the `undefined` key.
+- Forward element events with their `JSX.TargetedEvent` types, handle `null` in ref callbacks, and replace `<portal>` with `createPortal`. An async producer must accept its own result as the next `context.previous`.
+- Upgrade installed Router and SSR peers to 0.39 with the application. Serve HTML and client assets from the same build.
+
+### Minor Changes
+
+- 246d70e: Run `$effect` after the DOM. The first run now starts when the component's DOM is mounted and its refs are set, in one order with `onMount`. After a change, the effect runs again once the DOM shows that change. Before, the first run was part of setup. Refs were empty then, so an effect that starts with `if (!ref.current) return` subscribed to nothing and never ran again.
+
+  What changes for existing code:
+  - State that the first run writes is not part of the first DOM or of synchronously rendered server HTML. It appears right after the mount. Compute such values during setup.
+  - An effect reads the last value that setup gave to a plain local, not the value at the place of the effect.
+  - Effects of suspended content start when the content is shown.
+  - `createEffect`, and setup statements that read state such as `console.log(count)`, still run at once.
+
+  The compiler calls two new runtime helpers, `__fictUsePostEffect` and `createPostEffect`, so update `fict`, `@fictjs/runtime` and the compiler together. Packages that an older compiler built keep running with their old timing.
+
+  `FICT-R005` now also reports an error when an `$effect` reads state only after it found the element of a `ref`, and state decides whether that element is rendered. Read the condition first: `if (!open || !panel.current) return`. For `createEffect`, which runs before the elements exist, it reports every such ref of the component.
+
+- 3f040f1: Correct the public types that rejected documented code under `tsc --strict`.
+  - Event handlers receive `JSX.TargetedEvent`: `currentTarget` has the type of the element with the handler, so `onInput={e => (name = e.currentTarget.value)}` type checks. `target` has it as well for `<input>`, `<textarea>`, the value events of a `<select>` and events that do not bubble. Elsewhere it is an `Element`.
+  - `$async(context => …)` and `createAsyncMemo(context => …)` infer the result of a producer that uses its context.
+  - `JSX.IntrinsicElements` covers the elements, events and attributes of the DOM library, among them `innerHTML`, `dangerouslySetInnerHTML`, `onDoubleClick`, capture and passive handlers, form overrides of submit buttons, SVG and MathML. Optional attributes accept `undefined` with `exactOptionalPropertyTypes`, and `class` and `style` accept `false`.
+  - `Component` and `lazy()` accept props that are declared as an `interface`. `<Fragment key={id}>` type checks. The `reset` argument of an `ErrorBoundary` fallback is always present, and the `fallback` of `Suspense` is optional.
+  - The start function of `useTransition` accepts callbacks with any result.
+
+  `onDoubleClick` now listens to `dblclick`. It listened to an event that no browser dispatches. SVG elements accept every presentation attribute in its React spelling, such as `letterSpacing` and `pointerEvents`.
+
+  Some code needs a change:
+  - A component that calls a handler from element props with a plain DOM event, as in `props.onKeyDown?.(event)` with `event: KeyboardEvent`, declares the event as `JSX.TargetedEvent<HTMLInputElement, KeyboardEvent>`.
+  - `RefCallback` receives `null` when the element is removed, as it always did at run time.
+  - `<portal>` is no longer an element. It never had a meaning; use `createPortal`.
+
+### Patch Changes
+
+- a76f601: Require the results of `$async` and `createAsyncMemo` to be valid inputs to the next run. TypeScript now rejects a producer that expects a string in `context.previous` but returns a number.
+- 5add539: Keep the value an effect read when it writes to its own dependency and another reader commits the change. Cleanup sees a later value only if the effect tracked it again.
+- 261d492: Allow an effect cleanup to read a lazy memo for the first time during unmount, even when the memo was declared after the effect and no `onDestroy` callback was registered.
+- 7858e87: Select CommonJS declarations for `require` and ESM declarations for `import` across all typed entry points, including the automatic JSX runtimes. This fixes TypeScript errors in CommonJS projects using Node16 or Node18 module resolution.
+- 6a2cffc: Isolate eager hydration claims (`hydration-claims.ts`, `hydrate.ts`), SSR marker/form-property reflection (`resumable-host.ts`), and async transition lease tracking (`transition-scope.ts`) behind install-on-use hooks so CSR-only bundles drop unused hydration, SSR, and transition machinery across both Rollup and Rolldown, and deduplicate shared DOM prop/boundary/list/resource runtime paths.
+- 9e32d51: Export the documented `StyleValue`, `CSSStyleObject` and `ClassObject` types from `fict` and `@fictjs/runtime` so applications can type reusable style and class objects.
+- 3c4d127: Keep the previous subscription values for effects waiting behind urgent updates or a thrown error. Their cleanups now see the values they opened, including when disposal happens before the queue resumes.
+- 598b731: Type `onCommand` on JSX elements so handlers can read the command, its source and the target element when using a button with `commandFor`. The declarations also work with TypeScript 5.9.
+- ad12e79: Keep destructured rest props in sync when a JSX spread adds or drops keys or changes which source supplies a prop. Forwarding the rest continues to omit the destructured keys, including in server snapshots.
+- 8994585: Update DOM bindings between client mount effects. If the first effect shows a conditional element, the next effect can use its ref immediately. Synchronous server HTML still reflects setup values.
+- Read a resource's key getter on each cache operation so changing the key selects the correct cached value. Restore reactive reset keys in ErrorBoundary and Suspense.
+- 43fef24: Keep a resource usable when an abort listener or mutation updater invalidates its key or starts a replacement. The earlier read or mutation now leaves the replacement intact.
+- a896cd9: Refetch a resource when nested request arguments change in place under a fixed or computed cache key. A pending response for the old arguments can no longer replace the new result.
+- f68cac9: Keep prefetched data and optimistic updates on the first resource read when the reset value is unchanged. Changing the reset value still triggers a fresh request.
+- ee22c52: Release unowned resource values and keys in `cache.mode: 'none'`, including when an updater or reset getter throws. Optimistic writes still update active readers.
+- 47a0ef8: Keep the original request arguments when another prefetch joins the same pending cache key. A later read now reuses the matching request or fetches the correct data for different inputs.
+- 13a27e0: Apply the same cache policy to resource prefetches and reads. Prefetch now refreshes settled entries after arguments or reset tokens change, respects cached failures, and keeps stale data visible during background revalidation.
+- 3a3ab9d: Export the documented `Resource` type from `fict/plus` and infer the request argument in `key` callbacks under strict TypeScript. Static cache keys keep their existing behavior.
+- 24d0d55: Allow an independent resource read to retry immediately after an uncached failure or a response with zero TTL. A reactive view updating in response to the result can still read it without starting another request.
+- bfe3112: Limit `resource.invalidate(undefined)` to the explicit `undefined` key, just like prefetch and mutation key overrides. Call `resource.invalidate()` with no arguments to clear every key.
+- Updated dependencies [fae2343, a76f601, 5add539, 261d492, 7858e87, 6a2cffc, 9e32d51, 58798aa, 9a0ccab, 0148eab, 3c4d127, 598b731, 40a6144, 1bf9f44, 569ac42, ad12e79, 8994585, 48042d7, f5d019a, 77adac6, dcdfc7f, 2419e42, a2d5efa, 246d70e, 8ed3f19, edd20cd, 5a2d781, 46f28f2, 514efe4, 3f040f1, 0f030af]
+  - @fictjs/router@0.39.0
+  - @fictjs/ssr@0.39.0
+  - @fictjs/runtime@0.39.0
+
 ## 0.38.0
 
 ### Minor Changes

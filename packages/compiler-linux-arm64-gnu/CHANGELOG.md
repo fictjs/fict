@@ -1,5 +1,11 @@
 # @fictjs/compiler-linux-arm64-gnu
 
+## 0.39.0
+
+### Patch Changes
+
+- c58a15f: Ship the native binding that matches this Core compiler release. Generated effects run after mount, and strict compilation reports stale setup values and hook returns. Upgrade the runtime and compiler together and keep optional dependencies enabled so `@fictjs/compiler` installs the binding for your platform.
+
 ## 0.38.0
 
 ### Minor Changes

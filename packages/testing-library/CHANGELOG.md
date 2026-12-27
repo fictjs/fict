@@ -1,5 +1,11 @@
 # @fictjs/testing-library
 
+## 0.39.0
+
+### Minor Changes
+
+- Update the testing examples for Fict 0.39. Pass a hook directly to `renderHook` with `initialProps` and use runtime signals inside `testEffect`. The testing API and supported runtime range are unchanged.
+
 ## 0.38.0
 
 ### Minor Changes

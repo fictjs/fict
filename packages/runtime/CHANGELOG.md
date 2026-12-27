@@ -1,5 +1,118 @@
 # @fictjs/runtime
 
+## 0.39.0
+
+### Breaking Changes
+
+- The 0.39 compiler emits new helpers for post-mount `$effect` callbacks. Install the matching runtime before deploying rebuilt components. An effect that changes its own dependency can run again. Guard writes that would repeat indefinitely.
+- Allow `null` in ref callbacks and use the element's targeted event type when forwarding a handler. An async producer's return type must be valid for the next run's previous value.
+- Refresh server HTML and client bundles together. Hydration now uses additional comment boundaries for fragments and failed fallbacks. Resumability remains a Preview feature.
+
+### Minor Changes
+
+- a2d5efa: Always run an effect again after it writes state that it has read. Before, the second run was lost when anything read the new value before the first run ended, so a `console.log(status)` after `status = 'ready'` changed what the effect did. Signal reads after a write that a nested effect depends on are tracked now, too.
+
+  An effect that writes a value and then uses it does its work twice now. Return after the write to leave the work to the second run. An effect that changes the state in every run, like `count = count + 1; log(count)`, is now stopped by cycle protection.
+
+- 246d70e: Run `$effect` after the DOM. The first run now starts when the component's DOM is mounted and its refs are set, in one order with `onMount`. After a change, the effect runs again once the DOM shows that change. Before, the first run was part of setup. Refs were empty then, so an effect that starts with `if (!ref.current) return` subscribed to nothing and never ran again.
+
+  What changes for existing code:
+  - State that the first run writes is not part of the first DOM or of synchronously rendered server HTML. It appears right after the mount. Compute such values during setup.
+  - An effect reads the last value that setup gave to a plain local, not the value at the place of the effect.
+  - Effects of suspended content start when the content is shown.
+  - `createEffect`, and setup statements that read state such as `console.log(count)`, still run at once.
+
+  The compiler calls two new runtime helpers, `__fictUsePostEffect` and `createPostEffect`, so update `fict`, `@fictjs/runtime` and the compiler together. Packages that an older compiler built keep running with their old timing.
+
+  `FICT-R005` now also reports an error when an `$effect` reads state only after it found the element of a `ref`, and state decides whether that element is rendered. Read the condition first: `if (!open || !panel.current) return`. For `createEffect`, which runs before the elements exist, it reports every such ref of the component.
+
+- 3f040f1: Correct the public types that rejected documented code under `tsc --strict`.
+  - Event handlers receive `JSX.TargetedEvent`: `currentTarget` has the type of the element with the handler, so `onInput={e => (name = e.currentTarget.value)}` type checks. `target` has it as well for `<input>`, `<textarea>`, the value events of a `<select>` and events that do not bubble. Elsewhere it is an `Element`.
+  - `$async(context => …)` and `createAsyncMemo(context => …)` infer the result of a producer that uses its context.
+  - `JSX.IntrinsicElements` covers the elements, events and attributes of the DOM library, among them `innerHTML`, `dangerouslySetInnerHTML`, `onDoubleClick`, capture and passive handlers, form overrides of submit buttons, SVG and MathML. Optional attributes accept `undefined` with `exactOptionalPropertyTypes`, and `class` and `style` accept `false`.
+  - `Component` and `lazy()` accept props that are declared as an `interface`. `<Fragment key={id}>` type checks. The `reset` argument of an `ErrorBoundary` fallback is always present, and the `fallback` of `Suspense` is optional.
+  - The start function of `useTransition` accepts callbacks with any result.
+
+  `onDoubleClick` now listens to `dblclick`. It listened to an event that no browser dispatches. SVG elements accept every presentation attribute in its React spelling, such as `letterSpacing` and `pointerEvents`.
+
+  Some code needs a change:
+  - A component that calls a handler from element props with a plain DOM event, as in `props.onKeyDown?.(event)` with `event: KeyboardEvent`, declares the event as `JSX.TargetedEvent<HTMLInputElement, KeyboardEvent>`.
+  - `RefCallback` receives `null` when the element is removed, as it always did at run time.
+  - `<portal>` is no longer an element. It never had a meaning; use `createPortal`.
+
+### Patch Changes
+
+- fae2343: Keep early returns live wherever their condition comes from. The documented `const user = users.read(id); if (user.loading) return <p>Loading…</p>` failed with `FICT-R006` under the default `strictGuarantee`, and stayed at its first branch in opt-out builds. The same happened with a `$store` that the component creates and with a store or request that a hook returns, whole, in an object or in an array, also from another module. A `return` that chooses, as in `if (loading) return <Spinner />; return error ? <Failure /> : <Page />`, is supported too; it was reported, and opt-out builds kept the first choice or failed with `FICT-OXC-EMIT-CONDITIONAL-RETURN`.
+
+  Do not evaluate a memo again when the only view that reads it renders again. A component that branches on the state of a `query` sent its failed request over and over, and never showed the error.
+
+  Report `FICT-R006` in more places where setup keeps the first value of a hook result:
+  - `const busy = usePosts().loading` takes a member of a store or request, which the hook creates, in the expression that calls the hook. Write `const posts = usePosts()` first.
+  - A getter or function of a hook result that setup calls, as in `const total = cart.total()`, when the hook itself reads the state during its setup.
+  - `let`, element and field writes with a value that is destructured from a hook result (`const { total } = useCart(); let next = 0; next = total + 1`).
+
+  Fix the internal error `FICT-HIR-RUNTIME-BINDING` for a hook that returns a `$store` of its module when nothing in the file writes this store.
+
+- a76f601: Require the results of `$async` and `createAsyncMemo` to be valid inputs to the next run. TypeScript now rejects a producer that expects a string in `context.previous` but returns a number.
+- 5add539: Keep the value an effect read when it writes to its own dependency and another reader commits the change. Cleanup sees a later value only if the effect tracked it again.
+- 261d492: Allow an effect cleanup to read a lazy memo for the first time during unmount, even when the memo was declared after the effect and no `onDestroy` callback was registered.
+- 7858e87: Select CommonJS declarations for `require` and ESM declarations for `import` across all typed entry points, including the automatic JSX runtimes. This fixes TypeScript errors in CommonJS projects using Node16 or Node18 module resolution.
+- 6a2cffc: Isolate eager hydration claims (`hydration-claims.ts`, `hydrate.ts`), SSR marker/form-property reflection (`resumable-host.ts`), and async transition lease tracking (`transition-scope.ts`) behind install-on-use hooks so CSR-only bundles drop unused hydration, SSR, and transition machinery across both Rollup and Rolldown, and deduplicate shared DOM prop/boundary/list/resource runtime paths.
+- 9e32d51: Export the documented `StyleValue`, `CSSStyleObject` and `ClassObject` types from `fict` and `@fictjs/runtime` so applications can type reusable style and class objects.
+- 58798aa: Hydrate components and render helpers whose JSX has no single root element. With `return <>{user ? children : <p>Log in</p>}</>`, `<main><Guard>...</Guard></main>` showed its content twice after hydration, or stopped with "Cannot read properties of null". A helper that was called in component children, in a prop or between array items, as in `<Card>Status: {badge()}</Card>`, took over the server nodes in front of it. Components with `<><button onClick$={...}>...</button></>` did not update after they resumed in Preview mode.
+
+  The server puts every such fragment between two comments now, which adds 42 bytes of HTML for each, and the client claims it as one range. Deploy the server and the client build together.
+
+  Content that waits for `$async` data, such as `{user ? <b>{user.name}</b> : null}`, hydrates on runtimes without `AsyncLocalStorage`, too. The edge build of `@fictjs/ssr` left out some markers there, and the element was empty after hydration.
+
+- 9a0ccab: Hydrate JSX that follows other content in a list, and JSX that a function receives. After hydration, their content was missing, appeared twice or stood in the wrong order:
+  - Lists that mix text and JSX, or JSX from several places, when a function returns them: `const highlight = text => split(text).map(part => part.hit ? <mark>{part.text}</mark> : part.text)`. This also applies to `flatMap`, `reduce`, `concat`, `reverse`, spreads and loops that call `push`.
+  - JSX that is passed to a function: `quote(<em>{name}</em>)`, `join(<b>{a}</b>, <i>{b}</i>)`, `each(rows, row => <li>{row.name}</li>)`.
+  - JSX from exported functions, which the compiler cannot follow to where it is inserted.
+
+  Such JSX claims its server nodes when it is inserted. The server's HTML contains more comments for that, so deploy the server and the client build together.
+
+- 0148eab: Hydrate JSX that exists before its place in the page is reached. These shapes showed their content twice, in the wrong order or not at all after hydration:
+  - JSX that setup keeps from a function which the file cannot see through: an imported or returned function, a prop, or a member of a context value. `const badge = renderBadge(user); return <Card>Hello {badge}</Card>` is an example, and so are such values in an object, an array, a branch or a derived `const`, and JSX that a hook returns.
+  - Props that a wrapper tests, splits or passes on: `{props.icon && <span>{props.icon}</span>}`, `const { icon, ...rest } = props` and `<section {...props} />`.
+  - An `ErrorBoundary` whose content fails on the server, in the browser or in both, also in streamed HTML. The fallback appeared twice or next to the content.
+
+  The server puts a comment in front of the fallback of a boundary that failed. Deploy the server and the client build together.
+
+- 3c4d127: Keep the previous subscription values for effects waiting behind urgent updates or a thrown error. Their cleanups now see the values they opened, including when disposal happens before the queue resumes.
+- 598b731: Type `onCommand` on JSX elements so handlers can read the command, its source and the target element when using a button with `commandFor`. The declarations also work with TypeScript 5.9.
+- 40a6144: Keep a request that JSX reads directly until its expression has the next value. `<h1>{users.read(id).data?.name}</h1>` showed the first user for good. With `cache: { mode: 'none' }`, such a text or list never showed its data, and inside `Suspense` it sent the request without end. What the expression had created, here the view of the request, ended as soon as it returned a text or a list.
+
+  This covers everything that an expression creates while it computes its value, such as `createMemo`, `createEffect` and `onCleanup`. The next evaluation starts before the last one ends, so a request that both of them read is not repeated.
+
+- 1bf9f44: Let the cleanup of an effect read what its last run saw. When one change ran an effect twice, every cleanup got the values from before the change, so `$effect(() => { join(room); return () => leave(room) })` could leave the wrong room. When the change also removed the component, the cleanup got the new values: closing `{selected && <Detail item={selected} />}` threw "Cannot read properties of null" in a cleanup that reads `item.id`.
+- 569ac42: Keep JSX that setup stores in a constant when the page shows it again. It disappeared, or stayed on the page, in these cases:
+  - Two branches share it. In `const header = <h1>Title</h1>; if (loading) return <main>{header}<Spinner /></main>; return <main>{header}<Page /></main>` the header was missing after the first switch.
+  - A fragment is next to a value that changes, as in `const title = <>Hello <b>you</b></>; return <Card>{title}{count}</Card>`.
+  - A condition hides a fragment that got new content after its insertion. The new nodes stayed on the page.
+
+  A stored value is still one piece of DOM: it is at the place that inserted it last, and its bindings keep updating it while no place shows it.
+
+- ad12e79: Keep destructured rest props in sync when a JSX spread adds or drops keys or changes which source supplies a prop. Forwarding the rest continues to omit the destructured keys, including in server snapshots.
+- 8994585: Update DOM bindings between client mount effects. If the first effect shows a conditional element, the next effect can use its ref immediately. Synchronous server HTML still reflects setup values.
+- 48042d7: Move and remove the nodes that a list row has now. A row component whose root changes, for example with `if (user.loading) return <Spinner />`, a condition, a list or a context value, kept the nodes of its first render in the list. When the list then changed its order, the old nodes came back to the page and the current ones stayed at their old place.
+- f5d019a: Render a reactive `dangerouslySetInnerHTML` also where JSX runs without a DOM template, for example with `fineGrainedDom: false` or beside an element whose attributes a later spread can replace. `<div dangerouslySetInnerHTML={{ __html: open ? html : '' }} />` stayed empty there.
+- 77adac6: Let the cleanup of an effect read a prop or a derived value that nothing read before. `$effect(() => { …; return () => onLeave(id) })` got `undefined` for both props when the effect ran again, and threw "onLeave is not a function".
+- dcdfc7f: Let `onDestroy` read a prop or a derived value that nothing read before. `function Row({ id }) { onDestroy(() => release(id)); … }` threw "Cannot read a memo disposed before its first successful evaluation" when the component unmounted.
+- Track reactive reset keys for ErrorBoundary and Suspense. Preserve independent `classList` tokens and write SVG and MathML content through DOM properties. Avoid a descriptor map for ordinary props and release temporary child VNodes while reactive attributes remain mounted.
+- 2419e42: Rebuild server content that does not fit its JSX. A page showed `[object Object]`, lost or repeated content, or stopped with an error when the browser had moved nodes while parsing the server's HTML: `<table><Row /></table>` gets a `<tbody>`, and `<p><List /></p>` ends before the list. HTML without comments, for example from a proxy that minifies it, had the same effect. Some of these cases were not reported either.
+
+  Such an element is now rendered anew, and `onHydrationIssue` reports it. With `strictHydration: true`, hydration throws.
+
+- 8ed3f19: Render dynamic content behind text with `&`, `<` or `>` in the right place on the server. `<p>Q&A {name}</p>` became `<p>QAlice&A </p>` in the HTML of `renderToString` and of streams, and the browser kept that order after hydration. The server's DOM splits text at entities, but the compiled code counted it as one node.
+- 0f030af: Update every component that reads a context during setup. `const theme = useContext(Theme)` kept its first value when the component was in a list row, in a condition inside an element (`<div>{open && <Panel />}</div>`), in the children that a provider component puts into an element, or created through a variable (`<Is />`). The Provider renders its children again for these components now, as it did for all others. That creates their DOM nodes and state anew, so use `useContextAccessor()` or a `$store` for a value that changes often.
+
+  Keep what setup takes from `useContextAccessor()` live. After `const theme = useContextAccessor(Theme)`, a component kept the first value of `const { color } = theme()`, `const color = theme().color` and `const label = () => theme().name; const text = label()`. The text `{useContextAccessor(Theme)()}` did not update either. The same holds for accessors that a hook creates in its `return` or takes from another hook, as in `const useTheme = () => useContextAccessor(Theme)`. `if (!theme()) return null` is accepted for the accessor of a custom hook and for `createMemo`.
+
+  Report `FICT-R006` when setup keeps what a function or getter of a context value answered, as in `const total = cart.total()`, or a member of a `$store` that is the value. State that only such a function reads does not change the value, so the result stayed at its first value. Call the function in JSX or `$memo`. The Provider or the default value has to be in the same file, and a value that changes together with that state is accepted. The same report now covers functions that a hook takes from another hook, `useCart() ?? empty`, and an accessor that setup creates and reads in one step (`useContextAccessor(Theme)().color`). It checks hooks that are one expression, such as `const useBeta = () => useContext(Flags).beta`, and computed members, too. A hook that returns `theme()` instead of `theme` reports `FICT-H002`.
+
+  Accept `useContext` from `fict/advanced` after an early return and in `$memo` and `$effect`, as from `fict`.
+
 ## 0.38.0
 
 ### Minor Changes
