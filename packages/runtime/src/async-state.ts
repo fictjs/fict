@@ -1,8 +1,12 @@
 import {
-  captureTransitionContext,
+  asyncTransitionTracker,
   type TransitionContext,
+  type TransitionLease,
   type TransitionScope,
 } from './transition-scope'
+
+export const ASYNC_CONSUMER_ERROR =
+  '[fict] A pending async value needs a reactive render consumer. Read it in a binding or createAsyncEffect; synchronous component setup cannot resume after a thrown read.'
 
 /** Shared readiness protocol for graph computations and data-policy adapters. */
 const ASYNC_PENDING = /* @__PURE__ */ Symbol.for('fict:async-pending')
@@ -117,63 +121,6 @@ function createPending(flight: Flight): AsyncPending {
   return Object.freeze({ [ASYNC_PENDING]: true as const, generation: flight.generation, then })
 }
 
-interface TransitionLease {
-  readers: number
-  generation: boolean
-  close: (() => void) | undefined
-}
-
-// Repeated visits to an unresolved cache entry must not leave one Promise
-// reaction per departed reader. Share a reaction until the next token waiter.
-function watchTransitions(pending: AsyncPending): Set<TransitionLease> {
-  const leases = new Set<TransitionLease>()
-  const settle = () => {
-    for (const lease of leases) lease.close?.()
-  }
-  void pending.then(settle, settle)
-  return leases
-}
-
-function retainTransition(
-  scope: TransitionScope,
-  transitions: Map<TransitionScope, TransitionLease>,
-  leases: Set<TransitionLease>,
-): TransitionLease {
-  const lease: TransitionLease = {
-    readers: 0,
-    generation: false,
-    close() {
-      lease.close = undefined
-      transitions.delete(scope)
-      leases.delete(lease)
-      release()
-    },
-  }
-  const release = scope.retain(lease.close)
-  transitions.set(scope, lease)
-  leases.add(lease)
-  return lease
-}
-
-function dropReader(lease: TransitionLease): void {
-  if (lease.close && --lease.readers === 0 && !lease.generation) lease.close()
-}
-
-// Hold a single lease directly. Only nested transitions need an array.
-// The owner can keep its cleanup after settlement, so capture neither
-// the original context nor the generation map.
-function releaseReaders(
-  subscriptions: TransitionLease | TransitionLease[] | undefined,
-): () => void {
-  return () => {
-    const current = subscriptions
-    subscriptions = undefined
-    if (Array.isArray(current)) {
-      for (const lease of current) dropReader(lease)
-    } else if (current) dropReader(current)
-  }
-}
-
 export function readAsyncSnapshot<T>(snapshot: AsyncSnapshot<T>): T {
   switch (snapshot.status) {
     case 'ready':
@@ -220,22 +167,19 @@ export class AsyncState<T> {
 
   /** Cache readers may release readiness separately from shared transport. */
   trackTransitions(consumer = false): (() => void) | undefined {
-    const pending = this.current.pending
-    const context = captureTransitionContext()
-    if (!pending || !context) return
-    const transitions = (this.transitions ??= new Map())
-    let subscriptions: TransitionLease[] | undefined
-    for (const scope of context) {
-      const lease =
-        transitions.get(scope) ??
-        retainTransition(scope, transitions, (this.flight!.leases ??= watchTransitions(pending)))
-      if (consumer) {
-        lease.readers++
-        if (context.size === 1) return releaseReaders(lease)
-        ;(subscriptions ??= []).push(lease)
-      } else lease.generation = true
+    if (!asyncTransitionTracker || !this.current.pending) return
+    const flight = this.flight!
+    const target = {
+      pending: this.current.pending,
+      transitions: this.transitions,
+      getLeases: () => flight.leases,
+      setLeases: (leases: Set<TransitionLease>) => {
+        flight.leases = leases
+      },
     }
-    return subscriptions ? releaseReaders(subscriptions) : undefined
+    const release = asyncTransitionTracker(target, consumer)
+    this.transitions = target.transitions
+    return release
   }
 
   begin(retainValue = true): AsyncPending {

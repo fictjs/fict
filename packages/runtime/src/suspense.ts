@@ -1,17 +1,15 @@
-import { isAsyncPending } from './async-state'
-import { isReactive } from './binding'
-import { readBoundaryChildren, rollbackBoundaryAttempt } from './boundary-children'
+import { ASYNC_CONSUMER_ERROR, isAsyncPending } from './async-state'
+import {
+  createBoundaryAttempt,
+  finishBoundaryOutput,
+  initBoundaryMarkers,
+  readBoundaryChildren,
+  rollbackBoundaryAttempt,
+  watchResetKeys,
+} from './boundary-children'
 import { createElement } from './dom'
 import { isCommentLike } from './dom-guards'
-import { createEffect } from './effect'
-import {
-  claimSuspenseRange,
-  hydratedRangeFragment,
-  hydrateRange,
-  withoutHydrationClaims,
-  getPendingHydrationRepairToken,
-  finalizePendingHydrationRepair,
-} from './hydration'
+import { claims } from './hydration-claims'
 import {
   createRootContext,
   destroyRoot,
@@ -20,15 +18,12 @@ import {
   currentRoot,
   handleError,
   handleSuspend,
-  pushRoot,
-  popRoot,
   registerRootCleanup,
   registerSuspenseHandler,
   withRootContext,
   type MountBoundary,
 } from './lifecycle'
 import { insertNodesBefore, removeNodes, toNodeArray } from './node-ops'
-import { resetKeysChanged } from './reset-keys'
 import { createSignal, hasAsyncReadConsumer, registerAsyncSuspension, untrack } from './signal'
 import { captureSSRSession } from './ssr-current'
 import { captureBoundaryStream } from './ssr-stream'
@@ -97,6 +92,7 @@ export function Suspense(props: SuspenseProps): FictNode {
   const stream = captureBoundaryStream?.()
   const runInCapturedSSRSession = captureSSRSession()
   const pending = createSignal(0)
+  const readPending = () => untrack(pending)
   let resolvedOnce = false
   let epoch = 0
   const hostRoot = currentRoot
@@ -162,7 +158,7 @@ export function Suspense(props: SuspenseProps): FictNode {
       previous.cleanup()
       return true
     }
-    if (untrack(() => pending()) > 0) {
+    if (readPending() > 0) {
       // Fallback cleanup can synchronously invalidate the retained view.
       renderView(readFallback(), hostRoot)
       return true
@@ -188,63 +184,36 @@ export function Suspense(props: SuspenseProps): FictNode {
       return
     }
     if (view == null || view === false) {
-      if (initialHydration) {
+      if (claims && initialHydration) {
         initialHydration = false
-        hydrateRange(startMarker.nextSibling, endMarker, markerOwnerDocument, () => {})
+        claims.withHydrationRange(startMarker.nextSibling, endMarker, markerOwnerDocument, () => {})
       }
       return
     }
     const isCurrent = () => !disposed && generation === renderGeneration
     const isMain = parentRoot === boundaryRoot
-
-    const root = createRootContext(parentRoot)
-    // The boundary may replay after its caller's temporary render namespace
-    // has been restored. Keep the namespace captured at boundary creation.
-    root.renderNamespace = boundaryRoot.renderNamespace
-    const prev = pushRoot(root)
-    let nodes: Node[] = []
+    const attempt = createBoundaryAttempt(parentRoot, boundaryRoot)
+    const { root } = attempt
     let boundaryPushed = false
-    let didPopRoot = false
-    let attemptDestroyed = false
     const hydrate = initialHydration
-    const restoreRoot = () => {
-      if (didPopRoot) return
-      popRoot(prev)
-      didPopRoot = true
-    }
-    const destroyAttempt = () => {
-      restoreRoot()
-      if (attemptDestroyed) return
-      attemptDestroyed = true
-      try {
-        destroyRoot(root)
-      } finally {
-        removeNodes(nodes)
-      }
-    }
     try {
       boundaryPushed = stream?.push() ?? false
       if (isMain) renderingMain++
       let output: ReturnType<typeof createElement>
       try {
         initialHydration = false
+        const create = () => createElement(view)
         output = untrack(() =>
-          hydrate
-            ? hydrateRange(startMarker.nextSibling, endMarker, markerOwnerDocument, () =>
-                createElement(view),
-              )
-            : withoutHydrationClaims(() => createElement(view)),
+          claims
+            ? claims.runInRange(hydrate, startMarker, endMarker, markerOwnerDocument, create)
+            : create(),
         )
       } finally {
         if (isMain) renderingMain--
       }
-      nodes = toNodeArray(output, markerOwnerDocument)
-      if (!isCurrent()) {
-        destroyAttempt()
-        return
-      }
-      // Suspended view: child threw a suspense token and was handled upstream.
-      // Avoid replacing existing fallback content; tear down this attempt.
+      let nodes = toNodeArray(output, markerOwnerDocument)
+      attempt.setNodes(nodes)
+      if (!isCurrent()) return attempt.destroy()
       const suspendedAttempt =
         (isMain && graphWaits > 0) ||
         (root.suspended && !root.graphSuspended) ||
@@ -254,55 +223,48 @@ export function Suspense(props: SuspenseProps): FictNode {
           ))
       if (suspendedAttempt) {
         if (isMain && graphWaits > 0) {
-          restoreRoot()
-          cleanup = destroyAttempt
+          attempt.restore()
+          cleanup = attempt.destroy
           activeNodes = nodes
           activeRoot = root
           showGraphFallback()
           return
         }
-        destroyAttempt()
-        return
+        return attempt.destroy()
       }
       const parentNode = endMarker.parentNode as (ParentNode & Node) | null
       if (parentNode) {
         nodes = insertNodesBefore(parentNode, nodes, endMarker, hydrate)
+        attempt.setNodes(nodes)
       }
-      restoreRoot()
+      attempt.restore()
       flushOnMount(root)
-      if (!isCurrent()) {
-        destroyAttempt()
-        return
-      }
+      if (!isCurrent()) return attempt.destroy()
+      cleanup = attempt.destroy
+      activeNodes = nodes
+      activeRoot = isMain ? root : undefined
+      if (isMain) flushDeferredMounts(mountBoundary)
     } catch (err) {
-      rollbackBoundaryAttempt(root, destroyAttempt)
-      if (!handleError(err, { source: 'render' }, hostRoot)) {
-        throw err
-      }
-      return
+      rollbackBoundaryAttempt(root, attempt.destroy)
+      if (!handleError(err, { source: 'render' }, hostRoot)) throw err
     } finally {
-      if (boundaryPushed) {
-        stream?.pop()
-      }
+      if (boundaryPushed) stream?.pop()
     }
-
-    cleanup = destroyAttempt
-    activeNodes = nodes
-    activeRoot = isMain ? root : undefined
-    if (isMain) flushDeferredMounts(mountBoundary)
   }
 
-  const hydratedRange = claimSuspenseRange()
-  const hydrationRepair = hydratedRange ? null : getPendingHydrationRepairToken()
+  const hydratedRange = claims?.claimSuspenseRange() ?? null
+  const {
+    startMarker,
+    endMarker,
+    fragment,
+    repair: hydrationRepair,
+  } = initBoundaryMarkers(
+    hydratedRange,
+    markerOwnerDocument,
+    'fict:suspense-start',
+    'fict:suspense-end',
+  )
   let initialHydration = !!hydratedRange
-  const fragment = markerOwnerDocument.createDocumentFragment()
-  const startMarker =
-    hydratedRange?.start ?? markerOwnerDocument.createComment('fict:suspense-start')
-  const endMarker = hydratedRange?.end ?? markerOwnerDocument.createComment('fict:suspense-end')
-  if (!hydratedRange) {
-    fragment.appendChild(startMarker)
-    fragment.appendChild(endMarker)
-  }
   let cleanup: (() => void) | undefined
   let activeNodes: Node[] = []
   let disposed = false
@@ -327,7 +289,7 @@ export function Suspense(props: SuspenseProps): FictNode {
   }
   const mountBoundary: MountBoundary = {
     parent: hostRoot?.mountBoundary,
-    shouldDefer: () => renderingMain > 0 || !!parked || untrack(() => pending()) > 0,
+    shouldDefer: () => renderingMain > 0 || !!parked || readPending() > 0,
   }
   boundaryRoot.mountBoundary = mountBoundary
 
@@ -339,8 +301,7 @@ export function Suspense(props: SuspenseProps): FictNode {
     try {
       props.onResolve?.()
     } catch (resolveError) {
-      const handled = handleError(resolveError, { source: 'render' }, hostRoot)
-      if (!handled) {
+      if (!handleError(resolveError, { source: 'render' }, hostRoot)) {
         if (stream?.report(resolveError)) return false
         throw resolveError
       }
@@ -349,12 +310,12 @@ export function Suspense(props: SuspenseProps): FictNode {
   }
 
   const isSettledInEpoch = (expectedEpoch: number) =>
-    !disposed && epoch === expectedEpoch && untrack(() => pending()) === 0
+    !disposed && epoch === expectedEpoch && readPending() === 0
 
   const scheduleStreamResolution = (expectedEpoch: number) => {
     stream?.scheduleResolution(
       runInCapturedSSRSession,
-      () => epoch === expectedEpoch && untrack(() => pending()) === 0,
+      () => epoch === expectedEpoch && readPending() === 0,
     )
   }
 
@@ -423,7 +384,7 @@ export function Suspense(props: SuspenseProps): FictNode {
               // Do not include `disposed` here: an outer ErrorBoundary may have
               // handled an onResolve error by disposing this boundary, while the
               // existing stream boundary still needs to settle.
-              if (epoch !== tokenEpoch || untrack(() => pending()) !== 0) return
+              if (epoch !== tokenEpoch || readPending() !== 0) return
               scheduleStreamResolution(tokenEpoch)
             }
           }
@@ -467,23 +428,18 @@ export function Suspense(props: SuspenseProps): FictNode {
       const thenable = isThenable(token) ? token : null
       if (!thenable) return false
 
-      const graphPending = isAsyncPending(token)
-      if (graphPending) {
-        if (!hasAsyncReadConsumer()) {
-          throw new Error(
-            '[fict] A pending async value needs a reactive render consumer. Read it in a binding or createAsyncEffect; synchronous component setup cannot resume after a thrown read.',
-          )
-        }
+      if (isAsyncPending(token)) {
+        if (!hasAsyncReadConsumer()) throw new Error(ASYNC_CONSUMER_ERROR)
         const tokenEpoch = epoch
         const release = registerAsyncSuspension(thenable, () => {
           if (disposed || epoch !== tokenEpoch) return
           graphWaits--
-          pending(Math.max(0, untrack(() => pending()) - 1))
+          pending(Math.max(0, readPending() - 1))
           scheduleGraphReveal(tokenEpoch)
         })
         if (!release) return true
         graphWaits++
-        pending(untrack(() => pending()) + 1)
+        pending(readPending() + 1)
         stream?.suspend()
         // A pending consumer owns its continuation. A branch change or disposal
         // releases its wait even when the original transport never settles.
@@ -498,7 +454,7 @@ export function Suspense(props: SuspenseProps): FictNode {
       const releaseLease = retainSuspenseToken(thenable)
       if (releaseLease) (legacyLeases ??= new Set()).add(releaseLease)
       stream?.suspend()
-      pending(untrack(() => pending()) + 1)
+      pending(readPending() + 1)
       // Directly render fallback instead of using switchView to avoid
       // triggering the effect which would cause duplicate renders
       // The fallback is outside this boundary's capture scope. A fallback
@@ -538,28 +494,17 @@ export function Suspense(props: SuspenseProps): FictNode {
   renderView(readBoundaryChildren(props))
   if (!parked) flushDeferredMounts(mountBoundary)
 
-  if (props.resetKeys !== undefined) {
-    const getter = isReactive(props.resetKeys) ? props.resetKeys : undefined
-    let prev = getter ? getter() : props.resetKeys
-    createEffect(() => {
-      const next = getter ? getter() : props.resetKeys
-      if (resetKeysChanged(prev, next)) {
-        prev = next
-        const resetEpoch = ++epoch
-        revokeReplay()
-        releaseLegacyLeases()
-        graphWaits = 0
-        cleanupParked()
-        pending(0)
-        resolvedOnce = false
-        // Directly render children instead of using switchView
-        renderView(readBoundaryChildren(props))
-        if (isSettledInEpoch(resetEpoch)) stream?.resolve()
-      }
-    })
-  }
+  watchResetKeys(props.resetKeys, () => {
+    const resetEpoch = ++epoch
+    revokeReplay()
+    releaseLegacyLeases()
+    graphWaits = 0
+    cleanupParked()
+    pending(0)
+    resolvedOnce = false
+    renderView(readBoundaryChildren(props))
+    if (isSettledInEpoch(resetEpoch)) stream?.resolve()
+  })
 
-  return hydratedRange
-    ? hydratedRangeFragment(startMarker, endMarker)
-    : finalizePendingHydrationRepair(hydrationRepair, fragment)
+  return finishBoundaryOutput(hydratedRange, hydrationRepair, startMarker, endMarker, fragment)
 }

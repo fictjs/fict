@@ -46,7 +46,7 @@
 
 import { createElement } from './dom'
 import { createRenderEffect } from './effect'
-import { claimNodes, hydrateFragment, isHydratingActive } from './hydration'
+import { claims } from './hydration-claims'
 import {
   createRootContext,
   destroyRoot,
@@ -195,7 +195,7 @@ export function createContext<T>(defaultValue: T): Context<T> {
     // Create DOM structure
     const markerOwnerDocument = hostRoot?.ownerDocument ?? document
     const fragment = markerOwnerDocument.createDocumentFragment()
-    const hydrating = isHydratingActive()
+    const hydrating = !!claims?.active()
     let marker = markerOwnerDocument.createComment('fict:ctx')
     if (!hydrating) fragment.appendChild(marker)
 
@@ -267,29 +267,27 @@ export function createContext<T>(defaultValue: T): Context<T> {
 
       const prev = pushRoot(nextContentRoot)
       let nodes: Node[] = []
-      let didPopRoot = false
+      let popped = false
       const restoreRoot = () => {
-        if (didPopRoot) return
+        if (popped) return
         popRoot(prev)
-        didPopRoot = true
+        popped = true
       }
       try {
-        const output = createElement(children)
-        nodes = toNodeArray(output, nextContentRoot.ownerDocument ?? markerOwnerDocument)
+        nodes = toNodeArray(
+          createElement(children),
+          nextContentRoot.ownerDocument ?? markerOwnerDocument,
+        )
         if (!isCurrent()) {
           removeNodes(nodes)
-          restoreRoot()
-          return
+          return restoreRoot()
         }
         activeNodes = nodes
         const parentNode = marker.parentNode as (ParentNode & Node) | null
-        if (parentNode) {
-          nodes = insertNodesBefore(parentNode, nodes, marker)
-        }
+        if (parentNode) nodes = insertNodesBefore(parentNode, nodes, marker)
         if (!isCurrent()) {
           removeNodes(nodes)
-          restoreRoot()
-          return
+          return restoreRoot()
         }
         activeNodes = nodes
         restoreRoot()
@@ -345,11 +343,11 @@ export function createContext<T>(defaultValue: T): Context<T> {
         untrack(() => renderChildren(children))
       })
 
-      if (hydrating) marker = claimNodes(marker, () => marker) as Comment
+      if (claims && hydrating) marker = claims.claimNodes(marker, () => marker) as Comment
     }
     // Claim children and the trailing provider marker without moving live SSR
     // nodes into a temporary fragment. Later value/children updates use marker.
-    if (hydrating) return hydrateFragment(markerOwnerDocument, initialize)
+    if (claims && hydrating) return claims.hydrateFragment(markerOwnerDocument, initialize)
     initialize()
 
     return fragment
@@ -428,15 +426,5 @@ export function useContextAccessor<T>(context: Context<T>): ContextAccessor<T> {
  * ```
  */
 export function hasContext<T>(context: Context<T>): boolean {
-  let root = activeRoot
-
-  while (root) {
-    const contextMap = contextStorage.get(root)
-    if (contextMap && contextMap.has(context.id)) {
-      return true
-    }
-    root = root.parent
-  }
-
-  return false
+  return !!findContextCell(context.id)
 }

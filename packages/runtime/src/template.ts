@@ -1,6 +1,6 @@
 import { resolveOwnerDocument } from './dom'
 import { isDev } from './environment'
-import { claimNodes, isHydratingActive } from './hydration'
+import { claims } from './hydration-claims'
 import { currentRoot } from './lifecycle'
 import { trackFragment } from './node-ops'
 import { scopeHost } from './resume-context'
@@ -73,8 +73,8 @@ export function template(
   const clone = () => {
     const owner = resolveOwnerDocument()
     const base = templateBase(owner, (nodeByDocument ??= new WeakMap()), html, tag, forceFragment)
-    if (isHydratingActive())
-      return claimNodes(base, () =>
+    if (claims?.active())
+      return claims.claimNodes(base, () =>
         needsImport ? owner.importNode(base, true) : base.cloneNode(true),
       )
     const instance = needsImport ? owner.importNode(base, true) : base.cloneNode(true)

@@ -34,15 +34,7 @@ import { assertValidDOMAttributeName } from './dom-names'
 import { resolveParentRenderNamespace } from './dom-namespace'
 import { createRenderBinding, createRenderTransaction, createTargetBinding } from './effect'
 import { isPropGetter, isNonReactiveFn, isExplicitReactiveFn, reactive } from './function-markers'
-import {
-  claimChildRange,
-  hydrateFragment,
-  getPendingHydrationRepairToken,
-  suppressHydrationClaimsForPendingRepair,
-  finalizePendingHydrationRepair,
-  hydrateRange,
-  isHydratingActive,
-} from './hydration'
+import { claims } from './hydration-claims'
 import { registerInputValueSetter, syncInputValue } from './input-value'
 import {
   createRootContext,
@@ -67,8 +59,8 @@ import {
 import { toNodeArray, removeNodes, insertNodesBefore, takeNode } from './node-ops'
 import { prepareChild } from './prepare-child'
 import { runOutsideComponentRender } from './render-phase'
-import { tryRollback } from './rollback'
 import { scopeHost } from './resume-context'
+import { tryRollback } from './rollback'
 import { batch } from './scheduler'
 import {
   registerSelectDefaultSetter,
@@ -187,9 +179,9 @@ export type EventHandlerTuple = [EventListenerOrEventListenerObject, unknown, st
 
 // Group large sets by the three option bits. Each bucket can reuse the
 // original event name, including user-defined names, without encoding it.
-type NativeListenerIndex = Map<OwnedEvent['key'], Map<string, Invoker>>
+type NativeListenerStore = Invoker | Map<string, Invoker>
 type EventHost = Element & {
-  [EVENT_LISTENER_CACHE]?: Invoker | Invoker[] | NativeListenerIndex | undefined
+  [EVENT_LISTENER_CACHE]?: NativeListenerStore | undefined
 }
 
 interface AssignedRefState {
@@ -623,70 +615,22 @@ function shouldStringifyBooleanAttribute(key: string): boolean {
   )
 }
 
-const EVENT_NAMES_WITH_MODIFIER_SUFFIX = ['GotPointerCapture', 'LostPointerCapture'] as const
-
-function parseModifierSuffixes(
-  suffix: string,
-): { capture: boolean; passive: boolean; once: boolean } | null {
-  let rest = suffix
-  const modifiers = { capture: false, passive: false, once: false }
-  while (rest.length > 0) {
-    if (rest.startsWith('Capture')) {
-      modifiers.capture = true
-      rest = rest.slice('Capture'.length)
-      continue
-    }
-    if (rest.startsWith('Passive')) {
-      modifiers.passive = true
-      rest = rest.slice('Passive'.length)
-      continue
-    }
-    if (rest.startsWith('Once')) {
-      modifiers.once = true
-      rest = rest.slice('Once'.length)
-      continue
-    }
-    return null
-  }
-  return modifiers
-}
-
 export function parseEventNameWithModifiers(eventName: string): {
   eventName: string
   capture: boolean
   passive: boolean
   once: boolean
 } {
-  for (const knownEventName of EVENT_NAMES_WITH_MODIFIER_SUFFIX) {
-    if (!eventName.startsWith(knownEventName)) continue
-    const modifiers = parseModifierSuffixes(eventName.slice(knownEventName.length))
-    if (!modifiers) continue
-    return { eventName: knownEventName, ...modifiers }
+  const match =
+    /^(GotPointerCapture|LostPointerCapture)((?:Capture|Passive|Once)*)$/.exec(eventName) ??
+    /^([\s\S]*?)((?:Capture|Passive|Once)*)$/.exec(eventName)!
+  const tail = match[2]!
+  return {
+    eventName: match[1]!,
+    capture: tail.includes('Capture'),
+    passive: tail.includes('Passive'),
+    once: tail.includes('Once'),
   }
-
-  let baseEventName = eventName
-  const modifiers = { capture: false, passive: false, once: false }
-  let changed = true
-  while (changed) {
-    changed = false
-    if (baseEventName.endsWith('Capture')) {
-      baseEventName = baseEventName.slice(0, -7)
-      modifiers.capture = true
-      changed = true
-    }
-    if (baseEventName.endsWith('Passive')) {
-      baseEventName = baseEventName.slice(0, -7)
-      modifiers.passive = true
-      changed = true
-    }
-    if (baseEventName.endsWith('Once')) {
-      baseEventName = baseEventName.slice(0, -4)
-      modifiers.once = true
-      changed = true
-    }
-  }
-
-  return { eventName: baseEventName, ...modifiers }
 }
 
 export function parseDOMEvent(key: string): { name: string; options?: AddEventListenerOptions } {
@@ -929,14 +873,13 @@ function setElementProperty(el: Element, key: string, value: unknown): void {
 }
 
 function selectOptionValue(option: HTMLOptionElement): string {
-  // A browser supplies the HTML option text algorithm through its value getter.
-  // Server DOMs without option.text need the same script exclusion and ASCII whitespace rules.
   if (option.hasAttribute('value') || typeof option.text === 'string') return option.value
-  function text(node: Node): string {
-    if (node.nodeType === 3) return node.nodeValue ?? ''
-    if ((node as Element).localName === 'script') return ''
-    return Array.from(node.childNodes, text).join('')
-  }
+  const text = (node: Node): string =>
+    node.nodeType === 3
+      ? (node.nodeValue ?? '')
+      : (node as Element).localName === 'script'
+        ? ''
+        : Array.from(node.childNodes, text).join('')
   return text(option)
     .replace(/[\t\n\f\r ]+/g, ' ')
     .replace(/^ | $/g, '')
@@ -944,21 +887,19 @@ function selectOptionValue(option: HTMLOptionElement): string {
 
 function applySelectValue(select: HTMLSelectElement, value: unknown): void {
   if (Array.isArray(value) && (select.multiple || select.hasAttribute('multiple'))) {
-    const values = new Set(value.map(item => String(item)))
+    const values = new Set(value.map(String))
     for (const option of Array.from(select.options)) {
       setOrdinaryElementProperty(option, 'selected', values.has(selectOptionValue(option)))
     }
     return
   }
-  // Trust a conforming platform setter, including for customized options.
-  // Getter-only or duplicate-selecting server DOMs fall through to repair.
   if (
     Reflect.set(select, 'value', value) &&
     (hasOwn.call(select, 'selectedOptions') || select.selectedOptions.length < 2)
   ) {
     return
   }
-  const expected = '' + ((value ?? '') as string)
+  const expected = String(value ?? '')
   const options = Array.from(select.options)
   const matched = options.find(option => selectOptionValue(option) === expected)
   for (const option of options) option.selected = false
@@ -966,51 +907,8 @@ function applySelectValue(select: HTMLSelectElement, value: unknown): void {
   else select.selectedIndex = -1
 }
 
-const serverControlledFields = new WeakSet<Element>()
-
 function setOrdinaryElementProperty(el: Element, key: string, value: unknown): void {
-  if (scopeHost?.isSSR() && el.namespaceURI === 'http://www.w3.org/1999/xhtml') {
-    // These live properties are not consistently reflected by server DOMs
-    // (checked/selected/muted are also deliberately unreflected in browsers).
-    // SSR must encode their initial state in HTML before child setup, notably
-    // so option selection observes a select's multiple attribute.
-    const tag = el.localName
-    if (tag === 'input' || tag === 'textarea') {
-      if (key === 'value') serverControlledFields.add(el)
-      if (key === 'defaultValue') {
-        if (!serverControlledFields.has(el)) {
-          if (tag === 'input') el.setAttribute('value', String(value ?? ''))
-          else el.textContent = String(value ?? '')
-        }
-        return
-      }
-    }
-    let attribute: string | undefined
-    if (tag === 'input' && (key === 'checked' || key === 'defaultChecked')) {
-      attribute = 'checked'
-    } else if (tag === 'option' && (key === 'selected' || key === 'defaultSelected')) {
-      attribute = 'selected'
-    } else if (
-      (tag === 'video' || tag === 'audio') &&
-      (key === 'muted' || key === 'defaultMuted')
-    ) {
-      attribute = 'muted'
-    } else if ((tag === 'input' || tag === 'textarea') && key === 'readOnly') {
-      attribute = 'readonly'
-    } else if ((tag === 'input' || tag === 'select') && key === 'multiple') {
-      attribute = 'multiple'
-    }
-    if (attribute) {
-      // linkedom's option.selected setter deselects siblings even for a
-      // multiple select or a false assignment. Its getter reads the attribute,
-      // so write the initial selection directly and let HTML parsing resolve
-      // single-select defaults in the browser.
-      if (tag !== 'option') (el as unknown as Record<string, unknown>)[key] = value
-      if (value) el.setAttribute(attribute, '')
-      else el.removeAttribute(attribute)
-      return
-    }
-  }
+  if (scopeHost?.setProperty(el, key, value)) return
   ;(el as unknown as Record<string, unknown>)[key] = value
 }
 
@@ -1071,41 +969,28 @@ function applyStyle(
   value: unknown,
   prev: unknown,
 ): unknown {
-  if (typeof value === 'string') {
-    el.style.cssText = value
-    return value
-  }
-
-  // Read each own style once, before changing the DOM. The source may be
-  // mutated in place, so it cannot serve as the next diff's previous value.
+  if (typeof value === 'string') return (el.style.cssText = value)
   const styles: Record<string, unknown> | null =
     value && typeof value === 'object' ? { ...value } : null
-  if (typeof prev === 'string') {
-    el.style.cssText = ''
-  } else if (prev && typeof prev === 'object') {
+  if (typeof prev === 'string') el.style.cssText = ''
+  else if (prev && typeof prev === 'object') {
     for (const key of Object.keys(prev)) {
-      if (!styles || !hasOwn.call(styles, key)) {
-        el.style.removeProperty(normalizeStyleProperty(key))
-      }
+      if (!styles || !hasOwn.call(styles, key)) el.style.removeProperty(normalizeStyleProperty(key))
     }
   }
-
   if (!styles) return value
   for (const prop of Object.keys(styles)) {
     const v = styles[prop]
     const cssProperty = normalizeStyleProperty(prop)
-    if (v == null) {
-      el.style.removeProperty(cssProperty)
-      continue
+    if (v == null) el.style.removeProperty(cssProperty)
+    else {
+      const unitless =
+        typeof v === 'number' && !cssProperty.startsWith('--') ? getUnitlessStyles() : undefined
+      el.style.setProperty(
+        cssProperty,
+        unitless && !unitless.has(prop) && !unitless.has(cssProperty) ? `${v}px` : String(v),
+      )
     }
-    if (typeof v === 'number' && !cssProperty.startsWith('--')) {
-      const unitless = getUnitlessStyles()
-      if (!unitless.has(prop) && !unitless.has(cssProperty)) {
-        el.style.setProperty(cssProperty, `${v}px`)
-        continue
-      }
-    }
-    el.style.setProperty(cssProperty, String(v))
   }
   return styles
 }
@@ -1223,50 +1108,32 @@ function toggleClassKey(node: Element, key: string, value: boolean): void {
  */
 function applyClass(el: Element, value: unknown, prev: unknown): Record<string, boolean> {
   const prevState = (prev && typeof prev === 'object' ? prev : {}) as Record<string, boolean>
-
-  // Handle string value - full replacement
   if (typeof value === 'string') {
     setClassString(el, value)
-    // Clear prev state since we're doing full replacement
     return {}
   }
-
-  // Handle object value - incremental updates
   if (value && typeof value === 'object') {
     const classes = value as Record<string, boolean>
-    const classKeys = Object.keys(classes)
-    const prevKeys = Object.keys(prevState)
-
-    // Remove classes that were true but are now false or missing
-    for (let i = 0, len = prevKeys.length; i < len; i++) {
-      const key = prevKeys[i]!
-      if (!key || key === 'undefined' || classes[key]) continue
-      toggleClassKey(el, key, false)
-      delete prevState[key]
+    for (const key of Object.keys(prevState)) {
+      if (key && key !== 'undefined' && !classes[key]) {
+        toggleClassKey(el, key, false)
+        delete prevState[key]
+      }
     }
-
-    // Add classes that are now true
-    for (let i = 0, len = classKeys.length; i < len; i++) {
-      const key = classKeys[i]!
-      const classValue = !!classes[key]
-      if (!key || key === 'undefined' || prevState[key] === classValue || !classValue) continue
-      toggleClassKey(el, key, true)
-      prevState[key] = classValue
+    for (const key of Object.keys(classes)) {
+      if (key && key !== 'undefined' && classes[key] && !prevState[key]) {
+        toggleClassKey(el, key, true)
+        prevState[key] = true
+      }
     }
-
     return prevState
   }
-
-  // Handle null/undefined - clear all tracked classes
   if (!value) {
     for (const key of Object.keys(prevState)) {
-      if (key && key !== 'undefined') {
-        toggleClassKey(el, key, false)
-      }
+      if (key && key !== 'undefined') toggleClassKey(el, key, false)
     }
     return {}
   }
-
   return prevState
 }
 
@@ -1396,14 +1263,11 @@ export function createChildBinding(
   createElementFn: CreateElementFn,
 ): BindingHandle {
   const ownerDocument = parent.ownerDocument ?? document
-  // The fragment of a hydrating array never reaches the page, and new nodes at the end of a
-  // server element would be removed as extra nodes. Only a repair puts new nodes there.
-  let hydration = claimChildRange(parent)
-  const hydrationRepair = hydration ? null : getPendingHydrationRepairToken()
-  const repairFragment = hydrationRepair ? ownerDocument.createDocumentFragment() : undefined
-  const start =
-    hydration?.start ??
-    (scopeHost?.isSSR() ? ownerDocument.createComment('fict:child-start') : undefined)
+  let hydration = claims?.claimChildRange(parent) ?? null
+  const hydrationRepair = claims && !hydration ? claims.getRepairToken() : null
+  const repairFragment =
+    claims && hydrationRepair ? ownerDocument.createDocumentFragment() : undefined
+  const start = hydration?.start ?? scopeHost?.childStart(ownerDocument)
   const marker = hydration?.end ?? ownerDocument.createComment('fict:child')
   if (!hydration) {
     const target = repairFragment ?? parent
@@ -1412,7 +1276,7 @@ export function createChildBinding(
   }
   const hostRoot = activeRoot
   const reconciler = createVNodeReconciler(createElementFn, hostRoot, ownerDocument)
-  let initializingHydration = !!hydration
+  let initializingHydration = !!(claims && hydration)
   let disposed = false
   let activeRelease: Cleanup | undefined
   interface Preparation {
@@ -1437,12 +1301,7 @@ export function createChildBinding(
   }
   const releaseHydration = () => {
     if (!hydration) return
-    let node = hydration.start.nextSibling
-    while (node && node !== hydration.end) {
-      const next = node.nextSibling
-      node.parentNode?.removeChild(node)
-      node = next
-    }
+    claims?.releaseRange(hydration.start, hydration.end)
     hydration = null
   }
   const prepare = (): Preparation => {
@@ -1459,15 +1318,10 @@ export function createChildBinding(
           work.plan = untrack(() => reconciler.prepare(value))
           pendingRoot = replaceValueRoot(pendingRoot, null)
         }
-        if (initializingHydration && hydration) {
-          // Helpers may claim DOM during evaluation; keep evaluation and instance
-          // preparation in one hydration cursor, without moving claimed nodes.
-          hydrateRange(hydration.start.nextSibling, marker, ownerDocument, () =>
-            hydrateFragment(ownerDocument, evaluate),
-          )
+        if (claims && initializingHydration && hydration) {
+          claims.hydrateChildRange(hydration.start.nextSibling, marker, ownerDocument, evaluate)
         } else evaluate()
       })
-      // Disposal can run synchronously from a getter, ref or component setup.
       if (disposed || isRootDisposed(hostRoot)) release(work)
       return work
     } catch (error) {
@@ -1504,7 +1358,8 @@ export function createChildBinding(
       }
     }
   }
-  const restoreHydration = suppressHydrationClaimsForPendingRepair(hydrationRepair)
+  const restoreHydration =
+    claims && hydrationRepair ? claims.suppressClaims(hydrationRepair) : undefined
   try {
     dispose = createRenderBinding(prepare, work => {
       if (prepared === work) prepared = undefined
@@ -1513,7 +1368,7 @@ export function createChildBinding(
         return
       }
       activeRelease?.()
-      const hydrating = initializingHydration && !!hydration
+      const hydrating = !!(claims && initializingHydration && hydration)
       if (!hydrating) releaseHydration()
       hydration = null
       const plan = work.plan
@@ -1524,7 +1379,6 @@ export function createChildBinding(
       try {
         reconciler.commit(plan, marker, hydrating)
         work.plan = undefined
-        // An empty value can have a view that changes it later, see `replaceValueRoot`.
         if (disposed || !(plan.blocks.length || work.root.cleanups.length)) {
           release(work)
           return
@@ -1533,8 +1387,6 @@ export function createChildBinding(
         flushOnMount(work.root)
         return releaseEvaluation
       } catch (error) {
-        // A cleanup or mount callback can throw after DOM commit. Current props
-        // may still depend on memos created during preparation; retain their owner.
         if (plan.committed && plan.blocks.length && !disposed) {
           work.plan = undefined
           activeRelease = releaseEvaluation
@@ -1545,16 +1397,15 @@ export function createChildBinding(
         throw error
       }
     })
-    restoreHydration()
-    if (repairFragment) finalizePendingHydrationRepair(hydrationRepair, repairFragment)
+    restoreHydration?.()
+    if (claims && repairFragment) claims.repair(hydrationRepair, repairFragment)
   } catch (error) {
     tryRollback(cleanup, undefined)
     throw error
   } finally {
-    restoreHydration()
+    restoreHydration?.()
     initializingHydration = false
   }
-  // Nested ranges can be replaced many times during one host lifetime.
   registerManagedEffectCleanup(cleanup)
   return { marker, dispose: cleanup }
 }
@@ -1681,16 +1532,14 @@ function globalEventHandler(e: Event): void {
       })
       if (e.cancelBubble) return false
     }
-    // Handle shadow DOM host retargeting
     const shadowHost = (node as unknown as ShadowRoot).host
+    const targetNode = asEventNode(e.target)
     if (
       shadowHost &&
       typeof shadowHost !== 'string' &&
       !(shadowHost as Element)._$host &&
-      (() => {
-        const targetNode = asEventNode(e.target)
-        return targetNode ? node.contains(targetNode) : false
-      })()
+      targetNode &&
+      node.contains(targetNode)
     ) {
       retargetEvent(e, shadowHost as EventTarget)
     }
@@ -2052,23 +1901,6 @@ function nativeEventFlags(options?: boolean | AddEventListenerOptions): number {
   )
 }
 
-// Keep one listener directly on its host. Small sets can use a bounded
-// scan instead of a Map per element. Larger sets need indexed lookup.
-const MAX_INLINE_LISTENERS = 16
-
-function indexNativeListener(table: NativeListenerIndex, listener: Invoker): void {
-  const entry = listener[EVENT_CLEANUPS]
-  const { key } = entry
-  let events = table.get(key)
-  if (!events) table.set(key, (events = new Map()))
-  events.set(entry.eventName, listener)
-}
-
-function matchesListener(listener: Invoker, name: string, flags: number): boolean {
-  const entry = listener[EVENT_CLEANUPS]
-  return entry.key === flags && entry.eventName === name
-}
-
 // Return the current registration. An omitted next value only reads it,
 // null removes it, and an invoker replaces it before host callbacks run.
 function nativeListenerSlot(
@@ -2083,46 +1915,27 @@ function nativeListenerSlot(
     if (next) node[EVENT_LISTENER_CACHE] = next
     return
   }
+  const slotKey = `${flags}:${name}`
   if (typeof store === 'function') {
-    if (!matchesListener(store, name, flags)) {
-      if (next) node[EVENT_LISTENER_CACHE] = [store, next]
+    const entry = store[EVENT_CLEANUPS]
+    if (entry.key !== flags || entry.eventName !== name) {
+      if (next) {
+        node[EVENT_LISTENER_CACHE] = new Map<string, Invoker>([
+          [`${entry.key}:${entry.eventName}`, store],
+          [slotKey, next],
+        ])
+      }
       return
     }
-    if (expected && store[EVENT_CLEANUPS] !== expected) return
+    if (expected && entry !== expected) return
     if (next !== undefined) node[EVENT_LISTENER_CACHE] = next ?? undefined
     return store
   }
-  if (Array.isArray(store)) {
-    for (let i = store.length - 1; i >= 0; i--) {
-      const previous = store[i]!
-      if (!matchesListener(previous, name, flags)) continue
-      if (expected && previous[EVENT_CLEANUPS] !== expected) return
-      if (next) store[i] = next
-      else if (next === null) {
-        // The DOM and root cleanup list own order, the cache only indexes.
-        const last = store.pop()!
-        if (i < store.length) store[i] = last
-        if (store.length === 1) node[EVENT_LISTENER_CACHE] = store[0]
-      }
-      return previous
-    }
-    if (next) {
-      store.push(next)
-      if (store.length > MAX_INLINE_LISTENERS) {
-        const table: NativeListenerIndex = new Map()
-        for (const fn of store) indexNativeListener(table, fn)
-        node[EVENT_LISTENER_CACHE] = table
-      }
-    }
-    return
-  }
-  const events = store.get(flags)
-  const previous = events?.get(name)
+  const previous = store.get(slotKey)
   if (expected && previous?.[EVENT_CLEANUPS] !== expected) return
-  if (next) indexNativeListener(store, next)
-  else if (next === null && events) {
-    events.delete(name)
-    if (!events.size) store.delete(flags)
+  if (next) store.set(slotKey, next)
+  else if (next === null) {
+    store.delete(slotKey)
     if (!store.size) node[EVENT_LISTENER_CACHE] = undefined
   }
   return previous
@@ -2592,7 +2405,7 @@ export function assignProps(
 /**
  * Assign a single prop to a node.
  */
-function assignProp(
+export function assignProp(
   node: Element,
   prop: string,
   value: unknown,
@@ -2600,45 +2413,28 @@ function assignProp(
   namespace: boolean | 'mathml',
   skipRef: boolean,
   props: Record<string, unknown>,
+  directAttribute = false,
 ): unknown {
   const isSVG = namespace === true
   const isForeign = isSVG || namespace === 'mathml'
-  // Style handling
   if (prop === 'style' || prop === 'prop:style') {
     return applyStyle(node as Element & { style: CSSStyleDeclaration }, value, prev)
   }
-
-  // classList handling
-  if (prop === 'classList') {
-    return applyClass(node, value, prev)
-  }
-
-  // Class/className handling
+  if (prop === 'classList') return applyClass(node, value, prev)
   if (prop === 'class' || prop === 'className') {
-    if (value == null) {
-      node.removeAttribute('class')
-    } else {
-      setClass(node, value as string | Record<string, boolean>)
-    }
+    if (value == null) node.removeAttribute('class')
+    else setClass(node, value as string | Record<string, boolean>)
     return value
   }
-
   if (prop === 'dangerouslySetInnerHTML') {
     if (value != null || prev !== undefined) setProp(node, prop, value)
     return value
   }
-
-  // Ref handling
   if (prop === 'ref') {
-    if (value === prev) return prev
-    if (!skipRef) {
-      updateAssignedRefBinding(node, value)
-    }
+    if (value !== prev && !skipRef) updateAssignedRefBinding(node, value)
     return value
   }
-
-  // Event handling: on:eventname
-  if (prop.slice(0, 3) === 'on:') {
+  if (prop.startsWith('on:')) {
     const eventName = prop.slice(3)
     const listener = value != null && typeof value !== 'string'
     if (!listener) removeStoredEventListener(node, eventName)
@@ -2653,49 +2449,38 @@ function assignProp(
     }
     return value
   }
-
-  // Capture event handling: oncapture:eventname
-  if (prop.slice(0, 10) === 'oncapture:') {
-    const eventName = prop.slice(10)
+  if (prop.startsWith('oncapture:')) {
     assignEventListener(
       node,
-      eventName,
+      prop.slice(10),
       value as EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
       false,
       true,
     )
     return value
   }
-
-  // Standard event handling: onClick, onInput, etc.
   if (isStandardEventKey(prop)) {
-    const { name: eventName, options } = parseDOMEvent(prop)
+    const { name, options } = parseDOMEvent(prop)
     assignEventListener(
       node,
-      eventName,
+      name,
       value as EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
-      !options && DelegatedEvents.has(eventName),
+      !options && DelegatedEvents.has(name),
       options,
     )
     return value
   }
-
-  // Explicit attribute: attr:name
-  if (prop.slice(0, 5) === 'attr:') {
-    const attributeName = prop.slice(5)
-    writeDOMAttribute(node, attributeName, attributeValue(attributeName, value), false)
-    syncFormAttribute(node, attributeName)
+  if (prop.startsWith('attr:')) {
+    const attrName = prop.slice(5)
+    writeDOMAttribute(node, attrName, attributeValue(attrName, value), false)
+    syncFormAttribute(node, attrName)
     return value
   }
-
-  // Explicit boolean attribute: bool:name
-  if (prop.slice(0, 5) === 'bool:') {
+  if (prop.startsWith('bool:')) {
     setBooleanAttribute(node, prop.slice(5), value)
     return value
   }
-
-  // Explicit property: prop:name
-  if (prop.slice(0, 5) === 'prop:') {
+  if (prop.startsWith('prop:')) {
     setProperty(node, prop.slice(5), value)
     return value
   }
@@ -2736,7 +2521,26 @@ function assignProp(
   const attrName =
     (!isForeign || prop === 'htmlFor') && hasOwn.call(Aliases, prop) ? Aliases[prop]! : prop
   const namespaced = resolveNamespacedAttribute(attrName)
-  writeDOMAttribute(node, attrName, attributeValue(attrName, value, !!namespaced), true, namespaced)
+  if (
+    directAttribute &&
+    !namespaced &&
+    value != null &&
+    typeof value !== 'boolean' &&
+    typeof value !== 'string' &&
+    typeof value !== 'number' &&
+    attrName in node
+  ) {
+    assertValidDOMAttributeName(attrName)
+    ;(node as unknown as Record<string, unknown>)[attrName] = value
+  } else {
+    writeDOMAttribute(
+      node,
+      attrName,
+      attributeValue(attrName, value, !!namespaced),
+      !directAttribute || !!namespaced,
+      namespaced,
+    )
+  }
   if (!namespaced) syncFormAttribute(node, attrName)
   return value
 }
@@ -2830,13 +2634,12 @@ export function createPortal(
 
   let stop: Cleanup | undefined
   const inactive = () => disposed || isRootDisposed(parentRoot)
-  const portalDispose = () => {
+  const dispose = () => {
     if (disposed) return
     disposed = true
     if (parentRoot?.destroyCallbacks && !isRootDisposed(parentRoot)) {
-      const callbacks = parentRoot.destroyCallbacks
-      const index = callbacks.indexOf(portalDispose)
-      if (index >= 0) callbacks.splice(index, 1)
+      const index = parentRoot.destroyCallbacks.indexOf(dispose)
+      if (index >= 0) parentRoot.destroyCallbacks.splice(index, 1)
     }
     try {
       stop?.()
@@ -2849,25 +2652,19 @@ export function createPortal(
     }
   }
 
-  // Collect siblings without appending them to a temporary fragment. Existing
-  // DOM belongs to its current parent until the portal starts inserting it.
-  const prepare = (value: FictNode): Node[] => {
-    if (publicSignature && Array.isArray(value) && !isHydratingActive()) {
-      return value.flatMap(item =>
-        item == null ||
-        typeof item === 'boolean' ||
-        (typeof item === 'function' && !isReactive(item))
-          ? []
-          : prepare(item),
-      )
-    }
-    return toNodeArray(create(value), markerOwnerDocument)
-  }
+  const prepare = (value: FictNode): Node[] =>
+    publicSignature && Array.isArray(value) && !claims?.active()
+      ? value.flatMap(item =>
+          item == null ||
+          typeof item === 'boolean' ||
+          (typeof item === 'function' && !isReactive(item))
+            ? []
+            : prepare(item),
+        )
+      : toNodeArray(create(value), markerOwnerDocument)
 
-  // Initial refs and mounts run inside the transaction. The owner must be
-  // able to cancel the remaining callbacks before the transaction returns.
-  if (inactive()) portalDispose()
-  else if (parentRoot) (parentRoot.destroyCallbacks ??= []).push(portalDispose)
+  if (inactive()) dispose()
+  else if (parentRoot) (parentRoot.destroyCallbacks ??= []).push(dispose)
 
   try {
     stop = createRenderTransaction(() => {
@@ -2882,11 +2679,9 @@ export function createPortal(
         const output = render()
         if (inactive()) return
         const next = output == null || output === false ? [] : untrack(() => prepare(output))
-        // Until the previous cleanup succeeds, rollback only owns the root.
         clearCurrentContent()
         if (inactive() || !marker.parentNode) return
-        nodes = next
-        nodes = insertNodesBefore(marker.parentNode, nodes, marker)
+        nodes = insertNodesBefore(marker.parentNode, next, marker)
         if (inactive()) return
         currentNodes = nodes
         currentRoot = root
@@ -2903,14 +2698,11 @@ export function createPortal(
       }
     })
   } catch (error) {
-    tryRollback(portalDispose, undefined)
+    tryRollback(dispose, undefined)
     throw error
   }
 
-  return {
-    marker,
-    dispose: portalDispose,
-  }
+  return { marker, dispose }
 }
 
 // DOM utility functions are imported from './node-ops' to avoid duplication

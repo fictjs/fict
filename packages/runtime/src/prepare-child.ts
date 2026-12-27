@@ -1,4 +1,4 @@
-import { claims } from './hydration'
+import { claims } from './hydration-claims'
 import { currentRoot } from './lifecycle'
 import { scopeHost } from './resume-context'
 

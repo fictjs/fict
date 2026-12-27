@@ -297,6 +297,7 @@ const defaultCacheOptions: Required<ResourceCacheOptions> = {
 }
 
 const STRUCTURAL_KEY_PREFIX = '\u0000fict:args:'
+const hasOwn = Object.prototype.hasOwnProperty
 
 /**
  * Deterministic serialization for plain-data args (sorted object keys).
@@ -306,61 +307,42 @@ const STRUCTURAL_KEY_PREFIX = '\u0000fict:args:'
 function stableStringify(value: unknown, seen: WeakSet<object>): string {
   if (value === null) return 'null'
   if (value === undefined) return 'undefined'
-  if (typeof value === 'string') return `string:${JSON.stringify(value)}`
-  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
-    // String already distinguishes NaN and both infinities. Keep the signed key
-    // for positive infinity and preserve negative zero across conversions.
+  const type = typeof value
+  if (type === 'string') return `string:${JSON.stringify(value)}`
+  if (type === 'number' || type === 'boolean' || type === 'bigint') {
     const key = Object.is(value, -0) ? '-0' : value === Infinity ? '+Infinity' : String(value)
-    return `${typeof value}:${key}`
+    return `${type}:${key}`
   }
-  if (typeof value !== 'object') {
-    throw new Error('non-serializable')
-  }
-  if (seen.has(value)) throw new Error('cyclic')
-  seen.add(value)
+  if (type !== 'object' || seen.has(value as object)) throw 0
+  const obj = value as object
+  seen.add(obj)
   try {
-    if (Object.getOwnPropertySymbols(value).length > 0) {
-      throw new Error('non-serializable')
-    }
-    if (Array.isArray(value)) {
-      const arrayKeys = Object.keys(value)
-      if (
-        arrayKeys.some(key => {
-          const index = Number(key)
-          return (
-            !Number.isInteger(index) || index < 0 || index >= value.length || String(index) !== key
-          )
-        })
-      ) {
-        throw new Error('non-serializable')
+    if (Object.getOwnPropertySymbols(obj).length) throw 0
+    if (Array.isArray(obj)) {
+      for (const key of Object.keys(obj)) {
+        const index = Number(key)
+        if (!Number.isInteger(index) || index < 0 || index >= obj.length || String(index) !== key)
+          throw 0
       }
       const items: string[] = []
-      for (let i = 0; i < value.length; i++) {
-        items.push(
-          Object.prototype.hasOwnProperty.call(value, i)
-            ? stableStringify(value[i], seen)
-            : 'array-hole',
-        )
+      for (let i = 0; i < obj.length; i++) {
+        items.push(hasOwn.call(obj, i) ? stableStringify(obj[i], seen) : 'array-hole')
       }
       return `array:[${items.join(',')}]`
     }
-    const proto = Object.getPrototypeOf(value)
-    if (proto !== Object.prototype && proto !== null) throw new Error('non-plain')
-    const keys = Object.keys(value).sort()
+    const proto = Object.getPrototypeOf(obj)
+    if (proto !== Object.prototype && proto !== null) throw 0
+    const record = obj as Record<string, unknown>
     return (
       (proto === null ? 'null-object:{' : 'object:{') +
-      keys
-        .map(
-          key =>
-            JSON.stringify(key) +
-            ':' +
-            stableStringify((value as Record<string, unknown>)[key], seen),
-        )
+      Object.keys(record)
+        .sort()
+        .map(key => `${JSON.stringify(key)}:${stableStringify(record[key], seen)}`)
         .join(',') +
       '}'
     )
   } finally {
-    seen.delete(value)
+    seen.delete(obj)
   }
 }
 
@@ -426,35 +408,34 @@ export function resource<T, Args = void>(
     | ((ctx: { signal: AbortSignal }, args: Args) => Promise<T>)
     | ResourceOptions<T, Args>,
 ): Resource<T, Args> {
-  const fetcher = typeof optionsOrFetcher === 'function' ? optionsOrFetcher : optionsOrFetcher.fetch
-  const useSuspense = typeof optionsOrFetcher === 'object' && !!optionsOrFetcher.suspense
-  const cacheOptions: ResourceCacheOptions =
-    typeof optionsOrFetcher === 'object' ? (optionsOrFetcher.cache ?? {}) : {}
-  const resolvedCacheOptions = { ...defaultCacheOptions, ...cacheOptions }
+  const opts = typeof optionsOrFetcher === 'object' ? optionsOrFetcher : undefined
+  const fetcher = opts
+    ? opts.fetch
+    : (optionsOrFetcher as (ctx: { signal: AbortSignal }, args: Args) => Promise<T>)
+  const useSuspense = !!opts?.suspense
+  const { mode, scope, ttlMs, staleWhileRevalidate, cacheErrors, maxEntries } = {
+    ...defaultCacheOptions,
+    ...opts?.cache,
+  }
+  const isNoCache = mode === 'none'
+  const finiteTtl = Number.isFinite(ttlMs)
+  const finiteMax = Number.isFinite(maxEntries) && maxEntries > 0
   type Cache = Map<unknown, ResourceEntry<T>>
   type SSRSession = NonNullable<ReturnType<typeof __fictGetCurrentSSRSession>>
 
   const sharedCache: Cache = new Map()
   const requestCaches = new WeakMap<SSRSession, Cache>()
+  const bumpVersion = (entry: ResourceEntry<T>) => entry.version(untrack(entry.version) + 1)
+  const expire = (entry: ResourceEntry<T>) => {
+    entry.expiresAt = Date.now() - 1
+  }
 
   const resolveCache = (): Cache => {
+    if (scope === 'shared') return sharedCache
     const session = __fictGetCurrentSSRSession()
-    if (resolvedCacheOptions.scope === 'shared') {
-      return sharedCache
-    }
-
-    if (!session) {
-      // An active SSR render without a visible session means its async carrier
-      // was lost or is unavailable (for example in an edge fallback). Never
-      // fall back to process-wide memory for the default request scope.
-      return __fictIsSSRSessionActive() ? new Map() : sharedCache
-    }
-
+    if (!session) return __fictIsSSRSessionActive() ? new Map() : sharedCache
     let requestCache = requestCaches.get(session)
-    if (!requestCache) {
-      requestCache = new Map()
-      requestCaches.set(session, requestCache)
-    }
+    if (!requestCache) requestCaches.set(session, (requestCache = new Map()))
     return requestCache
   }
 
@@ -462,7 +443,6 @@ export function resource<T, Args = void>(
   const readArgs = (argsAccessor: (() => Args) | Args): Args => {
     if (isReactive(argsAccessor)) return (argsAccessor as () => Args)()
     if (isDev && !warnedPlainGetter && typeof argsAccessor === 'function') {
-      // An unmarked function is the argument value itself, not a getter.
       warnedPlainGetter = true
       console.warn(
         '[fict] resource read() or mutate() received a function that is not reactive(); it is passed to the fetcher as the argument value. Wrap a live getter with reactive(() => args), or pass the arguments object.',
@@ -471,51 +451,35 @@ export function resource<T, Args = void>(
     return argsAccessor as Args
   }
 
-  const hasCustomKey = typeof optionsOrFetcher === 'object' && optionsOrFetcher.key !== undefined
-
-  // An argument object (including a store) may change in place. Comparing
-  // that object with itself on the next read would lose the previous input.
-  // The default cache key already captures this information.
+  const customKey = opts?.key
+  const hasCustomKey = customKey !== undefined
   const captureArgsKey = (args: Args) => (hasCustomKey ? structuralArgsKey(args) : undefined)
-
-  const computeKey = (argsValue: Args): unknown => {
-    if (hasCustomKey) {
-      const key = (optionsOrFetcher as ResourceOptions<T, Args>).key
-      return structuralArgsKey(
-        typeof key === 'function' ? (key as (args: Args) => unknown)(argsValue) : key,
-      )
-    }
-    return structuralArgsKey(argsValue)
-  }
+  const computeKey = (argsValue: Args): unknown =>
+    structuralArgsKey(
+      hasCustomKey
+        ? typeof customKey === 'function'
+          ? (customKey as (args: Args) => unknown)(argsValue)
+          : customKey
+        : argsValue,
+    )
 
   const readResetToken = (): unknown => {
-    if (typeof optionsOrFetcher !== 'object') return undefined
-    const reset = optionsOrFetcher.reset
-    if (isReactive(reset)) {
-      return (reset as () => unknown)()
-    }
-    return reset
+    const reset = opts?.reset
+    return isReactive(reset) ? (reset as () => unknown)() : reset
   }
 
   const evictOverflowEntries = (cache: Cache, protectedEntry?: ResourceEntry<T>) => {
-    const maxEntries = resolvedCacheOptions.maxEntries
-    if (!Number.isFinite(maxEntries) || maxEntries <= 0) return
-    if (cache.size <= maxEntries) return
+    if (!finiteMax || cache.size <= maxEntries) return
     for (const [entryKey, entry] of cache) {
       if (cache.size <= maxEntries) break
-      // Never evict entries with work in progress.
       if (entry === protectedEntry || entry.inFlight || entry.publishing !== undefined) continue
       cache.delete(entryKey)
-      // Settled entries have no transport or upstream subscriptions to release.
-      // Existing readers still own their snapshot, including a cached error;
-      // removing lookup ownership must not turn that snapshot into disposed data.
     }
   }
 
   const ensureEntry = (cache: Cache, key: unknown): ResourceEntry<T> => {
     let state = cache.get(key)
     if (state) {
-      // Refresh recency so eviction drops the least-recently-used entries.
       cache.delete(key)
       cache.set(key, state)
       return state
@@ -533,7 +497,7 @@ export function resource<T, Args = void>(
       publishing: undefined,
       inFlight: undefined,
     }
-    if (resolvedCacheOptions.mode === 'none') {
+    if (isNoCache) {
       const entry = state
       let owners = 0
       entry.retain = () => {
@@ -543,8 +507,6 @@ export function resource<T, Args = void>(
           if (released) return
           released = true
           if (--owners) return
-          // An abort listener may synchronously start a new reader for this key.
-          // Remove lookup ownership before invoking user transport callbacks.
           if (cache.get(key) === entry) cache.delete(key)
           try {
             entry.inFlight?.cancel()
@@ -555,27 +517,15 @@ export function resource<T, Args = void>(
       }
     }
     cache.set(key, state)
-    // The caller may start work on this new entry immediately after return.
-    // Do not evict it in the brief interval before inFlight is assigned.
     evictOverflowEntries(cache, state)
     return state
   }
 
-  const isExpired = (entry: ResourceEntry<T>): boolean => {
-    if (resolvedCacheOptions.mode === 'none') return true
-    if (!Number.isFinite(resolvedCacheOptions.ttlMs)) return false
-    if (entry.expiresAt === undefined) return false
-    return entry.expiresAt <= Date.now()
-  }
+  const isExpired = (entry: ResourceEntry<T>): boolean =>
+    isNoCache || (finiteTtl && entry.expiresAt !== undefined && entry.expiresAt <= Date.now())
 
   const markExpiry = (entry: ResourceEntry<T>) => {
-    if (resolvedCacheOptions.mode === 'none') {
-      entry.expiresAt = Date.now() - 1
-      return
-    }
-    entry.expiresAt = Number.isFinite(resolvedCacheOptions.ttlMs)
-      ? Date.now() + resolvedCacheOptions.ttlMs
-      : undefined
+    entry.expiresAt = isNoCache ? Date.now() - 1 : finiteTtl ? Date.now() + ttlMs : undefined
   }
 
   const legacyToken = (entry: ResourceEntry<T>): PromiseLike<void> => {
@@ -583,8 +533,6 @@ export function resource<T, Args = void>(
     if (!snapshot.pending) throw new Error('[fict] Resource has no pending generation.')
     if (entry.legacyPending?.generation === snapshot.generation) return entry.legacyPending.token
     const pending = snapshot.pending
-    // This adapter is allocated only for legacy setup reads. The graph's token
-    // never rejects; legacy Suspense expects an error delivered to its handler.
     const token: PromiseLike<void> = {
       then: (resolve, reject) =>
         pending
@@ -617,21 +565,17 @@ export function resource<T, Args = void>(
     cache: Cache,
     entry: ResourceEntry<T>,
     args: Args,
-    options: {
-      isRevalidating: boolean
-      clearValue: boolean
-      prefetch: (() => void) | undefined
-    },
+    isRevalidating: boolean,
+    clearValue: boolean,
+    prefetch: (() => void) | undefined,
   ) => {
     const controller = new AbortController()
-    entry.revalidating = options.isRevalidating
-    const currentGen = entry.source.begin(!options.clearValue)
+    entry.revalidating = isRevalidating
+    const currentGen = entry.source.begin(!clearValue)
     entry.legacyPending = undefined
 
     const slot: { current: Delivery<T> | undefined } = {
       current(result) {
-        // Retire the transport in the same reaction that publishes its result.
-        // A retry can run before a chained catch/finally microtask would clear it.
         slot.current = undefined
         releasePrefetches(flight)
         if (entry.inFlight !== flight) return
@@ -639,13 +583,11 @@ export function resource<T, Args = void>(
         try {
           if (entry.source.peek().generation !== currentGen) return
           entry.publishing = currentGen
-          if (result.ok || resolvedCacheOptions.cacheErrors) markExpiry(entry)
-          else entry.expiresAt = Date.now() - 1
+          if (result.ok || cacheErrors) markExpiry(entry)
+          else expire(entry)
           if (result.ok) entry.source.resolve(currentGen, result.value)
           else entry.source.reject(currentGen, result.error)
         } finally {
-          // Let the scheduled reactive flush consume this snapshot before
-          // expiring or evicting it. Independent reads can already retry.
           void Promise.resolve().then(() => {
             if (entry.publishing === currentGen) entry.publishing = undefined
             evictOverflowEntries(cache)
@@ -654,7 +596,7 @@ export function resource<T, Args = void>(
       },
     }
     const flight: ResourceFlight = {
-      prefetches: options.prefetch && new Set([options.prefetch]),
+      prefetches: prefetch && new Set([prefetch]),
       cancel() {
         if (entry.inFlight !== flight) return
         entry.inFlight = undefined
@@ -663,7 +605,6 @@ export function resource<T, Args = void>(
         controller.abort()
       },
     }
-    // A synchronous fetcher may start another reader or invalidate this one.
     entry.inFlight = flight
     let request: Promise<T>
     try {
@@ -671,22 +612,19 @@ export function resource<T, Args = void>(
     } catch (err) {
       request = Promise.reject(err)
     }
-
     observeRequest(request, slot)
   }
 
   const invalidateEntry = (entry: ResourceEntry<T>) => {
     entry.inFlight?.cancel()
     disposeEntry(entry)
-    entry.version(untrack(() => entry.version()) + 1)
-    entry.expiresAt = Date.now() - 1
+    bumpVersion(entry)
+    expire(entry)
   }
 
   function invalidate(key?: unknown) {
     const cache = resolveCache()
-    if (arguments.length === 0) {
-      // Aborting can synchronously start a new request for the same key.
-      // Retire only the entries owned by this call.
+    if (!arguments.length) {
       const entries = Array.from(cache.values())
       cache.clear()
       entries.forEach(invalidateEntry)
@@ -707,7 +645,6 @@ export function resource<T, Args = void>(
     mode: 'read' | 'prefetch' | 'consumer',
   ) => {
     if (mode === 'prefetch' && entry.inFlight) {
-      // A prefetch can join pending work but cannot change its inputs.
       const release = ownPrefetch(entry)
       if (release) (entry.inFlight.prefetches ??= new Set()).add(release)
       return
@@ -720,34 +657,34 @@ export function resource<T, Args = void>(
     if (state.status === 'disposed' || entry.source.peek() !== state) return
     const resetChanged = !Object.is(entry.lastReset, resetToken)
     const changed = resetChanged || entry.lastVersion !== version || entry.lastArgsKey !== argsKey
-    const publishing = mode === 'consumer' && entry.publishing === state.generation
-    if (!changed && (entry.inFlight || publishing)) return
+    if (
+      !changed &&
+      (entry.inFlight || (mode === 'consumer' && entry.publishing === state.generation))
+    )
+      return
 
-    // Legacy setup retries retain resolved values across Suspense waterfalls.
     const hasData = state.hasValue && state.status !== 'errored'
     const expired = isExpired(entry) && !(entry.replayOwners && hasData)
-    const cached = hasData || (state.status === 'errored' && resolvedCacheOptions.cacheErrors)
-    if (cached && !changed && !expired) return
+    if ((hasData || (state.status === 'errored' && cacheErrors)) && !changed && !expired) return
 
-    // Snapshot potentially throwing inputs before acquiring a no-cache lease.
     const prefetch = mode === 'prefetch' ? ownPrefetch(entry) : undefined
     if (prefetch === null) return
     entry.lastArgsKey = argsKey
     entry.lastVersion = version
     entry.lastReset = resetToken
     entry.inFlight?.cancel()
-    // An abort listener can invalidate this entry or start a successor.
     if (entry.source.peek() !== state) return
-    if (resetChanged) entry.expiresAt = Date.now() - 1
-    startFetch(cache, entry, args, {
-      clearValue: resetChanged,
-      isRevalidating: !changed && hasData && expired && resolvedCacheOptions.staleWhileRevalidate,
+    if (resetChanged) expire(entry)
+    startFetch(
+      cache,
+      entry,
+      args,
+      !changed && hasData && expired && staleWhileRevalidate,
+      resetChanged,
       prefetch,
-    })
+    )
   }
 
-  // An imperative operation may be the only owner of a no-cache entry.
-  // A reader or pending prefetch keeps its own lease beyond this call.
   const withEntry = (cache: Cache, key: unknown, run: (entry: ResourceEntry<T>) => void) => {
     const entry = ensureEntry(cache, key)
     const release = entry.retain?.()
@@ -761,7 +698,6 @@ export function resource<T, Args = void>(
   function prefetch(args: Args, keyOverride?: unknown) {
     const cache = resolveCache()
     const key = arguments.length >= 2 ? structuralArgsKey(keyOverride) : computeKey(args)
-    // Only read() subscribes to reset, version and custom-keyed argument fields.
     withEntry(cache, key, entry => untrack(() => ensureRequest(cache, entry, args, 'prefetch')))
   }
 
@@ -772,8 +708,8 @@ export function resource<T, Args = void>(
   ) => {
     const cache = resolveCache()
     const args = readArgs(argsAccessor)
-    const hasKeyOverride = !!options && Object.prototype.hasOwnProperty.call(options, 'key')
-    const key = hasKeyOverride ? structuralArgsKey(options.key) : computeKey(args)
+    const key =
+      options && hasOwn.call(options, 'key') ? structuralArgsKey(options.key) : computeKey(args)
     withEntry(cache, key, entry => {
       const argsKey = untrack(() => captureArgsKey(args))
       const resetToken = untrack(readResetToken)
@@ -783,8 +719,6 @@ export function resource<T, Args = void>(
       const nextValue =
         typeof value === 'function' ? (value as (prev: T | undefined) => T)(prevValue) : value
 
-      // Both the updater and abort listeners run synchronously. If either
-      // replaced or disposed this snapshot, the nested operation owns the key.
       if (previous.status === 'disposed' || entry.source.peek() !== previous) return
       entry.inFlight?.cancel()
       if (entry.source.peek() !== previous) return
@@ -793,12 +727,10 @@ export function resource<T, Args = void>(
       entry.source.resolve(generation, nextValue)
       markExpiry(entry)
       entry.lastArgsKey = argsKey
-      entry.lastVersion = untrack(() => entry.version())
+      entry.lastVersion = untrack(entry.version)
       entry.lastReset = resetToken
 
-      if (options?.revalidate) {
-        entry.version(untrack(() => entry.version()) + 1)
-      }
+      if (options?.revalidate) bumpVersion(entry)
     })
   }
 
@@ -872,8 +804,8 @@ export function resource<T, Args = void>(
           return entry.errorProjection()
         },
         refresh: () => {
-          const entry = untrack(() => entryRef())
-          if (entry) entry.version(untrack(() => entry.version()) + 1)
+          const entry = untrack(entryRef)
+          if (entry) bumpVersion(entry)
         },
       }
     },

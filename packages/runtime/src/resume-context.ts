@@ -1,5 +1,6 @@
 import type { createResumableHost } from './resumable-host'
 import type { ResumedScopeEntry } from './resume'
+import type { DOMElement, FictNode } from './types'
 
 export interface ComponentMeta {
   id?: string
@@ -13,6 +14,14 @@ interface ScopeHost {
   create: typeof createResumableHost
   /** Mark the nodes of a compiled fragment in server output. */
   fragment(instance: Node): Node
+  /** Reflect HTML form/media properties to attributes for server HTML serialization. */
+  setProperty(el: Element, key: string, value: unknown): boolean
+  /** Wrap an eager SSR component root between transparent comment markers. */
+  wrapComponent(ownerDocument: Document, content: DOMElement): DOMElement
+  /** Mark a server-rendered ErrorBoundary fallback so hydration recognizes it. */
+  wrapFailed(ownerDocument: Document, view: FictNode): FictNode
+  /** Create a reactive child start marker during SSR. */
+  childStart(ownerDocument: Document): Comment | undefined
   isSSR(): boolean
   isResumable(): boolean
 }

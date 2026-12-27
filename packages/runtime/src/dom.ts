@@ -13,13 +13,12 @@
  */
 
 import { isDev } from './environment'
-import { isAsyncPending } from './async-state'
+import { ASYNC_CONSUMER_ERROR, isAsyncPending } from './async-state'
 import {
   createTextBinding,
   createAttributeBinding,
   createStyleBinding,
   createClassBinding,
-  createClassListBinding,
   createChildBinding,
   reactive,
   bindVNodeProps,
@@ -29,29 +28,14 @@ import {
   isReactive,
   parseDOMEvent,
   setProp,
-  setProperty,
-  setCustomElementProp,
-  reflectedAttributeSetter,
+  assignProp,
   isStandardEventKey,
-  domPropertyName,
-  attributeValue,
-  writeDOMAttribute,
-  setBooleanAttribute,
-  setAttr,
-  syncFormAttribute,
   type MaybeReactive,
-  type AttributeSetter,
   type BindingHandle,
 } from './binding'
-import {
-  Aliases,
-  ChildProperties,
-  normalizeSVGAttributeName,
-  resolveNamespacedAttribute,
-} from './constants'
 import { getSafeDevtoolsHook as getDevtoolsHook, type FictDevtoolsHook } from './devtools'
 import { isDocumentFragmentLike, isHTMLElementLike, isNodeLike } from './dom-guards'
-import { assertValidDOMAttributeName, assertValidDOMElementName } from './dom-names'
+import { assertValidDOMElementName } from './dom-names'
 import {
   type ElementNamespaceContext,
   type RenderNamespaceContext as NamespaceContext,
@@ -65,27 +49,7 @@ import {
 import { createRenderBinding } from './effect'
 import { __fictPushContext, __fictPopContext, __fictGetCurrentComponentId } from './hooks'
 import { isHTMLVoidElement } from './html-void-elements'
-import {
-  claimNodes,
-  claimPropertyContents,
-  claimEagerComponentHost,
-  claimEagerComponentRange,
-  hydratedRangeFragment,
-  hydrateFragment,
-  claimResumableScopeHost,
-  claimText,
-  abandonPendingHydrationRepair,
-  getPendingHydrationRepairToken,
-  isHydratingActive,
-  suppressHydrationClaimsForPendingRepair,
-  __fictEnterHydration,
-  __fictExitHydration,
-  claims,
-  withHydration,
-  hydrateChildren,
-  hydrateRange,
-  type HydrationIssueHandler,
-} from './hydration'
+import { claims } from './hydration-claims'
 import { Fragment } from './jsx'
 import {
   allowMount,
@@ -108,12 +72,12 @@ import { takeNode, toNodeArray } from './node-ops'
 import { prepareChild, preparingElement, preparingOwner } from './prepare-child'
 import { createPropsProxy, proxyProps, unwrapProps } from './props'
 import { isComponentRenderActive, runComponentRender } from './render-phase'
-import { tryRollback } from './rollback'
 import {
   scopeHost,
   __fictGetComponentMeta,
   __fictRegisterResumedScopeTeardown,
 } from './resume-context'
+import { tryRollback } from './rollback'
 import { untrack } from './scheduler'
 import { syncSelectValue } from './select-value'
 import {
@@ -126,11 +90,6 @@ import {
 import { bindSSRRoot } from './ssr-current'
 import type { DOMElement, FictNode, FictVNode } from './types'
 import { vnodePropSource } from './vnode-reconcile'
-
-export interface HydrateComponentOptions {
-  onHydrationIssue?: HydrationIssueHandler | undefined
-  strictHydration?: boolean | undefined
-}
 
 function createKeyedComponentProps(
   rawProps: Record<string, unknown>,
@@ -147,21 +106,12 @@ function createKeyedComponentProps(
           : Object.getOwnPropertyDescriptor(rawProps, prop),
     })
   }
-  const props = Object.create(Object.getPrototypeOf(rawProps)) as Record<string, unknown>
-  for (const prop of Reflect.ownKeys(rawProps)) {
-    if (prop === 'key') continue
-    const descriptor = Object.getOwnPropertyDescriptor(rawProps, prop)
-    if (descriptor) {
-      Object.defineProperty(props, prop, descriptor)
-    }
-  }
-  Object.defineProperty(props, 'key', {
-    value: key,
-    enumerable: true,
-    configurable: true,
-    writable: true,
-  })
-  return props
+  const descriptors = Object.getOwnPropertyDescriptors(rawProps)
+  descriptors.key = { value: key, enumerable: true, configurable: true, writable: true }
+  return Object.defineProperties(
+    Object.create(Object.getPrototypeOf(rawProps)),
+    descriptors,
+  ) as Record<string, unknown>
 }
 
 // Keep the build flag on the initializer so bundlers can drop the entire
@@ -237,11 +187,11 @@ function annotateComponentElements(
 // Main Render Function
 // ============================================================================
 
-const renderOwners = new WeakMap<HTMLElement, RootContext>()
+export const renderOwners = new WeakMap<HTMLElement, RootContext>()
 
 // Isolate the teardown from render/hydration locals such as the view and
 // its initial DOM. A retained handle should own nothing after disposal.
-function createRenderTeardown(
+export function createRenderTeardown(
   root: RootContext | undefined,
   container?: HTMLElement,
   hydrating = false,
@@ -310,7 +260,7 @@ function renderView<T extends FictNode>(
         const output = view()
         // Keep component lifecycle ownership inside this independent root.
         if (claims?.hydrating()) {
-          hydrateChildren(container, () => {
+          claims.withHydration(container, () => {
             dom = materialize(output)
           })
         } else {
@@ -331,89 +281,6 @@ function renderView<T extends FictNode>(
     // Roots created after this render cannot be deferred by its one-shot boundary.
     if (root.mountBoundary === mountBoundary) Reflect.deleteProperty(root, 'mountBoundary')
     flushDeferredMounts(mountBoundary)
-    flushOnMount(root)
-
-    return teardown
-  } catch (error) {
-    tryRollback(teardown, undefined)
-    throw error
-  }
-}
-
-/**
- * Hydrate compiled DOM output into an existing DOM container.
- * Compiled templates claim their DOM while the view runs. Marked reactive root
- * getters are materialized in the same hydration context; other return values
- * are ignored for compatibility with existing compiled entries.
- *
- * @param view - A compiled hydration entry that claims/creates DOM as it runs
- * @param container - The DOM container with existing SSR content
- * @returns A teardown function to unmount the view
- */
-export function hydrateComponent(
-  view: () => FictNode | void,
-  container: HTMLElement,
-  options: HydrateComponentOptions = {},
-): () => void {
-  return hydrateRoot(() => runComponentRender(view), container, options, false)
-}
-
-/**
- * Attach a client view to completed server output. For shell streams, wait for
- * the response and its patches before hydrating. Pass the same initial data on
- * both sides, or let an explicitly pending client computation show its fallback.
- * The returned function disposes the client graph and unmounts its container.
- */
-export function hydrate(
-  view: () => FictNode,
-  container: HTMLElement,
-  options: HydrateComponentOptions = {},
-): () => void {
-  return hydrateRoot(() => createElement(view()), container, options, true)
-}
-
-function hydrateRoot(
-  view: () => FictNode | void,
-  container: HTMLElement,
-  options: HydrateComponentOptions,
-  clearOnDispose: boolean,
-): () => void {
-  const root = createRootContext()
-  root.ownerDocument = container.ownerDocument ?? document
-  const prev = pushRoot(root)
-  let hydrationEntered = false
-  let teardown = createRenderTeardown(root, clearOnDispose ? container : undefined, true)
-
-  try {
-    try {
-      // Enable hydration flags for bindings that check __fictIsHydrating()
-      __fictEnterHydration()
-      hydrationEntered = true
-      // Run the view inside the hydration frame so template() can claim nodes.
-      withHydration(
-        container,
-        () => {
-          untrack(() => {
-            const rendered = view()
-            if (typeof rendered === 'function' && isReactive(rendered)) createElement(rendered)
-          })
-        },
-        {
-          onHydrationIssue: options.onHydrationIssue,
-          strictHydration: options.strictHydration,
-        },
-        false,
-      )
-    } finally {
-      if (hydrationEntered) {
-        __fictExitHydration()
-      }
-      popRoot(prev)
-    }
-
-    container.setAttribute('data-fict-fine-grained', '1')
-    if (clearOnDispose) renderOwners.set(container, root)
-    teardown = __fictRegisterResumedScopeTeardown(container, teardown)
     flushOnMount(root)
 
     return teardown
@@ -472,7 +339,7 @@ function elementNamespaceMatches(
   const owner = currentRoot
   // Early JSX values must claim their server DOM in the consumer's insertion scope.
   if (
-    (scopeHost?.isSSR() || isHydratingActive()) &&
+    (scopeHost?.isSSR() || claims?.active()) &&
     (beforeInsertion ??
       (owner === preparingOwner
         ? !preparingElement
@@ -499,10 +366,10 @@ export function resolveOwnerDocument(ownerDocument?: Document): Document {
 }
 
 function createTextNodeWithHydration(value: string, ownerDocument: Document): Text {
-  if (!isHydratingActive()) {
+  if (!claims?.active()) {
     return ownerDocument.createTextNode(value)
   }
-  return claimText(value, () => ownerDocument.createTextNode(value))
+  return claims.claimText(value, () => ownerDocument.createTextNode(value))
 }
 
 function createElementWithContext(
@@ -516,43 +383,36 @@ function createElementWithContext(
     return node
   }
 
-  // Null/undefined/false - empty placeholder
-  if (node === null || node === undefined || node === false) {
+  // Null/undefined/boolean/non-reactive functions render an empty text placeholder.
+  if (
+    node == null ||
+    typeof node === 'boolean' ||
+    (typeof node === 'function' && !isReactive(node))
+  ) {
     return createTextNodeWithHydration('', ownerDocument)
   }
 
   // A reactive root has the same owned lifetime and hydration range as a
   // reactive child. Reading it eagerly here would freeze component root values.
-  if (isReactive(node)) {
+  if (typeof node === 'function') {
     const fragment = ownerDocument.createDocumentFragment()
     const append = () => appendChildNode(fragment, node, namespace, ownerDocument)
-    if (isHydratingActive()) return hydrateFragment(ownerDocument, append)
+    if (claims?.active()) return claims.hydrateFragment(ownerDocument, append)
     append()
     return fragment
-  }
-
-  // Non-reactive function values are not valid DOM nodes.
-  // Keep callback values inert instead of stringifying function source.
-  if (typeof node === 'function') {
-    return createTextNodeWithHydration('', ownerDocument)
   }
 
   // DOM nodes have already returned, including elements with a marker property.
   if (typeof node === 'object' && 'marker' in node) {
     const handle = node as { marker: unknown; dispose?: () => void; flush?: () => void }
-    // Register dispose cleanup if available
-    if (typeof handle.dispose === 'function') {
-      registerRootCleanup(handle.dispose)
-    }
+    if (typeof handle.dispose === 'function') registerRootCleanup(handle.dispose)
     if (typeof handle.flush === 'function') {
-      const runFlush = () => handle.flush && handle.flush()
-      if (typeof queueMicrotask === 'function') {
-        queueMicrotask(runFlush)
-      } else {
+      const runFlush = () => handle.flush?.()
+      if (typeof queueMicrotask === 'function') queueMicrotask(runFlush)
+      else
         Promise.resolve()
           .then(runFlush)
           .catch(() => undefined)
-      }
     }
     return createElementWithContext(handle.marker as FictNode, namespace, ownerDocument)
   }
@@ -561,18 +421,14 @@ function createElementWithContext(
   if (Array.isArray(node)) {
     const frag = ownerDocument.createDocumentFragment()
     const append = () => appendChildren(frag, node, namespace, ownerDocument)
-    if (isHydratingActive()) return hydrateFragment(ownerDocument, append)
+    if (claims?.active()) return claims.hydrateFragment(ownerDocument, append)
     append()
     return frag
   }
 
   // Primitive values - text node
-  if (typeof node === 'string' || typeof node === 'number' || typeof node === 'bigint') {
+  if (typeof node !== 'object') {
     return createTextNodeWithHydration(String(node), ownerDocument)
-  }
-
-  if (typeof node === 'boolean') {
-    return createTextNodeWithHydration('', ownerDocument)
   }
 
   // VNode
@@ -611,30 +467,18 @@ function createComponent(
   const component = vnode.type as (props: Record<string, unknown>) => FictNode
   const componentMeta = __fictGetComponentMeta(component)
   let hydrationRepairToken: object | null = null
-  if (isHydratingActive() && !componentHostClaimed) {
-    const claimComponent = () =>
+  if (claims && claims.active() && !componentHostClaimed) {
+    const result = claims.claimComponent(componentMeta?.id, ownerDocument, () =>
       materialize
         ? materialize(vnode, namespace, ownerDocument, true)
-        : createComponent(vnode, namespace, ownerDocument, undefined, true)
-    const eagerRange = claimEagerComponentRange()
-    if (eagerRange) {
-      hydrateRange(eagerRange.start.nextSibling, eagerRange.end, ownerDocument, claimComponent)
-      return hydratedRangeFragment(eagerRange.start, eagerRange.end) as DOMElement
-    }
-    if (componentMeta?.id) {
-      const scopeHost = claimResumableScopeHost(componentMeta.id)
-      if (scopeHost) return scopeHost as DOMElement
-    }
-    const eagerHost = claimEagerComponentHost()
-    if (eagerHost) {
-      hydrateChildren(eagerHost, claimComponent)
-      return eagerHost as DOMElement
-    }
-    hydrationRepairToken = getPendingHydrationRepairToken()
+        : createComponent(vnode, namespace, ownerDocument, undefined, true),
+    )
+    if ('claimed' in result) return result.claimed
+    hydrationRepairToken = result.repairToken
   }
   // Only an outstanding repair can suppress claims or replace the result.
   const restoreHydrationClaims =
-    hydrationRepairToken && suppressHydrationClaimsForPendingRepair(hydrationRepairToken)
+    claims && hydrationRepairToken ? claims.suppressClaims(hydrationRepairToken) : undefined
 
   const rawProps = materialize ? unwrapProps(vnode.props ?? {}) : (vnode.props ?? {})
   const props = materialize
@@ -678,29 +522,22 @@ function createComponent(
       : content
     inspection?.annotate(componentRoot)
     if (makeHost) return componentRoot
-    if (scopeHost?.isSSR()) {
-      const range = ownerDocument.createDocumentFragment()
-      range.append(
-        ownerDocument.createComment('fict:component-start'),
-        componentRoot,
-        ownerDocument.createComment('fict:component-end'),
-      )
-      return range as DOMElement
+    if (scopeHost) {
+      const wrapped = scopeHost.wrapComponent(ownerDocument, componentRoot)
+      if (wrapped !== componentRoot) return wrapped
     }
     if (!claims || !hydrationRepairToken) return componentRoot
     restoreHydrationClaims?.()
     return claims.repair(hydrationRepairToken, componentRoot)
   } catch (err) {
     restoreHydrationClaims?.()
-    if (hydrationRepairToken) abandonPendingHydrationRepair(hydrationRepairToken)
+    if (claims && hydrationRepairToken) claims.abandonRepair(hydrationRepairToken)
     if (isAsyncRejection(err, asyncErrorScope)) {
       registerAsyncRejection(err)
       throw err
     }
     if (!setupCompleted && isAsyncPending(err)) {
-      const failure = new Error(
-        '[fict] A pending async value needs a reactive render consumer. Read it in a binding or createAsyncEffect; synchronous component setup cannot resume after a thrown read.',
-      )
+      const failure = new Error(ASYNC_CONSUMER_ERROR)
       Object.defineProperty(failure, 'cause', { value: err, configurable: true })
       throw failure
     }
@@ -721,23 +558,18 @@ function createNonComponentElement(
   namespace: NamespaceContext,
   ownerDocument: Document,
 ): DOMElement {
-  // Fragment
   if (vnode.type === Fragment) {
     const frag = ownerDocument.createDocumentFragment()
     const source = vnodePropSource(vnode.props)
     const children = (
       source ? reactive(() => source().children) : vnode.props?.children
     ) as FictNode
-    if (isHydratingActive()) {
-      return hydrateFragment(ownerDocument, () =>
-        appendChildren(frag, children, namespace, ownerDocument),
-      )
-    }
-    appendChildren(frag, children, namespace, ownerDocument)
+    const append = () => appendChildren(frag, children, namespace, ownerDocument)
+    if (claims?.active()) return claims.hydrateFragment(ownerDocument, append)
+    append()
     return frag
   }
 
-  // HTML Element
   const tagName = typeof vnode.type === 'string' ? vnode.type : 'div'
   const semanticTagName = tagName.toLowerCase()
   const resolvedNamespace = resolveNamespace(semanticTagName, namespace)
@@ -752,14 +584,13 @@ function createNonComponentElement(
   assertValidDOMElementName(domTagName, namespaceURI !== null, namespaceURI ?? undefined)
   const isValue = vnode.props?.is
   const customIs = isReactive(isValue) ? untrack(isValue) : isValue
-  const createDOMElement = () =>
+  const expected =
     namespaceURI !== null
       ? ownerDocument.createElementNS(namespaceURI, domTagName)
       : typeof customIs === 'string'
         ? ownerDocument.createElement(domTagName, { is: customIs })
         : ownerDocument.createElement(domTagName)
-  const expected = createDOMElement()
-  const el = isHydratingActive() ? (claimNodes(expected, () => expected) as Element) : expected
+  const el = claims?.active() ? (claims.claimNodes(expected, () => expected) as Element) : expected
   const childParent =
     namespaceURI === null && el.localName === 'template' && 'content' in el
       ? (el as HTMLTemplateElement).content
@@ -775,13 +606,10 @@ function createNonComponentElement(
     } else applyProps(el, vnode.props ?? {}, resolvedNamespace)
     const props = source ? source() : vnode.props
     const textOnly = namespaceURI === null && textOnlyTags.has(semanticTagName)
-    // A property write replaces the whole child list, including range markers.
-    // Observe ownership from either initial state. Keep the range (and keyed
-    // children) alive while ownership stays unchanged.
     if (source && !(namespaceURI === null && isHTMLVoidElement(semanticTagName))) {
       const owned = computed(() => propertyOwnsContents(el, source()))
       createRenderBinding(owned, propertyOwned => {
-        if (propertyOwned || textOnly) claimPropertyContents(childParent)
+        if (propertyOwned || textOnly) claims?.claimPropertyContents(childParent)
         if (propertyOwned) return
         const children = () => source().children as FictNode
         if (textOnly) {
@@ -797,29 +625,25 @@ function createNonComponentElement(
       return
     }
     if (props && propertyOwnsContents(el, props)) {
-      claimPropertyContents(childParent)
+      claims?.claimPropertyContents(childParent)
       return
     }
-    // HTML parsing discards child markers on void elements.
     const children = props?.children as FictNode
     if (textOnly && hasReactiveText(children)) {
       bindTextContent(el, () => readTextChildren(children, semanticTagName))
-      claimPropertyContents(childParent)
+      claims?.claimPropertyContents(childParent)
       return
     }
     appendChildren(
       childParent,
-      children as FictNode,
+      children,
       resolveChildNamespace(resolvedNamespace, el),
       ownerDocument,
     )
     syncSelectValue(el)
   }
-  if (isHydratingActive()) {
-    hydrateChildren(childParent, applyElement)
-  } else {
-    applyElement()
-  }
+  if (claims?.active()) claims.withHydration(childParent, applyElement)
+  else applyElement()
   return el as DOMElement
 }
 
@@ -849,55 +673,35 @@ function appendChildNode(
   namespace: NamespaceContext,
   ownerDocument: Document,
 ): void {
-  const parentOwnerDocument = parent.ownerDocument ?? ownerDocument
+  if (child == null || typeof child === 'boolean') return
+  const doc = parent.ownerDocument ?? ownerDocument
 
-  // Skip nullish values
-  if (child === null || child === undefined || typeof child === 'boolean') {
-    return
-  }
-
-  // Handle BindingHandle (recursive)
   if (isBindingHandle(child)) {
     registerRootCleanup(child.dispose)
-    appendChildNode(parent, child.marker, namespace, parentOwnerDocument)
-    // Flush pending nodes now that markers are in the DOM
+    appendChildNode(parent, child.marker, namespace, doc)
     child.flush?.()
     return
   }
 
-  // Handle function children:
-  // - reactive accessors (signals/computed/getters) become child bindings
-  // - non-reactive callbacks stay inert
   if (typeof child === 'function') {
-    const childGetter = child as () => FictNode
-    if (isReactive(childGetter)) {
-      createChildBinding(parent, childGetter, node =>
-        createElementWithContext(node, namespace, parentOwnerDocument),
+    if (isReactive(child)) {
+      createChildBinding(parent, child as () => FictNode, node =>
+        createElementWithContext(node, namespace, doc),
       )
-      return
     }
     return
   }
 
-  // Static child - create element and append
-  if (Array.isArray(child)) {
-    appendChildren(parent, child, namespace, parentOwnerDocument)
-    return
-  }
+  if (Array.isArray(child)) return appendChildren(parent, child, namespace, doc)
 
-  // Cast to Node for remaining logic
-  let domNode: Node
-  if (typeof child !== 'object' || child === null) {
-    domNode = createTextNodeWithHydration(String(child ?? ''), parentOwnerDocument)
-  } else {
-    domNode = createElementWithContext(child as any, namespace, parentOwnerDocument) as Node
-  }
+  const domNode: Node =
+    typeof child === 'object'
+      ? (createElementWithContext(child as FictNode, namespace, doc) as Node)
+      : createTextNodeWithHydration(String(child), doc)
 
-  // Handle DocumentFragment manually to avoid JSDOM issues
   if (domNode.nodeType === 11) {
-    const children = toNodeArray(domNode, ownerDocument)
-    for (const node of children) {
-      appendChildNode(parent, node as FictNode, namespace, parentOwnerDocument)
+    for (const node of toNodeArray(domNode, ownerDocument)) {
+      appendChildNode(parent, node as FictNode, namespace, doc)
     }
     return
   }
@@ -907,7 +711,7 @@ function appendChildNode(
   }
 
   if (
-    isHydratingActive() &&
+    claims?.active() &&
     (domNode.parentNode === parent || (parent.nodeType === 11 && domNode.parentNode))
   ) {
     return
@@ -916,10 +720,9 @@ function appendChildNode(
   takeNode(domNode)
   try {
     parent.appendChild(domNode)
-  } catch (e: any) {
+  } catch (e) {
     if (parent.ownerDocument) {
-      const clone = parent.ownerDocument.importNode(domNode, true)
-      parent.appendChild(clone)
+      parent.appendChild(parent.ownerDocument.importNode(domNode, true))
       return
     }
     throw e
@@ -965,36 +768,13 @@ function appendChildren(
   if (children === undefined) return
 
   if (Array.isArray(children)) {
-    if (!isHydratingActive()) {
-      for (const child of children) appendChildren(parent, child, namespace, ownerDocument)
+    if (claims?.active()) {
+      claims.appendChildren(children, Fragment, child =>
+        appendChildNode(parent, child, namespace, ownerDocument),
+      )
       return
     }
-    // HTML parsing merges adjacent text. Build the same text runs on the client
-    // so arrays returned from components can claim their server nodes exactly.
-    let text: string | undefined
-    const flushText = () => {
-      if (text === undefined) return
-      appendChildNode(parent, text, namespace, ownerDocument)
-      text = undefined
-    }
-    const append = (child: FictNode): void => {
-      if (Array.isArray(child)) {
-        for (const nested of child) append(nested)
-      } else if (
-        typeof child === 'string' ||
-        typeof child === 'number' ||
-        typeof child === 'bigint'
-      ) {
-        text = (text ?? '') + String(child)
-      } else if ((child as FictVNode | null)?.type === Fragment) {
-        append((child as FictVNode).props?.children as FictNode)
-      } else if (child != null && typeof child !== 'boolean') {
-        flushText()
-        appendChildNode(parent, child, namespace, ownerDocument)
-      }
-    }
-    for (const child of children) append(child)
-    flushText()
+    for (const child of children) appendChildren(parent, child, namespace, ownerDocument)
     return
   }
 
@@ -1010,9 +790,7 @@ function appendChildren(
  * Both types are automatically cleaned up on unmount.
  */
 function applyRef(el: Element, value: unknown): void {
-  if (!currentRoot && isDev) {
-    console.warn('rootless ref')
-  }
+  if (isDev && !currentRoot) console.warn('rootless ref')
   bindRef(el, value)
 }
 
@@ -1049,7 +827,7 @@ function resolveVNodeDOMProps(props: Record<string, unknown>): Record<string, un
 
 /**
  * Apply props to an HTML element, setting up reactive bindings as needed.
- * Uses comprehensive property constants for correct attribute/property handling.
+ * Shares the canonical prop dispatch with `assignProp` to avoid duplicating DOM rules.
  */
 function applyProps(
   el: Element,
@@ -1057,18 +835,12 @@ function applyProps(
   namespace: ElementNamespaceContext,
 ): void {
   props = unwrapProps(props)
-  const tagName = el.tagName
-  const isSVG = namespace === 'svg'
-  const isHTML = namespace === 'html'
+  const ns: boolean | 'mathml' =
+    namespace === 'svg' ? true : namespace === 'mathml' ? 'mathml' : false
 
-  // Check if this is a custom element
-  const isCE = isHTML && (tagName.includes('-') || 'is' in props)
-
-  for (const [rawKey, value] of Object.entries(props)) {
-    let key = rawKey
+  for (const [key, value] of Object.entries(props)) {
     if (key === 'children') continue
 
-    // Ref handling
     if (key === 'ref') {
       applyRef(el, value)
       continue
@@ -1089,27 +861,6 @@ function applyProps(
       continue
     }
 
-    // Class/ClassName
-    if (key === 'class' || key === 'className') {
-      createClassBinding(el, value as MaybeReactive<string | Record<string, boolean> | null>)
-      continue
-    }
-
-    // classList for object-style class binding
-    if (key === 'classList') {
-      createClassListBinding(el, value as MaybeReactive<Record<string, boolean> | null>)
-      continue
-    }
-
-    // Style
-    if (key === 'style' || key === 'prop:style') {
-      createStyleBinding(
-        el,
-        value as MaybeReactive<string | Record<string, string | number> | null>,
-      )
-      continue
-    }
-
     // dangerouslySetInnerHTML: the object and its `__html` can both be reactive.
     if (key === 'dangerouslySetInnerHTML') {
       type RawHTML = { __html?: unknown } | null | undefined
@@ -1117,8 +868,8 @@ function applyProps(
       if (isReactive(value) || isReactive(html)) {
         const read = (): RawHTML => {
           const source = (isReactive(value) ? value() : value) as RawHTML
-          const html = source?.__html
-          return source && { __html: isReactive(html) ? html() : html }
+          const nextHtml = source?.__html
+          return source && { __html: isReactive(nextHtml) ? nextHtml() : nextHtml }
         }
         createRenderBinding(read, next => setProp(el, key, next))
       } else if (html !== undefined) {
@@ -1127,81 +878,15 @@ function applyProps(
       continue
     }
 
-    if (isSVG) {
-      key = normalizeSVGAttributeName(key)
+    if (isReactive(value)) {
+      let prev: unknown
+      createRenderBinding(value as () => unknown, next => {
+        prev = assignProp(el, key, next, prev, ns, true, props, true)
+      })
+    } else {
+      assignProp(el, key, value, undefined, ns, true, props, true)
     }
-
-    // Child properties (innerHTML, textContent, etc.)
-    if (ChildProperties.has(key)) {
-      createAttributeBinding(el, key, value as MaybeReactive<unknown>, setProperty)
-      continue
-    }
-
-    // Forced attribute via attr: prefix
-    if (key.slice(0, 5) === 'attr:') {
-      createAttributeBinding(el, key.slice(5), value as MaybeReactive<unknown>, setAttribute)
-      continue
-    }
-
-    // Forced boolean attribute via bool: prefix
-    if (key.slice(0, 5) === 'bool:') {
-      createAttributeBinding(el, key.slice(5), value as MaybeReactive<unknown>, setBooleanAttribute)
-      continue
-    }
-
-    // Forced property via prop: prefix
-    if (key.slice(0, 5) === 'prop:') {
-      createAttributeBinding(el, key.slice(5), value as MaybeReactive<unknown>, setProperty)
-      continue
-    }
-
-    if (resolveNamespacedAttribute(key)) {
-      createAttributeBinding(el, key, value as MaybeReactive<unknown>, setAttr)
-      continue
-    }
-
-    const reflected = isHTML && reflectedAttributeSetter(el, key)
-    if (reflected) {
-      createAttributeBinding(el, key, value as MaybeReactive<unknown>, reflected)
-      continue
-    }
-
-    const propName = isHTML && domPropertyName(key)
-    if (propName) {
-      createAttributeBinding(el, propName, value as MaybeReactive<unknown>, setProperty)
-      continue
-    }
-    if (isCE) {
-      createAttributeBinding(el, key, value as MaybeReactive<unknown>, setCustomElementProp)
-      continue
-    }
-
-    // Regular attributes (potentially reactive)
-    // Apply alias mapping (className -> class, htmlFor -> for)
-    const attrName =
-      (isHTML || key === 'htmlFor') && Object.prototype.hasOwnProperty.call(Aliases, key)
-        ? Aliases[key]!
-        : key
-    createAttributeBinding(el, attrName, value as MaybeReactive<unknown>, setAttribute)
   }
-}
-
-// ============================================================================
-// Attribute Setters
-// ============================================================================
-
-/**
- * Set an attribute on an element, handling various value types.
- */
-const setAttribute: AttributeSetter = (el: Element, key: string, value: unknown): void => {
-  const type = typeof value
-  if (value != null && type !== 'boolean' && type !== 'string' && type !== 'number' && key in el) {
-    assertValidDOMAttributeName(key)
-    ;(el as unknown as Record<string, unknown>)[key] = value
-  } else {
-    writeDOMAttribute(el, key, attributeValue(key, value), false)
-  }
-  syncFormAttribute(el, key)
 }
 
 // ============================================================================

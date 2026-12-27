@@ -62,8 +62,9 @@ export { Fragment } from './jsx'
 // DOM Rendering
 // ============================================================================
 
-export { createElement, render, hydrate } from './dom'
-export type { HydrationOptions, HydrationIssue, HydrationIssueHandler } from './hydration'
+export { createElement, render } from './dom'
+export { hydrate } from './hydrate'
+export type { HydrationOptions, HydrationIssue, HydrationIssueHandler } from './hydration-claims'
 export { createPortal } from './binding'
 export { ErrorBoundary } from './error-boundary'
 export { Suspense, createSuspenseToken } from './suspense'

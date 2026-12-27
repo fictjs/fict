@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { createScope, createSignal } from '../src/advanced'
-import { hydrateComponent } from '../src/dom'
+import { hydrateComponent } from '../src/hydrate'
 import { batch, createEffect, createRoot, hydrate, onDestroy, onMount, render } from '../src/index'
 
 describe('root rollback', () => {

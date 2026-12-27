@@ -7,7 +7,7 @@ import {
 import { createEffect, createPostEffect } from './effect'
 import { isDev } from './environment'
 import type { HookContext } from './hooks'
-import { claims } from './hydration'
+import { claims } from './hydration-claims'
 import { createMemo } from './memo'
 import { prepareChild } from './prepare-child'
 import { scopeHost } from './resume-context'

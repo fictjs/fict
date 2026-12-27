@@ -20,7 +20,7 @@ import {
 import { createElement } from './dom'
 import { createRenderBinding, createRenderTransaction } from './effect'
 import { reactive } from './function-markers'
-import { hydrateChildren, __fictIsHydrating, isHydratingActive } from './hydration'
+import { claims } from './hydration-claims'
 import {
   createRootContext,
   destroyRoot,
@@ -61,7 +61,7 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
   let currentText: Text | null = null
   let currentRoot: RootContext | null = null
   let valueRoot: RootContext | null = null
-  let initialHydrating = __fictIsHydrating()
+  let initialHydrating = !!claims?.hydrating()
   let disposed = false
 
   const collectCurrentChildren = (): Node[] => Array.from(node.childNodes)
@@ -91,7 +91,7 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
       return
     }
 
-    if (isHydratingActive() && initialHydrating) {
+    if (claims && claims.active() && initialHydrating) {
       const hydratedNodes = collectCurrentChildren()
       if (hydratedNodes.length === 1 && hydratedNodes[0]?.nodeType === 3) {
         const hydratedText = hydratedNodes[0] as Text
@@ -184,9 +184,9 @@ function bindAssignedChildren(node: Element, assigned: FictNode): ChildrenBindin
       try {
         const ownerDocument = root.ownerDocument ?? document
         const newNode = untrack(() =>
-          isHydratingActive() && initialHydrating
+          claims && claims.active() && initialHydrating
             ? // The array path of `createElement` keeps claimed nodes in their parent.
-              hydrateChildren(node, () => createElement(isReactive(value) ? [value] : value))
+              claims.withHydration(node, () => createElement(isReactive(value) ? [value] : value))
             : materializeChild(value, createElement, ownerDocument),
         )
 

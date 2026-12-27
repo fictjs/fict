@@ -68,72 +68,41 @@ export function __fictProp<T>(getter: () => T, initialize = false): () => T {
 }
 
 function normalizePropsFunction(value: unknown): unknown {
-  if (typeof value !== 'function') return value
-  if (value.length !== 0) return value
+  if (typeof value !== 'function' || value.length !== 0) return value
+  const m = value as ReactiveMarkers
   if (
     isPropGetter(value) ||
-    (value as ReactiveMarkers)[SIGNAL_MARKER] === true ||
-    (value as ReactiveMarkers)[COMPUTED_MARKER] === true ||
-    isExplicitReactiveFn(value)
+    m[SIGNAL_MARKER] === true ||
+    m[COMPUTED_MARKER] === true ||
+    isExplicitReactiveFn(value) ||
+    m[EFFECT_MARKER] === true ||
+    m[EFFECT_SCOPE_MARKER] === true ||
+    isNonReactiveFn(value)
   ) {
     return value
   }
-  if (
-    (value as ReactiveMarkers)[EFFECT_MARKER] === true ||
-    (value as ReactiveMarkers)[EFFECT_SCOPE_MARKER] === true ||
-    isNonReactiveFn(value)
-  )
-    return value
   return nonReactive(value as (...args: unknown[]) => unknown)
 }
 
-function needsInvariantSafePropsTarget(props: Record<string, unknown>): boolean {
-  for (const prop of Reflect.ownKeys(props)) {
-    const descriptor = Object.getOwnPropertyDescriptor(props, prop)
-    if (!descriptor || !('value' in descriptor)) continue
-    if (!isPropGetter(descriptor.value)) continue
-    if (!descriptor.configurable || !descriptor.writable) return true
-  }
-  return false
-}
-
 function createInvariantSafePropsTarget<T extends Record<string, unknown>>(props: T): T {
-  const target = Object.create(Object.getPrototypeOf(props)) as T
-  for (const prop of Reflect.ownKeys(props)) {
-    const descriptor = Object.getOwnPropertyDescriptor(props, prop)
-    if (!descriptor) continue
-    if ('value' in descriptor && isPropGetter(descriptor.value)) {
-      Object.defineProperty(target, prop, {
-        ...descriptor,
-        configurable: true,
-        writable: true,
-      })
-      continue
+  let target: T | undefined
+  const descriptors = Object.getOwnPropertyDescriptors(props) as PropertyDescriptorMap
+  for (const prop of Reflect.ownKeys(descriptors)) {
+    const d = descriptors[prop as string]
+    if (d && 'value' in d && isPropGetter(d.value) && (!d.configurable || !d.writable)) {
+      target ??= Object.create(Object.getPrototypeOf(props)) as T
+      descriptors[prop as string] = { ...d, configurable: true, writable: true }
     }
-    Object.defineProperty(target, prop, descriptor)
   }
-  return target
+  return target ? Object.defineProperties(target, descriptors) : props
 }
 
 export function createPropsProxy<T extends Record<string, unknown>>(props: T): T {
-  if (!props || typeof props !== 'object') {
-    return props
-  }
-
-  if (proxyToRaw.has(props)) {
-    return props
-  }
-
-  const cached = rawToProxy.get(props)
-  if (cached) {
-    return cached as T
-  }
-
-  const target = needsInvariantSafePropsTarget(props)
-    ? createInvariantSafePropsTarget(props)
-    : props
-
-  return proxyProps(props, target)
+  if (!props || typeof props !== 'object' || proxyToRaw.has(props)) return props
+  return (
+    (rawToProxy.get(props) as T | undefined) ??
+    proxyProps(props, createInvariantSafePropsTarget(props))
+  )
 }
 
 // Traps receive the target and receiver on every call, so the handler

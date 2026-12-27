@@ -275,6 +275,11 @@ if (
   if (client.includes('scopeIdentifierPrefix')) {
     fail('A client-only bundle retained the default SSR session allocator.')
   }
+  for (const ssrMarker of ['fict:component-start', 'fict:failed', 'fict:child-start']) {
+    if (client.includes(ssrMarker)) {
+      fail(`A client-only bundle retained SSR marker ${ssrMarker}.`)
+    }
+  }
 
   const runtimeRequire = createRequire(path.join(runtimeDir, 'package.json'))
   const { JSDOM } = runtimeRequire('jsdom')

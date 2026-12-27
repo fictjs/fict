@@ -9,7 +9,7 @@ import {
   resolveNamespace,
 } from './dom-namespace'
 import type { HookContext } from './hooks'
-import { SLOT_END, SLOT_START } from './hydration'
+import { SLOT_END, SLOT_START } from './hydration-claims'
 import { registerRootCleanup } from './lifecycle'
 import { scopeHost, setScopeHostFactory, type ComponentMeta } from './resume-context'
 import {
@@ -18,7 +18,7 @@ import {
   type FictSSRSession,
 } from './ssr-session'
 import { __fictGetCurrentSSRBoundary } from './ssr-stream'
-import type { DOMElement } from './types'
+import type { DOMElement, FictNode } from './types'
 
 // Ordinary clients need the live host lookup, but only the host installer
 // needs mode switches or the factory for a default server session.
@@ -54,11 +54,68 @@ function markFragment(instance: Node): Node {
   return instance
 }
 
+const serverControlledFields = new WeakSet<Element>()
+
+function setSSRProperty(el: Element, key: string, value: unknown): boolean {
+  if (!__fictIsSSR() || el.namespaceURI !== HTML_NS) return false
+  const tag = el.localName
+  if (tag === 'input' || tag === 'textarea') {
+    if (key === 'value') serverControlledFields.add(el)
+    if (key === 'defaultValue') {
+      if (!serverControlledFields.has(el)) {
+        if (tag === 'input') el.setAttribute('value', String(value ?? ''))
+        else el.textContent = String(value ?? '')
+      }
+      return true
+    }
+  }
+  let attribute: string | undefined
+  if (tag === 'input' && (key === 'checked' || key === 'defaultChecked')) {
+    attribute = 'checked'
+  } else if (tag === 'option' && (key === 'selected' || key === 'defaultSelected')) {
+    attribute = 'selected'
+  } else if ((tag === 'video' || tag === 'audio') && (key === 'muted' || key === 'defaultMuted')) {
+    attribute = 'muted'
+  } else if ((tag === 'input' || tag === 'textarea') && key === 'readOnly') {
+    attribute = 'readonly'
+  } else if ((tag === 'input' || tag === 'select') && key === 'multiple') {
+    attribute = 'multiple'
+  }
+  if (!attribute) return false
+  if (tag !== 'option') (el as unknown as Record<string, unknown>)[key] = value
+  if (value) el.setAttribute(attribute, '')
+  else el.removeAttribute(attribute)
+  return true
+}
+
+function wrapSSRComponent(ownerDocument: Document, content: DOMElement): DOMElement {
+  if (!__fictIsSSR()) return content
+  const range = ownerDocument.createDocumentFragment()
+  range.append(
+    ownerDocument.createComment('fict:component-start'),
+    content,
+    ownerDocument.createComment('fict:component-end'),
+  )
+  return range as DOMElement
+}
+
+function wrapSSRFailed(ownerDocument: Document, view: FictNode): FictNode {
+  return __fictIsSSR() ? [ownerDocument.createComment('fict:failed'), view] : view
+}
+
+function createSSRChildStart(ownerDocument: Document): Comment | undefined {
+  return __fictIsSSR() ? ownerDocument.createComment('fict:child-start') : undefined
+}
+
 export function installScopeHost(): void {
   if (scopeHost?.create !== createResumableHost) {
     setScopeHostFactory({
       create: createResumableHost,
       fragment: markFragment,
+      setProperty: setSSRProperty,
+      wrapComponent: wrapSSRComponent,
+      wrapFailed: wrapSSRFailed,
+      childStart: createSSRChildStart,
       isSSR: __fictIsSSR,
       isResumable: __fictIsResumable,
     })

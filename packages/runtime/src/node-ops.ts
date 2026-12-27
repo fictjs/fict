@@ -5,16 +5,14 @@
 
 import { isDocumentFragmentLike, isNodeLike } from './dom-guards'
 import { moveChildBefore } from './dom-move'
+import { claims, HYDRATED_FRAGMENT_NODES } from './hydration-claims'
 import type { RootContext } from './lifecycle'
 import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
 
-const HYDRATED_FRAGMENT_NODES = /* @__PURE__ */ Symbol.for('fict:hydration-fragment-nodes')
 const enum NodeType {
   Fragment = 11,
 }
-
-type HydratedFragment = DocumentFragment & { [HYDRATED_FRAGMENT_NODES]?: Node[] }
 
 /**
  * Setup can keep JSX, such as `const header = <h1/>`, and insert it again: at the same place when
@@ -48,13 +46,15 @@ type Value = ValueNode | FragmentRange
 type ValueList = ValueNode[] & Taken & { [VALUES]?: Value[] | undefined }
 let takes = 0
 
-export function getHydratedFragmentNodes(node: Node): Node[] | undefined {
-  return node.nodeType === NodeType.Fragment ? claimedNodes(node) : undefined
+function claimedNodes(node: Node): Node[] | undefined {
+  const nodes = (node as DocumentFragment & { [HYDRATED_FRAGMENT_NODES]?: Node[] })[
+    HYDRATED_FRAGMENT_NODES
+  ]
+  return Array.isArray(nodes) ? nodes : undefined
 }
 
-function claimedNodes(node: Node): Node[] | undefined {
-  const nodes = (node as HydratedFragment)[HYDRATED_FRAGMENT_NODES]
-  return Array.isArray(nodes) ? nodes : undefined
+export function getHydratedFragmentNodes(node: Node): Node[] | undefined {
+  return node.nodeType === NodeType.Fragment ? claimedNodes(node) : undefined
 }
 
 // Only call after identifying a fragment. A hydrated fragment can own
@@ -277,7 +277,7 @@ export function insertNodesBefore(
 ): Node[] {
   if (nodes.length === 0) return []
   // Claimed nodes are at their place, and inner bindings already own some of them.
-  if (hydrated && nodes.every(node => node.parentNode === parent)) return nodes
+  if (claims && hydrated && nodes.every(node => node.parentNode === parent)) return nodes
 
   const doc = parent.ownerDocument
   // Only replacements are unknown to the caller until this function

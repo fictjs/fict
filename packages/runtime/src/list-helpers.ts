@@ -11,7 +11,7 @@ import { createElement, createElementInNamespace, createElementInParentNamespace
 import { isNodeLike } from './dom-guards'
 import { resolveParentRenderNamespace } from './dom-namespace'
 import { createRenderTransaction } from './effect'
-import { claims, hydrateRange } from './hydration'
+import { claims } from './hydration-claims'
 import {
   createRootContext,
   destroyRoot,
@@ -866,15 +866,28 @@ function createFineGrainedKeyedList<T>(
     return nodes
   }
 
-  // A shared parent supplies the namespace even when it is detached. Rendering
-  // must finish before onMount, and detached render containers are supported.
+  // A shared parent supplies the namespace even when it is detached.
   const getUsableParent = (): (ParentNode & Node) | null => {
     const endParent = container.endMarker.parentNode
-    const startParent = container.startMarker.parentNode
-    if (endParent && startParent && endParent === startParent) {
-      return endParent as ParentNode & Node
-    }
-    return null
+    return endParent && endParent === container.startMarker.parentNode
+      ? (endParent as ParentNode & Node)
+      : null
+  }
+  const getRenderParent = (): (ParentNode & Node) | null =>
+    scopeHost?.isSSR()
+      ? (container.startMarker.parentNode as (ParentNode & Node) | null)
+      : getUsableParent()
+
+  // Shared container buffer reset used on full clear and hydration rollback.
+  const resetContainer = () => {
+    const { startMarker, endMarker } = container
+    container.blocks.clear()
+    container.orderedBlocks.length = 0
+    container.nextOrderedBlocks.length = 0
+    container.duplicateKeyIdentities = undefined
+    container.currentNodes.length = 0
+    container.currentNodes.push(startMarker, endMarker)
+    container.nextNodes.length = 0
   }
 
   // Release every keyed row and its nodes while keeping both markers.
@@ -885,17 +898,9 @@ function createFineGrainedKeyedList<T>(
     // Disposed roots cannot be reused, even if a custom host rejects the DOM
     // operation. Drop ownership before calling back into the host.
     const { startMarker, endMarker } = container
-    container.blocks.clear()
-    container.orderedBlocks.length = 0
-    container.nextOrderedBlocks.length = 0
-    container.duplicateKeyIdentities = undefined
-    container.currentNodes.length = 0
-    container.currentNodes.push(startMarker, endMarker)
-    container.nextNodes.length = 0
+    resetContainer()
     try {
       if (parent.firstChild === startMarker && parent.lastChild === endMarker) {
-        // An exclusively owned child range can use the platform's whole-
-        // container removal path while preserving both marker identities.
         parent.replaceChildren(startMarker, endMarker)
       } else {
         const range = (parent.ownerDocument ?? markerOwnerDocument).createRange()
@@ -908,7 +913,6 @@ function createFineGrainedKeyedList<T>(
         try {
           removeNodes(collectBetween())
         } catch {
-          // Retry against the actual surviving DOM, without any old row effects.
           if (inputs) container.currentNodes = [startMarker, ...collectBetween(), endMarker]
         }
       }
@@ -984,45 +988,34 @@ function createFineGrainedKeyedList<T>(
   ) => {
     for (const block of createdBlocks) block.root.rollingBack = true
     rollbackKeyedBlocks(createdBlocks, container.currentNodes)
-    if (inputs) {
-      // Retained keys never left the index. Only staged rows and their
-      // duplicate slots need to be removed before the next attempt.
-      for (const block of createdBlocks) blocks.delete(rowIdentity(block))
-      nextOrderedBlocks.length = 0
-      if (patching) {
-        // Removal callbacks may already have run. Only live rows can be
-        // restored, and the DOM may have moved before insertion failed.
-        container.orderedBlocks = prevOrderedBlocks.filter(
-          block => blocks.get(rowIdentity(block)) === block,
+    if (!inputs) return
+    for (const block of createdBlocks) blocks.delete(rowIdentity(block))
+    nextOrderedBlocks.length = 0
+    if (patching) {
+      container.orderedBlocks = prevOrderedBlocks.filter(
+        block => blocks.get(rowIdentity(block)) === block,
+      )
+      container.nextNodes.length = 0
+      writeBlockRange(container, container.orderedBlocks, container.currentNodes)
+    }
+    if (container.duplicateKeyIdentities) {
+      const counts = new Map<ListKey, number>()
+      for (const block of container.orderedBlocks)
+        counts.set(block.key, (counts.get(block.key) ?? 0) + 1)
+      pruneDuplicateKeyIdentities(container, counts)
+    }
+    if (updateInputs && updatedBlocks) {
+      for (const { block, item, index } of updatedBlocks) updateInputs(block, item, index)
+    }
+    if (patching && getUsableParent() === parent) {
+      try {
+        reconcileArrays(
+          parent,
+          [container.startMarker, ...collectBetween(), container.endMarker],
+          container.currentNodes,
         )
-        container.nextNodes.length = 0
-        writeBlockRange(container, container.orderedBlocks, container.currentNodes)
-      }
-      if (container.duplicateKeyIdentities) {
-        const previousOccurrences = new Map<ListKey, number>()
-        for (const block of container.orderedBlocks) {
-          previousOccurrences.set(block.key, (previousOccurrences.get(block.key) ?? 0) + 1)
-        }
-        pruneDuplicateKeyIdentities(container, previousOccurrences)
-      }
-      if (updateInputs && updatedBlocks) {
-        for (const previous of updatedBlocks) {
-          const { block, item, index } = previous
-          updateInputs(block, item, index)
-        }
-      }
-      if (patching && getUsableParent() === parent) {
-        try {
-          reconcileArrays(
-            parent,
-            [container.startMarker, ...collectBetween(), container.endMarker],
-            container.currentNodes,
-          )
-        } catch {
-          // A host can reject recovery moves too. Retire the remaining
-          // rows so a retry cannot reuse a half-committed ordering.
-          clearRows(parent)
-        }
+      } catch {
+        clearRows(parent)
       }
     }
   }
@@ -1041,15 +1034,11 @@ function createFineGrainedKeyedList<T>(
     return true
   }
 
-  // A fresh range has no old keys to probe or move. Stage new rows
-  // with the same single-pass builder used for claiming server markup.
-  // Both start with no duplicate identities, so only a later patch can
-  // leave unused occurrences to prune.
-  const populateRows = (
+  const patchRows = (
     parent: ParentNode & Node,
     values: T[],
     indices: number[] | undefined,
-    hydrate: boolean,
+    hydrate = false,
   ) => {
     if (!inputs) return
     const { keyFn, renderItem, hostRoot } = inputs
@@ -1059,109 +1048,17 @@ function createFineGrainedKeyedList<T>(
       initialHydrating = false
       blocks.clear()
       container.duplicateKeyIdentities = undefined
-    }
-    nextOrderedBlocks.length = 0
-    if (!newCount) {
-      prevOrderedBlocks.length = 0
-      container.currentNodes = [container.startMarker, container.endMarker]
-      container.nextNodes.length = 0
-      return
-    }
-    // Strictly increasing numbers prove uniqueness under Map's SameValueZero.
-    // A tie (including signed zero), NaN or a different key type falls back
-    // to the stored prefix without evaluating the key function twice.
-    let indexByKey: typeof blocks | undefined
-    let previous = -Infinity
-    let occurrences: Map<ListKey, number> | undefined
-    let patching = false
-    const stage = () => {
-      for (let entryIndex = 0; entryIndex < newCount; entryIndex++) {
-        if (!inputs) break
-        const item = values[entryIndex]!
-        const index = indices?.[entryIndex] ?? entryIndex
-        const key = keyFn(item, index)
-        if (!inputs) break
-        let duplicate: DuplicateListKey | undefined
-        if (!indexByKey) {
-          if (typeof key === 'number' && key > previous) previous = key
-          else indexByKey = indexRows(blocks, nextOrderedBlocks)
-        }
-        if (indexByKey?.has(key)) {
-          warnDuplicateListKey(key, hydrate ? 'hydration' : 'rendering')
-          if (isDev && !inputs) break // A warning hook can dispose the list.
-          duplicate = resolveDuplicateKey(container, key, (occurrences ??= new Map()))
-        }
-        const block = createKeyedBlock(key, duplicate, item, index, renderItem, hostRoot, parent)
-        nextOrderedBlocks.push(block)
-        if (!inputs) break
-        block.position = entryIndex
-        indexByKey?.set(rowIdentity(block), block)
+      if (!newCount) {
+        resetContainer()
+        return
       }
     }
-    try {
-      if (hydrate) {
-        hydrateRange(
-          container.startMarker.nextSibling,
-          container.endMarker,
-          parent.ownerDocument ?? markerOwnerDocument,
-          stage,
-        )
-      } else {
-        stage()
-        if (inputs) {
-          patching = true
-          if (!commitOrder(parent, nextOrderedBlocks)) return
-        }
-      }
-    } catch (error) {
-      if (hydrate) {
-        for (const block of nextOrderedBlocks) block.root.rollingBack = true
-        rollbackKeyedBlocks(nextOrderedBlocks)
-        blocks.clear()
-        nextOrderedBlocks.length = 0
-        container.duplicateKeyIdentities = undefined
-        if (inputs) {
-          container.currentNodes = [container.startMarker, ...collectBetween(), container.endMarker]
-        }
-      } else {
-        recoverRows(
-          parent,
-          nextOrderedBlocks,
-          blocks,
-          prevOrderedBlocks,
-          nextOrderedBlocks,
-          patching,
-          undefined,
-        )
-      }
-      throw error
-    }
-    if (!inputs) {
-      rollbackKeyedBlocks(nextOrderedBlocks)
-      return
-    }
-    container.orderedBlocks = nextOrderedBlocks
-    container.nextOrderedBlocks = prevOrderedBlocks
-    prevOrderedBlocks.length = 0
-    if (hydrate) {
-      container.currentNodes = [container.startMarker, ...collectBetween(), container.endMarker]
-      container.nextNodes.length = 0
-    }
-    const failure = visitRowRoots(nextOrderedBlocks, flushOnMount)
-    if (failure) throw failure.error
-  }
-
-  const patchRows = (parent: ParentNode & Node, values: T[], indices: number[] | undefined) => {
-    if (!inputs) return
-    const { keyFn, renderItem, hostRoot } = inputs
-    const { blocks, orderedBlocks: prevOrderedBlocks, nextOrderedBlocks } = container
-    const newCount = values.length
-    const prevCount = prevOrderedBlocks.length
+    const prevCount = hydrate ? 0 : prevOrderedBlocks.length
     let matched = 0
     let changedKey!: ListKey
     // Equal public keys in the same positions also have the same occurrence
     // numbers. Probe without allocating a counts map or mutating row inputs.
-    if (newCount === prevCount) {
+    if (!hydrate && newCount === prevCount) {
       for (; matched < prevCount; matched++) {
         const item = values[matched]!
         const index = indices?.[matched] ?? matched
@@ -1200,7 +1097,7 @@ function createFineGrainedKeyedList<T>(
     let removalFailure: DisposalFailure | undefined
     let recoveryOrder: KeyedBlock<T>[] | undefined
 
-    try {
+    const stageRows = () => {
       for (let i = 0; i < newCount; i++) {
         if (!inputs) break
         const item = values[i]!
@@ -1208,9 +1105,9 @@ function createFineGrainedKeyedList<T>(
         // Reuse the entire probe, including the first mismatching key. A
         // getter used as a key must be evaluated only once per input row.
         const key =
-          i < matched
+          !hydrate && i < matched
             ? prevOrderedBlocks[i]!.key
-            : i === matched && newCount === prevCount
+            : !hydrate && i === matched && newCount === prevCount
               ? changedKey
               : keyFn(item, index)
         if (!inputs) break
@@ -1231,14 +1128,14 @@ function createFineGrainedKeyedList<T>(
           if (!indexByKey) {
             // A skipped key may occur later, and a new key from this
             // pass can already have a duplicate. Index both sets once.
-            indexByKey = indexRows(blocks, prevOrderedBlocks)
-            indexRows(blocks, createdBlocks)
+            if (prevCount) indexRows(blocks, prevOrderedBlocks)
+            indexByKey = indexRows(blocks, createdBlocks)
           }
           block = indexByKey.get(key)
           // A position from an earlier attempt is valid only if this
           // exact block has already been placed there in the new order.
           if (block && nextOrderedBlocks[block.position] === block) {
-            warnDuplicateListKey(key, 'rendering')
+            warnDuplicateListKey(key, hydrate ? 'hydration' : 'rendering')
             if (isDev && !inputs) break // A warning hook can dispose the list.
             duplicate = resolveDuplicateKey(container, key, (keyOccurrences ??= new Map()))
             block = indexByKey.get(duplicate)
@@ -1255,7 +1152,6 @@ function createFineGrainedKeyedList<T>(
             updateInputs(block, item, index)
           }
         } else {
-          // Create new block
           block = createKeyedBlock(key, duplicate, item, index, renderItem, hostRoot, parent)
           createdBlocks.push(block)
           if (!inputs) break
@@ -1264,14 +1160,37 @@ function createFineGrainedKeyedList<T>(
 
         block.position = i
         nextOrderedBlocks.push(block)
-        if (mismatchCount < 3 && prevOrderedBlocks[i] !== block) {
+        if (!hydrate && mismatchCount < 3 && prevOrderedBlocks[i] !== block) {
           if (mismatchCount === 0) mismatchFirst = i
           else if (mismatchCount === 1) mismatchSecond = i
           mismatchCount++
         }
       }
+    }
+
+    try {
+      if (hydrate && claims) {
+        claims.withHydrationRange(
+          container.startMarker.nextSibling,
+          container.endMarker,
+          parent.ownerDocument ?? markerOwnerDocument,
+          stageRows,
+        )
+      } else {
+        stageRows()
+      }
       if (!inputs) {
         rollbackKeyedBlocks(createdBlocks)
+        return
+      }
+      if (hydrate) {
+        container.orderedBlocks = nextOrderedBlocks
+        container.nextOrderedBlocks = prevOrderedBlocks
+        prevOrderedBlocks.length = 0
+        container.currentNodes = [container.startMarker, ...collectBetween(), container.endMarker]
+        container.nextNodes.length = 0
+        const mountFailure = visitRowRoots(nextOrderedBlocks, flushOnMount)
+        if (mountFailure) throw mountFailure.error
         return
       }
 
@@ -1279,10 +1198,8 @@ function createFineGrainedKeyedList<T>(
       const canAppend = prevCount > 0 && newCount > prevCount && mismatchFirst === prevCount
       if (canAppend) {
         const appendedNodes = container.nextNodes
-        for (const block of createdBlocks) {
-          addBlockNodes(appendedNodes, block.nodes)
-        }
-        if (appendedNodes.length > 0) {
+        for (const block of createdBlocks) addBlockNodes(appendedNodes, block.nodes)
+        if (appendedNodes.length) {
           let inserted: Node[]
           try {
             inserted = insertNodesBefore(parent, appendedNodes, container.endMarker)
@@ -1296,20 +1213,12 @@ function createFineGrainedKeyedList<T>(
           for (const block of createdBlocks) {
             const nodes = block.nodes
             if (!Array.isArray(nodes)) {
-              block.nodes = inserted[offset++]!
-              currentNodes.push(block.nodes)
-              continue
+              currentNodes.push((block.nodes = inserted[offset++]!))
+            } else {
+              const slice = inserted.slice(offset, (offset += nodes.length))
+              if (slice.some((node, i) => node !== nodes[i])) block.nodes = slice
+              currentNodes.push(...slice)
             }
-            const end = offset + nodes.length
-            // Adoption preserves identity. Only a clone fallback needs to
-            // replace the block's array, which may belong to the caller.
-            for (let i = offset; i < end; i++) {
-              if (nodes[i - offset] !== inserted[i] && block.nodes === nodes) {
-                block.nodes = inserted.slice(offset, end)
-              }
-              currentNodes.push(inserted[i]!)
-            }
-            offset = end
           }
           currentNodes.push(container.endMarker)
         }
@@ -1364,20 +1273,27 @@ function createFineGrainedKeyedList<T>(
         if (updateNodeBuffer && !commitOrder(parent, nextOrderedBlocks, !skipReconcile)) return
       }
     } catch (error) {
-      // Recovery probes the index after dropping staged rows. Once
-      // removal has run, never reintroduce the roots it already destroyed.
-      // A failed cleanup can dispose the whole list. Its local staging
-      // buffer still contains rows, but the handle has released its index.
-      if (inputs && !indexByKey && recoveryOrder) indexRows(blocks, recoveryOrder)
-      recoverRows(
-        parent,
-        createdBlocks,
-        blocks,
-        prevOrderedBlocks,
-        nextOrderedBlocks,
-        recoveryOrder !== undefined,
-        updatedBlocks,
-      )
+      if (hydrate) {
+        for (const block of nextOrderedBlocks) block.root.rollingBack = true
+        rollbackKeyedBlocks(nextOrderedBlocks)
+        blocks.clear()
+        nextOrderedBlocks.length = 0
+        container.duplicateKeyIdentities = undefined
+        if (inputs) {
+          container.currentNodes = [container.startMarker, ...collectBetween(), container.endMarker]
+        }
+      } else {
+        if (inputs && !indexByKey && recoveryOrder) indexRows(blocks, recoveryOrder)
+        recoverRows(
+          parent,
+          createdBlocks,
+          blocks,
+          prevOrderedBlocks,
+          nextOrderedBlocks,
+          recoveryOrder !== undefined,
+          updatedBlocks,
+        )
+      }
       throw error
     }
     // Mount failures are reported after committing every live row.
@@ -1392,15 +1308,10 @@ function createFineGrainedKeyedList<T>(
 
   const performDiff = () => {
     if (!inputs) return
-    // During SSR, render synchronously without waiting for DOM connection
-    const isSSR = scopeHost?.isSSR()
-    const parent = isSSR
-      ? (container.startMarker.parentNode as (ParentNode & Node) | null)
-      : getUsableParent()
+    const parent = getRenderParent()
     if (!parent) return
     const { getItems, mappedItem } = inputs
     batch(() => {
-      const prevOrderedBlocks = container.orderedBlocks
       // Read the current branch before mutating any row or reconciliation buffer.
       const root = createRootContext(currentRoot)
       const hostRoot = pushRoot(root)
@@ -1437,21 +1348,14 @@ function createFineGrainedKeyedList<T>(
       if (!inputs) return
       const newCount = values.length
 
-      const hydrate = !!claims?.active() && initialHydrating
-      if (
-        hydrate ||
-        (newCount > 0 && prevOrderedBlocks.length === 0 && container.blocks.size === 0)
-      ) {
-        populateRows(parent, values, indices, hydrate)
-        return
-      }
-      if (newCount === 0) {
+      const hydrate = !!(claims?.active() && initialHydrating)
+      if (!hydrate && newCount === 0) {
         const failure = clearRows(parent)
         if (failure) throw failure.error
         return
       }
 
-      patchRows(parent, values, indices)
+      patchRows(parent, values, indices, hydrate)
     })
   }
 
@@ -1464,19 +1368,10 @@ function createFineGrainedKeyedList<T>(
   const ensureEffectStarted = (): boolean => {
     if (!inputs || effectStarted) return effectStarted
     const { hostRoot } = inputs
-    // During SSR, render synchronously without waiting for DOM connection
-    const isSSR = scopeHost?.isSSR()
-    const parent = isSSR
-      ? (container.startMarker.parentNode as (ParentNode & Node) | null)
-      : getUsableParent()
-    if (!parent) return false
+    if (!getRenderParent()) return false
     const prev = hostRoot ? pushRoot(hostRoot) : undefined
-    // Callbacks can flush or dispose the list before the initial transaction
-    // returns its handle. Claim startup first, and allow retries on failure.
     effectStarted = true
     try {
-      // An explicit flush can connect the markers in a detached tree.
-      // The observed document may never deliver another mutation.
       if (connectObserver) {
         disconnectObserver()
         if (!inputs) return false
@@ -1503,7 +1398,6 @@ function createFineGrainedKeyedList<T>(
     const options = { childList: true, subtree: true }
     try {
       observer.observe(markerOwnerDocument, options)
-      // A ShadowRoot is already a DocumentFragment, including across realms.
       if (root?.nodeType === 11 && connectObserver === observer) observer.observe(root, options)
     } catch (error) {
       if (connectObserver === observer) tryRollback(disconnectObserver, undefined)
@@ -1516,17 +1410,13 @@ function createFineGrainedKeyedList<T>(
     startScheduled = true
     const run = () => {
       startScheduled = false
-      if (!ensureEffectStarted()) {
-        waitForConnection()
-      }
+      if (!ensureEffectStarted()) waitForConnection()
     }
-    if (typeof queueMicrotask === 'function') {
-      queueMicrotask(run)
-    } else {
+    if (typeof queueMicrotask === 'function') queueMicrotask(run)
+    else
       Promise.resolve()
         .then(run)
         .catch(() => undefined)
-    }
   }
 
   scheduleStart()
@@ -1554,33 +1444,20 @@ function createFineGrainedKeyedList<T>(
       // before running any teardown, including callbacks that throw or reenter.
       inputs = undefined
       let failure: DisposalFailure | undefined
-      try {
-        effectDispose?.()
-      } catch (error) {
-        failure = { error }
-      }
-      try {
-        itemsRoot = replaceValueRoot(itemsRoot, null)
-      } catch (error) {
-        failure ??= { error }
-      }
-      if (fallback && mapped) {
+      const step = (fn?: () => void) => {
         try {
-          releaseMapped()
+          fn?.()
         } catch (error) {
           failure ??= { error }
         }
       }
-      try {
-        disconnectObserver()
-      } catch (error) {
-        failure ??= { error }
-      }
-      try {
-        container.dispose()
-      } catch (error) {
-        failure ??= { error }
-      }
+      step(effectDispose)
+      step(() => {
+        itemsRoot = replaceValueRoot(itemsRoot, null)
+      })
+      if (fallback && mapped) step(releaseMapped)
+      step(disconnectObserver)
+      step(container.dispose)
       if (failure) throw failure.error
     },
     __duplicateKeyIdentitySize: () => container.duplicateKeyIdentities?.size ?? 0,

@@ -1,13 +1,5 @@
 import { isNodeLike } from './dom-guards'
-import {
-  abandonPendingHydrationRepair,
-  claimVNodeRange,
-  finalizePendingHydrationRepair,
-  getPendingHydrationRepairToken,
-  isHydratingActive,
-  suppressHydrationClaimsForPendingRepair,
-  hydrateRange,
-} from './hydration'
+import { claims } from './hydration-claims'
 import {
   allowMount,
   createRootContext,
@@ -45,10 +37,8 @@ function liveProps(read: () => FictVNode): Record<string, unknown> {
   const getters = new Map<PropertyKey, () => unknown>()
   const getter = (key: PropertyKey) => {
     let value = getters.get(key)
-    if (!value) {
-      value = __fictProp(() => Reflect.get(createPropsProxy(source()), key))
-      getters.set(key, value)
-    }
+    if (!value)
+      getters.set(key, (value = __fictProp(() => Reflect.get(createPropsProxy(source()), key))))
     return value
   }
   const props = new Proxy(Object.create(null) as Record<string, unknown>, {
@@ -167,31 +157,16 @@ export function createVNodeReconciler(
       withRootContext(root, () => {
         let complete = false
         try {
-          const range = isHydratingActive() ? claimVNodeRange() : null
-          const repair = range ? null : getPendingHydrationRepairToken()
-          const restore = suppressHydrationClaimsForPendingRepair(repair)
-          block.start = range?.start ?? owner.createComment('fict:vnode-start')
-          block.end = range?.end ?? owner.createComment('fict:vnode-end')
-          try {
-            const render = () => createElement({ ...vnode, props: liveProps(value) })
-            const content = range
-              ? hydrateRange(range.start.nextSibling, range.end, owner, render)
-              : render()
-            // The live range owns its children. An initial node snapshot would
-            // pin replaced subtrees and could remove them from a new parent if
-            // the markers are later detached.
-            if (!range) {
-              const fragment = owner.createDocumentFragment()
-              fragment.append(block.start, ...toNodeArray(content, owner), block.end)
-              restore()
-              finalizePendingHydrationRepair(repair, fragment)
-            }
-          } catch (error) {
-            restore()
-            abandonPendingHydrationRepair(repair)
-            throw error
-          } finally {
-            restore()
+          const render = () => createElement({ ...vnode, props: liveProps(value) })
+          if (claims) {
+            const range = claims.hydrateVNode(owner, render, content => toNodeArray(content, owner))
+            block.start = range.start
+            block.end = range.end
+          } else {
+            block.start = owner.createComment('fict:vnode-start')
+            block.end = owner.createComment('fict:vnode-end')
+            const fragment = owner.createDocumentFragment()
+            fragment.append(block.start, ...toNodeArray(render(), owner), block.end)
           }
           complete = true
         } finally {
@@ -235,17 +210,12 @@ export function createVNodeReconciler(
       }
       if (repeated) for (const matches of repeated) matches.reverse()
       const values: FictNode[] = []
-      const hydrating = isHydratingActive()
-      const text = (node: FictNode) => ['string', 'number', 'bigint'].includes(typeof node)
       const flatten = (node: FictNode): void => {
         if (Array.isArray(node)) {
           for (const child of node) flatten(child)
         } else if (node != null && typeof node !== 'boolean') {
-          // The HTML parser merges adjacent text; claim the same runs.
-          const previous = values[values.length - 1]
-          if (hydrating && text(node) && text(previous)) {
-            values[values.length - 1] = String(previous) + String(node)
-          } else values.push(node)
+          if (claims) claims.flattenHydrated(values, node)
+          else values.push(node)
         }
       }
       flatten(value)

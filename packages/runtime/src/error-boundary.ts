@@ -1,23 +1,19 @@
-import { isReactive, nodesBetween, setEventErrorRoot, EventErrorOwner } from './binding'
-import { readBoundaryChildren, rollbackBoundaryAttempt } from './boundary-children'
-import { createElement } from './dom'
-import { createEffect } from './effect'
+import { nodesBetween, setEventErrorRoot, EventErrorOwner } from './binding'
 import {
-  claimErrorBoundaryRange,
-  finalizePendingHydrationRepair,
-  getPendingHydrationRepairToken,
-  hydratedRangeFragment,
-  isHydrationFailure,
-  hydrateRange,
-  withoutHydrationClaims,
-} from './hydration'
+  createBoundaryAttempt,
+  finishBoundaryOutput,
+  initBoundaryMarkers,
+  readBoundaryChildren,
+  rollbackBoundaryAttempt,
+  watchResetKeys,
+} from './boundary-children'
+import { createElement } from './dom'
+import { claims } from './hydration-claims'
 import {
   createRootContext,
   destroyRoot,
   flushOnMount,
   currentRoot,
-  pushRoot,
-  popRoot,
   registerErrorHandler,
   registerRootCleanup,
   type RootContext,
@@ -25,7 +21,6 @@ import {
 } from './lifecycle'
 import { insertNodesBefore, removeNodes, toNodeArray } from './node-ops'
 import { runOutsideComponentRender } from './render-phase'
-import { resetKeysChanged } from './reset-keys'
 import { scopeHost } from './resume-context'
 import { untrack } from './signal'
 import { captureBoundaryStream } from './ssr-stream'
@@ -38,10 +33,6 @@ interface ErrorBoundaryProps extends BaseProps {
 }
 
 // The server puts this comment in front of a fallback, so that the client can tell it from content.
-const FAILED = 'fict:failed'
-
-// The fallback may keep its reset callback long after unmount. Only a
-// live callback should own the render closure, props and original document.
 function createResetHandle(reset: (() => void) | undefined) {
   return {
     run: () => reset?.(),
@@ -56,17 +47,20 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
   const hostRoot = currentRoot
   const boundaryRoot = createRootContext(hostRoot)
   const markerOwnerDocument = hostRoot?.ownerDocument ?? document
-  const hydratedRange = claimErrorBoundaryRange()
-  const hydrationRepair = hydratedRange ? null : getPendingHydrationRepairToken()
-  let initialHydration = !!hydratedRange
-  const failure = hydratedRange?.start.nextSibling as Comment | null | undefined
-  const serverFailed = failure?.nodeType === 8 && failure.data === FAILED
-  if (serverFailed) failure.remove()
-  const fragment = markerOwnerDocument.createDocumentFragment()
-  const startMarker =
-    hydratedRange?.start ?? markerOwnerDocument.createComment('fict:error-boundary-start')
-  const marker = hydratedRange?.end ?? markerOwnerDocument.createComment('fict:error-boundary')
-  if (!hydratedRange) fragment.append(startMarker, marker)
+  const hydratedRange = claims?.claimErrorBoundaryRange() ?? null
+  const {
+    startMarker,
+    endMarker: marker,
+    fragment,
+    repair: hydrationRepair,
+  } = initBoundaryMarkers(
+    hydratedRange,
+    markerOwnerDocument,
+    'fict:error-boundary-start',
+    'fict:error-boundary',
+  )
+  let initialHydration = !!(claims && hydratedRange)
+  const serverFailed = !!(claims && hydratedRange && claims.stripFailedMarker(hydratedRange))
 
   let cleanup: (() => void) | undefined
   let activeNodes: Node[] = []
@@ -102,99 +96,63 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
     if (generation !== renderGeneration) return
 
     if (value == null || value === false) {
-      if (initialHydration) {
+      if (claims && initialHydration) {
         initialHydration = false
-        hydrateRange(startMarker.nextSibling, marker, markerOwnerDocument, () => {})
+        claims.withHydrationRange(startMarker.nextSibling, marker, markerOwnerDocument, () => {})
       }
       return
     }
 
-    const root = createRootContext(parentRoot)
-    // Delayed fallbacks must use the boundary call-site namespace, not the
-    // host root's namespace after component invocation has returned.
-    root.renderNamespace = boundaryRoot.renderNamespace
-    const prev = pushRoot(root)
-    let nodes: Node[] = []
-    let streamBoundaryPushed = false
-    let didPopRoot = false
-    let attemptDestroyed = false
-    const restoreRoot = () => {
-      if (didPopRoot) return
-      popRoot(prev)
-      didPopRoot = true
-    }
+    const attempt = createBoundaryAttempt(parentRoot, boundaryRoot, () => eventOwner.release())
+    const { root } = attempt
     const eventOwner = new EventErrorOwner(root)
-    const release = () => {
-      if (attemptDestroyed) return
-      attemptDestroyed = true
-      try {
-        destroyRoot(root)
-      } finally {
-        // Events during cleanup still belong to this render. Revoke the
-        // whole association before removing nodes, even on a failed mount.
-        eventOwner.release()
-        removeNodes(nodes)
-      }
-    }
-    const destroyAttempt = () => {
-      restoreRoot()
-      release()
-    }
+    let streamBoundaryPushed = false
     const popStreamBoundary = () => {
       if (!streamBoundaryPushed) return
       streamBoundaryPushed = false
       stream?.pop()
     }
-    const hydrate = initialHydration && renderingFallback === serverFailed
+    const hydrate = !!(claims && initialHydration && renderingFallback === serverFailed)
     if (hydrate) initialHydration = false
     try {
       streamBoundaryPushed = stream?.push() ?? false
       const create = () => createElement(value)
       const output = untrack(() =>
-        hydrate
-          ? hydrateRange(startMarker.nextSibling, marker, markerOwnerDocument, create)
-          : withoutHydrationClaims(create),
+        claims
+          ? claims.runInRange(hydrate, startMarker, marker, markerOwnerDocument, create)
+          : create(),
       )
-      nodes = toNodeArray(output, markerOwnerDocument)
-      if (generation !== renderGeneration) {
-        destroyAttempt()
-        return
-      }
+      let nodes = toNodeArray(output, markerOwnerDocument)
+      attempt.setNodes(nodes)
+      if (generation !== renderGeneration) return attempt.destroy()
       const parentNode = marker.parentNode as (ParentNode & Node) | null
-      if (initialHydration) {
+      if (claims && initialHydration) {
         initialHydration = false
         removeNodes(nodesBetween(startMarker, marker))
       }
       if (parentNode) {
         nodes = insertNodesBefore(parentNode, nodes, marker, hydrate)
+        attempt.setNodes(nodes)
       }
       nodes.forEach(node => setEventErrorRoot(node, eventOwner))
-      restoreRoot()
+      attempt.restore()
       flushOnMount(root)
-      if (generation !== renderGeneration) {
-        destroyAttempt()
-        return
-      }
+      if (generation !== renderGeneration) return attempt.destroy()
+      cleanup = attempt.release
+      activeNodes = nodes
     } catch (err) {
       popStreamBoundary()
-      rollbackBoundaryAttempt(root, destroyAttempt)
-      // Fall back immediately on render errors, avoid infinite recursion
-      if (renderingFallback || generation !== renderGeneration) {
-        throw err
-      }
+      rollbackBoundaryAttempt(root, attempt.destroy)
+      if (renderingFallback || generation !== renderGeneration) throw err
       if (hydrate) initialHydration = true
       captureError(err)
-      return
     } finally {
       popStreamBoundary()
     }
-
-    cleanup = release
-    activeNodes = nodes
   }
 
   const captureError = (err: unknown) => {
-    if (isHydrationFailure(err)) throw err
+    if (claims?.isFailure(err)) throw err
     if (disposed) return
     if (disposing) {
       notifyError(err)
@@ -214,10 +172,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
         return fallback(err, (resetHandle ??= createResetHandle(reset)).run)
       }
       const view = { type: renderFallback, props: {} }
-      renderValue(
-        scopeHost?.isSSR() ? [markerOwnerDocument.createComment(FAILED), view] : view,
-        hostRoot,
-      )
+      renderValue(scopeHost ? scopeHost.wrapFailed(markerOwnerDocument, view) : view, hostRoot)
       rendered = true
     } catch (nextErr) {
       fallbackError = nextErr
@@ -281,22 +236,10 @@ export function ErrorBoundary(props: ErrorBoundaryProps): FictNode {
     })
   })
 
-  if (props.resetKeys !== undefined) {
-    const getter = isReactive(props.resetKeys) ? props.resetKeys : undefined
-    let prev = getter ? getter() : props.resetKeys
-    createEffect(() => {
-      const next = getter ? getter() : props.resetKeys
-      if (resetKeysChanged(prev, next)) {
-        prev = next
-        renderingFallback = false
-        renderValue(readBoundaryChildren(props))
-      } else {
-        prev = next
-      }
-    })
-  }
+  watchResetKeys(props.resetKeys, () => {
+    renderingFallback = false
+    renderValue(readBoundaryChildren(props))
+  })
 
-  return hydratedRange
-    ? hydratedRangeFragment(startMarker, marker)
-    : finalizePendingHydrationRepair(hydrationRepair, fragment)
+  return finishBoundaryOutput(hydratedRange, hydrationRepair, startMarker, marker, fragment)
 }

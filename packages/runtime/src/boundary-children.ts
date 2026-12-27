@@ -1,13 +1,106 @@
 import { isReactive, reactive } from './binding'
+import { createEffect } from './effect'
+import { claims } from './hydration-claims'
 import { Fragment } from './jsx'
-import type { RootContext } from './lifecycle'
+import { createRootContext, destroyRoot, popRoot, pushRoot, type RootContext } from './lifecycle'
+import { removeNodes } from './node-ops'
 import { unwrapProps } from './props'
+import { resetKeysChanged } from './reset-keys'
 import { tryRollback } from './rollback'
 import type { BaseProps, FictNode } from './types'
 
 export function rollbackBoundaryAttempt(root: RootContext, dispose: () => void): void {
   root.rollingBack = true
   tryRollback(dispose, undefined)
+}
+
+export function createBoundaryAttempt(
+  parentRoot: RootContext | undefined,
+  boundaryRoot: RootContext,
+  beforeRemove?: () => void,
+) {
+  const root = createRootContext(parentRoot)
+  root.renderNamespace = boundaryRoot.renderNamespace
+  const prev = pushRoot(root)
+  let nodes: Node[] = []
+  let popped = false
+  let destroyed = false
+  const restore = () => {
+    if (popped) return
+    popRoot(prev)
+    popped = true
+  }
+  const release = () => {
+    if (destroyed) return
+    destroyed = true
+    try {
+      destroyRoot(root)
+    } finally {
+      beforeRemove?.()
+      removeNodes(nodes)
+    }
+  }
+  return {
+    root,
+    setNodes(next: Node[]) {
+      nodes = next
+    },
+    getNodes: () => nodes,
+    restore,
+    release,
+    destroy: () => {
+      restore()
+      release()
+    },
+  }
+}
+
+export function initBoundaryMarkers(
+  hydratedRange: { start: Comment; end: Comment } | null,
+  owner: Document,
+  startTag: string,
+  endTag: string,
+): {
+  startMarker: Comment
+  endMarker: Comment
+  fragment: DocumentFragment
+  repair: object | null
+} {
+  const repair = claims && !hydratedRange ? claims.getRepairToken() : null
+  const fragment = owner.createDocumentFragment()
+  const startMarker = hydratedRange?.start ?? owner.createComment(startTag)
+  const endMarker = hydratedRange?.end ?? owner.createComment(endTag)
+  if (!hydratedRange) fragment.append(startMarker, endMarker)
+  return { startMarker, endMarker, fragment, repair }
+}
+
+export function finishBoundaryOutput(
+  hydratedRange: { start: Comment; end: Comment } | null,
+  repair: object | null,
+  startMarker: Comment,
+  endMarker: Comment,
+  fragment: DocumentFragment,
+): FictNode {
+  return claims
+    ? hydratedRange
+      ? claims.hydratedRangeFragment(startMarker, endMarker)
+      : claims.repair(repair, fragment)
+    : fragment
+}
+
+export function watchResetKeys(resetKeys: unknown | (() => unknown), onChange: () => void): void {
+  if (resetKeys === undefined) return
+  const getter = isReactive(resetKeys) ? resetKeys : undefined
+  let prev = getter ? getter() : resetKeys
+  createEffect(() => {
+    const next = getter ? getter() : resetKeys
+    if (resetKeysChanged(prev, next)) {
+      prev = next
+      onChange()
+    } else {
+      prev = next
+    }
+  })
 }
 
 /** Keep a reactive children prop inside the boundary's owned child binding. */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { batch, createEffect, render } from '../src/index'
-import { hydrateComponent } from '../src/dom'
+import { hydrateComponent } from '../src/hydrate'
 import { createSignal } from '../src/advanced'
 
 describe('render root dependency isolation', () => {

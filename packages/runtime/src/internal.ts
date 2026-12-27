@@ -192,11 +192,10 @@ export {
   createElementInParentNamespace,
   __fictElementNamespaceMatches,
   render,
-  hydrateComponent,
 } from './dom'
+export { hydrateComponent, type HydrateComponentOptions } from './hydrate'
 export { template } from './template'
-export type { HydrateComponentOptions } from './dom'
-export type { HydrationIssue, HydrationIssueCode, HydrationIssueHandler } from './hydration'
+export type { HydrationIssue, HydrationIssueCode, HydrationIssueHandler } from './hydration-claims'
 export { createRenderEffect } from './effect'
 
 // ============================================================================

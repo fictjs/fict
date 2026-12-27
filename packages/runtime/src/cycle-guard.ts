@@ -36,10 +36,16 @@ export const CYCLE_PROTECTION_HARD_LIMITS = /* @__PURE__ */ Object.freeze({
   windowSize: 100,
 })
 
-// Keep the hard ceilings and observer notifications in every build. A
-// production app only needs the configurable limits and diagnostics if
-// it imports and calls setCycleProtectionOptions.
-let diagnostics = isDev ? /* @__PURE__ */ createDiagnostics() : undefined
+// Keep the build flag inline so bundlers can fold the entire configurable
+// diagnostics subsystem out of production bundles that never call
+// setCycleProtectionOptions (a local alias is not propagated by all minifiers).
+let diagnostics = (
+  typeof __DEV__ !== 'undefined'
+    ? __DEV__
+    : typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production'
+)
+  ? /* @__PURE__ */ createDiagnostics()
+  : undefined
 
 function createDiagnostics() {
   const defaultUsageRatio = 0.8

@@ -21,45 +21,9 @@ let svgTagNames: Record<string, string> | undefined
 export function svgTagName(localName: string): string {
   if (!svgTagNames) {
     const names: Record<string, string> = Object.create(null)
-    for (const tag of [
-      'altGlyph',
-      'altGlyphDef',
-      'altGlyphItem',
-      'animateColor',
-      'animateMotion',
-      'animateTransform',
-      'clipPath',
-      'feBlend',
-      'feColorMatrix',
-      'feComponentTransfer',
-      'feComposite',
-      'feConvolveMatrix',
-      'feDiffuseLighting',
-      'feDisplacementMap',
-      'feDistantLight',
-      'feDropShadow',
-      'feFlood',
-      'feFuncA',
-      'feFuncB',
-      'feFuncG',
-      'feFuncR',
-      'feGaussianBlur',
-      'feImage',
-      'feMerge',
-      'feMergeNode',
-      'feMorphology',
-      'feOffset',
-      'fePointLight',
-      'feSpecularLighting',
-      'feSpotLight',
-      'feTile',
-      'feTurbulence',
-      'foreignObject',
-      'glyphRef',
-      'linearGradient',
-      'radialGradient',
-      'textPath',
-    ]) {
+    for (const tag of 'altGlyph altGlyphDef altGlyphItem animateColor animateMotion animateTransform clipPath feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feImage feMerge feMergeNode feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile feTurbulence foreignObject glyphRef linearGradient radialGradient textPath'.split(
+      ' ',
+    )) {
       names[tag.toLowerCase()] = tag
     }
     svgTagNames = names

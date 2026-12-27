@@ -411,53 +411,9 @@ function createSVGAliases(): Record<string, string> {
   // SVG attribute names are case-sensitive, unlike HTML ones.
   aliases.tabIndex = 'tabindex'
   aliases.crossOrigin = 'crossorigin'
-  for (const name of [
-    'strokeWidth',
-    'strokeLinecap',
-    'strokeLinejoin',
-    'strokeDasharray',
-    'strokeDashoffset',
-    'strokeOpacity',
-    'fillOpacity',
-    'fillRule',
-    'clipRule',
-    'transformOrigin',
-    'clipPath',
-    'textAnchor',
-    'dominantBaseline',
-    'fontSize',
-    'fontFamily',
-    'fontWeight',
-    'stopColor',
-    'stopOpacity',
-    'markerStart',
-    'markerMid',
-    'markerEnd',
-    'vectorEffect',
-    'alignmentBaseline',
-    'baselineShift',
-    'colorInterpolation',
-    'colorInterpolationFilters',
-    'floodColor',
-    'floodOpacity',
-    'fontSizeAdjust',
-    'fontStretch',
-    'fontStyle',
-    'fontVariant',
-    'imageRendering',
-    'letterSpacing',
-    'lightingColor',
-    'maskType',
-    'paintOrder',
-    'pointerEvents',
-    'shapeRendering',
-    'strokeMiterlimit',
-    'textDecoration',
-    'textRendering',
-    'unicodeBidi',
-    'wordSpacing',
-    'writingMode',
-  ]) {
+  for (const name of 'strokeWidth strokeLinecap strokeLinejoin strokeDasharray strokeDashoffset strokeOpacity fillOpacity fillRule clipRule transformOrigin clipPath textAnchor dominantBaseline fontSize fontFamily fontWeight stopColor stopOpacity markerStart markerMid markerEnd vectorEffect alignmentBaseline baselineShift colorInterpolation colorInterpolationFilters floodColor floodOpacity fontSizeAdjust fontStretch fontStyle fontVariant imageRendering letterSpacing lightingColor maskType paintOrder pointerEvents shapeRendering strokeMiterlimit textDecoration textRendering unicodeBidi wordSpacing writingMode'.split(
+    ' ',
+  )) {
     aliases[name] = cssSpelling(name)
   }
   return aliases
@@ -479,49 +435,9 @@ let unitlessStyles: Set<string> | undefined
 export function getUnitlessStyles(): Set<string> {
   if (unitlessStyles) return unitlessStyles
   const styles = new Set<string>()
-  for (const name of [
-    'animationIterationCount',
-    'borderImageOutset',
-    'borderImageSlice',
-    'borderImageWidth',
-    'boxFlex',
-    'boxFlexGroup',
-    'boxOrdinalGroup',
-    'columnCount',
-    'columns',
-    'flex',
-    'flexGrow',
-    'flexPositive',
-    'flexShrink',
-    'flexNegative',
-    'flexOrder',
-    'gridRow',
-    'gridRowEnd',
-    'gridRowSpan',
-    'gridRowStart',
-    'gridColumn',
-    'gridColumnEnd',
-    'gridColumnSpan',
-    'gridColumnStart',
-    'fontWeight',
-    'lineClamp',
-    'lineHeight',
-    'opacity',
-    'order',
-    'orphans',
-    'tabSize',
-    'widows',
-    'zIndex',
-    'zoom',
-    'fillOpacity',
-    'floodOpacity',
-    'stopOpacity',
-    'strokeDasharray',
-    'strokeDashoffset',
-    'strokeMiterlimit',
-    'strokeOpacity',
-    'strokeWidth',
-  ]) {
+  for (const name of 'animationIterationCount borderImageOutset borderImageSlice borderImageWidth boxFlex boxFlexGroup boxOrdinalGroup columnCount columns flex flexGrow flexPositive flexShrink flexNegative flexOrder gridRow gridRowEnd gridRowSpan gridRowStart gridColumn gridColumnEnd gridColumnSpan gridColumnStart fontWeight lineClamp lineHeight opacity order orphans tabSize widows zIndex zoom fillOpacity floodOpacity stopOpacity strokeDasharray strokeDashoffset strokeMiterlimit strokeOpacity strokeWidth'.split(
+    ' ',
+  )) {
     styles.add(name)
     styles.add(cssSpelling(name))
   }

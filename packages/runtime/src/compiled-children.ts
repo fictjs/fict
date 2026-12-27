@@ -18,19 +18,7 @@ import {
 import { isNodeLike } from './dom-guards'
 import { createRenderTransaction, handleEffectFailure } from './effect'
 import { isDev } from './environment'
-import {
-  claimConditionalRange,
-  hydratedRangeFragment,
-  hydrateFragment,
-  claims,
-  claimText,
-  getPendingHydrationRepairToken,
-  suppressHydrationClaimsForPendingRepair,
-  finalizePendingHydrationRepair,
-  __fictIsHydrating,
-  hydrateRange,
-  isHydratingActive,
-} from './hydration'
+import { claims } from './hydration-claims'
 import {
   createRootContext,
   deferRootRefAssignments,
@@ -266,19 +254,18 @@ function insertDynamic(
     }
   }
 
-  // Text has no root of its nodes, only the one of its value.
   const releaseContent = () => {
     currentRoot ??= valueRoot
     clearCurrentNodes()
   }
 
-  // An arbitrary JavaScript collection can produce keyed VNodes even when the
-  // compiler cannot specialize its mapping operation. Keep their instances
-  // under the insertion owner across successive evaluation roots.
   const reconcileKeys = (value: FictNode, root: RootContext, hydrating: boolean): boolean => {
     if (!general || !createFn || !Array.isArray(value) || !containsKeyedVNode(value)) return false
-    keyed ??= general.createVNodeReconciler(createFn, hostRoot, markerOwnerDocument)
-    const reconciler = keyed
+    const reconciler = (keyed ??= general.createVNodeReconciler(
+      createFn,
+      hostRoot,
+      markerOwnerDocument,
+    ))
     const plan = untrack(() => reconciler.prepare(value))
     try {
       clearCurrentNodes(true)
@@ -302,20 +289,11 @@ function insertDynamic(
       currentText.data = textValue
       syncSelectValue(currentText)
     }
-
-    if (!shouldInsert) {
-      clearCurrentNodes()
-      return
-    }
-
-    if (currentNodes.length === 1 && currentNodes[0] === currentText) {
-      return
-    }
-
+    if (!shouldInsert) return clearCurrentNodes()
+    if (currentNodes.length === 1 && currentNodes[0] === currentText) return
     clearCurrentNodes()
-    const insertedNodes = insertNodesBefore(parentNode, [currentText], marker)
-    currentText = (insertedNodes[0] as Text | undefined) ?? currentText
-    currentNodes = insertedNodes
+    currentNodes = insertNodesBefore(parentNode, [currentText], marker)
+    currentText = (currentNodes[0] as Text | undefined) ?? currentText
   }
 
   // Own the server content without a value for it, until the next value replaces it.
@@ -325,55 +303,46 @@ function insertDynamic(
   }
 
   // A client insertion never enters initial hydration on a later update.
-  // Guard the closure itself so a client-only bundle can drop the range
-  // and fragment operations it captures.
-  const hydrateInitialContent =
-    claims && initialHydrating
-      ? (start: Node, root: RootContext): void => {
-          const prev = pushRoot(root)
-          let primitive = false
-          let reconciled = false
-          let committed = false
-          try {
-            const fragment = hydrateRange(start, marker, markerOwnerDocument, () =>
-              hydrateFragment(markerOwnerDocument, () => {
-                // A helper or children getter can itself create template nodes, so
-                // evaluation must run inside the same range as materialization.
-                const value = readValue()
-                primitive = isPrimitiveChild(value)
-                if (primitive) {
-                  if (value != null && typeof value !== 'boolean') {
-                    const text = String(value)
-                    claimText(text, () => markerOwnerDocument.createTextNode(text))
-                  }
-                } else if (reconcileKeys(value, root, true)) {
-                  reconciled = true
-                } else if (createFn) {
-                  // The DOM array path preserves live hydration nodes and gives
-                  // reactive functions their own child binding without reparenting.
-                  untrack(() => createFn!(isReactive(value) ? [value] : value))
-                }
-              }),
-            )
-            currentNodes = reconciled ? [] : getFragmentChildNodes(fragment)
-            currentText =
-              primitive && currentNodes.length === 1 && currentNodes[0]?.nodeType === 3
-                ? (currentNodes[0] as Text)
-                : null
-            currentRoot = primitive ? null : root
-            initialHydrating = false
-            if (primitive) valueRoot = replaceValueRoot(null, root)
-            committed = !primitive
-          } catch (error) {
-            adoptContent(start)
-            valueRoot = rejectValueRoot(null, root, error, disposed)
-            throw error
-          } finally {
-            popRoot(prev)
-            if (committed) flushOnMount(root)
+  const hydrateInitialContent = (start: Node, root: RootContext): void => {
+    const prev = pushRoot(root)
+    let committed = false
+    let primitive = false
+    let reconciled = false
+    try {
+      const fragment = claims!.withHydrationRange(start, marker, markerOwnerDocument, () =>
+        claims!.hydrateFragment(markerOwnerDocument, () => {
+          const value = readValue()
+          primitive = isPrimitiveChild(value)
+          if (primitive) {
+            if (value != null && typeof value !== 'boolean') {
+              const text = String(value)
+              claims!.claimText(text, () => markerOwnerDocument.createTextNode(text))
+            }
+          } else if (reconcileKeys(value, root, true)) {
+            reconciled = true
+          } else if (createFn) {
+            untrack(() => createFn!(isReactive(value) ? [value] : value))
           }
-        }
-      : undefined
+        }),
+      )
+      currentNodes = reconciled ? [] : getFragmentChildNodes(fragment)
+      currentText =
+        primitive && currentNodes.length === 1 && currentNodes[0]?.nodeType === 3
+          ? (currentNodes[0] as Text)
+          : null
+      currentRoot = primitive ? null : root
+      initialHydrating = false
+      if (primitive) valueRoot = replaceValueRoot(null, root)
+      committed = !primitive
+    } catch (error) {
+      adoptContent(start)
+      valueRoot = rejectValueRoot(null, root, error, disposed)
+      throw error
+    } finally {
+      popRoot(prev)
+      if (committed) flushOnMount(root)
+    }
+  }
 
   let dispose: Cleanup
   try {
@@ -382,17 +351,8 @@ function insertDynamic(
       const parentNode = marker.parentNode as (ParentNode & Node) | null
       const root = createRootContext(hostRoot)
       configureRootForDOMParent(root, parentNode ?? parent, markerOwnerDocument)
-      const hydrationStart = takeHydratedInsertStart?.(marker)
-      // A template-only text slot never materializes a VNode. Still claim
-      // its range, including strict mismatch diagnostics and repair. Ordinary
-      // insert calls without a materializer keep the legacy behavior.
-      if (
-        claims &&
-        hydrateInitialContent &&
-        claims.active() &&
-        initialHydrating &&
-        hydrationStart
-      ) {
+      const hydrationStart = claims ? takeHydratedInsertStart(marker) : undefined
+      if (claims && claims.active() && initialHydrating && hydrationStart) {
         if (createFn || !general) {
           hydrateInitialContent(hydrationStart, root)
           return
@@ -461,28 +421,26 @@ function insertDynamic(
       }
       try {
         const ownerDocument = root.ownerDocument ?? markerOwnerDocument
-        let hydrationScopeHost: ChildNode | null = null
-        if (claims) {
-          if (
-            claims.active() &&
-            initialHydrating &&
-            value !== null &&
-            typeof value === 'object' &&
-            !Array.isArray(value) &&
-            typeof (value as FictVNode).type === 'function' &&
-            marker.previousSibling?.nodeType === 1 &&
-            (marker.previousSibling as Element).localName.toLowerCase() === 'fict-host' &&
-            (marker.previousSibling as Element).hasAttribute('data-fict-host')
-          ) {
-            hydrationScopeHost = marker.previousSibling
-          }
-        }
+        const prevSibling = marker.previousSibling
+        const hydrationScopeHost =
+          claims &&
+          claims.active() &&
+          initialHydrating &&
+          value !== null &&
+          typeof value === 'object' &&
+          !Array.isArray(value) &&
+          typeof (value as FictVNode).type === 'function' &&
+          prevSibling?.nodeType === 1 &&
+          (prevSibling as Element).localName.toLowerCase() === 'fict-host' &&
+          (prevSibling as Element).hasAttribute('data-fict-host')
+            ? prevSibling
+            : null
         const createValue = () =>
           general ? general.materializeChild(value, createFn, ownerDocument) : createFn!(value)
 
         let newNode: Node | Node[]
         if (claims && hydrationScopeHost && parentNode) {
-          newNode = hydrateRange(
+          newNode = claims.withHydrationRange(
             hydrationScopeHost,
             marker,
             parentNode.ownerDocument ?? markerOwnerDocument,
@@ -571,7 +529,7 @@ export function insertBetween(
   let currentText: Text | null = null
   let currentRoot: RootContext | null = null
   let valueRoot: RootContext | null = null
-  let initialHydrating = __fictIsHydrating()
+  let initialHydrating = !!claims?.hydrating()
   let disposed = false
 
   const collectBetween = () => nodesBetween(start, end)
@@ -642,7 +600,7 @@ export function insertBetween(
       }
       if (isPrimitiveChild(value)) {
         valueRoot = replaceValueRoot(valueRoot, root)
-        if (isHydratingActive() && initialHydrating && parentNode) {
+        if (claims && claims.active() && initialHydrating && parentNode) {
           const existing = collectBetween()
           if (existing.length > 0) {
             currentNodes = existing
@@ -691,8 +649,8 @@ export function insertBetween(
         const ownerDocument = parentNode?.ownerDocument ?? markerOwnerDocument
         const createValue = () => materializeChild(value, createElementFn, ownerDocument)
 
-        if (isHydratingActive() && initialHydrating && parentNode) {
-          hydrateRange(
+        if (claims && claims.active() && initialHydrating && parentNode) {
+          claims.withHydrationRange(
             start.nextSibling,
             end,
             parentNode.ownerDocument ?? markerOwnerDocument,
@@ -807,8 +765,8 @@ export function createConditional(
   const trackBranchReads = options?.trackBranchReads === true
   const hostRoot = activeRoot
   const useProvided = !!(startOverride && endOverride)
-  const hydratedRange = useProvided ? null : claimConditionalRange()
-  const hydrationRepair = useProvided || hydratedRange ? null : getPendingHydrationRepairToken()
+  const hydratedRange = useProvided ? null : (claims?.claimConditionalRange() ?? null)
+  const hydrationRepair = claims && !useProvided && !hydratedRange ? claims.getRepairToken() : null
   const markerOwnerDocument =
     startOverride?.ownerDocument ??
     endOverride?.ownerDocument ??
@@ -829,7 +787,7 @@ export function createConditional(
   let currentRoot: RootContext | null = null
   let lastCondition: boolean | undefined = undefined
   let pendingRender = false
-  let initialHydrating = useProvided ? __fictIsHydrating() : !!hydratedRange
+  let initialHydrating = useProvided ? !!claims?.hydrating() : !!hydratedRange
   let disposed = false
   const clearCurrentBranch = () => {
     const root = currentRoot
@@ -965,7 +923,7 @@ export function createConditional(
       ? () => conditionValue as FictNode
       : renderFalse
 
-    if (isHydratingActive() && initialHydrating) {
+    if (claims && claims.active() && initialHydrating) {
       initialHydrating = false
       lastCondition = cond
 
@@ -980,18 +938,13 @@ export function createConditional(
       const prev = pushRoot(root)
       let committed = false
       try {
-        // Call render() INSIDE hydrateRange so that template() and insertBetween
-        // see the correct hydration context for the conditional content
-        hydrateRange(
+        claims.withHydrationRange(
           startMarker.nextSibling,
           endMarker,
           parent.ownerDocument ?? markerOwnerDocument,
           () => {
             const output = trackBranchReads ? render() : untrack(render)
-            if (output == null || output === false) {
-              return
-            }
-            untrack(() => createElementFn(output))
+            if (output != null && output !== false) untrack(() => createElementFn(output))
           },
         )
         currentNodes = collectBetween()
@@ -1002,54 +955,43 @@ export function createConditional(
         rejectBranch(err, root)
       } finally {
         popRoot(prev)
-        if (committed) {
-          flushOnMount(root)
-        }
+        if (committed) flushOnMount(root)
       }
       return
     }
 
     if (!trackBranchReads && !(options?.preserveFalsy && !cond)) {
-      if (lastCondition === cond && currentNodes.length > 0) {
+      if (
+        lastCondition === cond &&
+        (currentNodes.length > 0 || (!lastCondition && renderFalse === undefined))
+      ) {
         return
       }
-      if (lastCondition === cond && lastCondition === false && renderFalse === undefined) {
-        return
-      }
-    } else if (lastCondition === cond) {
-      const render = cond ? renderTrue : renderFalseBranch
-      const next = prepareBranch(render, parent, true)
-      if (next.handled) {
-        return
-      }
-
-      commitBranch(cond, next.root, next.nodes, parent)
-      return
     }
 
     const render = cond ? renderTrue : renderFalseBranch
     const next = prepareBranch(render, parent, lastCondition !== undefined)
-    if (next.handled) {
-      return
-    }
-    commitBranch(cond, next.root, next.nodes, parent)
+    if (!next.handled) commitBranch(cond, next.root, next.nodes, parent)
   }
 
   let dispose: Cleanup
-  const restoreHydrationClaims = suppressHydrationClaimsForPendingRepair(hydrationRepair)
+  const restoreHydrationClaims =
+    claims && hydrationRepair ? claims.suppressClaims(hydrationRepair) : undefined
   try {
     dispose = createRenderTransaction(runConditional)
   } catch (error) {
     tryRollback(clearCurrentBranch, undefined)
     throw error
   } finally {
-    restoreHydrationClaims()
+    restoreHydrationClaims?.()
   }
 
   return {
-    marker: hydratedRange
-      ? hydratedRangeFragment(startMarker, endMarker)
-      : (finalizePendingHydrationRepair(hydrationRepair, fragment) as Comment | DocumentFragment),
+    marker: claims
+      ? hydratedRange
+        ? claims.hydratedRangeFragment(startMarker, endMarker)
+        : (claims.repair(hydrationRepair, fragment) as Comment | DocumentFragment)
+      : fragment,
     flush: () => {
       if (disposed) return
       if (pendingRender) {

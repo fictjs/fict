@@ -1,7 +1,26 @@
 /** Causal readiness accounting, independent of reactive graph/cache policy. */
 export type TransitionContext = ReadonlySet<TransitionScope> | undefined
 
+export interface TransitionLease {
+  readers: number
+  generation: boolean
+  close: (() => void) | undefined
+}
+
+export interface AsyncTransitionTarget {
+  pending: PromiseLike<void> | undefined
+  transitions: Map<TransitionScope, TransitionLease> | undefined
+  getLeases(): Set<TransitionLease> | undefined
+  setLeases(leases: Set<TransitionLease>): void
+}
+
+export type AsyncTransitionTracker = (
+  target: AsyncTransitionTarget,
+  consumer: boolean,
+) => (() => void) | undefined
+
 let current: TransitionContext
+export let asyncTransitionTracker: AsyncTransitionTracker | undefined
 
 // Published contexts never change membership. A nested transition copies
 // before adding its scope. Cancellation inside a callback requires filtering.
@@ -27,6 +46,82 @@ export function withTransitionContext<T>(context: TransitionContext, fn: () => T
   }
 }
 
+// Repeated visits to an unresolved cache entry must not leave one Promise
+// reaction per departed reader. Share a reaction until the next token waiter.
+function watchTransitions(pending: PromiseLike<void>): Set<TransitionLease> {
+  const leases = new Set<TransitionLease>()
+  const settle = () => {
+    for (const lease of leases) lease.close?.()
+  }
+  void pending.then(settle, settle)
+  return leases
+}
+
+function retainTransition(
+  scope: TransitionScope,
+  transitions: Map<TransitionScope, TransitionLease>,
+  leases: Set<TransitionLease>,
+): TransitionLease {
+  const lease: TransitionLease = {
+    readers: 0,
+    generation: false,
+    close() {
+      lease.close = undefined
+      transitions.delete(scope)
+      leases.delete(lease)
+      release()
+    },
+  }
+  const release = scope.retain(lease.close)
+  transitions.set(scope, lease)
+  leases.add(lease)
+  return lease
+}
+
+function dropReader(lease: TransitionLease): void {
+  if (lease.close && --lease.readers === 0 && !lease.generation) lease.close()
+}
+
+// Hold a single lease directly. Only nested transitions need an array.
+// The owner can keep its cleanup after settlement, so capture neither
+// the original context nor the generation map.
+function releaseReaders(
+  subscriptions: TransitionLease | TransitionLease[] | undefined,
+): () => void {
+  return () => {
+    const current = subscriptions
+    subscriptions = undefined
+    if (Array.isArray(current)) {
+      for (const lease of current) dropReader(lease)
+    } else if (current) dropReader(current)
+  }
+}
+
+function trackAsyncTransitions(
+  target: AsyncTransitionTarget,
+  consumer: boolean,
+): (() => void) | undefined {
+  const pending = target.pending
+  const context = captureTransitionContext()
+  if (!pending || !context) return
+  const transitions = (target.transitions ??= new Map())
+  let subscriptions: TransitionLease[] | undefined
+  for (const scope of context) {
+    let lease = transitions.get(scope)
+    if (!lease) {
+      let leases = target.getLeases()
+      if (!leases) target.setLeases((leases = watchTransitions(pending)))
+      lease = retainTransition(scope, transitions, leases)
+    }
+    if (consumer) {
+      lease.readers++
+      if (context.size === 1) return releaseReaders(lease)
+      ;(subscriptions ??= []).push(lease)
+    } else lease.generation = true
+  }
+  return subscriptions ? releaseReaders(subscriptions) : undefined
+}
+
 export class TransitionScope {
   active = true
   private count = 1
@@ -38,6 +133,7 @@ export class TransitionScope {
   private cancellations: (() => void) | Set<() => void> | undefined
 
   constructor(finished: () => void) {
+    asyncTransitionTracker ??= trackAsyncTransitions
     this.finished = finished
   }
 
