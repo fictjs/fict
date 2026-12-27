@@ -197,12 +197,17 @@ impl RuntimeImports {
                 fact.runs_imported_reader = true;
                 confirmed.push(fact.owner);
             } else if advisories {
-                // Older schemas and unfinished cycles cannot establish the
-                // absence of a reader. Never turn this uncertainty into R006.
+                // Early v3 publishers also omitted object members. A module
+                // namespace is known, but its exported records need their own facts.
                 if let Some(import) = self.0.get(&root) {
                     if !is_fict_runtime_source(&import.source)
                         && (!builder.reader_metadata_sources.contains(&import.source)
-                            || !aliases.path_is_intact(&path))
+                            || !aliases.path_is_intact(&path)
+                            || path.properties.split_last().is_some_and(|(_, receiver)| {
+                                !(receiver.is_empty()
+                                    && matches!(import.imported, ImportedName::Namespace))
+                                    && !import.has_reactive_members_below(receiver)
+                            }))
                     {
                         possible.insert(fact.owner);
                     }

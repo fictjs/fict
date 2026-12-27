@@ -554,6 +554,18 @@ pub enum Projection {
 }
 
 impl ImportBinding {
+    /// Whether metadata describes a member strictly below this static receiver.
+    /// In the sorted table, descendants immediately follow the receiver itself.
+    #[must_use]
+    pub fn has_reactive_members_below(&self, receiver: &[String]) -> bool {
+        let first = self
+            .reactive_members
+            .partition_point(|member| member.path.as_slice() <= receiver);
+        self.reactive_members
+            .get(first)
+            .is_some_and(|member| member.path.starts_with(receiver))
+    }
+
     /// Resolve the first statically proven reactive namespace prefix of a projected place.
     #[must_use]
     pub fn resolve_reactive_member(

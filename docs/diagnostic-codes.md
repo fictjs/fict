@@ -216,7 +216,7 @@ $effect(() => {
 
 **Fix:** Check the callback and the functions it invokes before replacing a memo with a constant. Keep `$memo` if it subscribes to a signal.
 
-The compiler withholds both `FICT-M001` and `FICT-E001` for calls into packages without completed schema 3 reader metadata, and for dynamic calls whose target it cannot establish. Missing metadata alone does not trigger `FICT-R006`. When a third-party reader should update the UI, call it in JSX or inside an explicit reactive callback.
+The compiler withholds both `FICT-M001` and `FICT-E001` for calls into packages without completed schema 3 reader metadata, and for dynamic calls whose target it cannot establish. An older schema 3 package can describe a top-level function while omitting the record that also exports it. Advice for methods on that record stays suppressed until the library publishes member metadata. Missing metadata alone does not trigger `FICT-R006`. When a third-party reader should update the UI, call it in JSX or inside an explicit reactive callback.
 
 ### FICT-M003: Memo contains side effects
 

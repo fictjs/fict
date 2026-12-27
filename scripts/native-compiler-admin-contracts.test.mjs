@@ -1156,6 +1156,17 @@ test('opaque calls withhold dependency advice without becoming setup errors', ()
     assert.deepEqual(output.diagnostics, [])
   }
   const resolved = entry('resolved', library)
+  // A 0.39 publisher could describe the direct reader but omit the record.
+  // Metadata on a different record must not fill in that missing information.
+  for (const metadata of [
+    { version: 3, exports: library.exports },
+    { version: 3, exports: library.exports, namespaces: { api2: library.namespaces.api } },
+  ]) {
+    const legacy = entry('resolved', metadata)
+    for (const expr of ['api.read()', 'lib.api.read()', 'copy()', 'selected()', 'through()'])
+      check(legacy, expr)
+    for (const expr of ['lib.fixed()', 'local.pure()', '42']) check(legacy, expr, advice)
+  }
   for (const expr of [
     'api[key]()',
     'lib.api[key]()',
@@ -1168,7 +1179,13 @@ test('opaque calls withhold dependency advice without becoming setup errors', ()
     'local[key]()',
   ])
     check(resolved, expr)
-  for (const expr of ['api.fixed()', 'lib.fixed', 'read.name', '() => api[key]()'])
+  for (const expr of [
+    'api.fixed()',
+    'lib.api.fixed()',
+    'lib.fixed',
+    'read.name',
+    '() => api[key]()',
+  ])
     check(resolved, expr, advice)
 })
 
