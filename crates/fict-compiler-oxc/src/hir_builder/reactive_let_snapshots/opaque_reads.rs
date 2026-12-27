@@ -615,10 +615,7 @@ impl<'a> OpaqueReads<'_, '_, 'a> {
     fn runs_reader(&self, call: &CallExpression<'a>) -> bool {
         let analysis = self.analysis;
         let semantic = analysis.semantic;
-        if analysis
-            .imports
-            .is_imported_reader(semantic.scoping(), analysis.aliases, &call.callee)
-        {
+        if analysis.reader_calls.contains(&call.node_id()) {
             return true;
         }
         if let Expression::Identifier(id) = call.callee.get_inner_expression()

@@ -194,6 +194,11 @@ impl Builder<'_, '_> {
             tracked_bodies: std::cell::OnceCell::new(),
             ordered: &self.ordered_declarations,
             semantic: self.semantic,
+            reader_calls: calls
+                .iter()
+                .filter(|call| call.runs_imported_reader)
+                .map(|call| call.node)
+                .collect(),
             owned_calls,
             effect_calls: calls
                 .iter()
@@ -527,6 +532,7 @@ struct LetSnapshots<'s, 'a> {
     /// Declarations that keep setup order instead of becoming derived values.
     ordered: &'s BTreeSet<NodeId>,
     semantic: &'s Semantic<'a>,
+    reader_calls: BTreeSet<NodeId>,
     owned_calls: BTreeSet<(u32, u32)>,
     /// Calls that ignore what their callback returns.
     effect_calls: BTreeSet<SourceSpan>,

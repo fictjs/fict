@@ -59,28 +59,77 @@ impl RuntimeImports {
             })
     }
 
-    pub(super) fn is_imported_reader(
+    /// A wrapper runs the reads of its synchronous callees. Follow actual calls,
+    /// never a reference passed as a callback or held in a deferred closure.
+    pub(super) fn mark_reader_calls(
         &self,
-        scoping: &Scoping,
+        semantic: &Semantic<'_>,
         aliases: &StaticHookAliases,
-        callee: &Expression<'_>,
-    ) -> bool {
-        let Some(raw) = static_alias_source_path(scoping, callee) else {
-            return false;
-        };
-        let path = aliases.resolve(&raw);
-        let Some(import) = path.binding_root().and_then(|root| self.0.get(&root)) else {
-            return false;
-        };
-        if path.properties.is_empty() {
-            import.reactive == Some(ImportedReactiveKind::Reader)
-        } else {
-            import
-                .resolve_reactive_member_path(&path.properties)
-                .is_some_and(|member| {
-                    member.kind == ImportedReactiveKind::Reader
-                        && member.accessor_depth == path.properties.len()
-                })
+        functions: &[FunctionFact],
+        calls: &mut [CallFact],
+    ) {
+        let reader = ImportedReactiveKind::Reader;
+        if !self.0.values().any(|import| {
+            import.reactive == Some(reader)
+                || import
+                    .reactive_members
+                    .iter()
+                    .any(|member| member.kind == reader)
+        }) {
+            return;
+        }
+        let scoping = semantic.scoping();
+        let wrappers: BTreeMap<_, _> = functions
+            .iter()
+            .filter_map(|function| {
+                let binding = function.binding?;
+                (!function.flags.is_async
+                    && !function.flags.is_generator
+                    && !scoping.symbol_is_mutated(binding)
+                    && function.returns.iter().any(|ret| ret.value.is_some()))
+                .then_some((binding, function.id))
+            })
+            .collect();
+        let mut callers = BTreeMap::<FunctionId, Vec<usize>>::new();
+        let mut pending = Vec::new();
+        for (index, fact) in calls.iter_mut().enumerate() {
+            let AstKind::CallExpression(call) = semantic.nodes().get_node(fact.node).kind() else {
+                continue;
+            };
+            let Some(raw) = static_alias_source_path(scoping, &call.callee) else {
+                continue;
+            };
+            let path = aliases.resolve(&raw);
+            let Some(root) = path.binding_root() else {
+                continue;
+            };
+            if path.element_wildcard {
+                continue;
+            }
+            if path.properties.is_empty()
+                && let Some(&target) = wrappers.get(&root)
+            {
+                callers.entry(target).or_default().push(index);
+            } else if let Some(import) = self.0.get(&root) {
+                fact.runs_imported_reader = if path.properties.is_empty() {
+                    import.reactive == Some(reader)
+                } else {
+                    import
+                        .resolve_reactive_member_path(&path.properties)
+                        .is_some_and(|member| {
+                            member.kind == reader && member.accessor_depth == path.properties.len()
+                        })
+                };
+                if fact.runs_imported_reader {
+                    pending.push(fact.owner);
+                }
+            }
+        }
+        while let Some(target) = pending.pop() {
+            for index in callers.remove(&target).into_iter().flatten() {
+                calls[index].runs_imported_reader = true;
+                pending.push(calls[index].owner);
+            }
         }
     }
 

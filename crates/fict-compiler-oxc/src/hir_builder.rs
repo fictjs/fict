@@ -2289,6 +2289,12 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             concise_arrow_functions: BTreeSet::new(),
         };
         calls.visit_program(program);
+        runtime_imports.mark_reader_calls(
+            self.semantic,
+            &static_hook_aliases,
+            &self.function_facts,
+            &mut calls.calls,
+        );
         for (function, statements) in &calls.effect_statements {
             self.functions[function.as_usize()].effect_statements =
                 statements.iter().copied().map(Origin::source).collect();
@@ -8206,6 +8212,7 @@ struct ArgumentFact {
 
 #[derive(Debug, Clone)]
 struct CallFact {
+    runs_imported_reader: bool,
     node: oxc::syntax::node::NodeId,
     owner: FunctionId,
     span: SourceSpan,
@@ -9778,6 +9785,7 @@ impl<'a> Visit<'a> for CallCollector<'_, '_> {
             .and_then(|arguments| arguments.params.first())
             .and_then(|annotation| classify_state_receiver_type(self.scoping, annotation));
         self.calls.push(CallFact {
+            runs_imported_reader: false,
             node: call.node_id.get(),
             owner: *self.stack.last().expect("module call owner"),
             span: call_span,

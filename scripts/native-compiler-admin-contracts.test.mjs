@@ -637,6 +637,44 @@ function compileReaderConsumer(library, consumer, fineGrainedDom = true) {
   return { metadata: dependency.moduleMetadata, result }
 }
 
+const readerAndConstant = `import {createSignal} from 'fict/advanced'
+  const count = createSignal(1)
+  export function read() { return count() }
+  export function pure() { return 1 }
+  export const fixed = 1`
+
+test('setup snapshots follow synchronous wrappers of imported readers', () => {
+  for (const fineGrainedDom of [true, false]) {
+    for (const [body, snapshot] of [
+      ['const wrap = () => read(); const x = wrap()', true],
+      ['function wrap() { return lib.read() } const x = wrap()', true],
+      [
+        'const wrap = () => next(); const next = () => read(); const alias = wrap; const x = alias()',
+        true,
+      ],
+      ['const wrap = () => lib.pure(); const x = wrap()', false],
+      ['const wrap = () => read.name; const x = wrap()', false],
+      ['const wrap = () => untrack(() => read()); const x = wrap()', false],
+      ['const wrap = () => read(); const x = untrack(() => wrap())', false],
+      ['const wrap = () => read(); const x = $memo(() => wrap())', false],
+    ]) {
+      const { result } = compileReaderConsumer(
+        readerAndConstant,
+        `import {untrack, $memo} from 'fict'
+         import {read} from './lib'
+         import * as lib from './lib'
+         export function View() { ${body}; return <p>{x}</p> }`,
+        fineGrainedDom,
+      )
+      assert.deepEqual(
+        result.diagnostics.filter(d => d.severity === 'error').map(d => d.code),
+        snapshot ? ['FICT-R006'] : [],
+        body,
+      )
+    }
+  }
+})
+
 test('reader analysis follows forward calls, aliases and cycles with a reactive leaf', () => {
   const { metadata } = compileReaderConsumer(
     `import {createSignal} from 'fict/advanced'
