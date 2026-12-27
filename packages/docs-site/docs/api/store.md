@@ -67,6 +67,19 @@ Functions are returned with the store proxy as their receiver, and their identit
 - Re-wrapping the same raw object returns its cached proxy.
 - Nested wrappable objects are proxied lazily when read.
 
+An array lookup by reference uses the identity of the value you read from the store. Use a stable ID when comparing store rows with records from an API.
+
+```ts
+const raw = { id: 42 }
+const state = $store({ rows: [raw] })
+const row = state.rows[0]!
+state.rows.indexOf(raw) // -1
+state.rows.indexOf(row) // 0
+state.rows.findIndex(item => item.id === raw.id) // 0
+```
+
+Use the same reference for both writes and reads in an external `WeakMap`. A cache entry keyed by `raw` will miss for `row`. An entry keyed by `row` can also be read with `$store(raw)`.
+
 ## Scope
 
 Unlike `$state`, `$store` may be called at module scope for shared state. Keep stores domain-focused and avoid sharing request-specific server state across SSR requests unless the application creates it per request.

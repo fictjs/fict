@@ -48,6 +48,15 @@ const roles = $store<Record<string, boolean>>({})
 roles.editor = true
 ```
 
+## Object identity
+
+For a plain object in a store array, `rows[0]` returns a proxy. Searching
+with `rows.indexOf(original)` can return `-1` even when that original object
+was used to initialize the array. Compare a stable ID across data sources,
+or use the same proxy for both sides of a reference comparison. This also
+applies to keys in an external `WeakMap`. See the
+[identity example](../packages/docs-site/docs/api/store.md#identity).
+
 ## `$state` vs `$store`
 
 | Use case                  | API                     | Update style                   |

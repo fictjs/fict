@@ -2103,6 +2103,23 @@ describe('$store', () => {
       expect(store1).toBe(store2)
     })
 
+    it('uses proxy identity for array lookups and external WeakMap keys', () => {
+      const raw = { id: 42 }
+      const store = $store({ rows: [raw] })
+      const row = store.rows[0]!
+      expect(row).not.toBe(raw)
+      expect(row).toBe($store(raw))
+      expect(store.rows.indexOf(raw)).toBe(-1)
+      expect(store.rows.indexOf(row)).toBe(0)
+      expect(store.rows.findIndex(item => item.id === raw.id)).toBe(0)
+
+      const cache = new WeakMap([[raw, 'raw']])
+      expect(cache.has(row)).toBe(false)
+      cache.set(row, 'proxy')
+      expect(cache.get($store(raw))).toBe('proxy')
+      expect(cache.get(raw)).toBe('raw')
+    })
+
     it('should identify store proxy via internal symbol', () => {
       const store = $store({ value: 1 })
 
