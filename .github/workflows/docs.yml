@@ -10,8 +10,7 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
+  pages: read
 
 concurrency:
   group: pages
@@ -22,6 +21,8 @@ jobs:
     name: Build Docs Site
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      deploy: ${{ steps.site.outputs.deploy }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -34,7 +35,30 @@ jobs:
           node-version: '24'
           cache: pnpm
 
+      - name: Check Pages publishing source
+        id: site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          enabled=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.has_pages')
+          case "$enabled" in
+            true) source=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq '.build_type') ;;
+            false) source=disabled ;;
+            *) echo "::error::Unexpected Pages availability"; exit 1 ;;
+          esac
+          case "$source" in
+            workflow) echo "deploy=true" >> "$GITHUB_OUTPUT" ;;
+            disabled|legacy)
+              echo "::warning::Building docs only. Select GitHub Actions in Settings > Pages to enable deployment."
+              echo "deploy=false" >> "$GITHUB_OUTPUT"
+              echo "base=/${GITHUB_REPOSITORY#*/}" >> "$GITHUB_OUTPUT"
+              ;;
+            *) echo "::error::Unexpected Pages publishing source"; exit 1 ;;
+          esac
+
       - name: Configure GitHub Pages
+        if: steps.site.outputs.deploy == 'true'
         id: pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
@@ -46,10 +70,11 @@ jobs:
 
       - name: Build VitePress site
         env:
-          DOCS_BASE: ${{ steps.pages.outputs.base_path }}
+          DOCS_BASE: ${{ steps.pages.outputs.base_path || steps.site.outputs.base }}
         run: pnpm --filter fict-docs-site build
 
       - name: Upload Pages artifact
+        if: steps.site.outputs.deploy == 'true'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: packages/docs-site/docs/.vitepress/dist
@@ -57,6 +82,10 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     needs: build
+    if: needs.build.outputs.deploy == 'true'
+    permissions:
+      pages: write
+      id-token: write
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
