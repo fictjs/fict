@@ -35,7 +35,6 @@ Direct mutation through the returned proxy publishes updates:
 
 ```tsx
 session.online = false
-delete session.user.nickname
 session.user.roles.splice(0, 1)
 ```
 
@@ -45,12 +44,20 @@ Mutating the original raw object bypasses notification and is unsupported.
 
 Arrays, normal plain objects, and null-prototype records are wrapped recursively. Class instances and branded platform objects such as `Date`, `Map`, `Set`, DOM nodes, and `AbortController` remain opaque so their internal slots and private fields keep the correct receiver.
 
-Replace an opaque property when the store should publish a change:
+Passing an opaque value directly to `$store` returns the original instance. Inside a store, reading an opaque property subscribes to its replacement. Calling `Map.set`, `Set.add`, `Date.setTime`, or a method that changes a private field leaves that subscription untouched.
 
-```tsx
-const model = $store({ lastUpdated: new Date() })
+```ts
+const model = $store({
+  scores: new Map([['Ada', 1]]),
+  lastUpdated: new Date(0),
+})
+
+// A consumer reading model.scores.get('Ada') updates on replacement.
+model.scores = new Map(model.scores).set('Ada', 2)
 model.lastUpdated = new Date()
 ```
+
+For independent updates to string keys, use a plain record such as `$store<Record<string, number>>({})` and assign each key through its proxy.
 
 Functions are returned with the store proxy as their receiver, and their identity is preserved until the property changes.
 

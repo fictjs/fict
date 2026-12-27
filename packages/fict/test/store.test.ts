@@ -1126,10 +1126,14 @@ describe('$store', () => {
 
   it('leaves branded platform objects unproxied so internal slots remain valid', () => {
     const date = new Date(123)
+    const set = new Set(['a'])
     const map = new Map<string, number>([['answer', 42]])
     const url = new URL('https://example.com/docs')
-    const state = $store({ date, map, url })
+    const state = $store({ date, map, url, set })
 
+    expect($store(set)).toBe(set)
+    expect(state.set).toBe(set)
+    expect(state.set.has('a')).toBe(true)
     expect($store(date)).toBe(date)
     expect($store(date).getTime()).toBe(123)
     expect($store(map)).toBe(map)
@@ -1167,6 +1171,71 @@ describe('$store', () => {
     expect(root.read()).toBe(42)
     expect(nested.box).toBe(box)
     expect(nested.box.read()).toBe(42)
+  })
+
+  it('tracks replacement of opaque values and leaves their internal mutations alone', async () => {
+    class Counter {
+      #count = 0
+      increment() {
+        this.#count++
+      }
+      read() {
+        return this.#count
+      }
+    }
+
+    const state = $store({
+      scores: new Map([['a', 1]]),
+      selected: new Set(['a']),
+      updated: new Date(100),
+      counter: new Counter(),
+    })
+    const scores: number[] = []
+    const sizes: number[] = []
+    const times: number[] = []
+    const counts: number[] = []
+    const subscriptions = [
+      createEffect(() => {
+        scores.push(state.scores.get('a')!)
+      }),
+      createEffect(() => {
+        sizes.push(state.selected.size)
+      }),
+      createEffect(() => {
+        times.push(state.updated.getTime())
+      }),
+      createEffect(() => {
+        counts.push(state.counter.read())
+      }),
+    ]
+
+    try {
+      state.scores.set('a', 2)
+      state.selected.add('b')
+      state.updated.setTime(200)
+      state.counter.increment()
+      await tick()
+      expect([scores, sizes, times, counts]).toEqual([[1], [1], [100], [0]])
+
+      state.scores = new Map(state.scores)
+      await tick()
+      expect([scores, sizes, times, counts]).toEqual([[1, 2], [1], [100], [0]])
+
+      state.selected = new Set(state.selected)
+      state.updated = new Date(state.updated.getTime())
+      const next = new Counter()
+      next.increment()
+      state.counter = next
+      await tick()
+      expect([scores, sizes, times, counts]).toEqual([
+        [1, 2],
+        [1, 2],
+        [100, 200],
+        [0, 1],
+      ])
+    } finally {
+      for (const stop of subscriptions) stop()
+    }
   })
 
   it('keeps mutable object-valued properties deeply reactive', async () => {

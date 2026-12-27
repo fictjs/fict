@@ -26,15 +26,37 @@ session.flags.compact = true
 Reads are tracked at the path/property level. Components that read
 `session.user.name` do not need to re-run when `session.flags.compact` changes.
 
+## Collections, dates and class instances
+
+Plain records and arrays support nested tracking. A `Map`, `Set`, `Date` or class
+instance keeps its original identity so its methods can access internal slots
+and private fields. Passing one directly to `$store` returns it unchanged.
+
+When a component reads `session.roles.has('editor')`, it subscribes to the
+`roles` property. Mutating the set in place will not notify that component.
+Replace the property to publish a change.
+
+```ts
+const session = $store({ roles: new Set(['reader']) })
+session.roles = new Set(session.roles).add('editor')
+```
+
+For per-key subscriptions, store a plain record and update individual keys.
+
+```ts
+const roles = $store<Record<string, boolean>>({})
+roles.editor = true
+```
+
 ## `$state` vs `$store`
 
-| Use case                 | API                     | Update style                   |
-| ------------------------ | ----------------------- | ------------------------------ |
-| Local primitive state    | `$state`                | `count++`, `count = next`      |
-| Local shallow objects    | `$state`                | immutable reassignment         |
-| Shared nested objects    | `$store`                | direct property/array mutation |
-| Dynamic key maps         | `$store`                | runtime path tracking          |
-| Library-level primitives | advanced `createSignal` | explicit getter/setter         |
+| Use case                  | API                     | Update style                   |
+| ------------------------- | ----------------------- | ------------------------------ |
+| Local primitive state     | `$state`                | `count++`, `count = next`      |
+| Local shallow objects     | `$state`                | immutable reassignment         |
+| Shared nested objects     | `$store`                | direct property/array mutation |
+| Records with dynamic keys | `$store`                | runtime path tracking          |
+| Library-level primitives  | advanced `createSignal` | explicit getter/setter         |
 
 Do not switch one object back and forth between `$state` immutable updates and
 `$store` deep mutation. Pick one ownership model for that object.

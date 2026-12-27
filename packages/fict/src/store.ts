@@ -476,13 +476,15 @@ const inheritedStoreHandler: StoreHandler = { ...storeHandler, inherited: true }
 /**
  * Create a deep reactive store using Proxy.
  *
- * Unlike `$state` (which is shallow and compiler-transformed), `$store` provides:
- * - **Deep reactivity**: Nested objects are automatically wrapped in proxies
- * - **Direct mutation**: Modify properties directly without spread operators
- * - **Path-level tracking**: Only components reading changed paths re-render
+ * Reads through the proxy subscribe to individual properties. Mutate nested
+ * plain records and arrays through that proxy to notify subscribers.
+ *
+ * Maps, sets, dates and class instances keep their original identity. Editing
+ * them in place does not notify the store. Assign a new instance to the
+ * containing property when a change should update consumers.
  *
  * @param initialValue - The initial object to make reactive
- * @returns A reactive proxy of the object
+ * @returns A cached proxy for a wrappable object, or the original opaque value
  *
  * @example
  * ```tsx
