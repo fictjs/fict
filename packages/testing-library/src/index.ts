@@ -433,47 +433,24 @@ export function renderHook<Result, Props extends unknown[] = []>(
  * or reactive updates.
  *
  * @param fn - A function that receives a `done` callback to signal completion
- * @param owner - Optional root context to run the effect in
  * @returns A promise that resolves with the result passed to `done`
  *
  * @example
  * ```ts
- * // Test an async effect
+ * import { createEffect } from 'fict'
+ * import { createSignal } from 'fict/advanced'
+ *
  * test('fetches data', async () => {
- *   const result = await testEffect((done) => {
- *     let data = $state(null)
- *
+ *   const result = await testEffect<string>(done => {
+ *     const data = createSignal<string | null>(null)
  *     createEffect(() => {
- *       if (data !== null) {
- *         done(data)
- *       }
+ *       const value = data()
+ *       if (value !== null) done(value)
  *     })
- *
- *     // Simulate async data fetch
- *     setTimeout(() => {
- *       data = 'Hello'
- *     }, 100)
+ *     queueMicrotask(() => data('Hello'))
  *   })
  *
  *   expect(result).toBe('Hello')
- * })
- *
- * // Test reactive updates
- * test('derived value updates', async () => {
- *   const result = await testEffect<number>((done) => {
- *     let count = $state(0)
- *     const doubled = count * 2
- *
- *     createEffect(() => {
- *       if (doubled === 4) {
- *         done(doubled)
- *       }
- *     })
- *
- *     count = 2
- *   })
- *
- *   expect(result).toBe(4)
  * })
  * ```
  */

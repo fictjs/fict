@@ -35,6 +35,9 @@ test('getting-started examples typecheck and run with the documented Vite config
   writeFileSync(path.join(cwd, 'package.json'), '{"private":true,"type":"module"}')
   const sources = {
     'vitest.config.ts': example(`${guide}/testing.md`, 'defineConfig'),
+    'effect.test.tsx': example('testing-library/README.md', "it('observes the last update'"),
+    'deferred.test.tsx': example('testing-library/README.md', "it('observes a deferred update'"),
+    'async.test.tsx': example('testing-library/README.md', "it('loads data asynchronously'"),
     'hook.test.tsx': example(`${guide}/testing.md`, 'function useCounter'),
     'readme-hook.test.tsx': example('testing-library/README.md', 'function useCounter'),
     'signal-hook.test.tsx': example('testing-library/README.md', "it('handles state updates'"),

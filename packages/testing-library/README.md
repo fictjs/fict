@@ -148,25 +148,26 @@ rerender([20])
 
 ### 4. Testing Effects
 
-Use `testEffect()` for testing async effects:
+The callback passed to `testEffect` runs inside a reactive root. Use `createSignal` and `createEffect` there, and call `done` when the expected value arrives.
 
 ```tsx
-const result = await testEffect<string>(done => {
-  let data = $state<string | null>(null)
+import { testEffect } from '@fictjs/testing-library'
+import { createEffect } from 'fict'
+import { createSignal } from 'fict/advanced'
+import { expect, it } from 'vitest'
 
-  $effect(() => {
-    if (data !== null) {
-      done(data) // Signal completion
-    }
+it('observes a deferred update', async () => {
+  const result = await testEffect<string>(done => {
+    const data = createSignal<string | null>(null)
+    createEffect(() => {
+      const value = data()
+      if (value !== null) done(value)
+    })
+    setTimeout(() => data('loaded'), 10)
   })
 
-  // Simulate async operation
-  setTimeout(() => {
-    data = 'loaded'
-  }, 100)
+  expect(result).toBe('loaded')
 })
-
-expect(result).toBe('loaded')
 ```
 
 ### 5. Flushing Updates
@@ -307,22 +308,24 @@ type TestEffectCallback<T> = (done: (result: T) => void) => void
 **Example:**
 
 ```tsx
-// Test async data loading
-const result = await testEffect<number>(done => {
-  let count = $state(0)
+import { testEffect } from '@fictjs/testing-library'
+import { createEffect } from 'fict'
+import { createSignal } from 'fict/advanced'
+import { expect, it } from 'vitest'
 
-  $effect(() => {
-    if (count === 3) {
-      done(count)
-    }
+it('observes the last update', async () => {
+  const result = await testEffect<number>(done => {
+    const count = createSignal(0)
+    createEffect(() => {
+      if (count() === 3) done(count())
+    })
+    count(1)
+    count(2)
+    count(3)
   })
 
-  count = 1
-  count = 2
-  count = 3 // Triggers done()
+  expect(result).toBe(3)
 })
-
-expect(result).toBe(3)
 ```
 
 ---
@@ -587,21 +590,20 @@ it('handles state updates', async () => {
 
 ```tsx
 import { testEffect } from '@fictjs/testing-library'
+import { createEffect } from 'fict'
+import { createSignal } from 'fict/advanced'
+import { expect, it } from 'vitest'
 
 it('loads data asynchronously', async () => {
-  const result = await testEffect<Data>(done => {
-    let data = $state<Data | null>(null)
-
-    $effect(() => {
-      if (data) done(data)
+  const result = await testEffect<string>(done => {
+    const name = createSignal('')
+    createEffect(() => {
+      if (name()) done(name())
     })
-
-    fetchData().then(d => {
-      data = d
-    })
+    queueMicrotask(() => name('Ada'))
   })
 
-  expect(result).toEqual(expectedData)
+  expect(result).toBe('Ada')
 })
 ```
 
