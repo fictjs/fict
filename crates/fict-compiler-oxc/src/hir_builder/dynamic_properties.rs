@@ -16,15 +16,10 @@ impl<'a> Builder<'_, 'a> {
         aliases: &StaticHookAliases,
     ) {
         let mut stores = BTreeSet::new();
-        let binding_symbols: BTreeMap<_, _> = self
-            .symbol_to_binding
-            .iter()
-            .map(|(symbol, binding)| (*binding, *symbol))
-            .collect();
         for call in calls {
             if call.reactive_kind == Some(ReactiveCallKind::Store)
                 && let Some(binding) = call.direct_variable_binding
-                && let Some(&symbol) = binding_symbols.get(&binding)
+                && let Some(symbol) = self.symbol_for_binding(binding)
                 && !self.semantic.scoping().symbol_is_mutated(symbol)
             {
                 stores.insert(StaticAliasPath::root(symbol));

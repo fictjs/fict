@@ -1013,6 +1013,53 @@ test('a default export preserves the selected reader but not the value of callin
   }
 })
 
+test('erased TypeScript declarations keep reader and missing hook diagnostics on their own bindings', () => {
+  const code = `import type { Shape } from './types'
+    import { api } from './lib'
+    type Count = number
+    import { useCount } from './other'
+    interface Local { value: Count }
+    import { $state } from 'fict'
+    export function View() {
+      const snapshot: Count = api.read()
+      const other = useCount()
+      let value = $state(1)
+      return <button onClick={() => value++}>{snapshot}/{other}/{value}</button>
+    }`
+  const { diagnostics } = native.transformSync({
+    filename: '/mixed.tsx',
+    code,
+    options: { strictGuarantee: true },
+    metadata: [
+      {
+        request: './lib',
+        resolvedId: '/lib.ts',
+        status: 'resolved',
+        fingerprint: 'reader-lib',
+        metadata: {
+          version: 3,
+          exports: {},
+          namespaces: { api: { version: 3, exports: { read: 'reader' } } },
+        },
+      },
+      {
+        request: './other',
+        resolvedId: null,
+        status: 'missing',
+        fingerprint: 'missing-hook',
+        metadata: null,
+      },
+    ],
+  })
+  assert.deepEqual(
+    diagnostics.map(d => [d.code, code.slice(d.primarySpan.start, d.primarySpan.end)]),
+    [
+      ['FICT-R006', 'snapshot: Count = api.read()'],
+      ['FICT-H003', 'useCount'],
+    ],
+  )
+})
+
 test('setup snapshots follow synchronous wrappers of imported readers', () => {
   for (const fineGrainedDom of [true, false]) {
     for (const [body, snapshot] of [

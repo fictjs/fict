@@ -1726,6 +1726,8 @@ struct Builder<'source, 'semantic> {
     semantic: &'semantic Semantic<'semantic>,
     old_to_new: BTreeMap<u32, BindingId>,
     symbol_to_binding: BTreeMap<SymbolId, BindingId>,
+    // Runtime IDs are dense. Frontend symbols also include erased TypeScript declarations.
+    binding_to_symbol: Vec<SymbolId>,
     namespace_constant_keys: BTreeMap<SourceSpan, String>,
     hook_constant_keys: BTreeMap<SourceSpan, String>,
     global_by_name: BTreeMap<String, GlobalId>,
@@ -1888,14 +1890,17 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
     ) -> Self {
         let mut old_to_new = BTreeMap::new();
         let mut symbol_to_binding = BTreeMap::new();
+        let mut binding_to_symbol = Vec::with_capacity(frontend.bindings.len());
         for binding in frontend
             .bindings
             .iter()
             .filter(|binding| binding.is_runtime)
         {
-            let new = BindingId::new(count_u32(old_to_new.len()));
+            let new = BindingId::new(count_u32(binding_to_symbol.len()));
+            let symbol = SymbolId::from_usize(binding.id.as_usize());
             old_to_new.insert(binding.id.index(), new);
-            symbol_to_binding.insert(SymbolId::from_usize(binding.id.as_usize()), new);
+            symbol_to_binding.insert(symbol, new);
+            binding_to_symbol.push(symbol);
         }
         frontend.namespace_exports.retain_mut(|export| {
             let (Some(namespace), Some(target)) = (
@@ -1978,6 +1983,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             semantic,
             old_to_new,
             symbol_to_binding,
+            binding_to_symbol,
             namespace_constant_keys,
             hook_constant_keys: BTreeMap::new(),
             global_by_name: BTreeMap::new(),
@@ -2313,11 +2319,6 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         };
         typed_expressions.visit_program(program);
         self.class_self_reference_spans = typed_expressions.class_self_references.clone();
-        let binding_to_symbol: BTreeMap<_, _> = self
-            .symbol_to_binding
-            .iter()
-            .map(|(symbol, binding)| (*binding, *symbol))
-            .collect();
         let immutable_bindings: BTreeSet<_> = self
             .frontend
             .bindings
@@ -2339,7 +2340,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             if known_reactive_array
                 && let Some(symbol) = call
                     .direct_variable_binding
-                    .and_then(|binding| binding_to_symbol.get(&binding).copied())
+                    .and_then(|binding| self.symbol_for_binding(binding))
             {
                 known_arrays.symbols.insert(symbol);
             }
@@ -2837,11 +2838,23 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         }
     }
 
-    fn imported_reactive_kind(&self, binding: BindingId) -> Option<ImportedReactiveKind> {
+    fn symbol_for_binding(&self, binding: BindingId) -> Option<SymbolId> {
+        self.binding_to_symbol.get(binding.as_usize()).copied()
+    }
+
+    fn runtime_binding(&self, binding: BindingId) -> Option<&FrontendBinding> {
+        self.runtime_binding_for_symbol(self.symbol_for_binding(binding)?)
+    }
+
+    fn runtime_binding_for_symbol(&self, symbol: SymbolId) -> Option<&FrontendBinding> {
         self.frontend
             .bindings
-            .iter()
-            .find(|candidate| self.old_to_new.get(&candidate.id.index()).copied() == Some(binding))
+            .get(symbol.index())
+            .filter(|binding| binding.is_runtime)
+    }
+
+    fn imported_reactive_kind(&self, binding: BindingId) -> Option<ImportedReactiveKind> {
+        self.runtime_binding(binding)
             .and_then(|binding| binding.import.as_ref())
             .and_then(|import| import.reactive)
     }
@@ -2851,12 +2864,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         binding: BindingId,
         callee_reference: Option<&PlannedPlace>,
     ) -> Option<ImportedReactiveKind> {
-        let import = self
-            .frontend
-            .bindings
-            .iter()
-            .find(|candidate| self.old_to_new.get(&candidate.id.index()).copied() == Some(binding))
-            .and_then(|binding| binding.import.as_ref())?;
+        let import = self.runtime_binding(binding)?.import.as_ref()?;
         let shape = match callee_reference {
             Some(place) if !place.projections.is_empty() => {
                 let path: Option<Vec<_>> = place
@@ -2882,10 +2890,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         let PlannedPlaceBase::Binding(symbol) = place.base else {
             return None;
         };
-        let binding = self.symbol_to_binding.get(&symbol).copied()?;
-        let frontend = self.frontend.bindings.iter().find(|candidate| {
-            self.old_to_new.get(&candidate.id.index()).copied() == Some(binding)
-        })?;
+        let frontend = self.runtime_binding_for_symbol(symbol)?;
         let import = frontend.import.as_ref()?;
         let mut path = Vec::new();
         for projection in &place.projections {
@@ -2912,10 +2917,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
     }
 
     fn binding_display_name(&self, binding: BindingId) -> &str {
-        self.frontend
-            .bindings
-            .iter()
-            .find(|candidate| self.old_to_new.get(&candidate.id.index()).copied() == Some(binding))
+        self.runtime_binding(binding)
             .map_or("<import>", |binding| binding.display_name.as_str())
     }
 
@@ -2926,11 +2928,6 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         mutable_symbols: &BTreeSet<SymbolId>,
         aliases: &StaticHookAliases,
     ) -> ReactiveSymbolAnalysis {
-        let binding_to_symbol: BTreeMap<_, _> = self
-            .symbol_to_binding
-            .iter()
-            .map(|(symbol, binding)| (*binding, *symbol))
-            .collect();
         let state: BTreeSet<_> = calls
             .iter()
             .filter(|call| {
@@ -2939,7 +2936,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 })
             })
             .filter_map(|call| call.direct_variable_binding)
-            .filter_map(|binding| binding_to_symbol.get(&binding).copied())
+            .filter_map(|binding| self.symbol_for_binding(binding))
             .collect();
         let mut state_receivers = BTreeMap::new();
         let mut declared_state_receivers = BTreeSet::new();
@@ -2950,7 +2947,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
         }) {
             let Some(symbol) = call
                 .direct_variable_binding
-                .and_then(|binding| binding_to_symbol.get(&binding).copied())
+                .and_then(|binding| self.symbol_for_binding(binding))
             else {
                 continue;
             };
@@ -3031,7 +3028,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                         })
             })
             .filter_map(|call| call.direct_variable_binding)
-            .filter_map(|binding| binding_to_symbol.get(&binding).copied())
+            .filter_map(|binding| self.symbol_for_binding(binding))
             .collect();
         let mut source_escape_reactive_symbols: BTreeSet<_> = calls
             .iter()
@@ -3046,7 +3043,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                     })
             })
             .filter_map(|call| call.direct_variable_binding)
-            .filter_map(|binding| binding_to_symbol.get(&binding).copied())
+            .filter_map(|binding| self.symbol_for_binding(binding))
             .collect();
         let imported_reactive_symbols: BTreeSet<_> = self
             .frontend
@@ -3058,7 +3055,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 })
             })
             .filter_map(|binding| self.old_to_new.get(&binding.id.index()).copied())
-            .filter_map(|binding| binding_to_symbol.get(&binding).copied())
+            .filter_map(|binding| self.symbol_for_binding(binding))
             .collect();
         source_escape_reactive_symbols.extend(imported_reactive_symbols.iter().copied());
         let component_parameter_symbols: BTreeSet<_> = self
@@ -3081,7 +3078,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                             | fict_hir::RuntimeBindingKind::Container
                     )
                 })
-                .filter_map(|fact| binding_to_symbol.get(&fact.binding).copied()),
+                .filter_map(|fact| self.symbol_for_binding(fact.binding)),
         );
         reactive_symbols.extend(component_parameter_symbols.iter().copied());
 
@@ -3119,7 +3116,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             &self.function_by_span,
             &self.functions,
             calls,
-            &binding_to_symbol,
+            &self.binding_to_symbol,
             &self.macro_bindings,
             &imported_hooks,
             &possible_accessors,
@@ -3982,18 +3979,17 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
     }
 
     fn validate_missing_hook_metadata(&mut self, calls: &[CallFact], aliases: &StaticHookAliases) {
+        if self.unavailable_metadata_sources.is_empty() {
+            return;
+        }
         for call in calls {
             let target = call
                 .callee_reference
                 .as_ref()
                 .and_then(|place| static_alias_path_from_place(place, true))
                 .or_else(|| {
-                    let binding = call.binding?;
-                    self.symbol_to_binding
-                        .iter()
-                        .find_map(|(symbol, candidate)| {
-                            (*candidate == binding).then(|| StaticAliasPath::root(*symbol))
-                        })
+                    self.symbol_for_binding(call.binding?)
+                        .map(StaticAliasPath::root)
                 });
             let Some(target) = target else {
                 continue;
@@ -4006,24 +4002,13 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                 || (target.properties.is_empty()
                     && target
                         .binding_root()
-                        .and_then(|root| self.symbol_to_binding.get(&root))
-                        .and_then(|binding| {
-                            self.frontend.bindings.iter().find(|candidate| {
-                                self.old_to_new.get(&candidate.id.index()).copied()
-                                    == Some(*binding)
-                            })
-                        })
+                        .and_then(|root| self.runtime_binding_for_symbol(root))
                         .is_some_and(|binding| is_hook_name(&binding.display_name)));
             let resolved = aliases.resolve(&target);
-            let Some(binding) = resolved
+            let Some(frontend_binding) = resolved
                 .binding_root()
-                .and_then(|root| self.symbol_to_binding.get(&root).copied())
+                .and_then(|root| self.runtime_binding_for_symbol(root))
             else {
-                continue;
-            };
-            let Some(frontend_binding) = self.frontend.bindings.iter().find(|candidate| {
-                self.old_to_new.get(&candidate.id.index()).copied() == Some(binding)
-            }) else {
                 continue;
             };
             let Some(import) = frontend_binding.import.as_ref() else {
@@ -4067,11 +4052,6 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             .filter(|function| function.kind == FunctionKind::Hook)
             .filter_map(|function| function.binding)
             .collect();
-        let binding_symbols: BTreeMap<_, _> = self
-            .symbol_to_binding
-            .iter()
-            .map(|(symbol, binding)| (*binding, *symbol))
-            .collect();
         let imported_hooks: BTreeSet<_> = self
             .frontend
             .bindings
@@ -4093,7 +4073,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
                     .and_then(|place| static_alias_path_from_place(place, true))
                     .or_else(|| {
                         call.binding
-                            .and_then(|binding| binding_symbols.get(&binding).copied())
+                            .and_then(|binding| self.symbol_for_binding(binding))
                             .map(StaticAliasPath::root)
                     })?;
                 let resolved = aliases.resolve(&path);
@@ -4115,16 +4095,6 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             .collect();
         let mut pending = BTreeMap::new();
         let mut dependents: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        let mutated_bindings: BTreeSet<_> = self
-            .symbol_to_binding
-            .iter()
-            .filter_map(|(symbol, binding)| {
-                self.semantic
-                    .scoping()
-                    .symbol_is_mutated(*symbol)
-                    .then_some(*binding)
-            })
-            .collect();
         for function in self
             .functions
             .iter()
@@ -4133,7 +4103,10 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             let Some(binding) = function.binding else {
                 continue;
             };
-            if mutated_bindings.contains(&binding) {
+            if self
+                .runtime_binding(binding)
+                .is_none_or(|binding| binding.mutated)
+            {
                 continue;
             }
             // Only prove replayability for straight-line hooks without reactive
@@ -4208,7 +4181,9 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             .iter()
             .copied()
             .filter(|binding| {
-                let symbol = binding_symbols[binding];
+                let Some(symbol) = self.symbol_for_binding(*binding) else {
+                    return false;
+                };
                 !exported.contains(&symbol)
                     && self.semantic.symbol_references(symbol).all(|reference| {
                         let (node, parent) =
@@ -5336,11 +5311,7 @@ impl<'source, 'semantic> Builder<'source, 'semantic> {
             .and_then(|binding| self.macro_bindings.get(&binding).copied());
         let state_receiver_kind = if macro_kind == Some(FictMacroKind::State) {
             call.direct_variable_binding
-                .and_then(|binding| {
-                    self.symbol_to_binding
-                        .iter()
-                        .find_map(|(symbol, candidate)| (*candidate == binding).then_some(*symbol))
-                })
+                .and_then(|binding| self.symbol_for_binding(binding))
                 .and_then(|symbol| self.state_receivers.get(&symbol).copied())
                 .unwrap_or(StateReceiverKind::Unknown)
         } else if call.fresh_array_receiver
@@ -10302,7 +10273,7 @@ fn collect_local_hook_return_shapes(
     function_by_span: &BTreeMap<(u32, u32), FunctionId>,
     functions: &[HirFunction],
     calls: &[CallFact],
-    binding_to_symbol: &BTreeMap<BindingId, SymbolId>,
+    binding_to_symbol: &[SymbolId],
     macro_bindings: &BTreeMap<BindingId, FictMacroKind>,
     imports: &BTreeMap<BindingId, &fict_hir::ImportBinding>,
     possible_accessors: &BTreeSet<SymbolId>,
@@ -10336,7 +10307,7 @@ fn collect_local_hook_return_shapes(
                 })
         })
         .filter_map(|call| call.direct_variable_binding)
-        .filter_map(|binding| binding_to_symbol.get(&binding).copied())
+        .filter_map(|binding| binding_to_symbol.get(binding.as_usize()).copied())
         .collect();
     accessor_symbols.extend(possible_accessors);
     let runtime_symbols: BTreeSet<_> = calls
@@ -10344,7 +10315,7 @@ fn collect_local_hook_return_shapes(
         .filter(|call| call.reactive_kind.is_some())
         .filter_map(|call| {
             binding_to_symbol
-                .get(&call.direct_variable_binding?)
+                .get(call.direct_variable_binding?.as_usize())
                 .copied()
         })
         .collect();
@@ -10389,7 +10360,7 @@ fn collect_local_hook_return_shapes(
         .collect();
     let shape_of = |call: &CallFact, local: &BTreeMap<BindingId, LocalHookReturnShape>| {
         let binding = call.binding?;
-        if scoping.symbol_is_mutated(*binding_to_symbol.get(&binding)?) {
+        if scoping.symbol_is_mutated(*binding_to_symbol.get(binding.as_usize())?) {
             return None;
         }
         if let Some(shape) = local.get(&binding) {

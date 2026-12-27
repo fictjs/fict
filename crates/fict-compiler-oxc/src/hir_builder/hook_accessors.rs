@@ -254,17 +254,12 @@ impl<'s, 'a> HookAccessors<'s, 'a> {
 
 impl<'semantic> Builder<'_, 'semantic> {
     pub(super) fn hook_accessors(&self, calls: &[CallFact]) -> HookAccessors<'semantic, 'semantic> {
-        let hook_bindings: BTreeSet<_> = self
+        let hooks = self
             .functions
             .iter()
             .filter(|function| function.kind == FunctionKind::Hook)
             .filter_map(|function| function.binding)
-            .collect();
-        let hooks = self
-            .symbol_to_binding
-            .iter()
-            .filter(|(_, binding)| hook_bindings.contains(binding))
-            .map(|(symbol, _)| *symbol)
+            .filter_map(|binding| self.symbol_for_binding(binding))
             .collect();
         let owned_calls = calls
             .iter()
