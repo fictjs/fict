@@ -21,6 +21,7 @@ import {
   createClassBinding,
   createChildBinding,
   reactive,
+  bindDirectProp,
   bindVNodeProps,
   bindTextContent,
   setElementEvent,
@@ -837,6 +838,7 @@ function applyProps(
   props = unwrapProps(props)
   const ns: boolean | 'mathml' =
     namespace === 'svg' ? true : namespace === 'mathml' ? 'mathml' : false
+  const customized = 'is' in props
 
   for (const [key, value] of Object.entries(props)) {
     if (key === 'children') continue
@@ -879,12 +881,9 @@ function applyProps(
     }
 
     if (isReactive(value)) {
-      let prev: unknown
-      createRenderBinding(value as () => unknown, next => {
-        prev = assignProp(el, key, next, prev, ns, true, props, true)
-      })
+      bindDirectProp(el, key, value, ns, customized)
     } else {
-      assignProp(el, key, value, undefined, ns, true, props, true)
+      assignProp(el, key, value, undefined, ns, true, customized, true)
     }
   }
 }

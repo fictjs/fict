@@ -83,6 +83,28 @@ describe('Memory and Lifecycle Tests', () => {
     }
   }
 
+  it.skipIf(!collect)(
+    'releases child VNodes while a parent attribute remains reactive',
+    async () => {
+      const id = createSignal('first')
+      let child!: WeakRef<object>
+      const dispose = render(() => {
+        const vnode = { type: 'span', props: { children: 'content' } }
+        child = new WeakRef(vnode)
+        return { type: 'div', props: { 'data-id': id, children: vnode } }
+      }, container)
+      try {
+        await collectGarbage()
+        expect(child.deref() === undefined).toBe(true)
+        id('next')
+        await tick()
+        expect(container.querySelector('[data-id="next"] span')?.textContent).toBe('content')
+      } finally {
+        dispose()
+      }
+    },
+  )
+
   it.skipIf(!collect).each(['dispose', 'rollback'])(
     'releases the event error root of an escaped descendant after %s',
     async phase => {

@@ -2380,7 +2380,15 @@ export function assignProps(
         prevProps.children = value
       }
     } else {
-      prevProps[prop] = assignProp(node, prop, value, prevProps[prop], namespace, skipRef, props)
+      prevProps[prop] = assignProp(
+        node,
+        prop,
+        value,
+        prevProps[prop],
+        namespace,
+        skipRef,
+        'is' in props,
+      )
     }
   }
   let released = false
@@ -2402,9 +2410,38 @@ export function assignProps(
   syncTextareaDefault(node, released, props)
 }
 
-/**
- * Assign a single prop to a node.
- */
+function writeClassProp(node: Element, value: unknown): void {
+  // Clear the cached map too, preserving tokens owned by classList.
+  setClass(node, value as string | Record<string, boolean> | null | undefined)
+  if (value == null && !node.classList.length) node.removeAttribute('class')
+}
+
+/** A mounted attribute must not keep its source props or child VNodes alive. */
+export function bindDirectProp(
+  node: Element,
+  prop: string,
+  read: () => unknown,
+  namespace: boolean | 'mathml',
+  customized: boolean,
+): void {
+  if (prop === 'class' || prop === 'className') {
+    createTargetBinding(read, node, writeClassProp, true)
+  } else if (prop === 'style' || prop === 'prop:style') {
+    bindStyle(node, read as Parameters<typeof bindStyle>[1], true)
+  } else {
+    let prev: unknown
+    createRenderBinding(
+      read,
+      next => {
+        prev = assignProp(node, prop, next, prev, namespace, true, customized, true)
+      },
+      undefined,
+      true,
+    )
+  }
+}
+
+/** Assign a single prop to a node. */
 export function assignProp(
   node: Element,
   prop: string,
@@ -2412,7 +2449,7 @@ export function assignProp(
   prev: unknown,
   namespace: boolean | 'mathml',
   skipRef: boolean,
-  props: Record<string, unknown>,
+  customized: boolean,
   directAttribute = false,
 ): unknown {
   const isSVG = namespace === true
@@ -2422,9 +2459,7 @@ export function assignProp(
   }
   if (prop === 'classList') return applyClass(node, value, prev)
   if (prop === 'class' || prop === 'className') {
-    // Clear the cached map too, preserving tokens owned by classList.
-    setClass(node, value as string | Record<string, boolean> | null | undefined)
-    if (value == null && !node.classList.length) node.removeAttribute('class')
+    writeClassProp(node, value)
     return value
   }
   if (prop === 'dangerouslySetInnerHTML') {
@@ -2491,7 +2526,7 @@ export function assignProp(
   }
 
   // Check if custom element
-  const isCE = !isForeign && (node.nodeName.includes('-') || 'is' in props)
+  const isCE = !isForeign && (node.nodeName.includes('-') || customized)
 
   // Content properties own the child range in SVG and MathML as well as HTML.
   const content = ChildProperties.has(prop)
