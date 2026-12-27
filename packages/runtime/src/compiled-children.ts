@@ -35,6 +35,7 @@ import {
   type RootContext,
 } from './lifecycle'
 import {
+  firstCurrentNode,
   toNodeArray,
   getFragmentChildNodes,
   removeNodes,
@@ -146,7 +147,7 @@ function insertTemplateComponent<T extends FictNode>(
 ): Cleanup {
   let child: RootContext | null = null
   let nodes: Node | Node[] | undefined
-  trackStart(parent, marker, () => nodes)
+  trackStart(parent, marker, () => firstCurrentNode(nodes))
   const release = () => {
     const root = child
     const previous = nodes
@@ -231,7 +232,7 @@ function insertDynamic(
   let keyed: ReturnType<typeof createVNodeReconciler> | undefined
   let initialHydrating = !!claims?.hydrating()
   let disposed = false
-  trackStart(parent, marker, () => currentNodes)
+  trackStart(parent, marker, () => firstCurrentNode(currentNodes))
 
   const readValue = (): FictNode => {
     const value = getValue()

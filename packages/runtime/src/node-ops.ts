@@ -71,18 +71,14 @@ export function trackFragment(fragment: ValueNode, owner: RootContext | undefine
 }
 
 /** For content before a marker, which can be the first node of a fragment. */
-export function trackStart(
-  parent: ValueNode,
-  marker: Node,
-  content: () => Node | Node[] | undefined,
-): void {
+export function trackStart(parent: ValueNode, marker: Node, first: () => Node | undefined): void {
   const range = parent[RANGE]
-  if (range?.nodes[0] === marker) {
-    range.start = () => {
-      const nodes = content() ?? marker
-      return Array.isArray(nodes) ? (currentNodes(nodes)[0] ?? marker) : nodes
-    }
-  }
+  if (range?.nodes[0] === marker) range.start = () => first() ?? marker
+}
+
+// Only multi-node slots need to follow ownership transfers to other ranges.
+export function firstCurrentNode(nodes: Node | Node[] | undefined): Node | undefined {
+  return Array.isArray(nodes) ? currentNodes(nodes)[0] : nodes
 }
 
 function fragmentNodes(fragment: ValueNode): Node[] {
@@ -236,11 +232,30 @@ export function insertNodeBefore(parent: Node, nodeToInsert: Node, anchorNode: N
     moveChildBefore(parent, nodeToInsert, anchorNode)
     return nodeToInsert
   }
+  return insertFreshNode(parent, nodeToInsert, anchorNode, doc)
+}
+
+// A newly created node in the target document never needs a focus-preserving move.
+export function insertFreshNode(
+  parent: Node,
+  node: Node,
+  anchor: Node | null,
+  doc = parent.ownerDocument,
+): Node {
   try {
-    parent.insertBefore(nodeToInsert, anchorNode)
-    return nodeToInsert
+    parent.insertBefore(node, anchor)
+    return node
   } catch (e: unknown) {
-    return retryWithClone(parent, nodeToInsert, anchorNode, doc, e)
+    return retryWithClone(parent, node, anchor, doc, e)
+  }
+}
+
+/** A single fresh node has no list ownership or fragment range to transfer. */
+export function removeFreshNode(node: Node): void {
+  const parent = node.parentNode
+  if (parent) {
+    parent.removeChild(node)
+    syncSelectValue(parent)
   }
 }
 
@@ -260,7 +275,7 @@ function retryWithClone(
     return clone
   } catch {
     // The caller still owns only the original node.
-    if (clone) tryRollback(removeNodes, [clone])
+    if (clone) tryRollback(removeFreshNode, clone)
   }
   throw originalError
 }

@@ -141,6 +141,7 @@ export {
   bindCustomElementProp,
 } from './compiled-bindings'
 export { insert, insertBetween, createConditional, __fictInsertTemplate } from './compiled-children'
+export { __fictInsertScalar } from './compiled-text'
 export { spread } from './compiled-props'
 
 export function assign(
