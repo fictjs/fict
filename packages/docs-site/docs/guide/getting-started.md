@@ -11,7 +11,7 @@ tags: [guide, vite, setup]
 
 This guide builds a counter from an empty directory with Node.js 24 and npm. The Vite plugin compiles Fict macros before they reach the browser.
 
-The [versions guide](./versions) identifies the source and package versions for these examples.
+The [versions guide](./versions.md) identifies the source and package versions for these examples.
 
 ## Install
 
@@ -126,4 +126,4 @@ npx vite build
 - **Missing JSX types:** confirm `jsxImportSource` is `fict` and the file extension is `.tsx` or `.jsx`.
 - **Module-level `$state` diagnostic:** move `$state` into a component or a top-level `useX` helper, or use `$store`/`createSignal` for shared module state.
 
-Next, read [component state](/guide/state) and [automatic derived values](/guide/derived).
+Next, read [component state](./state.md) and [automatic derived values](./derived.md).

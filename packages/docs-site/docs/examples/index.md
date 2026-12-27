@@ -23,7 +23,7 @@ pnpm install
 pnpm dev
 ```
 
-For an unreleased checkout, use the workspace instructions above or follow [Getting Started](../guide/getting-started) for the public packages.
+For an unreleased checkout, use the workspace instructions above or follow [Getting Started](../guide/getting-started.md) for the public packages.
 
 ## SSR and Resumability
 

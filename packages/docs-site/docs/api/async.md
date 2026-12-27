@@ -66,4 +66,4 @@ interface AsyncContext<Previous = unknown> {
 | `resource`        | `fict/plus`     | Shared/cached request state with TTL, stale-while-revalidate, `prefetch`, `mutate`, and `invalidate` |
 | `createAsyncMemo` | `fict/advanced` | Low-level runtime primitive backing `$async`, for libraries or non-compiled modules                  |
 
-See also the [Async Work guide](/guide/async), [`Suspense` & `ErrorBoundary`](/api/boundaries), and [`resource`](/api/resource).
+See also the [Async Work guide](../guide/async.md), [`Suspense` & `ErrorBoundary`](./boundaries.md), and [`resource`](./resource.md).

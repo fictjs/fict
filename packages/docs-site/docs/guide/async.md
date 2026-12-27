@@ -139,4 +139,4 @@ The transition schedules reactive updates at low priority. CPU-heavy synchronous
 - Use `Suspense` with `resource({ suspense: true })` for declarative pending UI.
 - Never leave a fire-and-forget Promise without an explicit rejection path.
 
-Read the full [`resource` contract](/api/resource) for cache and SSR behavior.
+Read the full [`resource` contract](../api/resource.md) for cache and SSR behavior.

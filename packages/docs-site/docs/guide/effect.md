@@ -99,7 +99,7 @@ The runtime also supports `onCleanup(fn)` inside low-level `createEffect` utilit
 
 Place `$effect` at module top level or the immediate top level of a component. Conditional, looped, or nested `$effect` calls are compile errors.
 
-Only synchronous reads establish dependencies. An `async` effect callback returns a Promise instead of cleanup and is rejected by the public type contract. A callback that runs later, for example in `.then(...)`, may write state. What only that callback reads is not tracked, so the compiler reports it as `FICT-R005`; read the state into a local before the call. For request results that update UI, cancellation, cache keys, and Suspense, use [`resource`](/api/resource). Library integrations that require manual Promise control should use explicit accessors such as `createSignal`; see [Async Work](/guide/async).
+Only synchronous reads establish dependencies. An `async` effect callback returns a Promise instead of cleanup and is rejected by the public type contract. A callback that runs later, for example in `.then(...)`, may write state. What only that callback reads is not tracked, so the compiler reports it as `FICT-R005`; read the state into a local before the call. For request results that update UI, cancellation, cache keys, and Suspense, use [`resource`](../api/resource.md). Library integrations that require manual Promise control should use explicit accessors such as `createSignal`; see [Async Work](./async.md).
 
 ## Avoid write cycles
 
@@ -126,4 +126,4 @@ $effect(() => {
 
 Use a derived expression, an event handler, `untrack`, or a guarded comparison depending on the intended data flow. A value that JSX shows belongs in a derived expression: what an effect writes in its first run appears only after the mount. Fict's cycle protection reports runaway reactive updates in development.
 
-See the complete [`$effect` API contract](/api/effect).
+See the complete [`$effect` API contract](../api/effect.md).

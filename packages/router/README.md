@@ -67,4 +67,4 @@ export function App() {
 - **Data & code splitting:** `query`, `action`, `revalidate`, `preloadQuery`, `lazy`, `lazyRoute`, `createLazyRoutes`
 - **Scroll restoration:** `createScrollRestoration`, `configureScrollRestoration`
 
-See the [Routing guide](https://fictjs.github.io/fict/guide/router) and [Fict repository](https://github.com/fictjs/fict) for full documentation.
+See the [routing guide](https://github.com/fictjs/fict/blob/main/packages/docs-site/docs/guide/router.md) for setup and history modes.

@@ -80,4 +80,4 @@ The store preserves proxy identity for objects it has already wrapped, so passin
 
 Use `$state` when a value is local and replaced as a whole. Use `$store` when consumers need direct nested mutation or shared property-level subscriptions. Avoid placing every application value in one global store; smaller domain stores make ownership and invalidation easier to understand.
 
-See the complete [`$store` API contract](/api/store).
+See the complete [`$store` API contract](../api/store.md).

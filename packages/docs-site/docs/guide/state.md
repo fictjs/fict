@@ -78,7 +78,7 @@ const addTag = (tag: string) => {
 }
 ```
 
-For direct nested mutation and property-level tracking, use [`$store`](/api/store):
+For direct nested mutation and property-level tracking, use [`$store`](../api/store.md):
 
 ```tsx
 const user = $store({ profile: { name: 'Ada' } })
@@ -94,4 +94,4 @@ user.profile.name = 'Grace'
 | Shared module-level object                 | `$store`                            |
 | Shared module-level scalar                 | `createSignal` from `fict/advanced` |
 
-See the complete [`$state` API contract](/api/state).
+See the complete [`$state` API contract](../api/state.md).

@@ -14,7 +14,7 @@ npm install -D eslint @fictjs/eslint-plugin
 pnpm add -D eslint @fictjs/eslint-plugin
 ```
 
-You can visit the [Fict documentation](https://fictjs.github.io/fict/guide/tooling) or [GitHub repository](https://github.com/fictjs/fict) for full rule details.
+See the [tooling guide](https://github.com/fictjs/fict/blob/main/packages/docs-site/docs/guide/tooling.md) for setup and the [ESLint rule reference](https://github.com/fictjs/fict/blob/main/docs/eslint-rules.md) for details.
 
 ## Flat config (ESLint 9+)
 

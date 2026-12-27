@@ -60,7 +60,7 @@ let settings = $state({ theme: 'light' })
 settings = { ...settings, theme: 'dark' }
 ```
 
-Use [`$store`](/api/store) for transparent deep mutation.
+Use [`$store`](./store.md) for transparent deep mutation.
 
 ## Built-in receiver proof
 

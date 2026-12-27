@@ -46,11 +46,11 @@ This leads to three practical rules:
 
 ## Continue learning
 
-- [Install Fict and build a counter](/guide/getting-started)
-- [Understand the compiler-first model](/guide/fiction-ui)
-- [Learn component state](/guide/state)
-- [Learn automatic derived values](/guide/derived)
-- [Browse the API map](/api/)
+- [Install Fict and build a counter](./getting-started.md)
+- [Understand the compiler-first model](./fiction-ui.md)
+- [Learn component state](./state.md)
+- [Learn automatic derived values](./derived.md)
+- [Browse the API map](../api/index.md)
 
 ## Source of truth
 

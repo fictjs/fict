@@ -28,7 +28,7 @@ With schema 3 metadata, the compiler can diagnose `FICT-R006` when a setup varia
 - Read inside JSX, `$memo(() => ...)`, or `$effect(() => ...)` to stay live.
 - Wrap in `untrack(() => ...)` when a one-time initial snapshot is intentional.
 
-See [Strict Guarantees & Diagnostics](/guide/strict-guarantees) for details.
+See [Strict Guarantees & Diagnostics](./strict-guarantees.md) for details.
 
 ## CSR bundle-size measurements
 
