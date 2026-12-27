@@ -828,21 +828,30 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
             seeds.insert(binding.id, HookReturnInfo::from(shape));
         }
     }
-    let mut hooks = seeds.clone();
-    for _ in 0..=core.hir.functions.len() {
-        let mut next = seeds.clone();
-        for function in &core.hir.functions {
-            let Some(binding) = function.binding else {
-                continue;
-            };
-            if annotated_hooks.contains_key(&binding) || reassigned.contains(&binding) {
-                continue;
+    let inferred_hooks = core
+        .hir
+        .functions
+        .iter()
+        .filter_map(|function| {
+            let binding = function.binding?;
+            if function.kind != FunctionKind::Hook
+                || annotated_hooks.contains_key(&binding)
+                || reassigned.contains(&binding)
+            {
+                return None;
             }
-            let Some(analysis) = function_analysis(core, function.id) else {
-                continue;
-            };
+            Some((function, binding, function_analysis(core, function.id)?))
+        })
+        .collect::<Vec<_>>();
+    facts.hooks = seeds.clone();
+    for _ in 0..=core.hir.functions.len() {
+        // Hook members can call ordinary readers, and a reader can in turn
+        // depend on a previously inferred hook. Make both visible per round.
+        readers::collect_reactive_readers(core, &mut facts, &reassigned, &aliases);
+        let mut next = seeds.clone();
+        for &(function, binding, analysis) in &inferred_hooks {
             let inference =
-                infer_hook_return(&core.hir, function, analysis, &facts.exports, &hooks);
+                infer_hook_return(&core.hir, function, analysis, &facts.exports, &facts.hooks);
             if let Some(info) = inference.safe_info()
                 && !hook_info_is_empty(info)
             {
@@ -850,23 +859,12 @@ fn collect_local_facts(core: &CorePassOutput, frontend: &FrontendSummary) -> Loc
             }
         }
         propagate_binding_aliases(&aliases, &mut next);
-        if next == hooks {
+        if next == facts.hooks {
             break;
         }
-        hooks = next;
+        facts.hooks = next;
     }
-    facts.hooks = hooks;
-    readers::collect_reactive_readers(&core.hir, &mut facts, &reassigned, &aliases);
-    for function in &core.hir.functions {
-        let Some(binding) = function.binding else {
-            continue;
-        };
-        if annotated_hooks.contains_key(&binding) || reassigned.contains(&binding) {
-            continue;
-        }
-        let Some(analysis) = function_analysis(core, function.id) else {
-            continue;
-        };
+    for (function, binding, analysis) in inferred_hooks {
         if let HookReturnInference::Conflict { problems, .. } =
             infer_hook_return(&core.hir, function, analysis, &facts.exports, &facts.hooks)
         {

@@ -687,6 +687,30 @@ test('store destructuring reads properties in declarations and assignments', () 
   assert.ok(result.diagnostics.some(d => d.code === 'FICT-R006' && d.severity === 'error'))
 })
 
+test('hook readers propagate through module helpers and local helper chains', () => {
+  const library = `import {$state} from 'fict'
+    import {createSignal} from 'fict/advanced'
+    const count = createSignal(1)
+    function compute() { return count() }
+    export function useCart() {
+      let items = $state([1,2])
+      const length = () => items.length
+      function total() { return length() + 1 }
+      return { local: () => total(), global: () => compute(), pure: () => 1 }
+    }
+    export function useForward() { return useCart() }`
+  for (const name of ['local', 'global']) {
+    const { metadata, result } = compileReaderConsumer(
+      library,
+      `import {useForward} from './lib';export function View(){
+         const {${name}}=useForward();const x=${name}();return <b>{x}</b>}`,
+    )
+    const shape = { objectProps: { local: 'reader', global: 'reader' } }
+    assert.deepEqual(metadata.hooks, { useCart: shape, useForward: shape })
+    assert.ok(result.diagnostics.some(d => d.code === 'FICT-R006' && d.severity === 'error'))
+  }
+})
+
 test('anonymous default readers publish their own synchronous reads', () => {
   const prefix =
     "import {createSignal} from 'fict/advanced';const count=createSignal(1);export default "

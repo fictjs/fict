@@ -80,75 +80,43 @@ fn call_reads_reactive(
     if call.reactive_kind == Some(ReactiveCallKind::Resource) {
         return true;
     }
-    if let Some(binding) = callee_binding(lookup.file, function, call) {
-        if let Some(reference) = call.callee_reference.as_ref() {
-            if let Some(import) = lookup
-                .file
-                .bindings
-                .get(binding.as_usize())
-                .and_then(|item| item.import.as_ref())
-            {
-                if let Some(member) = import.resolve_reactive_member(&reference.projections) {
-                    let is_read = match member.kind {
-                        ReactiveExportKind::Signal => call.arguments.is_empty(),
-                        ReactiveExportKind::Memo
-                        | ReactiveExportKind::Async
-                        | ReactiveExportKind::AsyncAccessor
-                        | ReactiveExportKind::Reader => true,
-                        ReactiveExportKind::Store => {
-                            reference.projections.len() > member.accessor_depth
-                        }
-                        ReactiveExportKind::Resource => matches!(
-                            reference.projections.get(member.accessor_depth),
-                            Some(Projection::StaticProperty { name, .. }) if name == "read"
-                        ),
-                    };
-                    if is_read {
-                        return true;
-                    }
-                }
-                if import.resolve_hook_member(&reference.projections).is_some() {
-                    return true;
-                }
-            }
-            if matches!(
-                binding_kind(lookup, binding),
-                Some(ReactiveExportKind::Store)
-            ) {
+    let Some(binding) = callee_binding(lookup.file, function, call) else {
+        return false;
+    };
+    let kind = binding_kind(lookup, binding);
+    let Some(reference) = &call.callee_reference else {
+        return lookup.known_hooks.contains_key(&binding)
+            || lookup.extra_reactive.contains(&binding)
+            || match kind {
+                Some(ReactiveExportKind::Signal) => call.arguments.is_empty(),
+                Some(ReactiveExportKind::Store | ReactiveExportKind::Resource) | None => false,
+                Some(_) => true,
+            };
+    };
+    let path = &reference.projections;
+    let reads_resource = |depth: usize| {
+        matches!(
+            path.get(depth), Some(Projection::StaticProperty { name, .. }) if name == "read"
+        )
+    };
+    if let Some(import) = &lookup.file.bindings[binding.as_usize()].import {
+        if let Some(member) = import.resolve_reactive_member(path) {
+            let reads = match member.kind {
+                ReactiveExportKind::Signal => call.arguments.is_empty(),
+                ReactiveExportKind::Store => path.len() > member.accessor_depth,
+                ReactiveExportKind::Resource => reads_resource(member.accessor_depth),
+                _ => true,
+            };
+            if reads {
                 return true;
-            }
-            if matches!(
-                binding_kind(lookup, binding),
-                Some(ReactiveExportKind::Resource)
-            ) && matches!(
-                reference.projections.first(),
-                Some(Projection::StaticProperty { name, .. }) if name == "read"
-            ) {
-                return true;
-            }
-        } else {
-            if lookup.known_hooks.contains_key(&binding) {
-                return true;
-            }
-            if lookup.extra_reactive.contains(&binding) {
-                return true;
-            }
-            if let Some(kind) = binding_kind(lookup, binding) {
-                let is_read = match kind {
-                    ReactiveExportKind::Signal => call.arguments.is_empty(),
-                    ReactiveExportKind::Memo
-                    | ReactiveExportKind::Async
-                    | ReactiveExportKind::AsyncAccessor
-                    | ReactiveExportKind::Reader => true,
-                    ReactiveExportKind::Store | ReactiveExportKind::Resource => false,
-                };
-                if is_read {
-                    return true;
-                }
             }
         }
+        if import.resolve_hook_member(path).is_some() {
+            return true;
+        }
     }
-    false
+    kind == Some(ReactiveExportKind::Store)
+        || (kind == Some(ReactiveExportKind::Resource) && reads_resource(0))
 }
 
 fn destructures_store(lookup: &ReaderLookup<'_>, function: &HirFunction, value: ValueId) -> bool {
@@ -250,59 +218,46 @@ fn function_reads_reactive(lookup: &ReaderLookup<'_>, function: &HirFunction) ->
 /// Follow stable accessor aliases only for analyzing function bodies. Publishing
 /// these as new exports would misrepresent eager module-level snapshots.
 pub(super) fn collect_reactive_readers(
-    file: &HirFile,
+    core: &CorePassOutput,
     facts: &mut LocalMetadataFacts,
     reassigned: &BTreeSet<BindingId>,
     aliases: &BTreeMap<BindingId, Vec<BindingId>>,
 ) {
+    let file = &core.hir;
     let known_bindings = &facts.exports;
     let known_hooks = &facts.hooks;
     let mut candidates = BTreeSet::new();
     let root = &file.functions[file.root_function.as_usize()];
-    let mut binding_to_fn: BTreeMap<BindingId, FunctionId> = BTreeMap::new();
+    let mut binding_to_fn = BTreeMap::new();
+    let available = |binding: &BindingId| {
+        !reassigned.contains(binding)
+            && !known_bindings.contains_key(binding)
+            && !known_hooks.contains_key(binding)
+    };
     for function in &file.functions {
-        if function.id == file.root_function
-            || !matches!(function.kind, FunctionKind::Plain)
-            || function.flags.is_async
-            || function.flags.is_generator
-        {
+        if function.kind != FunctionKind::Plain || function.id == file.root_function {
             continue;
         }
-        if function.binding.is_none() && function.parent == file.root_function {
-            candidates.insert(function.id);
-        }
-        if let Some(binding) = function.binding
-            && !reassigned.contains(&binding)
-            && !known_bindings.contains_key(&binding)
-            && !known_hooks.contains_key(&binding)
-        {
-            binding_to_fn.insert(binding, function.id);
+        match function.binding {
+            None if function.parent == file.root_function => {
+                candidates.insert(function.id);
+            }
+            Some(binding) if available(&binding) => {
+                binding_to_fn.insert(binding, function.id);
+            }
+            _ => {}
         }
     }
     for instruction in root.blocks.iter().flat_map(|block| &block.instructions) {
-        let HirInstructionKind::Declare {
+        if let HirInstructionKind::Declare {
             local,
             initializer: Some(value),
             ..
         } = instruction.kind
-        else {
-            continue;
-        };
-        let Some(binding) = root.locals.get(local.as_usize()).and_then(|l| l.binding) else {
-            continue;
-        };
-        if reassigned.contains(&binding)
-            || known_bindings.contains_key(&binding)
-            || known_hooks.contains_key(&binding)
-        {
-            continue;
-        }
-        if let Some(HirInstructionKind::Function { function, .. }) =
-            root.instruction_for_result(value).map(|inst| &inst.kind)
-            && matches!(
-                file.functions[function.as_usize()].kind,
-                FunctionKind::Plain
-            )
+            && let Some(binding) = root.locals[local.as_usize()].binding.filter(available)
+            && let Some(HirInstructionKind::Function { function, .. }) =
+                root.instruction_for_result(value).map(|inst| &inst.kind)
+            && file.functions[function.as_usize()].kind == FunctionKind::Plain
         {
             binding_to_fn.insert(binding, *function);
         }
@@ -314,12 +269,8 @@ pub(super) fn collect_reactive_readers(
     candidates.extend(binding_to_fn.values().copied());
     let mut inputs = known_bindings.clone();
     propagate_binding_aliases(aliases, &mut inputs);
-    let lookup = ReaderLookup {
-        file,
-        known_bindings: &inputs,
-        known_hooks,
-        extra_reactive: &BTreeSet::new(),
-    };
+    let mut captures = BTreeMap::new();
+    let empty = BTreeSet::new();
     let mut callers = BTreeMap::<FunctionId, Vec<FunctionId>>::new();
     let mut readers = BTreeSet::new();
     let mut pending = Vec::new();
@@ -328,6 +279,22 @@ pub(super) fn collect_reactive_readers(
         if function.flags.is_async || function.flags.is_generator || !has_value_return(function) {
             continue;
         }
+        let parent = &file.functions[function.parent.as_usize()];
+        let extra_reactive = if parent.kind == FunctionKind::Hook {
+            captures.entry(parent.id).or_insert_with(|| {
+                function_analysis(core, parent.id)
+                    .map(|analysis| hook_inputs(parent, analysis))
+                    .unwrap_or_default()
+            })
+        } else {
+            &empty
+        };
+        let lookup = ReaderLookup {
+            file,
+            known_bindings: &inputs,
+            known_hooks,
+            extra_reactive,
+        };
         if function_reads_reactive(&lookup, function) {
             readers.insert(id);
             pending.push(id);
@@ -363,7 +330,16 @@ pub(super) fn collect_reactive_readers(
                 .or_insert(ReactiveExportKind::Reader);
         }
     }
-    facts.reader_functions = readers;
+    facts.reader_functions.extend(readers);
+}
+
+fn hook_inputs(hook: &HirFunction, analysis: &FunctionPassAnalysis) -> BTreeSet<BindingId> {
+    analysis
+        .scopes
+        .bindings
+        .iter()
+        .filter_map(|fact| hook.locals.get(fact.name.local.as_usize())?.binding)
+        .collect()
 }
 
 /// Whether a nested function returned by a hook synchronously reads reactive state.
@@ -390,12 +366,7 @@ pub(super) fn is_hook_reader_function(
     let Some(inner_id) = inner_id else {
         return false;
     };
-    let extra_reactive: BTreeSet<BindingId> = analysis
-        .scopes
-        .bindings
-        .iter()
-        .filter_map(|fact| hook.locals.get(fact.name.local.as_usize())?.binding)
-        .collect();
+    let extra_reactive = hook_inputs(hook, analysis);
     let lookup = ReaderLookup {
         file,
         known_bindings,

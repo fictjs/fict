@@ -244,14 +244,20 @@ fn is_reactive_local(
     if binding.is_some_and(|binding| file.bindings[binding.as_usize()].kind == BindingKind::Class) {
         return false;
     }
-    binding.is_some_and(|binding| known_bindings.contains_key(&binding))
-        || analysis.scopes.bindings.iter().any(|fact| {
-            fact.name.local == local
-                && (!matches!(
-                    fact.kind,
-                    ReactiveBindingKind::Alias | ReactiveBindingKind::Derived
-                ) || !is_reassigned(file, function, local))
+    // Local closures have a stable identity. The frontend records their calls
+    // in returned_reads after excluding state that cannot change after setup.
+    binding.is_some_and(|binding| {
+        known_bindings.get(&binding).is_some_and(|kind| {
+            *kind != ReactiveExportKind::Reader
+                || function.locals[local.as_usize()].kind != fict_hir::LocalKind::User
         })
+    }) || analysis.scopes.bindings.iter().any(|fact| {
+        fact.name.local == local
+            && (!matches!(
+                fact.kind,
+                ReactiveBindingKind::Alias | ReactiveBindingKind::Derived
+            ) || !is_reassigned(file, function, local))
+    })
 }
 
 /// Whether `projection` selects an accessor from the hook result stored in `local`.
