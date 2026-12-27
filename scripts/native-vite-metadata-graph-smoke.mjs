@@ -159,6 +159,34 @@ try {
   assert.match(linkedClientCode, /api\.value\(\)/)
   assert.match(linkedSsrCode, /api\.value\(\)/)
 
+  // Vite expands eager globs after Fict scans the entry. The three importers can
+  // start in parallel and must all see the hook behind both shared modules.
+  const demos = path.join(linkedAppSource, 'demos')
+  const globEntry = path.join(linkedAppSource, 'glob.ts')
+  await mkdir(demos)
+  await Promise.all([
+    writeFile(globEntry, "export const demos = import.meta.glob('./demos/*.ts', { eager: true })"),
+    writeFile(
+      path.join(linkedAppSource, 'other.ts'),
+      `
+        import { useLinked } from '@linked/hooks?import#client'
+        export function Other() {
+          const other = useLinked()
+          return other.value
+        }
+      `,
+    ),
+    writeFile(path.join(demos, 'a.ts'), "export { App } from '../main'"),
+    writeFile(
+      path.join(demos, 'b.ts'),
+      "export { App } from '../main'; export { Other } from '../other'",
+    ),
+    writeFile(path.join(demos, 'c.ts'), "export { Other } from '../other'"),
+  ])
+  const globCode = outputCode(await buildSsr(linkedApp, globEntry, resolve))
+  assert.match(globCode, /api\.value\(\)/)
+  assert.match(globCode, /other\.value\(\)/)
+
   const emptyEntry = path.join(linkedAppSource, 'empty.ts')
   await writeFile(
     emptyEntry,
@@ -174,6 +202,7 @@ try {
       cycleOutputBytes: cycleCode.length,
       linkedClientOutputBytes: linkedClientCode.length,
       linkedSsrOutputBytes: linkedSsrCode.length,
+      globSsrOutputBytes: globCode.length,
       queryFragment: '?import#client',
       preserveSymlinks: true,
     })}\n`,

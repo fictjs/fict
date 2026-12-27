@@ -1189,6 +1189,88 @@ describe('Rust compiler backend', () => {
     }
   })
 
+  it.each(['build', 'serve'])(
+    'expands a dependency captured by a concurrent transform during %s',
+    async command => {
+      const root = await realpath(await mkdtemp(path.join(tmpdir(), 'fict-vite-concurrent-')))
+      const entry = path.join(root, 'entry.ts')
+      const shared = path.join(root, 'shared.ts')
+      const core = path.join(root, 'core.ts')
+      const source = "import './shared'; import 'virtual:sibling'"
+      const sharedInput = "export { useCounter } from './core'"
+      const coreInput = 'export function useCounter() { return 1 }'
+      await writeFile(entry, source)
+      await writeFile(shared, "export { useCounter } from './core.ts'")
+      await writeFile(core, coreInput)
+      native.scan.mockImplementation(async request => scanAllStaticImports(request as ScanRequest))
+      native.scanSync.mockImplementation(request => scanAllStaticImports(request as ScanRequest))
+      const metadata: ModuleReactiveMetadata = {
+        version: 1,
+        exports: {},
+        hooks: { useCounter: { directAccessor: 'signal' } },
+      }
+      native.transform.mockImplementation(async ({ filename }: CompileRequest) =>
+        compileResult(filename === core ? { moduleMetadata: metadata } : {}),
+      )
+      const plugin = createTestPlugin({ cache: false, useTypeScriptProject: false })
+      plugin.configResolved?.({ ...config, command, root } as never)
+      let release!: () => void
+      const entryDone = new Promise<void>(resolve => {
+        release = resolve
+      })
+      let concurrent: Promise<unknown> | undefined
+      const ctx = {
+        ...context(),
+        environment: {
+          async transformRequest(url: string) {
+            expect(command).toBe('serve')
+            expect(url).toMatch(/\/core\.ts$/)
+            await plugin.transform.call(ctx, coreInput, core)
+          },
+        },
+        async resolve(source: string) {
+          if (source !== 'virtual:sibling') return null
+          // Like an eager glob, another importer starts shared after entry discovered it.
+          // Keep that transform active until entry has prepared its own metadata snapshot.
+          concurrent ??= plugin.transform.call(
+            {
+              ...ctx,
+              resolve: async () => {
+                await entryDone
+                return null
+              },
+            },
+            sharedInput,
+            shared,
+          )
+          return { id: '\0sibling' }
+        },
+        async load({ id }: { id: string }) {
+          expect(command).toBe('build')
+          expect(id).toBe(core)
+          await plugin.transform.call(ctx, coreInput, id)
+          return { id }
+        },
+      }
+      try {
+        await expect(plugin.transform.call(ctx, source, entry)).resolves.toBeTruthy()
+        expect(native.transform).toHaveBeenCalledWith(
+          expect.objectContaining({
+            filename: shared,
+            code: sharedInput,
+            metadata: [
+              expect.objectContaining({ request: './core', status: 'resolved', metadata }),
+            ],
+          }),
+        )
+      } finally {
+        release()
+        await concurrent
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
+
   it('propagates partial local metadata as incompleteCycle without discarding known facts', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'fict-vite-partial-metadata-'))
     const hookFile = path.join(root, 'hooks.ts')

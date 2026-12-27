@@ -246,7 +246,6 @@ interface MetadataGraphNode {
   filename: string
   code: string
   dependencies: Set<string>
-  loadOptions?: MetadataLoadOptions
 }
 
 interface MetadataLoadOptions {
@@ -1580,46 +1579,44 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     rootCode: string,
     rootId: string,
   ): Promise<Map<string, MetadataGraphNode>> => {
-    assertTransformStateActive(state)
     const nodes = new Map<string, MetadataGraphNode>()
-    const discovered = new Set<string>()
+    const rootKey = createMetadataModuleIdentity(rootId, config?.root).key
+    const usePipeline = hasMetadataPipelineLoader(context)
+    const aliasEntries = normalizeAliases(config?.resolve?.alias)
+    const discovered = new Map<string, MetadataLoadOptions>([[rootKey, { id: rootId }]])
 
-    const visit = async (
-      id: string,
-      suppliedCode?: string,
-      loadOptions?: MetadataLoadOptions,
-    ): Promise<void> => {
-      const identity = createMetadataModuleIdentity(id, config?.root)
-      if (discovered.has(identity.key)) return
-      discovered.add(identity.key)
-
-      // Rolldown can resolve load() after the dependency's transform failed.
-      // Stop at the same failure instead of compiling its input again in each importer.
-      const failure = state.failedRolldownModules?.get(identity.key)
+    // Map iteration visits newly discovered dependencies once. Only add a graph node
+    // after capturing its input: earlier transforms can add or remove imports.
+    for (const [key, loadOptions] of discovered) {
+      assertTransformStateActive(state)
+      const { id } = loadOptions
+      const filename = normalizeFileName(id, config?.root)
+      // Do not retry a failed Rolldown transform in each importer.
+      const failure = state.failedRolldownModules?.get(key)
       if (failure) throw failure
 
-      const pipelineCode = suppliedCode ?? state.pipelineCompilerInputs.get(identity.key)
-      const code = pipelineCode ?? (await fs.readFile(identity.filename, 'utf8'))
+      let code: string
+      if (key === rootKey) {
+        code = rootCode
+      } else if (usePipeline) {
+        code = await loadPipelineInput(state, context, loadOptions, key)
+      } else {
+        // Manual plugin contexts may not expose a pipeline loader.
+        code = state.pipelineCompilerInputs.get(key) ?? (await fs.readFile(filename, 'utf8'))
+      }
       const node: MetadataGraphNode = {
-        key: identity.key,
-        id: loadOptions?.id ?? id,
-        filename: identity.filename,
+        key,
+        id,
+        filename,
         code,
         dependencies: new Set(),
-        ...(loadOptions ? { loadOptions } : {}),
       }
-      nodes.set(identity.key, node)
+      nodes.set(key, node)
 
-      // An uncaptured dependency is a pipeline frontier. Loading it runs earlier transforms;
-      // only their resulting imports are authoritative. Manual plugin contexts without a
-      // pipeline loader retain the recursive on-disk preparation fallback.
-      if (pipelineCode === undefined && hasMetadataPipelineLoader(context)) return
-
-      const aliasEntries = normalizeAliases(config?.resolve?.alias)
       for (const source of await collectCompilerStaticModuleSources(code, node.filename, node.id)) {
         const resolved = await resolveGraphDependency(context, source, node.id)
         if (!resolved) continue
-        const resolutionKey = createLocalResolutionKey(identity.key, source)
+        const resolutionKey = createLocalResolutionKey(key, source)
         if (resolved.opaqueSource) {
           state.resolvedLocalModules.set(resolutionKey, {
             key: resolved.key,
@@ -1668,11 +1665,10 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           filename: resolvedFilename,
         })
         node.dependencies.add(resolved.key)
-        await visit(resolved.loadOptions.id, undefined, resolved.loadOptions)
+        if (!discovered.has(resolved.key)) discovered.set(resolved.key, resolved.loadOptions)
       }
     }
 
-    await visit(rootId, rootCode)
     return nodes
   }
 
@@ -1994,59 +1990,45 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     return load()
   }
 
-  const preloadPipelineMetadata = async (
+  const loadPipelineInput = async (
     state: MetadataTransformState,
     context: MetadataResolveContext,
-    graph: Map<string, MetadataGraphNode>,
-    rootId: string,
-    attemptedLoads: Set<string>,
-  ): Promise<boolean> => {
-    assertTransformStateActive(state)
-    if (!hasMetadataPipelineLoader(context)) return false
-
-    const rootKey = createMetadataModuleIdentity(rootId, config?.root).key
-
-    for (const moduleKey of graph.keys()) {
-      // A back-edge into an active transform would deadlock the bundler's module loader.
-      // Its input has already been captured, so metadata convergence can use that
-      // pipeline source directly instead of recursively loading it again.
-      if (
-        moduleKey === rootKey ||
-        state.pipelineTransformsInProgress.has(moduleKey) ||
-        attemptedLoads.has(moduleKey)
-      ) {
-        continue
+    options: MetadataLoadOptions,
+    moduleKey: string,
+  ): Promise<string> => {
+    // Never wait on an active transform: it could be a back-edge. Its captured input
+    // still needs to be scanned, just like the result of a load we start ourselves.
+    if (
+      !state.pipelineTransformsInProgress.has(moduleKey) &&
+      !state.pipelineTransformedModules.has(moduleKey)
+    ) {
+      if (config?.command === 'build') {
+        await loadBuildDependency(state, context, options, moduleKey)
+      } else {
+        const environment = context.environment!
+        const requestUrl =
+          environment.moduleGraph?.getModuleById(options.id)?.url ??
+          (config?.root
+            ? createDevTransformRequestUrl(
+                options.id,
+                config.root,
+                config.resolve.preserveSymlinks === true,
+              )
+            : options.id)
+        await environment.transformRequest!(requestUrl)
       }
-      if (!state.pipelineTransformedModules.has(moduleKey)) {
-        assertTransformStateActive(state)
-        attemptedLoads.add(moduleKey)
-        const node = graph.get(moduleKey)!
-        const loadOptions = node.loadOptions ?? { id: node.id }
-        if (config?.command === 'build') {
-          await loadBuildDependency(state, context, loadOptions, moduleKey)
-        } else {
-          const environment = context.environment!
-          const requestUrl =
-            environment.moduleGraph?.getModuleById(loadOptions.id)?.url ??
-            (config?.root
-              ? createDevTransformRequestUrl(
-                  loadOptions.id,
-                  config.root,
-                  config.resolve.preserveSymlinks === true,
-                )
-              : loadOptions.id)
-          await environment.transformRequest!(requestUrl)
-        }
-        assertTransformStateActive(state)
-        if (!state.pipelineCompilerInputs.has(moduleKey)) {
-          throw new Error(
-            `[fict] Transform pipeline did not provide compiler input for local dependency ${node.id}.`,
-          )
-        }
-        return true
-      }
+      assertTransformStateActive(state)
+      // Rolldown can resolve load() even when the dependency's transform failed.
+      const failure = state.failedRolldownModules?.get(moduleKey)
+      if (failure) throw failure
     }
-    return false
+    const code = state.pipelineCompilerInputs.get(moduleKey)
+    if (code === undefined) {
+      throw new Error(
+        `[fict] Transform pipeline did not provide compiler input for local dependency ${options.id}.`,
+      )
+    }
+    return code
   }
 
   const prepareReachableMetadata = async (
@@ -2056,15 +2038,8 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     id: string,
   ): Promise<void> => {
     assertTransformStateActive(state)
-    let graph = await discoverMetadataGraph(state, context, code, id)
+    const graph = await discoverMetadataGraph(state, context, code, id)
     assertTransformStateActive(state)
-    const attemptedLoads = new Set<string>()
-    // Refresh after each load: an earlier transform may add or remove imports, so the
-    // raw on-disk dependency graph must not decide which subsequent modules are loaded.
-    while (await preloadPipelineMetadata(state, context, graph, id, attemptedLoads)) {
-      assertTransformStateActive(state)
-      graph = await discoverMetadataGraph(state, context, code, id)
-    }
     const rootKey = createMetadataModuleIdentity(id, config?.root).key
     const pipelinePrepared = new Set(
       [...graph.keys()].filter(
