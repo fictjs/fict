@@ -22,8 +22,8 @@
   <a href="#quick-start">Quick Start</a> ·
   <a href="#core-concepts">Core Concepts</a> ·
   <a href="#examples">Examples</a> ·
-  <a href="#documentation">Docs</a> ·
-  <a href="https://stackblitz.com/edit/vite-fict-ts?file=src%2Fmain.tsx">Playground</a>
+  <a href="https://fictjs.github.io/fict/">Docs Site</a> ·
+  <a href="#documentation">Reference Docs</a>
 </p>
 
 ---
@@ -177,9 +177,12 @@ Merge these options into the application tsconfig.
 
 ---
 
-## Online Examples
+## Trying Fict Locally
 
-- 🎮 [Counter](https://stackblitz.com/edit/vite-fict-ts?file=src%2Fmain.tsx)
+`@fictjs/compiler` runs as a native Rust N-API addon (see [ADR-0002](./docs/adr/0002-native-compiler-support-matrix.md)), so browser WebContainers sandboxes (such as StackBlitz) cannot execute it directly. To try Fict in under a minute on Node.js 22.18+ or 24+:
+
+- Run the minimal Vite starter in [`examples/counter-basic`](./examples/counter-basic) (`pnpm --dir examples/counter-basic dev`), or
+- Follow [Getting Started](https://fictjs.github.io/fict/guide/getting-started) in the docs site.
 
 ---
 
@@ -455,10 +458,10 @@ stable Qwik-compatible contract.
 
 </details>
 
-### `fict/plus` — Advanced APIs
+### Deep Stores (`$store`) and `fict/plus`
 
 ```tsx
-import { $store, untrack } from 'fict'
+import { $state, $store, untrack } from 'fict'
 import { resource, lazy } from 'fict/plus'
 
 // Deep reactivity with path-level tracking
@@ -472,14 +475,23 @@ const greeting = `Hello, ${user.name}` // auto-derived
 const store = $store({ items: [1, 2, 3, 4, 5] })
 const doubled = store.items.filter(n => n > 2).map(n => n * 2) // auto-memoized
 
-// Dynamic property access works with runtime tracking
-const value = store[props.key] // reactive, updates when key or store changes
+// Cached async requests and code-split components live in `fict/plus`
+const LazyDetails = lazy(() => import('./Details'))
+const posts = resource(({ signal }, page: number) =>
+  fetch(`/api/posts?page=${page}`, { signal }).then(r => r.json()),
+)
 
-// Any function can receive reactive values; the call runs again when they change
-const result = externalLib.compute(count)
-
-// `untrack` takes a one-time snapshot instead
-const initial = untrack(() => externalLib.compute(count))
+function Example(props: { key: 'items' }) {
+  let count = $state(0)
+  // Dynamic property access works with runtime tracking
+  const value = store[props.key]
+  // Any function can receive reactive values; the call runs again when they change
+  const result = externalLib.compute(count)
+  // `untrack` takes a one-time snapshot instead
+  const initial = untrack(() => externalLib.compute(count))
+  const list = posts.read(count)
+  return <LazyDetails value={value} result={result} initial={initial} posts={list.data} />
+}
 ```
 
 <details>
@@ -645,7 +657,7 @@ Keep the Core packages you use on the same version. When upgrading, update any i
 - [x] Vite plugin
 - [x] ESLint plugin
 - [x] Support sourcemap
-- [x] DevTools
+- [x] DevTools (repository-built; npm distribution planned)
 - [x] Router
 - [x] Testing library
 - [x] SSR / streaming
@@ -693,13 +705,12 @@ Use the [versions guide](./packages/docs-site/docs/guide/versions.md) to find th
 <details>
 <summary><strong>🔍 Linting & diagnostics</strong></summary>
 
-Install `@fictjs/eslint-plugin` and extend `plugin:fict/recommended`:
+Install `@fictjs/eslint-plugin` and enable `fict.configs.recommended` in ESLint 9+ flat config (`eslint.config.js`):
 
-```json
-{
-  "plugins": ["fict"],
-  "extends": ["plugin:fict/recommended"]
-}
+```js
+import fict from '@fictjs/eslint-plugin'
+
+export default [fict.configs.recommended]
 ```
 
 Key rules: nested component definitions (FICT-C003), missing list keys (FICT-J002), memo side effects (FICT-M003), empty `$effect` (FICT-E001), component return checks (FICT-C004), plus `$state` placement/alias footguns.

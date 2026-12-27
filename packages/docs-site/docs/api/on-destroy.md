@@ -2,8 +2,8 @@
 type: contract
 title: onDestroy
 description: Lifecycle contract for deterministic component-root teardown.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [api, lifecycle, cleanup]
 ---
 
@@ -49,10 +49,3 @@ If an `onDestroy` callback itself returns a function, that function executes imm
 | Low-level effect cleanup registration   | `onCleanup`                   |
 
 Calling the unmount function returned by `render` destroys the root and therefore triggers `onDestroy`.
-
-## Verification
-
-- Lifecycle implementation: `packages/runtime/src/lifecycle.ts`.
-- Root unmount: `packages/runtime/src/dom.ts`.
-- Cleanup resilience tests: `packages/runtime/test/memory-lifecycle.test.ts` and `packages/runtime/test/index.test.ts`.
-- Repository check: `pnpm --filter @fictjs/runtime test`.

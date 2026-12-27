@@ -532,7 +532,7 @@ The current writer emits v2. Missing `v` and v1 fail closed unless the
 application explicitly selects the matching historical writer dialect. The
 loader cannot infer whether v1 `{ "__t": "u" }` bytes mean literal data or an
 encoded `undefined` value. See the
-[SSR / Resume Stability Contract](../../docs/ssr-resume-stability-contract.md)
+[SSR / Resume Stability Contract](https://github.com/fictjs/fict/blob/main/docs/ssr-resume-stability-contract.md)
 for the version map and migration examples.
 
 `onSnapshotIssue` is telemetry-only. `onSnapshotRejected` runs once after the
@@ -799,10 +799,10 @@ let dataId = $state(id) // Store ID only, fetch on client
 
 ## Production Guides
 
-- [SSR SEO Guide](../../docs/ssr-seo.md)
-- [SSR Performance Tuning](../../docs/ssr-performance.md)
-- [SSR Deployment Guide](../../docs/ssr-deployment.md)
-- [SSR / Resume Stability Contract](../../docs/ssr-resume-stability-contract.md)
+- [SSR SEO Guide](https://github.com/fictjs/fict/blob/main/docs/ssr-seo.md)
+- [SSR Performance Tuning](https://github.com/fictjs/fict/blob/main/docs/ssr-performance.md)
+- [SSR Deployment Guide](https://github.com/fictjs/fict/blob/main/docs/ssr-deployment.md)
+- [SSR / Resume Stability Contract](https://github.com/fictjs/fict/blob/main/docs/ssr-resume-stability-contract.md)
 
 ## Troubleshooting
 

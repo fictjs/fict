@@ -104,8 +104,8 @@ Reinstall dependencies and check that `npx tsc --version` reports 7.x and
 `resumable: true` enables compiler-owned structured handler artifacts that Vite
 turns into virtual modules without reparsing generated code. This remains
 default-off Preview behavior and is excluded from the Core 1.0 compatibility
-promise. See [PREVIEW](../../docs/PREVIEW.md) and the
-[degradation audit](../../docs/preview-degradation-audit.md).
+promise. See [PREVIEW](https://github.com/fictjs/fict/blob/main/docs/PREVIEW.md) and the
+[degradation audit](https://github.com/fictjs/fict/blob/main/docs/preview-degradation-audit.md).
 
 ## Library publishing
 
@@ -159,7 +159,7 @@ fict({
 ```
 
 The retired root `fictMetadata` field and unversioned metadata are not consumed
-by 0.31. See [Third-party Fict libraries](../../docs/third-party-libraries.md).
+by 0.31. See [Third-party Fict libraries](https://github.com/fictjs/fict/blob/main/docs/third-party-libraries.md).
 
 ## Runtime behavior
 
@@ -171,4 +171,4 @@ by 0.31. See [Third-party Fict libraries](../../docs/third-party-libraries.md).
   imports for captured module bindings.
 
 For operational rollback, restore a complete 0.30.1 lockfile; see the
-[compiler rollback runbook](../../docs/operations/runbooks/compiler-backend-rollback.md).
+[compiler rollback runbook](https://github.com/fictjs/fict/blob/main/docs/operations/runbooks/compiler-backend-rollback.md).

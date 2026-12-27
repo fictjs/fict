@@ -1,6 +1,6 @@
 # @fictjs/devtools
 
-> **Internal distribution artifact:** per [SCOPE.md](../../SCOPE.md), this
+> **Internal distribution artifact:** per [SCOPE.md](https://github.com/fictjs/fict/blob/main/SCOPE.md), this
 > package is Changesets-ignored and feature-frozen. It exists for
 > Fict-maintained browser/Vite tooling, not as a stable application dependency.
 

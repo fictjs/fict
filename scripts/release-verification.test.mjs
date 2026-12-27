@@ -87,6 +87,14 @@ const reviewedActionPins = new Map([
     { sha: 'fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09', version: 'v5.1.0', minimumMajor: 5 },
   ],
   [
+    'actions/configure-pages',
+    { sha: '45bfe0192ca1faeb007ade9deae92b16b8254a0d', version: 'v6.0.0', minimumMajor: 6 },
+  ],
+  [
+    'actions/deploy-pages',
+    { sha: '368f82528645a54fb793d4d04e342629a3f51346', version: 'v5.0.1', minimumMajor: 5 },
+  ],
+  [
     'actions/download-artifact',
     { sha: '37930b1c2abaa49bbe596cd826c3c89aef350131', version: 'v7.0.0', minimumMajor: 7 },
   ],
@@ -97,6 +105,10 @@ const reviewedActionPins = new Map([
   [
     'actions/upload-artifact',
     { sha: 'b7c566a772e6b6bfb58ed0dc250532a479d7789f', version: 'v6.0.0', minimumMajor: 6 },
+  ],
+  [
+    'actions/upload-pages-artifact',
+    { sha: '184611a949513b20f61dfa428290541c8711cfdf', version: 'v5.0.1', minimumMajor: 5 },
   ],
   [
     'codecov/codecov-action',

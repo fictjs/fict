@@ -2,8 +2,8 @@
 type: contract
 title: $store
 description: Public deep-reactive proxy contract for shared plain objects and arrays.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [api, store, reactivity]
 ---
 
@@ -72,10 +72,3 @@ Unlike `$state`, `$store` may be called at module scope for shared state. Keep s
 | Nested tracking     | Whole value             | Property path   |
 | Update style        | Replace value           | Direct mutation |
 | Runtime mechanism   | Compiler-lowered signal | Proxy           |
-
-## Verification
-
-- Public export and contract: `packages/fict/src/index.ts`.
-- Proxy implementation: `packages/fict/src/store.ts`.
-- Behavioral coverage: `packages/fict/test/store.test.ts` and store regression suites.
-- Repository check: `pnpm --filter fict test`.

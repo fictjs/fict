@@ -2,8 +2,8 @@
 type: contract
 title: onMount
 description: Lifecycle contract for work that starts after a component root commits to the DOM.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [api, lifecycle, dom]
 ---
 
@@ -50,10 +50,3 @@ The callback is untracked, so reactive values read inside it do not turn mount h
 If the callback returns a function, the runtime registers it as root cleanup. It runs during unmount even when another cleanup reports an error.
 
 Use `$effect` when work must re-run with reactive dependencies. Its first run has the same timing. Use `onMount` when it should start once per mounted root.
-
-## Verification
-
-- Lifecycle implementation: `packages/runtime/src/lifecycle.ts`.
-- DOM commit ordering: `packages/runtime/src/dom.ts`.
-- Behavior tests: `packages/runtime/test/dom.test.ts` and `packages/runtime/test/index.test.ts`.
-- Repository check: `pnpm --filter @fictjs/runtime test`.

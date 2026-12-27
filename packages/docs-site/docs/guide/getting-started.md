@@ -2,8 +2,8 @@
 type: feature-spec
 title: Getting started
 description: Install Fict with Vite and build a compiler-backed counter.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [guide, vite, setup]
 ---
 
@@ -127,9 +127,3 @@ npx vite build
 - **Module-level `$state` diagnostic:** move `$state` into a component or a top-level `useX` helper, or use `$store`/`createSignal` for shared module state.
 
 Next, read [component state](/guide/state) and [automatic derived values](/guide/derived).
-
-## Verification
-
-- Source of truth: `packages/vite-plugin/src/index.ts`, `packages/fict/src/index.ts`, and `packages/runtime/src/dom.ts`.
-- Reference application: `examples/counter-basic`.
-- Repository check after building the packages: `pnpm test:package-tarballs && pnpm --filter fict-docs-site build`.

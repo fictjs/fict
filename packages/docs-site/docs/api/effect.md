@@ -2,8 +2,8 @@
 type: contract
 title: $effect
 description: Public compiler-macro contract for tracked effects and cleanup.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [api, effect, compiler]
 ---
 
@@ -100,11 +100,3 @@ dispose()
 ```
 
 Application components should normally prefer the compiler macro.
-
-## Verification
-
-- Macro declaration: `packages/fict/src/index.ts`.
-- Managed runtime effect: `packages/runtime/src/effect.ts`.
-- Cleanup ownership: `packages/runtime/src/lifecycle.ts`.
-- Timing tests: `packages/runtime/test/post-effect.test.ts` and `scripts/native-compiler-effect-timing.test.mjs`.
-- Repository check: `pnpm --filter @fictjs/runtime test && pnpm --filter fict test`.

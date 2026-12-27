@@ -2,8 +2,8 @@
 type: contract
 title: createSignal
 description: Advanced shared-scalar and library-level reactive primitive contract.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [api, advanced, signal]
 ---
 
@@ -102,10 +102,3 @@ This supports falsy values because the overload is selected by argument presence
 ## Effects and equality
 
 Reading a signal inside `createEffect`, `$memo`, or another tracked runtime computation subscribes that consumer. Writing a strictly equal value does not schedule redundant work; as with JavaScript `!==`, `NaN` is treated as changed.
-
-## Verification
-
-- Public advanced export: `packages/fict/src/advanced.ts`.
-- Runtime types and implementation: `packages/runtime/src/signal.ts` and `packages/runtime/src/advanced.ts`.
-- Behavioral coverage: `packages/runtime/test` signal and effect suites.
-- Repository check: `pnpm --filter @fictjs/runtime test && pnpm --filter fict-docs-site build`.

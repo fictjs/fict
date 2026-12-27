@@ -149,9 +149,6 @@ importers:
 
   examples/counter-basic:
     dependencies:
-      '@fictjs/devtools':
-        specifier: workspace:*
-        version: link:../../packages/devtools
       '@fictjs/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime

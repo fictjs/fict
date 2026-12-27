@@ -1,17 +1,66 @@
 # @fictjs/router
 
 ![Node CI](https://github.com/fictjs/fict/workflows/CI/badge.svg)
-![npm](https://img.shields.io/npm/v/fict.svg)
-![license](https://img.shields.io/npm/l/fict)
+![npm](https://img.shields.io/npm/v/%40fictjs%2Frouter.svg)
+![license](https://img.shields.io/npm/l/%40fictjs%2Frouter)
 
-Router for Fict
+Reactive router for Fict applications with nested layouts, typed params, search params, navigation guards, lazy routes, and SSR support.
 
-## Usage
+## Install
 
 ```bash
 npm install @fictjs/router
 # or
-yarn add @fictjs/router
+pnpm add @fictjs/router
 ```
 
-You can visit [Fict](https://github.com/fictjs/fict) for more documentation.
+## Quick Start
+
+```tsx
+import { Router, Route, Link, Outlet, useParams, useNavigate } from '@fictjs/router'
+
+function Layout() {
+  return (
+    <div>
+      <nav>
+        <Link href="/">Home</Link>
+        <Link href="/users/42">User 42</Link>
+      </nav>
+      <main>
+        <Outlet />
+      </main>
+    </div>
+  )
+}
+
+function UserProfile() {
+  const params = useParams()
+  const navigate = useNavigate()
+  return (
+    <section>
+      <h1>User {params().id}</h1>
+      <button onClick={() => navigate('/')}>Back</button>
+    </section>
+  )
+}
+
+export function App() {
+  return (
+    <Router>
+      <Route path="/" component={Layout}>
+        <Route path="" component={() => <p>Home</p>} />
+        <Route path="users/:id" component={UserProfile} />
+      </Route>
+    </Router>
+  )
+}
+```
+
+## Main Exports
+
+- **Routers & components:** `Router`, `HashRouter`, `MemoryRouter`, `StaticRouter`, `Routes`, `Route`, `Outlet`, `Link`, `NavLink`, `Form`, `Navigate`, `Redirect`
+- **Hooks:** `useParams`, `useSearchParams`, `useLocation`, `useNavigate`, `useMatches`, `useMatch`, `useIsActive`, `useIsRouting`, `useBeforeLeave`, `useRouteData`, `useRouteError`
+- **Data & code splitting:** `query`, `action`, `revalidate`, `preloadQuery`, `lazy`, `lazyRoute`, `createLazyRoutes`
+- **Scroll restoration:** `createScrollRestoration`, `configureScrollRestoration`
+
+See the [Routing guide](https://fictjs.github.io/fict/guide/router) and [Fict repository](https://github.com/fictjs/fict) for full documentation.

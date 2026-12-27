@@ -2,8 +2,8 @@
 type: feature-spec
 title: Deep reactivity
 description: Use $store for path-level updates to plain records and arrays.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [guide, store, reactivity]
 ---
 
@@ -81,10 +81,3 @@ The store preserves proxy identity for objects it has already wrapped, so passin
 Use `$state` when a value is local and replaced as a whole. Use `$store` when consumers need direct nested mutation or shared property-level subscriptions. Avoid placing every application value in one global store; smaller domain stores make ownership and invalidation easier to understand.
 
 See the complete [`$store` API contract](/api/store).
-
-## Verification
-
-- Store implementation: `packages/fict/src/store.ts`.
-- Compiler integration: `packages/fict/test/compiler-integration.test.ts`.
-- Store behavior: `packages/fict/test/store.test.ts` and related store regression suites.
-- Repository check: `pnpm --filter fict test && pnpm --filter fict-docs-site build`.

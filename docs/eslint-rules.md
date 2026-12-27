@@ -1,18 +1,25 @@
 # ESLint rules for Fict
 
-`@fictjs/eslint-plugin` ships guardrails that mirror compiler diagnostics. Install and enable the recommended config to catch issues before build time.
+`@fictjs/eslint-plugin` ships guardrails that mirror compiler diagnostics. Install and enable the recommended flat config to catch issues before build time.
 
 ```bash
-pnpm add -D @fictjs/eslint-plugin
+pnpm add -D eslint @fictjs/eslint-plugin
 ```
 
-`.eslintrc`:
+`eslint.config.js` (ESLint 9+ flat config):
 
-```json
-{
-  "plugins": ["fict"],
-  "extends": ["plugin:fict/recommended"]
-}
+```js
+import fict from '@fictjs/eslint-plugin'
+
+export default [
+  fict.configs.recommended,
+  {
+    rules: {
+      // Optional rule overrides
+      'fict/no-inline-functions': 'off',
+    },
+  },
+]
 ```
 
 ## Rules (recommended)

@@ -2,8 +2,8 @@
 type: feature-spec
 title: Reactive effects
 description: Synchronize reactive values with external systems using $effect and deterministic cleanup.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [guide, reactivity, lifecycle]
 ---
 
@@ -127,10 +127,3 @@ $effect(() => {
 Use a derived expression, an event handler, `untrack`, or a guarded comparison depending on the intended data flow. A value that JSX shows belongs in a derived expression: what an effect writes in its first run appears only after the mount. Fict's cycle protection reports runaway reactive updates in development.
 
 See the complete [`$effect` API contract](/api/effect).
-
-## Verification
-
-- Macro contract: `packages/fict/src/index.ts`.
-- Runtime effect and cleanup: `packages/runtime/src/effect.ts` and `packages/runtime/src/lifecycle.ts`.
-- Placement rules: `docs/compiler-spec.md`.
-- Repository check: `pnpm --filter @fictjs/runtime test && pnpm --filter fict-docs-site build`.

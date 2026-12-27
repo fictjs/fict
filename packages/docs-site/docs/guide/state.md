@@ -2,8 +2,8 @@
 type: feature-spec
 title: Component state
 description: Declare, update, and scope compiler-managed component state with $state.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [guide, reactivity, state]
 ---
 
@@ -95,10 +95,3 @@ user.profile.name = 'Grace'
 | Shared module-level scalar                 | `createSignal` from `fict/advanced` |
 
 See the complete [`$state` API contract](/api/state).
-
-## Verification
-
-- Public macro: `packages/fict/src/index.ts`.
-- Placement rules: `docs/compiler-spec.md`.
-- Compiler coverage: `packages/compiler/test` and `packages/fict/test/compiler-integration.test.ts`.
-- Repository check: `pnpm --filter fict test && pnpm --filter fict-docs-site build`.

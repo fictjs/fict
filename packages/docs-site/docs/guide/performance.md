@@ -2,8 +2,8 @@
 type: feature-spec
 title: Performance
 description: Keep Fict applications responsive by choosing the right reactive granularity and scheduler tools.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [guide, performance, scheduling]
 ---
 
@@ -108,10 +108,3 @@ after shrinking it. The report separates whole-page measurements from
 [JavaScript heap diagnostics](https://github.com/fictjs/fict/blob/main/docs/runtime-benchmark.md#javascript-heap-after-list-updates).
 
 <!-- runtime-benchmark:end -->
-
-## Verification
-
-- Scheduler and batching: `packages/runtime/src/signal.ts` and `packages/runtime/src/transition.ts`.
-- Store granularity: `packages/fict/src/store.ts`.
-- Compiler invariants: `docs/compiler-pass-invariants.md`.
-- Repository check: `pnpm --filter @fictjs/runtime test && pnpm --filter fict-docs-site build`.

@@ -2,8 +2,8 @@
 type: contract
 title: $state
 description: Public compiler-macro contract for component-owned reactive state.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [api, state, compiler]
 ---
 
@@ -92,10 +92,3 @@ state, or initialize from recognizable runtime syntax. Shadowed built-in names a
 ## Failure behavior
 
 The exported JavaScript function is a diagnostic stub and always throws if called. Reaching it means the source did not pass through a compatible Fict compiler integration.
-
-## Verification
-
-- Public declaration: `packages/fict/src/index.ts`.
-- Compiler placement and lowering: `docs/compiler-spec.md`.
-- Diagnostic stub: `packages/fict/src/macro-diagnostics.ts`.
-- Repository check: `pnpm --filter fict test && pnpm --filter @fictjs/compiler test`.

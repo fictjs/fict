@@ -2,8 +2,8 @@
 type: contract
 title: Context API
 description: Scoped dependency contract for subtree overrides and SSR-safe application state.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [api, advanced, context, ssr]
 ---
 
@@ -109,11 +109,3 @@ function OptionalTheme() {
   return <p class={useContext(ThemeContext)}>Themed</p>
 }
 ```
-
-## Verification
-
-- Public advanced exports: `packages/fict/src/advanced.ts`.
-- Provider and lookup implementation: `packages/runtime/src/context.ts`.
-- Isolation and nesting coverage: `packages/runtime/test/context.test.ts`.
-- Updates of compiled consumers in lists, conditions and children: `scripts/native-compiler-context.test.mjs`.
-- Repository check: `pnpm --filter @fictjs/runtime test && pnpm --filter fict-docs-site build`.

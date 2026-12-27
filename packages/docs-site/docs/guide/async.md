@@ -2,29 +2,55 @@
 type: feature-spec
 title: Async work
 description: Run asynchronous work without losing reactive dependencies, cleanup, or request ordering.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [guide, async, resource]
 ---
 
 # Async Work
 
-Reactive dependency collection is synchronous. Reads before the first `await` can be tracked; reads after it occur outside the active effect. Keep effect callbacks synchronous and launch asynchronous work from them.
+Reactive dependency collection is synchronous. Reads before the first `await` can be tracked; reads after it occur outside the active effect. Fict provides `$async` for component-owned async derivations and `resource` for shared cached requests.
 
-## Prefer `resource` for request state
+## Use `$async` for component-owned async derivations
 
-`resource` provides loading and error state, cancellation, caching, race protection, prefetching, mutation, and optional Suspense integration.
+`$async` creates an owned async node that captures reactive inputs synchronously, aborts obsolete requests automatically, and integrates directly with `Suspense` and `ErrorBoundary`:
+
+```tsx
+import { $async, $state, ErrorBoundary, Suspense } from 'fict'
+
+async function fetchUser(id: number, signal: AbortSignal) {
+  const response = await fetch(`/api/users/${id}`, { signal })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return (await response.json()) as { name: string }
+}
+
+export function UserProfile() {
+  let userId = $state(1)
+  const user = $async(({ signal }) => fetchUser(userId, signal))
+
+  return (
+    <ErrorBoundary resetKeys={userId} fallback={err => <p>{String(err)}</p>}>
+      <Suspense fallback={<p>Loading…</p>}>
+        <h1>{user.name}</h1>
+      </Suspense>
+    </ErrorBoundary>
+  )
+}
+```
+
+## Use `resource` for cached, shared request state
+
+`resource` from `fict/plus` adds caching, TTL, stale-while-revalidate, race protection, `prefetch`, `mutate`, `invalidate`, and optional `Suspense` integration. In compiled Fict components, passing reactive arguments directly to `resource.read(...)` stays live automatically:
 
 ```tsx
 import { resource } from 'fict/plus'
-import { reactive } from 'fict/advanced'
 
 interface User {
   id: string
   name: string
 }
 
-const users = resource<User, string>(({ signal }, id) =>
+const users = resource<User, { id: string }>(({ signal }, { id }) =>
   fetch(`/api/users/${id}`, { signal }).then(response => {
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     return response.json() as Promise<User>
@@ -32,7 +58,7 @@ const users = resource<User, string>(({ signal }, id) =>
 )
 
 function UserProfile({ id }: { id: string }) {
-  const user = users.read(reactive(() => id))
+  const user = users.read({ id })
 
   if (user.loading) return <p>Loading…</p>
   if (user.error) return <button onClick={user.refresh}>Try again</button>
@@ -40,7 +66,7 @@ function UserProfile({ id }: { id: string }) {
 }
 ```
 
-The `reactive` marker tells a low-level API that the function is an accessor, not an ordinary callback. Static arguments can be passed directly.
+In non-compiled modules (or when calling `resource.read` through a custom wrapper), pass `reactive(() => args)` from `fict/advanced` explicitly. Static arguments can always be passed directly.
 
 ## Manual asynchronous effects
 
@@ -100,10 +126,3 @@ The transition schedules reactive updates at low priority; it does not make CPU-
 - Never leave a fire-and-forget Promise without an explicit rejection path.
 
 Read the full [`resource` contract](/api/resource) for cache and SSR behavior.
-
-## Verification
-
-- Resource implementation: `packages/fict/src/resource.ts`.
-- Effect tracking boundary: `packages/runtime/src/effect.ts`.
-- Transition Promise handling: `packages/runtime/src/transition.ts`.
-- Repository check: `pnpm --filter fict test && pnpm --filter fict-docs-site build`.

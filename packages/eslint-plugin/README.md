@@ -1,20 +1,20 @@
 # @fictjs/eslint-plugin
 
 ![Node CI](https://github.com/fictjs/fict/workflows/CI/badge.svg)
-![npm](https://img.shields.io/npm/v/fict.svg)
-![license](https://img.shields.io/npm/l/fict)
+![npm](https://img.shields.io/npm/v/%40fictjs%2Feslint-plugin.svg)
+![license](https://img.shields.io/npm/l/%40fictjs%2Feslint-plugin)
 
-ESLint plugin for Fict
+ESLint 9+ flat-config plugin for Fict that mirrors compiler reactivity guardrails in your editor.
 
 ## Usage
 
 ```bash
-npm install -D @fictjs/eslint-plugin
+npm install -D eslint @fictjs/eslint-plugin
 # or
-yarn add -D @fictjs/eslint-plugin
+pnpm add -D eslint @fictjs/eslint-plugin
 ```
 
-You can visit [Fict](https://github.com/fictjs/fict) for more documentation.
+You can visit the [Fict documentation](https://fictjs.github.io/fict/guide/tooling) or [GitHub repository](https://github.com/fictjs/fict) for full rule details.
 
 ## Flat config (ESLint 9+)
 
@@ -42,3 +42,10 @@ export default [
   },
 ]
 ```
+
+## Included rules
+
+- `fict/no-state-in-loop`, `fict/no-state-outside-component`, `fict/no-state-destructure-write`
+- `fict/no-nested-components`, `fict/require-component-return`, `fict/require-list-key`
+- `fict/no-direct-mutation`, `fict/no-empty-effect`, `fict/no-memo-side-effects`, `fict/no-inline-functions`
+- `fict/no-unsafe-props-spread`, `fict/no-unsupported-props-destructure`, `fict/no-computed-props-key`, `fict/no-third-party-props-spread`

@@ -84,7 +84,7 @@ Without this callback, rejected data stays unmerged and Fict does not mount CSR
 automatically.
 
 See the repository
-[SSR / Resume Stability Contract](../../docs/ssr-resume-stability-contract.md)
+[SSR / Resume Stability Contract](https://github.com/fictjs/fict/blob/main/docs/ssr-resume-stability-contract.md)
 for the complete compatibility and deployment policy.
 
 ## Reactive Getter Contract
@@ -134,12 +134,12 @@ Recommendation:
 
 ## Performance
 
-In the [December 21 keyed table comparison](../../docs/runtime-memory-2026-12-21.md),
+In the [December 21 keyed table comparison](https://github.com/fictjs/fict/blob/main/docs/runtime-memory-2026-12-21.md),
 workspace `388fe8b5` ranked second for page memory (**1.13562**) and
 passed the 1.10 equal-weight CPU limit across all 14 rounds of the
 original run and its replay. The estimated
 JS heap per additional row fell from 805 to 561 bytes, including
-application data. The [lifecycle tests](../../docs/runtime-lifetime-2026-12-21.md)
+application data. The [lifecycle tests](https://github.com/fictjs/fict/blob/main/docs/runtime-lifetime-2026-12-21.md)
 check whether live handles keep disposed owners and payloads reachable.
 
 <details>
@@ -147,7 +147,7 @@ check whether live handles keep disposed owners and payloads reachable.
 
 <!-- runtime-benchmark:start -->
 
-In the [December 16 keyed benchmark](../../docs/runtime-benchmark.md), Fict
+In the [December 16 keyed benchmark](https://github.com/fictjs/fict/blob/main/docs/runtime-benchmark.md), Fict
 workspace `988ff419` scored **1.080493** on the benchmark's weighted medians.
 The pooled equal-weight score of **1.065656** met Fict's **≤1.10** target.
 The two rounds used the same four reference frameworks for both Fict builds.
@@ -156,9 +156,9 @@ Whole-page memory after garbage collection was 0.910 MiB at startup,
 **3.739 MiB** with 1,000 live rows and 1.347 MiB after five create/clear
 cycles. These are medians of three page measurements per case.
 
-See the [CPU table](../../README.md#performance), [raw samples](../../docs/benchmarks/runtime-workspace-2026-12-16.json),
-[reproduction steps](../../docs/runtime-benchmark.md#reproduce-the-workspace-comparison)
-and [published 0.37.0 results](../../docs/runtime-benchmark.md#fict-0370-from-npm--2026-12-15).
+See the [CPU table](https://github.com/fictjs/fict/blob/main/README.md#performance), [raw samples](https://github.com/fictjs/fict/blob/main/docs/benchmarks/runtime-workspace-2026-12-16.json),
+[reproduction steps](https://github.com/fictjs/fict/blob/main/docs/runtime-benchmark.md#reproduce-the-workspace-comparison)
+and [published 0.37.0 results](https://github.com/fictjs/fict/blob/main/docs/runtime-benchmark.md#fict-0370-from-npm--2026-12-15).
 
 <!-- runtime-benchmark:end -->
 
@@ -166,8 +166,8 @@ and [published 0.37.0 results](../../docs/runtime-benchmark.md#fict-0370-from-np
 
 The benchmark uses a selector for a single selected ID, per-row label signals
 and stable row objects. Replacing objects under existing keys requires
-reactive item reads. The [measurement guide](../../docs/runtime-benchmark.md#setup-and-validation)
-covers local experiments. The [September allocation and disposal experiments](../../docs/runtime-benchmark.md#implemented-optimizations-2026-09-13)
+reactive item reads. The [measurement guide](https://github.com/fictjs/fict/blob/main/docs/runtime-benchmark.md#setup-and-validation)
+covers local experiments. The [September allocation and disposal experiments](https://github.com/fictjs/fict/blob/main/docs/runtime-benchmark.md#implemented-optimizations-2026-09-13)
 used different builds.
 
 ## Runtime Stability Stress

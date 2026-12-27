@@ -2,8 +2,8 @@
 type: feature-spec
 title: Components
 description: Define Fict components, reactive props, events, lists, refs, and root rendering.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [guide, components, tsx]
 ---
 
@@ -128,10 +128,3 @@ const unmount = render(() => <App />, document.getElementById('app')!)
 ```
 
 Unmounting disposes the component root, subscriptions, effects, and lifecycle cleanup.
-
-## Verification
-
-- JSX and DOM contract: `packages/runtime/src/jsx.ts`, `packages/runtime/src/dom.ts`, and `packages/runtime/src/types.ts`.
-- Prop lowering: `packages/runtime/src/props.ts` and `docs/reactivity-semantics.md`.
-- Compiler coverage: `packages/compiler/test/template-integration.test.ts`.
-- Repository check: `pnpm --filter @fictjs/runtime test && pnpm --filter fict-docs-site build`.

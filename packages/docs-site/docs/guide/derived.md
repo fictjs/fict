@@ -2,8 +2,8 @@
 type: feature-spec
 title: Derived values
 description: Express reactive derivations with plain JavaScript and use explicit memos only when needed.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [guide, reactivity, memo]
 ---
 
@@ -104,10 +104,3 @@ const total = price * quantity
 ```
 
 Effects are for synchronization with systems outside the reactive graph.
-
-## Verification
-
-- Semantic contract: `docs/reactivity-semantics.md`.
-- Compiler rules: `docs/compiler-spec.md`.
-- Runtime memo: `packages/runtime/src/memo.ts`.
-- Repository check: `pnpm --filter @fictjs/compiler test && pnpm --filter fict-docs-site build`.

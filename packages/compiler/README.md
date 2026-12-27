@@ -59,7 +59,7 @@ package is a hard error.
 
 Code importing the former Babel plugin, global metadata cache, fingerprint, or
 tooling helpers should follow the
-[legacy API replacement table](../../docs/migration-guide.md#legacy-compiler-api-replacements);
+[legacy API replacement table](https://github.com/fictjs/fict/blob/main/docs/migration-guide.md#legacy-compiler-api-replacements);
 those APIs were removed or relocated rather than silently aliased.
 
 `FICT_COMPILER_NATIVE_PATH` and the lower-level
@@ -190,7 +190,7 @@ Direct hosts own scan, resolution, fingerprints, and invalidation, then pass a
 does not expose the former process-global `setModuleMetadata`,
 `clearModuleMetadata`, or `invalidateModuleMetadata` state.
 
-The [executable custom host recipe](../../docs/custom-compiler-host.md) covers
+The [executable custom host recipe](https://github.com/fictjs/fict/blob/main/docs/custom-compiler-host.md) covers
 production policy, virtual/package resolution, missing declarations, changed
 metadata, and rejecting provisional graph output. `opaque` is an explicit ordinary
 JavaScript boundary; it cannot stand in for unavailable Fict hook metadata. Raw
@@ -198,7 +198,7 @@ native hosts can use the exported `applyCompileRequestEnvironmentPolicy` and
 `applyAnalyzeRequestEnvironmentPolicy` helpers; public facade calls already apply
 the process policy on every request.
 
-See [Third-party Fict libraries](../../docs/third-party-libraries.md) for the
+See [Third-party Fict libraries](https://github.com/fictjs/fict/blob/main/docs/third-party-libraries.md) for the
 publishing contract.
 
 ## Operational recovery
@@ -209,6 +209,6 @@ application dependency set, generated output, metadata, and caches. Mixing
 legacy output with the 0.31 compiler/runtime graph is unsupported.
 
 Platform support is defined by
-[ADR-0002](../../docs/adr/0002-native-compiler-support-matrix.md). The final
+[ADR-0002](https://github.com/fictjs/fict/blob/main/docs/adr/0002-native-compiler-support-matrix.md). The final
 migration sequence is documented in the
-[migration guide](../../docs/migration-guide.md).
+[migration guide](https://github.com/fictjs/fict/blob/main/docs/migration-guide.md).

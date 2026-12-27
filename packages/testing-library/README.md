@@ -42,7 +42,7 @@ yarn add -D @fictjs/testing-library
 **Peer Dependencies:**
 
 ```bash
-pnpm add @fictjs/runtime @testing-library/dom
+pnpm add fict @fictjs/runtime @testing-library/dom
 ```
 
 ## Quick Start
@@ -150,7 +150,7 @@ Use `testEffect()` for testing async effects:
 
 ```tsx
 const result = await testEffect<string>(done => {
-  const data = $state<string | null>(null)
+  let data = $state<string | null>(null)
 
   $effect(() => {
     if (data !== null) {
@@ -307,7 +307,7 @@ type TestEffectCallback<T> = (done: (result: T) => void) => void
 ```tsx
 // Test async data loading
 const result = await testEffect<number>(done => {
-  const count = $state(0)
+  let count = $state(0)
 
   $effect(() => {
     if (count === 3) {
@@ -586,7 +586,7 @@ import { testEffect } from '@fictjs/testing-library'
 
 it('loads data asynchronously', async () => {
   const result = await testEffect<Data>(done => {
-    const data = $state<Data | null>(null)
+    let data = $state<Data | null>(null)
 
     $effect(() => {
       if (data) done(data)

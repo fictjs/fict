@@ -12,8 +12,7 @@
   "dependencies": {
     "fict": "workspace:*",
     "@fictjs/runtime": "workspace:*",
-    "@fictjs/vite-plugin": "workspace:*",
-    "@fictjs/devtools": "workspace:*"
+    "@fictjs/vite-plugin": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.9.3",

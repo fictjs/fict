@@ -2,8 +2,8 @@
 type: feature-spec
 title: Fiction UI philosophy
 description: The compiler-first execution and reactivity model behind Fict applications.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [guide, compiler, reactivity]
 ---
 
@@ -67,10 +67,3 @@ Component state, effects, event bindings, resources, and lifecycle callbacks bel
 ## Practical consequence
 
 Write the simplest expression that states the dependency. Reach for effects only to synchronize with something outside the reactive graph, such as the DOM, a timer, storage, or a network transport.
-
-## Verification
-
-- Semantic contract: `docs/reactivity-semantics.md`.
-- Compiler invariants: `docs/compiler-spec.md` and `docs/compiler-pass-invariants.md`.
-- Runtime ownership: `packages/runtime/src/lifecycle.ts`.
-- Repository check: `pnpm --filter @fictjs/compiler test && pnpm --filter fict-docs-site build`.

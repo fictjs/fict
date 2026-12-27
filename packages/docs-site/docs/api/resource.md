@@ -2,8 +2,8 @@
 type: contract
 title: resource
 description: Async data contract for cancellation, caching, mutation, and optional Suspense.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [api, async, cache, suspense]
 ---
 
@@ -235,10 +235,3 @@ function App() {
   )
 }
 ```
-
-## Verification
-
-- Types and implementation: `packages/fict/src/resource.ts`.
-- Suspense boundary: `packages/runtime/src/suspense.ts`.
-- Behavioral coverage: `packages/fict/test/resource.test.ts` and `packages/fict/test/compiler-integration.test.ts`.
-- Repository check: `pnpm --filter fict test`.

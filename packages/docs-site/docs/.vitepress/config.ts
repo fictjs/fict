@@ -1,6 +1,13 @@
 import { defineConfig } from 'vitepress'
 
+function resolveBase(rawBase: string | undefined): string {
+  const trimmed = rawBase?.trim()
+  if (!trimmed || trimmed === '/') return '/'
+  return `/${trimmed.replace(/^\/+|\/+$/g, '')}/`
+}
+
 export default defineConfig({
+  base: resolveBase(process.env.DOCS_BASE),
   title: 'Fict',
   description: 'Reactive UI with zero boilerplate',
 
@@ -32,8 +39,8 @@ export default defineConfig({
           text: 'Introduction',
           items: [
             { text: 'What is Fict?', link: '/guide/' },
-            { text: 'Versions and support', link: '/guide/versions' },
             { text: 'Getting Started', link: '/guide/getting-started' },
+            { text: 'Versions and support', link: '/guide/versions' },
             { text: 'Fiction UI Philosophy', link: '/guide/fiction-ui' },
           ],
         },
@@ -44,14 +51,24 @@ export default defineConfig({
             { text: 'Derived Values', link: '/guide/derived' },
             { text: '$effect', link: '/guide/effect' },
             { text: 'Components', link: '/guide/components' },
+            { text: 'Strict Guarantees & Diagnostics', link: '/guide/strict-guarantees' },
           ],
         },
         {
-          text: 'Advanced',
+          text: 'Async & State',
           items: [
-            { text: 'Async Effects', link: '/guide/async' },
+            { text: 'Async Work & $async', link: '/guide/async' },
             { text: 'Deep Reactivity', link: '/guide/deep-reactivity' },
             { text: 'Performance', link: '/guide/performance' },
+          ],
+        },
+        {
+          text: 'Ecosystem',
+          items: [
+            { text: 'SSR & Hydration', link: '/guide/ssr' },
+            { text: 'Routing', link: '/guide/router' },
+            { text: 'Testing', link: '/guide/testing' },
+            { text: 'Tooling & ESLint', link: '/guide/tooling' },
           ],
         },
       ],
@@ -61,15 +78,21 @@ export default defineConfig({
           items: [
             { text: '$state', link: '/api/state' },
             { text: '$effect', link: '/api/effect' },
+            { text: '$async', link: '/api/async' },
+            { text: '$store', link: '/api/store' },
+            { text: 'Rendering & Utilities', link: '/api/render' },
+            { text: 'Suspense & ErrorBoundary', link: '/api/boundaries' },
             { text: 'onMount', link: '/api/on-mount' },
             { text: 'onDestroy', link: '/api/on-destroy' },
-            { text: '$store', link: '/api/store' },
             { text: 'Transitions', link: '/api/transition' },
           ],
         },
         {
-          text: 'Async (fict/plus)',
-          items: [{ text: 'resource', link: '/api/resource' }],
+          text: 'Async & Code Splitting (fict/plus)',
+          items: [
+            { text: 'resource', link: '/api/resource' },
+            { text: 'lazy', link: '/api/lazy' },
+          ],
         },
         {
           text: 'Advanced (fict/advanced)',

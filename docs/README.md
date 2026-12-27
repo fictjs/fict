@@ -6,7 +6,7 @@ boundary lives in [SCOPE.md](../SCOPE.md); Preview policy lives in
 
 ## Start Here
 
-- `fict.md` — **Start here!** Core design philosophy, technical overview, and how the compiler works
+- `blog/fict.md` — **Start here!** Core design philosophy, technical overview, and how the compiler works
 - `../SCOPE.md` — Core / Satellite / Preview / Internal tiers for the monorepo
 - `PREVIEW.md` — Preview surface policy, entrypoint rules, and degradation contract
 - `api-reference.md` — Developer-facing API reference

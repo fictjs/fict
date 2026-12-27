@@ -2,8 +2,8 @@
 type: contract
 title: Transition API
 description: Low-priority scheduling contract for responsive reactive updates.
-owner: NEEDS_OWNER
-status: proposed
+owner: Fict maintainers
+status: active
 tags: [api, scheduler, transition]
 ---
 
@@ -84,10 +84,3 @@ function Results({ query }: { query: string }) {
 ```
 
 The initial source value is read immediately. Later source changes are tracked by an owned effect and copied to the deferred signal inside `startTransition`.
-
-## Verification
-
-- Public implementation: `packages/runtime/src/transition.ts`.
-- Priority queues: `packages/runtime/src/signal.ts`.
-- Scheduler coverage: transition tests under `packages/runtime/test`.
-- Repository check: `pnpm --filter @fictjs/runtime test && pnpm --filter fict-docs-site build`.
