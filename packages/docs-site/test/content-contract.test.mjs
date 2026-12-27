@@ -67,12 +67,25 @@ test('every configured guide and API sidebar route resolves to a document', asyn
   }
 })
 
-test('the site logo and favicon resolve to public assets', async () => {
-  const icon = site.head.find(([tag, attrs]) => tag === 'link' && attrs.rel === 'icon')
-  for (const asset of [site.themeConfig.logo, icon?.[1].href]) {
-    assert.match(asset, /^\//)
-    const file = new URL(`public${asset}`, docsRoot)
-    assert.ok((await readFile(file)).length > 0, asset)
+test('the favicon respects both root and project deployments', async () => {
+  const previous = process.env.DOCS_BASE
+  try {
+    for (const [raw, base] of [
+      ['/', '/'],
+      ['/fict', '/fict/'],
+      ['fict/', '/fict/'],
+    ]) {
+      process.env.DOCS_BASE = raw
+      const [config] = await resolveUserConfig(fileURLToPath(docsRoot), 'build', 'production')
+      const icon = config.head.find(([tag, attrs]) => tag === 'link' && attrs.rel === 'icon')
+      assert.equal(config.base, base)
+      assert.equal(icon?.[1].href, `${base}logo.png`)
+      assert.equal(config.themeConfig.logo, '/logo.png')
+      assert.ok((await readFile(new URL('public/logo.png', docsRoot))).length > 0)
+    }
+  } finally {
+    if (previous === undefined) delete process.env.DOCS_BASE
+    else process.env.DOCS_BASE = previous
   }
 })
 

@@ -6,12 +6,14 @@ function resolveBase(rawBase: string | undefined): string {
   return `/${trimmed.replace(/^\/+|\/+$/g, '')}/`
 }
 
+const base = resolveBase(process.env.DOCS_BASE)
+
 export default defineConfig({
-  base: resolveBase(process.env.DOCS_BASE),
+  base,
   title: 'Fict',
   description: 'Reactive UI with zero boilerplate',
 
-  head: [['link', { rel: 'icon', type: 'image/png', href: '/logo.png' }]],
+  head: [['link', { rel: 'icon', type: 'image/png', href: `${base}logo.png` }]],
 
   themeConfig: {
     logo: '/logo.png',
