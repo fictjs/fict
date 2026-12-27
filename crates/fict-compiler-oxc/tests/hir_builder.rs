@@ -27,6 +27,14 @@ fn options(language: OxcSourceLanguage) -> OxcCompileOptions {
     }
 }
 
+fn build_javascript(source: &str) -> HirBuildOutput {
+    build_hir(
+        source,
+        options(OxcSourceLanguage::JavaScript),
+        &HirBuildOptions::default(),
+    )
+}
+
 /// Whether a hint says that a reactive value or callback reaches code outside the module.
 fn reports_escape(output: &HirBuildOutput) -> bool {
     output.diagnostics.iter().any(|diagnostic| {
@@ -724,11 +732,7 @@ fn lowers_throw_values_into_their_conditional_block() {
             return 1;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified throw CFG");
     let classify = hir
@@ -772,11 +776,7 @@ fn lowers_switch_tests_fallthrough_and_breaks_in_exact_evaluation_order() {
             return result;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified switch CFG");
     let work = hir
@@ -940,11 +940,7 @@ fn lowers_try_catch_finally_and_catch_patterns_into_structured_cfg() {
             return result;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified try CFG");
     let work = hir
@@ -1112,11 +1108,7 @@ fn lowers_catch_only_and_finally_only_try_variants() {
             try { work(); } finally { cleanup(); }
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified try variants");
     for (name, has_catch, has_finally) in [("catchOnly", true, false), ("finallyOnly", false, true)]
@@ -1188,11 +1180,7 @@ fn lowers_classic_loops_and_labeled_control_edges() {
             return value;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified loop CFG");
     let loops = hir
@@ -1295,11 +1283,7 @@ fn preserves_nested_loop_cfg_inside_a_labeled_block() {
             return selected;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified labeled-block CFG");
     let choose = hir
@@ -1366,11 +1350,7 @@ fn lowers_for_in_of_and_await_of_with_once_evaluated_sources_and_iteration_targe
             return sum;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified enumeration-loop HIR");
     let iterate = hir
@@ -1617,11 +1597,7 @@ fn alias_and_shadow_calls_keep_distinct_binding_identity() {
             return outer;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified HIR");
     let calls: Vec<_> = hir
@@ -1669,11 +1645,7 @@ fn classifies_runtime_reactive_calls_by_import_identity() {
         function shadow(store) { return store({ value: 0 }); }
         function shadowMemo(memo) { return memo?.(() => 1); }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified reactive-call HIR");
     let calls: Vec<_> = hir
@@ -1755,11 +1727,7 @@ fn materializes_binding_resolved_macro_reads_in_hir() {
         export const result = doubled + doubled;
         function shadow(doubled) { return doubled; }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert_eq!(
         output
             .diagnostics
@@ -1831,11 +1799,7 @@ fn materializes_reactive_assignments_compounds_and_updates() {
         }
         function shadow(count) { count += 1; return count++; }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified mutation HIR");
     let app = hir
@@ -1996,11 +1960,7 @@ fn preserves_assignment_results_projected_order_and_logical_rhs_laziness() {
             return [simple, projected, andResult, orResult, nullishResult, argument, value];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified assignment-result HIR");
     let function = hir
@@ -2191,11 +2151,7 @@ fn materializes_destructuring_assignments_as_typed_result_bearing_hir() {
             return [result, argument, a, b, rest];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified destructuring-assignment HIR");
     let function = hir
@@ -2409,11 +2365,7 @@ fn plain_assignment_results_do_not_escape_reactive_pattern_targets() {
             return consume([first, second = first] = rhs);
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.hir.is_some(), "{:?}", output.diagnostics);
     assert!(
         output
@@ -3714,11 +3666,7 @@ fn external_property_assignments_reject_reactive_escapes() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
@@ -3778,11 +3726,7 @@ fn mutable_temporary_aliases_preserve_external_storage_identity() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         let has_escape = output.diagnostics.iter().any(|diagnostic| {
             diagnostic.code.as_str() == "FICT-R005"
                 && diagnostic.primary_span.is_some_and(|span| {
@@ -3816,11 +3760,7 @@ fn external_property_assignments_allow_definitely_primitive_results() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
@@ -3849,11 +3789,7 @@ fn mixed_external_assignment_patterns_ignore_values_stored_only_locally() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -3877,11 +3813,7 @@ fn imported_property_assignments_reject_reactive_callbacks() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(reports_escape(&output), "expected an escape");
     assert!(
         output.diagnostics.iter().any(|diagnostic| {
@@ -3907,11 +3839,7 @@ fn exported_object_property_assignments_reject_reactive_callbacks() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(reports_escape(&output), "expected an escape");
     assert!(
         output.diagnostics.iter().any(|diagnostic| {
@@ -4132,11 +4060,7 @@ fn local_property_assignments_do_not_escape_reactive_values() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
@@ -4181,11 +4105,7 @@ fn returned_structured_parameter_storage_is_instance_specific() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
@@ -4242,11 +4162,7 @@ fn fresh_array_results_preserve_precise_local_element_provenance() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
@@ -4277,11 +4193,7 @@ fn large_array_results_bound_provenance_expansion() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
@@ -4345,11 +4257,7 @@ fn in_place_array_mutations_preserve_local_storage() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
@@ -4376,11 +4284,7 @@ fn object_integrity_level_calls_preserve_inline_reactive_snapshot_diagnostics() 
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             output
                 .diagnostics
@@ -4570,11 +4474,7 @@ fn array_mutations_respect_descriptors_and_extensibility() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         let mut findings = output
             .diagnostics
             .iter()
@@ -4652,11 +4552,7 @@ fn conditional_deferred_mutations_preserve_source_order_and_throw_boundaries() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         let has_escape = output.diagnostics.iter().any(|diagnostic| {
             diagnostic.code.as_str() == "FICT-R005"
                 && diagnostic.primary_span.is_some_and(|span| {
@@ -4779,11 +4675,7 @@ fn array_length_assignments_update_local_storage_shapes() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         if name == "an instance length initializer updates its own array" {
             let field_start = source.find("[{}, local]").expect("instance array field") as u32;
             let field_end = field_start + "[{}, local]".len() as u32;
@@ -4923,11 +4815,7 @@ fn array_mutator_results_preserve_local_storage_shapes() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
@@ -5007,11 +4895,7 @@ fn wrapped_local_array_results_preserve_local_elements() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
@@ -5049,11 +4933,7 @@ fn fresh_array_mapper_results_preserve_local_storage() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -5142,11 +5022,7 @@ fn class_field_external_storage_effects_follow_construction_timing() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         let mut escape_codes = output
             .diagnostics
             .iter()
@@ -5205,11 +5081,7 @@ fn unconstructed_class_initializers_do_not_emit_escape_diagnostics() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -8523,11 +8395,7 @@ fn local_callable_alias_effects_follow_invocation_timing() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         let mut escape_codes = output
             .diagnostics
             .iter()
@@ -8612,11 +8480,7 @@ fn class_instance_field_callable_assignments_follow_construction_timing() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         let mut escape_codes = output
             .diagnostics
             .iter()
@@ -8701,11 +8565,7 @@ fn exposed_class_instance_generator_fields_propagate_captures() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         let escape_codes = output
             .diagnostics
             .iter()
@@ -8774,11 +8634,7 @@ fn callback_property_captures_follow_assignment_timing() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         if reports_escape(&output) != expected_escape {
             mismatches.push(format!(
                 "{name}: unexpected HIR result: {:?}",
@@ -8858,11 +8714,7 @@ fn detached_and_one_way_external_storage_values_do_not_taint_sources() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
             !matches!(diagnostic.code.as_str(), "FICT-R002" | "FICT-R005")
@@ -8902,11 +8754,7 @@ fn platform_resource_instances_are_local_callback_storage() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output.diagnostics.iter().all(|diagnostic| {
@@ -8932,11 +8780,7 @@ fn reassigned_component_parameters_do_not_remain_external_storage() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -8960,11 +8804,7 @@ fn exported_binding_replacements_do_not_count_as_object_slots() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -9015,11 +8855,7 @@ fn intact_builtin_targets_do_not_escape_reactive_values() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -9096,11 +8932,7 @@ fn builtin_target_escape_exemptions_fail_closed() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
@@ -9153,11 +8985,7 @@ fn identity_lookup_arguments_do_not_escape_proven_builtin_receivers() {
             return results.length;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -9248,11 +9076,7 @@ fn identity_lookup_escape_exemptions_fail_closed() {
         ),
     ];
     for (name, source, expected_span, expected_code) in cases {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
@@ -9419,11 +9243,7 @@ fn builtin_escape_exemptions_reject_overridden_methods() {
             "FICT-R002",
         ),
     ] {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
@@ -9448,11 +9268,7 @@ fn builtin_escape_exemptions_reject_overridden_methods() {
             return count;
         }
     "#;
-    let receiver_output = build_hir(
-        receiver_source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let receiver_output = build_javascript(receiver_source);
     assert!(
         compiles_without_escape(&receiver_output),
         "a Reflect.set receiver override must leave the target builtin intact: {:?}",
@@ -9470,11 +9286,7 @@ fn builtin_escape_exemptions_reject_overridden_methods() {
             return count;
         }
     "#;
-    let setter_receiver_output = build_hir(
-        setter_receiver_source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let setter_receiver_output = build_javascript(setter_receiver_source);
     assert!(
         compiles_without_escape(&setter_receiver_output),
         "an intercepted Reflect.set must leave its receiver builtin intact: {:?}",
@@ -9484,11 +9296,7 @@ fn builtin_escape_exemptions_reject_overridden_methods() {
 
 #[track_caller]
 fn assert_rejected_array_callback(name: &str, source: &str) {
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(reports_escape(&output), "{name}: expected an escape");
     assert!(
         output.diagnostics.iter().any(|diagnostic| {
@@ -9629,11 +9437,7 @@ fn shared_prototype_mutations_preserve_unrelated_builtin_methods() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -9657,11 +9461,7 @@ fn own_constructor_property_does_not_invalidate_builtin_methods() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -9769,11 +9569,7 @@ fn external_calls_preserve_unexposed_builtin_receivers() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -9858,11 +9654,7 @@ fn builtin_constructors_preserve_source_receiver_methods() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -9968,11 +9760,7 @@ fn external_calls_preserve_receivers_hidden_by_factories() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -10016,11 +9804,7 @@ fn function_declaration_factories_preserve_hidden_receivers() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -10100,11 +9884,7 @@ fn unreferenced_deferred_factory_replacements_preserve_receivers() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -11647,11 +11427,7 @@ fn pure_local_calls_preserve_receiver_methods() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         let labels = output
             .diagnostics
             .iter()
@@ -11765,11 +11541,7 @@ fn direct_generator_results_in_non_consuming_arguments_remain_unadvanced() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected receiver integrity to be preserved, got {:?}",
@@ -11901,11 +11673,7 @@ fn direct_generator_results_in_discarded_containers_remain_unadvanced() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected receiver integrity to be preserved, got {:?}",
@@ -12022,11 +11790,7 @@ fn immediate_iterator_containers_remain_unadvanced_when_discarded() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected receiver integrity to be preserved, got {:?}",
@@ -12188,11 +11952,7 @@ fn unobserved_inline_generator_values_remain_unexecuted() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected generator body to remain unexecuted, got {:?}",
@@ -12253,11 +12013,7 @@ fn discarded_generator_callback_results_remain_unexecuted() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected generator body to remain unexecuted, got {:?}",
@@ -12450,11 +12206,7 @@ fn unadvanced_object_generator_methods_remain_unexecuted() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected generator body to remain unexecuted, got {:?}",
@@ -12974,11 +12726,7 @@ fn unadvanced_destructured_generator_values_remain_unexecuted() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected generator body to remain unexecuted, got {:?}",
@@ -13075,11 +12823,7 @@ fn unselected_destructuring_default_calls_remain_unexecuted() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected default call to remain unexecuted, got {:?}",
@@ -13184,11 +12928,7 @@ fn selected_or_referenced_destructuring_default_calls_propagate_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected default call effects to propagate"
@@ -13244,11 +12984,7 @@ fn deleted_own_getters_remain_unexecuted() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected the deleted own getter to remain unexecuted, got {:?}",
@@ -13277,11 +13013,7 @@ fn deleting_an_inherited_getter_preserves_its_effects() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(
         reports_escape(&output),
         "expected inherited getter effects to survive an own-property deletion"
@@ -13309,11 +13041,7 @@ fn conditionally_deleting_an_own_getter_preserves_its_effects() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(
         reports_escape(&output),
         "expected conditionally retained getter effects to propagate"
@@ -13374,11 +13102,7 @@ fn reflect_delete_property_forgets_unconditionally_deleted_own_accessors() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected the deleted own accessor to remain unexecuted, got {:?}",
@@ -13406,11 +13130,7 @@ fn reflect_delete_property_selects_a_deleted_data_property_default() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(
         reports_escape(&output),
         "expected a deleted data property to select its destructuring default"
@@ -13470,11 +13190,7 @@ fn reflect_delete_property_preserves_accessors_when_deletion_is_uncertain() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected potentially retained accessor effects to propagate"
@@ -13534,11 +13250,7 @@ fn define_property_attribute_only_data_descriptors_preserve_values_and_flags() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
             expected_hir,
@@ -13591,11 +13303,7 @@ fn writable_only_descriptor_creates_an_assignable_undefined_property() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         let has_escape = output.diagnostics.iter().any(|diagnostic| {
             diagnostic.code.as_str() == "FICT-R005"
                 && diagnostic.primary_span.is_some_and(|span| {
@@ -13713,11 +13421,7 @@ fn stored_descriptor_attributes_preserve_static_truthiness() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         let mut escape_codes = output
             .diagnostics
             .iter()
@@ -13851,11 +13555,7 @@ fn stored_descriptors_use_latest_modeled_fields_at_call_time() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         let mut escape_codes = output
             .diagnostics
             .iter()
@@ -13949,11 +13649,7 @@ fn precisely_modeled_local_descriptor_calls_do_not_escape_arguments() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         let mut escape_codes = output
             .diagnostics
             .iter()
@@ -14058,11 +13754,7 @@ fn define_property_replaces_accessors_with_data_properties() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected replaced accessor effects to remain unexecuted, got {:?}",
@@ -14233,11 +13925,7 @@ fn define_property_accessors_propagate_read_and_write_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected defined accessor effects to propagate"
@@ -14341,11 +14029,7 @@ fn unread_define_property_accessors_remain_unexecuted() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected an unused accessor body to remain unexecuted, got {:?}",
@@ -14379,11 +14063,7 @@ fn define_property_data_values_control_destructuring_defaults() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
             expected_hir,
@@ -14462,11 +14142,7 @@ fn uncertain_define_property_calls_preserve_existing_getter_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected a potentially retained getter to propagate effects"
@@ -14493,11 +14169,7 @@ fn define_property_reads_accessor_fields_from_its_descriptor() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(
         reports_escape(&output),
         "expected ToPropertyDescriptor to execute the descriptor's get accessor"
@@ -14670,11 +14342,7 @@ fn define_properties_installs_local_accessors() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
             expected_hir,
@@ -15003,11 +14671,7 @@ fn object_create_preserves_descriptor_accessor_timing() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
             expected_hir,
@@ -15287,11 +14951,7 @@ fn set_prototype_of_updates_local_accessor_lookup() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
             expected_hir,
@@ -15606,11 +15266,7 @@ fn stored_define_property_descriptors_preserve_accessor_timing() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
             expected_hir,
@@ -15799,11 +15455,7 @@ fn stored_callable_initializers_snapshot_reassigned_source_bindings() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
             expected_hir,
@@ -15964,11 +15616,7 @@ fn stored_class_initializers_snapshot_reassigned_source_bindings() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
             expected_hir,
@@ -16122,11 +15770,7 @@ fn accessor_assignments_propagate_setter_and_retained_getter_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected accessor assignment effects to propagate"
@@ -16200,11 +15844,7 @@ fn replaced_or_unread_setters_remain_unexecuted() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected stale setter effects to remain unexecuted, got {:?}",
@@ -16270,11 +15910,7 @@ fn later_static_properties_shadow_dynamic_accessors() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected the shadowed dynamic accessor to remain unexecuted, got {:?}",
@@ -16320,11 +15956,7 @@ fn later_dynamic_accessors_can_replace_static_properties() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected potentially active dynamic accessor effects to propagate"
@@ -18344,11 +17976,7 @@ fn getter_returned_structured_callables_preserve_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
             expected_hir,
@@ -18560,11 +18188,7 @@ fn reflect_property_access_invokes_local_accessors() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected the accessor effect, got {:?}",
@@ -18589,11 +18213,7 @@ fn reflect_property_access_invokes_local_accessors() {
             return count;
         }
     "#;
-    let detached_output = build_hir(
-        detached_source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let detached_output = build_javascript(detached_source);
     assert!(
         compiles_without_escape(&detached_output),
         "Reflect.get must not bind the returned callable to its receiver: {:?}",
@@ -18743,11 +18363,7 @@ fn object_assign_invokes_local_accessors() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected the accessor effect, got {:?}",
@@ -18770,11 +18386,7 @@ fn object_assign_invokes_local_accessors() {
             return count;
         }
     "#;
-    let non_enumerable_output = build_hir(
-        non_enumerable_source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let non_enumerable_output = build_javascript(non_enumerable_source);
     assert!(
         compiles_without_escape(&non_enumerable_output),
         "Object.assign must not invoke a non-enumerable getter: {:?}",
@@ -18796,11 +18408,7 @@ fn object_assign_invokes_local_accessors() {
             return count;
         }
     "#;
-    let non_enumerable_setter_output = build_hir(
-        non_enumerable_setter_source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let non_enumerable_setter_output = build_javascript(non_enumerable_setter_source);
     assert!(
         compiles_without_escape(&non_enumerable_setter_output),
         "Object.assign must not copy a non-enumerable setter-only property: {:?}",
@@ -18821,11 +18429,7 @@ fn object_assign_invokes_local_accessors() {
             return count;
         }
     "#;
-    let non_enumerable_value_output = build_hir(
-        non_enumerable_value_source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let non_enumerable_value_output = build_javascript(non_enumerable_value_source);
     assert!(
         compiles_without_escape(&non_enumerable_value_output),
         "Object.assign must not copy a non-enumerable data property: {:?}",
@@ -18885,11 +18489,7 @@ fn object_value_enumeration_invokes_local_getters() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected the enumerable getter effect, got {:?}",
@@ -18927,11 +18527,7 @@ fn object_value_enumeration_invokes_local_getters() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: must not invoke the getter: {:?}",
@@ -19048,11 +18644,7 @@ fn object_value_enumeration_preserves_callable_results() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected the enumerated callable effect, got {:?}",
@@ -19093,11 +18685,7 @@ fn object_value_enumeration_binds_callable_receiver_to_result() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected the callable to use the enumeration result as its receiver, got {:?}",
@@ -19126,11 +18714,7 @@ fn object_value_enumeration_binds_callable_receiver_to_result() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(
         compiles_without_escape(&output),
         "enumerated callables must not retain their source object as the receiver: {:?}",
@@ -19158,11 +18742,7 @@ fn object_value_enumeration_binds_callable_receiver_to_result() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(
         compiles_without_escape(&output),
         "enumerated getter arrows must retain their getter receiver: {:?}",
@@ -19232,11 +18812,7 @@ fn object_value_enumeration_does_not_invoke_data_values() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -19269,11 +18845,7 @@ fn object_value_enumeration_does_not_invoke_data_values() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected the callable effect, got {:?}",
@@ -19374,11 +18946,7 @@ fn json_stringify_invokes_local_serialization_hooks() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected the serialization hook effect, got {:?}",
@@ -19634,11 +19202,7 @@ fn json_stringify_does_not_invoke_data_callables() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -19871,11 +19435,7 @@ fn json_stringify_does_not_invoke_data_callables() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected the callable effect, got {:?}",
@@ -20051,11 +19611,7 @@ fn own_property_descriptor_results_preserve_local_callable_identities() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected the descriptor callable effect, got {:?}",
@@ -20103,11 +19659,7 @@ fn own_property_descriptor_results_preserve_local_callable_identities() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected the executed hook effect, got {:?}",
@@ -20283,11 +19835,7 @@ fn own_property_descriptor_inspection_does_not_invoke_local_callables() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -20478,11 +20026,7 @@ fn object_from_entries_preserves_local_value_identities() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected the retained value effect, got {:?}",
@@ -20633,11 +20177,7 @@ fn object_from_entries_does_not_invoke_unselected_data_values() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -20733,11 +20273,7 @@ fn object_from_entries_executes_iteration_and_key_hooks() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: expected the iteration effect, got {:?}",
@@ -20798,11 +20334,7 @@ fn immediate_callable_assignments_preserve_unadvanced_iterator_arguments() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected receiver integrity to be preserved, got {:?}",
@@ -20915,11 +20447,7 @@ fn composite_local_callables_preserve_unadvanced_iterator_arguments() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected receiver integrity to be preserved, got {:?}",
@@ -21073,11 +20601,7 @@ fn immediate_bound_callables_preserve_unadvanced_iterator_arguments() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected receiver integrity to be preserved, got {:?}",
@@ -21276,11 +20800,7 @@ fn reflect_construct_preserves_unadvanced_iterator_arguments() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected receiver integrity to be preserved, got {:?}",
@@ -21434,11 +20954,7 @@ fn discarded_generator_result_member_reads_remain_unadvanced() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: expected iterator to remain unadvanced, got {:?}",
@@ -22411,11 +21927,7 @@ fn mixed_generator_and_eager_callables_preserve_eager_effects() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(reports_escape(&output), "expected an escape");
     assert!(
         output.diagnostics.iter().any(|diagnostic| {
@@ -22491,11 +22003,7 @@ fn class_method_invocations_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: diagnostics={:?}",
@@ -22651,11 +22159,7 @@ fn class_instance_method_invocations_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: diagnostics={:?}",
@@ -22726,11 +22230,7 @@ fn class_instance_field_invocations_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: diagnostics={:?}",
@@ -22821,11 +22321,7 @@ fn invoked_callable_replacements_propagate_local_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             reports_escape(&output),
             "{name}: diagnostics={:?}",
@@ -22875,11 +22371,7 @@ fn alias_slot_replacements_preserve_previous_receiver_methods() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -23055,11 +22547,7 @@ fn inline_structured_invocations_preserve_detached_and_sibling_values() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -23193,11 +22681,7 @@ fn later_object_properties_and_fresh_spread_slots_preserve_values() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -23319,11 +22803,7 @@ fn spread_array_positions_and_fresh_slots_preserve_values() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -23463,11 +22943,7 @@ fn local_wrapper_mutations_preserve_unexposed_nested_values() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -23558,11 +23034,7 @@ fn detached_and_sibling_destructured_parameters_preserve_receiver_methods() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -23666,11 +23138,7 @@ fn formal_rest_container_mutations_preserve_arguments() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -23776,11 +23244,7 @@ fn nested_rest_container_mutations_preserve_source_values() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -23883,11 +23347,7 @@ fn iife_initializers_resolve_nested_invocation_results() {
             return count() + value;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(
         compiles_without_escape(&output),
         "unexpected diagnostics: {:?}",
@@ -23917,11 +23377,7 @@ fn iife_initializers_preserve_nested_callable_result_effects() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert_eq!(
             compiles_without_escape(&output),
             expected_hir,
@@ -23964,11 +23420,7 @@ fn pure_immediately_invoked_functions_preserve_receiver_methods() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -24187,11 +23639,7 @@ fn pure_local_constructors_preserve_receiver_methods() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -24245,11 +23693,7 @@ fn pure_default_derived_constructors_preserve_receiver_methods() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -24278,11 +23722,7 @@ fn external_default_derived_constructors_expose_forwarded_arguments() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(reports_escape(&output), "expected an escape");
     assert!(
         output.diagnostics.iter().any(|diagnostic| {
@@ -24424,11 +23864,7 @@ fn pure_local_template_tags_preserve_receiver_methods() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -24662,11 +24098,7 @@ fn pure_and_overridden_function_call_indirections_preserve_receivers() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -24839,11 +24271,7 @@ fn pure_and_overridden_function_apply_indirections_preserve_receivers() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -25060,11 +24488,7 @@ fn pure_reflect_apply_invocations_preserve_receivers() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -25236,11 +24660,7 @@ fn pure_reflect_construct_invocations_preserve_receivers() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -27114,11 +26534,7 @@ fn pure_bound_local_invocations_preserve_receivers() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -27237,11 +26653,7 @@ fn hidden_bound_callable_exposures_preserve_values() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -27363,11 +26775,7 @@ fn local_spread_invocation_positions_preserve_unmodified_receivers() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -27397,11 +26805,7 @@ fn local_spread_element_mutations_preserve_container_methods() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -27522,11 +26926,7 @@ fn nested_local_spread_invocations_preserve_container_methods() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -27553,11 +26953,7 @@ fn nested_local_spread_invocations_preserve_unselected_elements() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -27675,11 +27071,7 @@ fn stored_ambiguous_structured_arguments_preserve_unmodified_values() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -27767,11 +27159,7 @@ fn ambiguous_callable_initializers_preserve_unmodified_arguments() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -27931,11 +27319,7 @@ fn stored_spread_initializers_preserve_unmodified_values() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -28094,11 +27478,7 @@ fn stored_callable_spread_initializers_preserve_unmodified_values() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -28217,11 +27597,7 @@ fn stored_callable_spread_initializers_preserve_hidden_exposures() {
                 }}
             "#
         );
-        let output = build_hir(
-            &source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(&source);
         assert!(
             compiles_without_escape(&output),
             "{name}: {:?}",
@@ -28345,11 +27721,7 @@ fn assigned_builtin_aliases_invalidate_escape_exemptions() {
             "#,
         ),
     ] {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
@@ -28378,11 +27750,7 @@ fn reassigned_builtin_aliases_do_not_invalidate_previous_targets() {
             return count;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -28453,11 +27821,7 @@ fn deferred_builtin_alias_mutations_invalidate_escape_exemptions() {
             "#,
         ),
     ] {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
@@ -28515,11 +27879,7 @@ fn safe_global_escape_exemptions_reject_overridden_calls() {
             "FICT-R002",
         ),
     ] {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
@@ -28617,11 +27977,7 @@ fn global_this_overrides_invalidate_safe_global_calls() {
             "FICT-R005",
         ),
     ] {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
@@ -28647,11 +28003,7 @@ fn shadowed_global_this_does_not_invalidate_safe_global_calls() {
             return String(() => count);
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -28673,11 +28025,7 @@ fn reassigned_global_this_binding_does_not_invalidate_other_globals() {
             return String(() => count);
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -28710,11 +28058,7 @@ fn synchronous_safe_global_callbacks_do_not_escape_reactive_captures() {
             ].length;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -28781,11 +28125,7 @@ fn safe_global_callback_proof_rejects_deferred_execution() {
             "async () => {\n                        await pause();\n                        return count;\n                    }",
         ),
     ] {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
@@ -28846,11 +28186,7 @@ fn safe_global_callbacks_reject_reactive_protocol_inputs() {
             "rows[0]",
         ),
     ] {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
@@ -28906,11 +28242,7 @@ fn state_method_proofs_reject_authored_builtin_overrides() {
             "rows.hasOwnProperty(0)",
         ),
     ] {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(output.hir.is_none(), "{name}: expected a hard diagnostic");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
@@ -28967,11 +28299,7 @@ fn synchronous_builtin_callback_hosts_do_not_escape_reactive_captures() {
             return results.length;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -29000,11 +28328,7 @@ fn synchronous_string_replacers_do_not_escape_reactive_captures() {
             ].join('');
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(compiles_without_escape(&output), "{:?}", output.diagnostics);
     assert!(
         output
@@ -29109,11 +28433,7 @@ fn string_replacer_proof_rejects_async_and_unknown_boundaries() {
             "FICT-R002",
         ),
     ] {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
@@ -29166,11 +28486,7 @@ fn synchronous_callback_host_proof_rejects_unknown_and_async_boundaries() {
             "#,
         ),
     ] {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
@@ -29281,11 +28597,7 @@ fn suspending_callbacks_cross_otherwise_synchronous_hosts() {
             "callbackBox.read",
         ),
     ] {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(reports_escape(&output), "{name}: expected an escape");
         assert!(
             output.diagnostics.iter().any(|diagnostic| {
@@ -29311,11 +28623,7 @@ fn propagates_reactive_dependencies_through_pattern_defaults() {
             return derived;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified reactive pattern HIR");
     let function = hir
@@ -29364,11 +28672,7 @@ fn propagates_reactive_dependencies_through_pattern_defaults() {
                 return consume(derived);
             }
         "#;
-    let escaped = build_hir(
-        escaped_source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let escaped = build_javascript(escaped_source);
     assert!(reports_escape(&escaped));
     assert!(escaped.diagnostics.iter().any(|diagnostic| {
         diagnostic.code.as_str() == "FICT-R002"
@@ -29451,11 +28755,7 @@ fn materializes_plain_local_accesses_in_dependency_safe_source_order() {
             return [value, assigned, compound, postfix];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified plain-local HIR");
     let plain = hir
@@ -29543,11 +28843,7 @@ fn materializes_variable_initializers_and_opaque_destructuring_in_semantic_order
             return hoisted;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.as_ref().expect("verified declaration HIR");
     let function = hir
@@ -29752,11 +29048,7 @@ fn materializes_literals_unary_and_binary_expressions_as_typed_values() {
             return 0;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified typed-expression HIR");
     let function = hir
@@ -29959,11 +29251,7 @@ fn materializes_exact_utf16_strings_and_template_quasis() {
             return [high, lowTemplate, mixed, astral, dynamic];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified UTF-16 string HIR");
     let function = hir
@@ -30042,11 +29330,7 @@ fn distinguishes_unresolved_typeof_from_binding_reads() {
             return [absent, host, bound];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified typeof HIR");
     let function = hir
@@ -30143,11 +29427,7 @@ fn materializes_this_new_target_and_import_meta_as_context_values() {
             return [receiver, args, target, metadata, receiverField, argLength, targetField, url, nested];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified context-value HIR");
     let function = hir
@@ -30384,11 +29664,7 @@ fn materializes_logical_and_conditional_expressions_with_lazy_arms() {
             return [andValue, orValue, nullishValue, choice];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified lazy-expression HIR");
     let function = hir
@@ -30770,11 +30046,7 @@ fn materializes_object_keys_entries_and_definition_order() {
             return [plain, complex, prototype, shorthandProto, numericKeys];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified object HIR");
     let function = hir
@@ -31059,11 +30331,7 @@ fn materializes_constructor_calls_and_spread_iteration_order() {
             return [empty, direct, spread];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified constructor HIR");
     let function = hir
@@ -31250,11 +30518,7 @@ fn preserves_call_spread_optional_and_pure_evaluation_boundaries() {
             ];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified call HIR");
     let function = hir
@@ -31468,11 +30732,7 @@ fn preserves_exact_method_receivers_and_computed_keys_in_call_references() {
             return [staticResult, computedResult, temporaryResult];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified method-call HIR");
     let function = hir
@@ -31612,11 +30872,7 @@ fn materializes_await_values_and_suspension_boundaries() {
             return [direct, nested, deferred];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified await HIR");
     let authored = |instruction: &fict_hir::HirInstruction| {
@@ -31721,11 +30977,7 @@ fn materializes_yield_values_delegation_and_lazy_arguments() {
             return [resumed, sent, nested, delegated, deferred];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified yield HIR");
     let function = hir
@@ -31828,11 +31080,7 @@ fn materializes_sequence_values_in_authored_evaluation_order() {
             return [result, assigned, deferred];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified sequence HIR");
     let function = hir
@@ -31966,11 +31214,7 @@ fn materializes_template_quasis_coercions_and_lazy_ownership() {
             return [empty, escaped, dynamic, lazy];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified template HIR");
     let function = hir
@@ -32089,11 +31333,7 @@ fn materializes_tagged_template_objects_substitutions_and_utf16_cooked_values() 
             return [escaped, invalid, surrogate, dynamic, member, computed, temporary];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified tagged-template HIR");
     let function = hir
@@ -32308,11 +31548,7 @@ fn materializes_dynamic_import_phases_options_and_coercion_order() {
             return [simple, configured, sourcePhase, deferPhase, lazy];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified dynamic-import HIR");
     let function = hir
@@ -32442,11 +31678,7 @@ fn materializes_static_computed_index_and_value_base_projections() {
             return [nested, dynamic, indexed, temporary, optional, obj.user.name];
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified projected-place HIR");
     let project = hir
@@ -33289,11 +32521,7 @@ fn classifies_nested_state_mutation_by_strict_guarantee_policy() {
             return user.name;
         }
     "#;
-    let strict = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let strict = build_javascript(source);
     assert!(strict.hir.is_none());
     let finding = strict
         .diagnostics
@@ -33339,11 +32567,7 @@ fn classifies_state_array_mutating_methods_by_strict_guarantee_policy() {
             return items.length;
         }
     "#;
-    let strict = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let strict = build_javascript(source);
     assert!(strict.hir.is_none());
     let findings = strict
         .diagnostics
@@ -33397,11 +32621,7 @@ fn fails_closed_for_unproven_state_method_calls_across_builtin_receivers() {
             return map.get('x') ?? set.has('x') ?? date.getTime() ?? typed.includes(1);
         }
     "#;
-    let strict = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let strict = build_javascript(source);
     assert!(strict.hir.is_none());
     let findings = strict
         .diagnostics
@@ -33528,11 +32748,7 @@ fn store_method_calls_do_not_use_the_shallow_state_mutation_policy() {
             return model.values.get('x');
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.hir.is_some(), "{:?}", output.diagnostics);
     assert!(
         output
@@ -33554,11 +32770,7 @@ fn classifies_nested_state_deletion_by_strict_guarantee_policy() {
             return removed;
         }
     "#;
-    let strict = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let strict = build_javascript(source);
     assert!(strict.hir.is_none());
     let finding = strict
         .diagnostics
@@ -33825,11 +33037,7 @@ fn classifies_named_function_expressions_by_their_public_binding() {
 #[test]
 fn retains_patterns_and_function_bodies_as_owned_controlled_fragments() {
     let source = "const View = ({ value = 1, ...rest }) => value + rest.offset;";
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified HIR");
     let view = hir
@@ -33884,11 +33092,7 @@ fn unsupported_macro_shapes_fail_closed_with_structured_codes() {
         ),
     ];
     for (source, code) in cases {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(output.hir.is_none());
         assert_eq!(output.diagnostics[0].code.as_str(), code);
     }
@@ -34866,11 +34070,7 @@ fn assigns_dense_function_local_storage_and_outer_captures_without_name_identity
             return inner() + value;
         }
     "#;
-    let output = build_hir(
-        source,
-        options(OxcSourceLanguage::JavaScript),
-        &HirBuildOptions::default(),
-    );
+    let output = build_javascript(source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let hir = output.hir.expect("verified HIR");
     let value_bindings: Vec<_> = hir
@@ -34951,11 +34151,7 @@ fn enforces_state_owner_target_and_top_level_placement() {
         ),
     ];
     for (source, expected) in cases {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(output.hir.is_none(), "{source}");
         let diagnostic = output
             .diagnostics
@@ -34976,11 +34172,7 @@ fn enforces_state_owner_target_and_top_level_placement() {
         "import { $state } from 'fict'; function App() { const value = $state(0); return value; }",
         "import { $state } from 'fict'; function useValue() { const value = $state(0); return value; }",
     ] {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
         assert!(output.hir.is_some());
     }
@@ -35006,11 +34198,7 @@ fn enforces_effect_and_memo_control_flow_placement() {
         ),
     ];
     for (source, expected) in cases {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(output.hir.is_none(), "{source}");
         assert!(
             output
@@ -35031,11 +34219,7 @@ fn enforces_effect_and_memo_control_flow_placement() {
             "FICT-M001",
         ),
     ] {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert_eq!(
             output
                 .diagnostics
@@ -35089,11 +34273,7 @@ fn enforces_direct_hook_owner_and_control_flow_placement_by_binding() {
         ),
     ];
     for (source, expected) in cases {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(output.hir.is_none(), "{source}");
         assert!(
             output
@@ -35107,11 +34287,7 @@ fn enforces_direct_hook_owner_and_control_flow_placement_by_binding() {
         "function helper(useCounter) { return useCounter(); }",
         "import { useCounter as counter } from './hooks'; counter();",
     ] {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(
             output.diagnostics.is_empty(),
             "{source}: {:?}",
@@ -35225,11 +34401,7 @@ fn enforces_render_effect_control_flow_placement_by_import_identity() {
     ];
 
     for source in cases {
-        let strict = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let strict = build_javascript(source);
         assert!(strict.hir.is_none(), "{source}: {:?}", strict.diagnostics);
         let findings: Vec<_> = strict
             .diagnostics
@@ -35288,11 +34460,7 @@ fn enforces_namespace_and_member_hook_placement() {
         ),
     ];
     for (source, expected) in cases {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(output.hir.is_none(), "{source}");
         assert!(
             output
@@ -35305,11 +34473,7 @@ fn enforces_namespace_and_member_hook_placement() {
         "import * as hooks from './hooks'; function App() { hooks.useCounter?.(); return null; }",
         "const api = { useCounter() {} }; api.useCounter();",
     ] {
-        let output = build_hir(
-            source,
-            options(OxcSourceLanguage::JavaScript),
-            &HirBuildOptions::default(),
-        );
+        let output = build_javascript(source);
         assert!(
             output.diagnostics.is_empty(),
             "{source}: {:?}",

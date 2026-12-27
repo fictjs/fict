@@ -12,9 +12,9 @@
     "fileOverrideRatchetReductionLines": 100
   },
   "total": {
-    "reviewedLines": 232943,
-    "maxLines": 234500,
-    "rationale": "Added schema-3 reactive reader metadata analysis (crates/fict-compiler/src/metadata_analysis/readers.rs) and fail-closed cross-module reader checks so exported helper and hook reader functions cannot silently freeze in setup."
+    "reviewedLines": 232397,
+    "maxLines": 233954,
+    "rationale": "Share JavaScript HIR fixture setup after adding schema-3 reader member analysis. Lower the workspace ceiling by 546 lines and retain the previous maintenance reserve."
   },
   "defaultFileMaxLines": 2000,
   "crates": {
@@ -28,9 +28,9 @@
       "maxLines": 1500
     },
     "fict-compiler-oxc": {
-      "reviewedLines": 158781,
-      "maxLines": 159000,
-      "rationale": "The frontend owns the sources, so it proves whether an output stays live: reassigned locals, containers that setup edits, closures that setup or other code keeps, late reads in effects, hook results that lose their accessors, refs of missing elements, and fail-closed imported reactive readers."
+      "reviewedLines": 158151,
+      "maxLines": 158370,
+      "rationale": "The frontend owns source-level liveness and intact object member checks. Shared HIR test setup reduces the crate ceiling by 630 lines while retaining the 219-line reserve."
     },
     "fict-compiler-preview": {
       "reviewedLines": 2333,
@@ -81,10 +81,10 @@
       "rationale": "Share return traversal for callable definitions and generator bodies. Reduce the execution-state ceiling by 210 lines while retaining its prior reserve."
     },
     "crates/fict-compiler-oxc/tests/hir_builder.rs": {
-      "reviewedLines": 35685,
-      "maxLines": 35851,
+      "reviewedLines": 35008,
+      "maxLines": 35174,
       "owner": "OXC HIR compatibility tests",
-      "rationale": "Share the exact diagnostic and callback-span check across 46 cases. Keep the existing 166-line reserve."
+      "rationale": "Use one JavaScript HIR builder configuration at 211 call sites. Keep the same assertions, diagnostic checks and 166-line reserve."
     },
     "crates/fict-compiler-preview/src/lib.rs": {
       "reviewedLines": 2333,
