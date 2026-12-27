@@ -105,7 +105,7 @@ impl<'a> LetSnapshots<'_, 'a> {
             return false;
         };
         let Some(function) = callable(self.semantic, &call.callee) else {
-            return self.outside_hook_reads(call, keys)
+            return self.outside_hook_reads(call, keys, kind)
                 || self.provided_member_may_read(call, keys, kind);
         };
         // A recursive function adds nothing to what its other results do.
@@ -184,11 +184,20 @@ impl<'a> LetSnapshots<'_, 'a> {
 
     /// Whether the call gives a function that reads state to a hook of another file, or returns a
     /// reader function declared in module metadata.
-    fn outside_hook_reads(&self, call: &'a CallExpression<'a>, keys: &[String]) -> bool {
-        !self.stays_live(call, keys)
-            && (self.is_reader_member(call, keys)
-                || self.hooks.contains(&source_span(call.span))
-                    && self.receives_readers(&call.arguments))
+    fn outside_hook_reads(
+        &self,
+        call: &'a CallExpression<'a>,
+        keys: &[String],
+        kind: PropertyKind,
+    ) -> bool {
+        if self.stays_live(call, keys) {
+            return false;
+        }
+        if self.is_reader_member(call, keys) {
+            // Destructuring takes the function itself. Only a call runs its body.
+            return kind == PropertyKind::Init;
+        }
+        self.hooks.contains(&source_span(call.span)) && self.receives_readers(&call.arguments)
     }
 
     fn is_reader_member(&self, call: &CallExpression<'a>, keys: &[String]) -> bool {

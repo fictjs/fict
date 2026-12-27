@@ -702,6 +702,20 @@ test('cross-module reactive reader functions and hook readers fail closed in set
       metadata,
     })
 
+  for (const fineGrainedDom of [true, false]) {
+    const result = native.transformSync({
+      filename: '/Cart.tsx',
+      options: { strictGuarantee: true, fineGrainedDom },
+      metadata,
+      code: `import {useCart} from './barrel'
+        export function Cart() {
+          const {items, total: sum} = useCart()
+          return <p>{items.length} / {sum()}</p>
+        }`,
+    })
+    assert.deepEqual(result.diagnostics, [])
+  }
+
   // Stale setup snapshots must fail closed with FICT-R006 across every import shape.
   for (const [label, code] of [
     [
