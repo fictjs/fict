@@ -22,6 +22,7 @@ const nativeCompilerPath = path.resolve(
 )
 const root = await realpath(await mkdtemp(path.join(tmpdir(), 'fict-tsx-hmr-')))
 const formPath = path.join(root, 'Form.tsx')
+const framePath = path.join(root, 'Frame.tsx')
 const appPath = path.join(root, 'app.tsx')
 const form = `
   import { $state, $effect, $memo, onCleanup, onMount } from 'fict'
@@ -43,9 +44,17 @@ const form = `
     </section>
   }
 `
+const frame = `
+  import { $state } from 'fict'
+  export default function Frame(props) {
+    let clicks = $state(0)
+    return <aside><button id="frame" onClick={() => clicks++}>Frame {clicks}</button>{props.children}</aside>
+  }
+`
 const app = `
   import { $state, render } from 'fict'
   import Form from './Form'
+  import Frame from './Frame'
   const Badge = () => {
     let visits = $state(0)
     let details = $state(null)
@@ -54,7 +63,7 @@ const app = `
   }
   function App() {
     let visible = $state(true)
-    return <main><Form id="a" />{visible && <Form id="b" />}<Badge />
+    return <main><Form id="a" />{visible && <Form id="b" />}<Frame><Badge /></Frame>
       <button id="remove" onClick={() => visible = false}>Remove</button>
     </main>
   }
@@ -81,6 +90,7 @@ try {
     }),
   )
   await writeFile(formPath, form)
+  await writeFile(framePath, frame)
   await writeFile(appPath, app)
   await writeFile(
     path.join(root, 'index.html'),
@@ -234,6 +244,16 @@ try {
   await edit(appPath, app.replace('Visits:', 'Reset:'))
   await page.waitForFunction(() => window.loads === 4 && document.querySelector('#badge'))
   assert.equal(await badge.getAttribute('title'), 'null')
+  // Forwarded children can contain other stateful views. Do not accept
+  // this parent and silently reset the existing child's state.
+  await badge.click()
+  await page.locator('#frame').click()
+  assert.equal(await badge.textContent(), 'Reset: 1')
+  await edit(framePath, frame.replace('>Frame ', '>Updated '))
+  await page.locator('#frame', { hasText: 'Updated' }).waitFor()
+  assert.equal((await read()).loads, 5)
+  assert.equal(await badge.textContent(), 'Reset: 0')
+
   assert.deepEqual(notifications, [
     'update',
     'update',
@@ -242,6 +262,7 @@ try {
     'update',
     'full-reload',
     'update',
+    'full-reload',
   ])
   assert.deepEqual(failures, [])
   console.log(JSON.stringify({ vite: version, browser: 'chromium', notifications }))

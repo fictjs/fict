@@ -209,6 +209,10 @@ The first version covers named function declarations and capitalized
 `const` functions with direct, unconditional local `$state` declarations,
 literal scalar initializers and intrinsic JSX. A file may also contain
 unchanged view functions and a final `render(() => <App />, container)`.
+Dynamic children must be recognizable as local scalar reads or text
+expressions. Forwarding `props.children`, rendering a prop directly as a
+child or calling an unknown render callback can introduce another component.
+Editing that parent reloads the document.
 
 Expect a full reload for changed slot order, names or initializers, props
 parameters, nested components, conditional or keyed trees, custom hooks,

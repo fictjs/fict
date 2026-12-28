@@ -41,7 +41,12 @@ function callee(node: Node | undefined | null): string | undefined {
 
 function property(node: ObjectExpression, name: string) {
   for (const prop of node.properties) {
-    if (prop.type === 'Property' && !prop.computed && identifier(prop.key) === name)
+    if (prop.type !== 'Property') continue
+    if (
+      prop.key.type === 'Literal'
+        ? prop.key.value === name
+        : !prop.computed && identifier(prop.key) === name
+    )
       return prop.value
   }
   return undefined
@@ -85,10 +90,43 @@ function visit(node: Node, inspect: (node: Node, depth: number) => void, depth =
   }
 }
 
+// A forwarded child can mount a stateful descendant even when the local
+// JSX contains only intrinsic elements. Use the VNode fallback's children
+// to check what the corresponding template insertions can render.
+function textValue(value: Node | undefined, reads: Set<string>): boolean {
+  return (
+    scalar(value) ||
+    value?.type === 'BinaryExpression' ||
+    value?.type === 'UnaryExpression' ||
+    value?.type === 'TemplateLiteral' ||
+    (value?.type === 'CallExpression' &&
+      !value.optional &&
+      !value.arguments.length &&
+      reads.has(callee(value) ?? ''))
+  )
+}
+
+function leafChild(node: Node | null, reads: Set<string>): boolean {
+  if (!node) return false
+  if (node.type === 'ArrayExpression') return node.elements.every(child => leafChild(child, reads))
+  // The shape walk checks nested literal tags and their children separately.
+  if (node.type === 'ObjectExpression') return !!property(node, '__fictVNodeScope')
+  if (node.type === 'CallExpression' && callee(node) === '__fictReactive') {
+    const getter = node.arguments[0]
+    return (
+      getter?.type === 'ArrowFunctionExpression' &&
+      !getter.async &&
+      !getter.params.length &&
+      textValue(getter.body, reads)
+    )
+  }
+  return scalar(node)
+}
+
 // The dev compiler keeps a VNode fallback for every namespace-sensitive
 // template. Restrict refresh to intrinsic leaves. A parent edit must never
 // silently remount a stateful child or change a key or a control-flow arm.
-function templateShape(result: Expression): string[] | undefined {
+function templateShape(result: Expression, reads: Set<string>): string[] | undefined {
   const tags: string[] = []
   let unsafe = false
   visit(result, (node, depth) => {
@@ -105,6 +143,12 @@ function templateShape(result: Expression): string[] | undefined {
     )
       unsafe = true
     if (node.type !== 'ObjectExpression' || !property(node, '__fictVNodeScope')) return
+    const props = property(node, 'props')
+    if (props?.type === 'ObjectExpression') {
+      if (props.properties.some(prop => prop.type === 'Property' && prop.computed)) unsafe = true
+      const children = property(props, 'children')
+      if (children && !leafChild(children, reads)) unsafe = true
+    } else if (props && !(props.type === 'Literal' && props.value === null)) unsafe = true
     const type = property(node, 'type')
     if (type?.type !== 'Literal' || typeof type.value !== 'string' || property(node, 'key')) {
       unsafe = true
@@ -137,9 +181,8 @@ function localSlots(view: View) {
   const statements = view.body.body
   const last = statements[statements.length - 1]
   if (last?.type !== 'ReturnStatement' || !last.argument) return
-  const tags = templateShape(last.argument)
-  if (!tags) return
-  const layout: unknown[] = [view.params, tags]
+  const layout: unknown[] = [view.params]
+  const reads = new Set<string>()
   const signals: Identifier[] = []
   const direct = new Set<CallExpression>()
   let context: string | undefined
@@ -157,10 +200,22 @@ function localSlots(view: View) {
       if (call?.type !== 'CallExpression' || call.callee.type !== 'Identifier') return
       const helper = call.callee.name
       if (helper === '__fictUseContext' && !context) context = name
-      else if (helper === '__fictUseSignal' && stateSignal(call, name, context))
+      else if (helper === '__fictUseSignal' && stateSignal(call, name, context)) {
         signals.push(call.callee)
-      else if (helper !== '__fictUseMemo' || !context || identifier(call.arguments[0]) !== context)
-        return
+        reads.add(name)
+      } else if (
+        helper === '__fictUseMemo' &&
+        context &&
+        identifier(call.arguments[0]) === context
+      ) {
+        const getter = call.arguments[1]
+        if (
+          getter?.type === 'ArrowFunctionExpression' &&
+          !getter.async &&
+          textValue(getter.body, reads)
+        )
+          reads.add(name)
+      } else return
       direct.add(call)
       layout.push([helper, name, helper === '__fictUseSignal' ? call.arguments[1] : null])
     } else if (
@@ -184,6 +239,9 @@ function localSlots(view: View) {
   }
 
   if (!signals.length) return
+  const tags = templateShape(last.argument, reads)
+  if (!tags) return
+  layout.push(tags)
   let nested = false
   visit(view, node => {
     if (

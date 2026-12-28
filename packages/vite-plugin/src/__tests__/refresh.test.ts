@@ -48,6 +48,31 @@ describe('TSX refresh signatures', () => {
     expect(moved.boundaries[0]?.version).toBe(current.boundaries[0]?.version)
   })
 
+  it('accepts local scalar reads and rejects forwarded children and render callbacks', () => {
+    const render = (value: string) => source.replace(child, '__fictReactive(() => ' + value + ')')
+    for (const value of ['count()', 'draft()', 'count() + 1', '!count()']) {
+      expect(plan(render(value)), value).toBeDefined()
+    }
+    for (const value of [
+      'props.children',
+      'props["children"]',
+      'props.slot',
+      'props.render()',
+      'getView()',
+      'children',
+    ]) {
+      expect(plan(render(value)), value).toBeUndefined()
+    }
+    const memo = render('label()').replace(
+      draft,
+      draft + '\n  const label = __fictUseMemo(ctx, () => count() * 2)',
+    )
+    expect(plan(memo)).toBeDefined()
+    expect(plan(memo.replace('count() * 2', 'props.children'))).toBeUndefined()
+    expect(plan(render('props.children').replace('children:', '"children":'))).toBeUndefined()
+    expect(plan(render('props.children').replace('children:', '[slot]:'))).toBeUndefined()
+  })
+
   it('invalidates slot order, names, initializers, props, effects, nested structure and metadata', () => {
     const signature = plan(source)!.signature
     const nested = child.replace('props: null', 'props: { children: ' + child + ' }')
