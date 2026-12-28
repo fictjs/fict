@@ -900,6 +900,24 @@ mod tests {
     }
 
     #[cfg(feature = "preview")]
+    fn enable_explicit_preview_handlers(input: &mut CompileRequest) {
+        input.options.preview = Some(CompilerPreviewOptions {
+            resumable: true,
+            auto_extract_handlers: false,
+            ..CompilerPreviewOptions::default()
+        });
+    }
+
+    #[cfg(feature = "preview")]
+    fn enable_auto_preview_handlers(input: &mut CompileRequest) {
+        input.options.preview = Some(CompilerPreviewOptions {
+            resumable: true,
+            auto_extract_handlers: true,
+            auto_extract_threshold: 1,
+        });
+    }
+
+    #[cfg(feature = "preview")]
     fn allow_preview_fallback(input: &mut CompileRequest) {
         // These focused tests inspect the emitted degradation. Production
         // compilation remains fail-closed under the default strict guarantee.
@@ -7503,11 +7521,7 @@ mod tests {
         let mut input = request(source, "preview-handler.tsx");
         input.public_module_id = Some("/src/preview-handler.tsx".into());
         input.options.sourcemap = true;
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -7555,11 +7569,7 @@ mod tests {
         );
         let mut input = request(&source, "preview-long-handler-offset.tsx");
         input.options.sourcemap = true;
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
 
         let result = compile(input);
 
@@ -7605,11 +7615,7 @@ mod tests {
             }
         "#;
         let mut input = request(source, "preview-prevent-default-scope.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert_preview_event_flags(&result, &[true, false, false, false, false, false]);
@@ -7631,11 +7637,7 @@ mod tests {
             }
         "#;
         let mut input = request(source, "preview-prevent-default-reference.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert_preview_event_flags(&result, &[true, true, false]);
@@ -7647,11 +7649,7 @@ mod tests {
         let source = "const moduleHelper = () => 1; export function App({ label = 'fallback' }) { return <button on:click$={() => { moduleHelper(); console.log(label); }}>{label}</button>; }";
         let mut input = request(source, "preview-vnode.tsx");
         input.options.fine_grained_dom = false;
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -7672,11 +7670,7 @@ mod tests {
     fn restores_factory_expression_dependencies_in_preview_artifacts() {
         let source = "const makeHandler = () => event => event.type; export function App({ enabled = true }) { return <button onClick$={enabled ? makeHandler() : makeHandler()}>{enabled}</button>; }";
         let mut input = request(source, "preview-handler-factory.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -7705,11 +7699,7 @@ mod tests {
     fn rejects_unrestorable_factory_expression_dependencies() {
         let source = "const makeHandler = value => () => value; export function App() { const local = Math.random(); return <button onClick$={makeHandler(local)}>Click</button>; }";
         let mut input = request(source, "preview-handler-factory-local.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(result.has_errors());
@@ -7723,11 +7713,7 @@ mod tests {
     fn rejects_factory_expressions_that_call_function_props() {
         let source = "export function App({ createHandler }) { return <button onClick$={createHandler('label')}>Click</button>; }";
         let mut input = request(source, "preview-handler-factory-prop.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(result.has_errors());
@@ -7744,11 +7730,7 @@ mod tests {
     fn restores_component_prop_rest_objects_in_preview_artifacts() {
         let source = "export function Button({ id, kind, ...rest }) { return <button onClick$={() => console.log(rest.title)}>Click</button>; }";
         let mut input = request(source, "preview-prop-rest.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -7776,11 +7758,7 @@ mod tests {
     fn restores_transitive_prop_default_dependencies_in_preview_artifacts() {
         let source = "const moduleDefault = () => 'module'; export function Button({ a, b = a, fn, fnResult = fn(), label = moduleDefault() }) { return <button onClick$={() => console.log(b, fnResult, label)}>Click</button>; }";
         let mut input = request(source, "preview-prop-default-dependencies.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -7867,11 +7845,7 @@ mod tests {
             ),
         ] {
             let mut input = request(source, &format!("preview-function-prop-{name}.tsx"));
-            input.options.preview = Some(CompilerPreviewOptions {
-                resumable: true,
-                auto_extract_handlers: false,
-                ..CompilerPreviewOptions::default()
-            });
+            enable_explicit_preview_handlers(&mut input);
             let result = compile(input);
 
             assert!(result.has_errors(), "{name}: {:?}", result.diagnostics);
@@ -7893,11 +7867,7 @@ mod tests {
         let source = "export function Button(props) { return <button onClick={() => { if (props.enabled) props.onClick(); }}>Click</button>; }";
         let mut input = request(source, "preview-function-prop-auto.tsx");
         allow_preview_fallback(&mut input);
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: true,
-            auto_extract_threshold: 1,
-        });
+        enable_auto_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -7969,11 +7939,7 @@ mod tests {
     fn auto_extracts_complex_non_function_handler_expressions() {
         let source = "const first = () => 1; const second = () => 2; export function App({ enabled }) { return <button onClick={enabled ? first : second}>Click</button>; }";
         let mut input = request(source, "preview-auto-expression.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: true,
-            auto_extract_threshold: 1,
-        });
+        enable_auto_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -8002,11 +7968,7 @@ mod tests {
                 );
                 let mut input = request(&source, "preview-event-options.tsx");
                 input.options.fine_grained_dom = fine_grained_dom;
-                input.options.preview = Some(CompilerPreviewOptions {
-                    resumable: true,
-                    auto_extract_handlers: false,
-                    ..CompilerPreviewOptions::default()
-                });
+                enable_explicit_preview_handlers(&mut input);
                 let result = compile(input);
 
                 assert!(
@@ -8030,11 +7992,7 @@ mod tests {
                 "export function Form() {{ return <form {attribute}={{() => console.log('x')}}>Save</form>; }}"
             );
             let mut input = request(&source, "preview-unobserved-event.tsx");
-            input.options.preview = Some(CompilerPreviewOptions {
-                resumable: true,
-                auto_extract_handlers: false,
-                ..CompilerPreviewOptions::default()
-            });
+            enable_explicit_preview_handlers(&mut input);
             let result = compile(input);
 
             assert!(result.has_errors(), "{attribute}: {:?}", result.diagnostics);
@@ -8069,11 +8027,7 @@ mod tests {
             );
             let mut input = request(&source, &format!("preview-event-eager-{name}.tsx"));
             allow_preview_fallback(&mut input);
-            input.options.preview = Some(CompilerPreviewOptions {
-                resumable: true,
-                auto_extract_handlers: true,
-                auto_extract_threshold: 1,
-            });
+            enable_auto_preview_handlers(&mut input);
             let result = compile(input);
 
             assert!(!result.has_errors(), "{name}: {:?}", result.diagnostics);
@@ -8124,11 +8078,7 @@ mod tests {
             ),
         ] {
             let mut input = request(source, &format!("preview-signal-{name}.tsx"));
-            input.options.preview = Some(CompilerPreviewOptions {
-                resumable: true,
-                auto_extract_handlers: false,
-                ..CompilerPreviewOptions::default()
-            });
+            enable_explicit_preview_handlers(&mut input);
             let result = compile(input);
 
             assert!(result.has_errors(), "{name}: {:?}", result.diagnostics);
@@ -8144,11 +8094,7 @@ mod tests {
     fn rejects_preview_handlers_that_capture_outer_signals() {
         let source = "import { $state } from 'fict'; export function Outer() { const count = $state(0); function Inner() { return <button onClick$={() => console.log(count())}>Click</button>; } return <Inner />; }";
         let mut input = request(source, "preview-outer-signal.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(result.has_errors(), "{:?}", result.diagnostics);
@@ -8168,11 +8114,7 @@ mod tests {
         let source = "import { $state } from 'fict'; export function App() { const callback = $state(() => 'hit'); return <button onClick={() => { console.log(typeof callback()); console.log('again'); }}>Click</button>; }";
         let mut input = request(source, "preview-signal-auto.tsx");
         allow_preview_fallback(&mut input);
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: true,
-            auto_extract_threshold: 1,
-        });
+        enable_auto_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -8187,11 +8129,7 @@ mod tests {
         let source = "import { $state } from 'fict'; export function Outer() { const count = $state(0); function Inner() { return <button onClick={() => { console.log(count()); console.log('again'); }}>Click</button>; } return <Inner />; }";
         let mut input = request(source, "preview-outer-signal-auto.tsx");
         allow_preview_fallback(&mut input);
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: true,
-            auto_extract_threshold: 1,
-        });
+        enable_auto_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -8205,11 +8143,7 @@ mod tests {
     fn rejects_preview_handlers_that_capture_keyed_list_aliases() {
         let source = "import { $state } from 'fict'; const remove = id => id; export function App() { const rows = $state([]); return <ul>{rows.map((row, index) => <li key={row.id}><button onClick$={() => remove(row.id + index)}>X</button></li>)}</ul>; }";
         let mut input = request(source, "preview-keyed-alias.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(result.has_errors(), "{:?}", result.diagnostics);
@@ -8232,11 +8166,7 @@ mod tests {
         let source = "import { $state } from 'fict'; const remove = id => id; export function App() { const rows = $state([]); return <ul>{rows.map((row, index) => <li key={row.id}><button onClick={() => remove(row.id + index)}>X</button></li>)}</ul>; }";
         let mut input = request(source, "preview-keyed-alias-auto.tsx");
         allow_preview_fallback(&mut input);
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: true,
-            auto_extract_threshold: 1,
-        });
+        enable_auto_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -8252,11 +8182,7 @@ mod tests {
     fn fails_closed_for_auto_keyed_list_alias_handlers_in_strict_mode() {
         let source = "import { $state } from 'fict'; const remove = id => id; export function App() { const rows = $state([]); return <ul>{rows.map((row, index) => <li key={row.id}><button onClick={() => remove(row.id + index)}>X</button></li>)}</ul>; }";
         let mut input = request(source, "preview-keyed-alias-auto-strict.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: true,
-            auto_extract_threshold: 1,
-        });
+        enable_auto_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(result.has_errors(), "{:?}", result.diagnostics);
@@ -8300,11 +8226,7 @@ mod tests {
             ),
         ] {
             let mut input = request(source, &format!("preview-context-{name}.tsx"));
-            input.options.preview = Some(CompilerPreviewOptions {
-                resumable: true,
-                auto_extract_handlers: false,
-                ..CompilerPreviewOptions::default()
-            });
+            enable_explicit_preview_handlers(&mut input);
             let result = compile(input);
 
             assert!(result.has_errors(), "{name}: {:?}", result.diagnostics);
@@ -8343,11 +8265,7 @@ mod tests {
             ),
         ] {
             let mut input = request(source, &format!("preview-member-{name}.tsx"));
-            input.options.preview = Some(CompilerPreviewOptions {
-                resumable: true,
-                auto_extract_handlers: false,
-                ..CompilerPreviewOptions::default()
-            });
+            enable_explicit_preview_handlers(&mut input);
             let result = compile(input);
 
             assert!(result.has_errors(), "{name}: {:?}", result.diagnostics);
@@ -8374,11 +8292,7 @@ mod tests {
         let source = "const holder = { handler: () => 1 }; export function App() { return <button onClick={holder.handler}>Click</button>; }";
         let mut input = request(source, "preview-member-auto.tsx");
         allow_preview_fallback(&mut input);
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: true,
-            auto_extract_threshold: 1,
-        });
+        enable_auto_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -8410,11 +8324,7 @@ mod tests {
             ),
         ] {
             let mut input = request(source, &format!("preview-module-handler-{name}.tsx"));
-            input.options.preview = Some(CompilerPreviewOptions {
-                resumable: true,
-                auto_extract_handlers: false,
-                ..CompilerPreviewOptions::default()
-            });
+            enable_explicit_preview_handlers(&mut input);
             let result = compile(input);
 
             assert!(result.has_errors(), "{name}: {:?}", result.diagnostics);
@@ -8442,11 +8352,7 @@ mod tests {
     fn imports_stable_module_preview_handler_identifiers_into_artifacts() {
         let source = "const constHandler = () => 'const'; function declaredHandler() { return 'declared'; } export function App() { return <><button onClick$={constHandler}>Const</button><button onClick$={declaredHandler}>Declared</button></>; }";
         let mut input = request(source, "preview-stable-module-handler.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -8486,11 +8392,7 @@ mod tests {
     fn clones_stable_local_preview_handler_definitions_into_artifacts() {
         let source = "export function App({ label }: { label: string }) { const localConstHandler = (event: MouseEvent): string => label + event.type; function localFunctionHandler(event: MouseEvent): string { return label + event.type; } return <><button onClick$={localConstHandler}>Const</button><button onClick$={localFunctionHandler}>Declared</button></>; }";
         let mut input = request(source, "preview-stable-local-handler.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -8532,11 +8434,7 @@ mod tests {
     fn clones_transitive_local_function_dependencies_into_preview_artifacts() {
         let source = "import { $state } from 'fict'; const moduleSuffix = '!'; export function App({ prefix }: { prefix: string }) { const count = $state(0); const format = (event: MouseEvent): string => `${prefix}:${count}:${event.type}${moduleSuffix}`; function invoke(event: MouseEvent): string { return format(event); } return <button onClick$={(event: MouseEvent) => invoke(event)}>{count}</button>; }";
         let mut input = request(source, "preview-local-function-dependencies.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -8612,11 +8510,7 @@ mod tests {
                 source,
                 &format!("preview-local-function-dependency-{name}.tsx"),
             );
-            input.options.preview = Some(CompilerPreviewOptions {
-                resumable: true,
-                auto_extract_handlers: false,
-                ..CompilerPreviewOptions::default()
-            });
+            enable_explicit_preview_handlers(&mut input);
             let result = compile(input);
 
             assert!(result.has_errors(), "{name}: {:?}", result.diagnostics);
@@ -8656,11 +8550,7 @@ mod tests {
                 &format!("preview-local-function-dependency-auto-{name}.tsx"),
             );
             allow_preview_fallback(&mut input);
-            input.options.preview = Some(CompilerPreviewOptions {
-                resumable: true,
-                auto_extract_handlers: true,
-                auto_extract_threshold: 1,
-            });
+            enable_auto_preview_handlers(&mut input);
             let result = compile(input);
 
             assert!(!result.has_errors(), "{name}: {:?}", result.diagnostics);
@@ -8701,11 +8591,7 @@ mod tests {
             ),
         ] {
             let mut input = request(source, &format!("preview-local-handler-{name}.tsx"));
-            input.options.preview = Some(CompilerPreviewOptions {
-                resumable: true,
-                auto_extract_handlers: false,
-                ..CompilerPreviewOptions::default()
-            });
+            enable_explicit_preview_handlers(&mut input);
             let result = compile(input);
 
             assert!(result.has_errors(), "{name}: {:?}", result.diagnostics);
@@ -8736,11 +8622,7 @@ mod tests {
             );
             let mut input = request(&source, &format!("preview-local-handler-auto-{name}.tsx"));
             allow_preview_fallback(&mut input);
-            input.options.preview = Some(CompilerPreviewOptions {
-                resumable: true,
-                auto_extract_handlers: true,
-                auto_extract_threshold: 1,
-            });
+            enable_auto_preview_handlers(&mut input);
             let result = compile(input);
 
             assert!(!result.has_errors(), "{name}: {:?}", result.diagnostics);
@@ -8764,11 +8646,7 @@ mod tests {
         let source = "export let handler = () => 1; export function App() { return <button onClick={handler}>Click</button>; }";
         let mut input = request(source, "preview-mutable-module-auto.tsx");
         allow_preview_fallback(&mut input);
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: true,
-            auto_extract_threshold: 1,
-        });
+        enable_auto_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -8788,11 +8666,7 @@ mod tests {
         let source = "export function App() { return <button onClick={() => { console.log(this); console.log('eager'); }}>Click</button>; }";
         let mut input = request(source, "preview-context-auto.tsx");
         allow_preview_fallback(&mut input);
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: true,
-            auto_extract_threshold: 1,
-        });
+        enable_auto_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -8811,11 +8685,7 @@ mod tests {
     fn preserves_context_owned_by_ordinary_preview_handler_functions() {
         let source = "export function App() { return <button onClick$={function () { return [this, arguments.length, new.target]; }}>Click</button>; }";
         let mut input = request(source, "preview-context-owned.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -8836,11 +8706,7 @@ mod tests {
         for (mode, fine_grained_dom) in [("fine", true), ("vnode", false)] {
             let mut input = request(source, &format!("preview-handler-shapes-{mode}.tsx"));
             input.options.fine_grained_dom = fine_grained_dom;
-            input.options.preview = Some(CompilerPreviewOptions {
-                resumable: true,
-                auto_extract_handlers: false,
-                ..CompilerPreviewOptions::default()
-            });
+            enable_explicit_preview_handlers(&mut input);
             let result = compile(input);
 
             assert!(!result.has_errors(), "{mode}: {:?}", result.diagnostics);
@@ -8889,11 +8755,7 @@ mod tests {
     fn allocates_preview_artifact_names_without_changing_user_bindings() {
         let source = "const scopeId = 'scope'; const event = 'event'; const el = 'element'; const __result = 'result'; const __scopeProps = 'props'; const __fictGetScopeProps = 'user helper'; export function App({ label }: { label: string }) { const __handler = () => 1; return <button onClick$={() => ({ scopeId, event, el, __handler, __result, __scopeProps, label, helper: __fictGetScopeProps, name: __handler.name, length: __handler.length })}>Click</button>; }";
         let mut input = request(source, "preview-artifact-name-collisions.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -8944,11 +8806,7 @@ mod tests {
     fn allocates_preview_module_names_and_deduplicates_source_handlers() {
         let source = "export const __fict_e0 = 'event'; export const __fict_r0 = 'resume'; export const __fict_meta_App = 'meta'; export const __fict_dep_0 = 'dependency'; const moduleValue = 1; function Button() { return <button onClick$={() => moduleValue}>Click</button>; } export function App() { return <div><Button /><svg><g><Button /></g></svg></div>; }";
         let mut input = request(source, "preview-module-name-collisions.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -9002,11 +8860,7 @@ mod tests {
     fn preserves_async_and_generator_preview_function_dependencies() {
         let source = "export function App() { const asyncHelper = async () => await Promise.resolve(1); function* generatorHelper() { yield 1; } return <><button onClick$={async () => await asyncHelper()}>Async</button><button onClick$={() => generatorHelper().next()}>Generator</button></>; }";
         let mut input = request(source, "preview-async-generator-functions.tsx");
-        input.options.preview = Some(CompilerPreviewOptions {
-            resumable: true,
-            auto_extract_handlers: false,
-            ..CompilerPreviewOptions::default()
-        });
+        enable_explicit_preview_handlers(&mut input);
         let result = compile(input);
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
@@ -9059,11 +8913,7 @@ mod tests {
             ),
         ] {
             let mut input = request(source, &format!("preview-factory-{name}.tsx"));
-            input.options.preview = Some(CompilerPreviewOptions {
-                resumable: true,
-                auto_extract_handlers: false,
-                ..CompilerPreviewOptions::default()
-            });
+            enable_explicit_preview_handlers(&mut input);
             let result = compile(input);
 
             assert!(result.has_errors(), "{name}: {:?}", result.diagnostics);
@@ -9100,11 +8950,7 @@ mod tests {
         ] {
             let mut input = request(source, &format!("preview-factory-{name}-auto.tsx"));
             allow_preview_fallback(&mut input);
-            input.options.preview = Some(CompilerPreviewOptions {
-                resumable: true,
-                auto_extract_handlers: true,
-                auto_extract_threshold: 1,
-            });
+            enable_auto_preview_handlers(&mut input);
             let result = compile(input);
 
             assert!(!result.has_errors(), "{name}: {:?}", result.diagnostics);

@@ -93,10 +93,10 @@
       "rationale": "Keep preview-only orchestration bounded while shared request and result policy remains in the core compiler."
     },
     "crates/fict-compiler/src/pipeline.rs": {
-      "reviewedLines": 9001,
-      "maxLines": 9250,
+      "reviewedLines": 9028,
+      "maxLines": 9096,
       "owner": "Compiler pipeline orchestration",
-      "rationale": "Reserve is limited to orchestration fixes while stage-specific analysis and validation moves to owned modules."
+      "rationale": "Share explicit and automatic Preview handler settings across 43 tests. Reduce the ceiling by 154 lines and retain the 68-line reserve for orchestration."
     },
     "crates/fict-compiler/src/reactive_write_validation.rs": {
       "reviewedLines": 4877,
