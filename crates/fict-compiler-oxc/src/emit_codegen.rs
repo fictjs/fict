@@ -92,7 +92,7 @@ pub fn emit_program(
     options: OxcCompileOptions,
     emit: &EmitProgram,
 ) -> OxcCompileOutput {
-    emit_program_with_trace(source, filename, options, emit, false)
+    emit_program_with_trace(source, filename, options, emit, false, &Default::default())
 }
 
 type HelperNames<'a> = BTreeMap<RuntimeHelper, &'a str>;
@@ -105,6 +105,7 @@ pub fn emit_program_with_trace(
     options: OxcCompileOptions,
     emit: &EmitProgram,
     trace: bool,
+    links: &crate::OxcTemplateLinks,
 ) -> OxcCompileOutput {
     let mut diagnostics = unsupported_operations(emit);
     if !diagnostics.is_empty() {
@@ -305,6 +306,7 @@ pub fn emit_program_with_trace(
                 &components,
                 &templates.clones,
                 derived_read_proofs.text_children,
+                links,
             )
         } else {
             template_calls::Plan::default()
@@ -794,6 +796,7 @@ pub fn emit_program_with_trace(
     rewriter
         .template_calls
         .append_imports(&mut import_source, emit);
+    let template_exports = rewriter.template_calls.exports;
     if !import_source.is_empty() {
         let parsed_imports = Parser::new(&allocator, &import_source, SourceType::mjs()).parse();
         if !parsed_imports.diagnostics.is_empty() {
@@ -993,6 +996,7 @@ pub fn emit_program_with_trace(
         source_map_json: generated.map.map(|map| map.to_json_string()),
         handler_artifacts,
         runtime_helpers,
+        template_exports,
         reactive_graph,
         diagnostics: sorted(diagnostics),
     }

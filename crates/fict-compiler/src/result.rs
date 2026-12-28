@@ -181,6 +181,9 @@ pub struct CompileResult {
     pub diagnostics: Vec<Diagnostic>,
     /// This module's reactive metadata.
     pub module_metadata: ModuleReactiveMetadata,
+    /// Build-local proof, separate from the published metadata protocol.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_exports: Option<crate::TemplateExports>,
     /// Resolved metadata identities actually consumed by compilation.
     pub metadata_dependencies: Vec<String>,
     /// Snapshot requests that were not complete enough for final output.
@@ -251,6 +254,7 @@ impl CompileResult {
             map: None,
             diagnostics: Vec::new(),
             module_metadata: ModuleReactiveMetadata::new(),
+            template_exports: None,
             metadata_dependencies: Vec::new(),
             unresolved_metadata_requests: Vec::new(),
             metadata_incomplete: false,

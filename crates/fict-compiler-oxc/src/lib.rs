@@ -24,7 +24,7 @@ mod typescript_namespace;
 
 pub use compile::{
     OxcCompileOptions, OxcCompileOutput, OxcHandlerArtifact, OxcModuleKind, OxcSourceLanguage,
-    compile_disabled, compile_passthrough,
+    OxcTemplateLinks, compile_disabled, compile_passthrough,
 };
 pub use compiler_stack::with_compiler_stack;
 pub use emit_codegen::{emit_program, emit_program_with_trace};

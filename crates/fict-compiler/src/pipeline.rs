@@ -442,12 +442,17 @@ fn compile_normalized_inner(request: NormalizedCompileRequest) -> CompileResult 
     }
     record_stage_duration(&mut result, "lowering", lowering_start.elapsed().as_nanos());
     let codegen_start = std::time::Instant::now();
+    let runtime = match emit.runtime_family {
+        fict_emit::RuntimeFamily::Fict => "fict",
+        fict_emit::RuntimeFamily::Runtime => "@fictjs/runtime",
+    };
     let output = emit_program_with_trace(
         &request.code,
         &request.filename,
         oxc_options,
         &emit,
         request.options.explain,
+        &crate::template_links::links(&request, &module_plan, &core.hir, runtime),
     );
     record_stage_duration(&mut result, "codegen", codegen_start.elapsed().as_nanos());
     let reactive_graph = output.reactive_graph;
@@ -517,6 +522,11 @@ fn compile_normalized_inner(request: NormalizedCompileRequest) -> CompileResult 
         result.code.clear();
         result.map = None;
         result.artifacts.clear();
+    } else if !result.metadata_incomplete && !output.template_exports.is_empty() {
+        result.template_exports = Some(crate::TemplateExports {
+            runtime: runtime.to_owned(),
+            names: output.template_exports,
+        });
     }
     attach_explain_if_requested(&mut result, &request, &source_events, &helpers);
     if !result.has_errors()
@@ -3017,7 +3027,7 @@ mod tests {
             "dynamic.jsx",
         ));
         assert!(!dynamic.has_errors(), "{:?}", dynamic.diagnostics);
-        assert!(dynamic.code.contains("resolvePath("), "{}", dynamic.code);
+        assert_emitted(&dynamic, &["__fictTemplatePath : resolvePath)("]);
         assert!(
             dynamic.code.contains("insert(")
                 && dynamic.code.contains("() => value")
@@ -3054,7 +3064,7 @@ mod tests {
         ));
 
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert!(result.code.contains("resolvePath("), "{}", result.code);
+        assert_emitted(&result, &["__fictTemplatePath : resolvePath)("]);
         assert!(
             result.code.contains("bindProperty(") && result.code.contains("\"value\""),
             "{}",
@@ -3201,7 +3211,7 @@ mod tests {
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         let last_resolve = result
             .code
-            .rfind("resolvePath(")
+            .rfind("__fictTemplatePath : resolvePath)(")
             .expect("marker resolution");
         let first_insert = result.code.find("insert(").expect("child insertion");
         assert!(last_resolve < first_insert, "{}", result.code);
@@ -3619,7 +3629,8 @@ mod tests {
                 "seen = node",
             ],
         );
-        assert_emission_count(&result, "addEventListener(", 2);
+        assert_emission_count(&result, "__fictDelegateEvent : addEventListener)(", 1);
+        assert_emission_count(&result, "addEventListener(", 1);
     }
 
     #[test]

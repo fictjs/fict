@@ -175,6 +175,8 @@ export interface NativeCompilerOptions {
   arrayReceiverSpans?: [number, number][]
   /** UTF-8 spans of arguments and receivers that are primitives in the host TypeScript project. */
   primitiveValueSpans?: [number, number][]
+  /** @internal Verified direct ESM producers from this build, keyed by source request. */
+  templateImports?: Record<string, TemplateExports>
   typescript?: NativeTypeScriptOptions
   preview?: CompilerPreviewOptions | null
 }
@@ -384,12 +386,19 @@ export interface CompilerStats {
   counters: Record<string, number>
 }
 
+/** @internal Valid only for this emitted module and a matching standalone render. */
+export interface TemplateExports {
+  runtime: 'fict' | '@fictjs/runtime'
+  names: string[]
+}
+
 export interface CompileResult {
   protocolVersion: CompilerProtocolVersion
   code: string
   map: RawSourceMap | null
   diagnostics: FictDiagnostic[]
   moduleMetadata: ModuleReactiveMetadata
+  templateExports?: TemplateExports
   metadataDependencies: string[]
   unresolvedMetadataRequests: string[]
   metadataIncomplete: boolean

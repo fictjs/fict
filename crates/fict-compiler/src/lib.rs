@@ -24,6 +24,7 @@ mod request;
 mod result;
 mod scan;
 mod source_map;
+mod template_links;
 
 pub use analysis::{
     AnalyzeDiagnostic, AnalyzeDiagnosticSeverity, AnalyzeResult, ComponentAnalysis, LineTrace,
@@ -58,6 +59,7 @@ pub use scan::{
     internal_scan_error_result_with_context, invalid_scan_request_result, scan,
 };
 pub use source_map::{RawSourceMap, SourceMapValidationError};
+pub use template_links::TemplateExports;
 
 /// Current native request/result protocol version.
 pub const COMPILER_PROTOCOL_VERSION: u32 = 1;

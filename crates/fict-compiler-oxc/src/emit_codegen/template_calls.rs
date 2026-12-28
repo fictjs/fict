@@ -18,6 +18,7 @@ pub(super) struct Plan {
     pub(super) render_views: BTreeSet<Location>,
     pub(super) html_roots: BTreeSet<Location>,
     guarded_roots: BTreeSet<Location>,
+    pub(super) exports: BTreeSet<String>,
     runtime: Option<String>,
     methods: BTreeMap<&'static str, Method>,
 }
@@ -55,6 +56,24 @@ fn block_template(
     html_template(ret.argument.as_ref()?, clones)
 }
 
+fn template_expression(
+    expr: &Expression<'_>,
+    clones: &BTreeMap<Location, CloneRewrite>,
+) -> Option<Location> {
+    match expr.get_inner_expression() {
+        Expression::ArrowFunctionExpression(f) if !f.r#async => {
+            if f.expression {
+                html_template(f.get_expression()?, clones)
+            } else {
+                block_template(&f.body, clones)
+            }
+        }
+        // A named expression also has an inner binding that could escape.
+        Expression::FunctionExpression(f) if f.id.is_none() => template_root(f, clones),
+        _ => None,
+    }
+}
+
 fn render_root(
     stmt: &Statement<'_>,
     ids: &SemanticIdentities,
@@ -82,19 +101,7 @@ fn render_root(
                 return None;
             };
             let id = item.id.get_binding_identifier()?;
-            let root = match item.init.as_ref()?.get_inner_expression() {
-                Expression::ArrowFunctionExpression(f) if !f.r#async => {
-                    if f.expression {
-                        html_template(f.get_expression()?, clones)?
-                    } else {
-                        block_template(&f.body, clones)?
-                    }
-                }
-                // A named expression also has an inner binding that could escape.
-                Expression::FunctionExpression(f) if f.id.is_none() => template_root(f, clones)?,
-                _ => return None,
-            };
-            (id, root)
+            (id, template_expression(item.init.as_ref()?, clones)?)
         }
         _ => return None,
     };
@@ -208,9 +215,10 @@ pub(super) fn analyze(
     components: &BTreeMap<Location, ComponentRewrite>,
     clones: &BTreeMap<Location, CloneRewrite>,
     text_children: BTreeSet<Location>,
+    links: &crate::OxcTemplateLinks,
 ) -> Plan {
     let mut plan = Plan::default();
-    if clones.is_empty() || ids.has_reserved_name("eval") {
+    if (clones.is_empty() && links.imports.is_empty()) || ids.has_reserved_name("eval") {
         return plan;
     }
     plan.enabled = true;
@@ -252,24 +260,57 @@ pub(super) fn analyze(
             }
         }
     }
-    if renders.imports.is_empty() {
+    if renders.imports.is_empty() && links.exports.is_empty() && !links.default_expression {
         return plan;
     }
-    renders.visit_program(program);
+    if !renders.imports.is_empty() {
+        renders.visit_program(program);
+    }
+    for binding in &links.imports {
+        if let Some(calls) = renders.calls.get(binding) {
+            plan.mount(calls);
+        }
+    }
     let uses = ids.reference_counts();
     let writes = ids.written_bindings();
     for stmt in &program.body {
-        if let Some((binding, root)) = render_root(stmt, ids, clones)
-            && !writes.contains(&binding)
-            && let Some(calls) = renders.calls.get(&binding)
+        if links.default_expression
+            && let Statement::ExportDefaultDeclaration(export) = stmt
         {
-            for &(call, view) in calls {
-                plan.render_calls.insert(call);
-                plan.render_views.insert(view);
+            let root = match &export.declaration {
+                oxc::ast::ast::ExportDefaultDeclarationKind::FunctionDeclaration(f)
+                    if f.id.is_none() =>
+                {
+                    template_root(f, clones)
+                }
+                value => value
+                    .as_expression()
+                    .and_then(|e| template_expression(e, clones)),
+            };
+            if let Some(root) = root {
+                plan.exports.insert("default".to_owned());
+                plan.guarded_roots.insert(root);
             }
+            continue;
+        }
+        let Some((binding, root)) = render_root(stmt, ids, clones) else {
+            continue;
+        };
+        if writes.contains(&binding) {
+            continue;
+        }
+        if let Some(names) = links.exports.get(&binding) {
+            plan.exports.extend(names.iter().cloned());
+            plan.guarded_roots.insert(root);
+        }
+        if let Some(calls) = renders.calls.get(&binding) {
+            plan.mount(calls);
             // A fresh render transaction always starts in the standalone
             // namespace. Other uses of the same function may still be foreign.
-            if stmt.as_declaration().is_some() && uses.get(&binding) == Some(&calls.len()) {
+            if !links.exports.contains_key(&binding)
+                && stmt.as_declaration().is_some()
+                && uses.get(&binding) == Some(&calls.len())
+            {
                 plan.html_roots.insert(root);
             } else {
                 plan.guarded_roots.insert(root);
@@ -286,6 +327,13 @@ struct Method {
 }
 
 impl Plan {
+    fn mount(&mut self, calls: &[(Location, Location)]) {
+        for &(call, view) in calls {
+            self.render_calls.insert(call);
+            self.render_views.insert(view);
+        }
+    }
+
     // Static namespace member reads of optional exports are a link error in
     // strict bundlers. Destructure only the requested helpers and probe each
     // one with `in`, so a v1 runtime can still take the original call.

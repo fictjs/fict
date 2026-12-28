@@ -176,6 +176,9 @@ pub struct CompilerOptions {
     /// UTF-8 spans of arguments and receivers that are primitives in the host TypeScript project.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub primitive_value_spans: Vec<[u32; 2]>,
+    /// Exact, graph-host-verified local ESM producers keyed by source request.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub template_imports: BTreeMap<String, crate::TemplateExports>,
     /// TypeScript lowering compatibility controls.
     pub typescript: CompilerTypeScriptOptions,
     /// Optional Preview configuration, kept out of the stable pass graph by feature gating.
@@ -201,6 +204,7 @@ impl Default for CompilerOptions {
             reactive_scopes: Vec::new(),
             array_receiver_spans: Vec::new(),
             primitive_value_spans: Vec::new(),
+            template_imports: BTreeMap::new(),
             typescript: CompilerTypeScriptOptions::default(),
             preview: None,
         }

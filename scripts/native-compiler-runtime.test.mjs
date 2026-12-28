@@ -461,6 +461,100 @@ test('only local const functions used exclusively as HTML render roots may drop 
   assert.doesNotMatch(compile(arrow, { dev: true }), /__fictRenderTemplate/)
 })
 
+test('only direct standalone HTML exports carry build-local template information', () => {
+  const compile = (code, options = {}, moduleKind = 'module') => {
+    const result = binding.transformSync({ code, filename: '/view.tsx', options, moduleKind })
+    assert.deepEqual(result.diagnostics, [], code)
+    return result
+  }
+  const declaration = 'function View() { return <b>ok</b> }'
+  const view = compile(declaration + '; export { View as Label }; export default View')
+  assert.deepEqual(view.templateExports, { runtime: 'fict', names: ['Label', 'default'] })
+  assert.match(view.code, /__fictElementNamespaceMatches/)
+  assert.deepEqual(view.moduleMetadata.exports, {})
+  for (const expr of ['() => <b/>', 'function () { return <b/> }', declaration]) {
+    assert.deepEqual(compile('export default ' + expr).templateExports?.names, ['default'])
+  }
+  for (const code of [
+    'export let View = () => <b/>',
+    'export function View(){ if (hidden) return null; return <b/> }',
+    'export function View(){ return <svg/> }',
+    'export function View(){ return <Child/> }',
+    'export { View } from "./other"',
+    'export ' + declaration + '; View = () => null',
+    'export ' + declaration + '; function replace(){ eval("View = null") }',
+  ]) {
+    assert.equal(compile(code).templateExports, undefined, code)
+  }
+  for (const options of [
+    { dev: true },
+    { fineGrainedDom: false },
+    { preview: { resumable: true } },
+  ]) {
+    assert.equal(compile('export ' + declaration, options).templateExports, undefined)
+  }
+  assert.equal(compile('export ' + declaration, {}, 'commonjs').templateExports, undefined)
+})
+
+test('imported template mounts require matching resolution, bindings and runtime', () => {
+  const producer = binding.transformSync({
+    code: 'export const View = () => <button/>; export default View',
+    filename: '/view.tsx',
+  })
+  const dependency = {
+    request: './view',
+    resolvedId: '/view.tsx',
+    status: 'resolved',
+    metadata: producer.moduleMetadata,
+    fingerprint: 'fixture',
+  }
+  const compile = (body, options = {}, metadata = [dependency]) => {
+    const result = binding.transformSync({
+      code: 'import { render as mount } from "fict"; ' + body,
+      filename: '/main.tsx',
+      metadata,
+      options: { templateImports: { './view': producer.templateExports }, ...options },
+    })
+    assert.deepEqual(result.diagnostics, [], body)
+    return result.code
+  }
+  const render = 'mount(() => <Label/>, host)'
+  const named = 'import { View as Label } from "./view"; '
+  for (const source of [named, 'import Label from "./view"; ']) {
+    assert.match(
+      compile(source + render),
+      /__fictRenderTemplateAvailable \? __fictRenderTemplate : mount/,
+    )
+  }
+  for (const source of [
+    named + 'function local(Label) { ' + render + '}',
+    named + 'function local(mount) { ' + render + '}',
+    named + 'mount(() => <Label key="a"/>, host)',
+    named + 'mount(() => <Label title="a"/>, host)',
+    named + 'mount(() => <Label>child</Label>, host)',
+    'import { Other as Label } from "./view"; ' + render,
+    'import * as ns from "./view"; mount(() => <ns.View/>, host)',
+  ]) {
+    assert.doesNotMatch(compile(source), /__fictRenderTemplate/, source)
+  }
+  for (const options of [
+    { dev: true },
+    { fineGrainedDom: false },
+    { templateImports: {} },
+    { templateImports: { './view': { runtime: '@fictjs/runtime', names: ['View'] } } },
+    { typescript: { rewriteImportExtensions: true } },
+  ]) {
+    assert.doesNotMatch(compile(named + render, options), /__fictRenderTemplate/)
+  }
+  for (const metadata of [
+    [],
+    [{ ...dependency, status: 'incompleteCycle' }],
+    [{ ...dependency, status: 'opaque', metadata: null }],
+  ]) {
+    assert.doesNotMatch(compile(named + render, {}, metadata), /__fictRenderTemplate/)
+  }
+})
+
 test('standalone mounts of shared templates preserve foreign uses and independent teardown', async () => {
   const source = `
     import { $state, render as mount } from 'fict'
