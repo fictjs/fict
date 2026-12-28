@@ -4,22 +4,13 @@ This file tracks the P2 items that are intentionally out of scope for the v1.0 R
 
 ## State-Preserving HMR
 
-Vite already applies edits to self-accepting plain stylesheets imported by TSX without reloading the document. [The browser test](../scripts/native-vite-hmr-e2e.mjs) checks that the style changes and the existing counter keeps responding. Editing the TSX source still resets component state.
+The [experimental Vite option](../packages/vite-plugin/README.md#experimental-tsx-state-preservation) preserves local scalar state across compatible edits to named TSX leaves. It checks the existing compiler output and module metadata. [The browser test](../scripts/native-vite-state-hmr-e2e.mjs) exercises independent forms, handler and memo replacement, cleanup, syntax recovery, the entry point and reloads. [Plain CSS](../scripts/native-vite-hmr-e2e.mjs) keeps its existing Vite behavior.
 
-The goal is to update Fict-transformed modules in place when the compiler can prove the reactive graph shape is compatible.
+Before promoting TSX state preservation to the default, qualify the remaining cases.
 
-Acceptance criteria:
-
-- Preserve component-local `$state` values across edits that only change render text, attributes, styles, or event handler bodies.
-- Force a full reload when scope slot order, branch topology, component boundaries, or serialized resume metadata changes.
-- Add compiler metadata that fingerprints the state slot layout and branch graph for HMR compatibility checks.
-- Add Vite plugin tests for compatible edits, incompatible edits, and cache invalidation after `tsconfig` or compiler option changes.
-- Add a browser-level dev fixture proving state survives a compatible edit and resets on an incompatible edit.
-
-Risk notes:
-
-- Incorrect compatibility detection is worse than a full reload because it can bind old state slots to new meanings.
-- The first implementation should prefer explicit fallback-to-reload paths over partial patching when metadata is missing.
+- Define an explicit versioned compiler contract for slot and branch identity before widening acceptance to custom hooks, nested component trees, keyed lists or conditional control flow.
+- Cover state ownership across file moves, re-exports, asynchronous setup, suspended roots and serialized resume metadata. Preserve full reloads wherever compatibility is uncertain.
+- Measure the cost of dev instrumentation and update latency in a larger application, including rapid saves and overlapping requests. Keep production output independent of this setting.
 
 ## DevTools Signal And Branch Graph
 

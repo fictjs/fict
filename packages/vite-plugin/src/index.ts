@@ -45,6 +45,7 @@ import { createFilter, transformWithEsbuild, type ResolvedConfig, type Transform
 import { createVitePluginCacheFingerprint } from './cache-fingerprint'
 import { composeEditMap } from './edit-map'
 import { affectsFictImporter } from './hot-update'
+import { refreshImport, reload, StatePreservingHmr } from './refresh'
 import { typeFacts, type TypeFacts } from './type-facts'
 
 // tsdown drops the type modifier on a static import with attributes in index.d.cts.
@@ -127,6 +128,12 @@ interface FictPluginCompilerOptions extends Omit<
 }
 
 export interface FictPluginOptions extends FictPluginCompilerOptions {
+  /**
+   * Preserve local scalar state across compatible client TSX edits.
+   * @experimental Opt-in in the Vite dev server. Unsupported edits reload.
+   * @default false
+   */
+  statePreservingHmr?: boolean
   /**
    * Explicit native addon path for local development and release verification.
    * Production installations normally resolve the platform optional package.
@@ -562,6 +569,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     exclude = ['**/node_modules/**'],
     nativeCompilerPath,
     cache: cacheOption,
+    statePreservingHmr = false,
     tsconfigPath,
     useTypeScriptProject = true,
     debug: debugOption,
@@ -570,6 +578,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     publicModuleId: _integrationOwnedPublicModuleId,
     ...compilerOptions
   } = options
+  let refresh: StatePreservingHmr | undefined
   let nativeCompilerBinding: NativeCompilerBinding | undefined
   let nativeCompilerInfo: NativeCompilerInfo | undefined
   const getNativeCompiler = (): NativeCompilerBinding => {
@@ -2068,6 +2077,17 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         }
       }
       config = resolvedConfig
+      refresh =
+        statePreservingHmr &&
+        config.command === 'serve' &&
+        !config.isProduction &&
+        config.server.hmr !== false &&
+        compilerOptions.dev !== false &&
+        !compilerOptions.resumable &&
+        !compilerOptions.functionSplitting &&
+        !libraryOption
+          ? new StatePreservingHmr()
+          : undefined
       transformFilter = createTransformFilter(config.root)
       if (resolvedConfig.build.watch) {
         const chokidar = (resolvedConfig.build.watch.chokidar ??= {})
@@ -2200,6 +2220,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     },
 
     resolveId(id: string) {
+      if (refresh && id === refreshImport) return refresh.clientPath
       // Handle virtual handler modules
       if (id.startsWith(VIRTUAL_HANDLER_RESOLVE_PREFIX)) {
         return VIRTUAL_HANDLER_PREFIX + id.slice(VIRTUAL_HANDLER_RESOLVE_PREFIX.length)
@@ -2354,6 +2375,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     },
 
     async transform(code: string, id: string): Promise<TransformResult | null> {
+      if (refresh?.clientPath === id) return null
       const moduleId = splitModuleId(id, { root: config?.root })
       if (shouldSkipMetadataForModuleSuffix(moduleId.suffix)) return null
       const filename = moduleId.filename
@@ -2422,6 +2444,23 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
       }
       try {
         const precompiledInput = isPrecompiledFictModule(code)
+        // Cache only compiler output. Dev instrumentation belongs to the
+        // requesting client, including when a disk entry comes from SSR.
+        const finish = (result: TransformResult, info: CachedTransform | null) =>
+          refresh &&
+          !precompiledInput &&
+          !isPassThroughVariant &&
+          this.environment &&
+          info?.moduleMetadata &&
+          !info.metadataIncomplete
+            ? refresh.transform(
+                this.environment,
+                filename,
+                result,
+                source => this.parse(source),
+                info.moduleMetadata,
+              )
+            : result
         if (!precompiledInput) {
           await prepareReachableMetadata(state, metadataContext, code, id)
           assertTransformStateActive(state)
@@ -2514,10 +2553,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
             if (tracksModuleInput) {
               state.pipelineTransformedModules.add(metadataKey)
             }
-            return {
-              code: cached.code,
-              map: cached.map,
-            }
+            return finish({ code: cached.code, map: cached.map }, cached)
           }
         }
 
@@ -2699,7 +2735,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           state.pipelineTransformedModules.add(metadataKey)
         }
 
-        return transformed
+        return finish(transformed, compilerStageResult)
       } catch (error) {
         if (error instanceof StaleMetadataRequestError) throw error
         // Preparation may compile a dependency before Vite transforms the importer.
@@ -2760,8 +2796,11 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
 
       if (tsConfigChanged || packageMetadataChanged) resetCache()
       replaceInvalidatedDevHandlerGeneration([environment], timestamp)
-      environment.hot.send({ type: 'full-reload', path: '*' })
-      return []
+      if (!tsConfigChanged && !packageMetadataChanged) {
+        const accepted = refresh?.update(environment, update)
+        if (accepted) return accepted
+      }
+      return reload(environment)
     },
 
     // Keep the compatibility hook callable for existing direct plugin integrations.

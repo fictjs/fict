@@ -653,6 +653,11 @@ test('browser E2E includes native Vite HMR, production-shaped applications, and 
   assert.equal(rootPackage.scripts['test:csr-size'], 'node scripts/csr-application-size.mjs')
   assert.match(rootPackage.scripts['test:e2e'], /pnpm test:vite:hmr:e2e/)
   assert.equal(rootPackage.scripts['test:vite:hmr:e2e'], 'node scripts/native-vite-hmr-e2e.mjs')
+  assert.match(rootPackage.scripts['test:e2e'], /pnpm test:vite:state-hmr:e2e/)
+  assert.equal(
+    rootPackage.scripts['test:vite:state-hmr:e2e'],
+    'node scripts/native-vite-state-hmr-e2e.mjs',
+  )
   assert.match(rootPackage.scripts['test:e2e'], /pnpm test:real-apps/)
   assert.match(rootPackage.scripts['test:real-apps'], /examples:build-real-apps/)
   assert.match(rootPackage.scripts['test:real-apps'], /run-real-app-e2e\.mjs/)

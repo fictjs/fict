@@ -1,0 +1,252 @@
+#!/usr/bin/env node
+
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import { chromium } from '@playwright/test'
+
+import fict from '../packages/vite-plugin/dist/index.js'
+
+const repo = path.resolve(import.meta.dirname, '..')
+const fromPlugin = createRequire(path.join(repo, 'packages/vite-plugin/package.json'))
+const { createServer, createLogger, version } = await import(
+  pathToFileURL(fromPlugin.resolve('vite')).href
+)
+const nativeCompilerPath = path.resolve(
+  process.env.FICT_COMPILER_NATIVE_PATH ??
+    path.join(repo, 'target/release/fict_compiler_napi.node'),
+)
+const root = await realpath(await mkdtemp(path.join(tmpdir(), 'fict-tsx-hmr-')))
+const formPath = path.join(root, 'Form.tsx')
+const appPath = path.join(root, 'app.tsx')
+const form = `
+  import { $state, $effect, $memo, onCleanup, onMount } from 'fict'
+  export default function Form(props: { id: string }) {
+    let count = $state(0)
+    let draft = $state('seed')
+    const label = $memo(() => count * 2)
+    const bump = () => { count += 1 }
+    onMount(() => { window.events.push('mount:' + props.id) })
+    onCleanup(() => { window.events.push('dispose:' + props.id) })
+    $effect(() => {
+      window.events.push('run:' + props.id + ':' + count)
+      return () => { window.events.push('stop:' + props.id) }
+    })
+    return <section id={props.id} class="v1" style={{color: 'red'}}>
+      <input value={draft} onInput={event => draft = event.target.value} />
+      <button onClick={bump}>Count: {count}</button>
+      <output>{draft} - {label}</output>
+    </section>
+  }
+`
+const app = `
+  import { $state, render } from 'fict'
+  import Form from './Form'
+  const Badge = () => {
+    let visits = $state(0)
+    let details = $state(null)
+    return <button id="badge" title={String(details)} onClick={() => visits++}
+      onContextMenu={event => { event.preventDefault(); details = { visits } }}>Visits: {visits}</button>
+  }
+  function App() {
+    let visible = $state(true)
+    return <main><Form id="a" />{visible && <Form id="b" />}<Badge />
+      <button id="remove" onClick={() => visible = false}>Remove</button>
+    </main>
+  }
+  render(() => <App />, document.getElementById('root')!)
+`
+
+let server
+let browser
+const failures = []
+const logger = createLogger('error')
+const logError = logger.error.bind(logger)
+logger.error = (message, options) => {
+  failures.push(message)
+  logError(message, options)
+}
+
+try {
+  await mkdir(path.join(root, 'node_modules'))
+  await symlink(path.join(repo, 'packages/fict'), path.join(root, 'node_modules/fict'), 'junction')
+  await writeFile(
+    path.join(root, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: { jsx: 'preserve', jsxImportSource: 'fict', target: 'ES2020' },
+    }),
+  )
+  await writeFile(formPath, form)
+  await writeFile(appPath, app)
+  await writeFile(
+    path.join(root, 'index.html'),
+    `
+    <div id="root"></div>
+    <script>
+      window.loads = Number(sessionStorage.loads ?? 0) + 1
+      sessionStorage.loads = window.loads
+      window.events = []
+    </script>
+    <script type="module" src="/app.tsx"></script>
+  `,
+  )
+
+  server = await createServer({
+    root,
+    configFile: false,
+    customLogger: logger,
+    plugins: [fict({ nativeCompilerPath, statePreservingHmr: true })],
+    server: { host: '127.0.0.1', port: 0, fs: { allow: [root, repo] } },
+  })
+  await server.listen()
+  const address = server.httpServer.address()
+  assert.ok(address && typeof address !== 'string')
+  const ssr = await server.environments.ssr.transformRequest('/Form.tsx')
+  assert.ok(ssr?.code)
+  assert.doesNotMatch(ssr.code, /__fictHot|refresh-client/)
+
+  browser = await chromium.launch()
+  const page = await browser.newPage()
+  page.setDefaultTimeout(12_000)
+  page.on('pageerror', error => failures.push(error.message))
+  page.on('console', event => {
+    if (event.type() === 'error') failures.push(event.text())
+  })
+  const notifications = []
+  page.on('websocket', socket =>
+    socket.on('framereceived', ({ payload }) => {
+      const message = JSON.parse(payload.toString())
+      if (message.type === 'update' || message.type === 'full-reload')
+        notifications.push(message.type)
+    }),
+  )
+
+  const read = () =>
+    page.evaluate(() => ({
+      loads: window.loads,
+      values: Array.from(document.querySelectorAll('input'), el => el.value),
+      outputs: Array.from(document.querySelectorAll('output'), el => el.textContent),
+      badge: document.querySelector('#badge').textContent,
+    }))
+  const events = () => page.evaluate(() => window.events.splice(0))
+  const edit = async (file, code) => {
+    // Avoid Chokidar's 50 ms throttle on successive writes to the same file.
+    await new Promise(resolve => setTimeout(resolve, 100))
+    await writeFile(file, code)
+  }
+  await page.goto(`http://127.0.0.1:${address.port}/`)
+  const badge = page.locator('#badge')
+  const first = page.locator('#a button')
+  await badge.click()
+  const oldBadge = await badge.elementHandle()
+  await page.locator('#a input').fill('typed')
+  await first.click()
+  await first.click()
+  await page.locator('#b button').click()
+  const before = {
+    loads: 1,
+    values: ['typed', 'seed'],
+    outputs: ['typed - 4', 'seed - 2'],
+    badge: 'Visits: 1',
+  }
+  assert.deepEqual(await read(), before)
+  await events()
+
+  const styled = form
+    .replace('Count: ', 'Total: ')
+    .replace('"v1"', '"v2"')
+    .replace("'red'", "'blue'")
+  await edit(formPath, styled)
+  await page.locator('#a.v2 button', { hasText: 'Total: 2' }).waitFor()
+  assert.equal(await page.locator('#a').evaluate(el => el.style.color), 'blue')
+  assert.deepEqual(await read(), before)
+  assert.ok(await badge.evaluate((el, old) => el === old, oldBadge))
+  const log = await events()
+  for (const id of ['a', 'b']) {
+    for (const event of ['stop', 'dispose', 'mount', 'run']) {
+      assert.equal(
+        log.filter(line => line.split(':').slice(0, 2).join(':') === event + ':' + id).length,
+        1,
+        log.join(','),
+      )
+    }
+    assert.ok(log.indexOf('dispose:' + id) < log.indexOf('mount:' + id))
+  }
+
+  await edit(formPath, styled.replace('let draft =', 'let draft +'))
+  await page.waitForFunction(() => !!document.querySelector('vite-error-overlay'))
+  assert.deepEqual(await read(), before)
+  const changed = styled
+    .replace('+= 1', '+= 3')
+    .replace('* 2', '* 5')
+    .replace("'run:'", "'updated:'")
+  await edit(formPath, changed)
+  await page.locator('#a output', { hasText: 'typed - 10' }).waitFor()
+  assert.equal(await page.locator('vite-error-overlay').count(), 0)
+  await events()
+  await first.click()
+  assert.deepEqual(await read(), { ...before, outputs: ['typed - 25', 'seed - 5'] })
+  assert.deepEqual(await events(), ['stop:a', 'updated:a:5'])
+
+  // A component defined beside render() must not execute the entry point again.
+  const currentForm = await page.locator('#a').elementHandle()
+  await edit(appPath, app.replace('Visits:', 'Seen:'))
+  await page.locator('#badge', { hasText: 'Seen: 1' }).waitFor()
+  assert.ok(await page.locator('#a').evaluate((el, old) => el === old, currentForm))
+  assert.deepEqual(await read(), {
+    ...before,
+    badge: 'Seen: 1',
+    outputs: ['typed - 25', 'seed - 5'],
+  })
+  assert.deepEqual(await events(), [])
+
+  // An incompatible edit must be rejected before the incoming module evaluates.
+  const renamed = changed.replaceAll('count', 'points')
+  await edit(formPath, renamed)
+  await page.waitForFunction(() => window.loads === 2 && document.querySelector('#b input'))
+  assert.deepEqual(await read(), {
+    loads: 2,
+    values: ['seed', 'seed'],
+    outputs: ['seed - 0', 'seed - 0'],
+    badge: 'Seen: 0',
+  })
+  await page.locator('#remove').click()
+  await page.locator('#b').waitFor({ state: 'detached' })
+  await first.click()
+  await events()
+  await edit(formPath, renamed.replace('Total:', 'Sum:'))
+  await page.locator('#a button', { hasText: 'Sum: 3' }).waitFor()
+  assert.equal(await page.locator('#b').count(), 0)
+  assert.ok((await events()).every(event => event.split(':')[1] !== 'b'))
+  await edit(
+    formPath,
+    'sessionStorage.sideEffects = Number(sessionStorage.sideEffects ?? 0) + 1;\n' + renamed,
+  )
+  await page.waitForFunction(() => window.loads === 3 && document.querySelector('#b input'))
+  assert.equal(await page.evaluate(() => sessionStorage.sideEffects), '1')
+  // A scalar initializer cannot guarantee a scalar value at refresh time.
+  await badge.click({ button: 'right' })
+  assert.equal(await badge.getAttribute('title'), '[object Object]')
+  await edit(appPath, app.replace('Visits:', 'Reset:'))
+  await page.waitForFunction(() => window.loads === 4 && document.querySelector('#badge'))
+  assert.equal(await badge.getAttribute('title'), 'null')
+  assert.deepEqual(notifications, [
+    'update',
+    'update',
+    'update',
+    'full-reload',
+    'update',
+    'full-reload',
+    'update',
+  ])
+  assert.deepEqual(failures, [])
+  console.log(JSON.stringify({ vite: version, browser: 'chromium', notifications }))
+} finally {
+  await browser?.close()
+  await server?.close()
+  await rm(root, { recursive: true, force: true })
+}

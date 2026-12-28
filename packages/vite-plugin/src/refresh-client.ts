@@ -1,0 +1,185 @@
+// Served only by the client dev server. Use the same runtime imports as the
+// transformed module, including any project aliases and Vite deduplication.
+type Component = (props: object) => unknown
+type Read = () => unknown
+
+interface Internal {
+  __fictUseContext(): object
+  __fictUseSignal(context: object, initial: unknown, options: { name: string }): Read
+  __fictIsHydrating(): boolean
+  __fictIsSSR(): boolean
+  createSignal(initial: boolean): { (): boolean; (next: boolean): void }
+  reactive(read: Read): unknown
+}
+
+interface Runtime {
+  onDestroy(callback: () => void): void
+  batch(callback: () => void): void
+  untrack<T>(read: () => T): T
+}
+
+interface Instance {
+  signals: Map<string, Read>
+  saved?: Map<string, unknown> | undefined
+  mount: ReturnType<Internal['createSignal']>
+}
+
+interface Entry {
+  view: Component
+  implementation: Component
+  version: string
+  stateCount: number
+  instances: Set<Instance>
+}
+
+interface Registry {
+  signature: string
+  entries: Map<string, Entry>
+  rendering: WeakMap<object, Instance>
+  blocked: boolean
+}
+
+function createEntry(
+  name: string,
+  implementation: Component,
+  version: string,
+  stateCount: number,
+  registry: Registry,
+  internal: Internal,
+  runtime: Runtime,
+): Entry {
+  const instances = new Set<Instance>()
+  const entry: Entry = { view, implementation, version, stateCount, instances }
+
+  function view(props: object) {
+    if (internal.__fictIsHydrating() || internal.__fictIsSSR()) {
+      registry.blocked = true
+      return entry.implementation(props)
+    }
+
+    // One stable owner per mount. Its reactive child owns the entire revision,
+    // so normal replacement tears down listeners, effects and descendant roots.
+    const instance: Instance = {
+      signals: new Map(),
+      mount: internal.createSignal(true),
+    }
+    instances.add(instance)
+    runtime.onDestroy(() => instances.delete(instance))
+    return internal.reactive(() => {
+      if (!instance.mount()) return null
+      function renderRevision() {
+        const ctx = internal.__fictUseContext()
+        registry.rendering.set(ctx, instance)
+        instance.signals.clear()
+        try {
+          return entry.implementation(props)
+        } catch (error) {
+          registry.blocked = true
+          throw error
+        } finally {
+          registry.rendering.delete(ctx)
+          instance.saved = undefined
+        }
+      }
+      Object.defineProperty(renderRevision, 'name', { value: name })
+      return { type: renderRevision, props: null }
+    })
+  }
+
+  Object.defineProperty(view, 'name', { value: name })
+  return entry
+}
+
+function snapshot(instance: Instance): Map<string, unknown> | undefined {
+  const values = new Map<string, unknown>()
+  for (const [name, read] of instance.signals) {
+    const value = read()
+    if (
+      value !== null &&
+      !['string', 'number', 'boolean', 'bigint', 'undefined'].includes(typeof value)
+    ) {
+      return
+    }
+    values.set(name, value)
+  }
+  return values
+}
+
+export function prepare(
+  data: { fict?: Registry },
+  signature: string,
+  internal: Internal,
+  runtime: Runtime,
+) {
+  const initial = !data.fict
+  const registry: Registry = (data.fict ??= {
+    signature,
+    entries: new Map(),
+    rendering: new WeakMap(),
+    blocked: false,
+  })
+  const updates = new Map<Entry, { implementation: Component; version: string }>()
+
+  return {
+    initial,
+    register(name: string, version: string, stateCount: number, implementation: Component) {
+      const entry = registry.entries.get(name)
+      if (entry) {
+        if (entry.version !== version) updates.set(entry, { implementation, version })
+        return entry.view
+      }
+      const next = createEntry(
+        name,
+        implementation,
+        version,
+        stateCount,
+        registry,
+        internal,
+        runtime,
+      )
+      registry.entries.set(name, next)
+      return next.view
+    },
+    signal(context: object, initial: unknown, options: { name: string }) {
+      const instance = registry.rendering.get(context)
+      const restored = instance?.saved?.has(options.name)
+        ? instance.saved.get(options.name)
+        : initial
+      const signal = internal.__fictUseSignal(context, restored, options)
+      instance?.signals.set(options.name, signal)
+      return signal
+    },
+    commit() {
+      if (initial) return
+      if (registry.blocked || registry.signature !== signature) return location.reload()
+      // Read all live values before replacing any instance. Never share an old
+      // signal, effect, callback, memo or hook context with the next revision.
+      const pending = new Map<Instance, Map<string, unknown>>()
+      for (const entry of updates.keys()) {
+        for (const instance of entry.instances) {
+          if (instance.signals.size !== entry.stateCount) return location.reload()
+          const values = runtime.untrack(() => snapshot(instance))
+          if (!values) return location.reload()
+          pending.set(instance, values)
+        }
+      }
+      // A normal replacement prepares the next tree before disposing its
+      // predecessor. Here the old subscriptions must stop before setup runs.
+      runtime.batch(() => {
+        for (const instance of pending.keys()) instance.mount(false)
+      })
+      runtime.batch(() => {
+        for (const [entry, update] of updates) Object.assign(entry, update)
+        for (const entry of updates.keys()) {
+          for (const instance of entry.instances) {
+            const values = pending.get(instance)
+            if (!values) continue
+            instance.saved = values
+            instance.mount(true)
+          }
+        }
+      })
+      updates.clear()
+    },
+  }
+}

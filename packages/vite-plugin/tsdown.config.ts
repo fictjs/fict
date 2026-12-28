@@ -3,7 +3,7 @@ import { defineConfig } from 'tsdown'
 import { packageOutExtensions } from '../../scripts/tsdown-presets.mjs'
 
 export default defineConfig({
-  entry: 'src/index.ts',
+  entry: ['src/index.ts', 'src/refresh-client.ts'],
   format: ['cjs', 'esm'],
   dts: true,
   clean: true,

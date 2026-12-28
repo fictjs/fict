@@ -33,7 +33,7 @@ const counter = `
   render(() => <Counter />, document.getElementById('main')!)
 `
 
-async function bundle(root, name, source) {
+async function bundle(root, name, source, options = {}) {
   const input = path.join(root, name + '.tsx')
   await writeFile(input, source)
   const result = await build({
@@ -41,7 +41,7 @@ async function bundle(root, name, source) {
     configFile: false,
     mode: 'production',
     logLevel: 'warn',
-    plugins: [fict({ strictGuarantee: true, nativeCompilerPath, cache: false })],
+    plugins: [fict({ strictGuarantee: true, nativeCompilerPath, cache: false, ...options })],
     build: { write: false, reportCompressedSize: false, rollupOptions: { input } },
   })
   const chunks = result.output.filter(asset => asset.type === 'chunk')
@@ -106,6 +106,11 @@ try {
     ['keyed-exported', table, checkTable, 33_000],
   ]) {
     const code = await bundle(root, name, source)
+    if (name === 'counter') {
+      const enabled = await bundle(root, name, source, { statePreservingHmr: true })
+      assert.ok(enabled === code, 'The HMR setting changed the production bundle')
+      assert.doesNotMatch(code, /__fictHot|virtual:fict-refresh|import\.meta\.hot/)
+    }
     const gzip = gzipSync(code).length
     console.log(
       `[csr] Vite ${version} ${name}: ${Buffer.byteLength(code)} B, ${gzip} B gzip (limit ${limit} B)`,

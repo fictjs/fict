@@ -35,17 +35,19 @@ The command set covers:
 
 ## HMR Contract
 
-Fict's Vite plugin intentionally sends a full reload for transformed `.tsx` and
-`.jsx` modules during dev. This is the supported v1.0 behavior because the
-compiler builds a reactive graph at transform time; accepting granular HMR would
-need graph patching and lifecycle reconciliation that is not part of the current
-contract.
-
-Required behavior:
+The v1.0 default remains a full reload for transformed `.tsx` and `.jsx` modules.
 
 1. `tsconfig` changes reset the TypeScript project and transform cache.
-2. Fict-transformed source changes send `server.ws.send({ type: 'full-reload', path: '*' })`.
-3. Non-transformed files are left to Vite's default HMR pipeline.
+2. Fict source changes normally send a full reload through the environment's hot channel.
+3. Vite handles self-accepting plain CSS and unrelated files.
+
+The [experimental TSX option](../packages/vite-plugin/README.md#experimental-tsx-state-preservation)
+allows a compatible client leaf to self-accept after the new transform passes
+the signature check. The plugin compares module metadata, component and slot
+identity, initializers, setup order and JSX structure. It recreates effects and
+restores only scalar values. A changed signature or missing proof reloads the
+document. Run `pnpm test:vite:state-hmr:e2e` for the browser contract and
+`pnpm test:csr-size` for production bundle equality with the option on and off.
 
 ## Function-Splitting and Sourcemap Contract
 
@@ -90,7 +92,7 @@ Before claiming v1.0 tooling readiness:
 
 1. Run `pnpm test:bundlers`.
 2. Run `pnpm --dir packages/vite-plugin test`.
-3. Verify Vite HMR still performs full reloads for transformed source modules.
+3. Check default full reloads and run `pnpm test:vite:state-hmr:e2e` for the opt-in path.
 4. Verify strict CSP routes use `streamRuntime: 'external'` when inline scripts
    are disallowed.
 5. Verify nonce-free strict-CSP routes that enable snapshots do not select

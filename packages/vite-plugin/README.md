@@ -39,6 +39,7 @@ Integration defaults:
 - declaration files are never transformed;
 - `exclude`: `['**/node_modules/**']`;
 - `useTypeScriptProject`: `true`;
+- `statePreservingHmr` defaults to `false` and is experimental.
 - `cache`: enabled in memory; persistent during `vite build` unless disabled;
 - `strictGuarantee`: fail closed by default and forced in production;
 - `functionSplitting`: enabled for production builds, used only with Preview
@@ -168,11 +169,50 @@ by 0.31. See [Third-party Fict libraries](https://github.com/fictjs/fict/blob/ma
   state when Vite can accept every representation of that stylesheet in place.
   CSS Modules, preprocessors, value imports such as `?inline` and `?raw`,
   and file creation or deletion keep the usual dependency invalidation rules.
-- Editing a Fict-transformed module still reloads the document and resets
-  component state, including edits to text or inline styles in TSX.
+- Editing a Fict-transformed module reloads the document by default.
 - tsconfig changes reset the TypeScript project and transform cache.
 - extracted Preview handlers keep compiler-provided source maps and explicit
   imports for captured module bindings.
 
 For operational rollback, restore a complete 0.30.1 lockfile; see the
 [compiler rollback runbook](https://github.com/fictjs/fict/blob/main/docs/operations/runbooks/compiler-backend-rollback.md).
+
+## Experimental TSX state preservation
+
+Opt in on the Vite development server.
+
+```ts
+export default defineConfig({
+  plugins: [fict({ statePreservingHmr: true })],
+})
+```
+
+Try a named component in a `.tsx` file. Click the button, then edit the
+label or change the increment. Each mounted copy keeps its own count.
+
+```tsx
+import { $state } from 'fict'
+
+export function Counter() {
+  let count = $state(0)
+  return <button onClick={() => count++}>Total {count}</button>
+}
+```
+
+The plugin checks compiler-generated state slots and the rendered element
+structure. A compatible edit remounts the edited leaf with fresh handlers,
+memos and effects. Cleanup runs before the next setup. Bind form values to
+component state. Browser-owned values such as uncontrolled inputs, selection
+and focus may reset when that leaf remounts.
+
+The first version covers named function declarations and capitalized
+`const` functions with direct, unconditional local `$state` declarations,
+literal scalar initializers and intrinsic JSX. A file may also contain
+unchanged view functions and a final `render(() => <App />, container)`.
+
+Expect a full reload for changed slot order, names or initializers, props
+parameters, nested components, conditional or keyed trees, custom hooks,
+non-scalar state, module side effects, dependency or configuration changes,
+and any edit the plugin cannot classify. Keep important drafts backed up.
+Production builds, server transforms, library builds and Preview resumability
+receive no refresh instrumentation.

@@ -1,0 +1,169 @@
+import { SourceMap } from 'node:module'
+
+import MagicString from 'magic-string'
+import { parseAst, type DevEnvironment, type HotUpdateOptions, type TransformResult } from 'vite'
+import { describe, expect, it, vi } from 'vitest'
+
+import { StatePreservingHmr } from '../refresh'
+import { planRefresh } from '../refresh-signature'
+
+const filename = '/project/Counter.tsx'
+const metadata = { version: 1, exports: {} } as const
+const count = 'let count = __fictUseSignal(ctx, 0, {name: "count", devToolsSource: "file:3:7"})'
+const draft = 'let draft = __fictUseSignal(ctx, "a", {name: "draft"})'
+const child = '{type: "span", props: null, __fictVNodeScope, __fictVNodeSlot: 20}'
+const source = `
+import { __fictUseContext, __fictUseSignal, template } from 'fict/internal'
+const __fict_tmpl0 = template("<button>登录</button>")
+const __fictVNodeScope = {}
+export function Counter(props) {
+  const ctx = __fictUseContext()
+  ${count}
+  ${draft}
+  const bump = () => count(count() + 1)
+  return __fictElementNamespaceMatches("button", "html")
+    ? __fict_tmpl0()
+    : { type: "button", props: {onClick: bump, children: [${child}]}, __fictVNodeScope, __fictVNodeSlot: 10 }
+}`
+
+const plan = (code: string) => planRefresh(parseAst(code), metadata)
+
+describe('TSX refresh signatures', () => {
+  it('separates local slot identity from template, style and handler revisions', () => {
+    const current = plan(source)!
+    expect(current.boundaries[0]?.signals).toHaveLength(2)
+    for (const next of [
+      source.replace('登录', 'Log in'),
+      source.replace('onClick: bump', 'onClick: bump, style: {color: "red"}'),
+      source.replace('+ 1', '+ 2'),
+      source.replace('onClick: bump', 'onClick: bump, devToolsSource: "authored prop"'),
+    ]) {
+      const updated = plan(next)!
+      expect(updated.signature).toBe(current.signature)
+      expect(updated.boundaries[0]?.version).not.toBe(current.boundaries[0]?.version)
+    }
+    const moved = plan(
+      '\n' + source.replace('file:3:7', 'file:4:7').replace('Slot: 20', 'Slot: 21'),
+    )!
+    expect(moved.boundaries[0]?.version).toBe(current.boundaries[0]?.version)
+  })
+
+  it('invalidates slot order, names, initializers, props, effects, nested structure and metadata', () => {
+    const signature = plan(source)!.signature
+    const nested = child.replace('props: null', 'props: { children: ' + child + ' }')
+    const siblings = source.replace(child, child + ', ' + child)
+    expect(plan(siblings)!.signature).not.toBe(plan(source.replace(child, nested))!.signature)
+    for (const next of [
+      source.replace(count + '\n  ' + draft, draft + '\n  ' + count),
+      source.replace(/draft/g, 'value'),
+      source.replace(draft, ''),
+      source.replace('ctx, 0,', 'ctx, 2,'),
+      source.replace('(props)', '(props, other)'),
+      source.replace(draft, draft + '\n  onMount(() => {})'),
+      source.replace('type: "span"', 'type: "aside"'),
+    ])
+      expect(plan(next)!.signature).not.toBe(signature)
+    expect(
+      planRefresh(parseAst(source), { version: 3, exports: { read: 'reader' } })!.signature,
+    ).not.toBe(signature)
+  })
+
+  it('rejects ambiguous ownership, impure module setup and non-local state', () => {
+    for (const next of [
+      source + '\ninitialize()',
+      source + '\nexport const answer = 42',
+      source + '\nexport { value } from "./state"',
+      source + '\nfunction App() { return Counter({}) }',
+      source.replace('ctx, 0,', 'ctx, [],'),
+      source.replace('ctx, 0,', 'ctx, getCount(),'),
+      source.replace('name: "count"', 'name: "unrelated"'),
+      source.replace(draft, 'if (props.visible) { ' + draft + ' }'),
+      source.replace(draft, 'const other = useExternal()'),
+      source.replace(child, 'props.show ? ' + child + ' : null'),
+      source.replace(child, 'props.rows.map(renderRow)'),
+      source.replace(child, child.replace('"span"', 'NestedComponent')),
+      source.replace(child, child.replace('props: null', 'props: null, key: 1')),
+      source.replace(draft, 'const later = () => useExtra()'),
+    ])
+      expect(plan(next), next).toBeUndefined()
+  })
+})
+
+describe('Vite refresh adapter', () => {
+  const client = { name: 'client' }
+  it('preserves composed TSX offsets after non-ASCII templates and helper rewrites', () => {
+    const hmr = new StatePreservingHmr()
+    const map = new MagicString(source).generateMap({
+      source: filename,
+      hires: true,
+      includeContent: true,
+    })
+    const updated = hmr.transform(client, filename, { code: source, map }, parseAst, metadata)
+    expect(updated.code).toContain('import.meta.hot.accept(')
+    expect(updated.code.match(/__fictHot\.signal\(/g)).toHaveLength(2)
+    expect(() => parseAst(updated.code)).not.toThrow()
+    const locate = (value: string) => {
+      const lines = value.slice(0, value.indexOf('count(count()')).split('\n')
+      return [lines.length - 1, lines[lines.length - 1]!.length] as const
+    }
+    const [originalLine, originalColumn] = locate(source)
+    const trace = new SourceMap(JSON.parse(JSON.stringify(updated.map)))
+    expect(trace.findEntry(...locate(updated.code))).toMatchObject({ originalLine, originalColumn })
+  })
+
+  it('leaves other environments, syntax, hot plugins and generated name collisions alone', () => {
+    const hmr = new StatePreservingHmr()
+    for (const [name, id, code] of [
+      ['ssr', filename, source],
+      ['worker', filename, source],
+      ['client', '/project/Counter.jsx', source],
+      ['client', filename + '?raw', source],
+      ['client', filename, source + '\nimport.meta.hot.accept()'],
+      ['client', filename, source.replace(/bump/g, '__fictHot')],
+      ['client', filename, 'invalid !'],
+    ] as const) {
+      const result = { code, map: null }
+      expect(hmr.transform({ name }, id, result, parseAst, metadata)).toBe(result)
+    }
+  })
+
+  it('requires a new matching transform in the same client before accepting the edit', async () => {
+    const hmr = new StatePreservingHmr()
+    const send = vi.fn()
+    const file = { file: filename, id: filename, isSelfAccepting: true, url: '/Counter.tsx' }
+    const options = {
+      type: 'update',
+      file: filename,
+      modules: [file],
+    } as unknown as HotUpdateOptions
+    const module = (code: string): TransformResult => ({ code, map: null })
+    const transformRequest = vi.fn(async () => module(source))
+    const env = { name: 'client', hot: { send }, transformRequest } as unknown as DevEnvironment
+    const transform = (code: string) =>
+      hmr.transform(env, filename, module(code), parseAst, metadata)
+    expect(hmr.update(env, options)).toBeUndefined()
+    transform(source)
+    for (const change of [
+      { type: 'delete' as const },
+      { modules: [] },
+      { modules: [...options.modules, ...options.modules] },
+    ]) {
+      expect(hmr.update(env, { ...options, ...change })).toBeUndefined()
+    }
+    transformRequest.mockImplementationOnce(async () =>
+      transform(source.replace('登录', 'Continue')),
+    )
+    expect(await hmr.update(env, options)).toEqual([file])
+    expect(send).not.toHaveBeenCalled()
+    for (const replacement of [
+      () => module(source),
+      () => transform(source.replace(draft, '')),
+      () => transform('start()'),
+    ]) {
+      transform(source)
+      transformRequest.mockImplementationOnce(async () => replacement())
+      expect(await hmr.update(env, options)).toEqual([])
+      expect(send).toHaveBeenLastCalledWith({ type: 'full-reload', path: '*' })
+    }
+  })
+})

@@ -591,6 +591,9 @@ importers:
         specifier: ^0.30.21
         version: 0.30.21
     devDependencies:
+      '@types/estree':
+        specifier: ^1.0.9
+        version: 1.0.9
       tsdown:
         specifier: ^0.22.3
         version: 0.22.3(typescript@5.9.3)

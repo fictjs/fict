@@ -1787,6 +1787,27 @@ describe('Rust compiler backend', () => {
     },
   )
 
+  it('only resolves the state-preserving client for an opted-in dev server', () => {
+    const serve = { ...config, command: 'serve', mode: 'development', build: {} }
+    const client = (options = {}, resolved: unknown = serve) => {
+      const plugin = createTestPlugin({ statePreservingHmr: true, ...options })
+      plugin.configResolved(resolved)
+      return plugin.resolveId('virtual:fict-refresh')
+    }
+    expect(client()).toMatch(/refresh-client\.[jt]s$/)
+    expect(client({}, config)).toBeNull()
+    expect(client({}, { ...serve, isProduction: true })).toBeNull()
+    expect(client({}, { ...serve, server: { ...serve.server, hmr: false } })).toBeNull()
+    for (const options of [
+      { statePreservingHmr: false },
+      { dev: false },
+      { resumable: true },
+      { functionSplitting: true },
+      { library: true },
+    ])
+      expect(client(options)).toBeNull()
+  })
+
   it('leaves only self-accepting plain CSS updates to Vite without resetting Fict', () => {
     const file = '/project/src/style.css'
     const app = { id: '/project/src/App.tsx' }

@@ -139,7 +139,7 @@ The checks above cover the documented static forms. Keep these boundaries explic
 
 ### Development and deployment boundaries
 
-- **Vite updates.** Vite can replace a self-accepting plain stylesheet while preserving the current document and component state. [Editing Fict component source](./post-v1-roadmap.md#state-preserving-hmr) still reloads the document. Save form data before editing TSX.
+- **Vite updates.** Vite can replace a self-accepting plain stylesheet while preserving the document and component state. Editing TSX still reloads by default. The [experimental Vite option](../packages/vite-plugin/README.md#experimental-tsx-state-preservation) preserves local scalar state for compatible leaf edits. Save important drafts before editing.
 - **Compiler host.** The [playground](../packages/playground/README.md) runs Vite on a server. The compiler requires a supported native Node host, with no in-browser WASM backend. [ADR-0002](./adr/0002-native-compiler-support-matrix.md) requires eight native targets on both Node 22 and 24 for a stable release.
 - **SSR and hydration.** Use eager rendering and hydration for Core applications. Resumable SSR (`resumable: true`), `renderToPartial` (`@fictjs/ssr/experimental`) and `fict/experimental/loader` remain Preview. The [snapshot compatibility window and hosted deployment checks](./preview-degradation-audit.md#remaining-graduation-work) are still open. Preview serialization rejects async graph slots with `FICT-PREVIEW-ASYNC`. [Core async rendering and hydration](./async-ssr-hydration.md) remain available.
 
