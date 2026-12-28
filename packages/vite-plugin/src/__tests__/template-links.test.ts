@@ -84,6 +84,18 @@ it('compares decoded strings and keeps raw template segments and regular express
   }
 })
 
+it('compares bigint literals without serializing the number through JSON', async () => {
+  const { graph, info, link, ctx } = fixture()
+  const original = source.replace('"a b"', '9007199254740992n')
+  graph.record(view, ctx.environment, original, proof)
+  info.code = original.replace('return', '\n  return')
+  expect(await link()).toEqual({ './view': proof })
+  for (const replacement of ['9007199254740993n', '9007199254740992', '"9007199254740992"']) {
+    info.code = source.replace('"a b"', replacement)
+    expect(await link()).toBeUndefined()
+  }
+})
+
 it('does not reuse a proof across environments, cycles or incomplete metadata', async () => {
   const { graph, component, link, ctx } = fixture()
   const original = ctx.environment

@@ -18,6 +18,8 @@ interface Producer {
 // Compare decoded strings while keeping observable raw tagged templates.
 function programField(this: { type?: string; value?: unknown }, key: string, value: unknown) {
   if (key === 'start' || key === 'end' || key === 'loc' || key === 'range') return
+  // Rollup exposes the actual bigint. Keep its type and full precision.
+  if (typeof value === 'bigint') return { bigint: value.toString() }
   if (key === 'raw' && this.type === 'Literal' && typeof this.value === 'string') return
   return value
 }
