@@ -437,13 +437,7 @@ function createElementWithContext(
 
   // Function component
   if (typeof vnode.type === 'function') {
-    return createComponent(
-      vnode,
-      namespace,
-      ownerDocument,
-      createElementWithContext,
-      componentHostClaimed,
-    )
+    return createComponent(vnode, namespace, ownerDocument, vnodeComponent, componentHostClaimed)
   }
   return createNonComponentElement(vnode, namespace, ownerDocument)
 }
@@ -458,11 +452,23 @@ export function __fictCreateTemplate(node: TemplateVNode): DOMElement {
   return createComponent(node, currentRoot?.renderNamespace ?? null, resolveOwnerDocument())
 }
 
+// Only general VNodes have keys, constrained prop descriptors and arbitrary
+// child values. Supply those operations together at the general call site.
+const vnodeComponent = {
+  create: createElementWithContext,
+  unwrap: unwrapProps,
+  props(vnode: FictVNode, raw: Record<string, unknown>) {
+    return createPropsProxy(
+      vnode.key === undefined ? raw : createKeyedComponentProps(raw, vnode.key),
+    )
+  },
+}
+
 function createComponent(
   vnode: FictVNode,
   namespace: NamespaceContext,
   ownerDocument: Document,
-  materialize?: typeof createElementWithContext,
+  renderer?: typeof vnodeComponent,
   componentHostClaimed = false,
 ): DOMElement {
   const component = vnode.type as (props: Record<string, unknown>) => FictNode
@@ -470,8 +476,8 @@ function createComponent(
   let hydrationRepairToken: object | null = null
   if (claims && claims.active() && !componentHostClaimed) {
     const result = claims.claimComponent(componentMeta?.id, ownerDocument, () =>
-      materialize
-        ? materialize(vnode, namespace, ownerDocument, true)
+      renderer
+        ? renderer.create(vnode, namespace, ownerDocument, true)
         : createComponent(vnode, namespace, ownerDocument, undefined, true),
     )
     if ('claimed' in result) return result.claimed
@@ -481,12 +487,8 @@ function createComponent(
   const restoreHydrationClaims =
     claims && hydrationRepairToken ? claims.suppressClaims(hydrationRepairToken) : undefined
 
-  const rawProps = materialize ? unwrapProps(vnode.props ?? {}) : (vnode.props ?? {})
-  const props = materialize
-    ? createPropsProxy(
-        vnode.key === undefined ? rawProps : createKeyedComponentProps(rawProps, vnode.key),
-      )
-    : proxyProps(rawProps)
+  const rawProps = renderer ? renderer.unwrap(vnode.props ?? {}) : (vnode.props ?? {})
+  const props = renderer ? renderer.props(vnode, rawProps) : proxyProps(rawProps)
   const componentType = (componentMeta?.id ?? component.name) || 'Anonymous'
   const hook = componentTools?.getDevtoolsHook()
   const componentName = component.name || 'Anonymous'
@@ -515,8 +517,8 @@ function createComponent(
     // Check the mode before rendering any children. Nested renders can
     // enter a different SSR session.
     const makeHost = scopeHost?.isResumable() && !claims?.hydrating() ? scopeHost.create : undefined
-    const content = materialize
-      ? materialize(rendered, namespace, ownerDocument)
+    const content = renderer
+      ? renderer.create(rendered, namespace, ownerDocument)
       : (rendered as DOMElement)
     const componentRoot = makeHost
       ? makeHost(content, namespace, ownerDocument, ctx, componentType, rawProps, componentMeta)
