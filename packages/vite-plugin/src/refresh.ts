@@ -1,11 +1,11 @@
 import { fileURLToPath } from 'node:url'
 
 import type { ModuleReactiveMetadata } from '@fictjs/compiler'
-import type { Node, Program } from 'estree'
+import type { Program } from 'estree'
 import MagicString from 'magic-string'
 import type { DevEnvironment, HotUpdateOptions, TransformResult } from 'vite'
 
-import { composeEditMap } from './edit-map'
+import { composeEditMap, sourceRange } from './edit-map'
 import { planRefresh, type RefreshPlan } from './refresh-signature'
 
 export const refreshImport = 'virtual:fict-refresh'
@@ -15,15 +15,6 @@ const clientPath = fileURLToPath(
     import.meta.url,
   ),
 )
-
-function range(node: Node) {
-  // Both Vite parsers expose UTF-16 source offsets on ESTree nodes.
-  const { start, end } = node as Node & { start: number; end: number }
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start) {
-    throw new Error('Missing source range for Fict refresh')
-  }
-  return { start, end }
-}
 
 function instrument(result: TransformResult, filename: string, plan: RefreshPlan): TransformResult {
   const edited = new MagicString(result.code)
@@ -35,10 +26,10 @@ const __fictHot = __fictHotPrepare(import.meta.hot?.data ?? {}, "${signature}", 
 `)
   for (const { view, name, version, signals } of boundaries) {
     for (const callee of signals) {
-      const { start, end } = range(callee)
+      const { start, end } = sourceRange(callee)
       edited.overwrite(start, end, '__fictHot.signal')
     }
-    const { start, end } = range(view)
+    const { start, end } = sourceRange(view)
     const registration = `__fictHot.register(${JSON.stringify(name)}, "${version}", ${signals.length}, `
     if (view.type === 'FunctionDeclaration') {
       edited.appendLeft(end, `\n${name} = ${registration}${name});`)
@@ -47,7 +38,7 @@ const __fictHot = __fictHotPrepare(import.meta.hot?.data ?? {}, "${signature}", 
       edited.appendLeft(end, ')')
     }
   }
-  if (mount) edited.prependRight(range(mount).start, 'if (__fictHot.initial) ')
+  if (mount) edited.prependRight(sourceRange(mount).start, 'if (__fictHot.initial) ')
   edited.append(`
 __fictHot.commit();
 if (import.meta.hot) import.meta.hot.accept(next => { if (!next) location.reload() });

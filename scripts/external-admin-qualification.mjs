@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
 
 import { chromium } from '@playwright/test'
+import { verifyCounter } from './lib/csr-application.mjs'
 import {
   authorCommit,
   authorRepository,
@@ -158,6 +159,20 @@ try {
     }
   }
   process.env.NODE_ENV = 'production'
+  // Use the same JSX and checks as the workspace build, with installed
+  // tarballs and the consumer's pinned Rolldown version.
+  const csr = path.join(temporary, 'counter')
+  await mkdir(csr)
+  report.counterGzipBytes = await verifyCounter(
+    {
+      vite,
+      fict: plugin,
+      root: csr,
+      browser,
+      runtimeDir: path.dirname(consumer.resolve('@fictjs/runtime/internal')),
+    },
+    16_000,
+  )
   await exerciseGraphDiagnostics(vite, plugin, path.join(temporary, 'diagnostics'))
   const workspaceVite = createRequire(path.join(root, 'packages/vite-plugin/package.json'))
   await exerciseGraphDiagnostics(

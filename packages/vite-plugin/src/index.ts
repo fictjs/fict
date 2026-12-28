@@ -46,6 +46,7 @@ import { createVitePluginCacheFingerprint } from './cache-fingerprint'
 import { composeEditMap } from './edit-map'
 import { affectsFictImporter } from './hot-update'
 import { refreshImport, reload, StatePreservingHmr } from './refresh'
+import { bindTemplateExports } from './template-exports'
 import { typeFacts, type TypeFacts } from './type-facts'
 
 // tsdown drops the type modifier on a static import with attributes in index.d.cts.
@@ -2444,15 +2445,26 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
       }
       try {
         const precompiledInput = isPrecompiledFictModule(code)
-        // Cache only compiler output. Dev instrumentation belongs to the
-        // requesting client, including when a disk entry comes from SSR.
-        const finish = (result: TransformResult, info: CachedTransform | null) =>
-          refresh &&
-          !precompiledInput &&
-          !isPassThroughVariant &&
-          this.environment &&
-          info?.moduleMetadata &&
-          !info.metadataIncomplete
+        // Cache only compiler output. Both the resolved runtime exports and
+        // the requesting dev client can change across cache hits.
+        const finish = (result: TransformResult, info: CachedTransform | null) => {
+          if (
+            !precompiledInput &&
+            config?.command === 'build' &&
+            !config.build.ssr &&
+            !config.build.lib &&
+            !libraryOptions.enabled &&
+            !this.meta?.watchMode &&
+            this.environment?.config?.consumer === 'client'
+          ) {
+            return bindTemplateExports(this, id, result, isFrameworkBuildArtifact)
+          }
+          return refresh &&
+            !precompiledInput &&
+            !isPassThroughVariant &&
+            this.environment &&
+            info?.moduleMetadata &&
+            !info.metadataIncomplete
             ? refresh.transform(
                 this.environment,
                 filename,
@@ -2461,6 +2473,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
                 info.moduleMetadata,
               )
             : result
+        }
         if (!precompiledInput) {
           await prepareReachableMetadata(state, metadataContext, code, id)
           assertTransformStateActive(state)
@@ -2553,7 +2566,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
             if (tracksModuleInput) {
               state.pipelineTransformedModules.add(metadataKey)
             }
-            return finish({ code: cached.code, map: cached.map }, cached)
+            return await finish({ code: cached.code, map: cached.map }, cached)
           }
         }
 
@@ -2735,7 +2748,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           state.pipelineTransformedModules.add(metadataKey)
         }
 
-        return finish(transformed, compilerStageResult)
+        return await finish(transformed, compilerStageResult)
       } catch (error) {
         if (error instanceof StaleMetadataRequestError) throw error
         // Preparation may compile a dependency before Vite transforms the importer.

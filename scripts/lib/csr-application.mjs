@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { gzipSync } from 'node:zlib'
+
+// Exercise the default JSX child and the same keyed table as the runtime benchmark.
+// Build each entry independently so shared chunks cannot hide a dependency.
+const counter = `
+  import { $state, render } from 'fict'
+  function Counter() {
+    let count = $state(0)
+    return <button onClick={() => count++}>{count}</button>
+  }
+  render(() => <Counter />, document.getElementById('main')!)
+`
+
+async function bundle(
+  { vite, fict, root, runtimeDir, nativeCompilerPath },
+  name,
+  source,
+  options = {},
+) {
+  const input = path.join(root, name + '.tsx')
+  await writeFile(input, source)
+  const result = await vite.build({
+    root,
+    configFile: false,
+    mode: 'production',
+    logLevel: 'warn',
+    plugins: [fict({ strictGuarantee: true, nativeCompilerPath, cache: false, ...options })],
+    build: { write: false, reportCompressedSize: false, rollupOptions: { input } },
+  })
+  const chunks = result.output.filter(asset => asset.type === 'chunk')
+  assert.equal(chunks.length, 1, 'A split bundle needs a budget for all its chunks')
+  const [{ code, imports, dynamicImports, moduleIds }] = chunks
+  assert.deepEqual(
+    [...imports, ...dynamicImports],
+    [],
+    'Expected a self-contained production build',
+  )
+  const modules = moduleIds.map(vite.normalizePath)
+  const runtime = vite.normalizePath(runtimeDir) + '/'
+  assert.ok(
+    modules.some(id => id.startsWith(runtime)),
+    modules.join('\n'),
+  )
+  assert.ok(!modules.some(id => /\/(?:fict|runtime)\/src\//.test(id)))
+  return code
+}
+
+async function checkCounter(page) {
+  const button = page.locator('button')
+  await button.waitFor()
+  const node = await button.evaluateHandle(el => el.firstChild)
+  for (const n of [0, 1, 2]) {
+    if (n) await button.click()
+    assert.equal(await button.innerHTML(), `${n}<!---->`)
+    assert.ok(await button.evaluate((el, text) => el.firstChild === text, node))
+  }
+}
+
+async function checkTable(page) {
+  await page.locator('#runlots').click()
+  const rows = page.locator('tbody tr')
+  assert.equal(await rows.count(), 10_000)
+  const second = await rows.nth(1).elementHandle()
+  await page.locator('#update').click()
+  assert.equal(await page.locator('tbody tr a').filter({ hasText: ' !!!' }).count(), 1_000)
+  await page.locator('#swaprows').click()
+  assert.ok(await rows.nth(998).evaluate((el, row) => row === el, second))
+  await page.locator('#clear').click()
+  assert.equal(await rows.count(), 0)
+}
+
+async function verify(setup, name, source, check, limit) {
+  const { browser, vite } = setup
+  const code = await bundle(setup, name, source)
+  if (name === 'counter') {
+    const enabled = await bundle(setup, name, source, { statePreservingHmr: true })
+    assert.ok(enabled === code, 'The HMR setting changed the production bundle')
+    assert.doesNotMatch(code, /__fictHot|virtual:fict-refresh|import\.meta\.hot/)
+  }
+  const gzip = gzipSync(code).length
+  console.log(
+    `[csr] Vite ${vite.version} ${name}: ${Buffer.byteLength(code)} B, ${gzip} B gzip (limit ${limit} B)`,
+  )
+  const page = await browser.newPage()
+  const errors = []
+  page.setDefaultTimeout(10_000)
+  page.on('pageerror', error => errors.push(error.message))
+  await page.setContent('<!doctype html><div id="main"></div>')
+  await page.addScriptTag({ type: 'module', content: code })
+  await check(page)
+  assert.deepEqual(errors, [])
+  await page.close()
+  assert.ok(gzip <= limit, `${name} exceeds its gzip budget by ${gzip - limit} B`)
+  return gzip
+}
+
+export const verifyCounter = (setup, limit) =>
+  verify(setup, 'counter', counter, checkCounter, limit)
+
+export async function verifyCsrTable(setup, table) {
+  // The archive benchmark keeps App local. The checked-in fixture also exports it,
+  // so its callers may supply a different namespace. Track both module shapes.
+  const local = table.replace(/\nexport default App\s*$/, '\n')
+  assert.notEqual(local, table)
+  await verify(setup, 'keyed', local, checkTable, 20_000)
+  await verify(setup, 'keyed-exported', table, checkTable, 33_000)
+}
