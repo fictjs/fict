@@ -1760,6 +1760,33 @@ describe('Rust compiler backend', () => {
     expect(JSON.parse(loaded.map as string)).toMatchObject({ sources: ['/sources/App.tsx'] })
   })
 
+  it.each([false, true])(
+    'invalidates each environment once per HMR timestamp (resumable=%s)',
+    resumable => {
+      const plugin = createTestPlugin({ resumable, useTypeScriptProject: false })
+      const serverConfig = {
+        ...config,
+        command: 'serve',
+        server: { ...config.server, watch: null },
+      }
+      plugin.configResolved(serverConfig)
+      const environment = () => ({
+        hot: { send: vi.fn() },
+        moduleGraph: { invalidateAll: vi.fn() },
+      })
+      const client = environment()
+      const ssr = environment()
+      plugin.configureServer.handler({ config: serverConfig, environments: { client, ssr } })
+      for (const timestamp of [1, 2]) {
+        const update = { type: 'update', file: '/project/src/App.tsx', modules: [], timestamp }
+        plugin.hotUpdate.call({ environment: client }, update)
+        plugin.hotUpdate.call({ environment: ssr }, update)
+        expect(client.moduleGraph.invalidateAll).toHaveBeenCalledTimes(timestamp)
+        expect(ssr.moduleGraph.invalidateAll).toHaveBeenCalledTimes(timestamp)
+      }
+    },
+  )
+
   it('leaves only self-accepting plain CSS updates to Vite without resetting Fict', () => {
     const file = '/project/src/style.css'
     const app = { id: '/project/src/App.tsx' }

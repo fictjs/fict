@@ -279,6 +279,8 @@ interface DevHandlerGeneration {
 
 interface MetadataTransformState {
   blockUnscopedTransforms: boolean
+  // All dev environments rotate together. Only Preview allocates a handler registry.
+  readonly generationId: string
   devEnvironmentId: string | null
   devHandlerGeneration: DevHandlerGeneration | null
   environment: object | null
@@ -652,6 +654,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     }
     const state: MetadataTransformState = {
       blockUnscopedTransforms: false,
+      generationId: currentDevHandlerGeneration.id,
       devEnvironmentId,
       devHandlerGeneration,
       environment,
@@ -891,7 +894,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
       // explicitly supplied late environment without rotating the generation again.
       for (const environment of affectedEnvironments) {
         const state = environmentTransformStates.get(environment)
-        if (state && state.devHandlerGeneration !== currentDevHandlerGeneration) {
+        if (state && state.generationId !== currentDevHandlerGeneration.id) {
           replaceInvalidatedEnvironmentState(environment)
         }
       }
