@@ -100,29 +100,33 @@ async function checkDerived(page) {
   }
 }
 
-async function verify(setup, name, source, check, limit) {
+async function verify(setup, name, source, check, limit, expectedLogs) {
   const { browser, vite } = setup
   const code = await bundle(setup, name, source)
   const enabled = await bundle(setup, name, source, { statePreservingHmr: true })
   assert.ok(enabled === code, 'The HMR setting changed the production bundle')
   assert.doesNotMatch(code, /__fictHot|virtual:fict-refresh|import\.meta\.hot/)
   const gzip = gzipSync(code).length
-  const budget = limit === null ? 'comparison' : `limit ${limit} B`
   console.log(
-    `[csr] Vite ${vite.version} ${name}: ${Buffer.byteLength(code)} B, ${gzip} B gzip (${budget})`,
+    `[csr] Vite ${vite.version} ${name}: ${Buffer.byteLength(code)} B, ${gzip} B gzip (limit ${limit} B)`,
   )
   const page = await browser.newPage()
   const errors = []
+  const logs = []
   page.setDefaultTimeout(10_000)
   page.on('pageerror', error => errors.push(error.message))
+  if (expectedLogs)
+    page.on('console', entry => {
+      if (entry.type() === 'log') logs.push(entry.text())
+    })
   const mount = name === 'counter-basic' ? 'app' : 'main'
   await page.setContent(`<!doctype html><div id="${mount}"></div>`)
   await page.addScriptTag({ type: 'module', content: code })
   await check(page)
+  if (expectedLogs) assert.deepEqual(logs, expectedLogs)
   assert.deepEqual(errors, [])
   await page.close()
-  if (limit !== null)
-    assert.ok(gzip <= limit, `${name} exceeds its gzip budget by ${gzip - limit} B`)
+  assert.ok(gzip <= limit, `${name} exceeds its gzip budget by ${gzip - limit} B`)
   return gzip
 }
 
@@ -154,7 +158,13 @@ export async function verifySharedCounters(setup, example) {
     render(() => <Counter />, document.getElementById('main')!)
   `
   await verify(setup, 'imported', entry, checkCounter, 10_000)
-  await verify(setup, 'counter-basic', example, page => checkCounter(page, 2), null)
+  await verify(setup, 'counter-basic', example, page => checkCounter(page, 2), 12_000, [
+    'current 0',
+    'prev 0',
+    'current 1',
+    'prev 1',
+    'current 2',
+  ])
 }
 
 export async function verifyCsrTable(setup, table) {

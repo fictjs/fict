@@ -28,8 +28,16 @@ pub(super) type JsxInlineReads = BTreeMap<Location, JsxInlineRead>;
 #[derive(Default)]
 pub(super) struct DerivedReadProofs {
     pub jsx_reads: JsxInlineReads,
-    pub text_children: BTreeSet<Location>,
+    pub text: TextProofs,
     pub unused: BTreeSet<BindingId>,
+}
+
+// A text-valued prop can keep its existing getter. Establishing its
+// representation never authorizes inlining the read across components.
+#[derive(Default)]
+pub(super) struct TextProofs {
+    pub children: BTreeSet<Location>,
+    pub bindings: BTreeSet<BindingId>,
 }
 
 pub(super) struct JsxInlineRead {
@@ -128,12 +136,13 @@ pub(super) fn analyze(
     let mut expressions = Vec::new();
     if let Some(text) = collector.text {
         expressions = text.expressions;
+        proofs.text.bindings = text.initial;
+        proofs.text.bindings.retain(|binding| {
+            !text.other_writes.contains(binding) && !collector.invalid.contains(binding)
+        });
         for (location, binding) in text.children {
-            if text.initial.contains(&binding)
-                && !text.other_writes.contains(&binding)
-                && !collector.invalid.contains(&binding)
-            {
-                proofs.text_children.insert(location);
+            if proofs.text.bindings.contains(&binding) {
+                proofs.text.children.insert(location);
             }
         }
     }
@@ -178,7 +187,7 @@ pub(super) fn analyze(
     };
     for (span, owner, inputs) in expressions {
         if total(&inputs, owner, span.0) {
-            proofs.text_children.insert(span);
+            proofs.text.children.insert(span);
         }
     }
     for (binding, definition) in collector.definitions {
@@ -210,10 +219,15 @@ pub(super) fn analyze(
         if reference.returned
             && reference.owner == definition.owner
             && definition.end <= reference.location.0
-            && collector.jsx_reads.contains(&reference.location)
         {
             if definition.text {
-                proofs.text_children.insert(reference.location);
+                proofs.text.bindings.insert(binding);
+            }
+            if !collector.jsx_reads.contains(&reference.location) {
+                continue;
+            }
+            if definition.text {
+                proofs.text.children.insert(reference.location);
             }
             proofs.jsx_reads.insert(
                 reference.location,

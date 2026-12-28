@@ -305,7 +305,7 @@ pub fn emit_program_with_trace(
                 emit,
                 &components,
                 &templates.clones,
-                derived_read_proofs.text_children,
+                derived_read_proofs.text,
                 links,
             )
         } else {

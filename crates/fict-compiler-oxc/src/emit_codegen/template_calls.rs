@@ -212,7 +212,7 @@ pub(super) fn analyze(
     emit: &EmitProgram,
     components: &BTreeMap<Location, ComponentRewrite>,
     clones: &BTreeMap<Location, CloneRewrite>,
-    text_children: BTreeSet<Location>,
+    text: jsx_derived_inline::TextProofs,
     links: &crate::OxcTemplateLinks,
 ) -> Plan {
     let mut plan = Plan::default();
@@ -220,7 +220,7 @@ pub(super) fn analyze(
         return plan;
     }
     plan.enabled = true;
-    plan.text_children = text_children;
+    plan.text_children = text.children;
     let source = match emit.runtime_family {
         fict_emit::RuntimeFamily::Fict => "fict",
         fict_emit::RuntimeFamily::Runtime => "@fictjs/runtime",
@@ -323,7 +323,15 @@ pub(super) fn analyze(
             }
         }
     }
-    forwarded::extend(&mut plan, &renders, &uses, &local, components);
+    forwarded::extend(
+        &mut plan,
+        &renders,
+        &uses,
+        &local,
+        components,
+        emit,
+        &text.bindings,
+    );
     static_leaf::extend(&mut plan, &uses, program, ids, components, clones);
     plan
 }

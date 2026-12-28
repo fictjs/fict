@@ -555,6 +555,116 @@ test('escaping, ambiguous and non-literal component returns keep ordinary mounts
     assert.doesNotMatch(compile(source), /__fictRenderTemplateChain/, source)
 })
 
+test('forwarded scalar props keep memo reads, effect snapshots and event cleanup', async () => {
+  const { code, diagnostics } = binding.transformSync({
+    filename: '/fixtures/forwarded-props.tsx',
+    code: `
+      import { $state, $effect, render } from 'fict'
+      export const log = []
+      function App() {
+        let count = $state(0)
+        const double = count * 2
+        const inc = () => count++
+        return <Counter count={count} inc={inc} double={double}/>
+      }
+      function Counter({count, inc, double: value}) {
+        $effect(() => {
+          log.push('current ' + count)
+          return () => { log.push('prev ' + count) }
+        })
+        return <button onClick={inc}>{value}</button>
+      }
+      export function mount(host) { return render(() => <App/>, host) }
+    `,
+    options: { dev: false, strictGuarantee: true },
+  })
+  assert.deepEqual(diagnostics, [])
+  assert.match(code, /__fictInsertScalarAvailable/)
+  assert.match(code, /__fictTemplateEventAvailable/)
+  assert.match(code, /const double = __fictUseMemo/)
+  assert.match(code, /double: __fictProp\(\(\) => double\(\)\)/)
+  for (const [name, js] of [
+    ['props', code],
+    ['old-props', code.replace(/"__fict\w+" in __fictTemplates/g, 'false')],
+  ]) {
+    const { mount, log } = await importCompiledModule(js, name)
+    const host = document.body.appendChild(document.createElement('div'))
+    const unmount = mount(host)
+    const button = host.firstElementChild
+    try {
+      const initial = button.firstChild
+      for (const n of [0, 1, 2]) {
+        if (n) button.click()
+        await flushRuntime()
+        assert.equal(button.textContent, String(n * 2))
+        if (js === code) assert.equal(button.firstChild, initial)
+      }
+      assert.deepEqual(log, ['current 0', 'prev 0', 'current 1', 'prev 1', 'current 2'])
+      unmount()
+      host.appendChild(button)
+      button.click()
+      await flushRuntime()
+      assert.deepEqual(log.slice(5), ['prev 2'])
+    } finally {
+      unmount()
+      host.remove()
+    }
+  }
+})
+
+test('only proven text values pass through an unaliased accessor to scalar insertion', async () => {
+  function compile({ input = 'count', write = 'count++', props = 'value', setup = '' }) {
+    const result = binding.transformSync({
+      filename: '/fixtures/uncertain-props.tsx',
+      code: `
+        import { $state, render } from 'fict'
+        function App() {
+          let count = $state(0)
+          const change = () => { ${write} }
+          return <View value={${input}} change={change}/>
+        }
+        function View({change, ${props}}) {
+          ${setup}
+          return <button onClick={change}>{value}</button>
+        }
+        export function mount(host) { return render(() => <App/>, host) }
+      `,
+      options: { dev: false, strictGuarantee: true },
+    })
+    assert.deepEqual(result.diagnostics, [])
+    return result.code
+  }
+  for (const input of ['count', '"constant"', '3n'])
+    assert.match(compile({ input }), /__fictInsertScalarAvailable/)
+  for (const example of [
+    { input: 'unknownValue as number' },
+    { input: 'compute()' },
+    { input: 'false' },
+    { write: 'count = null' },
+    { write: 'count = false' },
+    { write: 'count = compute()' },
+    { setup: 'const alias = arguments[0]; alias.value = null' },
+    { props: 'value = <i/>' },
+    { props: 'value, ...rest' },
+  ])
+    assert.doesNotMatch(compile(example), /__fictInsertScalar/, JSON.stringify(example))
+
+  const code = compile({ write: 'count = <b>changed</b>' })
+  assert.doesNotMatch(code, /__fictInsertScalar/)
+  const { mount } = await importCompiledModule(code, 'prop-change')
+  const host = document.body.appendChild(document.createElement('div'))
+  const stop = mount(host)
+  try {
+    assert.equal(host.textContent, '0')
+    host.querySelector('button').click()
+    await flushRuntime()
+    assert.equal(host.querySelector('b').textContent, 'changed')
+  } finally {
+    stop()
+    host.remove()
+  }
+})
+
 test('only direct standalone HTML exports carry build-local template information', () => {
   const compile = (code, options = {}, moduleKind = 'module') => {
     const result = binding.transformSync({ code, filename: '/view.tsx', options, moduleKind })
