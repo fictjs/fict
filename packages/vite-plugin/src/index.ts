@@ -5071,14 +5071,11 @@ function throwNativeDiagnostics(
 
 function consumeNativeScanResult(result: ScanResult, source: string, filename: string): string[] {
   throwNativeDiagnostics(result.diagnostics, source, filename)
-
-  return Array.from(
-    new Set(
-      result.moduleRequests
-        .filter(request => request.kind !== 'importEquals' || !request.typeOnly)
-        .map(request => request.source),
-    ),
-  ).sort()
+  // TypeScript reads the original source for type facts. Only runtime
+  // dependencies belong in the metadata graph and its cycle detection.
+  const sources = new Set<string>()
+  for (const request of result.moduleRequests) if (!request.typeOnly) sources.add(request.source)
+  return Array.from(sources).sort()
 }
 
 function consumeNativeCompileResult(

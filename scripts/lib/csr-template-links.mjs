@@ -11,6 +11,7 @@ export async function verifyTemplateLinks({ vite, fict, root, nativeCompilerPath
   const caller = `
     import { render as mount } from 'fict'
     import Label from './label'
+    export type Name = string
     window.stopApp = mount(() => <Label/>, document.body)
   `
   const direct = `export default function Label() { return <button>direct</button> }`
@@ -58,6 +59,11 @@ export async function verifyTemplateLinks({ vite, fict, root, nativeCompilerPath
   }
   await check(direct, 'direct', true)
   await check(direct, 'direct', true)
+  // Erased declarations do not create a runtime cycle. The same source
+  // specifier can also have a value edge, which must still be honored.
+  const types = "import type {Name} from './linked'; export type {Name} from './linked'; "
+  await check(types + direct, 'direct', true)
+  await check(types + "import './linked'; " + direct, 'direct', false)
   await check("import './linked'; " + direct, 'direct', false)
   await check(nested, 'nested', false)
   // A later transform replaces the export, even on a compiler cache hit.
