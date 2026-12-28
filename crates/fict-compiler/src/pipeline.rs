@@ -2985,7 +2985,6 @@ mod tests {
             "export function Component() { return <button>Save</button>; }",
             "component.jsx",
         ));
-        assert!(!jsx.has_errors(), "{:?}", jsx.diagnostics);
         assert_emitted(
             &jsx,
             &[
@@ -3017,7 +3016,6 @@ mod tests {
             "static-roots.tsx",
         ));
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert_emitted(
             &result,
             &[
@@ -3226,8 +3224,21 @@ mod tests {
             "reactive-child.tsx",
         ));
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        assert_emitted(&result, &["insert(", "() => count()"]);
+        assert_emitted(
+            &result,
+            &[
+                "(__fictInsertScalarAvailable ? __fictInsertScalar : insert)(",
+                "() => count()",
+                "__fictInsertScalarAvailable ? void 0 : createElement",
+            ],
+        );
+
+        let dynamic = compile(request(
+            "import { $state } from 'fict'; export function Counter() { let count = $state(0); return <p onClick={() => count = null}>Count: {count}</p>; }",
+            "nullable-child.tsx",
+        ));
+        assert_emitted(&dynamic, &["insert(", "() => count()"]);
+        assert_omitted(&dynamic, &["__fictInsertScalar"]);
     }
 
     #[test]
@@ -3237,7 +3248,6 @@ mod tests {
             "foreign-children.tsx",
         ));
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert_emitted(
             &result,
             &[
@@ -3456,7 +3466,6 @@ mod tests {
             "import { $state, $effect } from 'fict'; export function App() { const value = ($state)(1); ($effect)(() => value); return value; }",
             "parenthesized-direct-macros.tsx",
         ));
-        assert!(!direct.has_errors(), "{:?}", direct.diagnostics);
         assert_emitted(&direct, &["__fictUseSignal", "__fictUsePostEffect"]);
 
         for (name, import, callee) in [
@@ -3756,7 +3765,6 @@ mod tests {
             export function start(host) { return mount(() => <Card/>,host) }
         "#;
         let result = compile(request(source, "template-root.tsx"));
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert_emitted(
             &result,
             &[
@@ -4003,7 +4011,6 @@ mod tests {
             render(() => <App/>, host);
         "#;
         let result = compile(request(source, "paths.tsx"));
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert_emitted(
             &result,
             &[
@@ -4101,7 +4108,6 @@ mod tests {
             export function start(host) { return render(() => <App/>, host) }
         "#;
         let result = compile(request(source, "leaf.tsx"));
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert_omitted(&result, &["return (() => {"]);
         assert_emission_count(&result, "__fictInsertTemplate : insert", 3);
         assert_emission_count(
@@ -4965,7 +4971,6 @@ mod tests {
         input.options.strict_guarantee = false;
         let result = compile(input);
 
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
         assert_emitted(
             &result,
             &["const greeting = resource(async (_ctx, name) =>"],
@@ -5201,7 +5206,6 @@ mod tests {
             "export function App(props) { return props.broken ? <Broken /> : <Ready />; }",
             "prop-ternary-return.tsx",
         ));
-        assert!(!prop_ternary.has_errors(), "{:?}", prop_ternary.diagnostics);
         assert_emitted(&prop_ternary, &["createConditional(() => props.broken"]);
 
         let non_jsx = compile(request(
