@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -152,7 +153,14 @@ try {
         },
       },
     ],
-    server: { host: '127.0.0.1', port: 0, fs: { allow: [root, repo] } },
+    server: {
+      host: '127.0.0.1',
+      port: 0,
+      fs: { allow: [root, repo] },
+      // macOS can report both truncation and completion as separate changes.
+      // Poll the finished writes so each edit has one expected notification.
+      watch: { usePolling: true, interval: 25 },
+    },
   })
   await server.listen()
   const address = server.httpServer.address()
@@ -188,7 +196,7 @@ try {
   const edit = async (file, code) => {
     // Avoid Chokidar's 50 ms throttle on successive writes to the same file.
     await new Promise(resolve => setTimeout(resolve, 100))
-    await writeFile(file, code)
+    writeFileSync(file, code)
   }
   await page.goto(`http://127.0.0.1:${address.port}/`)
   const badge = page.locator('#badge')
