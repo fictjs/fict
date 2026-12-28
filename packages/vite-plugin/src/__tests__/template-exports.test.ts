@@ -25,18 +25,23 @@ function fixture() {
     importedIds: [runtime],
     exports: [],
   }
-  const impl = { id: runtime, importedIds: [], exports: helpers, syntheticNamedExports: false }
+  const impl = {
+    id: runtime,
+    importedIds: [],
+    exports: helpers,
+    syntheticNamedExports: false,
+    code: '',
+  }
   const resolve = vi.fn(async (name: string) => ({
     id: name === 'fict/internal' ? bridge : runtime,
     external: false,
   }))
   const load = vi.fn(async ({ id }: { id: string }) => (id === bridge ? entry : impl))
-  const ctx = { resolve, load, parse: parseAst } as unknown as Parameters<
-    typeof bindTemplateExports
-  >[0]
+  const parse = vi.fn((code: string) => parseAst(code))
+  const ctx = { resolve, load, parse } as unknown as Parameters<typeof bindTemplateExports>[0]
   const bind = (input: TransformResult = result) =>
     bindTemplateExports(ctx, importer, input, id => id === bridge || id === runtime)
-  return { bind, resolve, load, entry, impl }
+  return { bind, resolve, load, entry, impl, parse }
 }
 
 describe('production template imports', () => {
@@ -69,6 +74,47 @@ describe('production template imports', () => {
     impl.exports = helpers
     impl.syntheticNamedExports = true
     expect(await bind(input)).toBe(input)
+  })
+
+  it('selects the existing fallback for a helper absent from an older ESM runtime', async () => {
+    const { bind, impl, parse } = fixture()
+    impl.exports = ['__fictTemplatePath']
+    impl.code = 'import { path } from "./paths.js"; export { path as __fictTemplatePath }'
+    const output = await bind()
+    expect(output.code).toContain('const __fictInsertScalar_ = void 0;')
+    expect(output.code).toContain('const __fictInsertScalarAvailable_ = false;')
+    expect(output.code).toContain('const __fictTemplatePathAvailable = true;')
+    expect(output.code).not.toContain('__fictTemplates_.__fictInsertScalar')
+    expect(() => parseAst(output.code)).not.toThrow()
+    expect((await bind()).code).toBe(output.code)
+    expect(parse.mock.calls.filter(([code]) => code === impl.code)).toHaveLength(1)
+    impl.exports = ['anotherName']
+    expect(await bind()).toBe(result)
+    impl.exports = ['__fictTemplatePath']
+    impl.code = 'const __fictInsertScalar = fn; ' + impl.code + '; export { __fictInsertScalar }'
+    expect(await bind()).toBe(result)
+    impl.exports = helpers
+    expect((await bind()).code).toContain('const __fictInsertScalarAvailable_ = true;')
+  })
+
+  it('keeps optional probes for a partial, synthetic or indirect namespace', async () => {
+    const { bind, impl } = fixture()
+    impl.exports = ['__fictTemplatePath']
+    const named = 'const __fictTemplatePath = 1; export { __fictTemplatePath };'
+    for (const code of [
+      'module.exports = require("./compat.cjs")',
+      'export {',
+      'export { __fictTemplatePath } from "./other.js"',
+      named + 'export /* helpers */ * from "./other.js"',
+      named + 'export const __fictInsertScalar = 1',
+      named + 'export default {}',
+    ]) {
+      impl.code = code
+      expect(await bind()).toBe(result)
+    }
+    impl.code = named
+    impl.syntheticNamedExports = true
+    expect(await bind()).toBe(result)
   })
 
   it('does not preload external dependencies or aliases to application code', async () => {

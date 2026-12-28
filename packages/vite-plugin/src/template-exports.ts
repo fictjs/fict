@@ -4,7 +4,7 @@ import type { Rollup, TransformResult } from 'vite'
 
 import { composeEditMap, sourceRange } from './edit-map'
 
-type Context = Pick<Rollup.PluginContext, 'resolve' | 'load' | 'parse'>
+type Context = Pick<Rollup.PluginContext, 'resolve' | 'load' | 'parse'> & { environment?: object }
 
 function constant(node: VariableDeclaration) {
   return node.kind === 'const' && node.declarations.length === 1 ? node.declarations[0] : undefined
@@ -97,7 +97,7 @@ async function runtimeModule(
   return info
 }
 
-async function runtimeExports(
+async function runtimeEntry(
   ctx: Context,
   source: string,
   importer: string,
@@ -131,7 +131,44 @@ async function runtimeExports(
       info = target
     }
   }
-  return info.exports
+  return info
+}
+
+function localExports(ctx: Context, code: string) {
+  const declared = new Set<string>()
+  let program: Program
+  try {
+    program = ctx.parse(code)
+  } catch {
+    return
+  }
+  for (const item of program.body) {
+    if (item.type === 'ExportAllDeclaration' || item.type === 'ExportDefaultDeclaration') return
+    if (item.type !== 'ExportNamedDeclaration') continue
+    if (item.source || item.declaration) return
+    for (const { exported } of item.specifiers) {
+      if (exported.type !== 'Identifier') return
+      declared.add(exported.name)
+    }
+  }
+  return declared
+}
+
+// A missing name in ModuleInfo alone may be supplied by a star re-export.
+// Older runtime builds have an explicit list of local exports. Parse that
+// module once per environment and compare with each resolution's live names.
+const previousRuntime = new WeakMap<object, { code: string; names: Set<string> | undefined }>()
+
+function completeNamedExports(ctx: Context, code: string | null, names: string[]) {
+  if (!code || !names.length) return false
+  const key = ctx.environment ?? ctx
+  let previous = previousRuntime.get(key)
+  if (previous?.code !== code) {
+    previous = { code, names: localExports(ctx, code) }
+    previousRuntime.set(key, previous)
+  }
+  const declared = previous.names
+  return declared?.size === names.length && names.every(name => declared.has(name))
 }
 
 /** Rolldown materializes the entire namespace on destructuring, including
@@ -146,14 +183,22 @@ export async function bindTemplateExports(
   if (!result.code.includes('import * as __fictTemplates')) return result
   const probes = templateProbes(ctx.parse(result.code))
   if (!probes) return result
-  const names = await runtimeExports(ctx, probes.source, id, isArtifact)
-  if (!names || !probes.pairs.every(pair => names.includes(pair.name))) return result
+  const entry = await runtimeEntry(ctx, probes.source, id, isArtifact)
+  if (!entry?.exports) return result
+  const names = entry.exports
+  if (
+    probes.pairs.some(pair => !names.includes(pair.name)) &&
+    !completeNamedExports(ctx, entry.code, names)
+  )
+    return result
   const edited = new MagicString(result.code)
   for (const { name, local, flag, first, second } of probes.pairs) {
+    const available = names.includes(name)
+    const value = available ? `${probes.namespace}.${name}` : 'void 0'
     edited.overwrite(
       sourceRange(first).start,
       sourceRange(second).end,
-      `const ${local} = ${probes.namespace}.${name};\nconst ${flag} = true;`,
+      `const ${local} = ${value};\nconst ${flag} = ${available};`,
     )
   }
   return {
