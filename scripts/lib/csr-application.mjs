@@ -143,7 +143,11 @@ export async function verifyLocalCounters(setup, limit) {
 
 // Mount the same counter across an ESM boundary without assuming that all
 // other uses of its export are HTML.
-export async function verifySharedCounters(setup, example) {
+export async function verifySharedCounters(
+  setup,
+  example,
+  limits = { counter: 10_000, example: 12_000 },
+) {
   const view = `
     import { $state } from 'fict'
     export function Counter() {
@@ -157,13 +161,13 @@ export async function verifySharedCounters(setup, example) {
     import { Counter } from './view'
     render(() => <Counter />, document.getElementById('main')!)
   `
-  await verify(setup, 'imported', entry, checkCounter, 10_000)
+  const imported = await verify(setup, 'imported', entry, checkCounter, limits.counter)
   // Vite can change the quotes around an HTML template with attributes.
   await writeFile(
     path.join(setup.root, 'styled.tsx'),
     view.replace('<button ', `<button class="primary" title="What's next?" `),
   )
-  await verify(
+  const styled = await verify(
     setup,
     'imported-styled',
     entry.replace('./view', './styled'),
@@ -172,7 +176,7 @@ export async function verifySharedCounters(setup, example) {
       assert.equal(await page.locator('button').getAttribute('class'), 'primary')
       assert.equal(await page.locator('button').getAttribute('title'), "What's next?")
     },
-    10_000,
+    limits.counter,
   )
   const forwarded = `
     import { render } from 'fict'
@@ -180,20 +184,34 @@ export async function verifySharedCounters(setup, example) {
     const App = () => <Counter label="count" />
     render(() => <App/>, document.getElementById('main')!)
   `
-  await verify(setup, 'imported-chain', forwarded, checkCounter, 10_000)
+  const importedChain = await verify(
+    setup,
+    'imported-chain',
+    forwarded,
+    checkCounter,
+    limits.counter,
+  )
   await writeFile(
     path.join(setup.root, 'wrapper.tsx'),
     view.replace('export function Counter', 'function Button') +
       'export function Counter() { return <Button /> }',
   )
-  await verify(setup, 'exported-chain', entry.replace('./view', './wrapper'), checkCounter, 10_000)
-  await verify(setup, 'counter-basic', example, page => checkCounter(page, 2), 12_000, [
-    'current 0',
-    'prev 0',
-    'current 1',
-    'prev 1',
-    'current 2',
-  ])
+  const exportedChain = await verify(
+    setup,
+    'exported-chain',
+    entry.replace('./view', './wrapper'),
+    checkCounter,
+    limits.counter,
+  )
+  const counterBasic = await verify(
+    setup,
+    'counter-basic',
+    example,
+    page => checkCounter(page, 2),
+    limits.example,
+    ['current 0', 'prev 0', 'current 1', 'prev 1', 'current 2'],
+  )
+  return { imported, styled, importedChain, exportedChain, counterBasic }
 }
 
 export async function verifyCsrTable(setup, table) {

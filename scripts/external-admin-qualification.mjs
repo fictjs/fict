@@ -9,7 +9,8 @@ import { pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
 
 import { chromium } from '@playwright/test'
-import { verifyCounter } from './lib/csr-application.mjs'
+import { verifyCounter, verifySharedCounters } from './lib/csr-application.mjs'
+import { verifyTemplateLinks } from './lib/csr-template-links.mjs'
 import {
   authorCommit,
   authorRepository,
@@ -163,16 +164,20 @@ try {
   // tarballs and the consumer's pinned Rolldown version.
   const csr = path.join(temporary, 'counter')
   await mkdir(csr)
-  report.counterGzipBytes = await verifyCounter(
-    {
-      vite,
-      fict: plugin,
-      root: csr,
-      browser,
-      runtimeDir: path.dirname(consumer.resolve('@fictjs/runtime/internal')),
-    },
-    11_700,
+  const setup = {
+    vite,
+    fict: plugin,
+    root: csr,
+    browser,
+    runtimeDir: path.dirname(consumer.resolve('@fictjs/runtime/internal')),
+  }
+  report.counterGzipBytes = await verifyCounter(setup, 11_700)
+  report.sharedCounterGzipBytes = await verifySharedCounters(
+    setup,
+    await readFile(path.join(root, 'examples/counter-basic/src/main.tsx'), 'utf8'),
+    { counter: 12_000, example: 13_500 },
   )
+  await verifyTemplateLinks(setup)
   await exerciseGraphDiagnostics(vite, plugin, path.join(temporary, 'diagnostics'))
   const workspaceVite = createRequire(path.join(root, 'packages/vite-plugin/package.json'))
   await exerciseGraphDiagnostics(
