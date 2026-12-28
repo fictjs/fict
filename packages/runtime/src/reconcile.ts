@@ -5,6 +5,19 @@ import { syncSelectValue } from './select-value'
  * Keep the longest already ordered sequence attached when reordering a DOM range.
  */
 export default function reconcileArrays(parent: ParentNode, previous: Node[], next: Node[]): void {
+  reconcileRange(parent, previous, next, neverDisposed)
+}
+
+const neverDisposed = () => false
+
+// A host callback may synchronously destroy an owned range. Its local node
+// buffers remain valid for rollback, but are no longer insertion targets.
+export function reconcileRange(
+  parent: ParentNode,
+  previous: Node[],
+  next: Node[],
+  disposed: () => boolean,
+): void {
   let start = 0
   let oldEnd = previous.length
   let end = next.length
@@ -21,8 +34,9 @@ export default function reconcileArrays(parent: ParentNode, previous: Node[], ne
     for (let i = start; i < oldEnd; i++) {
       const child = previous[i]!
       child.parentNode?.removeChild(child)
+      if (disposed()) return
     }
-    if (start < end) moveChildBefore(parent, next[start]!, anchor)
+    if (start < end) moveChildBefore(parent, next[start]!, anchor, disposed)
   } else if (start === oldEnd) {
     // Keep the insertion range stable even if a DOM callback mutates next.
     const added = next.slice(start, end)
@@ -31,12 +45,15 @@ export default function reconcileArrays(parent: ParentNode, previous: Node[], ne
       : null
     const host = fragment ?? parent
     const before = fragment ? null : anchor
-    for (let i = 0; i < added.length; i++) moveChildBefore(host, added[i]!, before)
-    if (fragment) parent.insertBefore(fragment, anchor)
+    for (let i = 0; i < added.length; i++) {
+      moveChildBefore(host, added[i]!, before, disposed)
+      if (!fragment && disposed()) return
+    }
+    if (fragment && !disposed()) parent.insertBefore(fragment, anchor)
   } else {
-    reorderRange(parent, previous, next, start, oldEnd, end, anchor)
+    reorderRange(parent, previous, next, start, oldEnd, end, anchor, disposed)
   }
-  syncSelectValue(parent)
+  if (!disposed()) syncSelectValue(parent)
 }
 
 // Appending and clearing never need an index or a longest increasing
@@ -49,6 +66,7 @@ function reorderRange(
   oldEnd: number,
   end: number,
   anchor: Node | null,
+  disposed: () => boolean,
 ): void {
   const positions = new Map<Node, number>()
   for (let i = start; i < end; i++) positions.set(next[i]!, i)
@@ -59,6 +77,7 @@ function reorderRange(
     const position = positions.get(node)
     if (position === undefined) {
       node.parentNode?.removeChild(node)
+      if (disposed()) return
       continue
     }
     // Keep the smallest destination index at each subsequence length.
@@ -79,7 +98,10 @@ function reorderRange(
   for (let i = end - 1; i >= start; i--) {
     const child = next[i]!
     if (i === retained) retained = predecessors[i - start]
-    else moveChildBefore(parent, child, anchor)
+    else {
+      moveChildBefore(parent, child, anchor, disposed)
+      if (disposed()) return
+    }
     anchor = child
   }
 }

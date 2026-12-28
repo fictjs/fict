@@ -35,7 +35,7 @@ import {
   toNodeArray,
   getFragmentChildNodes,
 } from './node-ops'
-import reconcileArrays from './reconcile'
+import { reconcileRange } from './reconcile'
 import { scopeHost } from './resume-context'
 import { reportRollbackFailure, tryRollback } from './rollback'
 import { batch } from './scheduler'
@@ -707,6 +707,7 @@ function createFineGrainedKeyedList<T>(
   let rollbackRegistered = false
   let initialHydrating = !!claims?.hydrating()
   let hasRowRanges = false
+  const disposed = () => !inputs
 
   // Close over the fixed list mode. Pass the renderer and owner explicitly
   // so releasing the input record also releases those references.
@@ -936,10 +937,11 @@ function createFineGrainedKeyedList<T>(
     }
     if (patching && getUsableParent() === parent) {
       try {
-        reconcileArrays(
+        reconcileRange(
           parent,
           [container.startMarker, ...collectBetween(), container.endMarker],
           container.currentNodes,
+          disposed,
         )
       } catch {
         clearRows(parent)
@@ -953,7 +955,7 @@ function createFineGrainedKeyedList<T>(
     const prevNodes = container.currentNodes
     const nextNodes = container.nextNodes
     writeBlockRange(container, order, nextNodes)
-    reconcileArrays(parent, prevNodes, nextNodes)
+    reconcileRange(parent, prevNodes, nextNodes, disposed)
     if (!inputs) return false
     container.currentNodes = nextNodes
     container.nextNodes = prevNodes
@@ -1161,10 +1163,10 @@ function createFineGrainedKeyedList<T>(
         const nodes = container.currentNodes
         const a = nodes[first + 1]!
         const b = nodes[second + 1]!
-        moveChildBefore(parent, a, nodes[second + 2]!)
+        moveChildBefore(parent, a, nodes[second + 2]!, disposed)
         if (!inputs) return
         if (second > first + 1 && a !== b) {
-          moveChildBefore(parent, b, nodes[first + 2]!)
+          moveChildBefore(parent, b, nodes[first + 2]!, disposed)
           if (!inputs) return
         }
         syncSelectValue(parent)

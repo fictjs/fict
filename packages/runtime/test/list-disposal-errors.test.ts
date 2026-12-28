@@ -5,28 +5,48 @@ import { createSignal } from '../src/advanced'
 import { createKeyedList } from '../src/list-helpers'
 
 describe('keyed list disposal errors', () => {
-  it('stops a swap when the first host move disposes the list', () => {
-    const host = document.createElement('div')
-    const items = createSignal([1, 2, 3])
+  it.each([
+    { multiple: false, focus: false },
+    { multiple: false, focus: true },
+    { multiple: true, focus: false },
+    { multiple: true, focus: true },
+  ])('stops a swap on disposal (multiple=$multiple, focus=$focus)', ({ multiple, focus }) => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const items = createSignal([1, 2, 3, 4])
+    const destroyed: number[] = []
     const list = createKeyedList<number>(
       items,
       x => x,
-      () => document.createElement('i'),
+      item => {
+        const field = document.createElement('input')
+        const id = item()
+        onDestroy(() => {
+          destroyed.push(id)
+        })
+        return multiple ? [field, document.createTextNode('!')] : field
+      },
     )
-    host.append(list.marker)
-    list.flush?.()
-    Object.defineProperty(host, 'moveBefore', { value: undefined })
-    const insert = host.insertBefore.bind(host)
-    let moves = 0
-    host.insertBefore = (node, anchor) => {
-      moves++
-      const result = insert(node, anchor)
+    try {
+      host.append(list.marker)
+      list.flush?.()
+      Object.defineProperty(host, 'moveBefore', { value: undefined })
+      if (focus) host.querySelector('input')!.focus()
+      const insert = host.insertBefore.bind(host)
+      let moves = 0
+      host.insertBefore = (node, anchor) => {
+        moves++
+        const result = insert(node, anchor)
+        list.dispose()
+        return result
+      }
+      batch(() => items([4, 2, 3, 1]))
+      expect(moves).toBe(1)
+      expect(host.childNodes.length).toBe(0)
+      expect(destroyed.sort()).toEqual([1, 2, 3, 4])
+    } finally {
       list.dispose()
-      return result
+      host.remove()
     }
-    batch(() => items([3, 2, 1]))
-    expect(moves).toBe(1)
-    expect(host.childNodes.length).toBe(0)
   })
 
   it.each(['source', 'key', 'row'])(
