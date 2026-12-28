@@ -132,7 +132,7 @@ interface FictPluginCompilerOptions extends Omit<
 export interface FictPluginOptions extends FictPluginCompilerOptions {
   /**
    * Preserve local scalar state across compatible client TSX edits.
-   * @experimental Opt-in in the Vite dev server. Unsupported edits reload.
+   * @experimental Opt-in on Vite 7.0.6 and later. Unsupported edits reload.
    * @default false
    */
   statePreservingHmr?: boolean
@@ -2114,6 +2114,15 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         !libraryOption
           ? new StatePreservingHmr()
           : undefined
+      // The first Vite 7 releases bypass environment.transformRequest on HTTP
+      // downloads, so an update can evaluate a revision we never checked.
+      const viteVersion = this?.meta?.viteVersion
+      if (refresh && viteVersion && /^7\.0\.[0-5](?:$|[-+])/.test(viteVersion)) {
+        refresh = undefined
+        config.logger.warn(
+          `[fict] statePreservingHmr requires Vite 7.0.6 or later. Using full reload on Vite ${viteVersion}.`,
+        )
+      }
       transformFilter = createTransformFilter(config.root)
       if (resolvedConfig.build.watch) {
         const chokidar = (resolvedConfig.build.watch.chokidar ??= {})

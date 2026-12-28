@@ -1932,6 +1932,30 @@ describe('Rust compiler backend', () => {
       expect(client(options)).toBeNull()
   })
 
+  it.each(['7.0.0', '7.0.5', '7.0.6', '7.0.10', '7.1.0', '8.0.0'])(
+    'checks the dev server version before accepting TSX edits on Vite %s',
+    viteVersion => {
+      const warn = vi.fn()
+      const serve = {
+        ...config,
+        command: 'serve',
+        mode: 'development',
+        build: {},
+        logger: { warn },
+      }
+      const context = { meta: { viteVersion } }
+      const plugin = createTestPlugin({ statePreservingHmr: true })
+      plugin.configResolved.call(context, serve)
+      const legacy = viteVersion === '7.0.0' || viteVersion === '7.0.5'
+      expect(Boolean(plugin.resolveId('virtual:fict-refresh'))).toBe(!legacy)
+      if (legacy) expect(warn).toHaveBeenCalledWith(expect.stringContaining('7.0.6'))
+      else expect(warn).not.toHaveBeenCalled()
+      warn.mockClear()
+      createTestPlugin().configResolved.call(context, serve)
+      expect(warn).not.toHaveBeenCalled()
+    },
+  )
+
   it('leaves only self-accepting plain CSS updates to Vite without resetting Fict', () => {
     const file = '/project/src/style.css'
     const app = { id: '/project/src/App.tsx' }

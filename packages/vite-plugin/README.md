@@ -179,7 +179,9 @@ For operational rollback, restore a complete 0.30.1 lockfile; see the
 
 ## Experimental TSX state preservation
 
-Opt in on the Vite development server.
+Opt in on the development server with Vite 7.0.6 or later. Earlier Vite 7
+releases bypass the request hook that serves the checked revision. The plugin
+warns and keeps full reloads on those versions.
 
 ```ts
 export default defineConfig({

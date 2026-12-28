@@ -42,8 +42,9 @@ The v1.0 default remains a full reload for transformed `.tsx` and `.jsx` modules
 3. Vite handles self-accepting plain CSS and unrelated files.
 
 The [experimental TSX option](../packages/vite-plugin/README.md#experimental-tsx-state-preservation)
-allows a compatible client leaf to self-accept after the new transform passes
-the signature check. The plugin compares module metadata, component and slot
+allows a compatible client leaf to self-accept on Vite 7.0.6 or later after
+the new transform passes the signature check. Earlier Vite 7 versions retain
+full reloads. The plugin compares module metadata, component and slot
 identity, initializers, setup order and JSX structure. It recreates effects and
 restores only scalar values. A changed signature or missing proof reloads the
 document. Run `pnpm test:vite:state-hmr:e2e` for the browser contract and
