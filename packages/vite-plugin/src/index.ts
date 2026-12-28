@@ -48,6 +48,7 @@ import { affectsFictImporter, TrailingChanges } from './hot-update'
 import { refreshImport, reload, StatePreservingHmr } from './refresh'
 import { isStandardLibrary, type RefreshLibraries } from './refresh-libraries'
 import { bindTemplateExports } from './template-exports'
+import { TemplateLinks } from './template-links'
 import { typeFacts, type TypeFacts } from './type-facts'
 
 // tsdown drops the type modifier on a static import with attributes in index.d.cts.
@@ -92,7 +93,7 @@ export type FictPluginTypeScriptOptions = NativeTypeScriptOptions
 
 interface FictPluginCompilerOptions extends Omit<
   NativeCompilerOptions,
-  'explain' | 'preview' | 'typescript'
+  'explain' | 'preview' | 'typescript' | 'templateImports'
 > {
   onWarn?: (warning: FictPluginWarning) => void
   /** Diagnostics prepared by the integration before native compilation. @internal */
@@ -225,6 +226,7 @@ interface NormalizedCacheOptions {
 }
 
 interface CachedTransform {
+  templateExports?: CompileResult['templateExports']
   warnings?: FictPluginWarning[]
   code: string
   map: TransformResult['map']
@@ -235,6 +237,7 @@ interface CachedTransform {
 }
 
 interface CompilerStageResult {
+  templateExports?: CompileResult['templateExports']
   warnings: FictPluginWarning[]
   code: string
   map: TransformResult['map']
@@ -305,6 +308,7 @@ interface MetadataTransformState {
   pipelineCompilerInputs: Map<string, string>
   pipelineTransformsInProgress: Map<string, number>
   pipelineTransformedModules: Set<string>
+  templateLinks: TemplateLinks
   metadataPreparationQueue: Promise<void>
   extractedHandlers: Map<string, ExtractedHandler>
   packageMetadataDependencies: Set<string>
@@ -680,6 +684,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
       pipelineCompilerInputs: new Map(),
       pipelineTransformsInProgress: new Map(),
       pipelineTransformedModules: new Set(),
+      templateLinks: new TemplateLinks(),
       metadataPreparationQueue: Promise.resolve(),
       extractedHandlers,
       packageMetadataDependencies: new Set(),
@@ -1840,6 +1845,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
       // aborts before fixed-point convergence can start. Reuse a prepared result when available
       // so watch/cache rebuilds compare against the last converged state instead of an empty seed.
       if (hasCycle) {
+        state.templateLinks.skipCycle(sortedComponent)
         for (const moduleKey of sortedComponent) {
           if (!state.moduleMetadata.has(moduleKey)) {
             state.moduleMetadata.set(
@@ -2490,19 +2496,36 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
       }
       try {
         const precompiledInput = isPrecompiledFictModule(code)
+        const clientBuild =
+          !precompiledInput &&
+          config?.command === 'build' &&
+          !config.build.ssr &&
+          !config.build.lib &&
+          !libraryOptions.enabled &&
+          !this.meta?.watchMode &&
+          this.environment?.config?.consumer === 'client'
+        const linkTemplates =
+          clientBuild &&
+          !isPassThroughVariant &&
+          !compilerOptions.resumable &&
+          !compilerOptions.dev &&
+          config?.mode !== 'development' &&
+          !compilerOptions.resolveModuleMetadata &&
+          compilerOptions.fineGrainedDom !== false
         // Cache only compiler output. Both the resolved runtime exports and
         // the requesting dev client can change across cache hits.
-        const finish = (result: TransformResult, info: CachedTransform | null) => {
-          if (
-            !precompiledInput &&
-            config?.command === 'build' &&
-            !config.build.ssr &&
-            !config.build.lib &&
-            !libraryOptions.enabled &&
-            !this.meta?.watchMode &&
-            this.environment?.config?.consumer === 'client'
-          ) {
-            return bindTemplateExports(this, id, result, isFrameworkBuildArtifact)
+        const finish = async (result: TransformResult, info: CachedTransform | null) => {
+          if (clientBuild) {
+            const output = await bindTemplateExports(this, id, result, isFrameworkBuildArtifact)
+            if (linkTemplates && this.environment) {
+              state.templateLinks.record(
+                id,
+                this.environment,
+                output.code,
+                info?.metadataIncomplete ? undefined : info?.templateExports,
+              )
+            }
+            return output
           }
           return refresh &&
             !precompiledInput &&
@@ -2534,7 +2557,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           useTypeScriptProject: !isPassThroughVariant,
         })
         const aliasEntries = normalizeAliases(config?.resolve?.alias)
-        const dependencyFingerprint = computePackageMetadataCacheFingerprint(
+        const metadataFingerprint = computePackageMetadataCacheFingerprint(
           code,
           normalizedFilename,
           compilerOptions,
@@ -2548,6 +2571,15 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           collectCompilerStaticModuleSourcesSync,
           state.incompleteModuleMetadata,
         )
+        // A dependency can change from a template to a VNode without any
+        // change to reactive metadata. Invalidate both compiler caches.
+        const templateImports =
+          linkTemplates && code.includes('render')
+            ? await state.templateLinks.resolve(this, id, nativeMetadata, isFrameworkBuildArtifact)
+            : undefined
+        const dependencyFingerprint = templateImports
+          ? hashString(stableStringify([metadataFingerprint, templateImports]))
+          : metadataFingerprint
         const cacheStore = ensureCache()
         const shouldSplit =
           compilerOptions.resumable === true ||
@@ -2650,6 +2682,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
               {
                 moduleId: id,
                 metadata: nativeMetadata,
+                templateImports,
                 nativeCompiler: getNativeCompiler(),
               },
             )
@@ -2763,6 +2796,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           if (compilerStageResult) {
             cachedTransform.warnings = compilerStageResult.warnings
             cachedTransform.moduleMetadata = compilerStageResult.moduleMetadata
+            cachedTransform.templateExports = compilerStageResult.templateExports
             cachedTransform.metadataIncomplete = compilerStageResult.metadataIncomplete
             cachedTransform.unresolvedMetadataRequests =
               compilerStageResult.unresolvedMetadataRequests
@@ -4836,6 +4870,7 @@ function getStronglyConnectedMetadataComponents(graph: Map<string, MetadataGraph
 }
 
 interface CompilerStageOptions {
+  templateImports?: NativeCompilerOptions['templateImports']
   moduleId: string
   metadata: ResolvedMetadataInput[]
   nativeCompiler: NativeCompilerBinding
@@ -5070,6 +5105,7 @@ function consumeNativeCompileResult(
     warnings,
     artifacts: result.artifacts,
     moduleMetadata: result.moduleMetadata,
+    templateExports: result.templateExports,
     metadataIncomplete: result.metadataIncomplete,
     unresolvedMetadataRequests: [...result.unresolvedMetadataRequests],
   }
@@ -5087,7 +5123,10 @@ async function compileFictCompilerStage(
     filename,
     moduleId: stage.moduleId,
     ...(fictOptions.publicModuleId ? { publicModuleId: fictOptions.publicModuleId } : {}),
-    options: nativeCompilerOptions(fictOptions, tsImportElision),
+    options: {
+      ...nativeCompilerOptions(fictOptions, tsImportElision),
+      ...(stage.templateImports ? { templateImports: stage.templateImports } : {}),
+    },
     metadata: stage.metadata,
     integrationDiagnostics: nativeIntegrationDiagnostics(code, fictOptions.integrationDiagnostics),
   }

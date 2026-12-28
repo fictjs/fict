@@ -15,6 +15,7 @@ import {
   verifyLocalCounters,
   verifySharedCounters,
 } from './lib/csr-application.mjs'
+import { verifyTemplateLinks } from './lib/csr-template-links.mjs'
 
 const repo = path.resolve(import.meta.dirname, '..')
 const requireVite = createRequire(path.join(repo, 'packages/vite-plugin/package.json'))
@@ -48,6 +49,7 @@ try {
     await readFile(path.join(repo, 'examples/counter-basic/src/main.tsx'), 'utf8'),
   )
   await verifyCsrTable(setup, table)
+  await verifyTemplateLinks(setup)
 } finally {
   await browser?.close()
   await rm(root, { recursive: true, force: true })

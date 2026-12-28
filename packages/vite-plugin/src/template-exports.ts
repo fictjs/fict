@@ -97,7 +97,7 @@ async function runtimeModule(
   return info
 }
 
-async function runtimeEntry(
+export async function runtimeEntry(
   ctx: Context,
   source: string,
   importer: string,

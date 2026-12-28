@@ -137,8 +137,8 @@ export async function verifyLocalCounters(setup, limit) {
   await verify(setup, 'derived', derived, checkDerived, limit)
 }
 
-// Report the cost of an open component boundary and the example with
-// props and an effect alongside the small, closed render roots.
+// Mount the same counter across an ESM boundary without assuming that all
+// other uses of its export are HTML.
 export async function verifySharedCounters(setup, example) {
   const view = `
     import { $state } from 'fict'
@@ -153,7 +153,7 @@ export async function verifySharedCounters(setup, example) {
     import { Counter } from './view'
     render(() => <Counter />, document.getElementById('main')!)
   `
-  await verify(setup, 'imported', entry, checkCounter, null)
+  await verify(setup, 'imported', entry, checkCounter, 10_000)
   await verify(setup, 'counter-basic', example, page => checkCounter(page, 2), null)
 }
 
