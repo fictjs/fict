@@ -89,6 +89,7 @@ const checkingSetup = Promise.withResolvers()
 const allowSetup = Promise.withResolvers()
 const withinTimeout = promise => Promise.race([promise, delay(12_000, null, { ref: false })])
 let laterRevision = false
+let interruptedSave = false
 const logger = createLogger('error')
 const logError = logger.error.bind(logger)
 logger.error = (message, options) => {
@@ -132,6 +133,12 @@ try {
       {
         name: 'control-tsx-revisions',
         enforce: 'post',
+        load(id) {
+          if (interruptedSave && id === formPath && this.environment.name === 'client') {
+            interruptedSave = false
+            return ''
+          }
+        },
         async transform(code, id) {
           if (id !== formPath || this.environment.name !== 'client') return
           if (laterRevision) return code + '\nwindow.uncheckedRevision = true'
@@ -297,8 +304,12 @@ try {
     field.focus()
     field.value = 'uncommitted'
   })
+  // The next save can truncate the file between Vite's initial read and
+  // the actual load. A reload here would drop both form drafts.
+  interruptedSave = true
   await edit(formPath, named.replace('"v2"', '"v3"'))
   await page.locator('#a.v3 input').waitFor()
+  assert.equal(interruptedSave, false)
   assert.equal(await page.locator('input:focus').count(), 0)
   assert.deepEqual(await read(), before)
   // Respect a focus change made by the new revision's mount hook.

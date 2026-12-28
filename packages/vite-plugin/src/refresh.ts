@@ -70,11 +70,14 @@ interface Approved {
   invalidation: number
 }
 
+class InterruptedSave extends Error {}
+
 class Preflight {
   signature?: string
   superseded = false
   approved?: Approved
   private resolve?: (result?: TransformResult) => void
+  private retryEmptyInput = false
   pending?: Promise<TransformResult | undefined>
 
   constructor(
@@ -84,6 +87,29 @@ class Preflight {
     this.pending = new Promise(resolve => {
       this.resolve = resolve
     })
+  }
+
+  checkInput(id: unknown, code: unknown) {
+    if (this.retryEmptyInput && id === this.file && code === '') throw new InterruptedSave()
+  }
+
+  async load(url: string, update: HotUpdateOptions) {
+    // Vite waits for a truncated file to be written. A second save can
+    // still empty it between this read and the actual pipeline input.
+    this.retryEmptyInput = !!(await update.read())
+    if (this.superseded) return
+    try {
+      return await this.environment.transformRequest(url)
+    } catch (error) {
+      if (!(error instanceof InterruptedSave) || this.superseded) throw error
+    } finally {
+      this.retryEmptyInput = false
+    }
+    // Retry the whole loader once, preserving custom loaders and source
+    // maps. A consistently empty module follows the usual reload path.
+    await update.read()
+    if (this.superseded) return
+    return this.environment.transformRequest(url)
   }
 
   supersede() {
@@ -230,11 +256,7 @@ export class StatePreservingHmr {
     return this.preflights.run(check, async () => {
       let accepted: TransformResult | undefined
       try {
-        // Vite's read helper waits out a transient empty file during an
-        // in-place save. Still run the full plugin pipeline on the new source.
-        await update.read()
-        if (check.superseded) return []
-        const result = await environment.transformRequest(node.url)
+        const result = await check.load(node.url, update)
         if (check.superseded) return []
         if (!result || !node.isSelfAccepting || check.signature !== previous.signature) {
           // A full reload may reuse this exact Vite transform from the cache.

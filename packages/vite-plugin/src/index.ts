@@ -971,6 +971,8 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           activeRequest?.trusted ??
           (!inheritsUntrustedProvenance && !(kind === 'container' && hasDetachedRequests))
         const requestedId = args[idIndex]
+        // Stop an interrupted save before Vite prunes the module's imports.
+        if (method === 'transform') preflight?.checkInput(requestedId, args[0])
         const targetsFict =
           typeof requestedId === 'string' &&
           (requestedId.startsWith(VIRTUAL_HANDLER_PREFIX) ||

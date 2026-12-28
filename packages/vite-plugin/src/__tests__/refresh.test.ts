@@ -293,6 +293,34 @@ describe('Vite refresh adapter', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
+  it.each(['', source])(
+    'bounds retries when the actual module stays empty (case %#)',
+    async saved => {
+      const hmr = new StatePreservingHmr()
+      const send = vi.fn()
+      const file = { file: filename, id: filename, isSelfAccepting: true, url: '/Counter.tsx' }
+      const read = vi.fn(async () => saved)
+      const options = {
+        type: 'update',
+        file: filename,
+        modules: [file],
+        read,
+      } as unknown as HotUpdateOptions
+      const transformRequest = vi.fn(async () => {
+        const check = hmr.preflightFor(env)!
+        check.checkInput('/project/Other.tsx', '')
+        check.checkInput(filename, '')
+        return hmr.transform(env, filename, { code: '', map: null }, parseAst, metadata)
+      })
+      const env = { name: 'client', hot: { send }, transformRequest } as unknown as DevEnvironment
+      hmr.transform(env, filename, { code: source, map: null }, parseAst, metadata)
+      expect(await hmr.update(env, options)).toEqual([])
+      expect(transformRequest).toHaveBeenCalledTimes(saved ? 2 : 1)
+      expect(read).toHaveBeenCalledTimes(saved ? 2 : 1)
+      expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'full-reload', path: '*' })
+    },
+  )
+
   it('only restores a preflight for the same published revision and module', async () => {
     const hmr = new StatePreservingHmr()
     const file = {
