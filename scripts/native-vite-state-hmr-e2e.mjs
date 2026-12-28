@@ -85,6 +85,10 @@ let browser
 const failures = []
 const blocked = Promise.withResolvers()
 const resume = Promise.withResolvers()
+const checkingSetup = Promise.withResolvers()
+const allowSetup = Promise.withResolvers()
+const withinTimeout = promise => Promise.race([promise, delay(12_000, null, { ref: false })])
+let laterRevision = false
 const logger = createLogger('error')
 const logError = logger.error.bind(logger)
 logger.error = (message, options) => {
@@ -126,10 +130,16 @@ try {
     plugins: [
       fict({ nativeCompilerPath, statePreservingHmr: true }),
       {
-        name: 'delay-one-tsx-revision',
+        name: 'control-tsx-revisions',
         enforce: 'post',
         async transform(code, id) {
-          if (id !== formPath || !code.includes('Intermediate edit')) return
+          if (id !== formPath || this.environment.name !== 'client') return
+          if (laterRevision) return code + '\nwindow.uncheckedRevision = true'
+          if (code.includes('sessionStorage.sideEffects')) {
+            checkingSetup.resolve(true)
+            await allowSetup.promise
+          }
+          if (!code.includes('Intermediate edit')) return
           blocked.resolve(true)
           await resume.promise
         },
@@ -222,14 +232,14 @@ try {
   // Hold an intermediate edit after compilation and start a concurrent module
   // request. The latest save must win even when the older hook finishes last.
   await edit(formPath, form.replace('Count: ', 'Intermediate edit: '))
-  assert.ok(await Promise.race([blocked.promise, delay(12_000, false, { ref: false })]))
+  assert.ok(await withinTimeout(blocked.promise))
   const client = server.environments.client
   const [module] = client.moduleGraph.getModulesByFile(formPath)
   const concurrent = client.transformRequest(module.url)
   try {
     await edit(formPath, styled)
     await page.locator('#a.v2 button', { hasText: 'Total: 2' }).waitFor()
-    const latest = await Promise.race([concurrent, delay(12_000, null, { ref: false })])
+    const latest = await withinTimeout(concurrent)
     assert.match(latest?.code, /Total:/)
   } finally {
     resume.resolve()
@@ -266,8 +276,21 @@ try {
 
   // A different field must not inherit focus or selection.
   const named = styled.replace('<input value=', '<input name="query" value=')
+  // Simulate a pipeline change between Vite's update notification and the
+  // browser import. Only the previously checked module may run on this page.
+  await page.route(
+    /\/Form\.tsx\?t=\d+/,
+    route => {
+      laterRevision = true
+      return route.continue()
+    },
+    { times: 1 },
+  )
   await edit(formPath, named)
   await page.locator('#a input[name=query]').waitFor()
+  assert.ok(laterRevision)
+  laterRevision = false
+  assert.equal(await page.evaluate(() => window.uncheckedRevision), undefined)
   assert.equal(await page.locator('input:focus').count(), 0)
   // Never copy an uncommitted DOM edit into the new input.
   await page.locator('#a input').evaluate(field => {
@@ -331,14 +354,24 @@ try {
   await page.locator('#b').waitFor({ state: 'detached' })
   await first.click()
   await events()
+  // Keep an announced import in flight until a newer, incompatible edit
+  // reaches the server. Only the new document may evaluate that setup.
+  const downloading = Promise.withResolvers()
+  await page.route(/\/Form\.tsx\?t=\d+/, route => downloading.resolve(route), { times: 1 })
   await edit(formPath, renamed.replace('Total:', 'Sum:'))
-  await page.locator('#a button', { hasText: 'Sum: 3' }).waitFor()
-  assert.equal(await page.locator('#b').count(), 0)
-  assert.ok((await events()).every(event => event.split(':')[1] !== 'b'))
+  const download = await withinTimeout(downloading.promise)
+  assert.ok(download)
   await edit(
     formPath,
     'sessionStorage.sideEffects = Number(sessionStorage.sideEffects ?? 0) + 1;\n' + renamed,
   )
+  assert.ok(await withinTimeout(checkingSetup.promise))
+  await download.continue()
+  await page.locator('#a button', { hasText: 'Sum: 3' }).waitFor()
+  assert.equal(await page.locator('#b').count(), 0)
+  assert.ok((await events()).every(event => event.split(':')[1] !== 'b'))
+  assert.equal(await page.evaluate(() => sessionStorage.sideEffects), undefined)
+  allowSetup.resolve()
   await page.waitForFunction(() => window.loads === 3 && document.querySelector('#b input'))
   assert.equal(await page.evaluate(() => sessionStorage.sideEffects), '1')
   // A scalar initializer cannot guarantee a scalar value at refresh time.
@@ -387,6 +420,7 @@ try {
   console.log(JSON.stringify({ vite: version, browser: 'chromium', notifications }))
 } finally {
   resume.resolve()
+  allowSetup.resolve()
   await browser?.close()
   await server?.close()
   await rm(root, { recursive: true, force: true })

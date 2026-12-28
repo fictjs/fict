@@ -2212,6 +2212,11 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     configureServer: {
       order: 'pre',
       handler(server) {
+        const clientRefresh = refresh
+        if (clientRefresh)
+          server.middlewares?.use((request, _response, next) =>
+            clientRefresh.trackDownload(request.url, next),
+          )
         addTypeScriptConfigWatchFiles = files => {
           if (files.length > 0) server.watcher.add(files)
         }

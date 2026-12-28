@@ -63,14 +63,22 @@ export function reload(environment: DevEnvironment): [] {
   return []
 }
 
+interface Approved {
+  node: HotUpdateOptions['modules'][number]
+  result: TransformResult
+  timestamp: number
+  invalidation: number
+}
+
 class Preflight {
   signature?: string
   superseded = false
+  approved?: Approved
   private resolve?: (result?: TransformResult) => void
   pending?: Promise<TransformResult | undefined>
 
   constructor(
-    readonly environment: object,
+    readonly environment: DevEnvironment,
     readonly file: string,
   ) {
     this.pending = new Promise(resolve => {
@@ -95,10 +103,18 @@ export class StatePreservingHmr {
   private readonly libraries = new WeakMap<object, RefreshLibraries>()
   private readonly plans = new WeakMap<
     object,
-    Map<string, { signature: string; pending?: Preflight }>
+    Map<string, { signature: string; pending?: Preflight; approved?: Approved }>
   >()
   private readonly preflights = new AsyncLocalStorage<Preflight>()
+  private readonly downloads = new AsyncLocalStorage<number>()
   private readonly requests = new WeakMap<object, Map<string, Preflight>>()
+
+  // Vite removes the update timestamp before calling transformRequest.
+  trackDownload(url: string | undefined, next: () => void) {
+    const timestamp = url?.match(/[?&]t=(\d+)(?:&|$)/)?.[1]
+    if (timestamp) this.downloads.run(Number(timestamp), next)
+    else next()
+  }
 
   librariesFor(environment: object) {
     if (!('name' in environment) || environment.name !== 'client') return
@@ -115,9 +131,40 @@ export class StatePreservingHmr {
   hotRequest(environment: object, url: string) {
     const requests = this.requests.get(environment)
     const check = requests?.get(url)
-    // Consume a completed check on the corresponding hot import. An unrelated
-    // later reload should warm dependencies just like the initial page load.
-    if (check && !check.pending) requests?.delete(url)
+    if (!check) return
+    if (check.pending) {
+      // A previous notification can still be in flight when a new check
+      // begins. Its browser must never evaluate the pending module's setup.
+      const prior = check.approved
+      if (
+        prior &&
+        this.downloads.getStore() === prior.timestamp &&
+        prior.node.lastHMRTimestamp === prior.timestamp &&
+        check.environment.moduleGraph.getModuleById(check.file) === prior.node
+      ) {
+        return { pending: Promise.resolve(prior.result) }
+      }
+      return check
+    }
+    if (check.approved) {
+      const { node, result, timestamp, invalidation } = check.approved
+      // Another plugin can read the URL before Vite announces the update.
+      if (node.lastHMRTimestamp < timestamp && node.transformResult === result) return check
+      // Vite invalidates the transformed node when announcing the update.
+      // Reading the file again could execute a later, unchecked revision.
+      // Restore only Vite's own result for this exact module and invalidation.
+      const graph = check.environment.moduleGraph
+      if (
+        node.lastHMRTimestamp === timestamp &&
+        node.lastInvalidationTimestamp === invalidation &&
+        !node.transformResult &&
+        node.isSelfAccepting &&
+        graph.getModuleById(check.file) === node
+      ) {
+        graph.updateModuleTransformResult(node, result)
+      }
+    }
+    requests?.delete(url)
     return check
   }
 
@@ -152,13 +199,14 @@ export class StatePreservingHmr {
   }
 
   update(environment: DevEnvironment, update: HotUpdateOptions) {
-    const { file, modules, type } = update
+    const { file, modules, type, timestamp } = update
     const node = modules[0]
     const plans = this.plans.get(environment)
     const previous = plans?.get(file)
     previous?.pending?.supersede()
     let requests = this.requests.get(environment)
-    if (node) requests?.delete(node.url)
+    if (previous?.approved) requests?.delete(previous.approved.node.url)
+    if (node?.file === file) requests?.delete(node.url)
     if (
       type !== 'update' ||
       !previous ||
@@ -166,13 +214,16 @@ export class StatePreservingHmr {
       node?.id !== file ||
       node.file !== file ||
       !node.isSelfAccepting
-    )
+    ) {
+      plans?.delete(file)
       return undefined
+    }
 
     // Inspect the actual new compiler output in the new metadata generation.
     // A self-accept callback runs *after* module evaluation, too late to prevent
     // an incompatible module from running new top-level side effects.
     const check = new Preflight(environment, file)
+    if (previous.approved?.node === node) check.approved = previous.approved
     if (!requests) this.requests.set(environment, (requests = new Map()))
     requests.set(node.url, check)
     previous.pending = check
@@ -185,11 +236,17 @@ export class StatePreservingHmr {
         if (check.superseded) return []
         const result = await environment.transformRequest(node.url)
         if (check.superseded) return []
-        // A full reload may reuse this exact Vite transform from the cache.
-        if (result && check.signature) plans?.set(file, { signature: check.signature })
-        else plans?.delete(file)
         if (!result || !node.isSelfAccepting || check.signature !== previous.signature) {
+          // A full reload may reuse this exact Vite transform from the cache.
+          if (result && check.signature) plans?.set(file, { signature: check.signature })
+          else plans?.delete(file)
           return reload(environment)
+        }
+        delete check.approved
+        delete previous.approved
+        if (node.transformResult === result) {
+          check.approved = { node, result, timestamp, invalidation: node.lastInvalidationTimestamp }
+          previous.approved = check.approved
         }
         accepted = result
         return modules

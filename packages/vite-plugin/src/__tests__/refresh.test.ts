@@ -293,6 +293,59 @@ describe('Vite refresh adapter', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
+  it('only restores a preflight for the same published revision and module', async () => {
+    const hmr = new StatePreservingHmr()
+    const file = {
+      file: filename,
+      id: filename,
+      isSelfAccepting: true,
+      url: '/Counter.tsx',
+      lastInvalidationTimestamp: 1,
+      lastHMRTimestamp: 0,
+      transformResult: null as TransformResult | null,
+    }
+    const updateModuleTransformResult = vi.fn()
+    const getModuleById = vi.fn(() => file)
+    const env = {
+      name: 'client',
+      moduleGraph: { getModuleById, updateModuleTransformResult },
+      transformRequest: async () => {
+        file.transformResult = transform()
+        return file.transformResult
+      },
+    } as unknown as DevEnvironment
+    const transform = () =>
+      hmr.transform(env, filename, { code: source, map: null }, parseAst, metadata)
+    transform()
+    for (const change of ['none', 'module', 'file', 'update', 'cache']) {
+      const timestamp = file.lastHMRTimestamp + 10
+      const options = {
+        type: 'update',
+        file: filename,
+        modules: [file],
+        timestamp,
+        read: async () => source,
+      } as unknown as HotUpdateOptions
+      expect(await hmr.update(env, options)).toEqual([file])
+      const checked = file.transformResult
+      // A second plugin may read this URL before Vite announces the update.
+      hmr.hotRequest(env, file.url)
+      expect(updateModuleTransformResult).not.toHaveBeenCalled()
+      file.transformResult = null
+      file.lastHMRTimestamp = timestamp
+      if (change === 'file') file.lastInvalidationTimestamp++
+      if (change === 'module') getModuleById.mockReturnValueOnce({ ...file })
+      if (change === 'update') file.lastHMRTimestamp++
+      if (change === 'cache') file.transformResult = { code: 'newer', map: null }
+      hmr.hotRequest(env, file.url)
+      hmr.hotRequest(env, file.url)
+      if (change === 'none') {
+        expect(updateModuleTransformResult).toHaveBeenCalledExactlyOnceWith(file, checked)
+      } else expect(updateModuleTransformResult).not.toHaveBeenCalled()
+      updateModuleTransformResult.mockClear()
+    }
+  })
+
   it('requires a new matching transform in the same client before accepting the edit', async () => {
     const hmr = new StatePreservingHmr()
     const send = vi.fn()
@@ -316,6 +369,8 @@ describe('Vite refresh adapter', () => {
       { modules: [...options.modules, ...options.modules] },
     ]) {
       expect(hmr.update(env, { ...options, ...change })).toBeUndefined()
+      expect(hmr.update(env, options)).toBeUndefined()
+      transform(source)
     }
     transformRequest.mockImplementationOnce(async () =>
       transform(source.replace('登录', 'Continue')),
