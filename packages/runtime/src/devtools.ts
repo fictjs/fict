@@ -90,16 +90,17 @@ function readHookProperty(hook: FictDevtoolsHook, property: PropertyKey): unknow
   }
 }
 
+function isObject(value: unknown): value is object {
+  return value !== null && (typeof value === 'object' || typeof value === 'function')
+}
+
 function invokeHook(hook: FictDevtoolsHook, property: PropertyKey, args: unknown[]): void {
-  const method = readHookProperty(hook, property)
-  if (typeof method !== 'function') return
   try {
+    const method = Reflect.get(hook, property)
+    if (typeof method !== 'function') return
     const result = Reflect.apply(method, hook, args) as unknown
-    if (
-      result !== null &&
-      (typeof result === 'object' || typeof result === 'function') &&
-      typeof (result as PromiseLike<unknown>).then === 'function'
-    ) {
+    // Let promise assimilation read a possible then getter exactly once.
+    if (isObject(result)) {
       void Promise.resolve(result).catch(error => reportHookFailure(hook, property, error))
     }
   } catch (error) {
@@ -138,13 +139,10 @@ function createSafeHook(hook: FictDevtoolsHook): FictDevtoolsHook {
 }
 
 function getGlobalHook(): FictDevtoolsHook | undefined {
-  if (typeof globalThis === 'undefined') return undefined
   try {
     const hook = (globalThis as typeof globalThis & { __FICT_DEVTOOLS_HOOK__?: unknown })
       .__FICT_DEVTOOLS_HOOK__
-    if (hook !== null && (typeof hook === 'object' || typeof hook === 'function')) {
-      return hook as FictDevtoolsHook
-    }
+    if (isObject(hook)) return hook as FictDevtoolsHook
   } catch {
     // A malformed global observer must behave as if DevTools were absent.
   }
@@ -170,13 +168,14 @@ export function getDevtoolsHook(): FictDevtoolsHook | undefined {
 }
 
 function getCompatibleHook(): FictDevtoolsHook | undefined {
+  const hook = getGlobalHook()
+  if (!hook) return undefined
   try {
-    return getDevtoolsHook()
+    if (isDevtoolsHookCompatible(hook)) return hook
   } catch (error) {
-    const candidate = getGlobalHook()
-    if (candidate) reportHookFailure(candidate, 'compatibility', error)
-    return undefined
+    reportHookFailure(hook, 'compatibility', error)
   }
+  return undefined
 }
 
 // Production guards still report cycles without pulling in the entire

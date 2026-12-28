@@ -17,6 +17,7 @@ import {
   getDevtoolsHook,
   isDevtoolsHookCompatible,
 } from '../src/advanced'
+import { reportDevtoolsCycle } from '../src/devtools'
 import { registerSuspenseHandler } from '../src/lifecycle'
 import { createVersionedSignalAccessor } from '../src/list-helpers'
 import { effectScope } from '../src/signal'
@@ -391,6 +392,55 @@ describe('devtools hook integration', () => {
           String(message).includes('Hook method "compatibility" failed'),
         ),
       ).toBe(true)
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('reports compatibility failures against the hook that actually failed', () => {
+    const key = '__FICT_DEVTOOLS_HOOK__'
+    const prior = Object.getOwnPropertyDescriptor(globalThis, key)!
+    const errors = [new Error('first hook'), new Error('second hook')]
+    const hooks = errors.map(error => ({
+      get devtools() {
+        throw error
+      },
+    }))
+    let reads = 0
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      Object.defineProperty(globalThis, key, {
+        configurable: true,
+        get: () => hooks[Math.min(reads++, 1)],
+      })
+      reportDevtoolsCycle('first')
+      reportDevtoolsCycle('second')
+      reportDevtoolsCycle('second again')
+      expect(reads).toBe(3)
+      expect(errorSpy.mock.calls.map(([, error]) => error)).toEqual(errors)
+    } finally {
+      Object.defineProperty(globalThis, key, prior)
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('reads the then property of an asynchronous observer result once', async () => {
+    const hook = (globalThis as any).__FICT_DEVTOOLS_HOOK__
+    const error = new Error('rejected cycle observer')
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let reads = 0
+    hook.cycleDetected = () => ({
+      get then() {
+        reads++
+        return (_resolve: unknown, reject: (error: Error) => void) => reject(error)
+      },
+    })
+    try {
+      reportDevtoolsCycle('rejected')
+      await tick()
+      await tick()
+      expect(reads).toBe(1)
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('cycleDetected'), error)
     } finally {
       errorSpy.mockRestore()
     }
