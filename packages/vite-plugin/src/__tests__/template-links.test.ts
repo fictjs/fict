@@ -67,6 +67,23 @@ it('accepts reprinting but rejects a changed literal, missing export or replacem
   expect(await link()).toBeUndefined()
 })
 
+it('compares decoded strings and keeps raw template segments and regular expressions', async () => {
+  const { graph, info, link, ctx } = fixture()
+  info.code = source.replace('"a b"', "'a b'")
+  expect(await link()).toEqual({ './view': proof })
+  info.code = source.replace('"a b"', "'a  b'")
+  expect(await link()).toBeUndefined()
+  for (const [left, right] of [
+    ['tag`a b`', 'tag`a\\x20b`'],
+    ['/one/i', '/two/i'],
+    ['{raw:"one"}', '{raw:"two"}'],
+  ] as const) {
+    graph.record(view, ctx.environment, source.replace('"a b"', left), proof)
+    info.code = source.replace('"a b"', right)
+    expect(await link()).toBeUndefined()
+  }
+})
+
 it('does not reuse a proof across environments, cycles or incomplete metadata', async () => {
   const { graph, component, link, ctx } = fixture()
   const original = ctx.environment

@@ -13,17 +13,22 @@ interface Producer {
   exports: TemplateExports
 }
 
-// Vite 7 reprints TypeScript modules after pre transforms. Compare the two
-// programs, including literal contents, before reusing a proof. Ignore only
-// source positions, never try to infer a proof from generated JavaScript.
+// Vite 7 reprints TypeScript modules after pre transforms. In particular
+// template("<div class=\"x\">") can become template('<div class="x">').
+// Compare decoded strings while keeping observable raw tagged templates.
+function programField(this: { type?: string; value?: unknown }, key: string, value: unknown) {
+  if (key === 'start' || key === 'end' || key === 'loc' || key === 'range') return
+  if (key === 'raw' && this.type === 'Literal' && typeof this.value === 'string') return
+  return value
+}
+
 function sameOutput(ctx: Context, emitted: string, loaded: string) {
   if (emitted === loaded) return true
-  const program = (code: string) =>
-    JSON.stringify(ctx.parse(code), (key, value: unknown) =>
-      key === 'start' || key === 'end' || key === 'loc' || key === 'range' ? undefined : value,
-    )
   try {
-    return program(emitted) === program(loaded)
+    return (
+      JSON.stringify(ctx.parse(emitted), programField) ===
+      JSON.stringify(ctx.parse(loaded), programField)
+    )
   } catch {
     return false
   }

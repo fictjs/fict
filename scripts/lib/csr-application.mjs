@@ -158,6 +158,21 @@ export async function verifySharedCounters(setup, example) {
     render(() => <Counter />, document.getElementById('main')!)
   `
   await verify(setup, 'imported', entry, checkCounter, 10_000)
+  // Vite can change the quotes around an HTML template with attributes.
+  await writeFile(
+    path.join(setup.root, 'styled.tsx'),
+    view.replace('<button ', '<button class="primary" '),
+  )
+  await verify(
+    setup,
+    'imported-styled',
+    entry.replace('./view', './styled'),
+    async page => {
+      await checkCounter(page)
+      assert.equal(await page.locator('button').getAttribute('class'), 'primary')
+    },
+    10_000,
+  )
   const forwarded = `
     import { render } from 'fict'
     import { Counter } from './view'
