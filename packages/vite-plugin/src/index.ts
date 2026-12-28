@@ -898,10 +898,14 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     timestamp?: number,
   ) => {
     const affectedEnvironments = new Set([...devEnvironments, ...environments])
-    if (timestamp !== undefined && lastDevHandlerHotUpdateTimestamp === timestamp) {
-      // Vite invokes hotUpdate once per environment for the same timestamp. The first
-      // invocation normally replaces every configured environment; also repair an
-      // explicitly supplied late environment without rotating the generation again.
+    if (
+      timestamp !== undefined &&
+      lastDevHandlerHotUpdateTimestamp !== undefined &&
+      timestamp <= lastDevHandlerHotUpdateTimestamp
+    ) {
+      // Vite assigns a monotonically increasing timestamp per save. A late SSR
+      // hook for an earlier save must not retire a newer client request. Repair
+      // newly supplied environments against the latest generation only.
       for (const environment of affectedEnvironments) {
         const state = environmentTransformStates.get(environment)
         if (state && state.generationId !== currentDevHandlerGeneration.id) {

@@ -1784,6 +1784,18 @@ describe('Rust compiler backend', () => {
         expect(client.moduleGraph.invalidateAll).toHaveBeenCalledTimes(timestamp)
         expect(ssr.moduleGraph.invalidateAll).toHaveBeenCalledTimes(timestamp)
       }
+      // A slow client hook can allow the next save to reach the plugin before
+      // Vite dispatches the first save to the SSR environment.
+      for (const environment of [client, ssr]) {
+        for (const timestamp of [3, 4]) {
+          plugin.hotUpdate.call(
+            { environment },
+            { type: 'update', file: '/project/src/App.tsx', modules: [], timestamp },
+          )
+        }
+      }
+      expect(client.moduleGraph.invalidateAll).toHaveBeenCalledTimes(4)
+      expect(ssr.moduleGraph.invalidateAll).toHaveBeenCalledTimes(4)
     },
   )
 
