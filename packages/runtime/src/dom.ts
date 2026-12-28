@@ -233,13 +233,23 @@ export function render(view: () => FictNode, container: HTMLElement): () => void
   return renderView(view, container, createElement)
 }
 
-/** @internal The compiler proved that this local component returns a DOM
+/** @internal The compiler proved that this standalone component returns a DOM
  * template. Pass only that conversion to the shared render transaction. */
 export function __fictRenderTemplate(
   view: () => TemplateVNode,
   container: HTMLElement,
 ): () => void {
   return renderView(view, container, __fictCreateTemplate)
+}
+
+/** @internal Each of the first `depth` components returns a fresh unkeyed
+ * component VNode. The last returns DOM. Materialize each child after its
+ * parent's setup exits, just as the general renderer does. */
+export function __fictRenderTemplateChain(depth: number) {
+  return (view: () => FictVNode, container: HTMLElement): (() => void) =>
+    renderView(view, container, node =>
+      createComponent(node, null, resolveOwnerDocument(), templateLevel(depth)),
+    )
 }
 
 function renderView<T extends FictNode>(
@@ -441,14 +451,28 @@ function createElementWithContext(
   return createNonComponentElement(vnode, namespace, ownerDocument)
 }
 
-// Only closed roots with no attributes and leaves with compiler-built
-// literal props take this route. Keys and spreads use createElement.
+// Standalone roots and leaves with compiler-built literal props can bypass
+// general materialization. Keys and spreads use createElement.
 type TemplateVNode = FictVNode & { type: (props: Record<string, unknown>) => Node; key?: undefined }
 
 /** @internal Only for a compiler-verified component invocation. Hydration,
  * SSR markers, hook context and error handling stay on the component path. */
 export function __fictCreateTemplate(node: TemplateVNode): DOMElement {
   return createComponent(node, currentRoot?.renderNamespace ?? null, resolveOwnerDocument())
+}
+
+// Hydration claims re-enter the same component. Only creating its result
+// consumes a level. A fresh compiler props literal needs no descriptor copy.
+function templateLevel(depth: number): typeof vnodeComponent | undefined {
+  if (!depth) return
+  return {
+    unwrap: raw => raw,
+    props: (_, raw) => proxyProps(raw),
+    create(node, namespace, doc, claimed = false) {
+      const renderer = claimed ? this : templateLevel(depth - 1)
+      return createComponent(node as FictVNode, namespace, doc, renderer, claimed)
+    },
+  }
 }
 
 // Only general VNodes have keys, constrained prop descriptors and arbitrary

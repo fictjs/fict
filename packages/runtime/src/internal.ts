@@ -190,6 +190,7 @@ export {
   createElement,
   __fictCreateTemplate,
   __fictRenderTemplate,
+  __fictRenderTemplateChain,
   createElementInNamespace,
   createElementInParentNamespace,
   __fictElementNamespaceMatches,

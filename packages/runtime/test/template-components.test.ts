@@ -1,13 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { createSignal } from '../src/advanced'
-import { batch, onDestroy, onMount, untrack } from '../src/index'
+import { batch, onDestroy, onMount, render, untrack } from '../src/index'
 import { __fictEnterHydration, __fictExitHydration, withHydration } from '../src/hydration'
 import {
   __fictCreateTemplate,
   __fictDisableSSR,
   __fictEnableSSR,
+  __fictProp,
   __fictRenderTemplate,
+  __fictRenderTemplateChain,
   __fictSnapshotList,
   __fictTemplateList,
   __fictUseContext,
@@ -20,6 +22,113 @@ import { createPropsProxy, unwrapProps } from '../src/props'
 import { isNonReactiveFn } from '../src/function-markers'
 
 describe('compiled component template ownership', () => {
+  it('keeps parent and child contexts, live props, mount and cleanup order across forwarding', () => {
+    function run(mount: ReturnType<typeof __fictRenderTemplateChain>) {
+      const host = document.createElement('div')
+      const events: string[] = []
+      const contexts = new Set()
+      const record = (name: string) => {
+        const context = __fictUseContext()
+        contexts.add(context)
+        onMount(() => {
+          events.push('mounted ' + name + ' ' + host.textContent)
+        })
+        onDestroy(() => {
+          events.push('disposed ' + name)
+        })
+        return context
+      }
+      const leaf = (props: Record<string, unknown>) => {
+        record('leaf')
+        const button = document.createElement('button')
+        bindProperty(button, 'textContent', () => String(props.value), true)
+        return button
+      }
+      const middle = (props: Record<string, unknown>) => {
+        record('middle')
+        return { type: leaf, props: { value: __fictProp(() => props.value) } }
+      }
+      let update!: (value: number) => void
+      const parent = () => {
+        const count = __fictUseSignal(record('parent'), 1)
+        update = count
+        return { type: middle, props: { value: __fictProp(() => count() * 2) } }
+      }
+      const stop = mount(() => ({ type: parent, props: null }), host)
+      expect(contexts.size).toBe(3)
+      const button = host.firstChild!
+      expect(button.textContent).toBe('2')
+      batch(() => update(3))
+      expect(host.firstChild).toBe(button)
+      expect(button.textContent).toBe('6')
+      stop()
+      stop()
+      batch(() => update(4))
+      expect(button.textContent).toBe('6')
+      expect(host.childNodes.length).toBe(0)
+      expect(getCurrentRoot()).toBeUndefined()
+      expect(events).toHaveLength(6)
+      return events
+    }
+    expect(run(__fictRenderTemplateChain(2))).toEqual(run(render))
+  })
+
+  it('rolls back both components if the forwarded setup throws', () => {
+    const error = new Error('failed child')
+    for (const mount of [render, __fictRenderTemplateChain(1)]) {
+      const host = document.createElement('div')
+      host.textContent = 'previous'
+      const parent = vi.fn()
+      const child = vi.fn()
+      const fail = () => {
+        onDestroy(child)
+        throw error
+      }
+      const type = () => {
+        onDestroy(parent)
+        return { type: fail, props: null }
+      }
+      expect(() => mount(() => ({ type, props: null }), host)).toThrow(error)
+      expect(child).toHaveBeenCalledTimes(1)
+      expect(parent).toHaveBeenCalledTimes(1)
+      expect(host.textContent).toBe('previous')
+      expect(getCurrentRoot()).toBeUndefined()
+    }
+  })
+
+  it('claims each forwarded SSR boundary once and retains the server element', () => {
+    const mount = __fictRenderTemplateChain(1)
+    const host = document.createElement('div')
+    const make = template('<b>ready</b>')
+    const child = vi.fn(() => make())
+    const parent = vi.fn(() => ({ type: child, props: null }))
+    const view = () => ({ type: parent, props: null })
+    __fictEnableSSR(false)
+    try {
+      const server = document.createElement('div')
+      const stop = mount(view, server)
+      host.innerHTML = server.innerHTML
+      stop()
+    } finally {
+      __fictDisableSSR()
+    }
+    expect(host.innerHTML.match(/fict:component-start/g)).toHaveLength(2)
+    const first = host.firstElementChild
+    expect(first?.nodeName).toBe('B')
+    __fictEnterHydration()
+    let stop: () => void
+    try {
+      stop = mount(view, host)
+    } finally {
+      __fictExitHydration()
+    }
+    expect(parent).toHaveBeenCalledTimes(2)
+    expect(child).toHaveBeenCalledTimes(2)
+    expect(host.firstElementChild).toBe(first)
+    stop()
+    expect(host.childNodes.length).toBe(0)
+  })
+
   it('preserves the prop proxy identity and normalizes projected callbacks on demand', () => {
     const click = () => 'called'
     const input = { id: 'save', click }
