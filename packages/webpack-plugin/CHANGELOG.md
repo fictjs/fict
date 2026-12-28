@@ -1,5 +1,20 @@
 # @fictjs/webpack-plugin
 
+## 0.40.0
+
+### Breaking Changes
+
+- Strict builds can now report `FICT-R006` when a setup value captures a reactive read through a static object member or a forwarding module. Read the value in JSX or `$memo` to keep it live. Use `untrack` for an intentional snapshot.
+
+### Minor Changes
+
+- Use the 0.40 compiler to read static member metadata from libraries and their forwarding modules. Existing Webpack configuration still applies.
+
+### Patch Changes
+
+- Updated dependencies [1aaa711, 420cd36, 24c45ec, 954d112, b379a68, 1831c4e, 4bde099, 89dd3f8, 8d57dee, 234a8de, 25ecd76, 649aa32, 7967d7f]
+  - @fictjs/compiler@0.40.0
+
 ## 0.39.0
 
 ### Breaking Changes

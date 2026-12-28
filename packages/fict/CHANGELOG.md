@@ -1,5 +1,22 @@
 # fict
 
+## 0.40.0
+
+### Breaking Changes
+
+- Upgrade installed `@fictjs/router` and `@fictjs/ssr` packages to 0.40 alongside `fict`. Both optional peers now require at least 0.40.0.
+
+### Minor Changes
+
+- Use the 0.40 runtime for smaller HTML component mounts and reliable cleanup of keyed lists. The `$store` documentation now explains how maps, sets, dates and class instances behave. Assign a new instance to the containing property to notify subscribers.
+
+### Patch Changes
+
+- Updated dependencies [8b65f3f, 55d0313, 7f13ec4, 88babae, 7651df9, 764db6b, f9fc24c, 1c5e86a, 05ac943, 8aa2ed9, 58873df, 70b0cb3, c3b2ffd, 514cf85, 7ecf606, 8118cc0]
+  - @fictjs/runtime@0.40.0
+  - @fictjs/router@0.40.0
+  - @fictjs/ssr@0.40.0
+
 ## 0.39.0
 
 ### Breaking Changes

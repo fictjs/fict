@@ -1,5 +1,11 @@
 # @fictjs/compiler-darwin-x64
 
+## 0.40.0
+
+### Minor Changes
+
+- Ship the matching native binding for the 0.40 compiler, including template mount optimizations and static reader metadata. Keep optional dependencies enabled so the compiler can select this binding on your platform.
+
 ## 0.39.0
 
 ### Patch Changes

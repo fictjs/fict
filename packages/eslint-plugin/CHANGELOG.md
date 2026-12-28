@@ -1,5 +1,11 @@
 # @fictjs/eslint-plugin
 
+## 0.40.0
+
+### Minor Changes
+
+- Keep the ESLint plugin aligned with the 0.40 compiler and runtime. Existing rules and recommended settings are unchanged.
+
 ## 0.39.0
 
 ### Patch Changes

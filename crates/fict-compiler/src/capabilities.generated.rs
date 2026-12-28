@@ -5,6 +5,6 @@ pub const COMPILER_CAPABILITY_MANIFEST_VERSION: u32 = 2;
 /// Scope of the option claims recorded by the capability manifest.
 pub const COMPILER_CAPABILITY_MANIFEST_SCOPE: &str = "certified-behavior-variant-options";
 /// Package version whose behavior the capability manifest describes.
-pub const COMPILER_CAPABILITY_PACKAGE_VERSION: &str = "0.39.0";
+pub const COMPILER_CAPABILITY_PACKAGE_VERSION: &str = "0.40.0";
 /// SHA-256 of the canonical compiler capability manifest.
-pub const COMPILER_CAPABILITY_MANIFEST_DIGEST: &str = "sha256:fcc5fc1dfe140cedd01258188cea65beeac069b6e4039748499987ef5a1cc19c";
+pub const COMPILER_CAPABILITY_MANIFEST_DIGEST: &str = "sha256:1cb2e3f16bd95c2942d8e2a720327899f769d4da89122ae8b255994cd68215ab";

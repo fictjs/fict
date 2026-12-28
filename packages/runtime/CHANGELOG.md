@@ -1,5 +1,30 @@
 # @fictjs/runtime
 
+## 0.40.0
+
+### Minor Changes
+
+- Pair the 0.40 runtime with the matching compiler to drop unused rendering code for verified HTML templates. Keyed lists can swap single-node rows without rebuilding the entire node order.
+
+### Patch Changes
+
+- 8b65f3f: Prevent a queued list start from recreating rows after the initial flush throws. Disposing a failed render now releases its list inputs and markers even when setup never reached the normal cleanup registration. Explicit retries stay available while the owner lives.
+- 55d0313: Reduce the work required to locate bindings in client-rendered templates. Ordinary row elements skip redundant DOM property reads and client-only applications skip hydration probes.
+- 7f13ec4: Let template-only client bundles omit the general VNode prop descriptor and key handling. Components still share their setup, hydration and cleanup paths.
+- 88babae: Stop reordering a keyed list when a DOM callback disposes it during a move, including focused inputs and rows with multiple nodes. A failed move in a live list still triggers rollback.
+- 7651df9: Finish removing obsolete VNode ranges if a cleanup or DOM callback disposes the owner during an update. Preserve siblings that a callback moved to another parent and skip pending mounts.
+- 764db6b: Mount known chains of unkeyed components through the template renderer. Each component keeps its own setup, live props, hydration boundary and cleanup.
+- f9fc24c: Let client builds that only traverse fresh template clones omit the nested server slot repair walk.
+- 1c5e86a: Share the indexed event cleanup path with inline delegated functions. Their invokers retain the original event, receiver and error boundary.
+- 05ac943: Keep duplicate key identities on their live rows. Reorders that encounter a duplicate look up previous occurrences in order, so lists no longer need to maintain a second index through failures and removals.
+- 8aa2ed9: Keep dynamic reconciliation out of client templates with literal inputs. Follow moved insertion markers and retain the component factory when a server slot needs a replacement marker.
+- 58873df: Report a DevTools compatibility error against the observer that threw it. Read each asynchronous hook result's `then` property only once.
+- 70b0cb3: Load async dependency tracking and suspension cleanup only from the features that use them. Synchronous memo bundles can omit both paths. A first untracked read still forwards rejections to its active error scope.
+- c3b2ffd: Add an internal binding for scalar JSX children. A fresh text node keeps its marker and owner without loading keyed reconciliation or move handling. Hydration still claims the server range.
+- 514cf85: Claim a single server text node for compiled scalar children. Strict hydration and repair use the existing range checks without loading dynamic child reconciliation in older client bundlers.
+- 7ecf606: Recover a missing template marker for scalar JSX text. Keep the new marker and the text under the same owner and roll back both when setup fails.
+- 8118cc0: Share the DOM and hydration path for reactive roots, arrays and fragments. Reactive roots retain the same owned child binding.
+
 ## 0.39.0
 
 ### Breaking Changes

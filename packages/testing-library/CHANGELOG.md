@@ -1,5 +1,11 @@
 # @fictjs/testing-library
 
+## 0.40.0
+
+### Minor Changes
+
+- Use the testing library with the 0.40 runtime to exercise component setup, updates and cleanup. Its public helpers and supported runtime range are unchanged.
+
 ## 0.39.0
 
 ### Minor Changes

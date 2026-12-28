@@ -1,5 +1,21 @@
 # @fictjs/router
 
+## 0.40.0
+
+### Breaking Changes
+
+- Install `fict` and `@fictjs/runtime` from the 0.40 line. Both peer ranges now start at 0.40.0 and end before 0.41.0.
+
+### Minor Changes
+
+- Align the router with Fict 0.40 so that navigation and component cleanup share one runtime. Route definitions and navigation APIs are unchanged.
+
+### Patch Changes
+
+- Updated dependencies [8b65f3f, 55d0313, 7f13ec4, 88babae, 7651df9, 764db6b, f9fc24c, 1c5e86a, 05ac943, 8aa2ed9, 58873df, 70b0cb3, c3b2ffd, 514cf85, 7ecf606, 8118cc0]
+  - @fictjs/runtime@0.40.0
+  - fict@0.40.0
+
 ## 0.39.0
 
 ### Breaking Changes

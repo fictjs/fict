@@ -452,7 +452,7 @@ importers:
   packages/fict:
     dependencies:
       '@fictjs/runtime':
-        specifier: workspace:^0.39.0
+        specifier: workspace:^0.40.0
         version: link:../runtime
     devDependencies:
       '@fictjs/vite-plugin':

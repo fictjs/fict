@@ -1,5 +1,31 @@
 # @fictjs/compiler
 
+## 0.40.0
+
+### Breaking Changes
+
+- Strict builds can now report `FICT-R006` when a setup value captures a reactive read through a static object member or a forwarding module. Read the value in JSX or `$memo` to keep it live. Use `untrack` for an intentional snapshot. Rebuild libraries to include member information in their existing `fict.exportsV3` metadata.
+
+### Minor Changes
+
+- Use the smaller HTML renderer for verified render roots and their unkeyed wrappers. The Vite plugin can also verify direct named and default imports within a single production client build.
+
+### Patch Changes
+
+- 1aaa711: Use the lightweight text binding for direct JSX reads of local state when every write produces a string, number or bigint. A dynamic value, a foreign namespace or a runtime without the optional helper keeps the general insertion path.
+- 420cd36: Reuse one runtime binding index when resolving imported members, hooks and state declarations. Modules with many calls avoid repeated scans of the symbol table, including when TypeScript declarations are erased.
+- 24c45ec: Recognize unkeyed component chains that lead to an HTML template, including named and default exports in the same application build. Shared components keep their namespace checks. Mutable or ambiguous calls and older runtimes keep the general renderer.
+- 954d112: Use text insertion for proven scalar values passed to a single local component through a destructured prop. Keep reactive prop accessors, delegated event reads and normal insertion for uncertain values.
+- b379a68: Use the same production HTML mount path for local `const` arrows and anonymous functions as for function declarations when every reference is a direct render root. Exported and shared components keep the namespace fallback.
+- 1831c4e: Reuse the existing scalar proof for JSX text expressions such as `{count * 2}` and their single-use local derivations. Expressions that can invoke user code or change the kind of child still use general insertion.
+- 4bde099: Preserve reader diagnostics through immutable copies, default member exports and synchronous wrappers in forwarding modules. A copied function keeps its reader contract while the result of calling it remains an ordinary value.
+- 89dd3f8: Use indexed cleanup for inline delegated handlers on closed production templates. List rows keep their shared snapshot handlers. Older runtimes use the existing event listener call.
+- 8d57dee: Keep same-module setup values live when a statically selected method or getter of a constant object is proven to read manual signals without side effects. This includes simple aliases, destructuring and pure wrappers. One-time work and explicit `untrack` calls retain their original evaluation behavior. When a getter or custom prototype could replace the method, setup calls still run only once.
+- 234a8de: Track synchronous readers exposed through static properties of exported object literals. Consumers now diagnose stale setup snapshots with `FICT-R006` and recognize these reads inside `$memo` and `$effect`. Rebuild libraries to publish the new facts in their existing schema 3 metadata.
+- 25ecd76: Mount a shared HTML component through the smaller template renderer when its binding and return value are proven. Its other callers keep the SVG, MathML and hydration fallback.
+- 649aa32: Report which immutable local exports return HTML templates when mounted directly. Graph hosts can reuse this information for verified named and default imports in the same production build. Reactive metadata and the runtime fallback for older releases stay unchanged.
+- 7967d7f: Withhold `FICT-M001` and `FICT-E001` when the compiler cannot rule out a subscription through an opaque import, dynamic dispatch or a getter. This includes older schema 3 packages that omit the imported object's member metadata. Unknown calls alone do not cause a setup snapshot error. Pure local callbacks and known non-reader exports still receive dependency advice.
+
 ## 0.39.0
 
 ### Breaking Changes

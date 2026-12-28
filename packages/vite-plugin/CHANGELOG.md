@@ -1,5 +1,26 @@
 # @fictjs/vite-plugin
 
+## 0.40.0
+
+### Breaking Changes
+
+- Strict builds can now report `FICT-R006` when a setup value captures a reactive read through a static object member or a forwarding module. Read the value in JSX or `$memo` to keep it live. Use `untrack` for an intentional snapshot.
+
+### Minor Changes
+
+- 410fd78: On Vite 7.0.6 or later, opt into experimental `statePreservingHmr: true` to retain local scalar state across compatible TSX edits. Each edited leaf runs cleanup before creating fresh handlers and effects. Incompatible edits reload the page. Production builds omit the refresh code.
+
+### Patch Changes
+
+- dced28e: Fix intermittent missing local module metadata errors when Vite transforms multiple importers of a shared dependency concurrently, including SSR builds with eager `import.meta.glob` imports.
+- f6fba0a: Invalidate each Vite environment once per file change, including when resumability is disabled. An SSR notification for the same edit now leaves new client preloads intact.
+- a5b7716: Fix Vite dev server preloads for projects and imported components with spaces or non-ASCII characters in their paths. Browser-facing module URLs remain encoded.
+- 2f42a32: Let Vite apply plain CSS updates in place when all affected stylesheet modules accept the change. Editing an imported stylesheet can now preserve component state. By default, edits to Fict source modules still reload the document.
+- 509c300: Keep unused runtime helpers out of Vite production builds. Select the existing fallback for helpers missing from a verified older ESM build. External and unverified runtimes retain the optional imports.
+- 035f073: Use the smaller template entry for direct imports of verified HTML components in client application builds. Check the loaded code and runtime again on cache hits. Opaque, rewritten, cyclic and external components keep the general renderer.
+- Updated dependencies [1aaa711, 420cd36, 24c45ec, 954d112, b379a68, 1831c4e, 4bde099, 89dd3f8, 8d57dee, 234a8de, 25ecd76, 649aa32, 7967d7f]
+  - @fictjs/compiler@0.40.0
+
 ## 0.39.0
 
 ### Breaking Changes
