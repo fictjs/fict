@@ -24,6 +24,11 @@ import * as __fictHotAPI from "${family}";
 import * as __fictHotInternal from "${family}/internal";
 const __fictHot = __fictHotPrepare(import.meta.hot?.data ?? {}, "${signature}", __fictHotInternal, __fictHotAPI);
 `)
+  for (const template of plan.templates) {
+    const { start, end } = sourceRange(template)
+    edited.prependRight(start, '__fictHot.template(() => ')
+    edited.appendLeft(end, ')')
+  }
   for (const { view, name, version, signals } of boundaries) {
     for (const callee of signals) {
       const { start, end } = sourceRange(callee)

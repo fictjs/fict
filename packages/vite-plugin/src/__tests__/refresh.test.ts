@@ -5,6 +5,7 @@ import { parseAst, type DevEnvironment, type HotUpdateOptions, type TransformRes
 import { describe, expect, it, vi } from 'vitest'
 
 import { StatePreservingHmr } from '../refresh'
+import { prepare } from '../refresh-client'
 import { planRefresh } from '../refresh-signature'
 
 const filename = '/project/Counter.tsx'
@@ -153,6 +154,35 @@ describe('TSX refresh signatures', () => {
 
 describe('Vite refresh adapter', () => {
   const client = { name: 'client' }
+  it('drops old template caches and lets stable siblings clone again', () => {
+    const data = {}
+    const revision = (version: string) => {
+      const adapter = prepare(
+        data,
+        'same slots',
+        {} as Parameters<typeof prepare>[2],
+        {
+          batch: (run: () => void) => run(),
+        } as Parameters<typeof prepare>[3],
+      )
+      adapter.register('Counter', version, 0, () => null)
+      return adapter
+    }
+    const first = revision('before')
+    const node = {} as Node
+    const create = vi.fn(() => () => node)
+    const clone = first.template(create)
+    first.commit()
+    expect(clone()).toBe(node)
+    expect(clone.cloneNode()).toBe(node)
+    revision('before').commit()
+    expect(clone()).toBe(node)
+    expect(create).toHaveBeenCalledTimes(1)
+    revision('after').commit()
+    expect(clone()).toBe(node)
+    expect(create).toHaveBeenCalledTimes(2)
+  })
+
   it('preserves composed TSX offsets after non-ASCII templates and helper rewrites', () => {
     const hmr = new StatePreservingHmr()
     const map = new MagicString(source).generateMap({
@@ -162,6 +192,7 @@ describe('Vite refresh adapter', () => {
     })
     const updated = hmr.transform(client, filename, { code: source, map }, parseAst, metadata)
     expect(updated.code).toContain('import.meta.hot.accept(')
+    expect(updated.code).toContain('__fictHot.template(() => template(')
     expect(updated.code.match(/__fictHot\.signal\(/g)).toHaveLength(2)
     expect(() => parseAst(updated.code)).not.toThrow()
     const locate = (value: string) => {

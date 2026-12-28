@@ -28,6 +28,7 @@ export interface RefreshPlan {
   family: Family
   signature: string
   boundaries: Boundary[]
+  templates: Expression[]
   mount?: Statement
 }
 
@@ -393,7 +394,13 @@ export function planRefresh(
     if (node.type === 'CallExpression' && names.has(callee(node) ?? '')) directCall = true
   })
   if (directCall) return
-  const plan: RefreshPlan = { family, signature: digest(layout), boundaries }
+  if (templates.size && runtimeFamily(program, 'template') !== family) return
+  const plan: RefreshPlan = {
+    family,
+    signature: digest(layout),
+    boundaries,
+    templates: Array.from(templates.values()),
+  }
   if (mount) plan.mount = mount
   return plan
 }

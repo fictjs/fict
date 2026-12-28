@@ -2,6 +2,7 @@
 // transformed module, including any project aliases and Vite deduplication.
 type Component = (props: object) => unknown
 type Read = () => unknown
+type Template = () => Node
 
 interface Internal {
   __fictUseContext(): object
@@ -37,6 +38,7 @@ interface Registry {
   signature: string
   entries: Map<string, Entry>
   rendering: WeakMap<object, Instance>
+  templates: WeakMap<() => Template, Template>
   blocked: boolean
 }
 
@@ -184,12 +186,23 @@ export function prepare(
     signature,
     entries: new Map(),
     rendering: new WeakMap(),
+    templates: new WeakMap(),
     blocked: false,
   })
   const updates = new Map<Entry, { implementation: Component; version: string }>()
 
   return {
     initial,
+    // Browsers retain each imported module URL. Keep the parsed DOM bases
+    // in the live registry so an old URL retains only its source factory.
+    template(create: () => Template) {
+      const clone = () => {
+        let factory = registry.templates.get(create)
+        if (!factory) registry.templates.set(create, (factory = create()))
+        return factory()
+      }
+      return Object.assign(clone, { cloneNode: clone })
+    },
     register(name: string, version: string, stateCount: number, implementation: Component) {
       const entry = registry.entries.get(name)
       if (entry) {
@@ -242,6 +255,7 @@ export function prepare(
       runtime.batch(() => {
         for (const instance of pending.keys()) instance.mount(false)
       })
+      registry.templates = new WeakMap()
       runtime.batch(() => {
         for (const [entry, update] of updates) Object.assign(entry, update)
         for (const entry of updates.keys()) {
