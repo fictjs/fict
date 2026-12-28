@@ -158,6 +158,13 @@ export async function verifySharedCounters(setup, example) {
     render(() => <Counter />, document.getElementById('main')!)
   `
   await verify(setup, 'imported', entry, checkCounter, 10_000)
+  const forwarded = `
+    import { render } from 'fict'
+    import { Counter } from './view'
+    const App = () => <Counter label="count" />
+    render(() => <App/>, document.getElementById('main')!)
+  `
+  await verify(setup, 'imported-chain', forwarded, checkCounter, 10_000)
   await verify(setup, 'counter-basic', example, page => checkCounter(page, 2), 12_000, [
     'current 0',
     'prev 0',

@@ -1,6 +1,5 @@
-//! Follow direct component returns only while every invocation is accounted
-//! for. No child in the chain can also be called as a function, reconciled in
-//! a list, or mounted under a different namespace.
+//! Each local forwarder must be private to the chain. A verified imported
+//! endpoint can have other callers and keeps its own namespace and prop checks.
 use super::*;
 
 type LocalRoots<'p, 'a> = BTreeMap<BindingId, (&'p JSXElement<'a>, Option<Location>)>;
@@ -10,38 +9,41 @@ pub(super) fn extend(
     renders: &Renders<'_>,
     uses: &BTreeMap<BindingId, usize>,
     local: &LocalRoots<'_, '_>,
+    imported: &BTreeSet<BindingId>,
     emit: &EmitProgram,
     text: &BTreeSet<BindingId>,
 ) {
     let mut parents = BTreeMap::new();
-    for (&root, calls) in &renders.calls {
-        if uses.get(&root) != Some(&calls.len()) {
-            continue;
-        }
+    'roots: for (&root, calls) in &renders.calls {
         let mut binding = root;
         let mut chain = Vec::<&JSXElement>::new();
-        while let Some(&(el, template)) = local.get(&binding) {
+        while !imported.contains(&binding) {
+            // A cycle also violates single use: either a repeated incoming
+            // edge or a reference to the render root outside its mount.
+            let expected = if chain.is_empty() { calls.len() } else { 1 };
+            if uses.get(&binding) != Some(&expected) {
+                continue 'roots;
+            }
+            let Some(&(el, template)) = local.get(&binding) else {
+                continue 'roots;
+            };
             if let Some(leaf) = template {
-                if let Some(&parent) = chain.last() {
-                    parents.insert(leaf, parent);
-                    plan.mount(calls, chain.len() as u32);
-                    plan.render_views
-                        .extend(chain.into_iter().map(|e| (e.span.start, e.span.end)));
-                    plan.html_roots.insert(leaf);
-                }
+                let Some(&parent) = chain.last() else {
+                    continue 'roots;
+                };
+                parents.insert(leaf, parent);
+                plan.html_roots.insert(leaf);
                 break;
             }
             let Some(child) = renders.component(el) else {
-                break;
+                continue 'roots;
             };
-            // A cycle also violates single use: either a repeated incoming
-            // edge or a reference to the render root outside its mount.
-            if uses.get(&child) != Some(&1) {
-                break;
-            }
             chain.push(el);
             binding = child;
         }
+        plan.mount(calls, chain.len() as u32);
+        plan.render_views
+            .extend(chain.into_iter().map(|e| (e.span.start, e.span.end)));
     }
     if parents.is_empty() || renders.ids.has_reserved_name("arguments") {
         return;

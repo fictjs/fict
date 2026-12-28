@@ -767,6 +767,8 @@ test('imported template mounts require matching resolution, bindings and runtime
   }
   const render = 'mount(() => <Label/>, host)'
   const named = 'import { View as Label } from "./view"; '
+  const chain =
+    'const App = () => <Middle/>; function Middle(){ return <Label title="text"/> }; mount(() => <App/>, host)'
   for (const source of [named, 'import Label from "./view"; ']) {
     assert.match(
       compile(source + render),
@@ -775,6 +777,10 @@ test('imported template mounts require matching resolution, bindings and runtime
     assert.match(
       compile(source + 'mount(() => <Label title="a" active flag={flag}/>, host)'),
       /__fictRenderTemplateAvailable \? __fictRenderTemplate : mount/,
+    )
+    assert.match(
+      compile(source + chain + '; function Icon(){return <svg><Label/></svg>}'),
+      /__fictRenderTemplateChain\(2\)/,
     )
   }
   for (const source of [
@@ -788,6 +794,10 @@ test('imported template mounts require matching resolution, bindings and runtime
     named + 'mount(() => <Label __proto__={obj}/>, host)',
     named + 'mount(() => <Label __fictSlot={1}/>, host)',
     named + 'mount(() => <Label>child</Label>, host)',
+    named + chain.replace('title="text"', 'key="a"'),
+    named + chain + '; export { Middle }',
+    named + chain + '; Middle = () => null',
+    named + chain.replace('Middle(){', 'Middle(Label){'),
     'import { Other as Label } from "./view"; ' + render,
     'import * as ns from "./view"; mount(() => <ns.View/>, host)',
   ]) {
@@ -801,6 +811,7 @@ test('imported template mounts require matching resolution, bindings and runtime
     { typescript: { rewriteImportExtensions: true } },
   ]) {
     assert.doesNotMatch(compile(named + render, options), /__fictRenderTemplate/)
+    assert.doesNotMatch(compile(named + chain, options), /__fictRenderTemplate/)
   }
   for (const metadata of [
     [],
@@ -808,6 +819,7 @@ test('imported template mounts require matching resolution, bindings and runtime
     [{ ...dependency, status: 'opaque', metadata: null }],
   ]) {
     assert.doesNotMatch(compile(named + render, {}, metadata), /__fictRenderTemplate/)
+    assert.doesNotMatch(compile(named + chain, {}, metadata), /__fictRenderTemplate/)
   }
 })
 

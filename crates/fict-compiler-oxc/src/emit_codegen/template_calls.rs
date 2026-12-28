@@ -288,11 +288,6 @@ pub(super) fn analyze(
     if !renders.imports.is_empty() {
         renders.visit_program(program);
     }
-    for binding in &links.imports {
-        if let Some(calls) = renders.calls.get(binding) {
-            plan.mount(calls, 0);
-        }
-    }
     let uses = ids.reference_counts();
     let writes = ids.written_bindings();
     let mut local = BTreeMap::new();
@@ -347,7 +342,15 @@ pub(super) fn analyze(
             }
         }
     }
-    forwarded::extend(&mut plan, &renders, &uses, &local, emit, &text.bindings);
+    forwarded::extend(
+        &mut plan,
+        &renders,
+        &uses,
+        &local,
+        &links.imports,
+        emit,
+        &text.bindings,
+    );
     static_leaf::extend(&mut plan, &uses, program, ids, components, clones);
     plan
 }
