@@ -20,13 +20,13 @@ describe('compiled scalar text insertions', () => {
     el.innerHTML = 'before <!----><i>after</i>'
     const [prefix, marker, suffix] = Array.from(el.childNodes)
     const root = createRootContext()
-    const value = createSignal<number | string>(0)
+    const value = createSignal<number | string | bigint>(0)
     const read = vi.fn(() => value())
     withRootContext(root, () => __fictInsertScalar(el, read, marker!))
     const text = marker!.previousSibling!
     expect(text.ownerDocument).toBe(doc)
     expect(text.textContent).toBe('0')
-    for (const next of [1, '<&>', '', -0, Number.NaN]) {
+    for (const next of [1, '<&>', '', -0, Number.NaN, 123456789123456789n]) {
       batch(() => value(next))
       expect(Array.from(el.childNodes)).toEqual([prefix, text, marker, suffix])
       expect(marker!.previousSibling).toBe(text)

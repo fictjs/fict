@@ -230,8 +230,17 @@ pub fn emit_program_with_trace(
             .chain(&emit.jsx_getter_members)
             .map(|span| (span.start(), span.end())),
     );
-    let derived_read_proofs =
-        jsx_derived_inline::analyze(&program, &identities, emit, &creations.derived_bindings);
+    let specialize_templates = !emit.dev
+        && emit.preview_plan.is_none()
+        && effective_module_kind == OxcModuleKind::Module
+        && authored_module;
+    let derived_read_proofs = jsx_derived_inline::analyze(
+        &program,
+        &identities,
+        emit,
+        &creations.derived_bindings,
+        specialize_templates && !templates.clones.is_empty(),
+    );
     let mut reactive_graph = trace.then(|| reactive_graph::prepare(&program, &identities, emit));
     let component_roots: BTreeMap<_, _> = emit
         .functions
@@ -288,12 +297,15 @@ pub fn emit_program_with_trace(
         conditional_returns: &templates.conditional_returns,
         control_flow_regions: &templates.control_flow_regions,
         control_flow_outputs: &templates.control_flow_outputs,
-        template_calls: if !emit.dev
-            && emit.preview_plan.is_none()
-            && effective_module_kind == OxcModuleKind::Module
-            && authored_module
-        {
-            template_calls::analyze(&program, &identities, emit, &components, &templates.clones)
+        template_calls: if specialize_templates {
+            template_calls::analyze(
+                &program,
+                &identities,
+                emit,
+                &components,
+                &templates.clones,
+                derived_read_proofs.text_children,
+            )
         } else {
             template_calls::Plan::default()
         },
@@ -4759,14 +4771,7 @@ impl<'a> AstRewriter<'a, '_> {
                     let value = self.materialize_awaited_getter_value(value, &mut statements);
                     let getter = zero_parameter_expression_arrow(self.allocator, value, span);
                     let callee = self.local_ref(span, &helper);
-                    let literal = self.template_calls.strings.contains(&location);
-                    let leaf = self.template_calls.leaf_calls.contains(&location);
-                    let callee = if literal || leaf {
-                        self.template_method("__fictInsertTemplate", callee)
-                    } else {
-                        callee
-                    };
-                    let create = insertion_create_callback(
+                    let create = template_calls::insertion_create_callback(
                         self.allocator,
                         &create_helper,
                         namespace,
@@ -4776,16 +4781,16 @@ impl<'a> AstRewriter<'a, '_> {
                     let parent = self.local_ref(span, &parent);
                     let mut arguments = ArenaVec::new_in(&self.allocator);
                     arguments.extend([Argument::from(parent), Argument::from(getter)]);
-                    if let Some(before) = before {
-                        arguments.push(Argument::from(self.local_ref(span, &before)));
+                    if let Some(before) = &before {
+                        arguments.push(Argument::from(self.local_ref(span, before)));
                     }
-                    let create = if leaf {
-                        self.template_method("__fictCreateTemplate", create)
-                    } else if literal {
-                        self.text_insertion_fallback(create)
-                    } else {
-                        create
-                    };
+                    let (callee, create) = self.insertion_helpers(
+                        location,
+                        namespace,
+                        before.is_some(),
+                        callee,
+                        create,
+                    );
                     arguments.push(Argument::from(create));
                     let call = Expression::new_call_expression(
                         span, callee, NONE, arguments, false, &builder,
@@ -4892,7 +4897,7 @@ impl<'a> AstRewriter<'a, '_> {
                             ),
                         };
                         let value = self.materialize_awaited_getter_value(value, &mut statements);
-                        let create = insertion_create_callback(
+                        let create = template_calls::insertion_create_callback(
                             self.allocator,
                             &create_helper,
                             namespace,
@@ -4958,7 +4963,7 @@ impl<'a> AstRewriter<'a, '_> {
                             zero_parameter_expression_arrow(self.allocator, alternate, span)
                         },
                     );
-                    let create = insertion_create_callback(
+                    let create = template_calls::insertion_create_callback(
                         self.allocator,
                         &create_helper,
                         namespace,
@@ -6901,43 +6906,6 @@ impl<'a> Visit<'a> for IdentifierCollector<'a> {
     fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
         self.names.insert(identifier.name.as_str());
     }
-}
-fn insertion_create_callback<'a>(
-    allocator: &'a Allocator,
-    helper: &str,
-    namespace: DomNamespace,
-    parent: &str,
-    span: Span,
-) -> Expression<'a> {
-    let builder = AstBuilder::new(allocator);
-    if namespace == DomNamespace::Html {
-        return Expression::new_identifier(span, allocator.alloc_str(helper), &builder);
-    }
-    let parameter = allocator.alloc_str("__fict_child");
-    let callee = Expression::new_identifier(span, allocator.alloc_str(helper), &builder);
-    let child = Expression::new_identifier(span, parameter, &builder);
-    let mut arguments = ArenaVec::new_in(&allocator);
-    arguments.push(Argument::from(child));
-    if namespace == DomNamespace::Parent {
-        arguments.push(Argument::from(Expression::new_identifier(
-            span,
-            allocator.alloc_str(parent),
-            &builder,
-        )));
-    } else {
-        let namespace = match namespace {
-            DomNamespace::Svg => "svg",
-            DomNamespace::MathMl => "mathml",
-            DomNamespace::MathMlTextIntegration => "mathmlTextIntegration",
-            DomNamespace::MathMlAnnotationXml => "mathmlAnnotationXml",
-            DomNamespace::Html | DomNamespace::Parent => unreachable!(),
-        };
-        arguments.push(Argument::from(Expression::new_string_literal(
-            span, namespace, None, &builder,
-        )));
-    }
-    let body = Expression::new_call_expression(span, callee, NONE, arguments, false, &builder);
-    expression_arrow(allocator, parameter, body, span)
 }
 fn raw_text_part_expression<'a>(
     allocator: &'a Allocator,

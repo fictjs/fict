@@ -268,6 +268,101 @@ test('shared snapshot readers keep each mount, signal and live index independent
   }
 })
 
+test('only proven text state reads in optimized HTML use the optional insertion helper', () => {
+  function compile({ init = '0', write = 'x++', child = '<div>{x}</div>', options = {} } = {}) {
+    const result = binding.transformSync({
+      filename: '/fixtures/text-child.tsx',
+      code: `
+        import { $state } from 'fict'
+        function Example() {
+          let x = $state(${init})
+          function update(v) { ${write} }
+          return ${child}
+        }
+      `,
+      options: { dev: false, ...options },
+    })
+    assert.ok(result.code, JSON.stringify(result.diagnostics))
+    return result.code
+  }
+
+  for (const input of [
+    {},
+    { init: '1n' },
+    { init: '""', write: 'x += v' },
+    { write: 'x = `value: ${v}`' },
+    { write: 'x = +v' },
+    { write: 'x = v + 1' },
+    { write: 'let x = v; x = null' },
+  ]) {
+    const code = compile(input)
+    assert.match(code, /__fictInsertScalarAvailable \? __fictInsertScalar : insert/)
+    assert.match(code, /__fictInsertScalarAvailable \? void 0 : createElement/)
+  }
+
+  for (const input of [
+    ...['null', 'false', '[]', '<i/>', 'read()'].map(init => ({ init })),
+    ...[
+      'x = null',
+      'x ||= false',
+      'x = <i/>',
+      'x = [v]',
+      'x = v()',
+      'if (v) x = v',
+      'return () => { x = v }',
+      '(x as any) = v',
+      '({ x } = v)',
+      '[x] = v',
+      'for (x of v) {}',
+      'x(v)',
+    ].map(write => ({ write })),
+    ...['<svg>{x}</svg>', '<math>{x}</math>', '<textarea>{x}</textarea>'].map(child => ({ child })),
+    { options: { dev: true } },
+    { options: { optimize: false } },
+  ]) {
+    assert.doesNotMatch(compile(input), /__fictInsertScalar/, JSON.stringify(input))
+  }
+})
+
+test('compiled text preserves its marker beside a general child through writes and teardown', async () => {
+  const compiled = await compileAndImport(
+    `
+      import { $state, render } from 'fict'
+      function Mixed() {
+        let value = $state(7n)
+        let other = $state(0)
+        return <button onClick={() => {
+          value++
+          other = other === 0 ? <b>ok</b> : false
+        }}>before {value}<i>after</i>{other}</button>
+      }
+      export function start(host) { return render(() => <Mixed/>, host) }
+    `,
+    'mixed-text',
+    { options: { dev: false, strictGuarantee: true } },
+  )
+  const host = document.body.appendChild(document.createElement('div'))
+  const stop = compiled.start(host)
+  try {
+    const button = host.querySelector('button')
+    const text = button.childNodes[1]
+    const marker = text.nextSibling
+    assert.equal(marker.nodeType, Node.COMMENT_NODE)
+    assert.equal(button.textContent, 'before 7after0')
+    for (const expected of ['before 8afterok', 'before 9after']) {
+      button.click()
+      await flushRuntime()
+      assert.equal(button.textContent, expected)
+      assert.equal(button.childNodes[1], text)
+      assert.equal(text.nextSibling, marker)
+    }
+  } finally {
+    stop()
+    host.remove()
+  }
+  assert.equal(host.childNodes.length, 0)
+})
+
 test('closed template mounts retain literal children and keyed row ownership', async () => {
   const host = document.createElement('div')
   document.body.append(host)

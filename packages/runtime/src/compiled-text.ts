@@ -10,7 +10,7 @@ import { syncSelectValue } from './select-value'
  * Keep the original marker so all other template paths and server ranges stay valid. */
 export function __fictInsertScalar(
   parent: ParentNode & Node,
-  read: () => string | number,
+  read: () => string | number | bigint,
   marker: Node,
 ): void {
   if (claims?.hydrating()) {

@@ -101,7 +101,7 @@ try {
   assert.notEqual(local, table)
   browser = await chromium.launch()
   for (const [name, source, check, limit] of [
-    ['counter', counter, checkCounter, 26_000],
+    ['counter', counter, checkCounter, 10_000],
     ['keyed', local, checkTable, 20_000],
     ['keyed-exported', table, checkTable, 33_000],
   ]) {

@@ -28,6 +28,7 @@ pub(super) type JsxInlineReads = BTreeMap<Location, JsxInlineRead>;
 #[derive(Default)]
 pub(super) struct DerivedReadProofs {
     pub jsx_reads: JsxInlineReads,
+    pub text_children: BTreeSet<Location>,
     pub unused: BTreeSet<BindingId>,
 }
 
@@ -55,10 +56,11 @@ pub(super) fn analyze(
     identities: &SemanticIdentities,
     emit: &EmitProgram,
     creations: &BTreeMap<BindingId, DerivedCreationRewrite>,
+    text_bindings: bool,
 ) -> DerivedReadProofs {
     if !emit.optimize
         || emit.preview
-        || creations.is_empty()
+        || (creations.is_empty() && !text_bindings)
         || identities.has_reserved_name("eval")
     {
         return DerivedReadProofs::default();
@@ -77,8 +79,7 @@ pub(super) fn analyze(
             } = operation
                 && let Some(binding) = function
                     .slots
-                    .iter()
-                    .find(|candidate| candidate.id == *slot)
+                    .get(slot.as_usize())
                     .and_then(|slot| slot.binding)
                 && let Some(span) = origin.primary_span
             {
@@ -106,6 +107,7 @@ pub(super) fn analyze(
             })
             .collect(),
         states,
+        text: text_bindings.then(TextStates::default),
         initial: BTreeSet::new(),
         initialized_at: BTreeMap::new(),
         writes: BTreeMap::new(),
@@ -121,6 +123,20 @@ pub(super) fn analyze(
     };
     collector.visit_program(program);
 
+    let mut proofs = DerivedReadProofs::default();
+    if let Some(text) = collector.text {
+        for (location, binding) in text.children {
+            if text.initial.contains(&binding)
+                && !text.other_writes.contains(&binding)
+                && !collector.invalid.contains(&binding)
+            {
+                proofs.text_children.insert(location);
+            }
+        }
+    }
+    if collector.definitions.is_empty() {
+        return proofs;
+    }
     let mut scalars = collector.initial;
     let mut invalid: VecDeque<_> = collector.invalid.into_iter().collect();
     let mut dependents: BTreeMap<BindingId, BTreeSet<BindingId>> = BTreeMap::new();
@@ -147,7 +163,6 @@ pub(super) fn analyze(
             invalid.extend(users);
         }
     }
-    let mut proofs = DerivedReadProofs::default();
     for (binding, definition) in collector.definitions {
         let references = collector
             .references
@@ -200,7 +215,30 @@ pub(super) fn analyze(
     proofs
 }
 
+/// Only direct reads of a component signal may omit general child insertion.
+/// This is separate from memo inlining: booleans and null are scalar inputs
+/// there, but they remove a JSX child instead of writing a text node.
+#[derive(Default)]
+struct TextStates {
+    initial: BTreeSet<BindingId>,
+    other_writes: BTreeSet<BindingId>,
+    children: Vec<(Location, BindingId)>,
+}
+
+fn produces_text(value: &Expression<'_>) -> bool {
+    match value.get_inner_expression() {
+        Expression::NumericLiteral(_)
+        | Expression::BigIntLiteral(_)
+        | Expression::StringLiteral(_)
+        | Expression::TemplateLiteral(_) => true,
+        Expression::BinaryExpression(binary) => binary.operator.is_arithmetic(),
+        Expression::UnaryExpression(unary) => unary.operator.is_arithmetic(),
+        _ => false,
+    }
+}
+
 struct ProofCollector<'p> {
+    text: Option<TextStates>,
     identities: &'p SemanticIdentities,
     creations: &'p BTreeMap<BindingId, DerivedCreationRewrite>,
     component_roots: BTreeSet<Location>,
@@ -226,12 +264,29 @@ impl ProofCollector<'_> {
         scalar_dependencies(expression, self.identities, &self.states, false)
     }
 
-    fn write(&mut self, identifier: &IdentifierReference<'_>, inputs: Option<Dependencies>) {
+    fn write(
+        &mut self,
+        identifier: &IdentifierReference<'_>,
+        assignment: Option<&AssignmentExpression<'_>>,
+    ) {
         if let Some(binding) = self.identities.binding_for_reference(identifier)
             && self.states.contains_key(&binding)
         {
             self.recognized_writes.insert(location(identifier.span));
-            self.writes.entry(binding).or_default().push(inputs);
+            if let Some(text) = &mut self.text
+                && let Some(assignment) = assignment
+                && !assignment.operator.is_arithmetic()
+                && !produces_text(&assignment.right)
+            {
+                text.other_writes.insert(binding);
+            }
+            if !self.creations.is_empty() {
+                let inputs = match assignment {
+                    Some(assignment) => self.dependencies(&assignment.right),
+                    None => Some(BTreeSet::new()),
+                };
+                self.writes.entry(binding).or_default().push(inputs);
+            }
         }
     }
 }
@@ -298,13 +353,23 @@ impl<'a> Visit<'a> for ProofCollector<'_> {
                     .arguments
                     .first()
                     .and_then(|argument| argument.as_expression())
-                && self
-                    .dependencies(argument)
-                    .is_some_and(|inputs| inputs.is_empty())
             {
-                self.initial.insert(binding);
-                self.initialized_at
-                    .insert(binding, (self.owner, declarator.span.end));
+                if let Some(text) = &mut self.text
+                    && declarator.kind != VariableDeclarationKind::Var
+                    && call.arguments.len() == 1
+                    && produces_text(argument)
+                {
+                    text.initial.insert(binding);
+                }
+                if !self.creations.is_empty()
+                    && self
+                        .dependencies(argument)
+                        .is_some_and(|inputs| inputs.is_empty())
+                {
+                    self.initial.insert(binding);
+                    self.initialized_at
+                        .insert(binding, (self.owner, declarator.span.end));
+                }
             }
             if self.depth == 1
                 && declarator.kind == VariableDeclarationKind::Const
@@ -337,14 +402,14 @@ impl<'a> Visit<'a> for ProofCollector<'_> {
 
     fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {
         if let AssignmentTarget::AssignmentTargetIdentifier(identifier) = &assignment.left {
-            self.write(identifier, self.dependencies(&assignment.right));
+            self.write(identifier, Some(assignment));
         }
         walk::walk_assignment_expression(self, assignment);
     }
 
     fn visit_update_expression(&mut self, update: &UpdateExpression<'a>) {
         if let SimpleAssignmentTarget::AssignmentTargetIdentifier(identifier) = &update.argument {
-            self.write(identifier, Some(BTreeSet::new()));
+            self.write(identifier, None);
         }
         walk::walk_update_expression(self, update);
     }
@@ -391,7 +456,16 @@ impl<'a> Visit<'a> for ProofCollector<'_> {
                         .as_expression()
                         .map(Expression::get_inner_expression)
                 {
-                    self.jsx_reads.insert(location(identifier.span));
+                    let span = location(identifier.span);
+                    if !self.creations.is_empty() {
+                        self.jsx_reads.insert(span);
+                    }
+                    if let Some(text) = &mut self.text
+                        && let Some(binding) = self.identities.binding_for_reference(identifier)
+                        && self.states.contains_key(&binding)
+                    {
+                        text.children.push((span, binding));
+                    }
                 }
             }
         }

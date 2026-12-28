@@ -9,6 +9,7 @@ type Location = (u32, u32);
 #[derive(Default)]
 pub(super) struct Plan {
     enabled: bool,
+    text_children: BTreeSet<Location>,
     untrack: BTreeSet<BindingId>,
     pub(super) leaf_calls: BTreeSet<Location>,
     pub(super) strings: BTreeSet<Location>,
@@ -145,12 +146,14 @@ pub(super) fn analyze(
     emit: &EmitProgram,
     components: &BTreeMap<Location, ComponentRewrite>,
     clones: &BTreeMap<Location, CloneRewrite>,
+    text_children: BTreeSet<Location>,
 ) -> Plan {
     let mut plan = Plan::default();
     if clones.is_empty() || ids.has_reserved_name("eval") {
         return plan;
     }
     plan.enabled = true;
+    plan.text_children = text_children;
     let source = match emit.runtime_family {
         fict_emit::RuntimeFamily::Fict => "fict",
         fict_emit::RuntimeFamily::Runtime => "@fictjs/runtime",
@@ -385,18 +388,42 @@ impl<'a> AstRewriter<'a, '_> {
         true
     }
 
-    // Legacy insert needs its materializer even for primitive text: the
-    // callback also selects strict hydration of the server range.
-    pub(super) fn text_insertion_fallback(&self, create: Expression<'a>) -> Expression<'a> {
+    pub(super) fn insertion_helpers(
+        &mut self,
+        location: Location,
+        namespace: DomNamespace,
+        has_marker: bool,
+        insert: Expression<'a>,
+        create: Expression<'a>,
+    ) -> (Expression<'a>, Expression<'a>) {
+        if self.template_calls.leaf_calls.contains(&location) {
+            return (
+                self.template_method("__fictInsertTemplate", insert),
+                self.template_method("__fictCreateTemplate", create),
+            );
+        }
+        let name = if self.template_calls.strings.contains(&location) {
+            "__fictInsertTemplate"
+        } else if has_marker
+            && namespace == DomNamespace::Html
+            && self.template_calls.text_children.contains(&location)
+        {
+            "__fictInsertScalar"
+        } else {
+            return (insert, create);
+        };
+        // Legacy insert needs its materializer even for primitive text:
+        // the callback also selects strict hydration of the server range.
+        let callee = self.template_method(name, insert);
         let span = create.span();
-        let method = &self.template_calls.methods["__fictInsertTemplate"];
-        Expression::new_conditional_expression(
+        let fallback = Expression::new_conditional_expression(
             span,
-            self.local_ref(span, &method.available),
+            self.local_ref(span, &self.template_calls.methods[name].available),
             self.void_zero(span),
             create,
             &AstBuilder::new(self.allocator),
-        )
+        );
+        (callee, fallback)
     }
 
     // Keep the complete v1 call, including the original closure and argument
@@ -494,4 +521,43 @@ impl<'a> AstRewriter<'a, '_> {
             &builder,
         )
     }
+}
+
+// Unknown children still receive the namespace-aware materializer.
+pub(super) fn insertion_create_callback<'a>(
+    allocator: &'a Allocator,
+    helper: &str,
+    namespace: DomNamespace,
+    parent: &str,
+    span: Span,
+) -> Expression<'a> {
+    let builder = AstBuilder::new(allocator);
+    if namespace == DomNamespace::Html {
+        return Expression::new_identifier(span, allocator.alloc_str(helper), &builder);
+    }
+    let parameter = allocator.alloc_str("__fict_child");
+    let callee = Expression::new_identifier(span, allocator.alloc_str(helper), &builder);
+    let child = Expression::new_identifier(span, parameter, &builder);
+    let mut arguments = ArenaVec::new_in(&allocator);
+    arguments.push(Argument::from(child));
+    if namespace == DomNamespace::Parent {
+        arguments.push(Argument::from(Expression::new_identifier(
+            span,
+            allocator.alloc_str(parent),
+            &builder,
+        )));
+    } else {
+        let namespace = match namespace {
+            DomNamespace::Svg => "svg",
+            DomNamespace::MathMl => "mathml",
+            DomNamespace::MathMlTextIntegration => "mathmlTextIntegration",
+            DomNamespace::MathMlAnnotationXml => "mathmlAnnotationXml",
+            DomNamespace::Html | DomNamespace::Parent => unreachable!(),
+        };
+        arguments.push(Argument::from(Expression::new_string_literal(
+            span, namespace, None, &builder,
+        )));
+    }
+    let body = Expression::new_call_expression(span, callee, NONE, arguments, false, &builder);
+    expression_arrow(allocator, parameter, body, span)
 }
