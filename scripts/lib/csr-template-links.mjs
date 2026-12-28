@@ -65,7 +65,11 @@ export async function verifyTemplateLinks({ vite, fict, root, nativeCompilerPath
   await check(types + direct, 'direct', true)
   await check(types + "import './linked'; " + direct, 'direct', false)
   await check("import './linked'; " + direct, 'direct', false)
-  await check(nested, 'nested', false)
+  // A cached caller must also distinguish a direct template from an
+  // exported component returning a private child, in either direction.
+  await check(nested, 'nested', true)
+  await check(direct, 'direct', true)
+  await check(nested.replace('<Body/>', '<Body key="named"/>'), 'nested', false)
   // A later transform replaces the export, even on a compiler cache hit.
   await check(
     direct,

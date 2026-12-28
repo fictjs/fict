@@ -389,7 +389,8 @@ export interface CompilerStats {
 /** @internal Valid only for this emitted module and a matching standalone render. */
 export interface TemplateExports {
   runtime: 'fict' | '@fictjs/runtime'
-  names: string[]
+  /** Number of unkeyed component returns before the HTML template, by export name. */
+  depths: Record<string, number>
 }
 
 export interface CompileResult {

@@ -19,7 +19,7 @@ pub(super) struct Plan {
     pub(super) render_views: BTreeSet<Location>,
     pub(super) html_roots: BTreeSet<Location>,
     guarded_roots: BTreeSet<Location>,
-    pub(super) exports: BTreeSet<String>,
+    pub(super) exports: BTreeMap<String, u32>,
     runtime: Option<String>,
     methods: BTreeMap<&'static str, Method>,
 }
@@ -291,6 +291,13 @@ pub(super) fn analyze(
     let uses = ids.reference_counts();
     let writes = ids.written_bindings();
     let mut local = BTreeMap::new();
+    let mut parents = BTreeMap::<_, Vec<_>>::new();
+    let mut default_child = None;
+    let mut proven: Vec<_> = links
+        .imports
+        .iter()
+        .map(|(&id, &depth)| (id, depth, None))
+        .collect();
     for stmt in &program.body {
         if links.default_expression
             && let Statement::ExportDefaultDeclaration(export) = stmt
@@ -299,16 +306,17 @@ pub(super) fn analyze(
                 oxc::ast::ast::ExportDefaultDeclarationKind::FunctionDeclaration(f)
                     if f.id.is_none() =>
                 {
-                    template_root(f, clones)
+                    function_result(f)
                 }
-                value => value
-                    .as_expression()
-                    .and_then(expression_result)
-                    .and_then(|result| html_template(result, clones)),
+                value => value.as_expression().and_then(expression_result),
             };
-            if let Some(root) = root {
-                plan.exports.insert("default".to_owned());
-                plan.guarded_roots.insert(root);
+            if let Some(value) = root {
+                if let Some(root) = html_template(value, clones) {
+                    plan.exports.insert("default".to_owned(), 0);
+                    plan.guarded_roots.insert(root);
+                } else if let Expression::JSXElement(el) = value.get_inner_expression() {
+                    default_child = renders.component(el);
+                }
             }
             continue;
         }
@@ -320,26 +328,42 @@ pub(super) fn analyze(
         }
         let closed = !links.exports.contains_key(&binding) && stmt.as_declaration().is_some();
         let root = html_template(result, clones);
-        if closed
-            && !renders.calls.is_empty()
-            && let Expression::JSXElement(el) = result.get_inner_expression()
-        {
+        let Expression::JSXElement(el) = result.get_inner_expression() else {
+            continue;
+        };
+        if closed && !renders.calls.is_empty() {
             local.insert(binding, (el.as_ref(), root));
         }
-        let Some(root) = root else { continue };
-        if let Some(names) = links.exports.get(&binding) {
-            plan.exports.extend(names.iter().cloned());
-            plan.guarded_roots.insert(root);
+        if root.is_some() {
+            proven.push((binding, 0, root));
+        } else if let Some(child) = renders.component(el) {
+            parents.entry(child).or_default().push(binding);
         }
+    }
+    // Each declaration has a single result. Walk back from verified templates
+    // once per edge. Cycles without an endpoint never enter the worklist.
+    while let Some((binding, depth, leaf)) = proven.pop() {
         if let Some(calls) = renders.calls.get(&binding) {
-            plan.mount(calls, 0);
-            // A fresh render transaction always starts in the standalone
-            // namespace. Other uses of the same function may still be foreign.
-            if closed && uses.get(&binding) == Some(&calls.len()) {
-                plan.html_roots.insert(root);
-            } else {
+            plan.mount(calls, depth);
+            plan.guarded_roots.extend(leaf);
+        }
+        // A published contract must end in this module. Imported proofs may
+        // specialize a mount but cannot certify another module's exports.
+        if let Some(root) = leaf {
+            if let Some(names) = links.exports.get(&binding) {
+                plan.exports
+                    .extend(names.iter().cloned().map(|name| (name, depth)));
                 plan.guarded_roots.insert(root);
             }
+            if default_child == Some(binding) {
+                plan.exports.insert("default".to_owned(), depth + 1);
+                plan.guarded_roots.insert(root);
+            }
+        }
+        if let Some(callers) = parents.remove(&binding)
+            && let Some(next) = depth.checked_add(1)
+        {
+            proven.extend(callers.into_iter().map(|caller| (caller, next, leaf)));
         }
     }
     forwarded::extend(

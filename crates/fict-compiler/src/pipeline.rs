@@ -525,7 +525,7 @@ fn compile_normalized_inner(request: NormalizedCompileRequest) -> CompileResult 
     } else if !result.metadata_incomplete && !output.template_exports.is_empty() {
         result.template_exports = Some(crate::TemplateExports {
             runtime: runtime.to_owned(),
-            names: output.template_exports,
+            depths: output.template_exports,
         });
     }
     attach_explain_if_requested(&mut result, &request, &source_events, &helpers);

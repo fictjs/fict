@@ -515,7 +515,7 @@ test('verified local component returns mount in order with or without the templa
   }
 })
 
-test('escaping, ambiguous and non-literal component returns keep ordinary mounts', () => {
+test('shared forwarders keep their guards and ambiguous component returns keep ordinary mounts', () => {
   const leaf = 'function View() { return <button/> }'
   const local = 'function App() { return <View/> }' + leaf
   const compile = (body, options, expected = []) => {
@@ -540,11 +540,18 @@ test('escaping, ambiguous and non-literal component returns keep ordinary mounts
   for (const source of [
     'export ' + local,
     local + '; export { View }',
-    local + '; View = () => null',
-    local + '; function replace(){ [App] = [() => null] }',
     local + '; const another = View',
     local + '; function Other() { return <math><View/></math> }',
     local + '; function Other() { return <svg><App/></svg> }',
+  ]) {
+    const code = compile(source)
+    assert.match(code, /__fictRenderTemplateChain\(1\)/, source)
+    assert.match(code, /__fictElementNamespaceMatches/, source)
+    assert.match(code, /__fictVNodeSlot/, source)
+  }
+  for (const source of [
+    local + '; View = () => null',
+    local + '; function replace(){ [App] = [() => null] }',
     'function App(){return <View/>} function View(){return <App/>}',
     'function App(){if (skip) return null; return <View/>}' + leaf,
     'const App = () => <View key="id"/>;' + leaf,
@@ -665,7 +672,7 @@ test('only proven text values pass through an unaliased accessor to scalar inser
   }
 })
 
-test('only direct standalone HTML exports carry build-local template information', () => {
+test('only verified standalone HTML exports carry build-local template information', () => {
   const compile = (code, options = {}, moduleKind = 'module') => {
     const result = binding.transformSync({ code, filename: '/view.tsx', options, moduleKind })
     assert.deepEqual(result.diagnostics, [], code)
@@ -673,17 +680,35 @@ test('only direct standalone HTML exports carry build-local template information
   }
   const declaration = 'function View() { return <b>ok</b> }'
   const view = compile(declaration + '; export { View as Label }; export default View')
-  assert.deepEqual(view.templateExports, { runtime: 'fict', names: ['Label', 'default'] })
+  assert.deepEqual(view.templateExports, { runtime: 'fict', depths: { Label: 0, default: 0 } })
   assert.match(view.code, /__fictElementNamespaceMatches/)
   assert.deepEqual(view.moduleMetadata.exports, {})
   for (const expr of ['() => <b/>', 'function () { return <b/> }', declaration]) {
-    assert.deepEqual(compile('export default ' + expr).templateExports?.names, ['default'])
+    assert.deepEqual(compile('export default ' + expr).templateExports?.depths, { default: 0 })
+  }
+  for (const expr of [
+    '() => <Outer/>',
+    'function () { return <Outer/> }',
+    'function App() { return <Outer/> }',
+  ]) {
+    const result = compile(`${declaration}
+      export { View as Label }
+      export const Outer = () => <View/>
+      export default ${expr}`)
+    assert.deepEqual(result.templateExports?.depths, { Label: 0, Outer: 1, default: 2 })
+    assert.match(result.code, /__fictElementNamespaceMatches/)
+    assert.match(result.code, /__fictVNodeSlot/)
   }
   for (const code of [
     'export let View = () => <b/>',
     'export function View(){ if (hidden) return null; return <b/> }',
     'export function View(){ return <svg/> }',
     'export function View(){ return <Child/> }',
+    'export function View(){ return <Child/> } function Child(){return <View/>}',
+    declaration + '; export default () => <View key="id"/>',
+    declaration + '; export default () => <View {...props}/>',
+    declaration + '; export default () => <View/>; View = () => null',
+    declaration + '; export default () => condition ? <View/> : null',
     'export { View } from "./other"',
     'export ' + declaration + '; View = () => null',
     'export ' + declaration + '; function replace(){ eval("View = null") }',
@@ -782,7 +807,26 @@ test('imported template mounts require matching resolution, bindings and runtime
       compile(source + chain + '; function Icon(){return <svg><Label/></svg>}'),
       /__fictRenderTemplateChain\(2\)/,
     )
+    const shared = compile(source + chain + '; export { Middle }')
+    assert.match(shared, /__fictRenderTemplateChain\(2\)/)
+    assert.match(shared, /__fictVNodeSlot/)
+    assert.match(
+      compile(source + chain, {
+        templateImports: { './view': { runtime: 'fict', depths: { View: 2, default: 2 } } },
+      }),
+      /__fictRenderTemplateChain\(4\)/,
+    )
   }
+  // A proof from another producer can justify a mount in this module,
+  // but must never escape through a re-export or another wrapper.
+  const relay = binding.transformSync({
+    filename: '/relay.tsx',
+    code: named + 'export { Label }; export function Relay() { return <Label/> }',
+    metadata: [dependency],
+    options: { templateImports: { './view': producer.templateExports } },
+  })
+  assert.deepEqual(relay.diagnostics, [])
+  assert.equal(relay.templateExports, undefined)
   for (const source of [
     named + 'function local(Label) { ' + render + '}',
     named + 'function local(mount) { ' + render + '}',
@@ -795,7 +839,6 @@ test('imported template mounts require matching resolution, bindings and runtime
     named + 'mount(() => <Label __fictSlot={1}/>, host)',
     named + 'mount(() => <Label>child</Label>, host)',
     named + chain.replace('title="text"', 'key="a"'),
-    named + chain + '; export { Middle }',
     named + chain + '; Middle = () => null',
     named + chain.replace('Middle(){', 'Middle(Label){'),
     'import { Other as Label } from "./view"; ' + render,
@@ -807,7 +850,7 @@ test('imported template mounts require matching resolution, bindings and runtime
     { dev: true },
     { fineGrainedDom: false },
     { templateImports: {} },
-    { templateImports: { './view': { runtime: '@fictjs/runtime', names: ['View'] } } },
+    { templateImports: { './view': { runtime: '@fictjs/runtime', depths: { View: 0 } } } },
     { typescript: { rewriteImportExtensions: true } },
   ]) {
     assert.doesNotMatch(compile(named + render, options), /__fictRenderTemplate/)
@@ -840,8 +883,16 @@ test('standalone mounts of shared templates preserve foreign uses and independen
   const html = 'http://www.w3.org/1999/xhtml'
   const svg = 'http://www.w3.org/2000/svg'
   const math = 'http://www.w3.org/1998/Math/MathML'
-  for (const dev of [true, false]) {
-    const { single, mixed } = await compileAndImport(source, 'shared-root', { options: { dev } })
+  const wrapper = source.replace(
+    'export function Link()',
+    'export function Link() { return <Inner/> } function Inner()',
+  )
+  for (const [input, dev] of [
+    [source, true],
+    [source, false],
+    [wrapper, false],
+  ]) {
+    const { single, mixed } = await compileAndImport(input, 'shared-root', { options: { dev } })
     const first = document.createElement('div')
     const second = document.createElement('div')
     document.body.append(first, second)

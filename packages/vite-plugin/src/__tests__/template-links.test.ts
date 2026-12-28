@@ -8,7 +8,7 @@ const importer = '/src/main.tsx'
 const view = '/src/view.tsx'
 const api = '/node_modules/@fictjs/runtime/dist/index.js'
 const helpers = '/node_modules/@fictjs/runtime/dist/internal.js'
-const proof: TemplateExports = { runtime: '@fictjs/runtime', names: ['View'] }
+const proof: TemplateExports = { runtime: '@fictjs/runtime', depths: { View: 0 } }
 const source = 'export function View() { return template("a b") }'
 
 function fixture() {

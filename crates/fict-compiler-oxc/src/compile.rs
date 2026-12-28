@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use fict_diagnostics::{
@@ -68,7 +68,7 @@ pub struct OxcCompileOptions {
 /// Direct ESM bindings from the current application graph, never package metadata.
 #[derive(Default)]
 pub struct OxcTemplateLinks {
-    pub imports: BTreeSet<fict_hir::BindingId>,
+    pub imports: BTreeMap<fict_hir::BindingId, u32>,
     pub exports: BTreeMap<fict_hir::BindingId, Vec<String>>,
     pub default_expression: bool,
 }
@@ -84,8 +84,8 @@ pub struct OxcCompileOutput {
     pub handler_artifacts: Vec<OxcHandlerArtifact>,
     /// Runtime helper keys whose imports remain in the emitted module.
     pub runtime_helpers: Vec<String>,
-    /// Direct exports whose standalone invocations produce a DOM template.
-    pub template_exports: BTreeSet<String>,
+    /// Export name to unkeyed component depth before reaching a standalone DOM template.
+    pub template_exports: BTreeMap<String, u32>,
     /// Opt-in source/EmitIR/final-output trace; syntax-only and failed output omit it.
     pub reactive_graph: Option<crate::OxcReactiveGraph>,
     /// Owned structured diagnostics.
@@ -274,7 +274,7 @@ fn compile_syntax(
         source_map_json: generated.map.map(|map| map.to_json_string()),
         handler_artifacts: Vec::new(),
         runtime_helpers: Vec::new(),
-        template_exports: BTreeSet::new(),
+        template_exports: BTreeMap::new(),
         reactive_graph: None,
         diagnostics: sorted(diagnostics),
     }
@@ -451,7 +451,7 @@ pub(crate) fn failed_output(diagnostics: Vec<Diagnostic>) -> OxcCompileOutput {
         source_map_json: None,
         handler_artifacts: Vec::new(),
         runtime_helpers: Vec::new(),
-        template_exports: BTreeSet::new(),
+        template_exports: BTreeMap::new(),
         reactive_graph: None,
         diagnostics: sorted(diagnostics),
     }

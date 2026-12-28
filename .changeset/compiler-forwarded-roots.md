@@ -2,4 +2,4 @@
 '@fictjs/compiler': patch
 ---
 
-Recognize local components that return another unkeyed component on the way to an HTML template. Shared, mutable or ambiguous calls keep the general renderer, as do runtimes without the new helper.
+Recognize unkeyed component chains that lead to an HTML template, including named and default exports in the same application build. Shared components keep their namespace checks. Mutable or ambiguous calls and older runtimes keep the general renderer.

@@ -89,7 +89,7 @@ export class TemplateLinks {
   }
 
   record(id: string, environment: object, code: string, exports?: TemplateExports) {
-    if (exports?.names.length && !this.cycles.has(id)) {
+    if (exports?.depths && Object.keys(exports.depths).length && !this.cycles.has(id)) {
       this.producers.set(id, { environment, code, exports })
     } else this.producers.delete(id)
   }
@@ -108,7 +108,7 @@ export class TemplateLinks {
         continue
       const producer = this.producers.get(resolvedId)
       if (!producer || producer.environment !== ctx.environment) continue
-      const { runtime, names } = producer.exports
+      const { runtime, depths } = producer.exports
       if (!dependencies.some(dep => dep.request === runtime)) continue
 
       const resolved = await ctx.resolve(request, id, { skipSelf: true })
@@ -125,7 +125,7 @@ export class TemplateLinks {
         info.id !== resolvedId ||
         info.isExternal ||
         info.syntheticNamedExports ||
-        !names.every(name => info.exports?.includes(name)) ||
+        !Object.keys(depths).every(name => info.exports?.includes(name)) ||
         !sameOutput(ctx, producer.code, info.code)
       )
         continue

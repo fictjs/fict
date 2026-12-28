@@ -181,6 +181,12 @@ export async function verifySharedCounters(setup, example) {
     render(() => <App/>, document.getElementById('main')!)
   `
   await verify(setup, 'imported-chain', forwarded, checkCounter, 10_000)
+  await writeFile(
+    path.join(setup.root, 'wrapper.tsx'),
+    view.replace('export function Counter', 'function Button') +
+      'export function Counter() { return <Button /> }',
+  )
+  await verify(setup, 'exported-chain', entry.replace('./view', './wrapper'), checkCounter, 10_000)
   await verify(setup, 'counter-basic', example, page => checkCounter(page, 2), 12_000, [
     'current 0',
     'prev 0',

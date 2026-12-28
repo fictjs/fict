@@ -1,5 +1,5 @@
-//! Each local forwarder must be private to the chain. A verified imported
-//! endpoint can have other callers and keeps its own namespace and prop checks.
+//! Only private chains can drop namespace guards and specialize props.
+//! Shared chains keep ordinary VNode returns, including reconciliation sites.
 use super::*;
 
 type LocalRoots<'p, 'a> = BTreeMap<BindingId, (&'p JSXElement<'a>, Option<Location>)>;
@@ -9,15 +9,18 @@ pub(super) fn extend(
     renders: &Renders<'_>,
     uses: &BTreeMap<BindingId, usize>,
     local: &LocalRoots<'_, '_>,
-    imported: &BTreeSet<BindingId>,
+    imported: &BTreeMap<BindingId, u32>,
     emit: &EmitProgram,
     text: &BTreeSet<BindingId>,
 ) {
     let mut parents = BTreeMap::new();
     'roots: for (&root, calls) in &renders.calls {
+        if !plan.render_calls.contains_key(&calls[0].0) {
+            continue;
+        }
         let mut binding = root;
         let mut chain = Vec::<&JSXElement>::new();
-        while !imported.contains(&binding) {
+        while !imported.contains_key(&binding) {
             // A cycle also violates single use: either a repeated incoming
             // edge or a reference to the render root outside its mount.
             let expected = if chain.is_empty() { calls.len() } else { 1 };
@@ -28,10 +31,10 @@ pub(super) fn extend(
                 continue 'roots;
             };
             if let Some(leaf) = template {
-                let Some(&parent) = chain.last() else {
-                    continue 'roots;
-                };
-                parents.insert(leaf, parent);
+                if let Some(&parent) = chain.last() {
+                    parents.insert(leaf, parent);
+                }
+                plan.guarded_roots.remove(&leaf);
                 plan.html_roots.insert(leaf);
                 break;
             }
@@ -41,7 +44,6 @@ pub(super) fn extend(
             chain.push(el);
             binding = child;
         }
-        plan.mount(calls, chain.len() as u32);
         plan.render_views
             .extend(chain.into_iter().map(|e| (e.span.start, e.span.end)));
     }

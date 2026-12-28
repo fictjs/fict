@@ -1,6 +1,6 @@
 //! Production render contracts are valid only for the matching build output.
 //! They are independent of reactive exports and never follow metadata barrels.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fict_compiler_oxc::OxcTemplateLinks;
 use fict_hir::{
@@ -16,7 +16,7 @@ use crate::NormalizedCompileRequest;
 #[serde(deny_unknown_fields)]
 pub struct TemplateExports {
     pub runtime: String,
-    pub names: BTreeSet<String>,
+    pub depths: BTreeMap<String, u32>,
 }
 
 pub(crate) fn links(
@@ -68,11 +68,12 @@ pub(crate) fn links(
             ImportedName::Default => "default",
             _ => continue,
         };
-        if facts
+        if let Some(depth) = facts
             .get(&import.source)
-            .is_some_and(|e| e.runtime == runtime && e.names.contains(name))
+            .filter(|e| e.runtime == runtime)
+            .and_then(|e| e.depths.get(name))
         {
-            links.imports.insert(binding.id);
+            links.imports.insert(binding.id, *depth);
         }
     }
     links
