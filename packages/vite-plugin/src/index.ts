@@ -38,12 +38,12 @@ import {
   type NativeCompilerBinding,
   type NativeCompilerInfo,
 } from '@fictjs/compiler/native'
-import remapping, { type SourceMapInput as RemappingSourceMapInput } from '@jridgewell/remapping'
 import MagicString from 'magic-string'
 import type * as TS from 'typescript'
 import { createFilter, transformWithEsbuild, type ResolvedConfig, type TransformResult } from 'vite'
 
 import { createVitePluginCacheFingerprint } from './cache-fingerprint'
+import { composeEditMap } from './edit-map'
 import { affectsFictImporter } from './hot-update'
 import { typeFacts, type TypeFacts } from './type-facts'
 
@@ -5844,27 +5844,7 @@ function consumeStructuredHandlerArtifacts(
     throw new Error('[fict] Rust output contains an unclaimed compiler artifact placeholder.')
   }
 
-  const editMap = JSON.parse(
-    edited
-      .generateMap({
-        hires: true,
-        includeContent: true,
-        source: sourceModule,
-      })
-      .toString(),
-  ) as RawSourceMap
-  const map = inputSourceMap
-    ? (JSON.parse(
-        remapping(
-          [
-            editMap as unknown as RemappingSourceMapInput,
-            inputSourceMap as unknown as RemappingSourceMapInput,
-          ],
-          () => null,
-          { excludeContent: false },
-        ).toString(),
-      ) as RawSourceMap)
-    : editMap
+  const map = composeEditMap(edited, sourceModule, inputSourceMap)
   for (const item of pending) {
     handlerRegistry.set(item.handlerId, {
       sourceModule,
