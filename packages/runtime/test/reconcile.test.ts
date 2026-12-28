@@ -25,6 +25,23 @@ describe('reconcileArrays', () => {
   // Helper to create text nodes
   const createNodes = (texts: string[]): Text[] => texts.map(t => document.createTextNode(t))
 
+  it.each([false, true])('leaves an adopted sibling at its new parent (reorder=%s)', reorder => {
+    const destination = document.createElement('div')
+    const previous = createNodes(['first', 'adopted', 'left', 'right'])
+    const adopted = previous[1]!
+    parent.append(...previous)
+    const detach = parent.removeChild.bind(parent)
+    parent.removeChild = node => {
+      const result = detach(node)
+      if (node.isSameNode(previous[0]!)) destination.append(adopted)
+      return result
+    }
+    const next = reorder ? previous.slice(2).reverse() : []
+    reconcileArrays(parent, previous, next)
+    expect(destination.firstChild).toBe(adopted)
+    expect(parent.textContent).toBe(reorder ? 'rightleft' : '')
+  })
+
   it('reapplies a controlled select after replacing, removing or inserting an option', () => {
     const select = document.createElement('select')
     const [a, b, c, d] = [new Option('a'), new Option('b'), new Option('c'), new Option('d')]

@@ -30,13 +30,14 @@ export function reconcileRange(
 
   // After trimming, a lone replacement cannot be the removed node.
   // Pure removals and single inserts also have no ordering to compute.
+  // Disposal releases the new order. Finish removing the obsolete nodes
+  // from this parent, even when a disconnect callback disposed the owner.
   if (start === end || (end === start + 1 && oldEnd <= end)) {
     for (let i = start; i < oldEnd; i++) {
       const child = previous[i]!
-      child.parentNode?.removeChild(child)
-      if (disposed()) return
+      if (child.parentNode === parent) parent.removeChild(child)
     }
-    if (start < end) moveChildBefore(parent, next[start]!, anchor, disposed)
+    if (start < end && !disposed()) moveChildBefore(parent, next[start]!, anchor, disposed)
   } else if (start === oldEnd) {
     // Keep the insertion range stable even if a DOM callback mutates next.
     const added = next.slice(start, end)
@@ -47,9 +48,9 @@ export function reconcileRange(
     const before = fragment ? null : anchor
     for (let i = 0; i < added.length; i++) {
       moveChildBefore(host, added[i]!, before, disposed)
-      if (!fragment && disposed()) return
+      if (disposed()) return
     }
-    if (fragment && !disposed()) parent.insertBefore(fragment, anchor)
+    if (fragment) parent.insertBefore(fragment, anchor)
   } else {
     reorderRange(parent, previous, next, start, oldEnd, end, anchor, disposed)
   }
@@ -76,8 +77,7 @@ function reorderRange(
     const node = previous[i]!
     const position = positions.get(node)
     if (position === undefined) {
-      node.parentNode?.removeChild(node)
-      if (disposed()) return
+      if (node.parentNode === parent) parent.removeChild(node)
       continue
     }
     // Keep the smallest destination index at each subsequence length.
@@ -98,10 +98,8 @@ function reorderRange(
   for (let i = end - 1; i >= start; i--) {
     const child = next[i]!
     if (i === retained) retained = predecessors[i - start]
-    else {
-      moveChildBefore(parent, child, anchor, disposed)
-      if (disposed()) return
-    }
+    else if (disposed()) return
+    else moveChildBefore(parent, child, anchor, disposed)
     anchor = child
   }
 }

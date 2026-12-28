@@ -13,6 +13,71 @@ import type { FictNode, FictVNode } from '../src/types'
 import { dynamic } from './compiled-child'
 
 describe('VNode reconciliation', () => {
+  it.each(
+    ['child', 'insert'].flatMap(mode =>
+      ['move', 'detach', 'cleanup'].map(phase => ({ mode, phase })),
+    ),
+  )('owns split VNode ranges during $mode disposal on $phase', ({ mode, phase }) => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const parent = document.createElement('div')
+    const before = document.createTextNode('before')
+    const after = document.createTextNode('after')
+    const ids = createSignal([1, 2, 3, 4])
+    const stopped: number[] = []
+    const mounted: number[] = []
+    function Field({ id }: { id: number }) {
+      onMount(() => {
+        mounted.push(id)
+      })
+      onCleanup(() => {
+        stopped.push(id)
+        if (phase === 'cleanup' && id === 2) stop()
+      })
+      return document.createElement('input')
+    }
+    const view = () => ids().map(id => ({ type: Field, key: id, props: { id } }))
+    const stop = render(() => {
+      parent.append(before)
+      if (mode === 'child') createChildBinding(parent, view, createElement)
+      else insert(parent, view, createElement)
+      parent.append(after)
+      return parent
+    }, host)
+    try {
+      Object.defineProperty(parent, 'moveBefore', { value: undefined })
+      const move = parent.insertBefore.bind(parent)
+      const detach = parent.removeChild.bind(parent)
+      let count = 0
+      let connected = true
+      if (phase === 'detach')
+        parent.removeChild = node => {
+          const result = detach(node)
+          if (connected) {
+            connected = false
+            stop()
+          }
+          return result
+        }
+      parent.insertBefore = (node, anchor) => {
+        count++
+        const result = move(node, anchor)
+        if (phase === 'move') stop()
+        return result
+      }
+      batch(() => ids(phase === 'move' ? [4, 5, 3, 1, 2] : [4, 5]))
+      expect(count).toBe(phase === 'move' ? 1 : 0)
+      expect(host.childNodes).toHaveLength(0)
+      expect(parent.childNodes).toHaveLength(2)
+      expect(parent.firstChild).toBe(before)
+      expect(parent.lastChild).toBe(after)
+      expect(mounted).toEqual([1, 2, 3, 4])
+      expect(stopped.sort()).toEqual([1, 2, 3, 4, 5])
+    } finally {
+      stop()
+      host.remove()
+    }
+  })
+
   it('retains the child writer across mixed VNode and spread layer disposal', () => {
     const host = document.createElement('div')
     const title = createSignal('before')

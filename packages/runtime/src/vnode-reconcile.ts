@@ -13,7 +13,7 @@ import {
 } from './lifecycle'
 import { currentNodes, removeNodes, takeNodes, toNodeArray } from './node-ops'
 import { __fictProp, createPropsProxy } from './props'
-import reconcileArrays from './reconcile'
+import { reconcileRange } from './reconcile'
 import { tryRollback } from './rollback'
 import { batch } from './scheduler'
 import { syncSelectValue } from './select-value'
@@ -140,6 +140,8 @@ export function createVNodeReconciler(
 ) {
   let blocks: Block[] = []
   let disposed = false
+  const isDisposed = () => disposed
+  let moving: Node[] | undefined
   const mount = (vnode: FictVNode): Block => {
     const root = createRootContext(hostRoot)
     const evaluationRoot = currentRoot
@@ -324,8 +326,10 @@ export function createVNodeReconciler(
             }
           }
         }
-        if (disposed) return
+        // A cleanup can dispose the owner. Its new blocks are already
+        // gone, but reconciliation must still detach the obsolete ones.
         for (const [block, vnode] of plan.updates) {
+          if (disposed) break
           block.vnode = vnode
           block.value!(vnode)
           // Advance the lazy signal even when this component has no prop
@@ -334,7 +338,7 @@ export function createVNodeReconciler(
         }
         // Retained ranges already own their current contents. With no mounts
         // or removals there is no need to walk those subtrees to diff them.
-        if (parent && !hydrating && stable) syncSelectValue(parent)
+        if (parent && !hydrating && stable && !disposed) syncSelectValue(parent)
         if (parent && previousNodes) {
           // A teardown can move a child between the snapshot and the commit.
           retainAttached(previousNodes, parent)
@@ -342,9 +346,15 @@ export function createVNodeReconciler(
           const nextNodes: Node[] = []
           for (const block of blocks) appendCurrentNodes(block, nextNodes)
           nextNodes.push(marker)
-          reconcileArrays(parent, previousNodes, nextNodes)
+          moving = nextNodes
+          try {
+            reconcileRange(parent, previousNodes, nextNodes, isDisposed)
+          } finally {
+            moving = undefined
+          }
         }
         for (const block of plan.created) {
+          if (disposed) break
           try {
             const boundary = block.root!.mountBoundary!
             boundary.shouldDefer = allowMount
@@ -361,6 +371,18 @@ export function createVNodeReconciler(
       const current = blocks
       blocks = []
       disposed = true
+      // Between host moves a block's markers can be in different parents.
+      // Use the order captured before moving. Fixed values retain their
+      // own ownership records. The caller owns the trailing marker.
+      if (moving) {
+        let offset = 0
+        for (const block of current) {
+          if (block.nodes) continue
+          const start = moving.indexOf(block.start!, offset)
+          offset = moving.indexOf(block.end!, start) + 1
+          block.nodes = moving.slice(start, offset)
+        }
+      }
       disposeBlocks(current)
     },
   }
