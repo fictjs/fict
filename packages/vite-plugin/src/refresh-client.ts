@@ -22,6 +22,7 @@ interface Instance {
   signals: Map<string, Read>
   saved?: Map<string, unknown> | undefined
   mount: ReturnType<Internal['createSignal']>
+  root?: Element | undefined
 }
 
 interface Entry {
@@ -89,7 +90,9 @@ function createEntry(
         registry.rendering.set(ctx, instance)
         instance.signals.clear()
         try {
-          return render(props)
+          const result = render(props)
+          instance.root = result instanceof Element ? result : undefined
+          return result
         } catch (error) {
           registry.blocked = true
           throw error
@@ -120,6 +123,54 @@ function snapshot(instance: Instance): Map<string, unknown> | undefined {
     values.set(name, value)
   }
   return values
+}
+
+function textControl(node: Element | null): node is HTMLInputElement | HTMLTextAreaElement {
+  return node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement
+}
+
+// Restore the cursor only within the same instance. No DOM value is copied
+// into the replacement. State must already have restored the field's value.
+function captureSelection(instance: Instance) {
+  const root = instance.root
+  if (!root?.isConnected) return
+  const doc = root.ownerDocument
+  const active = doc.activeElement
+  if (!textControl(active) || !root.contains(active)) return
+  const { id, name, type, value, selectionStart, selectionEnd, selectionDirection } = active
+  if (selectionStart === null || selectionEnd === null) return
+
+  function uniqueField(container: Element) {
+    let match: HTMLInputElement | HTMLTextAreaElement | undefined
+    const fields = textControl(container)
+      ? [container]
+      : container.querySelectorAll('input,textarea')
+    for (const field of fields) {
+      if (!textControl(field) || field.id !== id || field.name !== name || field.type !== type)
+        continue
+      if (match) return
+      match = field
+    }
+    return match
+  }
+
+  if (uniqueField(root) !== active) return
+  return () => {
+    const next = instance.root
+    if (
+      !next?.isConnected ||
+      next.ownerDocument !== doc ||
+      active.isConnected ||
+      doc.activeElement !== doc.body
+    )
+      return
+    const field = uniqueField(next)
+    if (!field || field.value !== value) return
+    field.focus({ preventScroll: true })
+    // A focus handler can replace the field, change its type or edit it.
+    if (doc.activeElement === field && field.type === type && field.value === value)
+      field.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? undefined)
+  }
 }
 
 export function prepare(
@@ -176,12 +227,14 @@ export function prepare(
       // Read all live values before replacing any instance. Never share an old
       // signal, effect, callback, memo or hook context with the next revision.
       const pending = new Map<Instance, Map<string, unknown>>()
+      let restoreSelection: (() => void) | undefined
       for (const entry of updates.keys()) {
         for (const instance of entry.instances) {
           if (instance.signals.size !== entry.stateCount) return location.reload()
           const values = runtime.untrack(() => snapshot(instance))
           if (!values) return location.reload()
           pending.set(instance, values)
+          restoreSelection ??= captureSelection(instance)
         }
       }
       // A normal replacement prepares the next tree before disposing its
@@ -201,6 +254,7 @@ export function prepare(
         }
       })
       updates.clear()
+      restoreSelection?.()
     },
   }
 }

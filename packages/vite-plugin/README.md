@@ -202,8 +202,10 @@ export function Counter() {
 The plugin checks compiler-generated state slots and the rendered element
 structure. A compatible edit remounts the edited leaf with fresh handlers,
 memos and effects. Cleanup runs before the next setup. Bind form values to
-component state. Browser-owned values such as uncontrolled inputs, selection
-and focus may reset when that leaf remounts.
+component state. For an input or textarea in a single DOM root, the client
+tries to restore focus and selection when the type, name, ID and value still
+match a unique field. It respects focus set by mount hooks. It never copies
+the old DOM value, so uncontrolled edits may be lost.
 
 The first version covers named function declarations and capitalized
 `const` functions with direct, unconditional local `$state` declarations,

@@ -201,9 +201,24 @@ try {
     .replace('Count: ', 'Total: ')
     .replace('"v1"', '"v2"')
     .replace("'red'", "'blue'")
+  await control.evaluate(field => {
+    field.focus()
+    field.setSelectionRange(1, 4, 'backward')
+  })
   await edit(formPath, styled)
   await page.locator('#a.v2 button', { hasText: 'Total: 2' }).waitFor()
   assert.equal(await page.locator('#a').evaluate(el => el.style.color), 'blue')
+  assert.deepEqual(
+    await page
+      .locator('#a input')
+      .evaluate(field => [
+        document.activeElement === field,
+        field.selectionStart,
+        field.selectionEnd,
+        field.selectionDirection,
+      ]),
+    [true, 1, 4, 'backward'],
+  )
   assert.deepEqual(await page.evaluate(() => window.receivers.splice(0)), [
     'undefined',
     'undefined',
@@ -221,6 +236,32 @@ try {
     }
     assert.ok(log.indexOf('dispose:' + id) < log.indexOf('mount:' + id))
   }
+
+  // A different field must not inherit focus or selection.
+  const named = styled.replace('<input value=', '<input name="query" value=')
+  await edit(formPath, named)
+  await page.locator('#a input[name=query]').waitFor()
+  assert.equal(await page.locator('input:focus').count(), 0)
+  // Never copy an uncommitted DOM edit into the new input.
+  await page.locator('#a input').evaluate(field => {
+    field.focus()
+    field.value = 'uncommitted'
+  })
+  await edit(formPath, named.replace('"v2"', '"v3"'))
+  await page.locator('#a.v3 input').waitFor()
+  assert.equal(await page.locator('input:focus').count(), 0)
+  assert.deepEqual(await read(), before)
+  // Respect a focus change made by the new revision's mount hook.
+  await page.locator('#a input').focus()
+  await edit(
+    formPath,
+    named.replace(
+      'window.receivers.push',
+      'document.getElementById("badge")!.focus(); window.receivers.push',
+    ),
+  )
+  await page.locator('#badge:focus').waitFor()
+  assert.deepEqual(await read(), before)
 
   await edit(formPath, styled.replace('let draft =', 'let draft +'))
   await page.waitForFunction(() => !!document.querySelector('vite-error-overlay'))
@@ -301,6 +342,9 @@ try {
   )
 
   assert.deepEqual(notifications, [
+    'update',
+    'update',
+    'update',
     'update',
     'update',
     'update',
