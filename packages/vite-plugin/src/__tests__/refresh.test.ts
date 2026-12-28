@@ -374,6 +374,55 @@ describe('Vite refresh adapter', () => {
     }
   })
 
+  it('serves uncached results only to downloads of the checked notification', async () => {
+    const hmr = new StatePreservingHmr()
+    const file = {
+      file: filename,
+      id: filename,
+      url: '/Counter.tsx',
+      isSelfAccepting: true,
+      lastInvalidationTimestamp: 1,
+      lastHMRTimestamp: 0,
+      transformResult: null,
+    }
+    const updateModuleTransformResult = vi.fn()
+    const getModuleById = vi.fn(() => file)
+    const transformRequest = vi.fn(async () => transform())
+    const env = {
+      name: 'client',
+      moduleGraph: { getModuleById, updateModuleTransformResult },
+      transformRequest,
+    } as unknown as DevEnvironment
+    const transform = (): TransformResult =>
+      hmr.transform(env, filename, { code: source, map: null }, parseAst, metadata)
+    transform()
+    const update = {
+      type: 'update',
+      file: filename,
+      modules: [file],
+      timestamp: 2,
+      read: async () => source,
+    } as unknown as HotUpdateOptions
+    expect(await hmr.update(env, update)).toEqual([file])
+    const expected = await transformRequest.mock.results[0]!.value
+    const download = async (timestamp: number) => {
+      let pending: Promise<TransformResult | undefined> | undefined
+      hmr.trackDownload(file.url + '?t=' + timestamp, () => {
+        pending = hmr.hotRequest(env, file.url)?.pending
+      })
+      return pending
+    }
+    expect(await download(2)).toBeUndefined()
+    file.lastHMRTimestamp = 2
+    expect(await download(1)).toBeUndefined()
+    getModuleById.mockReturnValueOnce({ ...file })
+    expect(await download(2)).toBeUndefined()
+    for (let i = 0; i < 2; i++) expect(await download(2)).toBe(expected)
+    expect(updateModuleTransformResult).not.toHaveBeenCalled()
+    hmr.update(env, { ...update, type: 'delete' })
+    expect(await download(2)).toBeUndefined()
+  })
+
   it('requires a new matching transform in the same client before accepting the edit', async () => {
     const hmr = new StatePreservingHmr()
     const send = vi.fn()

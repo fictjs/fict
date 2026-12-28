@@ -143,6 +143,9 @@ try {
         async transform(code, id) {
           if (id !== formPath || this.environment.name !== 'client') return
           if (laterRevision) return code + '\nwindow.uncheckedRevision = true'
+          // A detached request can settle and invalidate the graph while
+          // the new result is still in the pipeline. Vite won't cache it.
+          if (code.includes('Sum:')) this.environment.moduleGraph.invalidateAll()
           if (code.includes('sessionStorage.sideEffects')) {
             checkingSetup.resolve(true)
             await allowSetup.promise

@@ -67,7 +67,7 @@ interface Approved {
   node: HotUpdateOptions['modules'][number]
   result: TransformResult
   timestamp: number
-  invalidation: number
+  invalidation: number | null
 }
 
 class InterruptedSave extends Error {}
@@ -158,10 +158,11 @@ export class StatePreservingHmr {
     const requests = this.requests.get(environment)
     const check = requests?.get(url)
     if (!check) return
-    if (check.pending) {
-      // A previous notification can still be in flight when a new check
-      // begins. Its browser must never evaluate the pending module's setup.
-      const prior = check.approved
+    const prior = check.approved
+    if (check.pending || (prior && prior.invalidation !== prior.node.lastInvalidationTimestamp)) {
+      // A later save or a detached request can invalidate the graph before
+      // the browser downloads this revision. Keep the checked response for
+      // each tab receiving that notification, outside Vite's shared cache.
       if (
         prior &&
         this.downloads.getStore() === prior.timestamp &&
@@ -170,10 +171,10 @@ export class StatePreservingHmr {
       ) {
         return { pending: Promise.resolve(prior.result) }
       }
-      return check
+      return check.pending ? check : undefined
     }
-    if (check.approved) {
-      const { node, result, timestamp, invalidation } = check.approved
+    if (prior) {
+      const { node, result, timestamp } = prior
       // Another plugin can read the URL before Vite announces the update.
       if (node.lastHMRTimestamp < timestamp && node.transformResult === result) return check
       // Vite invalidates the transformed node when announcing the update.
@@ -182,7 +183,6 @@ export class StatePreservingHmr {
       const graph = check.environment.moduleGraph
       if (
         node.lastHMRTimestamp === timestamp &&
-        node.lastInvalidationTimestamp === invalidation &&
         !node.transformResult &&
         node.isSelfAccepting &&
         graph.getModuleById(check.file) === node
@@ -206,7 +206,11 @@ export class StatePreservingHmr {
     if (!plans) this.plans.set(environment, (plans = new Map()))
     const check = this.preflightFor(environment)
     if (check?.file === filename) delete check.signature
-    else plans.delete(filename)
+    else {
+      const published = plans.get(filename)?.approved
+      if (published) this.requests.get(environment)?.delete(published.node.url)
+      plans.delete(filename)
+    }
     if (result.code.includes('__fictHot') || result.code.includes('import.meta.hot')) return result
     // Ineligible output or an unsupported parser must leave the original module
     // and the ordinary full-reload policy intact.
@@ -264,12 +268,11 @@ export class StatePreservingHmr {
           else plans?.delete(file)
           return reload(environment)
         }
-        delete check.approved
-        delete previous.approved
-        if (node.transformResult === result) {
-          check.approved = { node, result, timestamp, invalidation: node.lastInvalidationTimestamp }
-          previous.approved = check.approved
-        }
+        // Only an entry actually cached by Vite may be restored to the graph.
+        // A completed transform can still serve its own announced timestamp.
+        const invalidation = node.transformResult === result ? node.lastInvalidationTimestamp : null
+        check.approved = { node, result, timestamp, invalidation }
+        previous.approved = check.approved
         accepted = result
         return modules
       } catch (error) {
