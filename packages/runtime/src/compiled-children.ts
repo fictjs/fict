@@ -35,12 +35,15 @@ import {
   type RootContext,
 } from './lifecycle'
 import {
+  appendSlot,
   firstCurrentNode,
   toNodeArray,
   getFragmentChildNodes,
   removeNodes,
+  insertFreshNode,
   insertNodeBefore,
   insertNodesBefore,
+  removeFreshNode,
   trackStart,
 } from './node-ops'
 import { scopeHost } from './resume-context'
@@ -86,22 +89,37 @@ export function insert(
 export function __fictInsertTemplate<T extends FictNode>(
   parent: ParentNode & Node,
   read: () => T,
-  marker: Node,
+  marker: Node | null,
   create?: (value: T) => Node,
 ): Cleanup {
-  const host = activeRoot
   if (
-    !host ||
     isDev ||
     (scopeHost && (scopeHost.isSSR() || scopeHost.isResumable())) ||
-    (claims && (claims.hydrating() || claims.active())) ||
-    !marker ||
-    marker.parentNode !== parent ||
-    isRootDisposed(host) ||
-    cleanupView
+    (claims && (claims.hydrating() || claims.active()))
   ) {
-    return insertDynamic(parent, read, marker, create as CreateElementFn | undefined)
+    return insertDynamic(parent, read, marker ?? undefined, create as CreateElementFn | undefined)
   }
+  if (isRootDisposed(activeRoot)) return () => {}
+  if (cleanupView) {
+    // The new view must see current signals without changing the snapshot
+    // visible to its caller. A render transaction resets and restores it.
+    return createRenderTransaction(() => mountTemplateSlot(parent, read, marker, create))
+  }
+  const release = mountTemplateSlot(parent, read, marker, create)
+  registerRootCleanup(release)
+  return release
+}
+
+function mountTemplateSlot<T extends FictNode>(
+  parent: ParentNode & Node,
+  read: () => T,
+  marker: Node | null,
+  create?: (value: T) => Node,
+): Cleanup {
+  if (!marker) {
+    return appendSlot(parent, slot => mountTemplateSlot(parent, read, slot, create))
+  }
+  const host = activeRoot
   const owner = marker.ownerDocument ?? parent.ownerDocument ?? document
   return create
     ? insertTemplateComponent(parent, read, marker, owner, host, create)
@@ -115,7 +133,7 @@ function insertLiteralText(
   read: () => string,
   marker: Node,
   owner: Document,
-  host: RootContext,
+  host: RootContext | undefined,
 ): Cleanup {
   let node: Node | undefined
   trackStart(parent, marker, () => node)
@@ -123,17 +141,20 @@ function insertLiteralText(
     if (!node) return
     const previous = node
     node = undefined
-    removeNodes([previous])
+    removeFreshNode(previous)
   }
   try {
-    node = owner.createTextNode(read())
-    node = insertNodeBefore(parent, node, marker)
-    syncSelectValue(parent)
+    const target = marker.parentNode
+    const value = read()
+    if (target) {
+      node = owner.createTextNode(value)
+      node = insertFreshNode(target, node, marker)
+      syncSelectValue(target)
+    }
   } catch (error) {
     tryRollback(release, undefined)
     handleEffectFailure(error, host)
   }
-  registerRootCleanup(release)
   return release
 }
 
@@ -142,7 +163,7 @@ function insertTemplateComponent<T extends FictNode>(
   read: () => T,
   marker: Node,
   owner: Document,
-  host: RootContext,
+  host: RootContext | undefined,
   create: (value: T) => Node,
 ): Cleanup {
   let child: RootContext | null = null
@@ -158,7 +179,8 @@ function insertTemplateComponent<T extends FictNode>(
   try {
     const root = createRootContext(host)
     child = root
-    configureRootForDOMParent(root, parent, owner)
+    const target = marker.parentNode
+    configureRootForDOMParent(root, target ?? parent, owner)
     const previous = pushRoot(root)
     let committed = false
     try {
@@ -171,12 +193,14 @@ function insertTemplateComponent<T extends FictNode>(
           !isRootDisposed(root) &&
           (!root.suspended || root.graphSuspended)
         ) {
-          if (Array.isArray(nodes)) {
-            nodes = insertNodesBefore(parent, nodes, marker)
-          } else {
-            // Record a replacement before select synchronization can throw.
-            nodes = insertNodeBefore(parent, nodes, marker)
-            syncSelectValue(parent)
+          if (target) {
+            if (Array.isArray(nodes)) {
+              nodes = insertNodesBefore(target, nodes, marker)
+            } else {
+              // Record a replacement before select synchronization can throw.
+              nodes = insertNodeBefore(target, nodes, marker)
+              syncSelectValue(target)
+            }
           }
           committed = !isRootDisposed(host) && !isRootDisposed(root)
         }
@@ -193,7 +217,6 @@ function insertTemplateComponent<T extends FictNode>(
     tryRollback(release, undefined)
     handleEffectFailure(error, host)
   }
-  registerRootCleanup(release)
   return release
 }
 
@@ -216,11 +239,11 @@ function insertDynamic(
     general ? general.isNodeLike(markerOrCreateElement, parentOwnerDocument) : markerOrCreateElement
   ) {
     marker = markerOrCreateElement as Node
-    createFn = createElementFn
   } else {
     marker = parentOwnerDocument.createComment('fict:insert')
     parent.appendChild(marker)
-    createFn = markerOrCreateElement as CreateElementFn | undefined
+    // Only the general overload accepts the factory in the third position.
+    if (general) createFn = markerOrCreateElement as CreateElementFn | undefined
     ownsMarker = true
   }
   const markerOwnerDocument = marker.ownerDocument ?? parentOwnerDocument

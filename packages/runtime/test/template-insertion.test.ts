@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { createSignal } from '../src/advanced'
-import { batch, onDestroy, onMount } from '../src/index'
+import { batch, createEffect, onDestroy, onMount } from '../src/index'
 import {
   __fictBindStringAttribute,
   __fictCreateTemplate,
@@ -167,6 +167,112 @@ describe('production literal template slots', () => {
       }
     },
   )
+
+  it('mounts using a moved anchor and leaves a detached anchor unattached', () => {
+    const source = document.createElement('main')
+    const host = document.createElement('section')
+    const anchor = host.appendChild(document.createComment('anchor'))
+    const root = createRootContext()
+    const removed = vi.fn()
+    const type = () => {
+      onDestroy(removed)
+      return document.createElement('button')
+    }
+    withRootContext(root, () => {
+      __fictInsertTemplate(source, () => 'moved', anchor)
+      __fictInsertTemplate(source, () => ({ type, props: null }), anchor, __fictCreateTemplate)
+    })
+    expect(source.childNodes).toHaveLength(0)
+    expect(host.innerHTML).toBe('moved<button></button><!--anchor-->')
+    anchor.remove()
+    withRootContext(root, () => {
+      __fictInsertTemplate(source, () => 'gone', anchor)
+      __fictInsertTemplate(source, () => ({ type, props: null }), anchor, __fictCreateTemplate)
+    })
+    expect(anchor.parentNode).toBeNull()
+    expect(source.childNodes).toHaveLength(0)
+    expect(removed).not.toHaveBeenCalled()
+    destroyRoot(root)
+    expect(removed).toHaveBeenCalledTimes(2)
+    expect(host.childNodes).toHaveLength(0)
+    const read = vi.fn(() => 'late')
+    withRootContext(root, () => __fictInsertTemplate(host, read, anchor))
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('owns a replacement for a missing slot and releases it even when mounting fails', () => {
+    const parent = document.createElement('main')
+    const missing = resolvePath(parent, [0], true)
+    const root = createRootContext()
+    withRootContext(root, () => {
+      const release = __fictInsertTemplate(parent, () => 'fallback', missing)
+      expect(parent.innerHTML).toBe('fallback<!--fict:insert-->')
+      release()
+      expect(parent.childNodes).toHaveLength(0)
+      expect(() =>
+        __fictInsertTemplate(
+          parent,
+          () => {
+            throw new Error('rejected')
+          },
+          missing,
+        ),
+      ).toThrow('rejected')
+      expect(parent.childNodes).toHaveLength(0)
+      const type = () => document.createElement('span')
+      __fictInsertTemplate(parent, () => ({ type, props: null }), missing, __fictCreateTemplate)
+      expect(parent.innerHTML).toBe('<span></span><!--fict:insert-->')
+    })
+    destroyRoot(root)
+    expect(parent.childNodes).toHaveLength(0)
+  })
+
+  it('keeps the component factory when a server template has no marker', () => {
+    const host = document.createElement('section')
+    const type = () => document.createElement('em')
+    const root = createRootContext()
+    __fictEnableSSR(false)
+    try {
+      withRootContext(root, () =>
+        __fictInsertTemplate(host, () => ({ type, props: null }), null, __fictCreateTemplate),
+      )
+      expect(host.innerHTML).toBe(
+        '<!--fict:component-start--><em></em><!--fict:component-end--><!--fict:insert-->',
+      )
+    } finally {
+      __fictDisableSSR()
+      destroyRoot(root)
+    }
+    expect(host.childNodes).toHaveLength(0)
+  })
+
+  it('mounts from the current values inside a cleanup and restores its snapshot', () => {
+    const value = createSignal(1)
+    const parent = document.createElement('main')
+    const marker = parent.appendChild(document.createComment('end'))
+    const root = createRootContext()
+    const seen: number[] = []
+    const type = () => {
+      seen.push(value())
+      return document.createTextNode('child')
+    }
+    withRootContext(root, () => {
+      createEffect(() => {
+        const initial = value()
+        return () => {
+          if (initial !== 1) return
+          seen.push(value())
+          __fictInsertTemplate(parent, () => ({ type, props: null }), marker, __fictCreateTemplate)
+          seen.push(value())
+        }
+      })
+    })
+    batch(() => value(2))
+    expect(seen).toEqual([1, 2, 1])
+    expect(parent.textContent).toBe('child')
+    destroyRoot(root)
+    expect(Array.from(parent.childNodes)).toEqual([marker])
+  })
 
   it('finds the content before the first marker of a kept fragment', () => {
     const last = createSignal(false)

@@ -9,6 +9,7 @@ import { claims, HYDRATED_FRAGMENT_NODES } from './hydration-claims'
 import type { RootContext } from './lifecycle'
 import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
+import type { Cleanup } from './types'
 
 const enum NodeType {
   Fragment = 11,
@@ -68,6 +69,27 @@ export function trackFragment(fragment: ValueNode, owner: RootContext | undefine
   const nodes: ValueNode[] = Array.from(fragment.childNodes)
   const last = nodes[nodes.length - 1]
   if (last) last[RANGE] = fragment[RANGE] = { fragment, owner, nodes }
+}
+
+// A custom element may have removed a marker while cloning the template.
+// Match insert() by giving the binding its own marker at the end.
+export function appendSlot(parent: Node, mount: (slot: Comment) => Cleanup): Cleanup {
+  const slot = (parent.ownerDocument ?? document).createComment('fict:insert')
+  const remove = () => slot.parentNode?.removeChild(slot)
+  try {
+    parent.appendChild(slot)
+    const release = mount(slot)
+    return () => {
+      try {
+        release()
+      } finally {
+        remove()
+      }
+    }
+  } catch (error) {
+    tryRollback(remove, undefined)
+    throw error
+  }
 }
 
 /** For content before a marker, which can be the first node of a fragment. */

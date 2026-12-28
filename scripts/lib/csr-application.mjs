@@ -105,6 +105,6 @@ export async function verifyCsrTable(setup, table) {
   // so its callers may supply a different namespace. Track both module shapes.
   const local = table.replace(/\nexport default App\s*$/, '\n')
   assert.notEqual(local, table)
-  await verify(setup, 'keyed', local, checkTable, 20_000)
+  await verify(setup, 'keyed', local, checkTable, 19_000)
   await verify(setup, 'keyed-exported', table, checkTable, 33_000)
 }
