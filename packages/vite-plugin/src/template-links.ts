@@ -1,4 +1,5 @@
 import type { ResolvedMetadataInput, TemplateExports } from '@fictjs/compiler'
+import type { Node } from 'estree'
 import type { Rollup } from 'vite'
 
 import { runtimeEntry } from './template-exports'
@@ -21,6 +22,17 @@ function programField(this: { type?: string; value?: unknown }, key: string, val
   // Rollup exposes the actual bigint. Keep its type and full precision.
   if (typeof value === 'bigint') return { bigint: value.toString() }
   if (key === 'raw' && this.type === 'Literal' && typeof this.value === 'string') return
+  // A string containing both quote characters may be printed with backticks.
+  // Only a plain untagged template without substitutions is a string literal.
+  const node = value as Node | undefined
+  if (
+    node?.type === 'TemplateLiteral' &&
+    this.type !== 'TaggedTemplateExpression' &&
+    !node.expressions.length
+  ) {
+    const text = node.quasis[0]?.value.cooked
+    if (typeof text === 'string') return { type: 'Literal', value: text }
+  }
   return value
 }
 

@@ -71,6 +71,12 @@ it('compares decoded strings and keeps raw template segments and regular express
   const { graph, info, link, ctx } = fixture()
   info.code = source.replace('"a b"', "'a b'")
   expect(await link()).toEqual({ './view': proof })
+  info.code = source.replace('"a b"', '`a\\x20b`')
+  expect(await link()).toEqual({ './view': proof })
+  info.code = source.replace('"a b"', '`a${" "}b`')
+  expect(await link()).toBeUndefined()
+  info.code = source.replace('"a b"', '`a  b`')
+  expect(await link()).toBeUndefined()
   info.code = source.replace('"a b"', "'a  b'")
   expect(await link()).toBeUndefined()
   for (const [left, right] of [
