@@ -127,6 +127,10 @@ function leafChild(node: Node | null, reads: Set<string>): boolean {
 // template. Restrict refresh to intrinsic leaves. A parent edit must never
 // silently remount a stateful child or change a key or a control-flow arm.
 function templateShape(result: Expression, reads: Set<string>): string[] | undefined {
+  // An intrinsic element passed into a render callback says nothing about
+  // the callback's output. Require the returned tree itself to be visible.
+  const root = result.type === 'ConditionalExpression' ? result.alternate : result
+  if (root.type !== 'ObjectExpression' || !property(root, '__fictVNodeScope')) return
   const tags: string[] = []
   let unsafe = false
   visit(result, (node, depth) => {

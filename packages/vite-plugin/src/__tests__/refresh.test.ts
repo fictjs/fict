@@ -73,6 +73,19 @@ describe('TSX refresh signatures', () => {
     expect(plan(render('props.children').replace('children:', '[slot]:'))).toBeUndefined()
   })
 
+  it('requires an intrinsic result even when a render callback receives intrinsic JSX', () => {
+    const replaceReturn = (value: string) =>
+      source.slice(0, source.indexOf('return ')) + 'return ' + value + '}'
+    expect(plan(replaceReturn(child))).toBeDefined()
+    for (const value of [
+      `wrap(${child})`,
+      `__fictReactive(() => wrap(${child}))`,
+      `[${child}, props.children]`,
+      `__fictElementNamespaceMatches("span", "html") ? __fict_tmpl0() : wrap(${child})`,
+    ])
+      expect(plan(replaceReturn(value)), value).toBeUndefined()
+  })
+
   it('invalidates slot order, names, initializers, props, effects, nested structure and metadata', () => {
     const signature = plan(source)!.signature
     const nested = child.replace('props: null', 'props: { children: ' + child + ' }')
