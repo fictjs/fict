@@ -383,6 +383,7 @@ try {
   await edit(formPath, renamed.replace('Total:', 'Sum:'))
   const download = await withinTimeout(downloading.promise)
   assert.ok(download)
+  const announcedUrl = download.request().url()
   await edit(
     formPath,
     'sessionStorage.sideEffects = Number(sessionStorage.sideEffects ?? 0) + 1;\n' + renamed,
@@ -396,6 +397,11 @@ try {
   allowSetup.resolve()
   await page.waitForFunction(() => window.loads === 3 && document.querySelector('#b input'))
   assert.equal(await page.evaluate(() => sessionStorage.sideEffects), '1')
+  // A second tab can request the earlier update after the server has
+  // decided to reload but before that tab receives the notification.
+  const late = await page.request.get(announcedUrl)
+  assert.ok(late.ok())
+  assert.doesNotMatch(await late.text(), /sessionStorage\.sideEffects/)
   // A scalar initializer cannot guarantee a scalar value at refresh time.
   await badge.click({ button: 'right' })
   assert.equal(await badge.getAttribute('title'), '[object Object]')

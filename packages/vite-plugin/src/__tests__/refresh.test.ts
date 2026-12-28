@@ -423,6 +423,79 @@ describe('Vite refresh adapter', () => {
     expect(await download(2)).toBeUndefined()
   })
 
+  it.each(['cached', 'uncached', 'multiple modules'])(
+    'isolates late downloads from a full reload (%s)',
+    async kind => {
+      const hmr = new StatePreservingHmr()
+      const file = {
+        file: filename,
+        id: filename,
+        url: '/Counter.tsx',
+        isSelfAccepting: true,
+        lastHMRTimestamp: 0,
+        lastInvalidationTimestamp: 1,
+        transformResult: null as TransformResult | null,
+      }
+      const urlToModuleMap = new Map([[file.url, file]])
+      const invalidateModule = vi.fn()
+      const updateModuleTransformResult = vi.fn()
+      let code = source
+      const transform = () => hmr.transform(env, filename, { code, map: null }, parseAst, metadata)
+      const env = {
+        name: 'client',
+        hot: { send: vi.fn() },
+        moduleGraph: {
+          urlToModuleMap,
+          getModuleById: () => file,
+          invalidateModule,
+          updateModuleTransformResult,
+        },
+        transformRequest: async () => {
+          const result = transform()
+          if (kind === 'cached') file.transformResult = result
+          return result
+        },
+      } as unknown as DevEnvironment
+      transform()
+      const update = {
+        type: 'update',
+        file: filename,
+        modules: [file],
+        timestamp: 2,
+        read: async () => code,
+      } as unknown as HotUpdateOptions
+      expect(await hmr.update(env, update)).toEqual([file])
+      file.lastHMRTimestamp = 2
+      file.transformResult = null
+      code = 'start()'
+      await hmr.update(env, {
+        ...update,
+        timestamp: 3,
+        modules:
+          kind === 'multiple modules' ? update.modules.concat(update.modules) : update.modules,
+      })
+      expect(invalidateModule).toHaveBeenCalledExactlyOnceWith(file, undefined, 3, true)
+      if (kind === 'cached')
+        expect(updateModuleTransformResult).toHaveBeenCalledExactlyOnceWith(
+          file,
+          file.transformResult,
+        )
+      else expect(updateModuleTransformResult).not.toHaveBeenCalled()
+      const download = async (timestamp: number) => {
+        let response: Promise<TransformResult | undefined> | undefined
+        hmr.trackDownload(file.url + '?t=' + timestamp, () => {
+          response = hmr.hotRequest(env, file.url)?.pending
+        })
+        return response
+      }
+      expect((await download(2))?.code).toBe('export {}')
+      expect(await download(3)).toBeUndefined()
+      expect(hmr.hotRequest(env, file.url)).toBeUndefined()
+      urlToModuleMap.set(file.url, { ...file })
+      expect(await download(2)).toBeUndefined()
+    },
+  )
+
   it('requires a new matching transform in the same client before accepting the edit', async () => {
     const hmr = new StatePreservingHmr()
     const send = vi.fn()

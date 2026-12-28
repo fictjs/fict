@@ -134,6 +134,7 @@ export class StatePreservingHmr {
   private readonly preflights = new AsyncLocalStorage<Preflight>()
   private readonly downloads = new AsyncLocalStorage<number>()
   private readonly requests = new WeakMap<object, Map<string, Preflight>>()
+  private readonly retired = new WeakMap<Approved['node'], number>()
 
   // Vite removes the update timestamp before calling transformRequest.
   trackDownload(url: string | undefined, next: () => void) {
@@ -154,7 +155,16 @@ export class StatePreservingHmr {
     return active?.environment === environment ? active : undefined
   }
 
-  hotRequest(environment: object, url: string) {
+  hotRequest(environment: Partial<Pick<DevEnvironment, 'moduleGraph'>>, url: string) {
+    const download = this.downloads.getStore()
+    if (download !== undefined) {
+      const node = environment.moduleGraph?.urlToModuleMap?.get(url)
+      const last = node && this.retired.get(node)
+      // An update import can arrive after the reload decision but before its
+      // notification reaches that tab. Never run new module setup in the old page.
+      if (last !== undefined && download <= last)
+        return { pending: Promise.resolve({ code: 'export {}', map: null }) }
+    }
     const requests = this.requests.get(environment)
     const check = requests?.get(url)
     if (!check) return
@@ -165,7 +175,7 @@ export class StatePreservingHmr {
       // each tab receiving that notification, outside Vite's shared cache.
       if (
         prior &&
-        this.downloads.getStore() === prior.timestamp &&
+        download === prior.timestamp &&
         prior.node.lastHMRTimestamp === prior.timestamp &&
         check.environment.moduleGraph.getModuleById(check.file) === prior.node
       ) {
@@ -228,6 +238,25 @@ export class StatePreservingHmr {
     }
   }
 
+  private retireDownloads(
+    environment: DevEnvironment,
+    prior: Approved | undefined,
+    timestamp: number,
+    result?: TransformResult,
+  ) {
+    if (!prior || prior.timestamp >= timestamp) return
+    const { node } = prior
+    const graph = environment.moduleGraph
+    if (!node.id || graph.getModuleById(node.id) !== node) return
+    this.retired.set(node, prior.timestamp)
+    // Full reloads bypass Vite's usual update invalidation. Give fresh
+    // imports a distinct timestamp so they cannot reuse the old download URL.
+    if (node.lastHMRTimestamp >= timestamp) return
+    const cached = result && node.transformResult === result
+    graph.invalidateModule(node, undefined, timestamp, true)
+    if (cached) graph.updateModuleTransformResult(node, result)
+  }
+
   update(environment: DevEnvironment, update: HotUpdateOptions) {
     const { file, modules, type, timestamp } = update
     const node = modules[0]
@@ -245,6 +274,7 @@ export class StatePreservingHmr {
       node.file !== file ||
       !node.isSelfAccepting
     ) {
+      if (type === 'update') this.retireDownloads(environment, previous?.approved, timestamp)
       plans?.delete(file)
       return undefined
     }
@@ -263,6 +293,7 @@ export class StatePreservingHmr {
         const result = await check.load(node.url, update)
         if (check.superseded) return []
         if (!result || !node.isSelfAccepting || check.signature !== previous.signature) {
+          this.retireDownloads(environment, check.approved, timestamp, result ?? undefined)
           // A full reload may reuse this exact Vite transform from the cache.
           if (result && check.signature) plans?.set(file, { signature: check.signature })
           else plans?.delete(file)
