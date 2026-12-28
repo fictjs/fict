@@ -22,6 +22,8 @@ Each version passes the application's TypeScript check. Chromium opens the list 
 
 `test-results/external-admin.json` records the source revisions, tarball digests, compiler and browser versions, request traces and production JavaScript sizes. Byte totals include every emitted JavaScript asset. Each asset is gzipped separately. CSS, HTML, network latency and server execution time are outside these measurements.
 
+Each production case includes `runtimeSourceBytes`. The check builds a second time with hidden source maps and verifies that every JavaScript asset has the same digest. It follows each mapped segment through the installed package maps to estimate the minified bytes from individual source files. Shared code, application modules and unmapped bytes prevent these figures from measuring the transfer cost of a single feature. See [the CSR measurements](../csr-application-size.md) for a comparison by source and the separate counter checks in `sharedCounterGzipBytes`.
+
 ## What changed for this application
 
 | Case                       | Earlier behavior observed locally                                                                                                                                                                                      | Candidate behavior checked                                                                                                                                                                                              |

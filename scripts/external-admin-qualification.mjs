@@ -10,6 +10,7 @@ import { gzipSync } from 'node:zlib'
 
 import { chromium } from '@playwright/test'
 import { verifyCounter, verifySharedCounters } from './lib/csr-application.mjs'
+import { runtimeSourceBytes } from './lib/csr-attribution.mjs'
 import { verifyTemplateLinks } from './lib/csr-template-links.mjs'
 import {
   authorCommit,
@@ -92,6 +93,10 @@ try {
   report.compiler = nativeCompilerInfo()
   const vite = await import(pathToFileURL(consumer.resolve('vite')))
   const plugin = consumer('@fictjs/vite-plugin').default
+  const packageDirs = {
+    runtime: path.dirname(consumer.resolve('@fictjs/runtime/internal')),
+    fict: path.dirname(consumer.resolve('fict')),
+  }
   const original = path.join(temporary, 'original')
   await checkoutAdmin(temporary, original, process.env.FICT_EXTERNAL_ADMIN_CHECKOUT)
   const natural = path.join(temporary, 'natural')
@@ -139,6 +144,16 @@ try {
             const assets = await Promise.all(js.map(file => readFile(path.join(dir, file))))
             entry.jsBytes = assets.reduce((sum, asset) => sum + asset.length, 0)
             entry.gzipBytes = assets.reduce((sum, asset) => sum + gzipSync(asset).length, 0)
+            const traced = await vite.build({
+              ...config,
+              build: { write: false, sourcemap: 'hidden' },
+            })
+            const chunks = traced.output.filter(asset => asset.type === 'chunk')
+            assert.deepEqual(
+              chunks.map(chunk => digest(chunk.code)).sort(),
+              assets.map(digest).sort(),
+            )
+            entry.runtimeSourceBytes = await runtimeSourceBytes(chunks, packageDirs)
             server = await vite.preview(config)
           } else {
             server = await vite.createServer(config)
@@ -169,7 +184,7 @@ try {
     fict: plugin,
     root: csr,
     browser,
-    runtimeDir: path.dirname(consumer.resolve('@fictjs/runtime/internal')),
+    runtimeDir: packageDirs.runtime,
   }
   report.counterGzipBytes = await verifyCounter(setup, 11_700)
   report.sharedCounterGzipBytes = await verifySharedCounters(

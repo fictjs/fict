@@ -3,6 +3,8 @@ import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { gzipSync } from 'node:zlib'
 
+import { runtimeSourceBytes } from './csr-attribution.mjs'
+
 // Exercise the default JSX child and the same keyed table as the runtime benchmark.
 // Build each entry independently so shared chunks cannot hide a dependency.
 const counter = `
@@ -33,6 +35,7 @@ async function bundle(
   name,
   source,
   options = {},
+  trace = false,
 ) {
   const input = path.join(root, name + '.tsx')
   await writeFile(input, source)
@@ -42,7 +45,12 @@ async function bundle(
     mode: 'production',
     logLevel: 'warn',
     plugins: [fict({ strictGuarantee: true, nativeCompilerPath, cache: false, ...options })],
-    build: { write: false, reportCompressedSize: false, rollupOptions: { input } },
+    build: {
+      write: false,
+      reportCompressedSize: false,
+      sourcemap: trace && 'hidden',
+      rollupOptions: { input },
+    },
   })
   const chunks = result.output.filter(asset => asset.type === 'chunk')
   assert.equal(chunks.length, 1, 'A split bundle needs a budget for all its chunks')
@@ -59,6 +67,14 @@ async function bundle(
     modules.join('\n'),
   )
   assert.ok(!modules.some(id => /\/(?:fict|runtime)\/src\//.test(id)))
+  if (trace) {
+    const bytes = await runtimeSourceBytes(chunks, { runtime: runtimeDir })
+    assert.equal(
+      bytes['runtime/vnode-reconcile.ts'] ?? 0,
+      0,
+      name + ' retained VNode reconciliation',
+    )
+  }
   return code
 }
 
@@ -105,6 +121,10 @@ async function verify(setup, name, source, check, limit, expectedLogs) {
   const code = await bundle(setup, name, source)
   const enabled = await bundle(setup, name, source, { statePreservingHmr: true })
   assert.ok(enabled === code, 'The HMR setting changed the production bundle')
+  assert.ok(
+    (await bundle(setup, name, source, {}, true)) === code,
+    'Source mapping changed the measured JavaScript',
+  )
   assert.doesNotMatch(code, /__fictHot|virtual:fict-refresh|import\.meta\.hot/)
   const gzip = gzipSync(code).length
   console.log(
