@@ -16,6 +16,8 @@ import {
   createRootContext,
   destroyRoot,
   flushOnMount,
+  onDestroy,
+  withRootContext,
   currentRoot,
   popRoot,
   pushRoot,
@@ -736,6 +738,7 @@ function createFineGrainedKeyedList<T>(
   let connectObserver: MutationObserver | null = null
   let effectStarted = false
   let startScheduled = false
+  let rollbackRegistered = false
   let initialHydrating = !!claims?.hydrating()
 
   // Close over the fixed list mode. Pass the renderer and owner explicitly
@@ -1362,6 +1365,7 @@ function createFineGrainedKeyedList<T>(
     if (startScheduled || !inputs || effectStarted) return
     startScheduled = true
     const run = () => {
+      if (!startScheduled) return
       startScheduled = false
       if (!ensureEffectStarted()) waitForConnection()
     }
@@ -1370,6 +1374,29 @@ function createFineGrainedKeyedList<T>(
       Promise.resolve()
         .then(run)
         .catch(() => undefined)
+  }
+
+  function dispose() {
+    if (!inputs) return
+    // The handle can outlive its markers. Release all application inputs
+    // before running any teardown, including callbacks that throw or reenter.
+    inputs = undefined
+    let failure: DisposalFailure | undefined
+    const step = (fn?: () => void) => {
+      try {
+        fn?.()
+      } catch (error) {
+        failure ??= { error }
+      }
+    }
+    step(effectDispose)
+    step(() => {
+      itemsRoot = replaceValueRoot(itemsRoot, null)
+    })
+    if (fallback && mapped) step(releaseMapped)
+    step(disconnectObserver)
+    step(container.dispose)
+    if (failure) throw failure.error
   }
 
   scheduleStart()
@@ -1384,35 +1411,28 @@ function createFineGrainedKeyedList<T>(
     // Flush pending items - call after markers are inserted into DOM
     flush: () => {
       if (!inputs) return
-      scheduleStart()
-      if (ensureEffectStarted()) {
-        flush()
-      } else {
-        waitForConnection()
-      }
-    },
-    dispose: () => {
-      if (!inputs) return
-      // The handle can outlive its markers. Release all application inputs
-      // before running any teardown, including callbacks that throw or reenter.
-      inputs = undefined
-      let failure: DisposalFailure | undefined
-      const step = (fn?: () => void) => {
-        try {
-          fn?.()
-        } catch (error) {
-          failure ??= { error }
+      const starting = !effectStarted
+      try {
+        if (ensureEffectStarted()) flush()
+        else {
+          scheduleStart()
+          waitForConnection()
         }
+      } catch (error) {
+        // The compiler registers onDestroy only after the initial flush.
+        // Cancel the queued start and cover that gap when setup unwinds.
+        // An explicit caller can still retry while its owner is live.
+        if (starting && inputs) {
+          startScheduled = false
+          if (inputs.hostRoot && !rollbackRegistered) {
+            rollbackRegistered = true
+            tryRollback(root => withRootContext(root, onDestroy, dispose), inputs.hostRoot)
+          }
+        }
+        throw error
       }
-      step(effectDispose)
-      step(() => {
-        itemsRoot = replaceValueRoot(itemsRoot, null)
-      })
-      if (fallback && mapped) step(releaseMapped)
-      step(disconnectObserver)
-      step(container.dispose)
-      if (failure) throw failure.error
     },
+    dispose,
     __duplicateKeyIdentitySize: () => duplicateTokens(container.orderedBlocks).size,
   }
 }
