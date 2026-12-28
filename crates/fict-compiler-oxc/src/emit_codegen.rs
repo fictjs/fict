@@ -4349,13 +4349,8 @@ impl<'a> AstRewriter<'a, '_> {
                     helper,
                 } => {
                     let callee = self.local_ref(span, &helper);
-                    // A closed HTML root is always cloned by the same runtime.
                     // Keep the original fresh-template call for older releases.
-                    let callee = if self
-                        .template_calls
-                        .html_roots
-                        .contains(&(span.start, span.end))
-                    {
+                    let callee = if self.template_calls.fresh_template(span) {
                         self.template_method("__fictTemplatePath", callee)
                     } else {
                         callee

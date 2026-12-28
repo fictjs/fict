@@ -121,6 +121,13 @@ impl SemanticIdentities {
         counts
     }
 
+    pub(super) fn written_bindings(&self) -> BTreeSet<BindingId> {
+        self.writes
+            .iter()
+            .filter_map(|id| self.references.get(id).copied())
+            .collect()
+    }
+
     pub(super) fn has_reserved_name(&self, name: &str) -> bool {
         self.reserved_names.contains(name)
     }

@@ -436,10 +436,21 @@ test('only local const functions used exclusively as HTML render roots may drop 
   assert.match(compile('const App = () => <button/>'), /__fictRenderTemplateAvailable/)
   for (const definition of [
     'export ' + arrow,
+    'export default function App() ' + body,
     arrow + '; export { App }',
     arrow + '; export default App',
     arrow + '; const another = App',
     arrow + '; function Svg() { return <svg><App/></svg> }',
+  ]) {
+    const code = compile(definition)
+    assert.match(code, /__fictRenderTemplateAvailable/, definition)
+    assert.match(code, /__fictElementNamespaceMatches\("button", "html"\)/, definition)
+    assert.match(code, /__fictTemplatePathAvailable/, definition)
+  }
+  for (const definition of [
+    'function App() ' + body + '; App = () => null',
+    'function App() ' + body + '; function replace() { [App] = [() => null] }',
+    'function App() ' + body + '; function replace() { eval("App = () => null") }',
     'let App = () => ' + body,
     'const App = function Self() ' + body,
     'const App = () => <svg/>',
@@ -450,7 +461,59 @@ test('only local const functions used exclusively as HTML render roots may drop 
   assert.doesNotMatch(compile(arrow, { dev: true }), /__fictRenderTemplate/)
 })
 
-test('only closed, option-free inline listeners use the optional delegated helper', async () => {
+test('standalone mounts of shared templates preserve foreign uses and independent teardown', async () => {
+  const source = `
+    import { $state, render as mount } from 'fict'
+    export function Link() {
+      let value = $state(0)
+      return <a onClick={() => value++}>{value}</a>
+    }
+    function Panel() {
+      return <div><Link/><svg><g><Link/></g><foreignObject><Link/></foreignObject></svg>
+        <math><mrow><Link/></mrow><mtext><Link/></mtext></math></div>
+    }
+    export const single = host => mount(() => <Link/>, host)
+    export const mixed = host => mount(() => <Panel/>, host)
+  `
+  const html = 'http://www.w3.org/1999/xhtml'
+  const svg = 'http://www.w3.org/2000/svg'
+  const math = 'http://www.w3.org/1998/Math/MathML'
+  for (const dev of [true, false]) {
+    const { single, mixed } = await compileAndImport(source, 'shared-root', { options: { dev } })
+    const first = document.createElement('div')
+    const second = document.createElement('div')
+    document.body.append(first, second)
+    const dispose = single(first)
+    const stop = mixed(second)
+    try {
+      const root = first.firstElementChild
+      const links = [...second.querySelectorAll('a')]
+      assert.equal(root.namespaceURI, html)
+      assert.deepEqual(
+        links.map(a => a.namespaceURI),
+        [html, svg, html, math, html],
+      )
+      for (const link of [root, ...links]) {
+        link.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+      }
+      await flushRuntime()
+      for (const link of [root, ...links]) assert.equal(link.textContent, '1')
+      dispose()
+      assert.equal(first.childNodes.length, 0)
+      assert.equal(root.$$click, undefined)
+      links[0].click()
+      await flushRuntime()
+      assert.equal(links[0].textContent, '2')
+    } finally {
+      dispose()
+      stop()
+      first.remove()
+      second.remove()
+    }
+  }
+})
+
+test('only option-free inline listeners on fresh templates use the delegated helper', async () => {
   const fixture = `
     import { render } from 'fict'
     export const seen = []
@@ -479,7 +542,9 @@ test('only closed, option-free inline listeners use the optional delegated helpe
     assert.doesNotMatch(code, /__fictDelegateEvent/)
     assert.match(code, /onDestroy\(bindEvent\(/)
   }
-  assert.doesNotMatch(compile(fixture + ' export { App }'), /__fictDelegateEvent/)
+  const shared = compile(fixture + ' export { App }')
+  assert.match(shared, /__fictDelegateEventAvailable/)
+  assert.match(shared, /__fictElementNamespaceMatches/)
   assert.doesNotMatch(compile(fixture, { dev: true }), /__fictDelegateEvent/)
   assert.doesNotMatch(compile(fixture, { fineGrainedDom: false }), /__fictDelegateEvent/)
   // The production DOM backend chooses its template helpers independently of memo inlining.

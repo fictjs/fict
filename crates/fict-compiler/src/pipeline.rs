@@ -3775,7 +3775,7 @@ mod tests {
     }
 
     #[test]
-    fn specializes_only_closed_local_html_render_targets() {
+    fn specializes_proven_local_mounts_and_keeps_shared_namespace_checks() {
         let source = r#"
             import {render as mount} from 'fict';
             const __fictTemplates = 7;
@@ -3815,11 +3815,20 @@ mod tests {
         for body in [
             "export function Card(){ return <div/> }",
             "function Card(){ return <div/> } export { Card };",
-            "function Card(){ return <div/> } Card = () => null;",
             "function Card(){ return <div/> } const other = Card;",
+            "function Card(){ return <div/> } export function Other(){return <svg><Card/></svg>}",
+        ] {
+            let code = format!("import {{render}} from 'fict'; {body} render(()=> <Card/>, host);");
+            let check = compile(request(&code, "shared-root.tsx"));
+            assert_emitted(
+                &check,
+                &["__fictRenderTemplate", "__fictElementNamespaceMatches("],
+            );
+        }
+        for body in [
+            "function Card(){ return <div/> } Card = () => null;",
             "function Card(){ if (hidden) return null; return <div/> }",
             "function Card(){ return <svg/> }",
-            "function Card(){ return <div/> } export function Other(){return <svg><Card/></svg>}",
             "function Card(){ return <div/> } function setIt(){ eval('Card = null') }",
         ] {
             let code = format!("import {{render}} from 'fict'; {body} render(()=> <Card/>, host);");
@@ -4038,8 +4047,16 @@ mod tests {
             ],
         );
         let escaped = compile(request(&format!("{source} export {{ App }}"), "other.tsx"));
-        assert_omitted(&escaped, &["__fictTemplatePath"]);
-        assert_emitted(&escaped, &["resolvePath("]);
+        assert_emitted(
+            &escaped,
+            &["__fictTemplatePath", "__fictElementNamespaceMatches("],
+        );
+        let opaque = compile(request(
+            &source.replace("function App", "let App = function"),
+            "mutable.tsx",
+        ));
+        assert_omitted(&opaque, &["__fictTemplatePath"]);
+        assert_emitted(&opaque, &["resolvePath("]);
         let mut dev = request(source, "paths.tsx");
         dev.options.dev = true;
         assert_omitted(&compile(dev), &["__fictTemplatePath"]);

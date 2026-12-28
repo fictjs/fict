@@ -17,6 +17,7 @@ pub(super) struct Plan {
     pub(super) render_calls: BTreeSet<Location>,
     pub(super) render_views: BTreeSet<Location>,
     pub(super) html_roots: BTreeSet<Location>,
+    guarded_roots: BTreeSet<Location>,
     runtime: Option<String>,
     methods: BTreeMap<&'static str, Method>,
 }
@@ -59,9 +60,24 @@ fn render_root(
     ids: &SemanticIdentities,
     clones: &BTreeMap<Location, CloneRewrite>,
 ) -> Option<(BindingId, Location)> {
-    let (id, root) = match stmt {
-        Statement::FunctionDeclaration(f) => (f.id.as_ref()?, template_root(f, clones)?),
-        Statement::VariableDeclaration(d) if d.kind == VariableDeclarationKind::Const => {
+    let declaration = match stmt {
+        Statement::ExportNamedDeclaration(export) => export.declaration.as_ref()?,
+        Statement::ExportDefaultDeclaration(export) => {
+            let oxc::ast::ast::ExportDefaultDeclarationKind::FunctionDeclaration(f) =
+                &export.declaration
+            else {
+                return None;
+            };
+            return Some((
+                ids.binding_for_symbol(f.id.as_ref()?.symbol_id.get()?)?,
+                template_root(f, clones)?,
+            ));
+        }
+        _ => stmt.as_declaration()?,
+    };
+    let (id, root) = match declaration {
+        Declaration::FunctionDeclaration(f) => (f.id.as_ref()?, template_root(f, clones)?),
+        Declaration::VariableDeclaration(d) if d.kind == VariableDeclarationKind::Const => {
             let [item] = d.declarations.as_slice() else {
                 return None;
             };
@@ -99,6 +115,13 @@ fn html_template(
 }
 
 impl Plan {
+    // Both branches of a polymorphic root retain their namespace semantics.
+    // Within its template arm the node is just as fresh as in a closed root.
+    pub(super) fn fresh_template(&self, span: Span) -> bool {
+        let root = (span.start, span.end);
+        self.html_roots.contains(&root) || self.guarded_roots.contains(&root)
+    }
+
     // The keyed helper supplies the fixed namespace before calling an
     // isolated renderer. A custom map can invoke the callback elsewhere.
     pub(super) fn template_row(
@@ -234,16 +257,23 @@ pub(super) fn analyze(
     }
     renders.visit_program(program);
     let uses = ids.reference_counts();
+    let writes = ids.written_bindings();
     for stmt in &program.body {
         if let Some((binding, root)) = render_root(stmt, ids, clones)
+            && !writes.contains(&binding)
             && let Some(calls) = renders.calls.get(&binding)
-            && uses.get(&binding) == Some(&calls.len())
         {
             for &(call, view) in calls {
                 plan.render_calls.insert(call);
                 plan.render_views.insert(view);
             }
-            plan.html_roots.insert(root);
+            // A fresh render transaction always starts in the standalone
+            // namespace. Other uses of the same function may still be foreign.
+            if stmt.as_declaration().is_some() && uses.get(&binding) == Some(&calls.len()) {
+                plan.html_roots.insert(root);
+            } else {
+                plan.guarded_roots.insert(root);
+            }
         }
     }
     static_leaf::extend(&mut plan, &uses, program, ids, components, clones);
@@ -484,7 +514,7 @@ impl<'a> AstRewriter<'a, '_> {
     }
 
     // Only option-free, delegated events reach this point. A function literal
-    // on a closed template needs neither a getter nor a native listener index.
+    // on a fresh template needs neither a getter nor a native listener index.
     pub(super) fn template_event(
         &mut self,
         mut fallback: Expression<'a>,
@@ -497,12 +527,7 @@ impl<'a> AstRewriter<'a, '_> {
         if function_like {
             // Leave row calls intact for the subsequent snapshot-reader pass.
             // Replacing the callee here would allocate a closure per row.
-            if self.list_render_depth == 0
-                && self
-                    .template_calls
-                    .html_roots
-                    .contains(&(call.span.start, call.span.end))
-            {
+            if self.list_render_depth == 0 && self.template_calls.fresh_template(call.span) {
                 call.callee = self
                     .template_method("__fictDelegateEvent", call.callee.take_in(&self.allocator));
             }
