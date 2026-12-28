@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
 import { chromium } from '@playwright/test'
@@ -82,6 +83,8 @@ const app = `
 let server
 let browser
 const failures = []
+const blocked = Promise.withResolvers()
+const resume = Promise.withResolvers()
 const logger = createLogger('error')
 const logError = logger.error.bind(logger)
 logger.error = (message, options) => {
@@ -120,7 +123,18 @@ try {
     root,
     configFile: false,
     customLogger: logger,
-    plugins: [fict({ nativeCompilerPath, statePreservingHmr: true })],
+    plugins: [
+      fict({ nativeCompilerPath, statePreservingHmr: true }),
+      {
+        name: 'delay-one-tsx-revision',
+        enforce: 'post',
+        async transform(code, id) {
+          if (id !== formPath || !code.includes('Intermediate edit')) return
+          blocked.resolve(true)
+          await resume.promise
+        },
+      },
+    ],
     server: { host: '127.0.0.1', port: 0, fs: { allow: [root, repo] } },
   })
   await server.listen()
@@ -205,8 +219,21 @@ try {
     field.focus()
     field.setSelectionRange(1, 4, 'backward')
   })
-  await edit(formPath, styled)
-  await page.locator('#a.v2 button', { hasText: 'Total: 2' }).waitFor()
+  // Hold an intermediate edit after compilation and start a concurrent module
+  // request. The latest save must win even when the older hook finishes last.
+  await edit(formPath, form.replace('Count: ', 'Intermediate edit: '))
+  assert.ok(await Promise.race([blocked.promise, delay(12_000, false, { ref: false })]))
+  const client = server.environments.client
+  const [module] = client.moduleGraph.getModulesByFile(formPath)
+  const concurrent = client.transformRequest(module.url)
+  try {
+    await edit(formPath, styled)
+    await page.locator('#a.v2 button', { hasText: 'Total: 2' }).waitFor()
+    const latest = await Promise.race([concurrent, delay(12_000, null, { ref: false })])
+    assert.match(latest?.code, /Total:/)
+  } finally {
+    resume.resolve()
+  }
   assert.equal(await page.locator('#a').evaluate(el => el.style.color), 'blue')
   assert.deepEqual(
     await page
@@ -359,6 +386,7 @@ try {
   assert.deepEqual(failures, [])
   console.log(JSON.stringify({ vite: version, browser: 'chromium', notifications }))
 } finally {
+  resume.resolve()
   await browser?.close()
   await server?.close()
   await rm(root, { recursive: true, force: true })

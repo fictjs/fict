@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { fileURLToPath } from 'node:url'
 
 import type { ModuleReactiveMetadata } from '@fictjs/compiler'
@@ -61,9 +62,55 @@ export function reload(environment: DevEnvironment): [] {
   return []
 }
 
+class Preflight {
+  signature?: string
+  superseded = false
+  private resolve?: (result?: TransformResult) => void
+  pending?: Promise<TransformResult | undefined>
+
+  constructor(
+    readonly environment: object,
+    readonly file: string,
+  ) {
+    this.pending = new Promise(resolve => {
+      this.resolve = resolve
+    })
+  }
+
+  supersede() {
+    this.superseded = true
+    this.finish()
+  }
+
+  finish(result?: TransformResult) {
+    this.resolve?.(result)
+    delete this.resolve
+    delete this.pending
+  }
+}
+
 export class StatePreservingHmr {
   readonly clientPath = clientPath
-  private readonly plans = new WeakMap<object, Map<string, { signature: string }>>()
+  private readonly plans = new WeakMap<
+    object,
+    Map<string, { signature: string; pending?: Preflight }>
+  >()
+  private readonly preflights = new AsyncLocalStorage<Preflight>()
+  private readonly requests = new WeakMap<object, Map<string, Preflight>>()
+
+  preflightFor(environment: object) {
+    const active = this.preflights.getStore()
+    return active?.environment === environment ? active : undefined
+  }
+
+  hotRequest(environment: object, url: string) {
+    const requests = this.requests.get(environment)
+    const check = requests?.get(url)
+    // Consume a completed check on the corresponding hot import. An unrelated
+    // later reload should warm dependencies just like the initial page load.
+    if (check && !check.pending) requests?.delete(url)
+    return check
+  }
 
   transform(
     environment: { name: string },
@@ -75,7 +122,9 @@ export class StatePreservingHmr {
     if (environment.name !== 'client' || !/\.tsx$/i.test(filename)) return result
     let plans = this.plans.get(environment)
     if (!plans) this.plans.set(environment, (plans = new Map()))
-    plans.delete(filename)
+    const check = this.preflightFor(environment)
+    if (check?.file === filename) delete check.signature
+    else plans.delete(filename)
     if (result.code.includes('__fictHot') || result.code.includes('import.meta.hot')) return result
     // Ineligible output or an unsupported parser must leave the original module
     // and the ordinary full-reload policy intact.
@@ -83,7 +132,10 @@ export class StatePreservingHmr {
       const plan = planRefresh(parse(result.code), metadata)
       if (!plan) return result
       const output = instrument(result, filename, plan)
-      plans.set(filename, { signature: plan.signature })
+      // An overlapping save must compare against the module that the browser
+      // loaded. The candidate is private until the entire Vite pipeline settles.
+      if (check?.file === filename) check.signature = plan.signature
+      else plans.set(filename, { signature: plan.signature })
       return output
     } catch {
       return result
@@ -95,6 +147,9 @@ export class StatePreservingHmr {
     const node = modules[0]
     const plans = this.plans.get(environment)
     const previous = plans?.get(file)
+    previous?.pending?.supersede()
+    let requests = this.requests.get(environment)
+    if (node) requests?.delete(node.url)
     if (
       type !== 'update' ||
       !previous ||
@@ -108,18 +163,31 @@ export class StatePreservingHmr {
     // Inspect the actual new compiler output in the new metadata generation.
     // A self-accept callback runs *after* module evaluation, too late to prevent
     // an incompatible module from running new top-level side effects.
-    return environment.transformRequest(node.url).then(result => {
-      const next = plans?.get(file)
-      if (
-        !result ||
-        !node.isSelfAccepting ||
-        !next ||
-        next === previous ||
-        next.signature !== previous.signature
-      ) {
-        return reload(environment)
+    const check = new Preflight(environment, file)
+    if (!requests) this.requests.set(environment, (requests = new Map()))
+    requests.set(node.url, check)
+    previous.pending = check
+    return this.preflights.run(check, async () => {
+      let accepted: TransformResult | undefined
+      try {
+        const result = await environment.transformRequest(node.url)
+        if (check.superseded) return []
+        // A full reload may reuse this exact Vite transform from the cache.
+        if (result && check.signature) plans?.set(file, { signature: check.signature })
+        else plans?.delete(file)
+        if (!result || !node.isSelfAccepting || check.signature !== previous.signature) {
+          return reload(environment)
+        }
+        accepted = result
+        return modules
+      } catch (error) {
+        if (check.superseded) return []
+        throw error
+      } finally {
+        if (!accepted && requests.get(node.url) === check) requests.delete(node.url)
+        check.finish(accepted)
+        if (previous.pending === check) delete previous.pending
       }
-      return modules
     })
   }
 }

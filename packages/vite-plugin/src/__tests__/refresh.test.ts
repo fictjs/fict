@@ -220,6 +220,49 @@ describe('Vite refresh adapter', () => {
     }
   })
 
+  it('checks overlapping saves against the live module and publishes only the latest result', async () => {
+    const hmr = new StatePreservingHmr()
+    const send = vi.fn()
+    const file = { file: filename, id: filename, isSelfAccepting: true, url: '/Counter.tsx' }
+    const options = {
+      type: 'update',
+      file: filename,
+      modules: [file],
+    } as unknown as HotUpdateOptions
+    const transformRequest = vi.fn<() => Promise<TransformResult>>()
+    const env = { name: 'client', hot: { send }, transformRequest } as unknown as DevEnvironment
+    const transform = (code: string) =>
+      hmr.transform(env, filename, { code, map: null }, parseAst, metadata)
+    transform(source)
+    let resume!: () => void
+    transformRequest.mockImplementationOnce(async () => {
+      const stale = transform(source.replace(draft, ''))
+      await new Promise<void>(resolve => {
+        resume = resolve
+      })
+      return stale
+    })
+    const stale = hmr.update(env, options)
+    transformRequest.mockImplementationOnce(async () => transform(source.replace('登录', 'Next')))
+    expect(await hmr.update(env, options)).toEqual([file])
+    resume()
+    expect(await stale).toEqual([])
+    expect(send).not.toHaveBeenCalled()
+
+    transformRequest.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => {
+        resume = resolve
+      })
+      throw new Error('stale transform')
+    })
+    const failed = hmr.update(env, options)
+    transformRequest.mockRejectedValueOnce(new Error('current syntax error'))
+    await expect(hmr.update(env, options)).rejects.toThrow('current syntax error')
+    resume()
+    expect(await failed).toEqual([])
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it('requires a new matching transform in the same client before accepting the edit', async () => {
     const hmr = new StatePreservingHmr()
     const send = vi.fn()

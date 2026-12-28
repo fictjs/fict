@@ -326,6 +326,7 @@ interface MetadataRequestStore {
   environment: object
   state: MetadataTransformState
   trusted: boolean
+  hotRequest?: boolean
 }
 
 class StaleMetadataRequestError extends Error {
@@ -943,6 +944,10 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         const currentRequest = metadataRequestStorage.getStore()
         const currentRequestActive = !!currentRequest && currentRequest.activeScopes > 0
         const isWarmupRequest = kind === 'environment' && method === 'warmupRequest'
+        const preflight = refresh?.preflightFor(environment)
+        // Self-accepted edits retain their imports. Warming these dependencies
+        // again can leave speculative work running into the next generation.
+        if (isWarmupRequest && (preflight || currentRequest?.hotRequest)) return undefined
         const activeRequest =
           currentRequestActive && currentRequest.environment === environment
             ? currentRequest
@@ -978,8 +983,19 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           )
         }
         const canRetry = kind === 'environment' && !activeRequest
+        const browserRequest =
+          canRetry && !preflight && method === 'transformRequest' && typeof requestedId === 'string'
         let retryCount = 0
         while (true) {
+          // A browser fetching the previous save can otherwise claim Vite's
+          // pending URL while the next signature is still being checked.
+          const hot = browserRequest && refresh?.hotRequest(environment, requestedId)
+          if (hot && hot.pending) {
+            const state = getEnvironmentTransformState(environment)
+            const result = await hot.pending
+            if (result && !state.retired) return result
+            continue
+          }
           const state = activeRequest?.state ?? getEnvironmentTransformState(environment)
           const releaseState = retainTransformState(state)
           const request: MetadataRequestStore = activeRequest ?? {
@@ -987,6 +1003,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
             environment,
             state,
             trusted,
+            hotRequest: !!hot,
           }
           request.activeScopes++
           let result: unknown
@@ -1008,6 +1025,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           const stale = state.retired || failure instanceof StaleMetadataRequestError
           if (
             canRetry &&
+            !preflight?.superseded &&
             stale &&
             state.retryableAfterRetire &&
             retryCount < MAX_STALE_DEV_REQUEST_RETRIES
