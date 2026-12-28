@@ -207,8 +207,14 @@ and focus may reset when that leaf remounts.
 
 The first version covers named function declarations and capitalized
 `const` functions with direct, unconditional local `$state` declarations,
-literal scalar initializers and intrinsic JSX. A file may also contain
-unchanged view functions and a final `render(() => <App />, container)`.
+literal scalar initializers and intrinsic JSX. Stateless leaves with plain
+parameters that return intrinsic JSX directly can refresh too. For example,
+editing `export const Hint = () => <small>Search here</small>` preserves a
+form mounted beside it. Call these leaves through JSX. Direct calls outside
+render prevent further state preservation for that module.
+
+A file may also contain unchanged view functions and a final
+`render(() => <App />, container)`.
 Dynamic children must be recognizable as local scalar reads or text
 expressions. Forwarding `props.children`, rendering a prop directly as a
 child or calling an unknown render callback can introduce another component.

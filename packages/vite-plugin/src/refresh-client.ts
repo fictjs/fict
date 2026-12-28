@@ -63,6 +63,16 @@ function createEntry(
       registry.blocked = true
       return render(props)
     }
+    if (!stateCount) {
+      // A stateless export can also be called directly from another module.
+      // Without a renderer there is no owner to refresh or dispose it.
+      try {
+        internal.__fictUseContext()
+      } catch {
+        registry.blocked = true
+        return render(props)
+      }
+    }
 
     // One stable owner per mount. Its reactive child owns the entire revision,
     // so normal replacement tears down listeners, effects and descendant roots.
@@ -158,7 +168,11 @@ export function prepare(
     },
     commit() {
       if (initial) return
-      if (registry.blocked || registry.signature !== signature) return location.reload()
+      if (registry.signature !== signature) return location.reload()
+      // Vite may evaluate the same dependency via /@fs/ and a root-relative
+      // URL after an importer changes. No revision needs replacing in it.
+      if (!updates.size) return
+      if (registry.blocked) return location.reload()
       // Read all live values before replacing any instance. Never share an old
       // signal, effect, callback, memo or hook context with the next revision.
       const pending = new Map<Instance, Map<string, unknown>>()

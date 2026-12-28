@@ -22,6 +22,11 @@ const nativeCompilerPath = path.resolve(
 )
 const root = await realpath(await mkdtemp(path.join(tmpdir(), 'fict-tsx-hmr-')))
 const formPath = path.join(root, 'Form.tsx')
+const hintPath = path.join(root, 'Hint.tsx')
+const hint = `
+  export const Hint = () => <small id="hint">Search here</small>
+  export function Heading() { return <h1>Filters</h1> }
+`
 const framePath = path.join(root, 'Frame.tsx')
 const appPath = path.join(root, 'app.tsx')
 const form = `
@@ -57,6 +62,7 @@ const frame = `
 const app = `
   import { $state, render } from 'fict'
   import Form from './Form'
+  import { Hint, Heading } from './Hint'
   import Frame from './Frame'
   const Badge = () => {
     let visits = $state(0)
@@ -66,7 +72,7 @@ const app = `
   }
   function App() {
     let visible = $state(true)
-    return <main><Form id="a" />{visible && <Form id="b" />}<Frame><Badge /></Frame>
+    return <main><Heading /><Hint /><Form id="a" />{visible && <Form id="b" />}<Frame><Badge /></Frame>
       <button id="remove" onClick={() => visible = false}>Remove</button>
     </main>
   }
@@ -93,6 +99,7 @@ try {
     }),
   )
   await writeFile(formPath, form)
+  await writeFile(hintPath, hint)
   await writeFile(framePath, frame)
   await writeFile(appPath, app)
   await writeFile(
@@ -173,6 +180,22 @@ try {
     'undefined',
   ])
   await events()
+
+  // Pure JSX leaves have no slots of their own, but their siblings do.
+  const control = await page.locator('#a input').elementHandle()
+  await edit(hintPath, hint.replace('Search here', 'Choose one').replace('Filters', 'Settings'))
+  await page.locator('#hint', { hasText: 'Choose one' }).waitFor()
+  await page.locator('h1', { hasText: 'Settings' }).waitFor()
+  assert.deepEqual(await read(), before)
+  assert.ok(await page.locator('#a input').evaluate((el, old) => el === old, control))
+  assert.deepEqual(await events(), [])
+  assert.equal(
+    await page.evaluate(async () => {
+      const { Hint } = await import('/Hint.tsx')
+      return Hint().textContent
+    }),
+    'Choose one',
+  )
 
   const styled = form
     .replace('Count: ', 'Total: ')
@@ -266,15 +289,28 @@ try {
   assert.equal((await read()).loads, 5)
   assert.equal(await badge.textContent(), 'Reset: 0')
 
+  // A direct cross-module invocation has no live owner. Reject a subsequent
+  // edit to that module even though the server accepts its static signature.
+  await page.evaluate(async () => {
+    const { Hint } = await import('/Hint.tsx')
+    Hint()
+  })
+  await edit(hintPath, hint.replace('Search here', 'Another tip'))
+  await page.waitForFunction(
+    () => window.loads === 6 && document.querySelector('#hint')?.textContent === 'Another tip',
+  )
+
   assert.deepEqual(notifications, [
     'update',
     'update',
     'update',
-    'full-reload',
     'update',
     'full-reload',
     'update',
     'full-reload',
+    'update',
+    'full-reload',
+    'update',
   ])
   assert.deepEqual(failures, [])
   console.log(JSON.stringify({ vite: version, browser: 'chromium', notifications }))

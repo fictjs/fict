@@ -181,10 +181,16 @@ function stateSignal(call: CallExpression, name: string, context: string | undef
 // parameters, initializers, declarations and the rendered topology in the
 // compatibility key. Changes to callback bodies create a new implementation.
 function localSlots(view: View) {
-  if (view.async || view.generator || view.body.type !== 'BlockStatement') return
-  const statements = view.body.body
+  if (view.async || view.generator) return
+  const statements = view.body.type === 'BlockStatement' ? view.body.body : []
   const last = statements[statements.length - 1]
-  if (last?.type !== 'ReturnStatement' || !last.argument) return
+  const result =
+    view.body.type !== 'BlockStatement'
+      ? view.body
+      : last?.type === 'ReturnStatement'
+        ? last.argument
+        : null
+  if (!result) return
   const layout: unknown[] = [view.params]
   const reads = new Set<string>()
   const signals: Identifier[] = []
@@ -242,8 +248,11 @@ function localSlots(view: View) {
     } else return
   }
 
-  if (!signals.length) return
-  const tags = templateShape(last.argument, reads)
+  // A leaf with no slots is safe only when it returns JSX directly.
+  // Refreshing it leaves state in its parent and siblings untouched.
+  if (!signals.length && (statements.length > 1 || view.params.some(p => p.type !== 'Identifier')))
+    return
+  const tags = templateShape(result, reads)
   if (!tags) return
   layout.push(tags)
   let nested = false
@@ -258,7 +267,7 @@ function localSlots(view: View) {
   return nested ? undefined : { signals, layout }
 }
 
-function runtimeFamily(program: Program): Family | undefined {
+function runtimeFamily(program: Program, helper: string): Family | undefined {
   for (const item of program.body) {
     if (item.type !== 'ImportDeclaration') continue
     const source = item.source.value
@@ -267,8 +276,8 @@ function runtimeFamily(program: Program): Family | undefined {
       item.specifiers.some(
         s =>
           s.type === 'ImportSpecifier' &&
-          identifier(s.imported) === '__fictUseSignal' &&
-          s.local.name === '__fictUseSignal',
+          identifier(s.imported) === helper &&
+          s.local.name === helper,
       )
     ) {
       return source === 'fict/internal' ? 'fict' : '@fictjs/runtime'
@@ -283,7 +292,8 @@ export function planRefresh(
   program: Program,
   metadata: ModuleReactiveMetadata,
 ): RefreshPlan | undefined {
-  const family = runtimeFamily(program)
+  const signalFamily = runtimeFamily(program, '__fictUseSignal')
+  const family = signalFamily ?? runtimeFamily(program, '__fictElementNamespaceMatches')
   if (!family) return
   const boundaries: Boundary[] = []
   const layout: unknown[] = [family, JSON.stringify(metadata)]
@@ -373,6 +383,7 @@ export function planRefresh(
     })
     const version = digest(content)
     const slots = localSlots(view)
+    if (slots?.signals.length && !signalFamily) return
     layout.push([item.type, name, slots?.layout ?? version])
     if (slots) boundaries.push({ name, view, version, signals: slots.signals })
   }

@@ -29,6 +29,30 @@ export function Counter(props) {
 const plan = (code: string) => planRefresh(parseAst(code), metadata)
 
 describe('TSX refresh signatures', () => {
+  it('accepts setup-free intrinsic leaves without accepting arbitrary setup or unsafe children', () => {
+    const pure = `import { __fictElementNamespaceMatches, template } from "fict/internal"
+      const __fictVNodeScope = {}
+      const __fict_tmpl0 = template("<span>Help</span>")
+      export const Hint = () => __fictElementNamespaceMatches('span', 'html') ? __fict_tmpl0() : ${child}
+      export function Title() { return ${child} }`
+    const current = plan(pure)!
+    expect(current.boundaries.map(b => b.signals.length)).toEqual([0, 0])
+    const next = plan(pure.replace('Help', 'About'))!
+    expect(next.signature).toBe(current.signature)
+    expect(next.boundaries[0]!.version).not.toBe(current.boundaries[0]!.version)
+    expect(next.boundaries[1]!.version).toBe(current.boundaries[1]!.version)
+    expect(plan(pure.replace('return ', 'onMount(init); return '))?.boundaries).toHaveLength(1)
+    expect(plan(pure.replace('Title()', 'Title(p = init())'))?.boundaries).toHaveLength(1)
+    expect(
+      plan(pure.replace(/props: null/g, 'props: { children: props.children }')),
+    ).toBeUndefined()
+    expect(plan(pure.replace(/type: "span"/g, 'type: Parent'))).toBeUndefined()
+    expect(plan(pure.replace('fict/internal', 'other/internal'))).toBeUndefined()
+    expect(
+      plan(source.replace('__fictUseSignal, template', '__fictElementNamespaceMatches, template')),
+    ).toBeUndefined()
+  })
+
   it('separates local slot identity from template, style and handler revisions', () => {
     const current = plan(source)!
     expect(current.boundaries[0]?.signals).toHaveLength(2)
