@@ -1,6 +1,7 @@
 import { SourceMap } from 'node:module'
 
 import MagicString from 'magic-string'
+import ts from 'typescript'
 import { parseAst, type DevEnvironment, type HotUpdateOptions, type TransformResult } from 'vite'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -28,6 +29,30 @@ export function Counter(props) {
 }`
 
 const plan = (code: string) => planRefresh(parseAst(code), metadata)
+
+it('isolates library documents across clients, providers and overlapping requests', () => {
+  const hmr = new StatePreservingHmr()
+  const client = { name: 'client' }
+  expect(hmr.librariesFor({ name: 'ssr' })).toBeUndefined()
+  const first = hmr.librariesFor(client)!
+  const active = first.acquire(ts, 'config', '/lib')
+  const next = hmr.librariesFor(client)!.acquire(ts, 'config', '/lib')
+  expect(next.registry).not.toBe(active.registry)
+  next.release()
+  active.release()
+  const reused = first.acquire(ts, 'config', '/lib')
+  expect(reused.registry).toBe(next.registry)
+  expect(reused.projectPrefix).not.toBe(next.projectPrefix)
+  reused.release()
+  const other = hmr.librariesFor({ name: 'client' })!.acquire(ts, 'config', '/lib')
+  expect(other.registry).not.toBe(reused.registry)
+  const alternate = first.acquire(
+    { createDocumentRegistry: ts.createDocumentRegistry },
+    'config',
+    '/lib',
+  )
+  expect(alternate.registry).not.toBe(reused.registry)
+})
 
 describe('TSX refresh signatures', () => {
   it('accepts setup-free intrinsic leaves without accepting arbitrary setup or unsafe children', () => {

@@ -7,6 +7,7 @@ import MagicString from 'magic-string'
 import type { DevEnvironment, HotUpdateOptions, TransformResult } from 'vite'
 
 import { composeEditMap, sourceRange } from './edit-map'
+import { RefreshLibraries } from './refresh-libraries'
 import { planRefresh, type RefreshPlan } from './refresh-signature'
 
 export const refreshImport = 'virtual:fict-refresh'
@@ -91,12 +92,20 @@ class Preflight {
 
 export class StatePreservingHmr {
   readonly clientPath = clientPath
+  private readonly libraries = new WeakMap<object, RefreshLibraries>()
   private readonly plans = new WeakMap<
     object,
     Map<string, { signature: string; pending?: Preflight }>
   >()
   private readonly preflights = new AsyncLocalStorage<Preflight>()
   private readonly requests = new WeakMap<object, Map<string, Preflight>>()
+
+  librariesFor(environment: object) {
+    if (!('name' in environment) || environment.name !== 'client') return
+    let libraries = this.libraries.get(environment)
+    if (!libraries) this.libraries.set(environment, (libraries = new RefreshLibraries()))
+    return libraries
+  }
 
   preflightFor(environment: object) {
     const active = this.preflights.getStore()

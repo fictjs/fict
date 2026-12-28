@@ -400,6 +400,94 @@ describe('Rust compiler backend', () => {
     },
   )
 
+  it('only reuses unchanged TypeScript libraries in an opted-in dev client', async () => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'fict-hmr-libs-')))
+    const provider = path.join(root, 'node_modules/typescript')
+    const lib = path.join(provider, 'lib.d.ts')
+    const file = path.join(root, 'App.tsx')
+    const types = path.join(root, 'lib.types.d.ts')
+    const tsconfig = path.join(root, 'tsconfig.json')
+    const plugin = createTestPlugin({ cache: false, statePreservingHmr: true })
+    const client = {
+      name: 'client',
+      hot: { send: vi.fn() },
+      moduleGraph: { invalidateAll: vi.fn() },
+      close: vi.fn(),
+      transformRequest: (code: string): Promise<unknown> =>
+        plugin.transform.call({ ...context(), environment: client }, code, file),
+    }
+    try {
+      const require = createRequire(import.meta.url)
+      await mkdir(provider, { recursive: true })
+      await writeFile(
+        path.join(provider, 'index.js'),
+        `
+        const ts = require(${JSON.stringify(require.resolve('typescript'))})
+        module.exports = {
+          ...ts,
+          getDefaultLibFilePath: () => ${JSON.stringify(lib)},
+          createLanguageService(...args) {
+            return module.exports.service = ts.createLanguageService(...args)
+          },
+        }
+      `,
+      )
+      await writeFile(lib, 'interface Builtin { value: number }')
+      await writeFile(types, 'interface User { id: number }')
+      await writeFile(tsconfig, '{"compilerOptions":{"strict":true}}')
+      const serve = {
+        ...config,
+        root,
+        command: 'serve',
+        mode: 'development',
+        build: {},
+        server: { ...config.server, watch: null },
+      }
+      native.transform.mockResolvedValue(compileResult())
+      plugin.configResolved(serve)
+      plugin.configureServer.handler({
+        config: serve,
+        watcher: { add: vi.fn() },
+        environments: { client },
+      })
+      const load = createRequire(file)
+      const compile = async (timestamp: number, changed = file) => {
+        const code = 'export const revision = ' + timestamp
+        await writeFile(file, code)
+        if (timestamp)
+          plugin.hotUpdate.call(
+            { environment: client },
+            {
+              type: 'update',
+              file: changed,
+              modules: [],
+              timestamp,
+            },
+          )
+        await client.transformRequest(code)
+        const program = load('typescript').service.getProgram()
+        expect(program.getSourceFile(file).text).toBe(code)
+        return { lib: program.getSourceFile(lib), types: program.getSourceFile(types) }
+      }
+      const initial = await compile(0)
+      expect(initial.lib).toBeDefined()
+      expect(initial.types).toBeDefined()
+      const next = await compile(1)
+      expect(next.lib).toBe(initial.lib)
+      expect(next.types).not.toBe(initial.types)
+      await writeFile(types, 'interface User { id: string }')
+      await writeFile(lib, 'interface Builtin { value: string }')
+      const replaced = await compile(2, types)
+      expect(replaced.types.text).toContain('id: string')
+      expect(replaced.lib.text).toContain('value: string')
+      await writeFile(tsconfig, '{"compilerOptions":{"strict":false}}')
+      expect((await compile(3, tsconfig)).lib).not.toBe(replaced.lib)
+    } finally {
+      await client.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('forwards every native TypeScript lowering option', async () => {
     native.transform.mockResolvedValue(compileResult())
     const plugin = createTestPlugin({

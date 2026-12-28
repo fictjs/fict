@@ -46,6 +46,7 @@ import { createVitePluginCacheFingerprint } from './cache-fingerprint'
 import { composeEditMap } from './edit-map'
 import { affectsFictImporter } from './hot-update'
 import { refreshImport, reload, StatePreservingHmr } from './refresh'
+import { isStandardLibrary, type RefreshLibraries } from './refresh-libraries'
 import { bindTemplateExports } from './template-exports'
 import { typeFacts, type TypeFacts } from './type-facts'
 
@@ -464,7 +465,7 @@ interface TypeScriptApi {
     host: TypeScriptLanguageServiceHost,
     registry: unknown,
   ) => TypeScriptLanguageService
-  createDocumentRegistry: () => unknown
+  createDocumentRegistry: () => TS.DocumentRegistry
   resolveModuleName: (
     specifier: string,
     containingFile: string,
@@ -1143,6 +1144,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
               if (!state.retired) lookups.created()
             },
           },
+          state.environment ? refresh?.librariesFor(state.environment) : undefined,
         )
         if (!state.retired) {
           addTypeScriptConfigWatchFiles?.(
@@ -5486,6 +5488,7 @@ async function createTypeScriptProject(
   configWatchFiles: Set<string>,
   watchFiles: (files: string[]) => void,
   lookups: PackageLookupNotifications | undefined,
+  libraries: RefreshLibraries | undefined,
 ): Promise<TypeScriptProject | null> {
   const normalizedConfigPath = path.normalize(configPath)
   configDependencies.add(normalizedConfigPath)
@@ -5553,7 +5556,8 @@ async function createTypeScriptProject(
   let projectVersion = 0
 
   const normalizeName = (fileName: string) => normalizeFileName(fileName, rootDir)
-  const defaultLibDirectory = path.dirname(ts.getDefaultLibFilePath(parsed.options))
+  const defaultLibDirectory = path.dirname(path.normalize(ts.getDefaultLibFilePath(parsed.options)))
+  const libraryVersions = libraries && new Map<string, string>()
   const missingLookupDirectories = new Set<string>()
   const lookupWatches = new Map<
     string,
@@ -5610,16 +5614,23 @@ async function createTypeScriptProject(
   }
 
   const directoryExists = ts.sys.directoryExists
+  const documents = libraries?.acquire(ts, configHash, defaultLibDirectory)
+  const versionPrefix = documents?.projectPrefix ?? ''
   const serviceHost: TypeScriptLanguageServiceHost = {
     getScriptFileNames: () => Array.from(fileSet),
     getScriptVersion: (fileName: string) => {
       const normalized = normalizeName(fileName)
-      return String(fileVersions.get(normalized) ?? 0)
+      return libraryVersions?.get(normalized) ?? versionPrefix + (fileVersions.get(normalized) ?? 0)
     },
     getScriptSnapshot: (fileName: string) => {
       const normalized = normalizeName(fileName)
       const text = fileCache.get(normalized) ?? ts.sys.readFile(normalized)
       if (text === undefined) return undefined
+      // A retained library needs a version derived from its actual snapshot,
+      // even after a TypeScript upgrade in the same project directory.
+      if (libraryVersions && isStandardLibrary(normalized, defaultLibDirectory)) {
+        libraryVersions.set(normalized, hashString(text))
+      }
       watchDeclaration(normalized)
       return ts.ScriptSnapshot.fromString(text)
     },
@@ -5657,7 +5668,10 @@ async function createTypeScriptProject(
     getProjectVersion: () => String(projectVersion),
   }
 
-  const service = ts.createLanguageService(serviceHost, ts.createDocumentRegistry())
+  const service = ts.createLanguageService(
+    serviceHost,
+    documents?.registry ?? ts.createDocumentRegistry(),
+  )
 
   const updateFile = (fileName: string, code: string) => {
     const normalized = normalizeName(fileName)
@@ -5703,7 +5717,10 @@ async function createTypeScriptProject(
     dispose: () => {
       for (const { watcher } of lookupWatches.values()) watcher.close()
       lookupWatches.clear()
-      service.dispose?.()
+      if (service.dispose) {
+        service.dispose()
+        documents?.release()
+      }
     },
   }
 }
