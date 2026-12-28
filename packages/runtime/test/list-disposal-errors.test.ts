@@ -5,6 +5,30 @@ import { createSignal } from '../src/advanced'
 import { createKeyedList } from '../src/list-helpers'
 
 describe('keyed list disposal errors', () => {
+  it('stops a swap when the first host move disposes the list', () => {
+    const host = document.createElement('div')
+    const items = createSignal([1, 2, 3])
+    const list = createKeyedList<number>(
+      items,
+      x => x,
+      () => document.createElement('i'),
+    )
+    host.append(list.marker)
+    list.flush?.()
+    Object.defineProperty(host, 'moveBefore', { value: undefined })
+    const insert = host.insertBefore.bind(host)
+    let moves = 0
+    host.insertBefore = (node, anchor) => {
+      moves++
+      const result = insert(node, anchor)
+      list.dispose()
+      return result
+    }
+    batch(() => items([3, 2, 1]))
+    expect(moves).toBe(1)
+    expect(host.childNodes.length).toBe(0)
+  })
+
   it.each(['source', 'key', 'row'])(
     'stops an in-flight list effect disposed by its first %s callback',
     phase => {

@@ -5,12 +5,13 @@
  * They provide low-level primitives for DOM node manipulation without rebuilding.
  */
 
-import { isDev } from './environment'
 import { insert } from './compiled-children'
 import { createElement, createElementInNamespace, createElementInParentNamespace } from './dom'
 import { isNodeLike } from './dom-guards'
+import { moveChildBefore } from './dom-move'
 import { resolveParentRenderNamespace } from './dom-namespace'
 import { createRenderTransaction } from './effect'
+import { isDev } from './environment'
 import { claims } from './hydration-claims'
 import {
   createRootContext,
@@ -233,20 +234,11 @@ function warnDuplicateListKey(key: ListKey, phase: 'hydration' | 'rendering'): v
  * @param anchor - Node to insert before (or null for end)
  */
 export function moveNodesBefore(parent: Node, nodes: Node[], anchor: Node | null): void {
-  moveBlockNodes(parent, nodes, anchor, isNodeLike)
-}
-
-function moveBlockNodes(
-  parent: Node,
-  nodes: Node[],
-  anchor: Node | null,
-  validate?: typeof isNodeLike,
-): void {
   // Insert in reverse order to maintain correct sequence
   // This way each node becomes the new anchor for the next
   for (let i = nodes.length - 1; i >= 0; i--) {
     const node = nodes[i]!
-    if (validate && !validate(node, parent.ownerDocument ?? undefined)) {
+    if (!isNodeLike(node, parent.ownerDocument ?? undefined)) {
       const message = isDev ? 'Invalid node in moveNodesBefore' : 'FICT:E_NODE'
       throw new Error(message)
     }
@@ -531,32 +523,6 @@ export function isNodeBetweenMarkers(
   return false
 }
 
-function reorderBySwap<T>(
-  parent: ParentNode & Node,
-  first: KeyedBlock<T>,
-  second: KeyedBlock<T>,
-  validate?: typeof isNodeLike,
-): boolean {
-  if (first === second) return false
-  // moveBlockNodes can adopt a clone, even before a later move throws.
-  // Copy any fallback back to a direct block without retaining its array.
-  const firstNodes = asNodeList(first.nodes)
-  const secondNodes = asNodeList(second.nodes)
-  if (firstNodes.length === 0 || secondNodes.length === 0) return false
-  const lastFirst = firstNodes[firstNodes.length - 1]!
-  const lastSecond = secondNodes[secondNodes.length - 1]!
-  const afterFirst = lastFirst.nextSibling
-  const afterSecond = lastSecond.nextSibling
-  try {
-    moveBlockNodes(parent, firstNodes, afterSecond, validate)
-    moveBlockNodes(parent, secondNodes, afterFirst, validate)
-  } finally {
-    if (firstNodes !== first.nodes) first.nodes = firstNodes[0]!
-    if (secondNodes !== second.nodes) second.nodes = secondNodes[0]!
-  }
-  return true
-}
-
 // ============================================================================
 // High-Level List Binding (for compiler-generated code)
 // ============================================================================
@@ -585,7 +551,7 @@ function rowNodes(
 
 // Only arbitrary row results and receivers with their own map need
 // the VNode renderer. Keep these imports out of a template-only bundle.
-const listFallback = { validate: isNodeLike, nodes: rowNodes, insert, createElement }
+const listFallback = { nodes: rowNodes, insert, createElement }
 
 /** @internal Only a single synchronous, untracked item read and no index.
  * The same renderer receives accessor arguments on older runtimes. */
@@ -740,6 +706,7 @@ function createFineGrainedKeyedList<T>(
   let startScheduled = false
   let rollbackRegistered = false
   let initialHydrating = !!claims?.hydrating()
+  let hasRowRanges = false
 
   // Close over the fixed list mode. Pass the renderer and owner explicitly
   // so releasing the input record also releases those references.
@@ -804,6 +771,7 @@ function createFineGrainedKeyedList<T>(
       popRoot(prevRoot)
     }
 
+    if (Array.isArray(nodes)) hasRowRanges = true
     const block: KeyedBlock<T> =
       snapshot && !needsIndex
         ? { key, position: -1, nodes, root }
@@ -846,6 +814,7 @@ function createFineGrainedKeyedList<T>(
   // Shared container buffer reset used on full clear and hydration rollback.
   const resetContainer = () => {
     const { startMarker, endMarker } = container
+    hasRowRanges = false
     container.blocks.clear()
     container.orderedBlocks.length = 0
     container.nextOrderedBlocks.length = 0
@@ -980,11 +949,11 @@ function createFineGrainedKeyedList<T>(
 
   // Reuse the two node buffers. A connected element can dispose the
   // list during insertion. Never publish local buffers after that point.
-  const commitOrder = (parent: ParentNode & Node, order: KeyedBlock<T>[], move = true): boolean => {
+  const commitOrder = (parent: ParentNode & Node, order: KeyedBlock<T>[]): boolean => {
     const prevNodes = container.currentNodes
     const nextNodes = container.nextNodes
     writeBlockRange(container, order, nextNodes)
-    if (move) reconcileArrays(parent, prevNodes, nextNodes)
+    reconcileArrays(parent, prevNodes, nextNodes)
     if (!inputs) return false
     container.currentNodes = nextNodes
     container.nextNodes = prevNodes
@@ -1046,9 +1015,9 @@ function createFineGrainedKeyedList<T>(
     let previous = -Infinity
     nextOrderedBlocks.length = 0
     const createdBlocks: KeyedBlock<T>[] = []
-    let mismatchCount = 0
-    let mismatchFirst = -1
-    let mismatchSecond = -1
+    let changes = 0
+    let first = -1
+    let second = -1
     let duplicates: ReturnType<typeof duplicateTokens> | undefined
     let updatedBlocks: { block: UpdatingRow<T>; item: T; index: number }[] | undefined
     let removalFailure: DisposalFailure | undefined
@@ -1118,10 +1087,10 @@ function createFineGrainedKeyedList<T>(
 
         block.position = i
         nextOrderedBlocks.push(block)
-        if (!hydrate && mismatchCount < 3 && prevOrderedBlocks[i] !== block) {
-          if (mismatchCount === 0) mismatchFirst = i
-          else if (mismatchCount === 1) mismatchSecond = i
-          mismatchCount++
+        if (changes < 3 && prevOrderedBlocks[i] !== block) {
+          if (changes === 0) first = i
+          else if (changes === 1) second = i
+          changes++
         }
       }
     }
@@ -1153,8 +1122,7 @@ function createFineGrainedKeyedList<T>(
       }
 
       recoveryOrder = prevOrderedBlocks
-      const canAppend = prevCount > 0 && newCount > prevCount && mismatchFirst === prevCount
-      if (canAppend) {
+      if (prevCount > 0 && newCount > prevCount && first === prevCount) {
         const appendedNodes = container.nextNodes
         for (const block of createdBlocks) addBlockNodes(appendedNodes, block.nodes)
         if (appendedNodes.length) {
@@ -1180,8 +1148,33 @@ function createFineGrainedKeyedList<T>(
           }
           currentNodes.push(container.endMarker)
         }
+      } else if (
+        !hasRowRanges &&
+        changes === 2 &&
+        prevCount === newCount &&
+        prevOrderedBlocks[first] === nextOrderedBlocks[second] &&
+        prevOrderedBlocks[second] === nextOrderedBlocks[first] &&
+        container.currentNodes.length === prevCount + 2
+      ) {
+        // Each row owns exactly one entry in the committed range. The
+        // markers provide both the offset and a stable insertion anchor.
+        const nodes = container.currentNodes
+        const a = nodes[first + 1]!
+        const b = nodes[second + 1]!
+        moveChildBefore(parent, a, nodes[second + 2]!)
+        if (!inputs) return
+        if (second > first + 1 && a !== b) {
+          moveChildBefore(parent, b, nodes[first + 2]!)
+          if (!inputs) return
+        }
+        syncSelectValue(parent)
+        if (!inputs) return
+        nodes[first + 1] = b
+        nodes[second + 1] = a
       } else {
-        readRowNodes(container)
+        // Only a row represented by a range can replace its own top-level
+        // nodes. Avoid scanning every retained element on each permutation.
+        if (hasRowRanges) readRowNodes(container)
         // Phase 2: Remove old blocks that are no longer in the list
         if (prevCount + createdBlocks.length > newCount) {
           // A renderer can transfer existing DOM to a new key. Reconciliation
@@ -1200,35 +1193,7 @@ function createFineGrainedKeyedList<T>(
           }
         }
 
-        const canReorderInPlace =
-          createdBlocks.length === 0 && nextOrderedBlocks.length === prevOrderedBlocks.length
-
-        let skipReconcile = false
-        let updateNodeBuffer = true
-
-        if (canReorderInPlace && nextOrderedBlocks.length > 0 && !duplicates) {
-          if (mismatchCount === 0) {
-            skipReconcile = true
-            updateNodeBuffer = false
-          } else if (
-            mismatchCount === 2 &&
-            prevOrderedBlocks[mismatchFirst] === nextOrderedBlocks[mismatchSecond] &&
-            prevOrderedBlocks[mismatchSecond] === nextOrderedBlocks[mismatchFirst]
-          ) {
-            if (
-              reorderBySwap(
-                parent,
-                prevOrderedBlocks[mismatchFirst]!,
-                prevOrderedBlocks[mismatchSecond]!,
-                fallback?.validate,
-              )
-            ) {
-              skipReconcile = true
-            }
-          }
-        }
-
-        if (updateNodeBuffer && !commitOrder(parent, nextOrderedBlocks, !skipReconcile)) return
+        if (!commitOrder(parent, nextOrderedBlocks)) return
       }
     } catch (error) {
       if (hydrate) {

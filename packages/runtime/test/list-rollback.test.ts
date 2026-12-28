@@ -6,6 +6,59 @@ import { createKeyedList } from '../src/list-helpers'
 import { withHydration, __fictEnterHydration, __fictExitHydration } from '../src/hydration'
 
 describe('keyed list update rollback', () => {
+  it('retains single-node rows and focus after a rejected swap and subsequent edits', () => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const items = createSignal([1, 2, 3, 4])
+    const list = createKeyedList<number>(
+      items,
+      x => x,
+      item => {
+        const field = document.createElement('input')
+        field.value = String(item())
+        return field
+      },
+    )
+    try {
+      host.append(list.marker)
+      list.flush?.()
+      const fields = Array.from(host.querySelectorAll('input'))
+      Object.defineProperty(host, 'moveBefore', { value: undefined })
+      const insert = host.insertBefore.bind(host)
+      const failure = new Error('second move')
+      let moves = 0
+      host.insertBefore = (node, anchor) => {
+        const result = insert(node, anchor)
+        if (++moves === 2) throw failure
+        return result
+      }
+      expect(() => batch(() => items([4, 2, 3, 1]))).toThrow(failure)
+      fields.forEach((node, i) => expect(host.children[i]).toBe(node))
+      host.insertBefore = insert
+      const active = fields[0]!
+      active.value = 'draft'
+      active.focus()
+      active.setSelectionRange(1, 4, 'backward')
+      for (const order of [
+        [4, 2, 3, 1],
+        [4, 2, 1, 3],
+        [1, 2, 4, 3],
+        [2, 4, 1],
+      ]) {
+        batch(() => items(order))
+        order.forEach((id, i) => expect(host.children[i]).toBe(fields[id - 1]))
+        expect(document.activeElement).toBe(active)
+        expect([active.selectionStart, active.selectionEnd, active.selectionDirection]).toEqual([
+          1,
+          4,
+          'backward',
+        ])
+      }
+    } finally {
+      list.dispose()
+      host.remove()
+    }
+  })
+
   it('preserves a render error when a rejected row also fails effect cleanup', () => {
     const host = document.createElement('div')
     const items = createSignal([1])
