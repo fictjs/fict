@@ -461,6 +461,100 @@ test('only local const functions used exclusively as HTML render roots may drop 
   assert.doesNotMatch(compile(arrow, { dev: true }), /__fictRenderTemplate/)
 })
 
+test('verified local component returns mount in order with or without the template chain helper', async () => {
+  const { code, diagnostics } = binding.transformSync({
+    filename: '/fixtures/template-chain.tsx',
+    code: `
+      import { render as mountRoot, onDestroy } from 'fict'
+      export const log = []
+      const __fictRenderTemplateChain = 'kept'
+      function App() {
+        log.push('app')
+        onDestroy(() => { log.push('stop app') })
+        return <Middle label={__fictRenderTemplateChain}/>
+      }
+      const Middle = ({label}) => {
+        log.push('middle')
+        onDestroy(() => { log.push('stop middle') })
+        return <View label={label}/>
+      }
+      function View({label}) {
+        log.push('view ' + label)
+        onDestroy(() => { log.push('stop view') })
+        return <button onClick={() => log.push('click')}>ready</button>
+      }
+      export function mount(host) { return mountRoot(() => <App/>, host) }
+    `,
+    options: { dev: false, strictGuarantee: true },
+  })
+  assert.deepEqual(diagnostics, [])
+  assert.match(
+    code,
+    /__fictRenderTemplateChainAvailable \? __fictRenderTemplateChain_\(2\) : mountRoot/,
+  )
+  assert.doesNotMatch(code, /__fictElementNamespaceMatches|__fictVNodeSlot/)
+  for (const [name, js] of [
+    ['chain', code],
+    ['legacy-chain', code.replace('"__fictRenderTemplateChain" in __fictTemplates', 'false')],
+  ]) {
+    const { mount, log } = await importCompiledModule(js, name)
+    const host = document.body.appendChild(document.createElement('div'))
+    const unmount = mount(host)
+    const button = host.firstElementChild
+    try {
+      assert.equal(button.textContent, 'ready')
+      button.click()
+      assert.deepEqual(log, ['app', 'middle', 'view kept', 'click'])
+    } finally {
+      unmount()
+      host.remove()
+    }
+    unmount()
+    assert.deepEqual(log.slice(4), ['stop view', 'stop middle', 'stop app'])
+    assert.equal(host.childNodes.length, 0)
+  }
+})
+
+test('escaping, ambiguous and non-literal component returns keep ordinary mounts', () => {
+  const leaf = 'function View() { return <button/> }'
+  const local = 'function App() { return <View/> }' + leaf
+  const compile = (body, options, expected = []) => {
+    const result = binding.transformSync({
+      filename: '/fixtures/forwarded-root.tsx',
+      code: `import {render} from 'fict'; ${body}; export const mount=host=>render(()=> <App/>,host)`,
+      options: { dev: false, strictGuarantee: true, ...options },
+    })
+    assert.deepEqual(
+      result.diagnostics.map(d => d.code),
+      expected,
+      body,
+    )
+    return result.code
+  }
+  assert.match(compile('const App=()=> <View/>;' + leaf), /__fictRenderTemplateChain\(1\)/)
+  assert.doesNotMatch(compile(local, { dev: true }), /__fictRenderTemplateChain/)
+  assert.equal(
+    compile('const App = async () => <View/>;' + leaf, {}, ['FICT-FUNCTION-ASYNC-COMPONENT']),
+    '',
+  )
+  for (const source of [
+    'export ' + local,
+    local + '; export { View }',
+    local + '; View = () => null',
+    local + '; function replace(){ [App] = [() => null] }',
+    local + '; const another = View',
+    local + '; function Other() { return <math><View/></math> }',
+    local + '; function Other() { return <svg><App/></svg> }',
+    'function App(){return <View/>} function View(){return <App/>}',
+    'function App(){if (skip) return null; return <View/>}' + leaf,
+    'const App = () => <View key="id"/>;' + leaf,
+    'const App = () => <View {...input}/>;' + leaf,
+    'const App = () => <View>child</View>;' + leaf,
+    'const App = () => <View/>; const View = () => <svg/>',
+  ])
+    assert.doesNotMatch(compile(source), /__fictRenderTemplateChain/, source)
+})
+
 test('only direct standalone HTML exports carry build-local template information', () => {
   const compile = (code, options = {}, moduleKind = 'module') => {
     const result = binding.transformSync({ code, filename: '/view.tsx', options, moduleKind })

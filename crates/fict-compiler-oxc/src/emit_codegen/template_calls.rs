@@ -2,6 +2,7 @@
 //! A template may also be called from foreign content or escape through a
 //! VNode. Only remove its namespace fallback if every use is accounted for.
 use super::*;
+mod forwarded;
 mod static_leaf;
 
 type Location = (u32, u32);
@@ -14,7 +15,7 @@ pub(super) struct Plan {
     pub(super) leaf_calls: BTreeSet<Location>,
     pub(super) strings: BTreeSet<Location>,
     pub(super) events: BTreeSet<Location>,
-    pub(super) render_calls: BTreeSet<Location>,
+    pub(super) render_calls: BTreeMap<Location, u32>,
     pub(super) render_views: BTreeSet<Location>,
     pub(super) html_roots: BTreeSet<Location>,
     guarded_roots: BTreeSet<Location>,
@@ -27,16 +28,17 @@ fn template_root(
     function: &Function<'_>,
     clones: &BTreeMap<Location, CloneRewrite>,
 ) -> Option<Location> {
+    html_template(function_result(function)?, clones)
+}
+
+fn function_result<'p, 'a>(function: &'p Function<'a>) -> Option<&'p Expression<'a>> {
     if function.r#async || function.generator {
         return None;
     }
-    block_template(function.body.as_ref()?, clones)
+    block_result(function.body.as_ref()?)
 }
 
-fn block_template(
-    body: &FunctionBody<'_>,
-    clones: &BTreeMap<Location, CloneRewrite>,
-) -> Option<Location> {
+fn block_result<'p, 'a>(body: &'p FunctionBody<'a>) -> Option<&'p Expression<'a>> {
     let (last, prefix) = body.statements.split_last()?;
     // No earlier exit, try/finally override or control-flow lowering.
     if !prefix.iter().all(|s| {
@@ -53,32 +55,28 @@ fn block_template(
     let Statement::ReturnStatement(ret) = last else {
         return None;
     };
-    html_template(ret.argument.as_ref()?, clones)
+    ret.argument.as_ref()
 }
 
-fn template_expression(
-    expr: &Expression<'_>,
-    clones: &BTreeMap<Location, CloneRewrite>,
-) -> Option<Location> {
+fn expression_result<'p, 'a>(expr: &'p Expression<'a>) -> Option<&'p Expression<'a>> {
     match expr.get_inner_expression() {
         Expression::ArrowFunctionExpression(f) if !f.r#async => {
             if f.expression {
-                html_template(f.get_expression()?, clones)
+                f.get_expression()
             } else {
-                block_template(&f.body, clones)
+                block_result(&f.body)
             }
         }
         // A named expression also has an inner binding that could escape.
-        Expression::FunctionExpression(f) if f.id.is_none() => template_root(f, clones),
+        Expression::FunctionExpression(f) if f.id.is_none() => function_result(f),
         _ => None,
     }
 }
 
-fn render_root(
-    stmt: &Statement<'_>,
+fn render_root<'p, 'a>(
+    stmt: &'p Statement<'a>,
     ids: &SemanticIdentities,
-    clones: &BTreeMap<Location, CloneRewrite>,
-) -> Option<(BindingId, Location)> {
+) -> Option<(BindingId, &'p Expression<'a>)> {
     let declaration = match stmt {
         Statement::ExportNamedDeclaration(export) => export.declaration.as_ref()?,
         Statement::ExportDefaultDeclaration(export) => {
@@ -89,19 +87,19 @@ fn render_root(
             };
             return Some((
                 ids.binding_for_symbol(f.id.as_ref()?.symbol_id.get()?)?,
-                template_root(f, clones)?,
+                function_result(f)?,
             ));
         }
         _ => stmt.as_declaration()?,
     };
     let (id, root) = match declaration {
-        Declaration::FunctionDeclaration(f) => (f.id.as_ref()?, template_root(f, clones)?),
+        Declaration::FunctionDeclaration(f) => (f.id.as_ref()?, function_result(f)?),
         Declaration::VariableDeclaration(d) if d.kind == VariableDeclarationKind::Const => {
             let [item] = d.declarations.as_slice() else {
                 return None;
             };
             let id = item.id.get_binding_identifier()?;
-            (id, template_expression(item.init.as_ref()?, clones)?)
+            (id, expression_result(item.init.as_ref()?)?)
         }
         _ => return None,
     };
@@ -268,11 +266,12 @@ pub(super) fn analyze(
     }
     for binding in &links.imports {
         if let Some(calls) = renders.calls.get(binding) {
-            plan.mount(calls);
+            plan.mount(calls, 0);
         }
     }
     let uses = ids.reference_counts();
     let writes = ids.written_bindings();
+    let mut local = BTreeMap::new();
     for stmt in &program.body {
         if links.default_expression
             && let Statement::ExportDefaultDeclaration(export) = stmt
@@ -285,7 +284,8 @@ pub(super) fn analyze(
                 }
                 value => value
                     .as_expression()
-                    .and_then(|e| template_expression(e, clones)),
+                    .and_then(expression_result)
+                    .and_then(|result| html_template(result, clones)),
             };
             if let Some(root) = root {
                 plan.exports.insert("default".to_owned());
@@ -293,30 +293,37 @@ pub(super) fn analyze(
             }
             continue;
         }
-        let Some((binding, root)) = render_root(stmt, ids, clones) else {
+        let Some((binding, result)) = render_root(stmt, ids) else {
             continue;
         };
         if writes.contains(&binding) {
             continue;
         }
+        let closed = !links.exports.contains_key(&binding) && stmt.as_declaration().is_some();
+        let root = html_template(result, clones);
+        if closed
+            && !renders.calls.is_empty()
+            && let Expression::JSXElement(el) = result.get_inner_expression()
+        {
+            local.insert(binding, (el.as_ref(), root));
+        }
+        let Some(root) = root else { continue };
         if let Some(names) = links.exports.get(&binding) {
             plan.exports.extend(names.iter().cloned());
             plan.guarded_roots.insert(root);
         }
         if let Some(calls) = renders.calls.get(&binding) {
-            plan.mount(calls);
+            plan.mount(calls, 0);
             // A fresh render transaction always starts in the standalone
             // namespace. Other uses of the same function may still be foreign.
-            if !links.exports.contains_key(&binding)
-                && stmt.as_declaration().is_some()
-                && uses.get(&binding) == Some(&calls.len())
-            {
+            if closed && uses.get(&binding) == Some(&calls.len()) {
                 plan.html_roots.insert(root);
             } else {
                 plan.guarded_roots.insert(root);
             }
         }
     }
+    forwarded::extend(&mut plan, &renders, &uses, &local, components);
     static_leaf::extend(&mut plan, &uses, program, ids, components, clones);
     plan
 }
@@ -327,9 +334,9 @@ struct Method {
 }
 
 impl Plan {
-    fn mount(&mut self, calls: &[(Location, Location)]) {
+    fn mount(&mut self, calls: &[(Location, Location)], depth: u32) {
         for &(call, view) in calls {
-            self.render_calls.insert(call);
+            self.render_calls.insert(call, depth);
             self.render_views.insert(view);
         }
     }

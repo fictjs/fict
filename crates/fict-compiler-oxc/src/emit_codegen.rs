@@ -3670,10 +3670,7 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
         }
         walk_mut::walk_call_expression(self, call);
         self.forward_snapshot(call);
-        if self.template_calls.render_calls.contains(&location) {
-            call.callee =
-                self.template_method("__fictRenderTemplate", call.callee.take_in(&self.allocator));
-        }
+        self.specialize_render(call, location);
         if mode == Some(ReactiveCallMode::Dynamic) && call.arguments.is_empty() {
             self.resolve_zero_argument_value_call(call);
         }
