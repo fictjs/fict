@@ -700,6 +700,49 @@ test('only direct standalone HTML exports carry build-local template information
   assert.equal(compile('export ' + declaration, {}, 'commonjs').templateExports, undefined)
 })
 
+test('standalone template props preserve eager evaluation, live reads and teardown', async () => {
+  const { code, diagnostics } = binding.transformSync({
+    filename: '/fixtures/template-props.tsx',
+    code: `
+      import { render, onCleanup } from 'fict'
+      import {createSignal} from 'fict/advanced'
+      export const log = []
+      export function Form(props) {
+        onCleanup(() => log.push('done'))
+        return <button title={props.label} onClick={props.run}>{props.count}</button>
+      }
+      export function mount(host) {
+        const count = createSignal(0)
+        const label = () => { log.push('read'); return 'current' }
+        const run = () => count(count() + 1)
+        return render(() => <Form label={label()} count={count()} run={run}/>, host)
+      }
+    `,
+    options: { dev: false, strictGuarantee: true },
+  })
+  assert.deepEqual(diagnostics, [])
+  assert.match(code, /__fictRenderTemplateAvailable/)
+  for (const js of [code, code.replace('"__fictRenderTemplate" in __fictTemplates', 'false')]) {
+    const { mount, log } = await importCompiledModule(js, 'template-props')
+    const host = document.body.appendChild(document.createElement('div'))
+    const stop = mount(host)
+    try {
+      const button = host.firstElementChild
+      assert.equal(button.title, 'current')
+      assert.equal(button.textContent, '0')
+      button.click()
+      await flushRuntime()
+      assert.equal(host.firstElementChild, button)
+      assert.equal(button.textContent, '1')
+      assert.deepEqual(log, ['read'])
+    } finally {
+      stop()
+      host.remove()
+    }
+    assert.deepEqual(log, ['read', 'done'])
+  }
+})
+
 test('imported template mounts require matching resolution, bindings and runtime', () => {
   const producer = binding.transformSync({
     code: 'export const View = () => <button/>; export default View',
@@ -729,12 +772,21 @@ test('imported template mounts require matching resolution, bindings and runtime
       compile(source + render),
       /__fictRenderTemplateAvailable \? __fictRenderTemplate : mount/,
     )
+    assert.match(
+      compile(source + 'mount(() => <Label title="a" active flag={flag}/>, host)'),
+      /__fictRenderTemplateAvailable \? __fictRenderTemplate : mount/,
+    )
   }
   for (const source of [
     named + 'function local(Label) { ' + render + '}',
     named + 'function local(mount) { ' + render + '}',
     named + 'mount(() => <Label key="a"/>, host)',
-    named + 'mount(() => <Label title="a"/>, host)',
+    named + 'mount(() => <Label title="a" key={id}/>, host)',
+    named + 'mount(() => <Label ref={ref}/>, host)',
+    named + 'mount(() => <Label {...fields}/>, host)',
+    named + 'mount(() => <Label children={content}/>, host)',
+    named + 'mount(() => <Label __proto__={obj}/>, host)',
+    named + 'mount(() => <Label __fictSlot={1}/>, host)',
     named + 'mount(() => <Label>child</Label>, host)',
     'import { Other as Label } from "./view"; ' + render,
     'import * as ns from "./view"; mount(() => <ns.View/>, host)',

@@ -5,34 +5,11 @@ use super::*;
 
 type LocalRoots<'p, 'a> = BTreeMap<BindingId, (&'p JSXElement<'a>, Option<Location>)>;
 
-fn target(
-    element: &JSXElement<'_>,
-    ids: &SemanticIdentities,
-    components: &BTreeMap<Location, ComponentRewrite>,
-) -> Option<BindingId> {
-    let JSXElementName::IdentifierReference(id) = &element.opening_element.name else {
-        return None;
-    };
-    let call = components.get(&(element.span.start, element.span.end))?;
-    if element.closing_element.is_some()
-        || !call.children.is_empty()
-        || !call.props.iter().all(|p| {
-            matches!(p, ComponentProp::Named {name, ..}
-            if !matches!(name.as_str(), "key" | "ref" | "children" | "__proto__")
-            && !name.starts_with("__fict"))
-        })
-    {
-        return None;
-    }
-    ids.binding_for_reference(id)
-}
-
 pub(super) fn extend(
     plan: &mut Plan,
     renders: &Renders<'_>,
     uses: &BTreeMap<BindingId, usize>,
     local: &LocalRoots<'_, '_>,
-    components: &BTreeMap<Location, ComponentRewrite>,
     emit: &EmitProgram,
     text: &BTreeSet<BindingId>,
 ) {
@@ -54,7 +31,7 @@ pub(super) fn extend(
                 }
                 break;
             }
-            let Some(child) = target(el, renders.ids, components) else {
+            let Some(child) = renders.component(el) else {
                 break;
             };
             // A cycle also violates single use: either a repeated incoming

@@ -157,10 +157,39 @@ impl Plan {
 
 struct Renders<'s> {
     ids: &'s SemanticIdentities,
+    components: &'s BTreeMap<Location, ComponentRewrite>,
     imports: BTreeSet<BindingId>,
     calls: BTreeMap<BindingId, Vec<(Location, Location)>>,
 }
 impl Renders<'_> {
+    // Both standalone and forwarded components receive fresh props. Merged
+    // sources and keyed invocations need the general props adapter.
+    fn component(&self, element: &JSXElement<'_>) -> Option<BindingId> {
+        let JSXElementName::IdentifierReference(id) = &element.opening_element.name else {
+            return None;
+        };
+        if element.closing_element.is_some() {
+            return None;
+        }
+        if element.opening_element.attributes.is_empty() {
+            return self.ids.binding_for_reference(id);
+        }
+        let call = self
+            .components
+            .get(&(element.span.start, element.span.end))?;
+        if call.merge_helper.is_some()
+            || !call.children.is_empty()
+            || !call.props.iter().all(|p| {
+                matches!(p, ComponentProp::Named { name, .. }
+                    if !matches!(name.as_str(), "key" | "ref" | "children" | "__proto__")
+                    && !name.starts_with("__fict"))
+            })
+        {
+            return None;
+        }
+        self.ids.binding_for_reference(id)
+    }
+
     fn target(&self, call: &CallExpression<'_>) -> Option<(BindingId, Location)> {
         let Expression::Identifier(id) = &call.callee else {
             return None;
@@ -181,14 +210,8 @@ impl Renders<'_> {
         let Expression::JSXElement(element) = view.get_expression()?.get_inner_expression() else {
             return None;
         };
-        if element.closing_element.is_some() || !element.opening_element.attributes.is_empty() {
-            return None;
-        }
-        let JSXElementName::IdentifierReference(component) = &element.opening_element.name else {
-            return None;
-        };
         Some((
-            self.ids.binding_for_reference(component)?,
+            self.component(element)?,
             (element.span.start, element.span.end),
         ))
     }
@@ -227,6 +250,7 @@ pub(super) fn analyze(
     };
     let mut renders = Renders {
         ids,
+        components,
         imports: BTreeSet::new(),
         calls: BTreeMap::new(),
     };
@@ -323,15 +347,7 @@ pub(super) fn analyze(
             }
         }
     }
-    forwarded::extend(
-        &mut plan,
-        &renders,
-        &uses,
-        &local,
-        components,
-        emit,
-        &text.bindings,
-    );
+    forwarded::extend(&mut plan, &renders, &uses, &local, emit, &text.bindings);
     static_leaf::extend(&mut plan, &uses, program, ids, components, clones);
     plan
 }
