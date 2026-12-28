@@ -9,113 +9,177 @@ tags: [performance, bundle-size, validation]
 
 # Production CSR bundle measurements
 
-The three local counters fit in 10,000 gzip bytes each on Vite 7.3.8 and
-8.4.6. With the admin's pinned Vite 8.1.0, they need about 11,400 bytes.
-Moving the first counter into an imported module increases the Vite 7.3.8
-entry from 9,541 to 23,767 bytes.
+Moving a counter into its own module costs **250 gzip bytes** on Vite 7.3.8
+in this comparison. The gap was 14,226 bytes. The imported counter now fits
+in 10,000 bytes on Vite 7.3.8 and 8.4.6. It takes 11,616 bytes on the admin's
+pinned Vite 8.1.0. The larger admin still uses general rendering.
 
-## Local package comparison
+## Application JavaScript
 
-We installed the workspace tarballs from `a48c1799` and `04c9aa0a` in
-separate consumers. Both sets use version `0.39.0` in their manifests.
-The measurements below use Node 24.16.0 on macOS arm64, production mode,
-the native compiler, default DOM output, `strictGuarantee: true` and a
-disabled plugin cache. Each cell gives the earlier and later gzip byte
-counts for the whole JavaScript entry.
+We installed separate sets of local `0.39.0` tarballs from `a5b77164` and
+`7651df9f` on macOS arm64 with Node 24.16.0. Both use the native compiler,
+default DOM output, production mode, `strictGuarantee: true` and a disabled
+plugin cache. Each cell shows earlier → later gzip bytes for the entire
+self-contained JavaScript entry.
 
-| Entry                           |      Vite 7.3.8 |      Vite 8.1.0 |      Vite 8.4.6 |
-| ------------------------------- | --------------: | --------------: | --------------: |
-| Local function                  |  25,575 → 9,541 | 57,156 → 11,404 |  56,150 → 9,136 |
-| Local arrow                     |  25,247 → 9,545 | 26,195 → 11,407 |  23,663 → 9,142 |
-| Two buttons and a derived value |  25,637 → 9,609 | 57,227 → 11,461 |  56,220 → 9,212 |
-| Imported counter                | 25,256 → 23,767 | 26,200 → 24,979 | 23,669 → 22,659 |
-| `counter-basic` example         | 25,915 → 25,997 | 26,855 → 26,929 | 24,316 → 24,378 |
-| Local keyed table               | 19,697 → 18,592 | 58,539 → 21,536 | 57,511 → 18,121 |
-| Exported keyed table            | 32,480 → 32,065 | 58,949 → 33,185 | 57,922 → 30,619 |
+| Entry                                        |      Vite 7.3.8 |      Vite 8.1.0 |      Vite 8.4.6 |
+| -------------------------------------------- | --------------: | --------------: | --------------: |
+| Local function                               |   9,541 → 9,455 | 11,404 → 11,281 |   9,136 → 9,046 |
+| Local arrow                                  |   9,545 → 9,460 | 11,407 → 11,284 |   9,142 → 9,048 |
+| Two buttons and a derived value              |   9,609 → 9,520 | 11,461 → 11,346 |   9,212 → 9,115 |
+| Same file with a named export                |  23,787 → 9,720 | 24,990 → 11,633 |  22,668 → 9,286 |
+| Direct import                                |  23,767 → 9,705 | 24,979 → 11,616 |  22,659 → 9,271 |
+| Direct import with HTML attributes           |  23,805 → 9,736 | 25,024 → 11,662 |  22,704 → 9,316 |
+| Local wrapper around an import               |  23,801 → 9,776 | 25,003 → 11,681 |  22,679 → 9,335 |
+| Imported wrapper around a private child      |  23,790 → 9,772 | 24,995 → 11,680 |  22,673 → 9,337 |
+| `counter-basic` as checked in                | 25,997 → 11,400 | 26,929 → 13,025 | 24,378 → 10,912 |
+| `counter-basic` with a separate child module | 26,000 → 25,955 | 26,939 → 26,943 | 24,396 → 24,283 |
+| Local keyed table                            | 18,592 → 18,376 | 21,536 → 21,295 | 18,121 → 17,892 |
+| Exported keyed table                         | 32,065 → 19,019 | 33,185 → 21,985 | 30,619 → 18,522 |
 
-The [local counters](../scripts/lib/csr-application.mjs) use public `render`,
-local `$state` and inline click handlers. Every reference to each component
-is a direct render root. The compiler can select an HTML template for both
-a function declaration and a `const` arrow. The third example displays
-`count` and `twice`, where `twice = count * 2`.
+### When the renderer can shrink
 
-A direct state read can use a text binding when the initial value and all
-writes produce text. A calculation also needs the existing proof that its
-inputs stay scalar and cannot invoke user code during conversion. Uncertain
-expressions keep general child insertion.
+The [local and imported counters](../scripts/lib/csr-application.mjs) mount
+through public `render`. Previously the generic root materializer could
+convert arbitrary VNodes to DOM, keeping reconciliation reachable even on
+an HTML-only page. For a direct named or default import the Vite plugin
+now verifies the [producer in this build](./custom-compiler-host.md#optional-template-information-for-a-single-build).
+The compiler can select a template mount at that call. The exported
+function keeps its SVG and MathML fallback for other callers. Private
+wrappers can also forward the mount while retaining each component's setup
+and teardown.
 
-The imported example moves the first counter into a separate module with
-a named export. A caller can also render that component inside SVG, so it
-keeps the namespace fallback. The [repository example](../examples/counter-basic/src/main.tsx)
-passes props between components and runs an effect. It grew by 82 gzip
-bytes on Vite 7.3.8.
+The [unchanged example](../examples/counter-basic/src/main.tsx) passes
+`count`, `inc` and `double` to a local child. The compiler can use the
+existing proof that `double` is scalar at its single call. The live getter,
+effect and previous-value cleanup still run. In the separate-child variant
+we moved just `Counter` and its `$effect` import into a second module.
+That public component can receive arbitrary values from other callers.
+Its dynamic child still needs general insertion. A TypeScript `number`
+annotation alone cannot justify a text-only binding.
 
-On Vite 8, checking for optional helpers at runtime kept the entire runtime
-namespace reachable in the original local function benchmark. The plugin
-now resolves those helpers against the actual runtime exports in client
-application builds. Unverified providers keep the compatibility checks.
-This accounts for much of the larger Vite 8 reduction.
-
-The [keyed table](../scripts/fixtures/runtime-benchmark/main.tsx) has a
-default export. The local variant drops only `export default App`. An
-exported component can be mounted in another namespace and needs a more
-general rendering path. The local table still exceeds 16,000 gzip bytes.
+The [keyed table](../scripts/fixtures/runtime-benchmark/main.tsx) exports
+`App` by default. The local variant removes only `export default App`.
+Both builds can now drop VNode reconciliation. The local variant remains
+above 16,000 gzip bytes.
 
 ## External admin
 
-The [pinned admin](./v1-rc-real-world-validation.md#1-admin-application-checks)
-at `79e17591` uses Vite 8.1.0, Rolldown 1.1.3 and TypeScript 6.0.3. The
-table sums individually gzipped production JavaScript assets. The default
-DOM build still exceeds 35,000 bytes. Its resource handling, list rendering
-and dynamic child paths remain reachable.
+The [pinned admin](./testing/external-admin.md) at `79e17591` uses Vite 8.1.0,
+Rolldown 1.1.3 and TypeScript 6.0.3. The natural variant removes application
+workarounds. Both variants passed the list, detail, navigation, delayed
+request and error checks in development and production with both renderers.
+The table sums each production JavaScript asset after individual compression.
 
-| Admin variant | Output | Gzip at `a48c1799` | Gzip at `04c9aa0a` | Change |
-| ------------- | ------ | -----------------: | -----------------: | -----: |
-| Original      | DOM    |             42,158 |             42,228 |    +70 |
-| Original      | VNode  |             35,029 |             35,084 |    +55 |
-| Natural       | DOM    |             40,240 |             40,330 |    +90 |
-| Natural       | VNode  |             33,270 |             33,337 |    +67 |
+| Variant  | Output |    Minified bytes |      Gzip bytes | Gzip change |
+| -------- | ------ | ----------------: | --------------: | ----------: |
+| Original | DOM    | 124,947 → 124,176 | 42,228 → 42,191 |         -37 |
+| Original | VNode  | 102,671 → 102,544 | 35,084 → 35,185 |        +101 |
+| Natural  | DOM    | 119,139 → 118,368 | 40,330 → 40,309 |         -21 |
+| Natural  | VNode  |   97,267 → 97,137 | 33,337 → 33,440 |        +103 |
+
+The DOM build still exceeds 35,000 gzip bytes. List cells use runtime
+field lookups, the route can replace a subtree and resources can suspend
+or fail. These operations still reference the general renderer. The
+VNode builds omit the keyed list helper entirely. Their minified JavaScript
+shrank slightly while their compressed assets grew by about 0.3%.
+
+### Source attribution
+
+These are approximate **minified bytes before compression** from
+`runtimeSourceBytes`. Hidden source maps must reproduce the exact measured
+JavaScript. A shared function can serve several features. These columns
+cover selected files and cannot predict the gzip savings from removing
+a feature.
+
+| Build          |      Keyed list | Dynamic children | Resources and boundaries | Shared DOM and bindings |
+| -------------- | --------------: | ---------------: | -----------------------: | ----------------------: |
+| Original DOM   | 11,061 → 10,271 |    8,824 → 9,000 |          16,542 → 16,821 |         27,766 → 27,751 |
+| Original VNode |           0 → 0 |    5,902 → 6,082 |          16,558 → 16,836 |         26,960 → 26,805 |
+| Natural DOM    | 11,050 → 10,269 |    8,824 → 9,005 |          16,530 → 16,814 |         27,766 → 27,753 |
+| Natural VNode  |           0 → 0 |    5,895 → 6,083 |          16,558 → 16,833 |         26,959 → 26,807 |
+
+- The keyed list column counts `runtime/list-helpers.ts`.
+- Dynamic children combine `compiled-children.ts` and `vnode-reconcile.ts`,
+  including cleanup when a DOM callback interrupts a move.
+- Resources and boundaries combine `fict/resource.ts` with `async-state.ts`,
+  `async-tracking.ts`, `async-source.ts`, `boundary-children.ts`, `suspense.ts`,
+  `suspense-lease.ts` and `error-boundary.ts`. Some reader tracking moved out
+  of `signal.ts`, which fell from 16,336 to 15,994 bytes in the original DOM build.
+- Shared DOM and bindings combine `dom.ts` and `binding.ts`. The remaining
+  sources include node operations, reactive primitives and application code.
 
 ## Local timing checks
 
-In Chromium 145.0.7632.6, the median time for 5,000 programmatic counter
-clicks fell from 17.5 to 14.3 ms on Vite 7.3.8 and from 18.5 to 15.45 ms
-on Vite 8.4.6. Creating 10,000 keyed rows took 46.8 and 46.85 ms on Vite
-7.3.8, and 47.2 and 47.8 ms on Vite 8.4.6. We saw no consistent improvement
-for row creation.
+Each cell shows earlier → later median milliseconds on one machine.
+Chromium 145.0.7632.6 ran two sets of 48 pairs per entry with reversed
+page order, five warmups per set, alternating execution order, seeded table
+data and garbage collection before each run. Times cover script execution
+through one microtask turn for clicks or two for table operations. They
+exclude painting. The table is local unless marked exported.
 
-These local checks used 64 paired runs after warmup with alternating order
-and seeded row data. They measured script time through one microtask turn
-for the counter and two for the table, excluding painting.
+| Operation                            |    Vite 7.3.8 |    Vite 8.1.0 |    Vite 8.4.6 |
+| ------------------------------------ | ------------: | ------------: | ------------: |
+| 5,000 clicks on the local counter    | 14.40 → 15.00 | 13.95 → 14.00 | 14.80 → 14.60 |
+| 5,000 clicks on the imported counter | 14.40 → 14.40 | 14.00 → 14.10 | 14.60 → 14.90 |
+| Create 10,000 rows                   | 47.20 → 47.55 | 47.35 → 47.00 | 48.30 → 48.25 |
+| Update 1,000 labels                  |   2.00 → 2.10 |   2.05 → 2.10 |   2.10 → 2.20 |
+| Swap two rows                        |   2.30 → 1.45 |   2.40 → 1.50 |   2.80 → 1.70 |
+| Clear the table                      | 10.40 → 10.40 | 10.50 → 10.50 | 10.80 → 10.60 |
+| Create 10,000 rows, exported table   | 47.90 → 47.20 | 46.95 → 46.20 | 47.40 → 47.20 |
+| Swap two rows, exported table        |   2.40 → 1.40 |   2.20 → 1.30 |   2.30 → 1.50 |
 
-For native production compilation we measured median CPU time per transform
-over 135 paired batches. The timings describe one machine. The release
-checks cover size and behavior.
+Swapping two rows in the 10,000-row table improved across all three builds.
+Creation and counter clicks showed no consistent improvement. In 14 paired
+heap samples per Vite version the median used JavaScript heap with 1,000
+local rows changed by less than 0.1%. After clearing and ten more
+create/update/clear cycles, both versions retained the same median numbers
+of DOM nodes and event listeners.
 
-| Entry                           | `a48c1799` | `04c9aa0a` |
-| ------------------------------- | ---------: | ---------: |
-| Local function                  |   0.900 ms |   0.891 ms |
-| Local arrow                     |   0.936 ms |   0.937 ms |
-| Two buttons and a derived value |   1.116 ms |   1.136 ms |
-| Local keyed table               |   8.694 ms |   8.659 ms |
+### Compilation and bundling
 
-## Reproduce the checks
+Median CPU milliseconds per native production transform across 135 paired
+batches include the supplied metadata for the importing entry. Module
+resolution and bundling run outside that measurement.
 
-After a workspace build, run the following commands.
+| Module                           | `a5b77164` | `7651df9f` |
+| -------------------------------- | ---------: | ---------: |
+| Local counter                    |      0.737 |      0.745 |
+| Producer of the imported counter |      0.515 |      0.530 |
+| Entry importing the counter      |      0.362 |      0.382 |
+| `counter-basic`                  |      1.383 |      1.411 |
+| Local keyed table                |      8.131 |      8.108 |
+| Exported keyed table             |      8.122 |      8.151 |
 
-- `pnpm test:csr-size` builds each TSX entry separately. It checks for one
-  self-contained chunk from the built runtime and measures it with Node's
-  default gzip settings. Chromium checks text node identity on clicks,
-  10,000 rows, 1,000 updated labels, retained row identity after swapping
-  and cleanup after clearing. The workspace Vite limits are 10,000 bytes
-  for each local counter, 19,000 for the local table and 33,000 for the
-  exported table. The imported counter and `counter-basic` check behavior
-  and report sizes for comparison. All seven entries must produce identical
-  JavaScript with `statePreservingHmr` enabled and disabled.
-- `pnpm test:external-admin` installs tarballs, exercises the eight admin
-  configurations and checks the same counter with the pinned Vite 8.1.0
-  toolchain against an 11,700 byte limit.
+For comparison, these are median wall-clock milliseconds across 17 paired
+Vite builds after three warmups. Each build uses a fresh plugin instance,
+the same installed packages as the size test, and in-memory output. The
+host process stays warm and the plugin cache stays disabled.
+
+| Entry           |    Vite 7.3.8 |  Vite 8.1.0 |  Vite 8.4.6 |
+| --------------- | ------------: | ----------: | ----------: |
+| Local counter   | 134.3 → 133.8 | 26.5 → 26.4 | 25.9 → 25.9 |
+| Direct import   | 191.1 → 145.6 | 30.4 → 27.3 | 30.4 → 26.4 |
+| `counter-basic` | 190.3 → 155.9 | 29.0 → 28.4 | 27.1 → 28.2 |
+| Exported table  | 238.5 → 193.4 | 52.3 → 49.7 | 50.2 → 49.8 |
+
+## Reproduce the regression checks
+
+After building the workspace, use the following commands. Release checks
+enforce behavior and size. Timings above describe the local comparison.
+
+- `pnpm test:csr-size` builds ten production entries. Each must emit
+  identical JavaScript with and without `statePreservingHmr` and with
+  hidden source maps. The check rejects any mapped VNode reconciliation
+  code. Gzip limits are 10,000 bytes per local or shared counter, 12,000
+  for `counter-basic`, 19,000 for the local table and 20,000 for the
+  exported table. Chromium checks text identity, effect logs, 10,000 rows,
+  1,000 edited labels, row identity after swapping and cleanup. Separate
+  builds exercise cache invalidation, cycles and late producer replacement.
+- `pnpm test:external-admin` installs tarballs, exercises eight admin
+  configurations and checks Vite 8.1.0 limits of 11,700 bytes for the
+  local counter, 12,000 for each shared counter and 13,500 for the example.
+  See `test-results/external-admin.json` for source attribution and digests.
 - `pnpm test:vite:state-hmr:e2e` checks the [opt-in development behavior](../packages/vite-plugin/README.md#experimental-tsx-state-preservation).
-- `pnpm size` measures the [package entry points](../.size-limit.mjs)
-  separately with esbuild and Brotli. Keep these budgets independent of
-  application transfer measurements.
+- `pnpm size` measures [package entry points](../.size-limit.mjs) separately
+  with esbuild and Brotli. Those budgets are independent of application gzip.
