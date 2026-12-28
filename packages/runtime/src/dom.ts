@@ -373,6 +373,18 @@ function createTextNodeWithHydration(value: string, ownerDocument: Document): Te
   return claims.claimText(value, () => ownerDocument.createTextNode(value))
 }
 
+function createChildFragment(
+  children: FictNode,
+  namespace: NamespaceContext,
+  ownerDocument: Document,
+): DocumentFragment {
+  const fragment = ownerDocument.createDocumentFragment()
+  const append = () => appendChildren(fragment, children, namespace, ownerDocument)
+  if (claims?.active()) return claims.hydrateFragment(ownerDocument, append)
+  append()
+  return fragment
+}
+
 function createElementWithContext(
   node: FictNode,
   namespace: NamespaceContext,
@@ -393,16 +405,6 @@ function createElementWithContext(
     return createTextNodeWithHydration('', ownerDocument)
   }
 
-  // A reactive root has the same owned lifetime and hydration range as a
-  // reactive child. Reading it eagerly here would freeze component root values.
-  if (typeof node === 'function') {
-    const fragment = ownerDocument.createDocumentFragment()
-    const append = () => appendChildNode(fragment, node, namespace, ownerDocument)
-    if (claims?.active()) return claims.hydrateFragment(ownerDocument, append)
-    append()
-    return fragment
-  }
-
   // DOM nodes have already returned, including elements with a marker property.
   if (typeof node === 'object' && 'marker' in node) {
     const handle = node as { marker: unknown; dispose?: () => void; flush?: () => void }
@@ -418,13 +420,10 @@ function createElementWithContext(
     return createElementWithContext(handle.marker as FictNode, namespace, ownerDocument)
   }
 
-  // Array - create fragment
-  if (Array.isArray(node)) {
-    const frag = ownerDocument.createDocumentFragment()
-    const append = () => appendChildren(frag, node, namespace, ownerDocument)
-    if (claims?.active()) return claims.hydrateFragment(ownerDocument, append)
-    append()
-    return frag
+  // Reactive roots need the same owned lifetime and hydration range as
+  // reactive children. An eager read here would freeze their initial value.
+  if (typeof node === 'function' || Array.isArray(node)) {
+    return createChildFragment(node, namespace, ownerDocument)
   }
 
   // Primitive values - text node
@@ -562,15 +561,11 @@ function createNonComponentElement(
   ownerDocument: Document,
 ): DOMElement {
   if (vnode.type === Fragment) {
-    const frag = ownerDocument.createDocumentFragment()
     const source = vnodePropSource(vnode.props)
     const children = (
       source ? reactive(() => source().children) : vnode.props?.children
     ) as FictNode
-    const append = () => appendChildren(frag, children, namespace, ownerDocument)
-    if (claims?.active()) return claims.hydrateFragment(ownerDocument, append)
-    append()
-    return frag
+    return createChildFragment(children, namespace, ownerDocument)
   }
 
   const tagName = typeof vnode.type === 'string' ? vnode.type : 'div'
