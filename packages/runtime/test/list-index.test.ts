@@ -5,6 +5,42 @@ import { batch, onDestroy, onMount } from '../src/index'
 import { createKeyedList } from '../src/list-helpers'
 
 describe('keyed lists with ordered numeric keys', () => {
+  it('keeps duplicate occurrence order across a rejected patch, shrink and regrowth', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const host = document.createElement('div')
+    const items = createSignal([1, 2, 1, 1, 2])
+    const list = createKeyedList<number>(
+      items,
+      key => {
+        if (key === 0) throw new Error('rejected')
+        return key
+      },
+      () => document.createElement('i'),
+    )
+    try {
+      host.append(list.marker)
+      list.flush?.()
+      const [first, second, third, fourth, fifth] = Array.from(host.children)
+      expect(() => batch(() => items([1, 1, 2, 2, 1, 1, 0]))).toThrow('rejected')
+      expect(list.__duplicateKeyIdentitySize?.()).toBe(2)
+      batch(() => items([2, 2, 1, 1, 1]))
+      const order = [second, fifth, first, third, fourth]
+      order.forEach((node, index) => expect(host.children[index]).toBe(node))
+      batch(() => items([1, 2, 1]))
+      expect(list.__duplicateKeyIdentitySize?.()).toBe(1)
+      batch(() => items([1, 1, 1, 2, 2]))
+      expect(host.children[0]).toBe(first)
+      expect(host.children[1]).toBe(third)
+      expect(host.children[2]).not.toBe(fourth)
+      expect(host.children[3]).toBe(second)
+      expect(host.children[4]).not.toBe(fifth)
+    } finally {
+      list.dispose()
+      warn.mockRestore()
+    }
+    expect(list.__duplicateKeyIdentitySize?.()).toBe(0)
+  })
+
   it('reuses the committed rows after a failed first reorder without probing any key twice', () => {
     const host = document.createElement('div')
     const items = createSignal<Array<string | number>>([-2, 0, 5, Infinity])

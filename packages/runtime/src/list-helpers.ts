@@ -129,8 +129,6 @@ interface KeyedListContainer<T = unknown> {
   orderedBlocks: KeyedBlock<T>[]
   /** Next-frame ordered block buffer to avoid reallocations */
   nextOrderedBlocks: KeyedBlock<T>[]
-  /** Allocated only while duplicate keys need identities beyond the first. */
-  duplicateKeyIdentities: Map<ListKey, DuplicateListKey[]> | undefined
   /** Cleanup function */
   dispose: () => void
 }
@@ -195,55 +193,21 @@ function updateBlockInputs<T>(block: UpdatingRow<T>, item: T, index: number): vo
   }
 }
 
-// The first occurrence already lives under its public key.
-// Allocate counts and identity objects only for keys that actually repeat.
-function resolveDuplicateKey<T>(
-  container: KeyedListContainer<T>,
-  key: ListKey,
-  keyOccurrences: Map<ListKey, number>,
-): DuplicateListKey {
-  const occurrence = keyOccurrences.get(key) ?? 1
-  keyOccurrences.set(key, occurrence + 1)
-
-  // The map and array index already identify the public key and occurrence.
-  // Keep just an opaque token per extra occurrence until the row departs.
-  const duplicates = (container.duplicateKeyIdentities ??= new Map())
-  let identities = duplicates.get(key)
-  if (!identities) {
-    identities = []
-    duplicates.set(key, identities)
+// The public key already indexes the first occurrence. Keep extra tokens
+// only on the rows that own them. A patch that encounters a duplicate can
+// consume the previous occurrences in order, without a second persistent
+// index to prune on commit, rollback, hydration or disposal.
+function duplicateTokens(order: RowBlock[]): Map<ListKey, DuplicateListKey[]> {
+  const tokens = new Map<ListKey, DuplicateListKey[]>()
+  for (let i = order.length - 1; i >= 0; i--) {
+    const block = order[i]!
+    const token = block[duplicateKey]
+    if (!token) continue
+    const group = tokens.get(block.key)
+    if (group) group.push(token)
+    else tokens.set(block.key, [token])
   }
-  while (identities.length < occurrence) identities.push(Symbol())
-
-  return identities[occurrence - 1]!
-}
-
-/**
- * Drop identity slots for keys that left the list (and excess occurrence
- * slots for keys that shrank) after a completed diff. Without pruning the
- * map grows for the lifetime of the list as duplicated keys churn. Slots
- * still referenced by live blocks are exactly the ones kept: a key present
- * `c` times uses identities[0..c-2].
- */
-function pruneDuplicateKeyIdentities<T>(
-  container: KeyedListContainer<T>,
-  keyOccurrences?: Map<ListKey, number>,
-): void {
-  const identitiesByKey = container.duplicateKeyIdentities
-  if (!identitiesByKey) return
-  if (!keyOccurrences) {
-    container.duplicateKeyIdentities = undefined
-    return
-  }
-  for (const [key, identities] of identitiesByKey) {
-    const occurrences = keyOccurrences.get(key) ?? 0
-    if (occurrences <= 1) {
-      identitiesByKey.delete(key)
-    } else if (identities.length > occurrences - 1) {
-      identities.length = occurrences - 1
-    }
-  }
-  if (!identitiesByKey.size) container.duplicateKeyIdentities = undefined
+  return tokens
 }
 
 function warnDuplicateListKey(key: ListKey, phase: 'hydration' | 'rendering'): void {
@@ -514,7 +478,6 @@ function createKeyedListContainer<T = unknown>(
       // An in-flight first render can still be collecting rows for rollback.
       // Release the handle's reference without truncating its local order.
       container.nextOrderedBlocks = []
-      container.duplicateKeyIdentities = undefined
     }
     if (failure) throw failure.error
   }
@@ -527,7 +490,6 @@ function createKeyedListContainer<T = unknown>(
     nextNodes: [],
     orderedBlocks: [],
     nextOrderedBlocks: [],
-    duplicateKeyIdentities: undefined,
     dispose,
   }
 
@@ -884,7 +846,6 @@ function createFineGrainedKeyedList<T>(
     container.blocks.clear()
     container.orderedBlocks.length = 0
     container.nextOrderedBlocks.length = 0
-    container.duplicateKeyIdentities = undefined
     container.currentNodes.length = 0
     container.currentNodes.push(startMarker, endMarker)
     container.nextNodes.length = 0
@@ -998,12 +959,6 @@ function createFineGrainedKeyedList<T>(
       container.nextNodes.length = 0
       writeBlockRange(container, container.orderedBlocks, container.currentNodes)
     }
-    if (container.duplicateKeyIdentities) {
-      const counts = new Map<ListKey, number>()
-      for (const block of container.orderedBlocks)
-        counts.set(block.key, (counts.get(block.key) ?? 0) + 1)
-      pruneDuplicateKeyIdentities(container, counts)
-    }
     if (updateInputs && updatedBlocks) {
       for (const { block, item, index } of updatedBlocks) updateInputs(block, item, index)
     }
@@ -1047,7 +1002,6 @@ function createFineGrainedKeyedList<T>(
     if (hydrate) {
       initialHydrating = false
       blocks.clear()
-      container.duplicateKeyIdentities = undefined
       if (!newCount) {
         resetContainer()
         return
@@ -1092,7 +1046,7 @@ function createFineGrainedKeyedList<T>(
     let mismatchCount = 0
     let mismatchFirst = -1
     let mismatchSecond = -1
-    let keyOccurrences: Map<ListKey, number> | undefined
+    let duplicates: ReturnType<typeof duplicateTokens> | undefined
     let updatedBlocks: { block: UpdatingRow<T>; item: T; index: number }[] | undefined
     let removalFailure: DisposalFailure | undefined
     let recoveryOrder: KeyedBlock<T>[] | undefined
@@ -1137,7 +1091,8 @@ function createFineGrainedKeyedList<T>(
           if (block && nextOrderedBlocks[block.position] === block) {
             warnDuplicateListKey(key, hydrate ? 'hydration' : 'rendering')
             if (isDev && !inputs) break // A warning hook can dispose the list.
-            duplicate = resolveDuplicateKey(container, key, (keyOccurrences ??= new Map()))
+            duplicates ??= duplicateTokens(prevOrderedBlocks)
+            duplicate = duplicates.get(key)?.pop() ?? Symbol()
             block = indexByKey.get(duplicate)
           }
         }
@@ -1248,7 +1203,7 @@ function createFineGrainedKeyedList<T>(
         let skipReconcile = false
         let updateNodeBuffer = true
 
-        if (canReorderInPlace && nextOrderedBlocks.length > 0 && !keyOccurrences) {
+        if (canReorderInPlace && nextOrderedBlocks.length > 0 && !duplicates) {
           if (mismatchCount === 0) {
             skipReconcile = true
             updateNodeBuffer = false
@@ -1278,7 +1233,6 @@ function createFineGrainedKeyedList<T>(
         rollbackKeyedBlocks(nextOrderedBlocks)
         blocks.clear()
         nextOrderedBlocks.length = 0
-        container.duplicateKeyIdentities = undefined
         if (inputs) {
           container.currentNodes = [container.startMarker, ...collectBetween(), container.endMarker]
         }
@@ -1300,7 +1254,6 @@ function createFineGrainedKeyedList<T>(
     container.orderedBlocks = nextOrderedBlocks
     container.nextOrderedBlocks = prevOrderedBlocks
     prevOrderedBlocks.length = 0
-    pruneDuplicateKeyIdentities(container, keyOccurrences)
     const mountFailure = visitRowRoots(createdBlocks, flushOnMount)
     if (removalFailure) throw removalFailure.error
     if (mountFailure) throw mountFailure.error
@@ -1460,6 +1413,6 @@ function createFineGrainedKeyedList<T>(
       step(container.dispose)
       if (failure) throw failure.error
     },
-    __duplicateKeyIdentitySize: () => container.duplicateKeyIdentities?.size ?? 0,
+    __duplicateKeyIdentitySize: () => duplicateTokens(container.orderedBlocks).size,
   }
 }
