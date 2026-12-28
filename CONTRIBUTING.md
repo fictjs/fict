@@ -105,11 +105,12 @@ silently measure `src` files. Separate imports track synchronous and asynchronou
 memo costs. `pnpm test:size-boundaries` exercises this boundary against conflicting
 source aliases without requiring a repository build.
 
-Use `pnpm test:csr-size` for application transfer size. It runs the Vite plugin
-on TSX, measures each minified production entry in gzip bytes and checks the
-result in Chromium. Keep the counter's JSX child and measure the keyed table
-both with and without an exported root. An export may require a general
-renderer for callers outside the entry module. See the [CSR measurements](./docs/csr-application-size.md)
+Use `pnpm test:csr-size` for application transfer size. It builds each TSX
+entry with Vite, measures gzip bytes and checks the result in Chromium.
+Keep the local counters, the imported component and the `counter-basic`
+example separate. Measure the keyed table with and without its exported
+root. An export may require a general renderer for callers outside the
+entry module. See the [CSR measurements](./docs/csr-application-size.md)
 for the Vite versions, external admin results and verification commands.
 
 ## Commit Convention
