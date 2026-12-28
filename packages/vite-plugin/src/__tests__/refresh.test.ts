@@ -228,6 +228,7 @@ describe('Vite refresh adapter', () => {
       type: 'update',
       file: filename,
       modules: [file],
+      read: async () => source,
     } as unknown as HotUpdateOptions
     const transformRequest = vi.fn<() => Promise<TransformResult>>()
     const env = { name: 'client', hot: { send }, transformRequest } as unknown as DevEnvironment
@@ -243,6 +244,8 @@ describe('Vite refresh adapter', () => {
       return stale
     })
     const stale = hmr.update(env, options)
+    await Promise.resolve()
+    expect(transformRequest).toHaveBeenCalledTimes(1)
     transformRequest.mockImplementationOnce(async () => transform(source.replace('登录', 'Next')))
     expect(await hmr.update(env, options)).toEqual([file])
     resume()
@@ -256,6 +259,8 @@ describe('Vite refresh adapter', () => {
       throw new Error('stale transform')
     })
     const failed = hmr.update(env, options)
+    await Promise.resolve()
+    expect(transformRequest).toHaveBeenCalledTimes(3)
     transformRequest.mockRejectedValueOnce(new Error('current syntax error'))
     await expect(hmr.update(env, options)).rejects.toThrow('current syntax error')
     resume()
@@ -271,6 +276,7 @@ describe('Vite refresh adapter', () => {
       type: 'update',
       file: filename,
       modules: [file],
+      read: async () => source,
     } as unknown as HotUpdateOptions
     const module = (code: string): TransformResult => ({ code, map: null })
     const transformRequest = vi.fn(async () => module(source))
@@ -289,7 +295,17 @@ describe('Vite refresh adapter', () => {
     transformRequest.mockImplementationOnce(async () =>
       transform(source.replace('登录', 'Continue')),
     )
-    expect(await hmr.update(env, options)).toEqual([file])
+    // An editor can truncate the file briefly before it writes new contents.
+    // Vite's read helper waits for the completed save.
+    let complete!: (source: string) => void
+    const saved = new Promise<string>(resolve => {
+      complete = resolve
+    })
+    const edit = hmr.update(env, { ...options, read: () => saved })
+    await Promise.resolve()
+    expect(transformRequest).not.toHaveBeenCalled()
+    complete(source)
+    expect(await edit).toEqual([file])
     expect(send).not.toHaveBeenCalled()
     for (const replacement of [
       () => module(source),

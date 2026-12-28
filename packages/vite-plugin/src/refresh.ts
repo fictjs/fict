@@ -170,6 +170,10 @@ export class StatePreservingHmr {
     return this.preflights.run(check, async () => {
       let accepted: TransformResult | undefined
       try {
+        // Vite's read helper waits out a transient empty file during an
+        // in-place save. Still run the full plugin pipeline on the new source.
+        await update.read()
+        if (check.superseded) return []
         const result = await environment.transformRequest(node.url)
         if (check.superseded) return []
         // A full reload may reuse this exact Vite transform from the cache.
