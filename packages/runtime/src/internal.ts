@@ -104,7 +104,7 @@ export { __fictProp, createPropsProxy, mergePropsRaw as mergeProps, prop, keyed 
 // DOM Bindings (Compiler-generated code)
 // ============================================================================
 
-export { __fictRowEvent, __fictTemplateEvent } from './compiled-events'
+export { __fictDelegateEvent, __fictRowEvent, __fictTemplateEvent } from './compiled-events'
 export {
   bindTextContent,
   bindStyle,

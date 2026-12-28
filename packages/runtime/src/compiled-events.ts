@@ -141,13 +141,38 @@ function installDelegatedEntry(entry: IndexedListener): void {
   }
 }
 
+type TemplateGetter = () =>
+  | EventListenerOrEventListenerObject
+  | EventHandlerTuple
+  | null
+  | undefined
+
 /** @internal A compiler-created getter for a delegated event in a closed
  * template. Read it at dispatch time, preserving the ordinary listener slot
  * and the registration root without a reactive marker or a group drain. */
 export function __fictTemplateEvent(
   node: Element,
   eventName: string,
-  handler: () => EventListenerOrEventListenerObject | EventHandlerTuple | null | undefined,
+  handler: TemplateGetter,
+): void {
+  installTemplateEvent(node, eventName, handler, undefined)
+}
+
+/** @internal A delegated function literal has no listener options or getter.
+ * Keep the authored function and its receiver without a forwarding closure. */
+export function __fictDelegateEvent(
+  node: Element,
+  eventName: string,
+  handler: EventListener,
+): void {
+  installTemplateEvent(node, eventName, undefined, handler)
+}
+
+function installTemplateEvent(
+  node: Element,
+  eventName: string,
+  read: TemplateGetter | undefined,
+  handler: EventListener | undefined,
 ): void {
   const rootRef = currentRoot
   const key = delegateEvent(eventName, resolveDelegationDocument(node, rootRef))
@@ -156,6 +181,7 @@ export function __fictTemplateEvent(
     key,
     eventName,
     rootRef,
+    read,
     handler,
     [cleanupIndex]: -1,
     invoke: invokeListener,

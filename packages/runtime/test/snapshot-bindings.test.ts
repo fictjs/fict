@@ -5,6 +5,7 @@ import { setClass } from '../src/binding'
 import { cleanupGaps, type CleanupList } from '../src/cleanup-list'
 import { createRoot, batch } from '../src/index'
 import {
+  __fictDelegateEvent,
   __fictRowEvent,
   __fictRowClass,
   __fictRowStringClass,
@@ -198,7 +199,43 @@ describe('shared snapshot readers', () => {
   })
 })
 
-describe('delegated template getters', () => {
+describe('delegated template listeners', () => {
+  it('passes the event and receiver to a direct listener under its registration root', () => {
+    const el = document.createElement('button') as HTMLButtonElement & { $$click?: EventListener }
+    const seen: unknown[] = []
+    const failed = new Error('direct handler')
+    const follow = vi.fn()
+    const root = createRoot(() => {
+      registerErrorHandler((err, info) => {
+        seen.push([err, info?.eventName])
+        return true
+      })
+      __fictDelegateEvent(el, 'click', function (this: unknown, event) {
+        seen.push([this, arguments.length, event, getCurrentRoot()])
+        if (seen.length === 1) return follow
+        throw failed
+      })
+      return getCurrentRoot()
+    })
+    try {
+      const invoke = el.$$click!
+      const event = new Event('click')
+      invoke(event)
+      invoke(event)
+      expect(follow).toHaveBeenCalledExactlyOnceWith(event)
+      expect(follow.mock.contexts[0]).toBe(el)
+      expect(seen).toEqual([
+        [el, 1, event, root.value],
+        [el, 1, event, root.value],
+        [failed, 'click'],
+      ])
+      expect(getCurrentRoot()).toBeUndefined()
+    } finally {
+      root.dispose()
+    }
+    expect(el.$$click).toBeUndefined()
+  })
+
   it('reads at dispatch with no receiver and preserves tuple, listener and error semantics', () => {
     const el = document.createElement('button') as HTMLButtonElement & { $$click?: EventListener }
     const seen: unknown[] = []
@@ -278,7 +315,7 @@ describe('delegated template getters', () => {
     expect(heard).toEqual([16, 17, 18, 19])
   })
 
-  it('isolates replacements across row, template and ordinary listeners', () => {
+  it('isolates replacements across row, template, direct and ordinary listeners', () => {
     const el = document.createElement('button') as HTMLButtonElement & { $$click?: EventListener }
     const seen: unknown[] = []
     const row = createRoot(() => __fictRowEvent(el, 'click', value => seen.push(value), 'row'))
@@ -290,17 +327,26 @@ describe('delegated template getters', () => {
       return getCurrentRoot()
     })
     const saved = el.$$click!
+    const direct = createRoot(() => {
+      __fictDelegateEvent(el, 'click', () => {
+        seen.push(getCurrentRoot())
+      })
+      return getCurrentRoot()
+    })
+    const captured = el.$$click!
     const live = vi.fn()
     const owner = createRoot(() => addEventListener(el, 'click', live, true))
     try {
       row.dispose()
       template.dispose()
+      direct.dispose()
       const event = new Event('click')
       el.$$click!(event)
+      captured(event)
       saved(event)
       original(event)
       expect(live).toHaveBeenCalledExactlyOnceWith(event)
-      expect(seen).toEqual([template.value, 'row'])
+      expect(seen).toEqual([direct.value, template.value, 'row'])
     } finally {
       owner.dispose()
     }

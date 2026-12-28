@@ -129,7 +129,8 @@ interface TemplateEvent extends DelegatedRegistration {
   [cleanupIndex]: number
   rootRef: RootContext | undefined
   node: Element
-  handler: () => ListenerEvent['handler']
+  read: (() => ListenerEvent['handler']) | undefined
+  handler: EventListener | undefined
 }
 
 export interface SnapshotDescriptor extends DelegatedRegistration {
@@ -2007,8 +2008,8 @@ function dispatchListener(entry: OwnedEvent, event: Event): void {
     }
     // A reactive handler can select either a callback or a data tuple.
     let current: ListenerEvent['handler']
-    if (disposeRegistration in entry) {
-      const read = entry.handler
+    if (disposeRegistration in entry && entry.read) {
+      const read = entry.read
       current = read()
     } else current = unwrap<ListenerEvent['handler']>(entry.handler)
     if (Array.isArray(current)) invokeEventTuple(current as EventHandlerTuple, event, node)
