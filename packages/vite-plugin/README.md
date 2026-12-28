@@ -162,6 +162,26 @@ fict({
 The retired root `fictMetadata` field and unversioned metadata are not consumed
 by 0.31. See [Third-party Fict libraries](https://github.com/fictjs/fict/blob/main/docs/third-party-libraries.md).
 
+## Production client bundles
+
+The plugin automatically checks direct named and default imports used in
+standalone mounts such as `render(() => <Counter />, host)`. When the local
+producer returns an HTML template and both modules use the same runtime,
+the compiler can use the smaller template renderer. This also covers simple
+unkeyed component returns. Other uses of the export keep their SVG and
+MathML behavior.
+
+The plugin checks the loaded module and runtime exports on each build,
+including cache hits. External modules, re-exports, unresolved cycles and
+changed producer code keep the general renderer. This cross-module
+optimization skips development, watch, SSR, library and Preview builds,
+as well as builds that provide a custom `resolveModuleMetadata`.
+
+Dynamic children can still require the general renderer. For example, a
+child imported from another module can receive a DOM node through its props.
+See the [production bundle measurements](https://github.com/fictjs/fict/blob/main/docs/csr-application-size.md)
+for the different entry shapes and Vite versions.
+
 ## Runtime behavior
 
 - `__DEV__` is defined automatically from the Vite command/mode.

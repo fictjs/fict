@@ -5,7 +5,8 @@ Use `@fictjs/compiler` for the public request API. Both the root API and
 native binding and apply the process environment policy on **each** transform and
 analyze call. `NODE_ENV=production` or `FICT_STRICT_GUARANTEE=1` forces strict
 guarantees, including when the request explicitly sets `strictGuarantee: false`.
-Changing `dev` only changes generated development instrumentation.
+`dev` controls development instrumentation and production optimizations
+independently of the strict guarantee policy.
 
 `loadNativeCompilerBinding()` returns the raw native protocol. It does not read
 JavaScript's `process.env`, resolve imports, or infer the build tool's mode. A host
@@ -195,3 +196,37 @@ Run `pnpm test:compiler:custom-host` for the real-addon environment, recipe,
 metadata-change, and live consumer checks. `pnpm test:compiler:native-packages`
 also executes the environment and recipe contracts after an isolated tarball
 installation through both ESM and CommonJS package exports.
+
+## Optional template information for a single build
+
+The minimal host above can leave `options.templateImports` unset. A direct
+import then uses the general renderer. Reactive metadata resolution and
+diagnostics work the same way in both cases.
+
+For an eligible production DOM module the native compiler can return an
+internal `result.templateExports` value such as
+`{ runtime: 'fict', depths: { Counter: 0, default: 1 } }`. Here `Counter`
+returns an HTML template at a standalone mount. The default export returns
+one unkeyed local component before reaching that template. Exported
+components retain their alternate rendering path for foreign content.
+
+Only forward this value to a direct named or default ESM import when the
+host can verify all of the following.
+
+- The import resolves to the exact local producer in the same client build.
+  Its transform finished, the emitted code is still equivalent to the loaded
+  code and those named exports exist.
+- Both modules use the same runtime and internal helpers. The ordinary
+  metadata request for this import is resolved and the graph is complete
+  and acyclic at this edge.
+- The transform cache distinguishes the full contract, including its absence
+  and the depth of each export. A changed component return can invalidate
+  this contract even if reactive metadata is identical.
+
+Use the original import specifier as the key, for example
+`options.templateImports = { './view': producer.templateExports }`. The
+compiler checks the local binding, runtime family and render call shape.
+Omit the entry when any check is uncertain. Never infer depths from TypeScript
+return types, follow re-exports, or publish these build-local facts in
+`fict.exportsV3`. See the [Vite implementation](../packages/vite-plugin/src/template-links.ts)
+and its [cache and replacement tests](../scripts/lib/csr-template-links.mjs).
