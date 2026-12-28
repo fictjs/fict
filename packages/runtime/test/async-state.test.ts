@@ -17,6 +17,31 @@ const thrown = (fn: () => unknown): unknown => {
 }
 
 describe('async readiness contract', () => {
+  it('retains the settling context through publication without linking the next generation', async () => {
+    const state = new AsyncState<number>()
+    const finished: string[] = []
+    const start = (name: string) => {
+      const scope = new TransitionScope(() => finished.push(name))
+      const token = withTransitionContext(new Set([scope]), () => state.begin())
+      scope.close()
+      return { scope, token }
+    }
+    const first = start('first')
+    state.publish(first.token.generation, 1)
+    expect(state.transitionContext).toEqual(new Set([first.scope]))
+    const second = start('second')
+    await first.token
+    await Promise.resolve()
+    expect(finished).toEqual(['first'])
+    expect(state.transitionContext).toEqual(new Set([second.scope]))
+    state.reject(second.token.generation, new Error('failed'))
+    expect(state.transitionContext).toEqual(new Set([second.scope]))
+    await second.token
+    await Promise.resolve()
+    expect(finished).toEqual(['first', 'second'])
+    expect(state.transitionContext).toBeUndefined()
+  })
+
   it('detaches a cancelled transition from every generation without releasing other readers', async () => {
     const shared = new AsyncState<number>(false)
     const sharedToken = shared.begin()

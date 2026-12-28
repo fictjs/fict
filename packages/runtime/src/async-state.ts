@@ -1,8 +1,7 @@
 import {
   asyncTransitionTracker,
   type TransitionContext,
-  type TransitionLease,
-  type TransitionScope,
+  type TransitionFlight,
 } from './transition-scope'
 
 export const ASYNC_CONSUMER_ERROR =
@@ -87,18 +86,18 @@ export function isAsyncPending(value: unknown): value is AsyncPending {
   }
 }
 
-interface Flight {
+interface Flight extends TransitionFlight {
   generation: number
   // No waiter yet, an active resolver, or a completed generation (null).
   wake: (() => void) | undefined | null
   yielded: boolean
-  leases?: Set<TransitionLease> | undefined
 }
 
 function wake(flight: Flight | undefined): void {
   if (!flight) return
   flight.wake?.()
   flight.wake = null
+  if (flight.transitions) flight.transitions = undefined
   if (flight.leases) flight.leases = undefined
 }
 
@@ -153,7 +152,9 @@ export class AsyncState<T> {
     pending: undefined,
   })
   private flight: Flight | undefined
-  private transitions: Map<TransitionScope, TransitionLease> | undefined
+  // Keep the context available through publication, even after wake()
+  // detaches the generation from its pending token.
+  private transitions: TransitionFlight['transitions']
 
   constructor(private readonly trackGeneration = true) {}
 
@@ -169,16 +170,8 @@ export class AsyncState<T> {
   trackTransitions(consumer = false): (() => void) | undefined {
     if (!asyncTransitionTracker || !this.current.pending) return
     const flight = this.flight!
-    const target = {
-      pending: this.current.pending,
-      transitions: this.transitions,
-      getLeases: () => flight.leases,
-      setLeases: (leases: Set<TransitionLease>) => {
-        flight.leases = leases
-      },
-    }
-    const release = asyncTransitionTracker(target, consumer)
-    this.transitions = target.transitions
+    const release = asyncTransitionTracker(this.current.pending, flight, consumer)
+    this.transitions = flight.transitions
     return release
   }
 

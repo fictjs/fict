@@ -1,26 +1,21 @@
 /** Causal readiness accounting, independent of reactive graph/cache policy. */
 export type TransitionContext = ReadonlySet<TransitionScope> | undefined
 
-export interface TransitionLease {
+interface TransitionLease {
   readers: number
   generation: boolean
   close: (() => void) | undefined
 }
 
-export interface AsyncTransitionTarget {
-  pending: PromiseLike<void> | undefined
-  transitions: Map<TransitionScope, TransitionLease> | undefined
-  getLeases(): Set<TransitionLease> | undefined
-  setLeases(leases: Set<TransitionLease>): void
+// Store leases on the pending generation. Keep the state object and
+// its value out of the waiter's closure, including after cancellation.
+export interface TransitionFlight {
+  transitions?: Map<TransitionScope, TransitionLease> | undefined
+  leases?: Set<TransitionLease> | undefined
 }
 
-export type AsyncTransitionTracker = (
-  target: AsyncTransitionTarget,
-  consumer: boolean,
-) => (() => void) | undefined
-
 let current: TransitionContext
-export let asyncTransitionTracker: AsyncTransitionTracker | undefined
+export let asyncTransitionTracker: typeof trackAsyncTransitions | undefined
 
 // Published contexts never change membership. A nested transition copies
 // before adding its scope. Cancellation inside a callback requires filtering.
@@ -98,20 +93,18 @@ function releaseReaders(
 }
 
 function trackAsyncTransitions(
-  target: AsyncTransitionTarget,
+  pending: PromiseLike<void>,
+  flight: TransitionFlight,
   consumer: boolean,
 ): (() => void) | undefined {
-  const pending = target.pending
   const context = captureTransitionContext()
-  if (!pending || !context) return
-  const transitions = (target.transitions ??= new Map())
+  if (!context) return
+  const transitions = (flight.transitions ??= new Map())
   let subscriptions: TransitionLease[] | undefined
   for (const scope of context) {
     let lease = transitions.get(scope)
     if (!lease) {
-      let leases = target.getLeases()
-      if (!leases) target.setLeases((leases = watchTransitions(pending)))
-      lease = retainTransition(scope, transitions, leases)
+      lease = retainTransition(scope, transitions, (flight.leases ??= watchTransitions(pending)))
     }
     if (consumer) {
       lease.readers++
