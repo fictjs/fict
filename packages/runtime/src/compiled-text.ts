@@ -1,10 +1,32 @@
-import { __fictInsertTemplate } from './compiled-children'
+import { nodesBetween } from './binding'
 import { createRenderBinding } from './effect'
 import { claims } from './hydration-claims'
 import { registerRootCleanup } from './lifecycle'
 import { insertFreshNode, removeFreshNode, trackStart } from './node-ops'
 import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
+import { takeHydratedInsertStart } from './template-path'
+
+// This slot owns one Text. Let the normal range check repair missing,
+// mismatched or extra server nodes without creating a dynamic child root.
+function claimScalar(start: Node, marker: Node, value: string): Text {
+  const owner = marker.ownerDocument!
+  const parent = marker.parentNode
+  const extra =
+    start !== marker && start.nextSibling !== marker ? nodesBetween(start, marker) : undefined
+  try {
+    return claims!.withHydrationRange(start, marker, owner, () =>
+      claims!.claimText(value, () => owner.createTextNode(value)),
+    )
+  } catch (error) {
+    // A strict mismatch or an issue handler can abort before the owner
+    // registers cleanup. Leave any nodes moved by user code alone.
+    if (start !== marker && start.parentNode === parent) tryRollback(removeFreshNode, start)
+    if (extra)
+      for (const node of extra) if (node.parentNode === parent) tryRollback(removeFreshNode, node)
+    throw error
+  }
+}
 
 /** @internal A direct read of scalar state cannot own a child component or a list.
  * Keep the original marker so all other template paths and server ranges stay valid. */
@@ -13,11 +35,6 @@ export function __fictInsertScalar(
   read: () => string | number | bigint,
   marker: Node,
 ): void {
-  if (claims?.hydrating()) {
-    __fictInsertTemplate(parent, read, marker)
-    return
-  }
-
   let text: Text | undefined
   trackStart(parent, marker, () => text)
   const release = () => {
@@ -36,6 +53,13 @@ export function __fictInsertScalar(
           syncSelectValue(text)
         }
         return
+      }
+      if (claims?.hydrating()) {
+        const start = takeHydratedInsertStart(marker)
+        if (start && claims.active()) {
+          text = claimScalar(start, marker, next)
+          return
+        }
       }
       const host = marker.parentNode
       if (!host) return

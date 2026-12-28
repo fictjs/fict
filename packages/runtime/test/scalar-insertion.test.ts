@@ -104,6 +104,121 @@ describe('compiled scalar text insertions', () => {
     expect(text.textContent).toBe('2')
   })
 
+  it.each(['', 'value'])(
+    'claims a scalar between static siblings (%j) and releases only that node',
+    initial => {
+      const host = document.createElement('main')
+      host.innerHTML = '<b>prefix' + initial + '<!---->suffix</b>'
+      const prefix = host.firstChild!.firstChild
+      const marker = prefix!.nextSibling!
+      const suffix = marker.nextSibling!
+      const value = createSignal(initial)
+      const make = template('<b>prefix<!---->suffix</b>')
+      const stop = hydrateComponent(
+        () => {
+          const el = make() as Element
+          __fictInsertScalar(el, value, __fictTemplatePath(el, [1])!)
+          return el
+        },
+        host,
+        { strictHydration: true },
+      )
+      const text = marker.previousSibling!
+      expect(text.nodeType).toBe(3)
+      expect(text.textContent).toBe(initial)
+      expect(text.previousSibling).toBe(prefix)
+      batch(() => value('updated'))
+      expect(marker.previousSibling).toBe(text)
+      expect(text.textContent).toBe('updated')
+      expect(host.innerHTML).toBe('<b>prefixupdated<!---->suffix</b>')
+      stop()
+      expect(Array.from(host.firstChild!.childNodes)).toEqual([prefix, marker, suffix])
+    },
+  )
+
+  it('adopts the repaired text even if an issue handler replaces the server node', () => {
+    const host = document.createElement('main')
+    host.innerHTML = '<b>server<!----></b>'
+    const old = host.firstChild!.firstChild!
+    const value = createSignal('client')
+    const make = template('<b><!----></b>')
+    const issues: string[] = []
+    const stop = hydrateComponent(
+      () => {
+        const el = make() as Element
+        __fictInsertScalar(el, value, __fictTemplatePath(el, [0])!)
+        return el
+      },
+      host,
+      {
+        onHydrationIssue: issue => {
+          issues.push(issue.code)
+          old.parentNode?.removeChild(old)
+        },
+      },
+    )
+    expect(issues).toEqual(['text_mismatch'])
+    const repaired = host.firstChild!.firstChild!
+    expect(repaired).not.toBe(old)
+    expect(host.innerHTML).toBe('<b>client<!----></b>')
+    batch(() => value('later'))
+    expect(repaired.textContent).toBe('later')
+    stop()
+    expect(host.innerHTML).toBe('<b><!----></b>')
+  })
+
+  it('rolls back extra server nodes without removing a node taken by the issue handler', () => {
+    const host = document.createElement('main')
+    host.innerHTML = '<b>first<i></i><u></u><!----></b>'
+    const moved = document.createElement('section')
+    const extra = host.querySelector('i')!
+    const make = template('<b><!----></b>')
+    expect(() =>
+      hydrateComponent(
+        () => {
+          const el = make() as Element
+          __fictInsertScalar(el, () => 'first', __fictTemplatePath(el, [0])!)
+          return el
+        },
+        host,
+        {
+          onHydrationIssue(issue) {
+            expect(issue.code).toBe('node_extra')
+            moved.appendChild(extra)
+            throw new Error('aborted')
+          },
+        },
+      ),
+    ).toThrow('aborted')
+    expect(host.innerHTML).toBe('<b><!----></b>')
+    expect(moved.firstChild).toBe(extra)
+  })
+
+  it('removes claimed siblings and stops updates if a later claim fails', () => {
+    const host = document.createElement('main')
+    host.innerHTML = '<b>first<!---->second<!----></b>'
+    const value = createSignal('first')
+    const make = template('<b><!----><!----></b>')
+    const text = host.firstChild!.firstChild!
+    expect(() =>
+      hydrateComponent(
+        () => {
+          const el = make() as Element
+          const first = __fictTemplatePath(el, [0])!
+          const second = __fictTemplatePath(el, [1])!
+          __fictInsertScalar(el, value, first)
+          __fictInsertScalar(el, () => 'client', second)
+          return el
+        },
+        host,
+        { strictHydration: true },
+      ),
+    ).toThrow(/hydration/i)
+    batch(() => value('after'))
+    expect(text.textContent).toBe('first')
+    expect(host.innerHTML).toBe('<b><!----><!----></b>')
+  })
+
   it.each([true, false])(
     'uses the normal hydration mismatch policy (strict = %s)',
     strictHydration => {

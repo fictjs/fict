@@ -171,7 +171,7 @@ try {
       browser,
       runtimeDir: path.dirname(consumer.resolve('@fictjs/runtime/internal')),
     },
-    16_000,
+    12_750,
   )
   await exerciseGraphDiagnostics(vite, plugin, path.join(temporary, 'diagnostics'))
   const workspaceVite = createRequire(path.join(root, 'packages/vite-plugin/package.json'))
