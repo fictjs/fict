@@ -44,7 +44,7 @@ import { createFilter, transformWithEsbuild, type ResolvedConfig, type Transform
 
 import { createVitePluginCacheFingerprint } from './cache-fingerprint'
 import { composeEditMap } from './edit-map'
-import { affectsFictImporter } from './hot-update'
+import { affectsFictImporter, TrailingChanges } from './hot-update'
 import { refreshImport, reload, StatePreservingHmr } from './refresh'
 import { isStandardLibrary, type RefreshLibraries } from './refresh-libraries'
 import { bindTemplateExports } from './template-exports'
@@ -628,6 +628,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
   let cache: TransformCache | null = null
   let addTypeScriptConfigWatchFiles: ((files: string[]) => void) | null = null
   let devPackageLookups: PackageLookupNotifications | undefined
+  const trailingChanges = new TrailingChanges()
   const transformStates = new Set<MetadataTransformState>()
   const activeDevHandlerGenerations = new Map<string, DevHandlerGeneration>()
   const devEnvironmentIds = new WeakMap<object, string>()
@@ -1075,6 +1076,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     const originalClose = methods.close
     if (typeof originalClose === 'function') {
       methods.close = async (...args: unknown[]) => {
+        if (methods.name === 'client') trailingChanges.clear()
         const retireEnvironmentStates = () => {
           const states = [...transformStates].filter(state => state.environment === environment)
           for (const state of states) retireTransformState(state)
@@ -1093,6 +1095,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           environmentTransformStates.delete(environment)
           devEnvironments.delete(environment)
           if (devEnvironments.size === 0) {
+            trailingChanges.clear()
             activeDevHandlerGenerations.clear()
             currentDevHandlerGeneration = createDevHandlerGeneration()
             lastDevHandlerHotUpdateTimestamp = undefined
@@ -2149,6 +2152,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         )?.root ?? normalizeFileName(config.root)
       addTypeScriptConfigWatchFiles = null
       devPackageLookups = undefined
+      trailingChanges.clear()
       // Rebuild cache with resolved config so cacheDir is available
       resetCache()
       // A plugin instance can be reused by Vite restarts. Retire request-scoped dev
@@ -2846,6 +2850,14 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         affectsFictImporter(update, id =>
           shouldCompileModule(stripQuery(id, { root: config?.root })),
         )
+      if (environment.name === 'client') {
+        trailingChanges.observe(
+          update,
+          tsConfigChanged ||
+            packageMetadataChanged ||
+            (!!refresh && affectsTransform && /\.tsx$/i.test(file)),
+        )
+      }
       if (!tsConfigChanged && !packageMetadataChanged && !affectsTransform) return undefined
 
       if (tsConfigChanged || packageMetadataChanged) resetCache()

@@ -7,7 +7,11 @@ import { expect, it, vi } from 'vitest'
 
 import fict from '../index'
 
-it.each([false, true])('reloads generated package types (polling=%s)', async usePolling => {
+it.each([
+  { usePolling: false, statePreservingHmr: false },
+  { usePolling: true, statePreservingHmr: false },
+  { usePolling: false, statePreservingHmr: true },
+])('reloads generated package types %o', async ({ usePolling, statePreservingHmr }) => {
   const root = await mkdtemp(path.join(tmpdir(), 'fict-type-package-'))
   const pkg = path.join(root, 'node_modules', 'fields')
   const declaration = path.join(pkg, 'generated', 'types', 'index.d.ts')
@@ -17,7 +21,7 @@ it.each([false, true])('reloads generated package types (polling=%s)', async use
     configFile: false,
     logLevel: 'silent',
     // The declared type only decides about a hint, so ask for an error.
-    plugins: [fict({ warningsAsErrors: ['FICT-R005'] })],
+    plugins: [fict({ statePreservingHmr, warningsAsErrors: ['FICT-R005'] })],
     // Exercise the non-recursive watcher used on Linux, including on a macOS host.
     server: { port: 0, host: '127.0.0.1', watch: { useFsEvents: false, usePolling } },
     optimizeDeps: { noDiscovery: true, include: [] },
