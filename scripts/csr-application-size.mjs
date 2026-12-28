@@ -8,8 +8,13 @@ import { pathToFileURL } from 'node:url'
 
 import { chromium } from '@playwright/test'
 
-import { verifyCsrTable, verifyLocalCounters } from './lib/csr-application.mjs'
 import fict from '../packages/vite-plugin/dist/index.js'
+
+import {
+  verifyCsrTable,
+  verifyLocalCounters,
+  verifySharedCounters,
+} from './lib/csr-application.mjs'
 
 const repo = path.resolve(import.meta.dirname, '..')
 const requireVite = createRequire(path.join(repo, 'packages/vite-plugin/package.json'))
@@ -38,6 +43,10 @@ try {
     runtimeDir: path.join(repo, 'packages/runtime/dist'),
   }
   await verifyLocalCounters(setup, 10_000)
+  await verifySharedCounters(
+    setup,
+    await readFile(path.join(repo, 'examples/counter-basic/src/main.tsx'), 'utf8'),
+  )
   await verifyCsrTable(setup, table)
 } finally {
   await browser?.close()

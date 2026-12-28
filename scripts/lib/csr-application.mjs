@@ -62,13 +62,13 @@ async function bundle(
   return code
 }
 
-async function checkCounter(page) {
+async function checkCounter(page, step = 1) {
   const button = page.locator('button')
   await button.waitFor()
   const node = await button.evaluateHandle(el => el.firstChild)
   for (const n of [0, 1, 2]) {
     if (n) await button.click()
-    assert.equal(await button.innerHTML(), `${n}<!---->`)
+    assert.equal(await button.innerHTML(), `${n * step}<!---->`)
     assert.ok(await button.evaluate((el, text) => el.firstChild === text, node))
   }
 }
@@ -103,25 +103,26 @@ async function checkDerived(page) {
 async function verify(setup, name, source, check, limit) {
   const { browser, vite } = setup
   const code = await bundle(setup, name, source)
-  if (name === 'counter') {
-    const enabled = await bundle(setup, name, source, { statePreservingHmr: true })
-    assert.ok(enabled === code, 'The HMR setting changed the production bundle')
-    assert.doesNotMatch(code, /__fictHot|virtual:fict-refresh|import\.meta\.hot/)
-  }
+  const enabled = await bundle(setup, name, source, { statePreservingHmr: true })
+  assert.ok(enabled === code, 'The HMR setting changed the production bundle')
+  assert.doesNotMatch(code, /__fictHot|virtual:fict-refresh|import\.meta\.hot/)
   const gzip = gzipSync(code).length
+  const budget = limit === null ? 'comparison' : `limit ${limit} B`
   console.log(
-    `[csr] Vite ${vite.version} ${name}: ${Buffer.byteLength(code)} B, ${gzip} B gzip (limit ${limit} B)`,
+    `[csr] Vite ${vite.version} ${name}: ${Buffer.byteLength(code)} B, ${gzip} B gzip (${budget})`,
   )
   const page = await browser.newPage()
   const errors = []
   page.setDefaultTimeout(10_000)
   page.on('pageerror', error => errors.push(error.message))
-  await page.setContent('<!doctype html><div id="main"></div>')
+  const mount = name === 'counter-basic' ? 'app' : 'main'
+  await page.setContent(`<!doctype html><div id="${mount}"></div>`)
   await page.addScriptTag({ type: 'module', content: code })
   await check(page)
   assert.deepEqual(errors, [])
   await page.close()
-  assert.ok(gzip <= limit, `${name} exceeds its gzip budget by ${gzip - limit} B`)
+  if (limit !== null)
+    assert.ok(gzip <= limit, `${name} exceeds its gzip budget by ${gzip - limit} B`)
   return gzip
 }
 
@@ -134,6 +135,26 @@ export async function verifyLocalCounters(setup, limit) {
   await verifyCounter(setup, limit)
   await verify(setup, 'arrow', arrow, checkCounter, limit)
   await verify(setup, 'derived', derived, checkDerived, limit)
+}
+
+// Report the cost of an open component boundary and the example with
+// props and an effect alongside the small, closed render roots.
+export async function verifySharedCounters(setup, example) {
+  const view = `
+    import { $state } from 'fict'
+    export function Counter() {
+      let count = $state(0)
+      return <button onClick={() => count++}>{count}</button>
+    }
+  `
+  await writeFile(path.join(setup.root, 'view.tsx'), view)
+  const entry = `
+    import { render } from 'fict'
+    import { Counter } from './view'
+    render(() => <Counter />, document.getElementById('main')!)
+  `
+  await verify(setup, 'imported', entry, checkCounter, null)
+  await verify(setup, 'counter-basic', example, page => checkCounter(page, 2), null)
 }
 
 export async function verifyCsrTable(setup, table) {
