@@ -102,6 +102,15 @@ async function checkProductionBundles() {
     fail('Checking the active SSR session retained unrelated runtime symbols.')
   }
 
+  const memo = await build({
+    ...production,
+    stdin: { resolveDir: smokeDir, contents: "export { createMemo } from '@fictjs/runtime'" },
+    write: false,
+  })
+  if (/asyncReader|asyncReads|asyncFailure|asyncSuspension/.test(memo.outputFiles[0].text)) {
+    fail('Synchronous memo retained async readers, rejection state or boundary waits.')
+  }
+
   const outfile = path.join(smokeDir, 'state.mjs')
   await build({
     ...production,
