@@ -956,6 +956,84 @@ test('closed template mounts retain literal children and keyed row ownership', a
   }
 })
 
+test('literal children keep namespace guards and VNode identities outside the template arm', async () => {
+  const source = `
+    import { render } from 'fict'
+    export const clicks = []
+    function Link(props) {
+      return <a title={props.text} onClick={props.run}>{props.text}</a>
+    }
+    export function Panel() {
+      const click = event => clicks.push(event.currentTarget.textContent)
+      return <section><Link text="one" run={click}/><Link text="two" run={click}/></section>
+    }
+    export const single = host => render(() => <Panel/>, host)
+    export const mixed = host => render(() =>
+      <div><svg><g><Panel/></g><foreignObject><Panel/></foreignObject></svg>
+        <math><mrow><Panel/></mrow><mtext><Panel/></mtext></math></div>, host)
+  `
+  const compile = code => {
+    const result = binding.transformSync({
+      filename: '/fixtures/shared-leaf.tsx',
+      code,
+      options: { dev: false, strictGuarantee: true },
+    })
+    assert.deepEqual(result.diagnostics, [])
+    return result.code
+  }
+  for (const extra of [
+    'export { Link }',
+    'export default Link',
+    'export const alias = Link',
+    'export function escape(label, run) { return <Link text={label} run={run}/> }',
+  ])
+    assert.doesNotMatch(compile(source + extra), /__fictInsertTemplate/, extra)
+
+  const code = compile(source)
+  assert.match(code, /__fictInsertTemplateAvailable/)
+  assert.match(code, /__fictElementNamespaceMatches\("a", "html"\)/)
+  const slots = [
+    ...code.matchAll(
+      /type: Link,\s*props: \{[^}]*\},\s*__fictVNodeScope,\s*__fictVNodeSlot: (\d+)/g,
+    ),
+  ]
+  assert.equal(new Set(slots.map(match => match[1])).size, 2)
+
+  const html = 'http://www.w3.org/1999/xhtml'
+  const svg = 'http://www.w3.org/2000/svg'
+  const math = 'http://www.w3.org/1998/Math/MathML'
+  for (const legacy of [false, true]) {
+    const js = legacy ? code.replaceAll(/"__fict\w+" in __fictTemplates/g, 'false') : code
+    const { single, mixed, clicks } = await importCompiledModule(js, 'shared-leaf')
+    const host = document.body.appendChild(document.createElement('div'))
+    for (const [mount, expected] of [
+      [single, [html]],
+      [mixed, [svg, html, math, html]],
+    ]) {
+      const stop = mount(host)
+      const links = [...host.querySelectorAll('a')]
+      try {
+        assert.deepEqual(
+          links.map(a => a.namespaceURI),
+          expected.flatMap(ns => [ns, ns]),
+        )
+        for (const link of links) {
+          assert.equal(link.getAttribute('title'), link.textContent)
+          link.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+        }
+        assert.deepEqual(
+          clicks.splice(0),
+          expected.flatMap(() => ['one', 'two']),
+        )
+      } finally {
+        stop()
+      }
+      assert.equal(host.childNodes.length, 0)
+    }
+    host.remove()
+  }
+})
+
 test('a dynamic second call keeps a literal sibling on the tracked component path', async () => {
   const host = document.createElement('div')
   document.body.append(host)

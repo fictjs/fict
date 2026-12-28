@@ -4206,6 +4206,13 @@ mod tests {
         assert_emission_count(&complex_name, "bindAttribute(", 1);
         assert_emission_count(&result, "__fictCreateTemplate : createElement", 2);
         assert_omitted(&result, &["__fictElementNamespaceMatches("]);
+        let guarded = compile(request(
+            &source.replace("function App", "export function App"),
+            "shared-parent.tsx",
+        ));
+        assert_emission_count(&guarded, "__fictElementNamespaceMatches(", 2);
+        assert_emission_count(&guarded, "__fictInsertTemplate : insert", 3);
+        assert_emission_count(&guarded, "__fictCreateTemplate : createElement", 2);
         let mut dev = request(source, "leaf.tsx");
         dev.options.dev = true;
         assert!(!compile(dev).code.contains("__fictInsertTemplate"));
@@ -4228,7 +4235,7 @@ mod tests {
                 .replace("<button", "<x-button")
                 .replace("</button", "</x-button"),
             source.replace("return <button", "hook();return <button"),
-            source.replace("function App", "export function App"),
+            format!("{source} export {{ App, Label }};"),
         ] {
             let result = compile(request(&code, "other-child.tsx"));
             assert!(!result.has_errors(), "{:?} {code}", result.diagnostics);

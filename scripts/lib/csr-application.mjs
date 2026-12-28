@@ -173,5 +173,5 @@ export async function verifyCsrTable(setup, table) {
   const local = table.replace(/\nexport default App\s*$/, '\n')
   assert.notEqual(local, table)
   await verify(setup, 'keyed', local, checkTable, 19_000)
-  await verify(setup, 'keyed-exported', table, checkTable, 33_000)
+  await verify(setup, 'keyed-exported', table, checkTable, 20_000)
 }

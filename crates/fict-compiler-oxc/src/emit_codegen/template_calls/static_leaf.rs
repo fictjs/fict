@@ -1,4 +1,4 @@
-//! Inert children of a closed HTML template. Require every use of the
+//! Inert children in HTML template arms. Require every use of the
 //! component binding to be an insertion with the same literal-only contract.
 //! A single escape, getter, spread or dynamic call preserves normal tracking.
 use super::*;
@@ -197,7 +197,8 @@ struct Calls<'p> {
     leaves: BTreeMap<BindingId, Leaf>,
     handlers: BTreeSet<BindingId>,
     components: &'p BTreeMap<Location, ComponentRewrite>,
-    eligible: BTreeSet<Location>,
+    // The corresponding VNode arm can place this same child in foreign content.
+    eligible: BTreeMap<Location, bool>,
     invocations: BTreeMap<BindingId, Vec<Location>>,
 }
 
@@ -221,7 +222,7 @@ impl<'a> Visit<'a> for Calls<'_> {
     fn visit_jsx_element(&mut self, el: &JSXElement<'a>) {
         let location = (el.span.start, el.span.end);
         if let JSXElementName::IdentifierReference(id) = &el.opening_element.name
-            && self.eligible.contains(&location)
+            && self.eligible.contains_key(&location)
             && let Some(binding) = self.ids.binding_for_reference(id)
             && let Some(leaf) = self.leaves.get(&binding)
             && self.components.get(&location).is_some_and(|c| {
@@ -253,7 +254,7 @@ pub(super) fn extend(
     components: &BTreeMap<Location, ComponentRewrite>,
     clones: &BTreeMap<Location, CloneRewrite>,
 ) {
-    if components.is_empty() || plan.html_roots.is_empty() {
+    if components.is_empty() || (plan.html_roots.is_empty() && plan.guarded_roots.is_empty()) {
         return;
     }
     let mut leaves = BTreeMap::new();
@@ -271,8 +272,8 @@ pub(super) fn extend(
     if leaves.is_empty() {
         return;
     }
-    let mut eligible = BTreeSet::new();
-    for root in &plan.html_roots {
+    let mut eligible = BTreeMap::new();
+    for root in plan.html_roots.union(&plan.guarded_roots) {
         for step in &clones[root].steps {
             if let FineJsxStep::Insert {
                 before: Some(_),
@@ -281,7 +282,10 @@ pub(super) fn extend(
                 ..
             } = step
             {
-                eligible.insert((value_origin.start(), value_origin.end()));
+                eligible.insert(
+                    (value_origin.start(), value_origin.end()),
+                    plan.guarded_roots.contains(root),
+                );
             }
         }
     }
@@ -297,7 +301,11 @@ pub(super) fn extend(
     for (binding, locations) in calls.invocations {
         if uses.get(&binding) == Some(&locations.len()) {
             let leaf = &calls.leaves[&binding];
-            plan.html_roots.insert(leaf.root);
+            if locations.iter().any(|location| calls.eligible[location]) {
+                plan.guarded_roots.insert(leaf.root);
+            } else {
+                plan.html_roots.insert(leaf.root);
+            }
             plan.leaf_calls.extend(locations);
             plan.strings.extend(&leaf.projections);
             plan.events.extend(&leaf.events);

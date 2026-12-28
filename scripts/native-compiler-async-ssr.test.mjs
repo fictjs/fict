@@ -259,6 +259,41 @@ async function withClientDom(html, run) {
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 
+test('exported templates hydrate their literal child components in order', async () => {
+  const view = `
+    import { $state } from 'fict'
+    function Link(props) {
+      return <button title={props.text} onClick={props.run}>{props.text}</button>
+    }
+    export function Panel() {
+      let value = $state(0)
+      const increment = () => value++
+      const reset = () => value = 0
+      return <main><Link text="add" run={increment}/><b>{value}</b><Link text="reset" run={reset}/></main>
+    }
+  `
+  const server = await compile(view)
+  const client = await compile(view, {}, true)
+  const html = await ssr.renderToStringAsync(() => ({ type: server.Panel, props: {} }))
+  await withClientDom(html, async ({ container, hydrate }) => {
+    const [add, reset] = container.querySelectorAll('button')
+    const count = container.querySelector('b')
+    const stop = hydrate(client.Panel)
+    assert.equal(add.textContent, 'add')
+    assert.equal(reset.textContent, 'reset')
+    add.click()
+    await tick()
+    assert.equal(count.textContent, '1')
+    reset.click()
+    await tick()
+    assert.equal(count.textContent, '0')
+    assert.equal(container.querySelector('button:first-child'), add)
+    assert.equal(container.querySelector('button:last-child'), reset)
+    assert.equal(container.querySelector('b'), count)
+    stop()
+  })
+})
+
 test('Core async slots reject accidental Preview snapshot serialization', async () => {
   const fixture = await compile(source)
   await assert.rejects(
