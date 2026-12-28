@@ -128,8 +128,13 @@ async function verify(setup, name, source, check, limit) {
 export const verifyCounter = (setup, limit) =>
   verify(setup, 'counter', counter, checkCounter, limit)
 
-export const verifyDerivedCounter = (setup, limit) =>
-  verify(setup, 'derived', derived, checkDerived, limit)
+export async function verifyLocalCounters(setup, limit) {
+  const arrow = counter.replace('function Counter()', 'const Counter = () =>')
+  assert.notEqual(arrow, counter)
+  await verifyCounter(setup, limit)
+  await verify(setup, 'arrow', arrow, checkCounter, limit)
+  await verify(setup, 'derived', derived, checkDerived, limit)
+}
 
 export async function verifyCsrTable(setup, table) {
   // The archive benchmark keeps App local. The checked-in fixture also exports it,

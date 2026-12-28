@@ -399,6 +399,57 @@ test('compiled text preserves branch changes and multiple signal reads', async (
   assert.equal(host.childNodes.length, 0)
 })
 
+test('only local const functions used exclusively as HTML render roots may drop namespace fallback', async () => {
+  function compile(definition, options = {}) {
+    const result = binding.transformSync({
+      filename: '/fixtures/constant-root.tsx',
+      code: `
+        import { $state, render } from 'fict'
+        ${definition}
+        export function mount(host) { return render(() => <App/>, host) }
+      `,
+      options: { dev: false, strictGuarantee: true, ...options },
+    })
+    assert.deepEqual(result.diagnostics, [], definition)
+    return result.code
+  }
+  const body = '{ let x = $state(0); return <button onClick={() => x++}>{x}</button> }'
+  const arrow = 'const App = () => ' + body
+  for (const definition of [arrow, 'const App = function () ' + body]) {
+    const code = compile(definition)
+    assert.match(code, /__fictRenderTemplateAvailable \? __fictRenderTemplate : render/)
+    assert.doesNotMatch(code, /__fictElementNamespaceMatches/)
+    const { mount } = await importCompiledModule(code, 'constant-root')
+    const host = document.body.appendChild(document.createElement('div'))
+    const unmount = mount(host)
+    try {
+      const button = host.querySelector('button')
+      button.click()
+      await flushRuntime()
+      assert.equal(button.textContent, '1')
+    } finally {
+      unmount()
+      host.remove()
+    }
+    assert.equal(host.childNodes.length, 0)
+  }
+  assert.match(compile('const App = () => <button/>'), /__fictRenderTemplateAvailable/)
+  for (const definition of [
+    'export ' + arrow,
+    arrow + '; export { App }',
+    arrow + '; export default App',
+    arrow + '; const another = App',
+    arrow + '; function Svg() { return <svg><App/></svg> }',
+    'let App = () => ' + body,
+    'const App = function Self() ' + body,
+    'const App = () => <svg/>',
+    'const App = () => { if (flag) return null; return <button/> }',
+  ]) {
+    assert.doesNotMatch(compile(definition), /__fictRenderTemplate/, definition)
+  }
+  assert.doesNotMatch(compile(arrow, { dev: true }), /__fictRenderTemplate/)
+})
+
 test('only closed, option-free inline listeners use the optional delegated helper', async () => {
   const fixture = `
     import { render } from 'fict'

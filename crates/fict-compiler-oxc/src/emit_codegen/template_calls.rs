@@ -28,7 +28,14 @@ fn template_root(
     if function.r#async || function.generator {
         return None;
     }
-    let (last, prefix) = function.body.as_ref()?.statements.split_last()?;
+    block_template(function.body.as_ref()?, clones)
+}
+
+fn block_template(
+    body: &FunctionBody<'_>,
+    clones: &BTreeMap<Location, CloneRewrite>,
+) -> Option<Location> {
+    let (last, prefix) = body.statements.split_last()?;
     // No earlier exit, try/finally override or control-flow lowering.
     if !prefix.iter().all(|s| {
         matches!(
@@ -45,6 +52,37 @@ fn template_root(
         return None;
     };
     html_template(ret.argument.as_ref()?, clones)
+}
+
+fn render_root(
+    stmt: &Statement<'_>,
+    ids: &SemanticIdentities,
+    clones: &BTreeMap<Location, CloneRewrite>,
+) -> Option<(BindingId, Location)> {
+    let (id, root) = match stmt {
+        Statement::FunctionDeclaration(f) => (f.id.as_ref()?, template_root(f, clones)?),
+        Statement::VariableDeclaration(d) if d.kind == VariableDeclarationKind::Const => {
+            let [item] = d.declarations.as_slice() else {
+                return None;
+            };
+            let id = item.id.get_binding_identifier()?;
+            let root = match item.init.as_ref()?.get_inner_expression() {
+                Expression::ArrowFunctionExpression(f) if !f.r#async => {
+                    if f.expression {
+                        html_template(f.get_expression()?, clones)?
+                    } else {
+                        block_template(&f.body, clones)?
+                    }
+                }
+                // A named expression also has an inner binding that could escape.
+                Expression::FunctionExpression(f) if f.id.is_none() => template_root(f, clones)?,
+                _ => return None,
+            };
+            (id, root)
+        }
+        _ => return None,
+    };
+    Some((ids.binding_for_symbol(id.symbol_id.get()?)?, root))
 }
 
 fn html_template(
@@ -197,14 +235,9 @@ pub(super) fn analyze(
     renders.visit_program(program);
     let uses = ids.reference_counts();
     for stmt in &program.body {
-        if let Statement::FunctionDeclaration(f) = stmt
-            && let Some(binding) =
-                f.id.as_ref()
-                    .and_then(|id| id.symbol_id.get())
-                    .and_then(|id| ids.binding_for_symbol(id))
+        if let Some((binding, root)) = render_root(stmt, ids, clones)
             && let Some(calls) = renders.calls.get(&binding)
             && uses.get(&binding) == Some(&calls.len())
-            && let Some(root) = template_root(f, clones)
         {
             for &(call, view) in calls {
                 plan.render_calls.insert(call);

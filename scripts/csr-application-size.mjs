@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 
 import { chromium } from '@playwright/test'
 
-import { verifyCounter, verifyCsrTable, verifyDerivedCounter } from './lib/csr-application.mjs'
+import { verifyCsrTable, verifyLocalCounters } from './lib/csr-application.mjs'
 import fict from '../packages/vite-plugin/dist/index.js'
 
 const repo = path.resolve(import.meta.dirname, '..')
@@ -37,8 +37,7 @@ try {
     browser,
     runtimeDir: path.join(repo, 'packages/runtime/dist'),
   }
-  await verifyCounter(setup, 10_000)
-  await verifyDerivedCounter(setup, 10_000)
+  await verifyLocalCounters(setup, 10_000)
   await verifyCsrTable(setup, table)
 } finally {
   await browser?.close()
