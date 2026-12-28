@@ -982,7 +982,9 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
               'still settling; retry after that request completes.',
           )
         }
-        const canRetry = kind === 'environment' && !activeRequest
+        // Vite also starts top-level warmups without awaiting their promises.
+        // A real request will obtain fresh code if the speculation goes stale.
+        const canRetry = kind === 'environment' && !activeRequest && !isWarmupRequest
         const browserRequest =
           canRetry && !preflight && method === 'transformRequest' && typeof requestedId === 'string'
         let retryCount = 0
@@ -1038,7 +1040,6 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           }
           if (
             isWarmupRequest &&
-            activeRequest &&
             stale &&
             (!failed || failure instanceof StaleMetadataRequestError)
           ) {

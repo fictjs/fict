@@ -1799,6 +1799,30 @@ describe('Rust compiler backend', () => {
     },
   )
 
+  it('abandons stale speculative warmups without rejecting or retrying them', async () => {
+    const plugin = createTestPlugin({ useTypeScriptProject: false })
+    const serverConfig = { ...config, command: 'serve', server: { ...config.server, watch: null } }
+    plugin.configResolved(serverConfig)
+    let timestamp = 0
+    const file = '/project/src/Field.tsx'
+    const warmupRequest = vi.fn(async (_url: string) => {
+      plugin.hotUpdate.call(
+        { environment: client },
+        { type: 'update', file, modules: [], timestamp: ++timestamp },
+      )
+    })
+    const client = {
+      warmupRequest,
+      hot: { send: vi.fn() },
+      moduleGraph: { invalidateAll: vi.fn() },
+    }
+    plugin.configureServer.handler({ config: serverConfig, environments: { client } })
+    await expect(client.warmupRequest('/src/Field.tsx')).resolves.toBeUndefined()
+    expect(warmupRequest).toHaveBeenCalledTimes(1)
+    warmupRequest.mockRejectedValueOnce(new Error('plugin failure'))
+    await expect(client.warmupRequest('/src/Field.tsx')).rejects.toThrow('plugin failure')
+  })
+
   it('only resolves the state-preserving client for an opted-in dev server', () => {
     const serve = { ...config, command: 'serve', mode: 'development', build: {} }
     const client = (options = {}, resolved: unknown = serve) => {
