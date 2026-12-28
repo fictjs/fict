@@ -13,7 +13,7 @@ use oxc::{
         UpdateExpression, VariableDeclarationKind, VariableDeclarator,
     },
     ast_visit::{Visit, walk},
-    span::Span,
+    span::{GetSpan, Span},
     syntax::{
         operator::{BinaryOperator, UnaryOperator},
         scope::ScopeFlags,
@@ -43,6 +43,7 @@ struct Definition {
     start: u32,
     end: u32,
     inputs: Option<Dependencies>,
+    text: bool,
 }
 
 struct Consumer {
@@ -124,7 +125,9 @@ pub(super) fn analyze(
     collector.visit_program(program);
 
     let mut proofs = DerivedReadProofs::default();
+    let mut expressions = Vec::new();
     if let Some(text) = collector.text {
+        expressions = text.expressions;
         for (location, binding) in text.children {
             if text.initial.contains(&binding)
                 && !text.other_writes.contains(&binding)
@@ -134,7 +137,7 @@ pub(super) fn analyze(
             }
         }
     }
-    if collector.definitions.is_empty() {
+    if collector.definitions.is_empty() && expressions.is_empty() {
         return proofs;
     }
     let mut scalars = collector.initial;
@@ -163,6 +166,21 @@ pub(super) fn analyze(
             invalid.extend(users);
         }
     }
+    let total = |inputs: &Dependencies, scope: Option<Location>, start: u32| {
+        !inputs.is_empty()
+            && inputs.is_subset(&scalars)
+            && inputs.iter().all(|binding| {
+                collector
+                    .initialized_at
+                    .get(binding)
+                    .is_some_and(|(owner, end)| *owner == scope && *end <= start)
+            })
+    };
+    for (span, owner, inputs) in expressions {
+        if total(&inputs, owner, span.0) {
+            proofs.text_children.insert(span);
+        }
+    }
     for (binding, definition) in collector.definitions {
         let references = collector
             .references
@@ -171,19 +189,10 @@ pub(super) fn analyze(
         if references.len() > 1 {
             continue;
         }
-        let total = definition.inputs.is_some_and(|inputs| {
-            !inputs.is_empty()
-                && inputs.is_subset(&scalars)
-                && inputs.iter().all(|binding| {
-                    collector
-                        .initialized_at
-                        .get(binding)
-                        .is_some_and(|(owner, end)| {
-                            *owner == definition.owner && *end <= definition.start
-                        })
-                })
-        });
-        if !total {
+        if !definition
+            .inputs
+            .is_some_and(|inputs| total(&inputs, definition.owner, definition.start))
+        {
             continue;
         }
         if references.is_empty() {
@@ -203,6 +212,9 @@ pub(super) fn analyze(
             && definition.end <= reference.location.0
             && collector.jsx_reads.contains(&reference.location)
         {
+            if definition.text {
+                proofs.text_children.insert(reference.location);
+            }
             proofs.jsx_reads.insert(
                 reference.location,
                 JsxInlineRead {
@@ -215,14 +227,15 @@ pub(super) fn analyze(
     proofs
 }
 
-/// Only direct reads of a component signal may omit general child insertion.
-/// This is separate from memo inlining: booleans and null are scalar inputs
-/// there, but they remove a JSX child instead of writing a text node.
+/// Direct reads need text on every write. Expressions also need the closed
+/// input proof used for memo inlining, since a getter or coercion could own
+/// effects. Booleans and null are valid inputs but remove a JSX child.
 #[derive(Default)]
 struct TextStates {
     initial: BTreeSet<BindingId>,
     other_writes: BTreeSet<BindingId>,
     children: Vec<(Location, BindingId)>,
+    expressions: Vec<(Location, Option<Location>, Dependencies)>,
 }
 
 fn produces_text(value: &Expression<'_>) -> bool {
@@ -280,13 +293,11 @@ impl ProofCollector<'_> {
             {
                 text.other_writes.insert(binding);
             }
-            if !self.creations.is_empty() {
-                let inputs = match assignment {
-                    Some(assignment) => self.dependencies(&assignment.right),
-                    None => Some(BTreeSet::new()),
-                };
-                self.writes.entry(binding).or_default().push(inputs);
-            }
+            let inputs = match assignment {
+                Some(assignment) => self.dependencies(&assignment.right),
+                None => Some(BTreeSet::new()),
+            };
+            self.writes.entry(binding).or_default().push(inputs);
         }
     }
 }
@@ -361,10 +372,9 @@ impl<'a> Visit<'a> for ProofCollector<'_> {
                 {
                     text.initial.insert(binding);
                 }
-                if !self.creations.is_empty()
-                    && self
-                        .dependencies(argument)
-                        .is_some_and(|inputs| inputs.is_empty())
+                if self
+                    .dependencies(argument)
+                    .is_some_and(|inputs| inputs.is_empty())
                 {
                     self.initial.insert(binding);
                     self.initialized_at
@@ -387,6 +397,7 @@ impl<'a> Visit<'a> for ProofCollector<'_> {
                         owner: self.owner,
                         start: declarator.span.start,
                         end: declarator.span.end,
+                        text: self.text.is_some() && produces_text(initializer),
                         inputs: scalar_dependencies(
                             initializer,
                             self.identities,
@@ -450,12 +461,13 @@ impl<'a> Visit<'a> for ProofCollector<'_> {
         self.intrinsic &= matches!(&element.opening_element.name, JSXElementName::Identifier(_));
         if self.intrinsic {
             for child in &element.children {
-                if let JSXChild::ExpressionContainer(container) = child
-                    && let Some(Expression::Identifier(identifier)) = container
-                        .expression
-                        .as_expression()
-                        .map(Expression::get_inner_expression)
-                {
+                let JSXChild::ExpressionContainer(container) = child else {
+                    continue;
+                };
+                let Some(value) = container.expression.as_expression() else {
+                    continue;
+                };
+                if let Expression::Identifier(identifier) = value.get_inner_expression() {
                     let span = location(identifier.span);
                     if !self.creations.is_empty() {
                         self.jsx_reads.insert(span);
@@ -466,6 +478,14 @@ impl<'a> Visit<'a> for ProofCollector<'_> {
                     {
                         text.children.push((span, binding));
                     }
+                } else if let Some(text) = &mut self.text
+                    && produces_text(value)
+                    && let Some(inputs) =
+                        scalar_dependencies(value, self.identities, &self.states, true)
+                    && !inputs.is_empty()
+                {
+                    text.expressions
+                        .push((location(value.span()), self.owner, inputs));
                 }
             }
         }

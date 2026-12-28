@@ -29,7 +29,7 @@ function claimScalar(start: Node, marker: Node, value: string): Text {
   }
 }
 
-/** @internal A direct read of scalar state cannot own a child component or a list.
+/** @internal A proven text expression cannot own a child component or a list.
  * Keep the original marker so all other template paths and server ranges stay valid. */
 export function __fictInsertScalar(
   parent: ParentNode & Node,

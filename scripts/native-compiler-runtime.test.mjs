@@ -269,8 +269,14 @@ test('shared snapshot readers keep each mount, signal and live index independent
   }
 })
 
-test('only proven text state reads in optimized HTML use the optional insertion helper', () => {
-  function compile({ init = '0', write = 'x++', child = '<div>{x}</div>', options = {} } = {}) {
+test('only proven text children in optimized HTML use the optional insertion helper', () => {
+  function compile({
+    init = '0',
+    write = 'x++',
+    setup = '',
+    child = '<div>{x}</div>',
+    options = {},
+  } = {}) {
     const result = binding.transformSync({
       filename: '/fixtures/text-child.tsx',
       code: `
@@ -278,6 +284,7 @@ test('only proven text state reads in optimized HTML use the optional insertion 
         function Example() {
           let x = $state(${init})
           function update(v) { ${write} }
+          ${setup}
           return ${child}
         }
       `,
@@ -295,6 +302,12 @@ test('only proven text state reads in optimized HTML use the optional insertion 
     { write: 'x = +v' },
     { write: 'x = v + 1' },
     { write: 'let x = v; x = null' },
+    { child: '<div>{-x}</div>' },
+    { child: '<div>{x + "!"}</div>' },
+    { child: '<div>{`v${x}`}</div>' },
+    { init: 'false', child: '<div>{(x || 0) * 2}</div>' },
+    { setup: 'const twice = x * 2', child: '<div>{twice}</div>' },
+    { setup: 'let y = $state(3)', child: '<div>{x * y}</div>' },
   ]) {
     const code = compile(input)
     assert.match(code, /__fictInsertScalarAvailable \? __fictInsertScalar : insert/)
@@ -318,11 +331,72 @@ test('only proven text state reads in optimized HTML use the optional insertion 
       'x(v)',
     ].map(write => ({ write })),
     ...['<svg>{x}</svg>', '<math>{x}</math>', '<textarea>{x}</textarea>'].map(child => ({ child })),
+    ...['x > 1', 'x && null', 'x.toString()', 'x.prop + 1', 'x + read()'].flatMap(expr => [
+      { child: `<div>{${expr}}</div>` },
+      { setup: `const result = ${expr}`, child: '<div>{result}</div>' },
+    ]),
+    { init: '1n', child: '<div>{x * 2n}</div>' },
+    { write: 'x = v', setup: 'const twice = x * 2', child: '<div>{twice}</div>' },
+    { write: 'x = { valueOf: () => 1 }', child: '<div>{x + 1}</div>' },
+    { write: 'x += "s"', child: '<div>{x * 2}</div>' },
+    { write: 'x = y', setup: 'let y = $state(0); y = read()', child: '<div>{x + 1}</div>' },
+    { setup: 'const twice = x * 2', child: '<div>{twice}{twice}</div>' },
+    { child: '<svg>{x + 1}</svg>' },
+    { child: '<div>{x * 2}</div>', options: { dev: true } },
+    { child: '<div>{x * 2}</div>', options: { optimize: false } },
     { options: { dev: true } },
     { options: { optimize: false } },
   ]) {
     assert.doesNotMatch(compile(input), /__fictInsertScalar/, JSON.stringify(input))
   }
+})
+
+test('compiled text preserves branch changes and multiple signal reads', async () => {
+  const compiled = await compileAndImport(
+    `
+      import { $state, render } from 'fict'
+      function App() {
+        let x = $state(1)
+        let y = $state(8)
+        let useX = $state(true)
+        const twice = (useX ? x : y) * 2
+        return <section>
+          <button onClick={() => x++}>X</button>
+          <button onClick={() => y++}>Y</button>
+          <button onClick={() => useX = !useX}>Switch</button>
+          <output>{twice} / {x * y}</output>
+        </section>
+      }
+      export function start(host) { return render(() => <App/>, host) }
+    `,
+    'derived-text',
+    { options: { dev: false, strictGuarantee: true } },
+  )
+  const host = document.body.appendChild(document.createElement('div'))
+  const stop = compiled.start(host)
+  try {
+    const [x, y, toggle] = host.querySelectorAll('button')
+    const output = host.querySelector('output')
+    const children = [...output.childNodes]
+    assert.equal(output.textContent, '2 / 8')
+    for (const [button, expected] of [
+      [y, '2 / 9'],
+      [toggle, '18 / 9'],
+      [x, '18 / 18'],
+      [y, '20 / 20'],
+      [toggle, '4 / 20'],
+    ]) {
+      button.click()
+      await flushRuntime()
+      assert.equal(output.textContent, expected)
+      assert.equal(output.childNodes.length, children.length)
+      children.forEach((node, i) => assert.equal(output.childNodes[i], node))
+    }
+  } finally {
+    stop()
+    host.remove()
+  }
+  assert.equal(host.childNodes.length, 0)
 })
 
 test('only closed, option-free inline listeners use the optional delegated helper', async () => {

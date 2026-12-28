@@ -14,6 +14,20 @@ const counter = `
   render(() => <Counter />, document.getElementById('main')!)
 `
 
+const derived = `
+  import { $state, render } from 'fict'
+  function Counter() {
+    let count = $state(0)
+    const twice = count * 2
+    return <div>
+      <button onClick={() => count++}>Up</button>
+      <button onClick={() => count--}>Down</button>
+      <output>{count} / {twice}</output>
+    </div>
+  }
+  render(() => <Counter />, document.getElementById('main')!)
+`
+
 async function bundle(
   { vite, fict, root, runtimeDir, nativeCompilerPath },
   name,
@@ -72,6 +86,20 @@ async function checkTable(page) {
   assert.equal(await rows.count(), 0)
 }
 
+async function checkDerived(page) {
+  const output = page.locator('output')
+  const text = await output.evaluateHandle(el => el.lastChild.previousSibling)
+  assert.ok(await text.evaluate(node => node.nodeType === Node.TEXT_NODE))
+  let previous = 0
+  for (const n of [0, 1, 2, 1, 0, -1]) {
+    if (n !== previous)
+      await page.getByRole('button', { name: n > previous ? 'Up' : 'Down' }).click()
+    assert.equal(await output.textContent(), `${n} / ${2 * n}`)
+    assert.ok(await output.evaluate((el, node) => el.lastChild.previousSibling === node, text))
+    previous = n
+  }
+}
+
 async function verify(setup, name, source, check, limit) {
   const { browser, vite } = setup
   const code = await bundle(setup, name, source)
@@ -99,6 +127,9 @@ async function verify(setup, name, source, check, limit) {
 
 export const verifyCounter = (setup, limit) =>
   verify(setup, 'counter', counter, checkCounter, limit)
+
+export const verifyDerivedCounter = (setup, limit) =>
+  verify(setup, 'derived', derived, checkDerived, limit)
 
 export async function verifyCsrTable(setup, table) {
   // The archive benchmark keeps App local. The checked-in fixture also exports it,
