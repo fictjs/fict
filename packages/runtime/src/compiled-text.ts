@@ -2,10 +2,11 @@ import { nodesBetween } from './binding'
 import { createRenderBinding } from './effect'
 import { claims } from './hydration-claims'
 import { registerRootCleanup } from './lifecycle'
-import { insertFreshNode, removeFreshNode, trackStart } from './node-ops'
+import { appendSlot, insertFreshNode, removeFreshNode, trackStart } from './node-ops'
 import { tryRollback } from './rollback'
 import { syncSelectValue } from './select-value'
 import { takeHydratedInsertStart } from './template-path'
+import type { Cleanup } from './types'
 
 // This slot owns one Text. Let the normal range check repair missing,
 // mismatched or extra server nodes without creating a dynamic child root.
@@ -33,8 +34,20 @@ function claimScalar(start: Node, marker: Node, value: string): Text {
 export function __fictInsertScalar(
   parent: ParentNode & Node,
   read: () => string | number | bigint,
-  marker: Node,
+  marker: Node | null,
 ): void {
+  registerRootCleanup(
+    marker
+      ? mountScalar(parent, read, marker)
+      : appendSlot(parent, slot => mountScalar(parent, read, slot)),
+  )
+}
+
+function mountScalar(
+  parent: ParentNode & Node,
+  read: () => string | number | bigint,
+  marker: Node,
+): Cleanup {
   let text: Text | undefined
   trackStart(parent, marker, () => text)
   const release = () => {
@@ -75,5 +88,5 @@ export function __fictInsertScalar(
     undefined,
     true,
   )
-  registerRootCleanup(release)
+  return release
 }

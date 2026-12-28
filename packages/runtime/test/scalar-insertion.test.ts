@@ -39,6 +39,38 @@ describe('compiled scalar text insertions', () => {
     expect(read).not.toHaveBeenCalled()
   })
 
+  it('owns a missing slot after a template loses its marker', () => {
+    const host = document.createElement('article')
+    const prefix = host.appendChild(document.createElement('i'))
+    const marker = __fictTemplatePath(host, [1])
+    expect(marker).toBeNull()
+    const value = createSignal('ready')
+    const root = createRootContext()
+    withRootContext(root, () => __fictInsertScalar(host, value, marker))
+    expect(host.innerHTML).toBe('<i></i>ready<!--fict:insert-->')
+    const text = prefix.nextSibling
+    batch(() => value('next'))
+    expect(text?.textContent).toBe('next')
+    expect(prefix.nextSibling).toBe(text)
+    destroyRoot(root)
+    expect(Array.from(host.childNodes)).toEqual([prefix])
+    batch(() => value('done'))
+    expect(text?.textContent).toBe('next')
+  })
+
+  it('removes a replacement marker when the first scalar read fails', () => {
+    const host = document.createElement('article')
+    const root = createRootContext()
+    const read = () => {
+      throw new Error('unreadable')
+    }
+    expect(() => withRootContext(root, () => __fictInsertScalar(host, read, null))).toThrow(
+      'unreadable',
+    )
+    expect(host.childNodes).toHaveLength(0)
+    destroyRoot(root)
+  })
+
   it('keeps a controlled select synchronized on mount, change and release', () => {
     const select = document.createElement('select')
     const option = select.appendChild(document.createElement('option'))
