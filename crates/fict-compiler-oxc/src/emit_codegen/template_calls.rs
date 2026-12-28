@@ -450,12 +450,35 @@ impl<'a> AstRewriter<'a, '_> {
         Expression::ConditionalExpression(choice)
     }
 
-    // A closed prop read is already wrapped in a compiler-generated getter.
-    // Forward that getter only for the option-free delegated listener ABI.
-    pub(super) fn template_event(&mut self, fallback: Expression<'a>) -> Expression<'a> {
-        let Expression::CallExpression(call) = &fallback else {
+    // Only option-free, delegated events reach this point. A function literal
+    // on a closed template needs neither a getter nor a native listener index.
+    pub(super) fn template_event(
+        &mut self,
+        mut fallback: Expression<'a>,
+        location: Location,
+        function_like: bool,
+    ) -> Expression<'a> {
+        let Expression::CallExpression(call) = &mut fallback else {
             return fallback;
         };
+        if function_like {
+            // Leave row calls intact for the subsequent snapshot-reader pass.
+            // Replacing the callee here would allocate a closure per row.
+            if self.list_render_depth == 0
+                && self
+                    .template_calls
+                    .html_roots
+                    .contains(&(call.span.start, call.span.end))
+            {
+                call.callee = self
+                    .template_method("__fictDelegateEvent", call.callee.take_in(&self.allocator));
+            }
+            return fallback;
+        }
+        // A closed prop read already has a compiler-generated getter.
+        if !self.template_calls.events.contains(&location) {
+            return fallback;
+        }
         let [
             element,
             event,

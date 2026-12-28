@@ -335,7 +335,7 @@ pub fn emit_program_with_trace(
         active_list_key_initializer: None,
         suppressed_evaluations: BTreeSet::new(),
         cacheable_accessor_calls: BTreeSet::new(),
-        prefer_template_clones: 0,
+        list_render_depth: 0,
         vnode_depth: 0,
         eager_vnode_identity: None,
         active_fragment_local: None,
@@ -2904,7 +2904,7 @@ struct AstRewriter<'a, 'emit> {
     active_list_key_initializer: Option<(u32, u32)>,
     suppressed_evaluations: BTreeSet<(u32, u32)>,
     cacheable_accessor_calls: BTreeSet<(u32, u32)>,
-    prefer_template_clones: usize,
+    list_render_depth: usize,
     vnode_depth: usize,
     eager_vnode_identity: Option<Span>,
     active_fragment_local: Option<String>,
@@ -3483,7 +3483,7 @@ impl<'a> VisitMut<'a> for AstRewriter<'a, '_> {
                 expression,
                 Expression::JSXElement(_) | Expression::JSXFragment(_)
             )
-            && (self.vnode_depth == 0 || self.prefer_template_clones > 0)
+            && (self.vnode_depth == 0 || self.list_render_depth > 0)
         {
             let span = expression.span();
             let jsx = expression.take_in(&self.allocator);
@@ -4681,11 +4681,8 @@ impl<'a> AstRewriter<'a, '_> {
                             false,
                             &builder,
                         );
-                    } else if delegated
-                        && options.is_empty()
-                        && self.template_calls.events.contains(&location)
-                    {
-                        call = self.template_event(call);
+                    } else if delegated && options.is_empty() {
+                        call = self.template_event(call, location, function_like);
                     }
                     statements.push(Statement::new_expression_statement(span, call, &builder));
                 }
@@ -5468,9 +5465,9 @@ impl<'a> AstRewriter<'a, '_> {
                 .insert((key_origin.start(), key_origin.end()));
         }
         let mut render_callback = Expression::ArrowFunctionExpression(render_callback);
-        self.prefer_template_clones += 1;
+        self.list_render_depth += 1;
         self.visit_expression(&mut render_callback);
-        self.prefer_template_clones -= 1;
+        self.list_render_depth -= 1;
         let nested_matches = std::mem::take(&mut self.matched_list_reads);
         let matched_reads: BTreeSet<_> = nested_matches
             .intersection(&expected_reads)

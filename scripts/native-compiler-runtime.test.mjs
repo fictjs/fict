@@ -230,6 +230,7 @@ test('shared snapshot readers keep each mount, signal and live index independent
   for (const name of ['StringClass', 'Text', 'Event']) {
     assert.equal(result.code.split(`? __fictRow${name}(`).length - 1, 1, result.code)
   }
+  assert.doesNotMatch(result.code, /__fictDelegateEvent/)
   const { mount, calls } = await importCompiledModule(result.code, 'snapshot-projections')
   const a = document.createElement('div')
   const b = document.createElement('div')
@@ -322,6 +323,54 @@ test('only proven text state reads in optimized HTML use the optional insertion 
   ]) {
     assert.doesNotMatch(compile(input), /__fictInsertScalar/, JSON.stringify(input))
   }
+})
+
+test('only closed, option-free inline listeners use the optional delegated helper', async () => {
+  const fixture = `
+    import { render } from 'fict'
+    export const seen = []
+    function App() {
+      return <button onClick={function (event) {
+        seen.push(this, event.currentTarget, arguments.length, event.type)
+        return () => seen.push('returned')
+      }}>Go</button>
+    }
+    export function start(el) { return render(() => <App/>, el) }
+  `
+  const compile = (code, options = {}) => {
+    const result = binding.transformSync({
+      code,
+      filename: '/app.tsx',
+      options: { dev: false, ...options },
+    })
+    assert.deepEqual(result.diagnostics, [])
+    return result.code
+  }
+  const direct = compile(fixture)
+  assert.match(direct, /"__fictDelegateEvent" in __fictTemplates/)
+  assert.match(direct, /__fictDelegateEventAvailable \? __fictDelegateEvent : addEventListener/)
+  for (const name of ['onFocus', 'onClickOnce', 'onClickCapture', 'onClickPassive']) {
+    const code = compile(fixture.replace('onClick', name))
+    assert.doesNotMatch(code, /__fictDelegateEvent/)
+    assert.match(code, /onDestroy\(bindEvent\(/)
+  }
+  assert.doesNotMatch(compile(fixture + ' export { App }'), /__fictDelegateEvent/)
+  assert.doesNotMatch(compile(fixture, { dev: true }), /__fictDelegateEvent/)
+  assert.doesNotMatch(compile(fixture, { fineGrainedDom: false }), /__fictDelegateEvent/)
+  // The production DOM backend chooses its template helpers independently of memo inlining.
+  assert.match(compile(fixture, { optimize: false }), /__fictDelegateEventAvailable/)
+  const module = await importCompiledModule(direct, 'inline-event')
+  const host = document.body.appendChild(document.createElement('div'))
+  const stop = module.start(host)
+  const button = host.querySelector('button')
+  try {
+    button.click()
+    assert.deepEqual(module.seen, [button, button, 1, 'click'])
+  } finally {
+    stop()
+    host.remove()
+  }
+  assert.equal(button.$$click, undefined)
 })
 
 test('compiled text preserves its marker beside a general child through writes and teardown', async () => {
