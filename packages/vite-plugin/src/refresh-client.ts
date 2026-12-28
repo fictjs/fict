@@ -51,10 +51,17 @@ function createEntry(
   const instances = new Set<Instance>()
   const entry: Entry = { view, implementation, version, stateCount, instances }
 
+  // Match the runtime's plain component call. The registry entry must never
+  // become the receiver of a function declaration or one of its closures.
+  function render(props: object) {
+    const component = entry.implementation
+    return component(props)
+  }
+
   function view(props: object) {
     if (internal.__fictIsHydrating() || internal.__fictIsSSR()) {
       registry.blocked = true
-      return entry.implementation(props)
+      return render(props)
     }
 
     // One stable owner per mount. Its reactive child owns the entire revision,
@@ -72,7 +79,7 @@ function createEntry(
         registry.rendering.set(ctx, instance)
         instance.signals.clear()
         try {
-          return entry.implementation(props)
+          return render(props)
         } catch (error) {
           registry.blocked = true
           throw error

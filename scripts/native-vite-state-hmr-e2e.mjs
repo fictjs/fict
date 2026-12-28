@@ -26,12 +26,15 @@ const framePath = path.join(root, 'Frame.tsx')
 const appPath = path.join(root, 'app.tsx')
 const form = `
   import { $state, $effect, $memo, onCleanup, onMount } from 'fict'
-  export default function Form(props: { id: string }) {
+  export default function Form(this: void, props: { id: string }) {
     let count = $state(0)
     let draft = $state('seed')
     const label = $memo(() => count * 2)
     const bump = () => { count += 1 }
-    onMount(() => { window.events.push('mount:' + props.id) })
+    onMount(() => {
+      window.receivers.push(typeof this)
+      window.events.push('mount:' + props.id)
+    })
     onCleanup(() => { window.events.push('dispose:' + props.id) })
     $effect(() => {
       window.events.push('run:' + props.id + ':' + count)
@@ -100,6 +103,7 @@ try {
       window.loads = Number(sessionStorage.loads ?? 0) + 1
       sessionStorage.loads = window.loads
       window.events = []
+      window.receivers = []
     </script>
     <script type="module" src="/app.tsx"></script>
   `,
@@ -164,6 +168,10 @@ try {
     badge: 'Visits: 1',
   }
   assert.deepEqual(await read(), before)
+  assert.deepEqual(await page.evaluate(() => window.receivers.splice(0)), [
+    'undefined',
+    'undefined',
+  ])
   await events()
 
   const styled = form
@@ -173,6 +181,10 @@ try {
   await edit(formPath, styled)
   await page.locator('#a.v2 button', { hasText: 'Total: 2' }).waitFor()
   assert.equal(await page.locator('#a').evaluate(el => el.style.color), 'blue')
+  assert.deepEqual(await page.evaluate(() => window.receivers.splice(0)), [
+    'undefined',
+    'undefined',
+  ])
   assert.deepEqual(await read(), before)
   assert.ok(await badge.evaluate((el, old) => el === old, oldBadge))
   const log = await events()
