@@ -3383,7 +3383,9 @@ function createDevTransformRequestUrl(
   if (!preserveSymlinks) requestFilename = normalizeIdentityPath(requestFilename)
 
   assertServableViteDevPath(requestFilename, requestFilename)
-  const absolute = encodeViteModulePath(requestFilename)
+  // Vite decodes HTTP paths before transformRequest. A direct preload must
+  // pass the same path, including spaces, Unicode and literal percent signs.
+  const absolute = requestFilename.split(path.sep).join('/')
   const fsPath = absolute.startsWith('/') ? absolute : `/${absolute}`
   return `/@fs${fsPath}${suffix}`
 }

@@ -24,7 +24,8 @@ const nativeCompilerPath = path.resolve(
 )
 const root = await realpath(await mkdtemp(path.join(tmpdir(), 'fict-tsx-hmr-')))
 const formPath = path.join(root, 'Form.tsx')
-const hintPath = path.join(root, 'Hint.tsx')
+// Preloads receive a filesystem path. The browser encodes this URL on its own.
+const hintPath = path.join(root, '提示 Hint.tsx')
 const hint = `
   export const Hint = () => <small id="hint">Search here</small>
   export function Heading() { return <h1>Filters</h1> }
@@ -64,7 +65,7 @@ const frame = `
 const app = `
   import { $state, render } from 'fict'
   import Form from './Form'
-  import { Hint, Heading } from './Hint'
+  import { Hint, Heading } from './提示 Hint'
   import Frame from './Frame'
   const Badge = () => {
     let visits = $state(0)
@@ -233,7 +234,7 @@ try {
   assert.deepEqual(await events(), [])
   assert.equal(
     await page.evaluate(async () => {
-      const { Hint } = await import('/Hint.tsx')
+      const { Hint } = await import('/提示 Hint.tsx')
       return Hint().textContent
     }),
     'Choose one',
@@ -421,7 +422,7 @@ try {
   // A direct cross-module invocation has no live owner. Reject a subsequent
   // edit to that module even though the server accepts its static signature.
   await page.evaluate(async () => {
-    const { Hint } = await import('/Hint.tsx')
+    const { Hint } = await import('/提示 Hint.tsx')
     Hint()
   })
   await edit(hintPath, hint.replace('Search here', 'Another tip'))
