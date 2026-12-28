@@ -109,7 +109,8 @@ Use `pnpm test:csr-size` for application transfer size. It runs the Vite plugin
 on TSX, measures each minified production entry in gzip bytes and checks the
 result in Chromium. Keep the counter's JSX child and measure the keyed table
 both with and without an exported root. An export may require a general
-renderer for callers outside the entry module.
+renderer for callers outside the entry module. See the [CSR measurements](./docs/csr-application-size.md)
+for the Vite versions, external admin results and verification commands.
 
 ## Commit Convention
 

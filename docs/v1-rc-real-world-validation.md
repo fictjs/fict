@@ -95,6 +95,9 @@ Missing reader metadata, arbitrary callback dispatch, dynamic getters and runtim
 
 ## 4. Client bundle measurements
 
+For a later comparison of locally packed `0.39.0` builds, see
+[production CSR bundle measurements](./csr-application-size.md).
+
 Both revisions used the same pinned admin, tooling and packaging procedure. The table totals all emitted production JavaScript assets in bytes. Each file was compressed separately. `fineGrainedDom` selects the default DOM output when enabled and VNode output when disabled.
 
 | Admin and output        | Minified at `7ae1f402` | Gzip at `77984aac` | Gzip at `7ae1f402` | Gzip saved |
