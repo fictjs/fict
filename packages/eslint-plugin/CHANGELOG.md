@@ -1,5 +1,11 @@
 # @fictjs/eslint-plugin
 
+## 0.40.1
+
+### Patch Changes
+
+- Keep the ESLint plugin aligned with Fict 0.40.1. Existing rule settings continue to work.
+
 ## 0.40.0
 
 ### Minor Changes

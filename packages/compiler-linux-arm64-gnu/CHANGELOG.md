@@ -1,5 +1,11 @@
 # @fictjs/compiler-linux-arm64-gnu
 
+## 0.40.1
+
+### Patch Changes
+
+- Provide the linux-arm64-gnu native binding for `@fictjs/compiler@0.40.1`. Keep optional dependencies enabled so your package manager selects the matching binding.
+
 ## 0.40.0
 
 ### Minor Changes

@@ -1,5 +1,16 @@
 # fict
 
+## 0.40.1
+
+### Patch Changes
+
+- Update to `@fictjs/vite-plugin@0.40.1` to keep values derived from pre-bundled hooks reactive across development server restarts. The existing 0.40 runtime, router and SSR peer ranges remain compatible.
+
+- Updated dependencies
+  - @fictjs/router@0.40.1
+  - @fictjs/ssr@0.40.1
+  - @fictjs/runtime@0.40.1
+
 ## 0.40.0
 
 ### Breaking Changes

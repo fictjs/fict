@@ -1,5 +1,11 @@
 # @fictjs/compiler-linux-x64-musl
 
+## 0.40.1
+
+### Patch Changes
+
+- Provide the linux-x64-musl native binding for `@fictjs/compiler@0.40.1`. Keep optional dependencies enabled so your package manager selects the matching binding.
+
 ## 0.40.0
 
 ### Minor Changes

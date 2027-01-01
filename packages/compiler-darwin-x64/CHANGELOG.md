@@ -1,5 +1,11 @@
 # @fictjs/compiler-darwin-x64
 
+## 0.40.1
+
+### Patch Changes
+
+- Provide the darwin-x64 native binding for `@fictjs/compiler@0.40.1`. Keep optional dependencies enabled so your package manager selects the matching binding.
+
 ## 0.40.0
 
 ### Minor Changes

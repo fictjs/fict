@@ -1,5 +1,11 @@
 # @fictjs/testing-library
 
+## 0.40.1
+
+### Patch Changes
+
+- Run component and hook tests with the Fict 0.40.1 release. Existing test helpers and the supported runtime range are unchanged.
+
 ## 0.40.0
 
 ### Minor Changes

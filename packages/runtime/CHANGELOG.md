@@ -1,5 +1,11 @@
 # @fictjs/runtime
 
+## 0.40.1
+
+### Patch Changes
+
+- Ship alongside the Fict 0.40.1 development server fix. Applications using pre-bundled hooks need the updated Vite plugin. Signal and memo APIs are unchanged.
+
 ## 0.40.0
 
 ### Minor Changes

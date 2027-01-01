@@ -1,5 +1,11 @@
 # @fictjs/compiler-win32-arm64-msvc
 
+## 0.40.1
+
+### Patch Changes
+
+- Provide the win32-arm64-msvc native binding for `@fictjs/compiler@0.40.1`. Keep optional dependencies enabled so your package manager selects the matching binding.
+
 ## 0.40.0
 
 ### Minor Changes

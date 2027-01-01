@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "packageVersion": "0.40.0",
+  "packageVersion": "0.40.1",
   "backend": "rust",
   "scope": "certified-behavior-variant-options",
   "options": {

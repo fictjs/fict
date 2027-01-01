@@ -1,5 +1,15 @@
 # @fictjs/router
 
+## 0.40.1
+
+### Patch Changes
+
+- Keep the router compatible with Fict and the shared runtime across the 0.40 line. Route definitions and navigation APIs are unchanged.
+
+- Updated dependencies
+  - fict@0.40.1
+  - @fictjs/runtime@0.40.1
+
 ## 0.40.0
 
 ### Breaking Changes

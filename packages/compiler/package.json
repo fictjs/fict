@@ -1,6 +1,6 @@
 {
   "name": "@fictjs/compiler",
-  "version": "0.40.0",
+  "version": "0.40.1",
   "description": "OXC/Rust compiler for Fict",
   "publishConfig": {
     "access": "public",

@@ -1,5 +1,11 @@
 # @fictjs/compiler
 
+## 0.40.1
+
+### Patch Changes
+
+- Use the 0.40.1 native bindings with the matching compiler package. The Vite plugin now supplies package metadata for pre-bundled hooks, with no change to the compiler protocol.
+
 ## 0.40.0
 
 ### Breaking Changes

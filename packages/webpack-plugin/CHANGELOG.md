@@ -1,5 +1,14 @@
 # @fictjs/webpack-plugin
 
+## 0.40.1
+
+### Patch Changes
+
+- Use the 0.40.1 compiler with existing Webpack configurations.
+
+- Updated dependencies
+  - @fictjs/compiler@0.40.1
+
 ## 0.40.0
 
 ### Breaking Changes
