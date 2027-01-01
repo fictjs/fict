@@ -51,7 +51,7 @@ describe('production template imports', () => {
       source: importer,
       hires: true,
       includeContent: true,
-    })
+    }) as TransformResult['map']
     const output = await bind({ code: source, map })
     expect(resolve).toHaveBeenCalledWith('@fictjs/runtime/internal', bridge, { skipSelf: true })
     expect(output.code).toContain(

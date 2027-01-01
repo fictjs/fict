@@ -2,7 +2,7 @@ import type { ResolvedMetadataInput, TemplateExports } from '@fictjs/compiler'
 import type { Node } from 'estree'
 import type { Rollup } from 'vite'
 
-import { runtimeEntry } from './template-exports'
+import { isExternalOrSynthetic, runtimeEntry } from './template-exports'
 
 type Context = Pick<Rollup.PluginContext, 'resolve' | 'load' | 'getModuleInfo' | 'parse'> & {
   environment?: object
@@ -61,10 +61,8 @@ async function sharedRuntime(
   if (
     !api ||
     !helpers ||
-    api.external ||
-    helpers.external ||
-    api.syntheticNamedExports ||
-    helpers.syntheticNamedExports ||
+    isExternalOrSynthetic(api) ||
+    isExternalOrSynthetic(helpers) ||
     !isArtifact(api.id) ||
     !isArtifact(helpers.id) ||
     !api.id.endsWith('/index.js') ||
@@ -112,19 +110,12 @@ export class TemplateLinks {
       if (!dependencies.some(dep => dep.request === runtime)) continue
 
       const resolved = await ctx.resolve(request, id, { skipSelf: true })
-      if (
-        !resolved ||
-        resolved.external ||
-        resolved.syntheticNamedExports ||
-        resolved.id !== resolvedId
-      )
-        continue
+      if (!resolved || isExternalOrSynthetic(resolved) || resolved.id !== resolvedId) continue
       const info = ctx.getModuleInfo(resolvedId)
       if (
         !info?.code ||
         info.id !== resolvedId ||
-        info.isExternal ||
-        info.syntheticNamedExports ||
+        isExternalOrSynthetic(info) ||
         !Object.keys(depths).every(name => info.exports?.includes(name)) ||
         !sameOutput(ctx, producer.code, info.code)
       )
@@ -135,7 +126,7 @@ export class TemplateLinks {
       const helpers = runtimes.get(runtime)
       if (!helpers || !info.importedIds.includes(helpers)) continue
       const origin = await ctx.resolve(runtime + '/internal', resolvedId, { skipSelf: true })
-      if (origin?.id === helpers && !origin.external && !origin.syntheticNamedExports) {
+      if (origin?.id === helpers && !isExternalOrSynthetic(origin)) {
         imports.set(request, producer.exports)
       }
     }

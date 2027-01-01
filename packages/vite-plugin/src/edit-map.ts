@@ -1,6 +1,5 @@
 import type { RawSourceMap } from '@fictjs/compiler'
 import remapping, { type SourceMapInput as RemappingSourceMapInput } from '@jridgewell/remapping'
-import type { Node } from 'estree'
 import type MagicString from 'magic-string'
 import type { TransformResult } from 'vite'
 
@@ -33,10 +32,16 @@ export function composeEditMap(
     : editMap
 }
 
-export function sourceRange(node: Node) {
+export function sourceRange({ start, end }: { type: string; start?: number; end?: number }) {
   // Both Vite parsers expose UTF-16 source offsets on ESTree nodes.
-  const { start, end } = node as Node & { start: number; end: number }
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start) {
+  if (
+    typeof start !== 'number' ||
+    typeof end !== 'number' ||
+    !Number.isInteger(start) ||
+    !Number.isInteger(end) ||
+    start < 0 ||
+    end <= start
+  ) {
     throw new Error('Missing source range for Fict compiler output')
   }
   return { start, end }

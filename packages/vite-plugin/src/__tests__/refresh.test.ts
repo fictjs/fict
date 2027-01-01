@@ -214,7 +214,7 @@ describe('Vite refresh adapter', () => {
       source: filename,
       hires: true,
       includeContent: true,
-    })
+    }) as TransformResult['map']
     const updated = hmr.transform(client, filename, { code: source, map }, parseAst, metadata)
     expect(updated.code).toContain('import.meta.hot.accept(')
     expect(updated.code).toContain('__fictHot.template(() => template(')

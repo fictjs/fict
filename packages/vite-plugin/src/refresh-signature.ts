@@ -13,6 +13,9 @@ import type {
   Program,
   Statement,
 } from 'estree'
+import type { Rollup } from 'vite'
+
+export type ParsedProgram = ReturnType<Rollup.PluginContext['parse']>
 
 type View = FunctionDeclaration | FunctionExpression | ArrowFunctionExpression
 type Family = 'fict' | '@fictjs/runtime'
@@ -290,9 +293,13 @@ function runtimeFamily(program: Program, helper: string): Family | undefined {
 // Work on the emitted JavaScript. This is an acceptance check on existing
 // compiler slots, independent of the author's syntax and the type service.
 export function planRefresh(
-  program: Program,
+  emitted: ParsedProgram,
   metadata: ModuleReactiveMetadata,
 ): RefreshPlan | undefined {
+  // Vite 8's parser also models TypeScript and CommonJS. The compiler emits
+  // JavaScript modules, whose nodes use the ESTree shapes inspected below.
+  if (emitted.sourceType !== 'module') return
+  const program = emitted as Program
   const signalFamily = runtimeFamily(program, '__fictUseSignal')
   const family = signalFamily ?? runtimeFamily(program, '__fictElementNamespaceMatches')
   if (!family) return

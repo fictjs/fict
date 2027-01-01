@@ -167,7 +167,9 @@ function handlerUrl(specifier) {
   return `/@id/${specifier}`
 }
 
-const fixtureRoot = await mkdtemp(path.join(tmpdir(), 'fict-native-vite-hmr-'))
+// Vite 8 resolves the project root to its real path, including macOS /var.
+// Keep the explicit fs.allow entry and file event comparisons on that path.
+const fixtureRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'fict-native-vite-hmr-')))
 const sourceRoot = path.join(fixtureRoot, 'src')
 const mainPath = path.join(sourceRoot, 'main.tsx')
 const stylePath = path.join(sourceRoot, 'counter.css')

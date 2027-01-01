@@ -40,7 +40,13 @@ import {
 } from '@fictjs/compiler/native'
 import MagicString from 'magic-string'
 import type * as TS from 'typescript'
-import { createFilter, transformWithEsbuild, type ResolvedConfig, type TransformResult } from 'vite'
+import {
+  createFilter,
+  transformWithEsbuild,
+  type DevEnvironment,
+  type ResolvedConfig,
+  type TransformResult,
+} from 'vite'
 
 import { createVitePluginCacheFingerprint } from './cache-fingerprint'
 import { composeEditMap } from './edit-map'
@@ -335,9 +341,13 @@ interface MetadataRequestStore {
 }
 
 class StaleMetadataRequestError extends Error {
-  constructor() {
+  code?: string
+
+  constructor(closing = false) {
     super('[fict] A pre-HMR dev request cannot start nested pipeline work after invalidation.')
     this.name = 'StaleMetadataRequestError'
+    // Vite's own warmup handler recognizes shutdown cancellations by code.
+    if (closing) this.code = 'ERR_CLOSED_SERVER'
   }
 }
 
@@ -350,6 +360,7 @@ interface MetadataResolveContext {
   ) => Promise<(MetadataLoadOptions & { external?: boolean | 'absolute' | 'relative' }) | null>
   load?: (options: MetadataLoadOptions) => Promise<unknown>
   environment?: {
+    depsOptimizer?: DevEnvironment['depsOptimizer']
     transformRequest?: (url: string) => Promise<unknown>
     moduleGraph?: {
       getModuleById: (id: string) => { url: string } | undefined
@@ -931,10 +942,11 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     }
   }
 
-  const wrapDevEnvironmentRequests = (environment: object) => {
+  const wrapDevEnvironmentRequests = (environment: object, viteVersion?: string) => {
     devEnvironments.add(environment)
     if (wrappedDevEnvironments.has(environment)) return
     wrappedDevEnvironments.add(environment)
+    let closing = false
     // Capture the generation before resolve/load and arbitrary earlier transforms run.
     // Transform-entry epochs are too late: an old request can be suspended in any of them
     // while HMR installs a new generation.
@@ -954,7 +966,8 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
         const preflight = refresh?.preflightFor(environment)
         // Self-accepted edits retain their imports. Warming these dependencies
         // again can leave speculative work running into the next generation.
-        if (isWarmupRequest && (preflight || currentRequest?.hotRequest)) return undefined
+        if (isWarmupRequest && (closing || preflight || currentRequest?.hotRequest))
+          return undefined
         const activeRequest =
           currentRequestActive && currentRequest.environment === environment
             ? currentRequest
@@ -963,7 +976,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           // Vite deliberately fire-and-forgets dependency warmups. The enclosing request
           // owns the generation retry, so a stale nested warmup must settle quietly.
           if (isWarmupRequest && activeRequest) return undefined
-          throw new StaleMetadataRequestError()
+          throw new StaleMetadataRequestError(closing)
         }
         const inheritsUntrustedProvenance = currentRequest?.trusted === false
         if (kind === 'environment' && inheritsUntrustedProvenance) {
@@ -985,7 +998,16 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
             requestedId.startsWith(DEV_VIRTUAL_HANDLER_PREFIX) ||
             requestedId.startsWith(VIRTUAL_HANDLER_RESOLVE_PREFIX) ||
             shouldCompileModule(stripQuery(requestedId, { root: config?.root })))
-        if (kind === 'container' && !trusted && targetsFict) {
+        // On a full reload Vite 8 resolves each script URL directly from HTML
+        // for its filesystem allow list. This read-only lookup can run while an
+        // old request settles. Its scope stays untrusted for nested pipeline work.
+        const resolvingEntry =
+          method === 'resolveId' &&
+          !currentRequest &&
+          args.length === 1 &&
+          typeof requestedId === 'string' &&
+          requestedId.startsWith('/')
+        if (kind === 'container' && !trusted && targetsFict && !resolvingEntry) {
           throw new Error(
             '[fict] A direct dev transform cannot start while a pre-HMR request is ' +
               'still settling; retry after that request completes.',
@@ -1036,6 +1058,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           const stale = state.retired || failure instanceof StaleMetadataRequestError
           if (
             canRetry &&
+            !closing &&
             !preflight?.superseded &&
             stale &&
             state.retryableAfterRetire &&
@@ -1054,8 +1077,8 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           ) {
             return undefined
           }
-          if (failed) throw failure
-          if (state.retired) throw new StaleMetadataRequestError()
+          if (failed && !(closing && failure instanceof StaleMetadataRequestError)) throw failure
+          if (stale) throw new StaleMetadataRequestError(closing)
           return result
         }
       }
@@ -1070,17 +1093,24 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     // Container methods are also public pipeline entry points. Resolve/load scopes carry
     // provenance through earlier hooks; otherwise an old captured request could start a
     // nested transform after HMR and launder stale code into the current generation.
-    const pluginContainer = methods.pluginContainer
+    const pluginContainer = methods.pluginContainer as
+      | (Record<string, unknown> & { watcher?: { closed?: boolean } })
+      | undefined
     if (pluginContainer && typeof pluginContainer === 'object') {
-      const containerMethods = pluginContainer as unknown as Record<string, unknown>
-      wrapRequestMethod(containerMethods, 'resolveId', pluginContainer, 'container', 0)
-      wrapRequestMethod(containerMethods, 'load', pluginContainer, 'container', 0)
-      wrapRequestMethod(containerMethods, 'transform', pluginContainer, 'container', 1)
+      wrapRequestMethod(pluginContainer, 'resolveId', pluginContainer, 'container', 0)
+      wrapRequestMethod(pluginContainer, 'load', pluginContainer, 'container', 0)
+      wrapRequestMethod(pluginContainer, 'transform', pluginContainer, 'container', 1)
     }
 
     const originalClose = methods.close
     if (typeof originalClose === 'function') {
       methods.close = async (...args: unknown[]) => {
+        closing = true
+        // In Vite 7 an in-flight read can call ensureWatchedFile after server.close()
+        // closed Chokidar, reopening the watcher. Vite 8 guards late adds itself.
+        if (viteVersion?.startsWith('7.') && pluginContainer?.watcher?.closed) {
+          delete pluginContainer.watcher
+        }
         if (methods.name === 'client') trailingChanges.clear()
         const retireEnvironmentStates = () => {
           const states = [...transformStates].filter(state => state.environment === environment)
@@ -1531,11 +1561,21 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
     return { fictOptions, project, tsImportElision, nativeMetadata }
   }
 
+  const optimizedDepForFile = (context: MetadataResolveContext, file: string) => {
+    const optimizer = config?.command === 'serve' ? context.environment?.depsOptimizer : undefined
+    if (!optimizer?.isOptimizedDepFile?.(file)) return undefined
+    // Vite 7 also matches siblings such as deps-local.tsx by prefix. Only skip
+    // transforms for exact entries. An unlisted path falls back to the import request.
+    return optimizer.metadata?.depInfoList?.find(dep => dep.file === file) ?? null
+  }
+
   const resolveGraphDependency = async (
     context: MetadataResolveContext,
     source: string,
     importer: string,
-  ): Promise<(ResolvedMetadataModule & { loadOptions: MetadataLoadOptions }) | null> => {
+  ): Promise<
+    (ResolvedMetadataModule & { loadOptions: MetadataLoadOptions; optimizedSrc?: string }) | null
+  > => {
     if (
       shouldSkipMetadataForModuleQuery(source, {
         root: config?.root,
@@ -1566,7 +1606,17 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
             loadOptions: resolved,
           }
         }
-        const resolvedFile = resolveExistingModuleFile(resolvedParts.filename)
+        // Vite returns the optimized ID even before it writes the bundle. Its cache
+        // directory belongs to the app, so never use it to locate a package manifest.
+        const file = resolvedParts.filename
+        const optimized = optimizedDepForFile(context, file)
+        if (optimized) {
+          const { src } = optimized
+          if (!src || !path.isAbsolute(src) || !existsSync(src)) return null
+          const identity = createMetadataModuleIdentity(src, config?.root)
+          return { key: identity.key, optimizedSrc: identity.filename, loadOptions: resolved }
+        }
+        const resolvedFile = optimized === null ? null : resolveExistingModuleFile(file)
         if (resolvedFile) {
           const identity = createMetadataModuleIdentity(resolved.id, config?.root)
           return {
@@ -1654,9 +1704,9 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           })
           continue
         }
-        const resolvedFilename = resolved.filename
+        const resolvedFilename = resolved.optimizedSrc ?? resolved.filename
         if (!resolvedFilename) continue
-        if (resolved.external || !shouldCompileModule(resolvedFilename)) {
+        if (resolved.optimizedSrc || resolved.external || !shouldCompileModule(resolvedFilename)) {
           const aliasedPackageSource = resolveAliasedPackageSource(source, aliasEntries)
           const packageImportsSource = resolvePackageImportsSource(source, aliasEntries)
           const boundary =
@@ -1676,7 +1726,9 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           if (boundary && packageSource) {
             state.resolvedLocalModules.set(resolutionKey, {
               key: resolved.key,
-              filename: resolvedFilename,
+              // An optimized entry is a package lookup, even for linked source
+              // outside node_modules. It has no local compiler input.
+              ...(resolved.filename ? { filename: resolved.filename } : {}),
               packageJsonPath: path.join(boundary.root, 'package.json'),
               packageSource,
             })
@@ -2136,7 +2188,11 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
       }
       transformFilter = createTransformFilter(config.root)
       if (resolvedConfig.build.watch) {
-        const chokidar = (resolvedConfig.build.watch.chokidar ??= {})
+        // Rolldown omits Rollup's nested Chokidar options from its watch type.
+        const watch: typeof resolvedConfig.build.watch & {
+          chokidar?: { ignored?: unknown } | undefined
+        } = resolvedConfig.build.watch
+        const chokidar = (watch.chokidar ??= {})
         const ignored = Array.isArray(chokidar.ignored)
           ? chokidar.ignored
           : chokidar.ignored == null
@@ -2258,7 +2314,7 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
           ])
         }
         for (const environment of Object.values(server.environments)) {
-          wrapDevEnvironmentRequests(environment)
+          wrapDevEnvironmentRequests(environment, this?.meta?.viteVersion)
         }
       },
     },
@@ -2432,8 +2488,9 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
       if (shouldSkipMetadataForModuleSuffix(moduleId.suffix)) return null
       const filename = moduleId.filename
 
-      // Skip non-matching files
-      if (!shouldCompileModule(filename)) {
+      // A custom cacheDir can put optimized bundles inside the app's include filter.
+      const metadataContext = this as MetadataResolveContext
+      if (!shouldCompileModule(filename) || optimizedDepForFile(metadataContext, filename)) {
         return null
       }
 
@@ -2441,7 +2498,6 @@ export default function fict(options: FictPluginOptions = {}): Plugin {
       const metadataKey = createMetadataModuleIdentity(id, config?.root).key
       const isPassThroughVariant = moduleId.suffix !== ''
       const cacheIdentity = isPassThroughVariant ? metadataKey : filename
-      const metadataContext = this as MetadataResolveContext
       const state = getTransformInvocationState(metadataContext)
       if (!state) {
         this.error({
@@ -4669,7 +4725,10 @@ async function resolveTypeScriptImportElisionUncached(
   addWatchFiles: ((files: string[]) => void) | null,
 ): Promise<TypeScriptImportElision> {
   const configuredEsbuild = config?.esbuild === false ? undefined : config?.esbuild
-  const configuredRaw = configuredEsbuild?.tsconfigRaw
+  const configuredRaw =
+    configuredEsbuild && 'tsconfigRaw' in configuredEsbuild
+      ? configuredEsbuild.tsconfigRaw
+      : undefined
   if (typeof configuredRaw !== 'string') {
     trackTypeScriptConfigFiles(
       state,

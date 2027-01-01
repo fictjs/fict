@@ -707,15 +707,41 @@ describe('Rust compiler backend', () => {
     }
   })
 
-  it('loads package metadata from Vite-resolved package boundaries outside ancestor node_modules', async () => {
+  it('skips optimized bundles outside node_modules without skipping similarly named source', async () => {
+    const plugin = createTestPlugin({ cache: false, useTypeScriptProject: false })
+    plugin.configResolved({ ...config, command: 'serve' })
+    const file = '/project/generated/deps/counter.js'
+    const ctx = {
+      ...context(),
+      environment: {
+        depsOptimizer: {
+          isOptimizedDepFile: (id: string) => id.startsWith('/project/generated/deps'),
+          metadata: { depInfoList: [{ file }] },
+        },
+      },
+    }
+    const code = 'export const value = 1'
+    native.transform.mockResolvedValue(compileResult())
+    expect(await plugin.transform.call(ctx, code, file + '?v=123')).toBeNull()
+    expect(native.transform).not.toHaveBeenCalled()
+    await plugin.transform.call(ctx, code, '/project/generated/deps-local.tsx')
+    expect(native.transform).toHaveBeenCalledOnce()
+  })
+
+  const packageResolutions = ['build', 'pending', 'chunk', 'unlisted']
+  it.each(packageResolutions)('resolves package metadata (%s)', async mode => {
     const root = await mkdtemp(path.join(tmpdir(), 'fict-vite-host-package-'))
     const importer = path.join(root, 'src', 'App.ts')
-    const packageRoot = path.join(root, '.store', 'node_modules', 'virtual-hook')
+    // A pending optimized entry must find the non-ancestor copy. For a chunk
+    // with no known source, only the original bare request is authoritative.
+    const fallback = mode === 'chunk' || mode === 'unlisted'
+    const packageRoot = path.join(root, fallback ? '' : '.store', 'node_modules', 'virtual-hook')
     const packageEntry = path.join(packageRoot, 'index.js')
     const packageJsonPath = path.join(packageRoot, 'package.json')
     const metadataPath = path.join(packageRoot, 'index.fict.meta.json')
     await mkdir(path.dirname(importer), { recursive: true })
     await mkdir(packageRoot, { recursive: true })
+    await writeFile(path.join(root, 'package.json'), '{"name":"consumer"}')
     await writeFile(importer, 'export {}')
     await writeFile(packageEntry, 'export function useVirtual() {}')
     await writeFile(
@@ -744,15 +770,30 @@ describe('Rust compiler backend', () => {
       })
       plugin.configResolved?.({
         ...config,
+        command: mode === 'build' ? 'build' : 'serve',
         root,
         server: { fs: { allow: [root] } },
       } as never)
+      const file = path.join(root, 'node_modules/.vite/deps/virtual-hook.js')
+      if (fallback) {
+        await mkdir(path.dirname(file), { recursive: true })
+        await writeFile(file, 'export {}')
+      }
+      const entry = fallback ? { file } : { file, src: packageEntry }
+      const environment = {
+        depsOptimizer: {
+          isOptimizedDepFile: (id: string) => id === file,
+          metadata: { depInfoList: mode === 'unlisted' ? [] : [entry] },
+        },
+      }
       const resolve = vi.fn(async (source: string) =>
-        source === 'virtual-hook' ? { id: packageEntry } : null,
+        source === 'virtual-hook'
+          ? { id: mode === 'build' ? packageEntry : file + '?v=123' }
+          : null,
       )
 
       await plugin.transform?.call(
-        { ...context(), resolve } as never,
+        { ...context(), resolve, environment } as never,
         "import { useVirtual } from 'virtual-hook'; export const value = useVirtual();",
         importer,
       )
@@ -761,7 +802,7 @@ describe('Rust compiler backend', () => {
       expect(request.metadata).toEqual([
         expect.objectContaining({
           request: 'virtual-hook',
-          resolvedId: packageEntry,
+          resolvedId: fallback ? 'virtual-hook' : packageEntry,
           status: 'resolved',
           metadata: { version: 1, exports: {}, hooks: { useVirtual: {} } },
         }),
@@ -1909,6 +1950,76 @@ describe('Rust compiler backend', () => {
     expect(warmupRequest).toHaveBeenCalledTimes(1)
     warmupRequest.mockRejectedValueOnce(new Error('plugin failure'))
     await expect(client.warmupRequest('/src/Field.tsx')).rejects.toThrow('plugin failure')
+  })
+
+  it('allows HTML entry resolution during HMR without trusting nested transforms', async () => {
+    const plugin = createTestPlugin({ useTypeScriptProject: false })
+    const serve = { ...config, command: 'serve', server: { ...config.server, watch: null } }
+    plugin.configResolved(serve)
+    const file = '/project/src/main.tsx'
+    let finish!: () => void
+    const request = new Promise<void>(resolve => {
+      finish = resolve
+    })
+    const transform = vi.fn(async (_code: string, _id: string) => null)
+    const pluginContainer = {
+      transform,
+      async resolveId(id: string, _importer?: string) {
+        if (id === '/src/nested.tsx') await pluginContainer.transform('stale', file)
+        return { id: file }
+      },
+    }
+    const client = {
+      pluginContainer,
+      hot: { send: vi.fn() },
+      moduleGraph: { invalidateAll: vi.fn() },
+      _pendingRequests: new Map([[file, { abort: vi.fn(), request }]]),
+    }
+    plugin.configureServer.handler({ config: serve, environments: { client } })
+    plugin.hotUpdate.call(
+      { environment: client },
+      { type: 'update', file, modules: [], timestamp: 1 },
+    )
+    try {
+      await expect(pluginContainer.resolveId('/src/main.tsx')).resolves.toEqual({ id: file })
+      await expect(pluginContainer.resolveId('/src/main.tsx', file)).rejects.toThrow('pre-HMR')
+      await expect(pluginContainer.resolveId('/src/nested.tsx')).rejects.toThrow('pre-HMR')
+      await expect(pluginContainer.transform('stale', file)).rejects.toThrow('pre-HMR')
+      expect(transform).not.toHaveBeenCalled()
+    } finally {
+      finish()
+    }
+  })
+
+  it('cancels pending warmups and leaves a closed Vite 7 watcher closed', async () => {
+    const plugin = createTestPlugin({ useTypeScriptProject: false })
+    const serve = { ...config, command: 'serve' }
+    plugin.configResolved(serve)
+    const watcher = { closed: false, options: {}, add: vi.fn() }
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => {
+      finish = resolve
+    })
+    const pluginContainer = { watcher, load: () => pending }
+    const warmupRequest = vi.fn(async () => {
+      // A pending plugin load and an outside-root read both settle during close.
+      await Promise.all([
+        expect(pluginContainer.load()).rejects.toMatchObject({ code: 'ERR_CLOSED_SERVER' }),
+        pending.then(() => pluginContainer.watcher?.add('/linked/dist/internal.js')),
+      ])
+    })
+    const client = { pluginContainer, warmupRequest, close: finish }
+    plugin.configureServer.handler.call(
+      { meta: { viteVersion: '7.3.8' } },
+      { config: serve, watcher, environments: { client } },
+    )
+    const request = client.warmupRequest()
+    watcher.closed = true
+    await client.close()
+    await request
+    await client.warmupRequest()
+    expect(warmupRequest).toHaveBeenCalledOnce()
+    expect(watcher.add).not.toHaveBeenCalled()
   })
 
   it('only resolves the state-preserving client for an opted-in dev server', () => {

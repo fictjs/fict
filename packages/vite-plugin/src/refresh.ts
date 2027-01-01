@@ -2,13 +2,12 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { fileURLToPath } from 'node:url'
 
 import type { ModuleReactiveMetadata } from '@fictjs/compiler'
-import type { Program } from 'estree'
 import MagicString from 'magic-string'
 import type { DevEnvironment, HotUpdateOptions, TransformResult } from 'vite'
 
 import { composeEditMap, sourceRange } from './edit-map'
 import { RefreshLibraries } from './refresh-libraries'
-import { planRefresh, type RefreshPlan } from './refresh-signature'
+import { planRefresh, type ParsedProgram, type RefreshPlan } from './refresh-signature'
 
 export const refreshImport = 'virtual:fict-refresh'
 const clientPath = fileURLToPath(
@@ -208,7 +207,7 @@ export class StatePreservingHmr {
     environment: { name: string },
     filename: string,
     result: TransformResult,
-    parse: (code: string) => Program,
+    parse: (code: string) => ParsedProgram,
     metadata: ModuleReactiveMetadata,
   ) {
     if (environment.name !== 'client' || !/\.tsx$/i.test(filename)) return result

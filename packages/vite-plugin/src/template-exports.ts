@@ -1,10 +1,20 @@
-import type { Program, VariableDeclaration } from 'estree'
 import MagicString from 'magic-string'
 import type { Rollup, TransformResult } from 'vite'
 
 import { composeEditMap, sourceRange } from './edit-map'
 
 type Context = Pick<Rollup.PluginContext, 'resolve' | 'load' | 'parse'> & { environment?: object }
+type Program = ReturnType<Context['parse']>
+type VariableDeclaration = Extract<Program['body'][number], { type: 'VariableDeclaration' }>
+
+// Check Rollup's extra flags when available. Rolldown omits them.
+export function isExternalOrSynthetic(module: Rollup.ResolvedId | Rollup.ModuleInfo) {
+  return (
+    ('external' in module && !!module.external) ||
+    ('isExternal' in module && !!module.isExternal) ||
+    ('syntheticNamedExports' in module && !!module.syntheticNamedExports)
+  )
+}
 
 function constant(node: VariableDeclaration) {
   return node.kind === 'const' && node.declarations.length === 1 ? node.declarations[0] : undefined
@@ -83,8 +93,7 @@ async function runtimeModule(
   const resolved = await ctx.resolve(source, importer, { skipSelf: true })
   if (
     !resolved ||
-    resolved.external ||
-    resolved.syntheticNamedExports ||
+    isExternalOrSynthetic(resolved) ||
     resolved.id === importer ||
     resolved.id.startsWith('\0') ||
     !/\.m?js$/.test(resolved.id) ||
@@ -92,8 +101,7 @@ async function runtimeModule(
   )
     return undefined
   const info = await ctx.load({ ...resolved, resolveDependencies: true })
-  if (!info || info.id !== resolved.id || info.isExternal || info.syntheticNamedExports)
-    return undefined
+  if (!info || info.id !== resolved.id || isExternalOrSynthetic(info)) return undefined
   return info
 }
 

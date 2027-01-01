@@ -108,6 +108,15 @@ default-off Preview behavior and is excluded from the Core 1.0 compatibility
 promise. See [PREVIEW](https://github.com/fictjs/fict/blob/main/docs/PREVIEW.md) and the
 [degradation audit](https://github.com/fictjs/fict/blob/main/docs/preview-degradation-audit.md).
 
+## Consuming pre-bundled hooks
+
+Leave dependency optimization enabled for libraries that publish Fict metadata.
+On Vite 7 and 8 the plugin uses the original package entry and the imported
+subpath to find the metadata, even when Vite reuses a cached bundle. This keeps
+derived values such as `const twice = counter.count() * 2` reactive after a
+restart. You can remove `@fictjs/hooks` from `optimizeDeps.exclude` once all
+development servers use the updated plugin.
+
 ## Library publishing
 
 Use `library: true` when publishing a third-party Fict hook library:
