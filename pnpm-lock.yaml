@@ -18,7 +18,7 @@ overrides:
   body-parser@>=2.0.0 <2.4.0: 2.4.0
   source-map-js@>=1.0.0 <1.2.2: 1.2.4
   terser@>=5.0.0 <5.51.3: 5.51.4
-  ws@>=8.0.0 <8.23.0: 8.23.1
+  ws@>=8.0.0 <8.23.4: 8.23.4
   vite@>=7.0.0 <7.3.7: 7.3.8
 
 importers:
@@ -391,8 +391,8 @@ importers:
         specifier: ^11.0.0
         version: 11.0.0
       ws:
-        specifier: ^8.23.1
-        version: 8.23.1
+        specifier: ^8.23.4
+        version: 8.23.4
     devDependencies:
       '@types/chrome':
         specifier: ^0.1.37
@@ -607,8 +607,8 @@ importers:
         specifier: workspace:*
         version: link:../compiler
       ws:
-        specifier: ^8.23.1
-        version: 8.23.1
+        specifier: ^8.23.4
+        version: 8.23.4
     devDependencies:
       '@types/node':
         specifier: ^25.3.0
@@ -6481,8 +6481,8 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  ws@8.23.1:
-    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -12772,7 +12772,7 @@ snapshots:
       sockjs: 0.3.24
       spdy: 4.0.2
       webpack-dev-middleware: 7.4.5(webpack@5.105.2(webpack-cli@6.0.1))
-      ws: 8.23.1
+      ws: 8.23.4
     optionalDependencies:
       webpack: 5.105.2(webpack-cli@6.0.1)
       webpack-cli: 6.0.1(webpack-dev-server@5.2.3)(webpack@5.105.2)
@@ -12911,7 +12911,7 @@ snapshots:
 
   wrappy@1.0.2: {}
 
-  ws@8.23.1: {}
+  ws@8.23.4: {}
 
   wsl-utils@0.1.0:
     dependencies:
